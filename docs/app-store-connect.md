@@ -75,8 +75,8 @@ saves. So a revision built in the page from the field's own value,
 with the review key left where it was, never passes through the agent.
 On the version page, What's New is `#whatsNew` and the review notes `#notes`.
 
-**Working in the page**: use the Claude in Chrome browser whose `osPlatform`
-is macOS; the names "Browser 1" and "Browser 2" swap between sessions. Its
+**Working in the page**: use Playwright MCP for App Store Connect browser
+interactions. Use the Chrome browser whose `osPlatform` is macOS. Its
 App Store Connect sign-in lapses: a run can open on the login page (blank,
 `authResult=FAILED`), and a session can end mid-run or right after Submit for
 Review. Open the app's page before the first web step; on the login page, ask
