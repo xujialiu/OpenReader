@@ -351,6 +351,7 @@ function DrawerTitle({ title, heading, onBack, backLabel, leadingAction, action,
   // How far in the centred title is kept on both sides: past the wider of the two ends, so it is centred on the drawer.
   const [actionWidth, setActionWidth] = useState(0);
   const [leadingWidth, setLeadingWidth] = useState(0);
+  const { fontScale } = useWindowDimensions();
   if (titleLeft && action) {
     return (
       <View style={styles.header}>
@@ -365,15 +366,17 @@ function DrawerTitle({ title, heading, onBack, backLabel, leadingAction, action,
   const left = leadingAction
     ? <View onLayout={(event) => setLeadingWidth(event.nativeEvent.layout.width)}><HeaderAction action={leadingAction} /></View>
     : onBack && <RoundButton icon="previous" label={backLabel ?? `Back from ${title}`} onPress={onBack} drawn={DRAWER.button.back} />;
-  const clear = DRAWER.button.side + Math.max(right ? actionWidth : 0, leadingAction ? leadingWidth : 0, DRAWER.button.size);
+  const clear = Math.max(right ? actionWidth : 0, leadingAction ? leadingWidth : 0, DRAWER.button.size);
   return (
     <View style={styles.header}>
-      {/* Absolute, so the title, or the control drawn in its place, is centred on the drawer rather than on what the buttons leave of it. */}
-      <View style={[styles.titleCentred, { left: clear, right: clear }]}>
-        {heading ?? <Text style={[styles.title, styles.titleCentredText]} accessibilityRole="header" numberOfLines={1}>{title}</Text>}
+      {/* The title sets the row height, including wrapped accessibility text. */}
+      <View style={[styles.titleCentred, { marginHorizontal: clear }]}>
+        {heading ?? <Text style={[styles.title, styles.titleCentredText]} accessibilityRole="header" numberOfLines={fontScale > 1.5 ? 2 : 1}>{title}</Text>}
       </View>
-      {left || <View />}
-      {right}
+      <View pointerEvents="box-none" style={styles.headerEnds}>
+        {left || <View />}
+        {right}
+      </View>
     </View>
   );
 }
@@ -644,7 +647,8 @@ const styles = StyleSheet.create({
   },
   headerActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   title: { ...TEXT.headline, color: INK.text },
-  titleCentred: { bottom: 0, justifyContent: 'center', position: 'absolute', top: 0 },
+  headerEnds: { ...StyleSheet.absoluteFill, alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: DRAWER.button.side },
+  titleCentred: { flex: 1, justifyContent: 'center' },
   titleCentredText: { textAlign: 'center' },
   titleLeading: { flex: 1 },
   button: {

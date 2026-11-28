@@ -99,6 +99,10 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- **A recorded simulator content-size setting alone does not prove the app rendered at that size.** For an Appearance check, read back `simctl ui UDID content_size`, measure the native frames of the stepper numbers and inspect their glyphs. At the largest size the values can be below the opening sheet's viewport on a phone. Expand the sheet or scroll them into view before capturing or touching them.
+
+- **A visible reading page can be absent from XCTest's `app.webViews` query.** The Fonts probe failed this precondition on a rendered English fixture. Use the reader's More actions button to enter Appearance, assert the selected Font row and compare the same passage in the resulting screenshots.
+
 - **Check the report and the visible views together when testing speech read-ahead.** For #273, a list of views `[0, 1]` after a cue did not establish that section 3 had supplied text. A placeholder for the plate also survived a direct return to its preceding chapter. In a fresh EPUB with the same three target sections later in the spine, observe `openreader:blocks` before visiting the plate, use the spoken Block’s full text and length in the cue, and record `manager.views.all()` at the following section’s report. Scrolling should then mount the intervening image. A missing report or a visible placeholder before the cue leaves the intended scenario unverified.
 
 - **A seeded book can still appear at the Library root (#295, #297).** Copy its full `entries[].id` from `library.json` into the membership map, including the `sha256:` prefix. A bare digest creates an unused membership. To exercise a successful bulk move, select the two fixture books individually and check the selection count. Select all at the root also selects the destination Folder and disables Move throughout its subtree.

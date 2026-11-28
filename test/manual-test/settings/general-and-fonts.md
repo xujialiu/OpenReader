@@ -1,8 +1,6 @@
 # General, Theme, brackets, Manage-downloads delete-all, and Fonts
 
-With the current Debug app connected to Metro and both `A Short Test of
-Reading Aloud` and `仙逆` in the Library, `A Short Test of Reading Aloud`
-already having some saved audio:
+With the current Debug app connected to Metro and `A Short Test of Reading Aloud` in the Library, run the following methods. The Manage downloads method also needs saved audio in that document.
 
 ```sh
 bash test/manual-test/kit/run-probe.sh GeneralFontsProbe SIMULATOR_UDID /tmp/openreader-general-fonts-01 \
@@ -14,21 +12,9 @@ bash test/manual-test/kit/run-probe.sh GeneralFontsProbe SIMULATOR_UDID /tmp/ope
   -only-testing:testLatinFontChangesEnglishReadingPage
 ```
 
-Omit the `-only-testing` arguments to run the whole class, **except**
-`testMigratedFontShowsGeorgia` (see below), which depends on state the other
-methods do not set up and will fail if it runs alongside them.
+Select the individual methods. The migration check below needs a separately prepared settings file.
 
-`testFontFamiliesAvailableOnSystem` touches no UI: it asks `UIFont` whether
-each of `READING_FONTS`' nine named `preview` faces actually resolves on this
-system (family name or exact PostScript name), which is the same resolution
-path React Native's own font lookup uses. A missing face is not a probe
-failure to fix — it is the fact the test exists to surface, and the failure
-message names the font. On the iOS 27.0 simulator runtime measured here, the
-five Latin faces and `PingFang SC` resolve; `Songti SC`, `Kaiti SC` and
-`Yuanti SC` do not (`UIFont.familyNames` on that runtime contains no CJK
-family beyond the four PingFang variants). Confirm with real touches whenever
-the reported set changes, since a missing face falls back to the system font
-silently rather than erroring, and a screenshot is the only way to see that.
+`testFontFamiliesAvailableOnSystem` checks that UIKit resolves the five named previews: Georgia, Times New Roman, Palatino, Avenir Next and Helvetica. System and Original Book Font use the interface font for their rows.
 
 `testGeneralThemeAndBrackets` opens Settings → General with real touches,
 photographs it, opens the Theme menu (#33) and requires Light, Dark and Match
@@ -50,28 +36,9 @@ to downloads` and a confirmation titled `Delete all audio?` naming a
 size. It always cancels — this mode never deletes saved audio — and a saved
 SQLite byte count taken before and after confirms nothing was removed.
 
-`testFontsPageListAndBackButton` opens 仙逆's actions drawer, Appearance, then
-Font, and requires all eleven rows (`Original Book Font` through `圆体`),
-exactly one checked, and that the back button returns to Appearance rather
-than closing the drawer. It photographs the list at the top and scrolled.
-Whether the four Chinese rows are actually visually distinct is not something
-XCTest can assert; read the attached screenshot against
-`testFontFamiliesAvailableOnSystem`'s log.
+The font methods attach to an open, paused English reading page or open the short English fixture from the Library. Stage a paragraph with visible Latin letters. `testFontsPageListAndBackButton` checks the seven rows in order, the single checked row, and Back to Appearance. The font methods return to the reader by dismissing Document actions with its grabber.
 
-`testFontSelectionChangesReadingPage` (仙逆) and
-`testLatinFontChangesEnglishReadingPage` (the English fixture) each pick a
-sequence of fonts through the same drawer and photograph the reading page
-after every pick, ending back at `Original Book Font`. Neither asserts a
-visual difference — that is also a screenshot-reading task — but a same-sized
-crop diffed across screenshots (`ImageChops.difference` on the exported PNGs)
-is a decisive way to tell a real font change from a coincidence of line
-wrapping: on the measured run, `Times New Roman` and `Original Book Font`
-were pixel-identical on the English fixture (that fixture's EPUB carries no
-CSS of its own, so "follow the document" is WebKit's bare default, which
-happened to already be Times), while `Georgia` differed from both by a wide
-margin. The same diff against 仙逆's `楷体` and `Original Book Font` crops was
-small and, on inspection, explained by sub-pixel/scroll noise rather than a
-font change — consistent with `Kaiti SC` being absent from this runtime.
+`testFontSelectionChangesReadingPage` selects Georgia and Helvetica. `testLatinFontChangesEnglishReadingPage` selects Times New Roman and Georgia. Each verifies the selected row and the Font value, captures the unobscured page after every choice, and restores the prior font. Compare the same English passage in the screenshot attachments to verify that the letters change. The original text of a document can already be set in one of the offered fonts.
 
 To verify the `serif`/`sans` id migration, terminate the app, edit the
 on-device `settings.json` (`Paths.document`, reachable on the simulator via

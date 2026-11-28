@@ -6,6 +6,7 @@ import { type Appearance, DEFAULT_APPEARANCE } from '../../src/renderer/highligh
 
 vi.mock('react-native', () => ({
   View: 'View', Text: 'Text', Pressable: 'Pressable',
+  useWindowDimensions: () => ({ fontScale: 1 }),
   StyleSheet: { create: (styles: unknown) => styles },
   AppState: { addEventListener: () => ({ remove() {} }) },
 }));

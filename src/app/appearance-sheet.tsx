@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { type Appearance, READING_FONTS, stepFontSize, stepMargins, TEXT_ALIGNMENTS, type TextAlignment } from '../renderer/highlighter';
 import { type Choice, INK, useAccent } from './controls';
 import { Drawer, DrawerChevron, DrawerMenuRow, DrawerRow, DrawerRowText, DrawerRowValue, DrawerScroll, useDrawerColours } from './drawer';
@@ -73,10 +73,13 @@ export function AppearanceControls({ appearance, onChange, onFonts, onHighlight,
   appearance: Appearance; onChange(next: Appearance): void; onFonts(): void; onHighlight(): void; active?: boolean;
 }) {
   const chosen = READING_FONTS.find((font) => font.id === appearance.font)?.label ?? ORIGINAL_FONT;
+  const { fontScale } = useWindowDimensions();
+  const largeText = fontScale > 1.5;
   return <DrawerScroll>
     <DrawerRow onPress={onFonts} accessibilityLabel={`Font, ${chosen}`}
-      accessory={<><DrawerRowValue>{chosen}</DrawerRowValue><DrawerChevron /></>}>
+      accessory={<>{!largeText && <DrawerRowValue>{chosen}</DrawerRowValue>}<DrawerChevron /></>}>
       <DrawerRowText>Font</DrawerRowText>
+      {largeText && <DrawerRowText style={styles.fontValue}>{chosen}</DrawerRowText>}
     </DrawerRow>
     <StepperRow label="Font Size" name="font size" value={appearance.size} step={stepFontSize}
       onStep={(size) => onChange({ ...appearance, size })} />
@@ -132,8 +135,9 @@ export function AppearanceSheet(props: { visible: boolean; onClose(): void; docu
 
 const styles = StyleSheet.create({
   // Over the row's padding, so the row stays 52 pt, as the phone's Stepper row is.
-  stepper: { alignItems: 'center', borderRadius: STEPPER.height / 2, flexDirection: 'row', height: STEPPER.height },
-  step: { alignItems: 'center', height: STEPPER.height, justifyContent: 'center', width: STEPPER.half },
+  stepper: { alignItems: 'center', borderRadius: 999, flexDirection: 'row', minHeight: STEPPER.height },
+  step: { alignItems: 'center', alignSelf: 'stretch', minHeight: STEPPER.height, justifyContent: 'center', width: STEPPER.half },
+  fontValue: { color: INK.secondary },
   ended: { opacity: 0.3 },
   // The drawer's row, with the menu's host between its insets rather than across them.
   number: { ...drawerRowText(false), color: INK.text, fontVariant: ['tabular-nums'], minWidth: 24, textAlign: 'center' },

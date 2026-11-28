@@ -7,7 +7,7 @@ import XCTest
 /// Never presses Play; only pauses if a reading was already active.
 final class GeneralFontsProbe: XCTestCase {
   let shortTitle = "A Short Test of Reading Aloud"
-  let chineseTitle = "仙逆"
+  let previewFaces = ["Georgia", "Times New Roman", "Palatino", "Avenir Next", "Helvetica"]
 
   func capture(_ name: String, _ app: XCUIApplication) {
     let tree = XCTAttachment(string: app.debugDescription)
@@ -32,25 +32,10 @@ final class GeneralFontsProbe: XCTestCase {
     !UIFont.fontNames(forFamilyName: name).isEmpty || UIFont(name: name, size: 12) != nil
   }
 
-  /// No UI at all: whether the nine named `preview` faces exist on this
-  /// simulator's system font registry. A missing face is exactly the silent
-  /// fallback `highlighter.ts` warns `preview` cannot promise against.
+  /// Every named preview in the Fonts list must resolve through UIKit.
   func testFontFamiliesAvailableOnSystem() {
-    let latin = ["Georgia", "Times New Roman", "Palatino", "Avenir Next", "Helvetica"]
-    let chinese = ["PingFang SC", "Songti SC", "Kaiti SC", "Yuanti SC"]
-    let cjkFamilies = UIFont.familyNames.filter { family in
-      ["song", "kai", "yuan", "ping", "hei", "ming", "cjk", "sc", "tc"].contains { family.lowercased().contains($0) }
-    }.sorted()
-    print("FONT-CHECK all CJK-ish family names on this system: \(cjkFamilies)")
-    for name in latin {
-      let known = systemKnows(name)
-      print("FONT-CHECK latin \(name): \(known ? "resolves" : "MISSING")")
-      XCTAssertTrue(known, "Latin preview face '\(name)' does not resolve on this simulator; its row would silently fall back to the system font.")
-    }
-    for name in chinese {
-      let known = systemKnows(name)
-      print("FONT-CHECK chinese \(name): \(known ? "resolves" : "MISSING")")
-      XCTAssertTrue(known, "Chinese preview face '\(name)' does not resolve on this simulator; its row would silently fall back to the system font.")
+    for name in previewFaces {
+      XCTAssertTrue(systemKnows(name), "Missing font preview: \(name)")
     }
   }
 
@@ -216,126 +201,90 @@ final class GeneralFontsProbe: XCTestCase {
     top.press(forDuration: 0.15, thenDragTo: bottom)
   }
 
-  /// #12: the Fonts page inside the actions drawer — the full list, a check
-  /// on the current one, and that Back returns to Appearance rather than
-  /// closing the drawer.
-  func testFontsPageListAndBackButton() throws {
+  /// Attach to the staged English reading page, or open the short fixture from the Library.
+  private func fontReader() throws -> XCUIApplication {
     let app = XCUIApplication(bundleIdentifier: "top.xujialiu.openreader")
-    app.terminate(); app.launch()
+    app.activate()
+    let more = app.buttons["More actions"]
+    if !more.exists {
+      let book = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", shortTitle + ",")).firstMatch
+      try require(book)
+      book.tap()
+    }
+    try require(more)
+    return app
+  }
 
-    let book = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", chineseTitle + ",")).firstMatch
-    XCTAssertTrue(book.waitForExistence(timeout: 10))
-    book.tap()
-    XCTAssertTrue(app.buttons["Choose a Voice"].waitForExistence(timeout: 15), "Document did not reach the reader")
-    if app.buttons["Pause"].exists { app.buttons["Pause"].tap() }
+  private func require(_ element: XCUIElement) throws {
+    _ = try XCTUnwrap(element.waitForExistence(timeout: 8) ? element : nil, "Missing \(element)")
+  }
 
+  private func openFonts(_ app: XCUIApplication) throws {
     app.buttons["More actions"].tap()
-    XCTAssertTrue(app.buttons["Appearance"].waitForExistence(timeout: 3))
-    app.buttons["Appearance"].tap()
-    let fontRow = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Font,'")).firstMatch
-    XCTAssertTrue(fontRow.waitForExistence(timeout: 3))
+    let appearance = app.buttons["Appearance"]
+    try require(appearance)
+    appearance.tap()
+    let fontRow = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Font, '")).firstMatch
+    try require(fontRow)
     fontRow.tap()
+    try require(app.buttons["Back from Fonts"])
+  }
 
-    XCTAssertTrue(app.buttons["Back from Fonts"].waitForExistence(timeout: 3), "Fonts must open with a back button, not as a second drawer")
-    let names = ["Original Book Font", "System", "Georgia", "Times New Roman", "Palatino", "Avenir Next", "Helvetica", "苹方", "宋体", "楷体", "圆体"]
-    for name in names {
-      XCTAssertTrue(app.buttons[name].waitForExistence(timeout: 3), "Fonts list is missing '\(name)'")
-    }
-    let selected = app.buttons.matching(NSPredicate(format: "selected == true"))
-    XCTAssertEqual(selected.count, 1, "Exactly one font row must carry the check")
-    print("FONTS-PAGE current selection: \(selected.count == 1 ? selected.firstMatch.label : "none")")
-    capture("fonts-page-1-top", app)
+  private func dismissAppearance(_ app: XCUIApplication) throws {
+    let back = app.buttons["Back from Appearance"]
+    try require(back)
+    back.tap()
+    try require(app.buttons["Appearance"])
+    let grabber = app.buttons["Sheet Grabber"]
+    try require(grabber)
+    let start = grabber.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    start.press(forDuration: 0.15, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 340)))
+    XCTAssertTrue(grabber.waitForNonExistence(timeout: 5), "Document actions still cover the reading page")
+  }
 
-    app.swipeUp()
-    capture("fonts-page-2-scrolled", app)
-    XCTAssertTrue(app.buttons["楷体"].exists)
-    XCTAssertTrue(app.buttons["圆体"].exists)
-
+  func testFontsPageListAndBackButton() throws {
+    let app = try fontReader()
+    try openFonts(app)
+    let list = app.scrollViews.containing(.button, identifier: "Original Book Font").firstMatch
+    try require(list)
+    let rows = list.buttons.allElementsBoundByIndex
+    XCTAssertEqual(rows.map(\.label), ["Original Book Font", "System"] + previewFaces)
+    XCTAssertEqual(rows.filter(\.isSelected).count, 1)
+    capture("fonts-page", app)
     app.buttons["Back from Fonts"].tap()
-    XCTAssertTrue(app.buttons["Increase font size"].waitForExistence(timeout: 3), "Back must return to Appearance")
-    XCTAssertFalse(app.buttons["Back from Fonts"].exists, "The drawer must no longer show the Fonts back button")
-    XCTAssertTrue(fontRow.exists, "Appearance's Font row must still be present after Back")
-    capture("fonts-page-3-back-at-appearance", app)
-    app.buttons["Close Appearance"].tap()
+    try require(app.buttons["Increase font size"])
+    XCTAssertFalse(app.buttons["Back from Fonts"].exists)
+    capture("fonts-back-at-appearance", app)
+    try dismissAppearance(app)
   }
 
-  /// #12: picking a font actually changes the reading page. 楷体 on the
-  /// Chinese fixture, then Georgia, then back to Original Book Font.
+  private func photographFonts(_ names: [String]) throws {
+    let app = try fontReader()
+    try openFonts(app)
+    let current = app.buttons.matching(NSPredicate(format: "selected == true AND label IN %@",
+      ["Original Book Font", "System"] + previewFaces)).firstMatch
+    try require(current)
+    let original = current.label
+    for (index, name) in (names + [original]).enumerated() {
+      if index > 0 { try openFonts(app) }
+      let row = app.buttons[name]
+      try require(row)
+      row.tap()
+      let selected = NSPredicate(format: "selected == true")
+      XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: selected, object: row)], timeout: 3), .completed)
+      app.buttons["Back from Fonts"].tap()
+      try require(app.buttons["Font, " + name])
+      try dismissAppearance(app)
+      capture("reading-\(index)-\(name)", app)
+    }
+  }
+
   func testFontSelectionChangesReadingPage() throws {
-    let app = XCUIApplication(bundleIdentifier: "top.xujialiu.openreader")
-    app.terminate(); app.launch()
-
-    let book = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", chineseTitle + ",")).firstMatch
-    XCTAssertTrue(book.waitForExistence(timeout: 10))
-    book.tap()
-    XCTAssertTrue(app.buttons["Choose a Voice"].waitForExistence(timeout: 15), "Document did not reach the reader")
-    if app.buttons["Pause"].exists { app.buttons["Pause"].tap() }
-    capture("reading-1-baseline", app)
-
-    func chooseFont(_ name: String, _ shot: String) {
-      app.buttons["More actions"].tap()
-      XCTAssertTrue(app.buttons["Appearance"].waitForExistence(timeout: 3))
-      app.buttons["Appearance"].tap()
-      let fontRow = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Font,'")).firstMatch
-      XCTAssertTrue(fontRow.waitForExistence(timeout: 3))
-      fontRow.tap()
-      XCTAssertTrue(app.buttons[name].waitForExistence(timeout: 3))
-      app.buttons[name].tap()
-      XCTAssertTrue(app.buttons["Back from Fonts"].waitForExistence(timeout: 3))
-      app.buttons["Back from Fonts"].tap()
-      XCTAssertTrue(app.buttons["Close Appearance"].waitForExistence(timeout: 3))
-      app.buttons["Close Appearance"].tap()
-      XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
-        predicate: NSPredicate(format: "exists == false"), object: app.buttons["Close Appearance"])], timeout: 3), .completed)
-      Thread.sleep(forTimeInterval: 0.3)
-      capture(shot, app)
-    }
-
-    chooseFont("楷体", "reading-2-kaiti")
-    chooseFont("Georgia", "reading-3-georgia")
-    chooseFont("Original Book Font", "reading-4-original-restored")
+    try photographFonts(["Georgia", "Helvetica"])
   }
 
-  /// #12, Latin control: confirms `appearanceCss` actually reaches the WebView
-  /// when the named face is present on the system (Georgia resolves per
-  /// `testFontFamiliesAvailableOnSystem`), using the English fixture since the
-  /// Chinese one carries no Latin runs in its opening chapter. Isolates whether
-  /// a same-looking Chinese reading page (see `testFontSelectionChangesReadingPage`)
-  /// is the CSS pipeline or the simulator's missing CJK faces.
   func testLatinFontChangesEnglishReadingPage() throws {
-    let app = XCUIApplication(bundleIdentifier: "top.xujialiu.openreader")
-    app.terminate(); app.launch()
-
-    let book = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", shortTitle + ",")).firstMatch
-    XCTAssertTrue(book.waitForExistence(timeout: 10))
-    book.tap()
-    XCTAssertTrue(app.buttons["Choose a Voice"].waitForExistence(timeout: 15), "Document did not reach the reader")
-    if app.buttons["Pause"].exists { app.buttons["Pause"].tap() }
-    capture("latin-1-baseline", app)
-
-    func chooseFont(_ name: String, _ shot: String) {
-      app.buttons["More actions"].tap()
-      XCTAssertTrue(app.buttons["Appearance"].waitForExistence(timeout: 3))
-      app.buttons["Appearance"].tap()
-      let fontRow = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Font,'")).firstMatch
-      XCTAssertTrue(fontRow.waitForExistence(timeout: 3))
-      fontRow.tap()
-      XCTAssertTrue(app.buttons[name].waitForExistence(timeout: 3))
-      app.buttons[name].tap()
-      XCTAssertTrue(app.buttons["Back from Fonts"].waitForExistence(timeout: 3))
-      app.buttons["Back from Fonts"].tap()
-      XCTAssertTrue(app.buttons["Close Appearance"].waitForExistence(timeout: 3))
-      app.buttons["Close Appearance"].tap()
-      XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
-        predicate: NSPredicate(format: "exists == false"), object: app.buttons["Close Appearance"])], timeout: 3), .completed)
-      Thread.sleep(forTimeInterval: 0.3)
-      capture(shot, app)
-    }
-
-    chooseFont("Georgia", "latin-2-georgia")
-    chooseFont("Times New Roman", "latin-3-times")
-    chooseFont("Helvetica", "latin-4-helvetica")
-    chooseFont("Original Book Font", "latin-5-original-restored")
+    try photographFonts(["Times New Roman", "Georgia"])
   }
 
   /// ADR/#12 migration: a settings.json written by an older version with
