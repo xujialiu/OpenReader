@@ -2,7 +2,7 @@
 
 The first version shipped in [issue #370](https://github.com/xujialiu/OpenReader/issues/370). The three-tab lookup Drawer described below is the design for [issue #372](https://github.com/xujialiu/OpenReader/issues/372).
 
-The first version is for a reader who wants to keep a word or passage, then find it again after reopening the book. A Saved Highlight keeps the selected words marked on the page. Each Document has its own list of Saved Highlights, with a way back to the words in context. Writing a note about a passage is deferred.
+The first version is for a reader who wants to keep a word or passage, then find it again after reopening the book. A Saved Highlight keeps the selected words marked on the page. Each Document has its own list of Saved Highlights, with a way back to the words in context. Written Notes were deferred from that version.
 
 A single excerpt can span sentences and paragraphs within a chapter, so a question at the end of one paragraph and its answer in the next can be kept together. To keep text on both sides of a chapter boundary, the reader makes a separate selection in each chapter.
 
@@ -12,7 +12,7 @@ By default, a long press still opens the lookup result immediately. A reader who
 
 Dictionary, Translate and Highlight each have a tab, in that order. A new selection of one word opens the reader's Preferred Lookup Mode, including when the word is inside a Saved Highlight. A selection of several words opens Translate. Choosing Highlight leaves that lookup preference in place for the next selection.
 
-Switching tabs keeps the Drawer at its current height. Highlight shows a single row of five coloured circles directly below the tabs, followed by the words being edited.
+Switching tabs keeps the Drawer at its current height. Highlight shows a single row of five coloured circles directly below the tabs. The original version repeated the selected passage beneath the colours.
 
 The selection and copying changes in this section are the design for [issue #376](https://github.com/xujialiu/OpenReader/issues/376). A long press on Document text opens the Drawer directly. The reader can still drag the selection handles. Both the phone’s selection menu and OpenReader’s floating selection menu are hidden.
 
@@ -24,6 +24,16 @@ Long-press lookup starts on for a new reader and keeps the reader’s saved choi
 
 Selecting text for a highlight follows the same Pause reading during lookup preference as selecting it for a definition. With the preference on, the long press pauses ongoing speech even when immediate lookup is off. The reader presses Play to resume. With the preference off, speech continues and the page holds the selected words in view while the reader adjusts or colours them. When selection and lookup are both closed, a page that was following the voice returns to it and a reader who was browsing stays in place.
 
+## Writing a Note
+
+Each Note belongs to one Saved Highlight. **Add note** sits immediately to the right of **Copy selected** in Highlight, including the Highlight Drawer that opens directly with Long-press lookup off. With all five colours unselected, **Add note** is disabled. Choosing a colour saves the highlight and enables the button. Dictionary and Translate have the single **Copy selected** footer.
+
+One tap on **Add note** brings up the tall, rounded Note editor and the phone’s software keyboard together, as in Books. The caret is already in the multiline writing area, ready for the first word. At the top left, **Note** and a quieter local time sit on the same line. A round checkmark at the top right finishes the edit. Below the header, the original words appear in quieter type with a vertical bar in the passage’s colour. The writing starts directly beneath the quote. An empty field reads **Add a note...**. In dark appearance the Drawer is charcoal and the button is white with a dark checkmark. [Apple Books guide](https://support.apple.com/guide/iphone/iph17bf340c1/ios)
+
+The checkmark saves the Note and returns to Highlight. The Note appears beneath the five colours. Pressing **Add note** again opens the existing writing for editing. A passage without a Note leaves this space empty. Clearing the field and pressing the checkmark removes the Note and keeps the mark. Tapping the × on the selected colour removes the highlight and its Note immediately.
+
+On the reading page, a folded corner at the upper right of the marked passage identifies a Note. A mark spanning several lines has one folded corner, at the end of the passage. Clearing the Note removes the fold. [Issue #385](https://github.com/xujialiu/OpenReader/issues/385)
+
 ## Choosing a colour
 
 With Long-press lookup on, pressing the Highlight tab saves the passage immediately and shows the colour choices. The first such highlight is yellow. The next uses the last colour chosen. The five colours, in order, are yellow, green, pink, purple and blue.
@@ -34,15 +44,15 @@ In the book's Highlights list, choosing a colour closes the palette. Tapping out
 
 ## Editing a saved passage
 
-With Long-press lookup on, long-pressing a word inside a Saved Highlight selects that word for lookup. Opening Highlight expands the selection handles to the whole saved passage. For example, looking up “cloud” inside a yellow “white cloud” and then opening Highlight puts the handles around “white cloud”, shows those words below the palette and marks yellow with a ×.
+With Long-press lookup on, long-pressing a word inside a Saved Highlight selects that word for lookup. Opening Highlight expands the selection handles to the whole saved passage. For example, looking up “cloud” inside a yellow “white cloud” and then opening Highlight puts the handles around “white cloud” and marks yellow with a ×.
 
 With Long-press lookup off, pressing “cloud” in that same passage opens Highlight directly with “white cloud” selected and yellow marked with a ×. The reader can copy the full passage, change its colour, drag a handle to edit its range or tap the × to remove it.
 
 If the reader highlights “white cloud” and then “cloud soil”, both excerpts stay in the list with their original text and colour. On the page, “cloud” shows the colour of the more recently created highlight. Removing that highlight reveals the earlier colour. Selecting the exact same range again opens the existing highlight for editing.
 
-A long press on “cloud” targets the visible, more recently saved “cloud soil”. The edit controls show that full excerpt so the reader can check what will change. The earlier excerpt can be reached from its visible words or directly from the list.
+A long press on “cloud” targets the visible, more recently saved “cloud soil”. In Highlight, the handles surround the full excerpt so the reader can check what will change. The earlier excerpt can be reached from its visible words or directly from the list.
 
-While editing a Saved Highlight in the Highlight tab, dragging its handles changes the passage being kept. If the reader adjusts “white cloud” to “cloud soil”, releasing the handles moves the original mark to “cloud soil” in its existing colour. Its entry in Highlights now reads “cloud soil”. If another mark already covers exactly that range, the two become one entry in the colour of the mark being edited. A partial overlap keeps both entries.
+While editing a Saved Highlight in the Highlight tab, dragging its handles changes the passage being kept. If the reader adjusts “white cloud” to “cloud soil”, releasing the handles moves the original mark to “cloud soil” in its existing colour. Its entry in Highlights now reads “cloud soil”. If another mark already covers exactly that range, the two become one entry in the colour of the mark being edited. Its Note keeps any writing from either mark. Two different Notes appear as separate paragraphs, starting with the writing on the mark being moved. A partial overlap keeps both entries.
 
 ## When speech reaches a saved passage
 

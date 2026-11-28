@@ -961,9 +961,9 @@ export function ReadingView({
         onSleep={sleep.choose}
       /> : null}
 
-      <SavedHighlights document={document.identity.id} bridge={reading.bridge} lookup={lookup} contents={contents}
+      <SavedHighlights key={document.identity.id} document={document.identity.id} bridge={reading.bridge} lookup={lookup} contents={contents}
         anchors={status.anchors} listOpen={!!highlightList} closeList={closeHighlights}
-        renderLookup={(onHighlight, highlightContent) => <LookupDrawer onHighlight={onHighlight} highlightContent={highlightContent}
+        renderLookup={(highlight) => <LookupDrawer {...highlight}
           lookup={lookup} service={settings.lookup.service}
           onService={(service) => setSettings((was) => ({ ...was, lookup: { ...was.lookup, service } }))} />} />
 

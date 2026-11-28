@@ -220,6 +220,10 @@ _Avoid_: export, send
 A passage the reader deliberately marks in a Document to find and read again.
 _Avoid_: spoken-word highlight, bookmark
 
+**Note**:
+The reader’s own words about a Saved Highlight in a Document.
+_Avoid_: excerpt, Debug Note
+
 **Reading Position**:
 The sentence in a document the owner returns to, on this device or another.
 One per document, held as a Locator and a Text Anchor together, not a list of

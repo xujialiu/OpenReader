@@ -7,8 +7,9 @@ import type { ReaderBridge } from '../renderer/reader-bridge';
 import { INK, useBorders } from './controls';
 import { Drawer, DrawerFooter, DrawerList } from './drawer';
 import { Icon } from './icon';
+import type { HighlightTab } from './lookup-drawer';
 import { SelectionButton } from './selection-button';
-import { colourHighlight, moveHighlight, readHighlights, removeHighlights, restoreHighlight, saveHighlight } from './saved-highlight-store';
+import { colourHighlight, moveHighlight, readHighlights, removeHighlights, restoreHighlight, saveHighlight, saveHighlightNote } from './saved-highlight-store';
 import { TEXT } from './text-styles';
 import type { LookupHandle } from './use-lookup';
 import { useRowSweep } from './use-sweep';
@@ -104,7 +105,7 @@ function HighlightsList({ marks, close, browse, recolour, remove, undo, overlay 
 export function SavedHighlights({ document, lookup, bridge, contents, anchors, listOpen, closeList, renderLookup }: {
   document: string; lookup: LookupHandle; bridge: ReaderBridge; contents: Contents;
   anchors: ReadonlyMap<number, ReadonlyMap<string, number>>; listOpen: boolean; closeList?(): void;
-  renderLookup(onHighlight: () => void, highlightContent: ReactNode): ReactNode;
+  renderLookup(tab: HighlightTab): ReactNode;
 }) {
   const [marks, setMarks] = useState<SavedHighlight[]>([]);
   const [palette, setPalette] = useState<number | null>(null);
@@ -117,7 +118,9 @@ export function SavedHighlights({ document, lookup, bridge, contents, anchors, l
     try { refresh(); } catch (error) { Alert.alert('Could not read highlights', String(error)); }
   }, [refresh]);
   const publish = bridge.setSavedHighlights;
-  useEffect(() => { publish(marks); }, [marks, publish]);
+  useEffect(() => {
+    publish(marks.map(({ id, section, cfi, text, colour, note }) => ({ id, section, cfi, text, colour, hasNote: !!note })));
+  }, [marks, publish]);
   useEffect(() => {
     if (!removed) return;
     const timer = setTimeout(() => setRemoved(null), 6000);
@@ -191,11 +194,16 @@ export function SavedHighlights({ document, lookup, bridge, contents, anchors, l
     }} />
   </View> : null;
   return <>
-    {renderLookup(openHighlight, <ScrollView contentContainerStyle={styles.highlightTab}>
-      {location && !crossesChapter ? <HighlightColours inline selected={edited?.colour} choose={chooseInlineColour} /> :
-        <DrawerFooter>Select a passage within one chapter.</DrawerFooter>}
-      <Text style={styles.passage}>{edit?.expandingTo ? edited?.text : lookup.selection?.text}</Text>
-    </ScrollView>)}
+    {renderLookup({
+      onHighlight: openHighlight,
+      noteTarget: location && !crossesChapter && !selecting && !edit?.expandingTo ? edited : undefined,
+      onSaveNote: (id, text, createdAt) => change(() => saveHighlightNote(document, id, text, createdAt)),
+      highlightContent: <ScrollView contentContainerStyle={styles.highlightTab}>
+        {location && !crossesChapter ? <HighlightColours inline selected={edited?.colour} choose={chooseInlineColour} /> :
+          <DrawerFooter>Select a passage within one chapter.</DrawerFooter>}
+        {edited?.note ? <Text selectable style={styles.passage}>{edited.note}</Text> : null}
+      </ScrollView>,
+    })}
     {listOpen ? <HighlightsList marks={marks} close={() => closeList?.()} overlay={colourPicker} undo={undo} recolour={setPalette} remove={remove}
       browse={(mark) => { closeList?.(); bridge.browse(mark.section, '', mark.cfi); }} /> : null}
     {palette !== null && listOpen ? <Pressable accessibilityLabel="Close colours"

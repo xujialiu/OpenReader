@@ -4,6 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Drawer } from '../../src/app/drawer';
 import { drawerDetentHeight } from '../../src/app/drawer-height';
+import { LookupDrawer } from '../../src/app/lookup-drawer';
+import type { LookupHandle } from '../../src/app/use-lookup';
+import type { SavedHighlight } from '../../src/core/document/saved-highlight';
 
 const screen = vi.hoisted(() => ({ width: 820, height: 1180, fontScale: 1, scale: 2 }));
 const platform = vi.hoisted(() => ({ OS: 'ios', isPad: true, isMacCatalyst: false, constants: { interfaceIdiom: 'pad' } }));
@@ -12,7 +15,7 @@ const settings = vi.hoisted(() => ({ drawerHeight: 50 }));
 vi.mock('react-native', () => ({
   Platform: platform,
   StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1 },
-  FlatList: 'FlatList', Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', View: 'View',
+  FlatList: 'FlatList', Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', TextInput: 'TextInput', View: 'View',
   useWindowDimensions: () => screen,
 }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => safeArea }));
@@ -31,6 +34,8 @@ vi.mock('../../src/app/controls', () => ({
   useAccent: () => ({ onMark: '#000', reading: '#000' }),
 }));
 vi.mock('../../src/app/icon', () => ({ Icon: 'Icon' }));
+vi.mock('expo-clipboard', () => ({}));
+vi.mock('../../src/app/translation-screen', () => ({ TRANSLATION_SERVICES: [] }));
 vi.mock('../../src/app/routes', () => ({ useShell: () => ({ settings }) }));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 let mounted: ReactTestRenderer | undefined;
@@ -44,6 +49,44 @@ beforeEach(() => {
   Object.assign(screen, { width: 820, height: 1180 });
   Object.assign(safeArea, { top: 24, bottom: 20, left: 0, right: 0 });
   settings.drawerHeight = 50;
+});
+
+it('mounts the focused Note field in the already-presented phone sheet and returns to the Highlight detent', async () => {
+  Object.assign(platform, { isPad: false, constants: { interfaceIdiom: 'phone' } });
+  Object.assign(screen, { width: 402, height: 874 });
+  const mark: SavedHighlight = { id: 1, section: 0, cfi: 'range', text: 'against', block: 0, offset: 0, endBlock: 0,
+    chapter: 'One', chapterKey: '1', colour: 'yellow', note: null, noteCreatedAt: null };
+  const lookup: LookupHandle = {
+    selection: { text: mark.text, mode: 'dictionary', selecting: false, attempt: 0, highlight: { id: mark.id } },
+    highlightOnly: true, result: null, error: null, audioError: null, loading: false, pronouncing: false,
+    close: vi.fn(), mode: vi.fn(), editHighlight: vi.fn(), retry: vi.fn(), pronounce: vi.fn(), stopPronunciation: vi.fn(),
+  };
+  const save = vi.fn(() => true);
+  await act(async () => { mounted = create(createElement(LookupDrawer, {
+    lookup, service: 'youdao', onService: vi.fn(), onHighlight: vi.fn(), highlightContent: null, noteTarget: mark, onSaveNote: save,
+  })); });
+  const sheet = view().root.findAll(node => String(node.type) === 'BottomSheet' && node.props.isPresented)[0];
+  const detents = () => sheet.findAll(node => String(node.type) === 'Group')[0].props.modifiers
+    .find((modifier: { detents?: unknown }) => modifier.detents);
+  const press = (label: string) => act(async () => {
+    view().root.findAll(node => String(node.type) === 'Pressable' && node.props.accessibilityLabel === label)[0].props.onPress();
+  });
+  const opening = detents().detents[0];
+  const group = sheet.findAll(node => String(node.type) === 'Group')[0];
+  const backgroundInteraction = () => group.props.modifiers.find((modifier: { interaction?: unknown }) => modifier.interaction);
+  const originalInteraction = backgroundInteraction();
+  await press('Add note');
+  expect(sheet.props.isPresented).toBe(true);
+  expect(detents().options.selection).toBe('large');
+  expect(backgroundInteraction()).toEqual(originalInteraction);
+  const input = sheet.findAll(node => String(node.type) === 'TextInput')[0];
+  expect(input.props.autoFocus).toBe(true);
+  await act(async () => input.props.onChangeText('One thought'));
+  await press('Done');
+  expect(save).toHaveBeenCalledWith(1, 'One thought', expect.any(Number));
+  expect(sheet.props.isPresented).toBe(true);
+  expect(detents().options.selection).toEqual(opening);
+  expect(lookup.close).not.toHaveBeenCalled();
 });
 
 async function drawer(extra = {}) {

@@ -72,7 +72,7 @@ import {
 } from './messages';
 import { isPageLine, logFromPage } from './renderer-log';
 
-import type { SavedHighlight } from '../core/document/saved-highlight';
+import type { HighlightPaintMark } from '../core/document/saved-highlight';
 
 /**
  * The section epub.js has just rendered, and how long the document's spine is.
@@ -260,7 +260,7 @@ export interface ReaderBridge {
   setLookupEnabled(enabled: boolean): void;
   resumeFollowing(): void;
   releaseSelection(): void;
-  setSavedHighlights(marks: readonly SavedHighlight[]): void;
+  setSavedHighlights(marks: readonly HighlightPaintMark[]): void;
   expandSelection(from: string, to: string): void;
   onSelection(callback: (selection: SelectionMessage) => void): () => void;
   closeLookup(resumeFollow: boolean): void;
@@ -644,8 +644,8 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
     lookupEnabled.current = enabled;
     send({ kind: 'lookup', enabled });
   }, [send]);
-  const saved = useRef<readonly SavedHighlight[]>([]);
-  const setSavedHighlights = useCallback((marks: readonly SavedHighlight[]) => {
+  const saved = useRef<readonly HighlightPaintMark[]>([]);
+  const setSavedHighlights = useCallback((marks: readonly HighlightPaintMark[]) => {
     saved.current = marks;
     send({ kind: 'savedHighlights', marks });
   }, [send]);

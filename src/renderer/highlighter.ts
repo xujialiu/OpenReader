@@ -843,11 +843,13 @@ ${constants}
       while (group.firstChild) group.removeChild(group.firstChild);
       var range = doc.createRange();
       var colour = 'color-mix(in srgb,' + palette[one.mark.colour] + ' 40%,' + (THEME ? '${DARK_PAGE}' : '#fff') + ')';
+      var lastBox;
       pieces.forEach(function (piece) {
         range.setStart(piece[0], piece[1]);
         range.setEnd(piece[0], piece[2]);
         Array.from(range.getClientRects()).forEach(function (box) {
           if (!box.width || !box.height) return;
+          lastBox = box;
           var rect = doc.createElementNS(svgNamespace, 'rect');
           rect.setAttribute('x', String(box.left - origin.left));
           rect.setAttribute('y', String((piece[3] ? box.bottom - 1 : box.top) - origin.top));
@@ -858,6 +860,20 @@ ${constants}
           group.appendChild(rect);
         });
       });
+      if (one.mark.hasNote && lastBox) {
+        var right = lastBox.left + lastBox.width - origin.left;
+        var top = lastBox.top - origin.top;
+        var flap = Math.min(8, lastBox.height * 0.4);
+        var cutout = doc.createElementNS(svgNamespace, 'path');
+        cutout.setAttribute('d', 'M' + (right - flap) + ' ' + top + 'h' + flap + 'v' + flap + 'Z');
+        cutout.setAttribute('style', 'pointer-events:none!important;stroke:none!important;fill:' + (THEME ? '${DARK_PAGE}' : '#fff') + '!important');
+        group.appendChild(cutout);
+        var fold = doc.createElementNS(svgNamespace, 'path');
+        fold.setAttribute('data-note-fold', '');
+        fold.setAttribute('d', 'M' + (right - flap) + ' ' + top + 'l' + flap + ' ' + flap + 'h-' + flap + 'Z');
+        fold.setAttribute('style', 'pointer-events:none!important;stroke:none!important;fill:' + palette[one.mark.colour] + '!important');
+        group.appendChild(fold);
+      }
     });
   }
   var lookupEnabled = false;

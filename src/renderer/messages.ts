@@ -30,7 +30,7 @@
 
 import type { Block, BlockRole } from '../core/segmenter';
 
-import type { SavedHighlight, SelectionLocation } from '../core/document/saved-highlight';
+import type { HighlightPaintMark, SelectionLocation } from '../core/document/saved-highlight';
 
 /** The `type` of the Blocks message. Must not collide with `@epubjs-react-native/core`'s own `internalEvents`, or `View.js` swallows it instead of forwarding it to `onWebViewMessage`. */
 export const BLOCKS_MESSAGE = 'openreader:blocks';
@@ -677,7 +677,7 @@ export interface SnapshotMessage {
 
 export type HighlightMessage =
   | { kind: 'contentsPlace'; request: number }
-  | { kind: 'savedHighlights'; marks: readonly SavedHighlight[] }
+  | { kind: 'savedHighlights'; marks: readonly HighlightPaintMark[] }
   | { kind: 'prepare'; section: number }
   | LookupControlMessage
   | SnapshotMessage

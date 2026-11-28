@@ -1,17 +1,19 @@
-import { Pressable, StyleSheet, Text } from 'react-native';
+import { Pressable, StyleSheet, Text, type StyleProp, type ViewStyle } from 'react-native';
 import { INK } from './controls';
 import { DRAWER_LIST } from './drawer-list';
 import { TEXT } from './text-styles';
 
-type SelectionAction = { action: 'Copy'; copied: boolean } | { action: 'Delete' | 'Download'; count: number };
+type SelectionAction = { action: 'Copy'; copied: boolean } | { action: 'Add note' } | { action: 'Delete' | 'Download'; count: number };
 
-export function SelectionButton(props: SelectionAction & { disabled?: boolean; onPress(): void }) {
-  const inactive = !!props.disabled || (props.action !== 'Copy' && props.count === 0);
-  const label = props.action === 'Copy' ? (props.copied ? 'Copied' : 'Copy selected') : `${props.action} selected (${props.count})`;
+export function SelectionButton(props: SelectionAction & { disabled?: boolean; style?: StyleProp<ViewStyle>; onPress(): void }) {
+  const inactive = !!props.disabled || ('count' in props && props.count === 0);
+  let label: string = props.action;
+  if (props.action === 'Copy') label = props.copied ? 'Copied' : 'Copy selected';
+  if ('count' in props) label = `${props.action} selected (${props.count})`;
   const deleting = props.action === 'Delete';
   return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: inactive }}
     disabled={inactive} onPress={props.onPress} style={({ pressed }) => [
-      styles.button, deleting && styles.deleteButton, inactive && styles.disabled, pressed && styles.pressed,
+      styles.button, props.style, deleting && styles.deleteButton, inactive && styles.disabled, pressed && styles.pressed,
     ]}>
     <Text style={[styles.label, deleting && styles.deleteLabel]}>{label}</Text>
   </Pressable>;

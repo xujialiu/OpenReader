@@ -16,7 +16,12 @@ export interface SavedHighlight extends Passage {
   colour: HighlightColour;
   chapter: string;
   chapterKey: string;
+  note: string | null;
+  noteCreatedAt: number | null;
 }
+
+/** The reading page needs the fold, while the written Note belongs in the app. */
+export type HighlightPaintMark = Pick<SavedHighlight, 'id' | 'section' | 'cfi' | 'text' | 'colour'> & { hasNote: boolean };
 
 export interface SelectionLocation extends Passage {
   inside: number | null;

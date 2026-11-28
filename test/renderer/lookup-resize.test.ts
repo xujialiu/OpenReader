@@ -593,14 +593,21 @@ it('captures the range of the second occurrence and repaints it when its chapter
   f.choose();
   const location = f.messages().at(-1)?.location;
   expect(location).toMatchObject({ text: 'hope', section: 6, block: 0, offset: 10, endBlock: 0 });
-  const mark = { ...location, id: 1, colour: 'green', chapter: 'Six', chapterKey: 'six' };
+  const mark = { ...location, id: 1, colour: 'green', hasNote: true, chapter: 'Six', chapterKey: 'six' };
   f.page.send({ kind: 'savedHighlights', marks: [mark] });
   const rects = (doc: typeof f.first.doc) => Array.from(doc.getElementsByTagName('rect')) as Element[];
   expect(rects(f.first.doc).map(rect => rect.getAttribute('width'))).toEqual(['4']);
   const originalX = rects(f.first.doc)[0].getAttribute('x');
+  const folds = (doc: typeof f.first.doc) => Array.from(doc.getElementsByTagName('path') as ArrayLike<Element>)
+    .filter(path => path.hasAttribute('data-note-fold'));
+  expect(folds(f.first.doc)).toHaveLength(1);
   f.resize();
   const next = f.complete();
   expect(rects(next.doc).map(rect => rect.getAttribute('x'))).toEqual([originalX]);
+  expect(folds(next.doc)).toHaveLength(1);
+  f.page.send({ kind: 'savedHighlights', marks: [{ ...mark, hasNote: false }] });
+  expect(folds(next.doc)).toHaveLength(0);
+  expect(rects(next.doc)).toHaveLength(1);
   f.page.send({ kind: 'savedHighlights', marks: [] });
   expect(rects(next.doc)).toEqual([]);
 });

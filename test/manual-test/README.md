@@ -99,6 +99,10 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- A simulator runtime can contain a `Books.app` directory made up of resources alone. On the local iOS 26.5, 27.0 and 27.1 runtimes it has no main executable or Info.plist. Check the selected simulator with `simctl get_app_container` before planning an Apple Books UI comparison. For #385 the layout reference came from an iPhone screenshot.
+
+- An unfinalised simulator recording and repeated host “SpringBoard quit unexpectedly” alerts can come from the same guest display failure. For #385, the crash report’s `coalitionName` identified OpenReader1, and the first frames named `SimFramebuffer` in backboardd and `FBSDisplayMonitor` in SpringBoard. Stop the affected capture and its retry process, preserve the screenshots and follow the shared recovery limit. Shutting down that specific guest stopped its repeated SpringBoard reports.
+
 - **A recorded simulator content-size setting alone does not prove the app rendered at that size.** For an Appearance check, read back `simctl ui UDID content_size`, measure the native frames of the stepper numbers and inspect their glyphs. At the largest size the values can be below the opening sheet's viewport on a phone. Expand the sheet or scroll them into view before capturing or touching them.
 
 - **A visible reading page can be absent from XCTest's `app.webViews` query.** The Fonts probe failed this precondition on a rendered English fixture. Use the reader's More actions button to enter Appearance, assert the selected Font row and compare the same passage in the resulting screenshots.

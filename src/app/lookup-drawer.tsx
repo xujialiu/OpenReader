@@ -3,10 +3,12 @@ import { useEffect, useState } from 'react';
 import { Host, Picker, Text as SwiftText } from '@expo/ui/swift-ui';
 import { pickerStyle, tag } from '@expo/ui/swift-ui/modifiers';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import type { SavedHighlight } from '../core/document/saved-highlight';
 import type { LookupMode, TranslationService } from '../translation/settings';
 import { INK, useAccent } from './controls';
 import { DRAWER, Drawer, DrawerMenuRow } from './drawer';
 import { Icon } from './icon';
+import { NoteEditor } from './note-editor';
 import { SelectionButton } from './selection-button';
 import { TRANSLATION_SERVICES } from './translation-screen';
 import type { LookupHandle } from './use-lookup';
@@ -19,6 +21,13 @@ const LOOKUP_MODES: readonly { mode: LookupTab; label: string }[] = [
   { mode: 'translation', label: 'Translate' },
   { mode: 'highlight', label: 'Highlight' },
 ];
+
+export interface HighlightTab {
+  onHighlight(): void;
+  highlightContent: React.ReactNode;
+  noteTarget?: SavedHighlight;
+  onSaveNote(id: number, text: string, createdAt: number): boolean;
+}
 
 /**
  * The result of a Word Lookup or a Text Translation, on the shared drawer
@@ -37,22 +46,33 @@ const LOOKUP_MODES: readonly { mode: LookupTab; label: string }[] = [
  * centred where a title goes (the owner's Q51), in place of the switch the
  * app drew under a title. "Lookup" is what VoiceOver calls the control.
  */
-export function LookupDrawer({ lookup, service, onService, onHighlight, highlightContent }: {
-  onHighlight(): void; highlightContent: React.ReactNode; lookup: LookupHandle; service: TranslationService; onService(service: TranslationService): void;
+export function LookupDrawer({ lookup, service, onService, onHighlight, highlightContent, noteTarget, onSaveNote }: HighlightTab & {
+  lookup: LookupHandle; service: TranslationService; onService(service: TranslationService): void;
 }) {
+  const [writing, setWriting] = useState<SavedHighlight | null>(null);
   const selection = lookup.selection;
   const tab = lookup.highlightOnly || selection?.highlight ? 'highlight' : selection?.mode ?? 'dictionary';
-  return (
-    <Drawer visible={!!selection} title={lookup.highlightOnly ? 'Highlight' : 'Lookup'} selectionFooter onClose={() => lookup.close()}
-      heading={lookup.highlightOnly ? undefined : <LookupModes mode={tab} onMode={(next) => next === 'highlight' ? onHighlight() : lookup.mode(next)} />}>
+  const title = lookup.highlightOnly ? 'Highlight' : 'Lookup';
+  const close = () => { setWriting(null); lookup.close(); };
+  // Keep the native presentation alive: its window can accept keyboard focus
+  // as soon as the editor mounts, during the expansion to the large detent.
+  return <Drawer visible={!!selection || !!writing} editor={!!writing} title={writing ? 'Note' : title}
+    selectionFooter={!writing} onClose={close}
+    heading={lookup.highlightOnly ? undefined : <LookupModes mode={tab} onMode={(next) => next === 'highlight' ? onHighlight() : lookup.mode(next)} />}>
+    {writing ? <NoteEditor key={writing.id} mark={writing} onSave={(text, createdAt) => {
+      if (onSaveNote(writing.id, text, createdAt)) setWriting(null);
+    }} /> : <>
       {tab === 'highlight' ? highlightContent : lookup.selection ? <LookupResult lookup={lookup} service={service} onService={onService} /> : null}
       {selection ? <CopySelection key={JSON.stringify([selection.session, selection.location?.cfi ?? selection.text])}
-        text={selection.text} disabled={!!selection.highlight?.expandingTo} /> : null}
-    </Drawer>
-  );
+        text={selection.text} disabled={!!selection.highlight?.expandingTo} showNote={tab === 'highlight'} noteEnabled={!!noteTarget}
+        onNote={() => { if (noteTarget) setWriting(noteTarget); }} /> : null}
+    </>}
+  </Drawer>;
 }
 
-function CopySelection({ text, disabled }: { text: string; disabled: boolean }) {
+function CopySelection({ text, disabled, showNote, noteEnabled, onNote }: {
+  text: string; disabled: boolean; showNote: boolean; noteEnabled: boolean; onNote(): void;
+}) {
   const [feedback, setFeedback] = useState<'copied' | 'error' | null>(null);
   useEffect(() => {
     if (feedback !== 'copied') return;
@@ -65,7 +85,10 @@ function CopySelection({ text, disabled }: { text: string; disabled: boolean }) 
   };
   return <>
     {feedback === 'error' ? <Text style={styles.error}>Could not copy. Try again.</Text> : null}
-    <SelectionButton action="Copy" copied={feedback === 'copied'} disabled={disabled} onPress={copy} />
+    <View style={showNote ? styles.actions : undefined}>
+      <SelectionButton action="Copy" copied={feedback === 'copied'} disabled={disabled} onPress={copy} style={showNote && styles.paired} />
+      {showNote ? <SelectionButton action="Add note" disabled={!noteEnabled} onPress={onNote} style={styles.paired} /> : null}
+    </View>
   </>;
 }
 
@@ -127,6 +150,8 @@ function LookupResult({ lookup, service, onService }: {
   </View>;
 }
 const styles = StyleSheet.create({
+  actions: { flexDirection: 'row', gap: 10, marginHorizontal: DRAWER.row.inset },
+  paired: { flex: 1, marginHorizontal: 0, justifyContent: 'center' },
   drawer: { flex: 1 },
   modes: { alignSelf: 'stretch' },
   scroll: { flex: 1 },
