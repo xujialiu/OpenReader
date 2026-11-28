@@ -32,7 +32,7 @@ One tap on **Add note** brings up the tall, rounded Note editor and the phone’
 
 The checkmark saves the Note and returns to Highlight. The Note appears beneath the five colours. Pressing **Add note** again opens the existing writing for editing. A passage without a Note leaves this space empty. Clearing the field and pressing the checkmark removes the Note and keeps the mark. Tapping the × on the selected colour removes the highlight and its Note immediately.
 
-On the reading page, a folded corner at the upper right of the marked passage identifies a Note. A mark spanning several lines has one folded corner, at the end of the passage. Clearing the Note removes the fold. [Issue #385](https://github.com/xujialiu/OpenReader/issues/385)
+On the reading page and in the book’s Highlights list, a folded corner at the upper right of the coloured excerpt identifies a Note. A mark spanning several lines has one folded corner, at the end of the passage. The fold stays with the excerpt when selecting rows in the list. Clearing the Note removes the fold in both places. [Issue #385](https://github.com/xujialiu/OpenReader/issues/385)
 
 ## Choosing a colour
 

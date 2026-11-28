@@ -98,7 +98,7 @@
  * section document.
  */
 
-import { HIGHLIGHT_PALETTE } from '../core/document/saved-highlight';
+import { HIGHLIGHT_PALETTE, NOTE_FOLD } from '../core/document/saved-highlight';
 import { isPixelSize, PLAIN_BODY_TEXT_SIZE } from './body-text';
 import { EPUB_GUARDS_SOURCE } from './epub-guards';
 import { BAKED_LINE_POSITION, BAKED_SCROLLING, GLIDE_SOURCE } from './glide';
@@ -863,7 +863,7 @@ ${constants}
       if (one.mark.hasNote && lastBox) {
         var right = lastBox.left + lastBox.width - origin.left;
         var top = lastBox.top - origin.top;
-        var flap = Math.min(8, lastBox.height * 0.4);
+        var flap = Math.min(${NOTE_FOLD.maxSize}, lastBox.height * ${NOTE_FOLD.lineHeightFraction});
         var cutout = doc.createElementNS(svgNamespace, 'path');
         cutout.setAttribute('d', 'M' + (right - flap) + ' ' + top + 'h' + flap + 'v' + flap + 'Z');
         cutout.setAttribute('style', 'pointer-events:none!important;stroke:none!important;fill:' + (THEME ? '${DARK_PAGE}' : '#fff') + '!important');

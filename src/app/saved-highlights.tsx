@@ -6,6 +6,7 @@ import { HIGHLIGHT_PALETTE, type HighlightColour, type SavedHighlight } from '..
 import type { ReaderBridge } from '../renderer/reader-bridge';
 import { INK, useBorders } from './controls';
 import { Drawer, DrawerFooter, DrawerList } from './drawer';
+import { HighlightExcerpt } from './highlight-excerpt';
 import { Icon } from './icon';
 import type { HighlightTab } from './lookup-drawer';
 import { SelectionButton } from './selection-button';
@@ -86,9 +87,10 @@ function HighlightsList({ marks, close, browse, recolour, remove, undo, overlay 
               <Text accessibilityRole="header" style={styles.chapter}>{item.chapter}</Text> : null}
             <View style={styles.row}>
               <Pressable accessibilityRole={selected ? 'checkbox' : 'button'} accessibilityState={selected ? { checked } : undefined}
+                accessibilityLabel={item.note ? `${item.text}, has note` : item.text}
                 style={styles.excerpt} onPress={sweep.guard(() => selected ? toggle(String(item.id)) : browse(item))}>
                 {selected ? <View style={[styles.check, { borderColor: borders.line }]}>{checked ? <Icon name="check" color={INK.text} size={16} /> : null}</View> : null}
-                <Text style={styles.words}><Text style={{ backgroundColor: HIGHLIGHT_PALETTE[item.colour] + '66' }}>{item.text}</Text></Text>
+                <HighlightExcerpt mark={item} />
               </Pressable>
               {!selected ? <Pressable accessibilityRole="button" accessibilityLabel={`Actions for ${item.text}`} style={styles.more}
                 onPress={() => menu(item)}><Icon name="more" size={21} color={INK.text} /></Pressable> : null}
@@ -216,7 +218,6 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', paddingHorizontal: 16, alignItems: 'center' },
   check: { width: 21, height: 21, borderRadius: 11, borderWidth: 1, justifyContent: 'center', alignItems: 'center' },
   excerpt: { minHeight: 48, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 },
-  words: { ...TEXT.body, color: INK.text, flexShrink: 1 },
   chapter: { ...TEXT.subhead, color: INK.quiet, paddingHorizontal: 16, paddingTop: 12 },
   action: { minHeight: 44, paddingHorizontal: 10, justifyContent: 'center' },
   label: { ...TEXT.body, color: INK.text },
