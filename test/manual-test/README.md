@@ -99,6 +99,18 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- **`window.__openReaderHighlighter` lives on the WebView's outer window, not
+  inside a chapter iframe.** The walkthrough harness's `js` runs in the outer
+  window, so it dispatches `speak`, `hold`, `clear` and `savedHighlights`
+  directly. Reading `document.defaultView.__openReaderHighlighter` inside a
+  chapter's iframe returns `undefined` and a "no highlighter" answer even while
+  the program is loaded — the #386 verification lost a phase to this. Use the
+  outer function for dispatch, and use `rendition.getContents()` for a
+  chapter's DOM and geometry (the pattern in
+  `scrolling-and-theme/leading-strip-probe.js`). The highlighter's own
+  `post()` is the only path from an iframe back to React Native.
+
+
 - A simulator runtime can contain a `Books.app` directory made up of resources alone. On the local iOS 26.5, 27.0 and 27.1 runtimes it has no main executable or Info.plist. Check the selected simulator with `simctl get_app_container` before planning an Apple Books UI comparison. For #385 the layout reference came from an iPhone screenshot.
 
 - An unfinalised simulator recording and repeated host “SpringBoard quit unexpectedly” alerts can come from the same guest display failure. For #385, the crash report’s `coalitionName` identified OpenReader1, and the first frames named `SimFramebuffer` in backboardd and `FBSDisplayMonitor` in SpringBoard. Stop the affected capture and its retry process, preserve the screenshots and follow the shared recovery limit. Shutting down that specific guest stopped its repeated SpringBoard reports.
