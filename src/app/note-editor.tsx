@@ -1,3 +1,5 @@
+import { BottomSheet, Group, Host, RNHostView } from '@expo/ui/swift-ui';
+import { interactiveDismissDisabled, presentationBackground, presentationDetents, presentationDragIndicator } from '@expo/ui/swift-ui/modifiers';
 import { useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, type TextInputInstance, View } from 'react-native';
 import { HIGHLIGHT_PALETTE, type SavedHighlight } from '../core/document/saved-highlight';
@@ -6,7 +8,26 @@ import { DRAWER, useDrawerColours } from './drawer';
 import { Icon } from './icon';
 import { TEXT } from './text-styles';
 
-export function NoteEditor({ mark, onSave }: { mark: SavedHighlight; onSave(text: string, createdAt: number): void }) {
+export function NoteEditor({ mark, onSave, onDismiss }: {
+  mark: SavedHighlight; onSave(text: string, createdAt: number): boolean; onDismiss(): void;
+}) {
+  const { scheme } = useDrawerColours();
+  const [presented, setPresented] = useState(true);
+  // The anchor lives inside the lookup sheet. Keep the writing visible until
+  // the native dismissal finishes, including the last word committed by an IME.
+  return <Host style={styles.anchor} colorScheme={scheme}>
+    <BottomSheet isPresented={presented} onIsPresentedChange={setPresented} onDismiss={onDismiss}>
+      <Group modifiers={[presentationDetents(['large']), presentationDragIndicator('hidden'),
+        interactiveDismissDisabled(true), presentationBackground(scheme === 'dark' ? '#161618' : '#ffffff')]}>
+        <RNHostView><NoteForm mark={mark} onSave={(text, createdAt) => {
+          if (onSave(text, createdAt)) setPresented(false);
+        }} /></RNHostView>
+      </Group>
+    </BottomSheet>
+  </Host>;
+}
+
+function NoteForm({ mark, onSave }: { mark: SavedHighlight; onSave(text: string, createdAt: number): void }) {
   const { scheme } = useDrawerColours();
   const [createdAt] = useState(() => mark.noteCreatedAt ?? Date.now());
   const text = useRef(mark.note ?? '');
@@ -46,6 +67,7 @@ export function NoteEditor({ mark, onSave }: { mark: SavedHighlight; onSave(text
 }
 
 const styles = StyleSheet.create({
+  anchor: { position: 'absolute', bottom: 0, right: 0, width: 1, height: 1 },
   editor: { flex: 1, paddingHorizontal: DRAWER.button.side, paddingTop: DRAWER.header.top },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   title: { ...TEXT.headline, color: INK.text, flexShrink: 1, marginLeft: 10 },

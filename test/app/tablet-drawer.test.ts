@@ -51,7 +51,7 @@ beforeEach(() => {
   settings.drawerHeight = 50;
 });
 
-it('mounts the focused Note field in the already-presented phone sheet and returns to the Highlight detent', async () => {
+it('presents and dismisses the focused Note editor over the same Highlight Drawer (#386)', async () => {
   Object.assign(platform, { isPad: false, constants: { interfaceIdiom: 'phone' } });
   Object.assign(screen, { width: 402, height: 874 });
   const mark: SavedHighlight = { id: 1, section: 0, cfi: 'range', text: 'against', block: 0, offset: 0, endBlock: 0,
@@ -71,21 +71,29 @@ it('mounts the focused Note field in the already-presented phone sheet and retur
   const press = (label: string) => act(async () => {
     view().root.findAll(node => String(node.type) === 'Pressable' && node.props.accessibilityLabel === label)[0].props.onPress();
   });
-  const opening = detents().detents[0];
-  const group = sheet.findAll(node => String(node.type) === 'Group')[0];
-  const backgroundInteraction = () => group.props.modifiers.find((modifier: { interaction?: unknown }) => modifier.interaction);
-  const originalInteraction = backgroundInteraction();
+  const originalDetents = detents();
+  const footer = sheet.findAll(node => String(node.type) === 'Pressable' && node.props.accessibilityLabel === 'Copy selected')[0];
   await press('Add note');
+  const editor = sheet.findAll(node => node !== sheet && String(node.type) === 'BottomSheet')[0];
+  expect(editor.props.isPresented).toBe(true);
   expect(sheet.props.isPresented).toBe(true);
-  expect(detents().options.selection).toBe('large');
-  expect(backgroundInteraction()).toEqual(originalInteraction);
-  const input = sheet.findAll(node => String(node.type) === 'TextInput')[0];
+  expect(detents()).toEqual(originalDetents);
+  const input = editor.findAll(node => String(node.type) === 'TextInput')[0];
   expect(input.props.autoFocus).toBe(true);
   await act(async () => input.props.onChangeText('One thought'));
   await press('Done');
   expect(save).toHaveBeenCalledWith(1, 'One thought', expect.any(Number));
+  expect(editor.props.isPresented).toBe(false);
   expect(sheet.props.isPresented).toBe(true);
-  expect(detents().options.selection).toEqual(opening);
+  expect(detents()).toEqual(originalDetents);
+  await act(async () => editor.props.onDismiss());
+  const noted = { ...mark, note: 'One thought' };
+  await act(async () => view().update(createElement(LookupDrawer, {
+    lookup, service: 'youdao', onService: vi.fn(), onHighlight: vi.fn(), highlightContent: null, noteTarget: noted, onSaveNote: save,
+  })));
+  expect(sheet.findAll(node => node === footer)).toHaveLength(1);
+  await press('Edit note');
+  expect(sheet.findAll(node => String(node.type) === 'TextInput')[0].props.defaultValue).toBe('One thought');
   expect(lookup.close).not.toHaveBeenCalled();
 });
 

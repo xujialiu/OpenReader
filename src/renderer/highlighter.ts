@@ -744,7 +744,7 @@ ${constants}
     return parts;
   }
 
-  function createPaintLayer(doc, attribute, refresh) {
+  function paintSurface(doc, attribute, blend) {
     var svg = doc.createElementNS(svgNamespace, 'svg');
     svg.setAttribute('aria-hidden', 'true');
     svg.setAttribute('focusable', 'false');
@@ -752,6 +752,17 @@ ${constants}
     // selection handles and the section's flow all continue to belong to it.
     svg.setAttribute(attribute, '');
     doc.documentElement.appendChild(svg);
+    applyPaintStyle(svg, blend);
+    return svg;
+  }
+
+  function applyPaintStyle(svg, blend) {
+    var z = blend ? 2147483646 : 2147483647;
+    svg.setAttribute('style', 'position:absolute!important;top:0!important;left:0!important;width:1px!important;height:1px!important;overflow:visible!important;pointer-events:none!important;z-index:' + z + '!important;mix-blend-mode:' + (blend ? (THEME ? 'lighten' : 'darken') : 'normal') + '!important;');
+  }
+
+  function createPaintLayer(doc, attribute, refresh) {
+    var svg = paintSurface(doc, attribute, true);
     function reflow() {
       if (!layer.frame) layer.frame = window.requestAnimationFrame(function () {
         layer.frame = 0;
@@ -787,20 +798,29 @@ ${constants}
     savedRanges.set(doc, live);
     var layer = savedLayers.get(doc);
     if (!live.length) {
-      if (layer) layer.dispose();
+      if (layer) {
+        layer.lines.parentNode.removeChild(layer.lines);
+        layer.dispose();
+      }
       savedLayers.delete(doc);
       return;
     }
     if (!layer) {
       layer = createPaintLayer(doc, 'data-or-saved', function () { updateSavedSpeech(doc, true); });
+      // The translucent fills blend with the page to keep the letters legible.
+      // Draw the thin lines above both paint layers in the swatches' exact colours.
+      layer.lines = paintSurface(doc, 'data-or-saved-lines', false);
       savedLayers.set(doc, layer);
     }
     var svg = layer.svg;
     while (svg.firstChild) svg.removeChild(svg.firstChild);
+    while (layer.lines.firstChild) layer.lines.removeChild(layer.lines.firstChild);
     live.forEach(function (one) {
       one.group = doc.createElementNS(svgNamespace, 'g');
       one.group.setAttribute('data-mark', String(one.mark.id));
       svg.appendChild(one.group);
+      one.lines = doc.createElementNS(svgNamespace, 'g');
+      layer.lines.appendChild(one.lines);
     });
     updateSavedSpeech(doc, true);
   }
@@ -813,9 +833,7 @@ ${constants}
     var registry = registries.get(doc);
     var spoken = registry && (sentencePaints ? registry.utterance : wordPaints ? registry.word : null);
     var svg = layer.svg;
-    if (layoutChanged) {
-      svg.setAttribute('style', 'position:absolute!important;top:0!important;left:0!important;width:1px!important;height:1px!important;overflow:visible!important;pointer-events:none!important;z-index:2147483647!important;mix-blend-mode:' + (THEME ? 'lighten' : 'darken') + '!important;');
-    }
+    if (layoutChanged) applyPaintStyle(svg, true);
     var origin;
     savedRanges.get(doc).forEach(function (one) {
       var pieces = [];
@@ -841,6 +859,7 @@ ${constants}
       if (!origin) origin = svg.getBoundingClientRect();
       var group = one.group;
       while (group.firstChild) group.removeChild(group.firstChild);
+      while (one.lines.firstChild) one.lines.removeChild(one.lines.firstChild);
       var range = doc.createRange();
       var colour = 'color-mix(in srgb,' + palette[one.mark.colour] + ' 40%,' + (THEME ? '${DARK_PAGE}' : '#fff') + ')';
       var lastBox;
@@ -856,8 +875,8 @@ ${constants}
           rect.setAttribute('width', String(box.width));
           rect.setAttribute('height', String(piece[3] ? 1 : box.height));
           rect.setAttribute('style', 'pointer-events:none!important;stroke:none!important;fill:' +
-            (piece[3] ? (THEME ? '#fff' : '#222') : colour) + '!important');
-          group.appendChild(rect);
+            (piece[3] ? palette[one.mark.colour] : colour) + '!important');
+          (piece[3] ? one.lines : group).appendChild(rect);
         });
       });
       if (one.mark.hasNote && lastBox) {
@@ -2146,7 +2165,7 @@ ${constants}
     var group = isWord ? layer.word : layer.sentence;
     while (group.firstChild) group.removeChild(group.firstChild);
     if (pieces.length) {
-      layer.svg.setAttribute('style', 'position:absolute!important;top:0!important;left:0!important;width:1px!important;height:1px!important;overflow:visible!important;pointer-events:none!important;z-index:2147483647!important;mix-blend-mode:' + (THEME ? 'lighten' : 'darken') + '!important;');
+      applyPaintStyle(layer.svg, true);
       var level = isWord ? WORD : UTTERANCE;
       var colour = doc.defaultView.getComputedStyle(doc.documentElement, '::highlight(' + level + ')').backgroundColor;
       var origin = layer.svg.getBoundingClientRect();

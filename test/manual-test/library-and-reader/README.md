@@ -8,7 +8,7 @@ Prepare a disposable Saved Highlight and open its Note editor. Establish a visib
 python3 test/manual-test/library-and-reader/note-keyboard.py SIMULATOR_UDID NEW_OUTPUT_DIR
 ```
 
-The check touches Done and then Add note once. It requires a Note field and a keyboard key inside the window after that touch, and captures the native tree and screenshot. No typing, second touch or keyboard toggle is allowed during that opening. It checks the interaction on an already prepared selection.
+The check touches Done and then the passage’s Add note or Edit note button once. It requires a Note field and a keyboard key inside the window after that touch, and captures the native tree and screenshot. No typing, second touch or keyboard toggle is allowed during that opening. It checks the interaction on an already prepared selection.
 
 Inspect the screenshot for visible keycaps. The iOS QuickPath introduction can cover an in-window keyboard whose keys are already present in the accessibility tree. Dismiss its Continue button as setup and repeat the opening before judging the screenshot.
 

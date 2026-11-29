@@ -3,7 +3,7 @@ import { INK } from './controls';
 import { DRAWER_LIST } from './drawer-list';
 import { TEXT } from './text-styles';
 
-type SelectionAction = { action: 'Copy'; copied: boolean } | { action: 'Add note' } | { action: 'Delete' | 'Download'; count: number };
+type SelectionAction = { action: 'Copy'; copied: boolean } | { action: 'Add note' | 'Edit note' } | { action: 'Delete' | 'Download'; count: number };
 
 export function SelectionButton(props: SelectionAction & { disabled?: boolean; style?: StyleProp<ViewStyle>; onPress(): void }) {
   const inactive = !!props.disabled || ('count' in props && props.count === 0);

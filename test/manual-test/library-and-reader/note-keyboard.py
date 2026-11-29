@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""On a prepared, noted passage, verify the keyboard after one Add note touch."""
+"""Verify the keyboard on reopening a passage’s Note editor with one touch."""
 import argparse
 import json
 from pathlib import Path
@@ -40,12 +40,13 @@ def main():
     deadline = time.monotonic() + 8
     while time.monotonic() < deadline:
         tab = read_tree(args.udid)
-        if centre_of(tab, 'Add note') and not centre_of(tab, 'Done'):
+        action = 'Edit note' if centre_of(tab, 'Edit note') else 'Add note'
+        if centre_of(tab, action) and not centre_of(tab, 'Done'):
             break
     else:
         sys.exit('Setup: the Highlight tab did not return.')
-    if touch(args.udid, tab, 'Add note', False) != 0:
-        sys.exit('Setup: Add note was not touched.')
+    if touch(args.udid, tab, action, False) != 0:
+        sys.exit(f'Setup: {action} was not touched.')
     # Only observe from this point. Typing, touching the editor and toggling
     # the simulator keyboard would all invalidate the one-touch check.
     deadline = time.monotonic() + 5
@@ -57,8 +58,8 @@ def main():
     (args.output / 'after-one-touch.json').write_text(json.dumps(opened))
     subprocess.run(['xcrun', 'simctl', 'io', args.udid, 'screenshot', str(args.output / 'after-one-touch.png')], check=True)
     if not visible:
-        sys.exit('FAIL: Add note did not present the editor with on-screen keys.')
-    print('PASS: Done, then one Add note touch, presented the editor with on-screen keys.')
+        sys.exit(f'FAIL: {action} did not present the editor with on-screen keys.')
+    print(f'PASS: Done, then one {action} touch, presented the editor with on-screen keys.')
 
 
 if __name__ == '__main__':

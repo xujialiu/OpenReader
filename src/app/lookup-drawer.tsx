@@ -54,24 +54,19 @@ export function LookupDrawer({ lookup, service, onService, onHighlight, highligh
   const tab = lookup.highlightOnly || selection?.highlight ? 'highlight' : selection?.mode ?? 'dictionary';
   const title = lookup.highlightOnly ? 'Highlight' : 'Lookup';
   const close = () => { setWriting(null); lookup.close(); };
-  // Keep the native presentation alive: its window can accept keyboard focus
-  // as soon as the editor mounts, during the expansion to the large detent.
-  return <Drawer visible={!!selection || !!writing} editor={!!writing} title={writing ? 'Note' : title}
-    selectionFooter={!writing} onClose={close}
+  return <Drawer visible={!!selection || !!writing} title={title} selectionFooter onClose={close}
     heading={lookup.highlightOnly ? undefined : <LookupModes mode={tab} onMode={(next) => next === 'highlight' ? onHighlight() : lookup.mode(next)} />}>
-    {writing ? <NoteEditor key={writing.id} mark={writing} onSave={(text, createdAt) => {
-      if (onSaveNote(writing.id, text, createdAt)) setWriting(null);
-    }} /> : <>
-      {tab === 'highlight' ? highlightContent : lookup.selection ? <LookupResult lookup={lookup} service={service} onService={onService} /> : null}
-      {selection ? <CopySelection key={JSON.stringify([selection.session, selection.location?.cfi ?? selection.text])}
-        text={selection.text} disabled={!!selection.highlight?.expandingTo} showNote={tab === 'highlight'} noteEnabled={!!noteTarget}
-        onNote={() => { if (noteTarget) setWriting(noteTarget); }} /> : null}
-    </>}
+    {tab === 'highlight' ? highlightContent : selection ? <LookupResult lookup={lookup} service={service} onService={onService} /> : null}
+    {selection ? <CopySelection key={JSON.stringify([selection.session, selection.location?.cfi ?? selection.text])}
+      text={selection.text} disabled={!!selection.highlight?.expandingTo} showNote={tab === 'highlight'} noteTarget={noteTarget}
+      onNote={() => { if (noteTarget) setWriting(noteTarget); }} /> : null}
+    {writing ? <NoteEditor key={writing.id} mark={writing} onSave={(text, createdAt) => onSaveNote(writing.id, text, createdAt)}
+      onDismiss={() => setWriting(null)} /> : null}
   </Drawer>;
 }
 
-function CopySelection({ text, disabled, showNote, noteEnabled, onNote }: {
-  text: string; disabled: boolean; showNote: boolean; noteEnabled: boolean; onNote(): void;
+function CopySelection({ text, disabled, showNote, noteTarget, onNote }: {
+  text: string; disabled: boolean; showNote: boolean; noteTarget?: SavedHighlight; onNote(): void;
 }) {
   const [feedback, setFeedback] = useState<'copied' | 'error' | null>(null);
   useEffect(() => {
@@ -85,10 +80,10 @@ function CopySelection({ text, disabled, showNote, noteEnabled, onNote }: {
   };
   return <>
     {feedback === 'error' ? <Text style={styles.error}>Could not copy. Try again.</Text> : null}
-    <View style={showNote ? styles.actions : undefined}>
-      <SelectionButton action="Copy" copied={feedback === 'copied'} disabled={disabled} onPress={copy} style={showNote && styles.paired} />
-      {showNote ? <SelectionButton action="Add note" disabled={!noteEnabled} onPress={onNote} style={styles.paired} /> : null}
-    </View>
+    {showNote ? <View style={styles.actions}>
+      <View style={styles.column}><SelectionButton action="Copy" copied={feedback === 'copied'} disabled={disabled} onPress={copy} style={styles.paired} /></View>
+      <View style={styles.column}><SelectionButton action={noteTarget?.note ? 'Edit note' : 'Add note'} disabled={!noteTarget} onPress={onNote} style={styles.paired} /></View>
+    </View> : <SelectionButton action="Copy" copied={feedback === 'copied'} disabled={disabled} onPress={copy} />}
   </>;
 }
 
@@ -151,7 +146,8 @@ function LookupResult({ lookup, service, onService }: {
 }
 const styles = StyleSheet.create({
   actions: { flexDirection: 'row', gap: 10, marginHorizontal: DRAWER.row.inset },
-  paired: { flex: 1, marginHorizontal: 0, justifyContent: 'center' },
+  column: { flexGrow: 1, flexBasis: 0, minWidth: 0 },
+  paired: { flexGrow: 1, marginHorizontal: 0, justifyContent: 'center' },
   drawer: { flex: 1 },
   modes: { alignSelf: 'stretch' },
   scroll: { flex: 1 },

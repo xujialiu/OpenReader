@@ -99,17 +99,7 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
-- **`window.__openReaderHighlighter` lives on the WebView's outer window, not
-  inside a chapter iframe.** The walkthrough harness's `js` runs in the outer
-  window, so it dispatches `speak`, `hold`, `clear` and `savedHighlights`
-  directly. Reading `document.defaultView.__openReaderHighlighter` inside a
-  chapter's iframe returns `undefined` and a "no highlighter" answer even while
-  the program is loaded — the #386 verification lost a phase to this. Use the
-  outer function for dispatch, and use `rendition.getContents()` for a
-  chapter's DOM and geometry (the pattern in
-  `scrolling-and-theme/leading-strip-probe.js`). The highlighter's own
-  `post()` is the only path from an iframe back to React Native.
-
+- **Dispatch simulated Reading cues from the outer WebView window.** The walkthrough harness runs its `js` probe in that window, where `window.__openReaderHighlighter` receives `speak`, `hold` and `clear`. Looking up the function on a chapter's `document.defaultView` returned `undefined` during #386. Read chapter text and measure painted lines through `rendition.getContents()`. See [the leading-strip probe](scrolling-and-theme/leading-strip-probe.js).
 
 - A simulator runtime can contain a `Books.app` directory made up of resources alone. On the local iOS 26.5, 27.0 and 27.1 runtimes it has no main executable or Info.plist. Check the selected simulator with `simctl get_app_container` before planning an Apple Books UI comparison. For #385 the layout reference came from an iPhone screenshot.
 

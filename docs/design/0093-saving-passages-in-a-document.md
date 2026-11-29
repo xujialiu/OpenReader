@@ -26,11 +26,11 @@ Selecting text for a highlight follows the same Pause reading during lookup pref
 
 ## Writing a Note
 
-Each Note belongs to one Saved Highlight. **Add note** sits immediately to the right of **Copy selected** in Highlight, including the Highlight Drawer that opens directly with Long-press lookup off. With all five colours unselected, **Add note** is disabled. Choosing a colour saves the highlight and enables the button. Dictionary and Translate have the single **Copy selected** footer.
+Each Note belongs to one Saved Highlight. **Add note** sits immediately to the right of **Copy selected** in Highlight, including the Highlight Drawer that opens directly with Long-press lookup off. Both buttons take equal width from the first time Highlight appears. With all five colours unselected, **Add note** is disabled. Choosing a colour saves the highlight and enables the button. Dictionary and Translate have the single **Copy selected** footer.
 
 One tap on **Add note** brings up the tall, rounded Note editor and the phone’s software keyboard together, as in Books. The caret is already in the multiline writing area, ready for the first word. At the top left, **Note** and a quieter local time sit on the same line. A round checkmark at the top right finishes the edit. Below the header, the original words appear in quieter type with a vertical bar in the passage’s colour. The writing starts directly beneath the quote. An empty field reads **Add a note...**. In dark appearance the Drawer is charcoal and the button is white with a dark checkmark. [Apple Books guide](https://support.apple.com/guide/iphone/iph17bf340c1/ios)
 
-The checkmark saves the Note and returns to Highlight. The Note appears beneath the five colours. Pressing **Add note** again opens the existing writing for editing. A passage without a Note leaves this space empty. Clearing the field and pressing the checkmark removes the Note and keeps the mark. Tapping the × on the selected colour removes the highlight and its Note immediately.
+The checkmark saves the Note. The editor slides down over the Highlight Drawer, which stays open at its current height with the same passage selected. The Note appears beneath the five colours and **Edit note** reopens the writing. A passage without a Note leaves this space empty. Clearing the field and pressing the checkmark removes the Note, keeps the mark and restores **Add note**. Tapping the × on the selected colour removes the highlight and its Note immediately.
 
 On the reading page and in the book’s Highlights list, a folded corner at the upper right of the coloured excerpt identifies a Note. A mark spanning several lines has one folded corner, at the end of the passage. The fold stays with the excerpt when selecting rows in the list. Clearing the Note removes the fold in both places. [Issue #385](https://github.com/xujialiu/OpenReader/issues/385)
 
@@ -56,11 +56,11 @@ While editing a Saved Highlight in the Highlight tab, dragging its handles chang
 
 ## When speech reaches a saved passage
 
-While the moving speech highlight covers saved words, the page shows the reader's chosen speech colours and keeps a thin line beneath the saved words. Even when the two colours happen to match, the line identifies the passage the reader saved. As the speech highlight moves away, the saved words regain their usual background colour.
+While the moving speech highlight covers saved words, the page shows the reader's chosen speech colours and keeps a thin line beneath the saved words in the original colour of their selected circle. Even when the two colours happen to match, the line identifies the passage the reader saved. As the speech highlight moves away, the saved words regain their usual background colour.
 
 ## Finding a passage again
 
-A diagonal marker with a broad, slanted tip identifies Highlights in the reader's more-actions menu. It lists coloured excerpts in their order in the Document, grouped by chapter. This helps distinguish two occurrences of the same word in different chapters. Each row has a menu to recolour or remove its Saved Highlight. Tapping the excerpt itself takes the page straight to the marked passage.
+A diagonal marker with a broad, slanted tip identifies Highlights in the reader's more-actions menu. It lists coloured excerpts in their order in the Document, grouped by chapter. This helps distinguish two occurrences of the same word in different chapters. Each row has a menu to recolour or remove its Saved Highlight. Tapping the excerpt itself takes the page straight to the marked passage. The list stays open at its current height and scroll position so the reader can visit the next excerpt.
 
 Recolouring is a single-excerpt action. Sharing excerpts is deferred.
 

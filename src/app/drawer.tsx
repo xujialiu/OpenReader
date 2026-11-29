@@ -271,12 +271,10 @@ type DrawerHeader =
   | { titleLeft?: false; onBack?(): void; backLabel?: string; leadingAction?: DrawerAction; action?: DrawerAction }
   | { titleLeft: true; action: DrawerAction; onBack?: never; backLabel?: never; leadingAction?: never };
 
-export function Drawer({ visible, title, heading, onClose, onDismiss, onBack, backLabel, leadingAction, action, titleLeft, selectionFooter, editor, children }: {
+export function Drawer({ visible, title, heading, onClose, onDismiss, onBack, backLabel, leadingAction, action, titleLeft, selectionFooter, children }: {
   visible: boolean;
   /** Highlights, Download and Manage anchor their selection buttons at the same height. */
   selectionFooter?: boolean;
-  /** The Books-style writing surface supplies its own header and commits with its checkmark. */
-  editor?: boolean;
   /** The centred title; with `heading`, the name the heading's control is given for VoiceOver. */
   title: string;
   /** A control drawn where the centred title goes, in its place: the lookup drawer's Dictionary | Translation. */
@@ -300,9 +298,6 @@ export function Drawer({ visible, title, heading, onClose, onDismiss, onBack, ba
     : { height: drawerDetentHeight(settings.drawerHeight, { width: window.width, height: window.height, bottomInset: insets.bottom }) };
   const turn = useDrawerTurn(visible, onClose);
   const [expanded, setExpanded] = useState(false);
-  // A lookup can become an editor in the same sheet. Remember the reading
-  // detent so finishing the Note also restores the space around its passage.
-  const controlsDetent = tablet || editor !== undefined;
   // Frame the header capsule and the selection button with the same space at the Drawer edges.
   const bottom = selectionFooter ? DRAWER.header.top : insets.bottom + DRAWER.bottom;
   return (
@@ -314,15 +309,13 @@ export function Drawer({ visible, title, heading, onClose, onDismiss, onBack, ba
             idealWidth: Math.min(LAYOUT_WIDTH.drawer, Math.max(1, window.width - insets.left - insets.right)),
             idealHeight: window.height,
           })] : []),
-          presentationDetents(editor ? [DRAWER.expanded] : [opening, DRAWER.expanded], controlsDetent ? {
-            selection: editor || expanded ? DRAWER.expanded : opening,
-            onSelectionChange: (detent) => { if (!editor) setExpanded(detent === DRAWER.expanded); },
+          presentationDetents([opening, DRAWER.expanded], tablet ? {
+            selection: expanded ? DRAWER.expanded : opening,
+            onSelectionChange: (detent) => setExpanded(detent === DRAWER.expanded),
           } : undefined),
-          presentationDragIndicator(editor ? 'hidden' : 'visible'),
-          // At large the background is blocked. Keeping this modifier in the
-          // same SwiftUI branch also keeps the editor's native host attached.
+          presentationDragIndicator('visible'),
           presentationBackgroundInteraction({ type: 'enabledUpThrough', detent: opening }),
-          presentationBackground(editor ? (colours.scheme === 'dark' ? '#161618' : '#ffffff') : colours.page),
+          presentationBackground(colours.page),
           environment('colorScheme', colours.scheme),
           // Down to the sheet's bottom edge, under the home indicator, so a list can run on to it (`DrawerBottom`).
           ignoreSafeArea({ regions: 'container', edges: 'bottom' }),
@@ -334,12 +327,12 @@ export function Drawer({ visible, title, heading, onClose, onDismiss, onBack, ba
             presentationSizing('fitted', { fitted: { horizontal: true, vertical: true } }),
           ] : []),
           // Adding a modifier only when expanding can reconstruct presentation state.
-          ...(controlsDetent ? [interactiveDismissDisabled(!!editor || (tablet && expanded))] : []),
+          ...(tablet ? [interactiveDismissDisabled(expanded)] : []),
         ]}>
           <RNHostView>
-            <View style={[styles.body, { paddingBottom: editor ? 0 : bottom }]} onAccessibilityEscape={editor ? undefined : onClose}>
+            <View style={[styles.body, { paddingBottom: bottom }]} onAccessibilityEscape={onClose}>
               <DrawerBottom value={bottom}>
-                {editor ? null : <DrawerTitle title={title} heading={heading} onBack={onBack} backLabel={backLabel} leadingAction={leadingAction} action={action} titleLeft={!!titleLeft} />}
+                <DrawerTitle title={title} heading={heading} onBack={onBack} backLabel={backLabel} leadingAction={leadingAction} action={action} titleLeft={!!titleLeft} />
                 {children}
               </DrawerBottom>
             </View>

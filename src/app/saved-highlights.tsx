@@ -207,7 +207,7 @@ export function SavedHighlights({ document, lookup, bridge, contents, anchors, l
       </ScrollView>,
     })}
     {listOpen ? <HighlightsList marks={marks} close={() => closeList?.()} overlay={colourPicker} undo={undo} recolour={setPalette} remove={remove}
-      browse={(mark) => { closeList?.(); bridge.browse(mark.section, '', mark.cfi); }} /> : null}
+      browse={(mark) => bridge.browse(mark.section, '', mark.cfi)} /> : null}
     {palette !== null && listOpen ? <Pressable accessibilityLabel="Close colours"
       accessibilityRole="button" style={StyleSheet.absoluteFill} onPress={finishPalette} /> : null}
   </>;

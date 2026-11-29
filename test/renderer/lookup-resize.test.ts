@@ -2,6 +2,7 @@ import { createRequire } from 'node:module';
 import vm from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
 
+import { HIGHLIGHT_PALETTE } from '../../src/core/document/saved-highlight';
 import { createDrawerTurns } from '../../src/app/drawer-turns';
 import { PROBLEM_MESSAGE, SELECTION_MESSAGE } from '../../src/renderer/messages';
 import { type Section, standInPage } from './stand-in-page';
@@ -628,7 +629,10 @@ it('keeps the saved passage and underlines just the part covered by the speech h
     words: null, durationMs: 1000, reveal: false,
   });
   speak(0, 12);
-  expect(paint()).toEqual([['2', '1'], ['2', '18']]);
+  expect(paint()).toEqual([['2', '18'], ['2', '1']]);
+  const line = f.first.doc.getElementsByTagName('rect')[1];
+  expect(line.parentNode.parentNode.getAttribute('style')).toContain('mix-blend-mode:normal!important');
+  expect(line.getAttribute('style')).toContain('fill:' + HIGHLIGHT_PALETTE.purple + '!important');
   speak(0, 4);
   expect(paint()).toEqual([['4', '18']]);
   expect([...highlights.keys()].filter(key => key.startsWith('or-saved'))).toEqual([]);
