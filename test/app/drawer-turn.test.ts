@@ -1,4 +1,4 @@
-import { createContext, createElement } from 'react';
+import { createContext, createElement, useLayoutEffect } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
 
@@ -39,10 +39,13 @@ afterEach(async () => { for (const one of mounted.splice(0)) await act(async () 
 function harness() {
   const state: Record<string, boolean> = {};
   const turns: Record<string, ReturnType<typeof useDrawerTurn>> = {};
+  const shown = new Set<string>();
   let renderer!: ReactTestRenderer;
   const names: string[] = [];
   function One({ name }: { name: string }) {
-    turns[name] = useDrawerTurn(state[name] ?? false, () => { state[name] = false; rerender(); });
+    const turn = useDrawerTurn(state[name] ?? false, () => { state[name] = false; rerender(); });
+    turns[name] = turn;
+    useLayoutEffect(() => { if (turn.presented) shown.add(name); }, [name, turn.presented]);
     return null;
   }
   function All() { return createElement('Group', null, ...names.map((name) => createElement(One, { key: name, name }))); }
@@ -50,12 +53,31 @@ function harness() {
   return {
     mount: async (...all: string[]) => { names.push(...all); await act(async () => { renderer = create(createElement(All)); }); mounted.push(renderer); },
     set: async (name: string, visible: boolean) => { state[name] = visible; await act(async () => { rerender(); }); },
+    requestTogether: async (...requested: string[]) => {
+      for (const name of requested) state[name] = true;
+      await act(async () => { rerender(); });
+    },
+    shown,
     /** The native dismissal finished: BottomSheet's `onDismiss`. */
     dismissed: async (name: string) => { await act(async () => { turns[name].dismissed(); }); },
     presented: (name: string) => turns[name].presented,
     visible: (name: string) => state[name] ?? false,
   };
 }
+
+it('releases a drawer superseded before its native presentation was committed (#398)', async () => {
+  const h = harness();
+  await h.mount('contents', 'lookup', 'more');
+  await h.requestTogether('contents', 'lookup');
+  expect(h.visible('contents')).toBe(false);
+  expect(h.shown.has('contents')).toBe(false);
+  expect(h.presented('lookup')).toBe(true);
+
+  await h.set('more', true);
+  expect(h.presented('more')).toBe(false);
+  await h.dismissed('lookup');
+  expect(h.presented('more')).toBe(true);
+});
 
 it('presents a drawer asked for again while it is still sliding away, once that dismissal ends (#213)', async () => {
   const h = harness();
