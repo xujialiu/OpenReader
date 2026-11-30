@@ -99,6 +99,13 @@ describe('matchAnchor, when the text has moved', () => {
     expect(decomposed.slice(match!.start, match!.end).normalize('NFC')).toBe('Il a déjà vu la même chose.');
   });
 
+  it('uses context across both spellings of a repeated sentence (#389)', () => {
+    const text = 'One. Café. Two. Cafe\u0301.';
+    const start = text.indexOf('Cafe');
+    const anchor = createTextAnchor(text, start, text.length);
+    expect(matchAnchor(anchor, text)).toMatchObject({ start, end: text.length, ambiguous: false });
+  });
+
   it('matches an NFD anchor against an NFC document', () => {
     const decomposed = 'Il a déjà vu la même chose. Rien de plus.';
     // An anchor built by hand rather than through createTextAnchor, which would

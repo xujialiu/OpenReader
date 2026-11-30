@@ -173,6 +173,8 @@ export const VENDORED = [
  * same licence and copyright holder.
  */
 export const MISSING_LICENSE_FILES = [
+  { match: /^boolbase$/, from: { cache: 'boolbase.txt', url: 'https://raw.githubusercontent.com/fb55/boolbase/be0bcd8a4e917a0a5895e95b523fbbed05a64871/LICENSE' },
+    note: 'The ISC licence comes from the boolbase repository.' },
   { match: /^metro-runtime$/, from: { cache: 'metro-runtime.txt', url: 'https://raw.githubusercontent.com/react/metro/v0.87.3/LICENSE' },
     note: 'The npm package ships no licence file. This is the MIT licence of the Metro repository at v0.87.3.' },
   { match: /^@react-native\//, from: { package: 'react-native' },

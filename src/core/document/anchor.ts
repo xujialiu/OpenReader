@@ -250,14 +250,14 @@ interface Span {
  * failed silently once already.
  */
 function characterSpans(text: string, exact: string): Span[] {
-  const tried = new Set<string>();
-  for (const spelling of [exact, exact.normalize('NFC'), exact.normalize('NFD')]) {
-    if (tried.has(spelling)) continue;
-    tried.add(spelling);
-    const found = occurrences(text, spelling);
-    if (found.length) return found.map((start) => ({ start, end: start + spelling.length, matched: 1 }));
+  const spans: Span[] = [];
+  const spellings = new Set([exact, exact.normalize('NFC'), exact.normalize('NFD')]);
+  for (const spelling of spellings) {
+    for (const start of occurrences(text, spelling)) {
+      spans.push({ start, end: start + spelling.length, matched: 1 });
+    }
   }
-  return [];
+  return spans;
 }
 
 const WORD_START = /^[\p{L}\p{M}\p{N}]/u;

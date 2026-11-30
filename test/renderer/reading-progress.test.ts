@@ -29,3 +29,23 @@ describe('Reading Progress', () => {
     expect(await readingPercentage(archive, lengths, saved('4', 'Read.'), yieldNow)).toBeNull();
   });
 });
+
+it.each([
+  ['in a class', '<style>.extra { display: none }</style>', '', 0],
+  ['in an imported sheet', '<style>@import url("../css/book.css") screen;</style>', '', 0],
+  ['on a parent from a linked sheet', '<link rel="stylesheet" href="../css/book.css"/>', '', 0],
+  ['overridden by a more specific rule', '<style>#first { display: block } .extra { display: none }</style>', '', 90],
+  ['overridden by inline display', '<style>.extra { display: none }</style>', 'style="display:block"', 90],
+  ['important in the sheet', '<style>.extra { display: none !important }</style>', 'style="display:block"', 0],
+  ['only hidden for print', '<style>@media print { .extra { display: none } }</style>', '', 90],
+] as const)('counts visible text consistently when display is %s (#390)', async (_, head, inline, expected) => {
+  const book = bytesAsArchive(zip([
+    { name: 'META-INF/container.xml', data: utf8('<container><rootfile full-path="book.opf"/></container>') },
+    { name: 'book.opf', data: utf8('<package><manifest><item id="a" href="text/a.xhtml"/></manifest><spine><itemref idref="a"/></spine></package>') },
+    { name: 'text/a.xhtml', data: utf8('<html><head>' + head + '</head><body><div class="extra" id="first" ' + inline + '><p>123456789</p></div><p>A</p></body></html>') },
+    { name: 'css/book.css', data: utf8('@media screen { body > .extra { display: none } }') },
+  ]));
+  const place = readingPlaceAt(createLocator('epub', 'epubcfi(/6/2!/4/4)'), 'A', 0, 1);
+  const lengths = await indexReadingText(book, yieldNow);
+  expect(await readingPercentage(book, lengths, place, yieldNow)).toBe(expected);
+});

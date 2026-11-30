@@ -21,6 +21,8 @@
     "@react-navigation/native": "^7.4.1",
     "@react-navigation/native-stack": "^7.19.2",
     "@xmldom/xmldom": "^0.9.12",
+    "css-select": "5.2.2",
+    "css-tree": "2.3.1",
     "expo": "~58.0.23",
     "expo-clipboard": "~58.0.4",
     "expo-file-system": "~58.0.13",
@@ -42,9 +44,11 @@
     "react-native-webview": "14.0.1",
     "react-native-worklets": "0.13.0",
     "sentencex": "^0.4.2",
+    "specificity": "1.0.0",
     "unicode-segmenter": "^0.17.3"
   },
   "devDependencies": {
+    "@types/css-tree": "2.3.11",
     "@types/react": "~19.3.0",
     "@types/react-test-renderer": "^19.3.0",
     "eslint": "^9.0.0",

@@ -89,3 +89,5 @@ If round-trip testing shows CFIs do not survive between the two products even
 with verification, the fallback is that EPUB positions sync only between this
 app's own devices while settings continue to sync with the desktop. That is a
 retreat, not the starting design.
+
+The literal search scores matches for every distinct stored, composed and decomposed spelling together (#389). Each match keeps its span in the original paragraph so context can choose a later equivalent quotation and the renderer can mark those exact characters.

@@ -1,10 +1,11 @@
 import { Parser } from 'htmlparser2';
 import { strFromU8 } from 'fflate';
 import { matchAnchor, readLocator, type ReadingPlace } from '../core/document';
-import { readArchiveMember } from '../core/document/cover';
+import { readArchiveMember, resolveArchivePath } from '../core/document/cover';
 import { readDocumentPackage } from '../core/document/navigation';
 import { readZipDirectory, type ArchiveBytes, type LocatedZipMember } from '../core/document/zip';
 import { canonicalCfi, spineIndexOf } from './cursor';
+import { progressDisplay, parseSection } from './progress-display';
 import { matchImageAnchor } from './image-anchor';
 
 const excluded = new Set(['head', 'script', 'style', 'noscript', 'template', 'rt', 'rp', 'title']);
@@ -16,8 +17,17 @@ function markup(archive: ArchiveBytes, member?: LocatedZipMember): string {
   return strFromU8(readArchiveMember(archive, member, 32 * 1024 * 1024));
 }
 
+function stylesIn(archive: ArchiveBytes, members: Map<string, LocatedZipMember>) {
+  return progressDisplay((from, href) => {
+    let path: string;
+    try { path = resolveArchivePath(from, href); } catch { return undefined; }
+    const member = members.get(path);
+    return member ? { path, get css() { return markup(archive, member); } } : undefined;
+  });
+}
+
 /** Count body text without retaining a DOM. For a saved CFI retain only its element's text. */
-async function measure(source: string, steps: number[], yieldIfBusy: () => Promise<void>) {
+async function measure(source: string, steps: number[], hidden: (at: number, css?: string) => boolean, yieldIfBusy: () => Promise<void>) {
   const stack: { children: number; visible: boolean; onPath: boolean }[] = [];
   let length = 0;
   let start: number | null = null;
@@ -32,7 +42,7 @@ async function measure(source: string, steps: number[], yieldIfBusy: () => Promi
       // epub.js paths start at the document element's children.
       const onPath = parent ? parent.onPath && step === steps[stack.length - 1] : name === 'html';
       const visible = (name === 'body' || !!parent?.visible) && !excluded.has(name)
-        && attributes.hidden === undefined && !/\bdisplay\s*:\s*none\b/i.test(attributes.style ?? '');
+        && attributes.hidden === undefined && !hidden(parser.startIndex, attributes.style);
       stack.push({ children: 0, visible, onPath });
       if (visible && onPath && stack.length === steps.length + 1) {
         start = length;
@@ -55,21 +65,19 @@ async function measure(source: string, steps: number[], yieldIfBusy: () => Promi
       if (stack.length <= steps.length) inside = false;
     },
   }, { recognizeSelfClosing: true });
-  for (let at = 0; at < source.length; at += 32768) {
-    await yieldIfBusy();
-    parser.write(source.slice(at, at + 32768));
-  }
-  parser.end();
+  await parseSection(parser, source, yieldIfBusy);
   return { length, start, text: parts.join(''), images };
 }
 
 export async function indexReadingText(archive: ArchiveBytes, yieldIfBusy: () => Promise<void>): Promise<SectionLength[]> {
   const { sections, members } = readDocumentPackage(archive);
+  const display = stylesIn(archive, members);
   const lengths: SectionLength[] = [];
   for (const section of sections) {
     await yieldIfBusy();
     if (!section) throw new Error('Missing spine reference.');
-    const result = await measure(markup(archive, members.get(section.path)), [], yieldIfBusy);
+    const source = markup(archive, members.get(section.path));
+    const result = await measure(source, [], await display(section.path, source, yieldIfBusy), yieldIfBusy);
     lengths.push({ path: section.path, length: result.length });
   }
   return lengths;
@@ -82,9 +90,12 @@ export async function readingPercentage(archive: ArchiveBytes, sections: Section
   if (section === null || !sections[section] || !path) return null;
   const total = sections.reduce((sum, item) => sum + item.length, 0);
   if (!total) return null;
-  const member = readZipDirectory(archive).find((item) => strFromU8(item.name) === sections[section].path);
+  const members = new Map(readZipDirectory(archive).map(item => [strFromU8(item.name), item]));
+  const sectionPath = sections[section].path;
+  const source = markup(archive, members.get(sectionPath));
+  const hidden = await stylesIn(archive, members)(sectionPath, source, yieldIfBusy);
   const steps = path[1].slice(1).split('/').map(Number);
-  const { length, start, text, images } = await measure(markup(archive, member), steps, yieldIfBusy);
+  const { length, start, text, images } = await measure(source, steps, hidden, yieldIfBusy);
   if (start === null || length !== sections[section].length) return null;
   const match = images.length ? matchImageAnchor(place.anchor, text, images) : matchAnchor(place.anchor, text);
   if (!match || match.ambiguous) return null;
