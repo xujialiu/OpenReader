@@ -187,7 +187,6 @@ export function useLibrary(): Library {
   useEffect(() => {
     try {
       const loaded = readLibrary();
-      loadedRef.current = loaded;
       deviceRef.current = thisDevice();
       setDevice(deviceRef.current);
       /**
@@ -202,10 +201,14 @@ export function useLibrary(): Library {
       const migration = migrateDocumentIds(loaded);
       const names = displayNames();
       entriesRef.current = migration.entries.map((entry) => names[entry.id] ? { ...entry, title: names[entry.id] } : entry).sort(byNewestFirst);
+      // Keep the write guard frozen until these entries are the ones a mutation will use.
+      loadedRef.current = loaded;
       setEntries(entriesRef.current);
       setLoadNote(migration.note ?? loaded.note ?? problemSentence(loaded));
     } catch (problem) {
-      setLoadNote(`The Library could not be opened: ${describe(problem)}`);
+      const note = `The Library could not be opened: ${describe(problem)}`;
+      loadedRef.current = { ...NOTHING_READ, note };
+      setLoadNote(note);
     } finally {
       readyRef.current = true;
       setLoading(false);

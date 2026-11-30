@@ -36,13 +36,25 @@ vi.mock('expo-file-system', () => {
   }
   return { File, Directory, Paths: { document: 'documents', cache: { uri: 'cache' }, bundle: { uri: 'bundle' } } };
 });
+vi.mock('../../modules/open-reader-offline', () => ({ offlineNative: {
+  writeJson(uri: string, text: string) {
+    if (disk.fail) throw new Error('Storage full');
+    disk.operations.push('atomic:' + uri);
+    disk.files.set(uri, text);
+  },
+  replaceFile(from: string, to: string) {
+    if (disk.fail) throw new Error('Storage full');
+    disk.files.set(to, disk.files.get(from)!);
+    disk.files.delete(from);
+  },
+} }));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 beforeEach(() => { disk.files.clear(); disk.operations.length = 0; disk.fail = false; disk.asyncWrite.mockClear(); });
 
-it('writes a Folder completely before moving its pending file and publishing the change', () => {
+it('atomically writes the complete Folder tree before publishing the change', () => {
   const store = openFolderStore();
   store.create('Before upgrade', null);
-  expect(disk.operations).toEqual(['write:documents/library-folders.pending.json', 'move:documents/library-folders.pending.json']);
+  expect(disk.operations).toEqual(['atomic:documents/library-folders.json']);
   expect(JSON.parse(disk.files.get('documents/library-folders.json')!).folders[0].name).toBe('Before upgrade');
   expect(disk.asyncWrite).not.toHaveBeenCalled();
 });
@@ -82,4 +94,28 @@ it('rejects the renderer write on the same storage failure rather than reporting
     expect(disk.files.has('cache/epubjs/index.html')).toBe(false);
     expect(disk.asyncWrite).not.toHaveBeenCalled();
   } finally { await close(); }
+});
+
+it('recovers a legacy pending tree after interruption, including memberships and the current folder (#394)', () => {
+  const final = 'documents/library-folders.json';
+  const pending = 'documents/library-folders.pending.json';
+  const store = openFolderStore();
+  const shelf = store.create('Shelf', null);
+  store.place('book', shelf);
+  store.visit(shelf);
+  const original = disk.files.get(final)!;
+  disk.files.set(pending, original);
+  disk.files.delete(final);
+  disk.fail = true;
+  expect(openFolderStore().writable).toThrow();
+  expect(disk.files.get(pending)).toBe(original);
+  disk.fail = false;
+  const recovered = openFolderStore();
+  expect(recovered.getSnapshot().tree).toEqual(store.getSnapshot().tree);
+  recovered.create('Later', shelf);
+  disk.files.set(pending, '{truncated');
+  expect(openFolderStore().getSnapshot()).toEqual(recovered.getSnapshot());
+  disk.files.delete(final);
+  expect(openFolderStore().writable).toThrow();
+  expect(disk.files.get(pending)).toBe('{truncated');
 });

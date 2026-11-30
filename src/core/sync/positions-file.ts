@@ -118,8 +118,8 @@ export function parsePositionsFile(text: string): PositionsParse {
   if (file.format !== POSITIONS_FORMAT) return { ok: false, reason: 'malformed', why: 'not a positions file' };
   const version = file.version;
   if (typeof version !== 'number' || !Number.isInteger(version) || version < 1) return { ok: false, reason: 'malformed', why: 'no version' };
-  if (!Array.isArray(file.items)) return { ok: false, reason: 'malformed', why: 'no items' };
   if (version > POSITIONS_VERSION) return { ok: false, reason: 'newer', version };
+  if (!Array.isArray(file.items)) return { ok: false, reason: 'malformed', why: 'no items' };
 
   const items: FileItem[] = [];
   let dropped = 0;

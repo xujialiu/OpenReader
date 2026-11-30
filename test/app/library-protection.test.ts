@@ -3,13 +3,13 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { File } from 'expo-file-system';
 
-import { DOCUMENT_ID_RULE, asDocumentId, serializeLibrary, type LibraryEntry } from '../../src/core/document';
+import { DOCUMENT_ID_RULE, asDocumentId, createLocator, readingPositionAt, serializeLibrary, type LibraryEntry } from '../../src/core/document';
 import { createFolderStore } from '../../src/core/folders';
 import { migrateDocumentIds, readLibrary, writeLibrary } from '../../src/app/library';
 import { useLibrary, type Library } from '../../src/app/use-library';
 
 const disk = vi.hoisted(() => ({
-  files: new Map<string, string>(), readFailure: false,
+  files: new Map<string, string>(), readFailure: false, deviceFailure: false,
   identify: vi.fn(), keep: vi.fn(), forgetName: vi.fn(), saveName: vi.fn(), folderWrite: vi.fn(),
 }));
 vi.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
@@ -21,6 +21,7 @@ vi.mock('expo-file-system', () => ({
     get exists() { return disk.files.has(this.uri); }
     textSync() {
       if (disk.readFailure && this.uri.endsWith('/library.json')) throw new Error('Read refused');
+      if (disk.deviceFailure && this.uri.endsWith('/this-device')) throw new Error('Device name unavailable');
       return disk.files.get(this.uri);
     }
     writeSync(text: string) { disk.files.set(this.uri, text); }
@@ -60,7 +61,7 @@ async function mount() {
   return { get library() { return library; } };
 }
 beforeEach(() => {
-  disk.files.clear(); disk.readFailure = false;
+  disk.files.clear(); disk.readFailure = false; disk.deviceFailure = false;
   disk.files.set('file:///documents/this-device', 'iPhone-test0001');
   disk.files.set(rule, DOCUMENT_ID_RULE);
   disk.identify.mockReset(); disk.keep.mockReset().mockImplementation((_added, _source, _options, register) => register?.()); disk.forgetName.mockReset(); disk.saveName.mockReset(); disk.folderWrite.mockReset();
@@ -121,4 +122,22 @@ describe('an unreadable Library is kept, not reinitialized (#233)', () => {
     expect(app.library.current(entry.id)).toEqual(before);
     expect(disk.files.get(uri)).toBe(original);
   });
+});
+
+it('retains the saved sentence across a refused device-name read and a later import (#393)', async () => {
+  const position = readingPositionAt(createLocator('epub', 'epubcfi(/6/2!/4/2)'), 'Old sentence.', 0, 13, entry.stamp);
+  const old = { ...entry, id: asDocumentId('sha256:' + 'b'.repeat(64))!, title: 'Old Document', position };
+  const original = serializeLibrary([old]);
+  disk.files.set(uri, original);
+  disk.deviceFailure = true;
+  const first = await mount();
+  expect(first.library.note).toContain('Device name unavailable');
+  disk.deviceFailure = false;
+  const source = new File('file:///source.epub');
+  await expect(first.library.add(source, { move: false })).rejects.toThrow();
+  expect(disk.identify).not.toHaveBeenCalled();
+  expect(disk.files.get(uri)).toBe(original);
+  const next = await mount();
+  await act(async () => { await next.library.add(source, { move: false }); });
+  expect(readLibrary().entries).toEqual(expect.arrayContaining([old, expect.objectContaining({ id: entry.id })]));
 });

@@ -363,6 +363,19 @@ describe('WebDAV filename transition', () => {
   const current = 'openreader-positions.json';
   const legacy = 'xujialiu-positions.json';
 
+  it.each([current, legacy])('freezes both copies when %s uses a newer layout (#392)', async (future) => {
+    const upload = vi.fn();
+    const h = harness(null, [item(A, 10)], { client: {
+      download: async name => name === future
+        ? JSON.stringify({ format: 'xujialiu-positions', version: 2, items: { remoteOnly: {} } })
+        : serializePositionsFile([item(B, 20)]),
+      upload,
+    } });
+    expect(await h.transport.flush('foreground')).toMatchObject({ result: 'frozen', uploaded: false });
+    expect(h.adopted).toEqual([]);
+    expect(upload).not.toHaveBeenCalled();
+  });
+
   it('merges the two copies by document and retries a partial write using fresh reads', async () => {
     const first = item(A, 10);
     const latest = item(B, 30);
