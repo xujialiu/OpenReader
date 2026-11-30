@@ -4,20 +4,28 @@ import { buildIdentity, type BuildVariant } from '../../src/build/build-variant'
 import { inspectArtifact } from '../../scripts/build/artifact';
 
 const source = '1.0.2 (13)-beta13';
-function evidence(variant: BuildVariant) {
+const localOpf = 'book = ePub(file, { openAs: "opf" });';
+const legacyReader = "if (type === 'epub' || type === 'opf' || type === 'binary')";
+function evidence(variant: BuildVariant, readerTemplate = localOpf) {
   const identity = buildIdentity(source, variant);
   return {
     plist: { CFBundleIdentifier: 'top.xujialiu.openreader', CFBundleShortVersionString: identity.version,
       CFBundleVersion: identity.buildNumber, OpenReaderBuildVariant: variant,
       ITSAppUsesNonExemptEncryption: false, UIDeviceFamily: [1, 2], UIRequiresFullScreen: false,
       NSMicrophoneUsageDescription: 'OpenReader does not record audio.', UIBackgroundModes: ['audio'] },
-    bundle: Buffer.from(`${source}\nopenreader-variant:${variant}\n${identity.purchases ? 'OpenReaderStore top.xujialiu.openreader.trial top.xujialiu.openreader.unlock' : ''}`),
+    bundle: Buffer.from(`${source}\nopenreader-variant:${variant}\n${readerTemplate}\n${identity.purchases ? 'OpenReaderStore top.xujialiu.openreader.trial top.xujialiu.openreader.unlock' : ''}`),
     nativeBinaryCount: 1,
     nativeStoreModules: identity.purchases ? ['OpenReader'] : [],
   };
 }
 
 describe('artifact identity and purchase footprint (#324)', () => {
+  it.each([
+    ['missing', ''], ['stale', legacyReader], ['mixed', localOpf + '\n' + legacyReader],
+  ])('rejects a %s local OPF reader in the final artifact', (_name, template) => {
+    expect(() => inspectArtifact(source, 'debug', evidence('debug', template))).toThrow(/local OPF/);
+  });
+
   it.each(['formal', 'free', 'debug'] as const)('checks native and embedded evidence for %s', (variant) => {
     expect(inspectArtifact(source, variant, evidence(variant))).toMatchObject({ variant, nativeBinaryCount: 1 });
   });

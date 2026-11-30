@@ -69,6 +69,12 @@ end, so check these first:
    in the manifest and the lockfile can still be absent from `node_modules`; a
    missing one otherwise surfaces only when the JavaScript is bundled. The
    repair is in Troubleshooting.
+   From the checkout that will run Xcode, also test the installed EPUB reader:
+   `npx --no-install vitest run test/app/reader-file-system.test.ts -t 'opens a local OPF'`.
+   Both the CommonJS and module cases must pass. A merge can update the tracked
+   patch while the package of the same version in this checkout's `node_modules`
+   still contains the old reader. A passing test in another worktree checks that
+   worktree's dependencies.
 2. `ios/` belongs to the Debug role: Info.plist's `OpenReaderBuildVariant`
    is `debug`, and `CFBundleVersion` is the formal base in `src/build/app-version.ts`
    plus two. For a missing/stale native tree or changed modules/configuration,
@@ -172,15 +178,15 @@ Then check the build and install it:
 
 ```bash
 APP="/tmp/openreader-iphone-$CHECKOUT/Build/Products/Release-iphoneos/OpenReader.app"
-node --require tsx/cjs scripts/verify-build.ts --app "$APP" --variant debug
-codesign --verify --deep --strict "$APP"
-xcrun devicectl device install app --device IPHONE_UDID "$APP"
+node --require tsx/cjs scripts/verify-build.ts --app "$APP" --variant debug &&
+  codesign --verify --deep --strict "$APP" &&
+  xcrun devicectl device install app --device IPHONE_UDID "$APP"
 ```
 
 - The verifier inspects the embedded Hermes bundle and every native Mach-O,
   not a requested flag or the plain intermediate bundle. It requires the
-  current Version, matching Debug role/number and no native or JS purchase
-  capability. For these checks, use the final `.app` that will be installed.
+  current Version, matching Debug role/number, the patched local OPF reader
+  template, and absence of native or JS purchase capability. For these checks, use the final `.app` that will be installed.
 - Successful installation prints `App installed` and
   `bundleID: top.xujialiu.openreader`.
 - Install over the existing app. Never uninstall it first: uninstalling deletes
@@ -235,6 +241,7 @@ that the app runs on its own, disconnect the Mac and open it again.
 | `Sandbox: node … deny(1) file-read-data`, or a write to `main.jsbundle` is denied | The build script sandbox: `ENABLE_USER_SCRIPT_SANDBOXING=NO`, as in the command above. |
 | ExpoSQLite fails with `cannot find 'exsqlite3_open' in scope` and other prefixed symbols | Check that `sqlite3.h` exists, and if not, `pod install`. If it exists and the error stays, the module cache keeps the failed compile: delete `/tmp/openreader-iphone-module-cache-$CHECKOUT` and build again. A stale cache is suspected, not proven; the SQLite sources and the signing are not at fault. |
 | The link fails on undefined FFmpeg symbols, such as `_avformat_open_input` | `Pods-OpenReader.release.xcconfig` under `ios/Pods/Target Support Files/` was written while the downloaded FFmpeg xcframeworks were missing. Once they exist under RNAudioAPI, `pod install` registers `libavcodec`, `libavformat`, `libavutil` and `libswresample`; build again. |
+| Existing EPUBs show `Empty Response`, the installed local OPF tests fail, or the verifier reports a stale embedded reader | In the checkout used by Xcode, run `npm ci` to reinstall the locked dependencies and apply the tracked patches through `postinstall`. Restore the native dependencies as described in step 2, rerun both local OPF tests, rebuild, then verify the final `.app` before installing over the existing copy. The Library can reuse its saved EPUBs. |
 | Bundling fails with `Unable to resolve module <package>`, although the manifest and lockfile declare it | The package is missing from `node_modules`. Restore that exact version: `npm pack <package>@<version> --pack-destination /tmp --json`, check its integrity against the lockfile, extract it into `node_modules/<package>`, and `pod install` if it has native code. `npm install --no-save --package-lock=false` is the wrong repair: it resolves newer peers (it took `react-test-renderer@19.3.0` against React 19.2.3). For a tree missing more than one package, `npm ci`, then step 2. |
 | A wireless installation waits long before any transfer begins | The time is the native build, not Wi-Fi: transfer itself is brief. Do step 2 before building. |
 | Installation succeeds, but launch fails with `CoreDeviceError 10002` / `Security`: "invalid code signature, inadequate entitlements or its profile has not been explicitly trusted by the user" | The message lists alternatives; it does not say which applies. Have the owner trust the developer on the phone (step 5) and launch again. If the developer is already trusted, inspect the signature and profile (Profiles and expiry), and capture the message the phone shows. |

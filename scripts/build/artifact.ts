@@ -58,6 +58,11 @@ export function inspectArtifact(versionLine: string, variant: BuildVariant, evid
   require(nativeBinaryCount > 0, 'No Mach-O binary was inspected.');
   require((nativeStoreModules.length > 0) === identity.purchases, `Native purchase module must be ${identity.purchases ? 'present' : 'absent'} in ${variant}.`);
   inspectBundle(versionLine, variant, bundle);
+  // The WebView template is embedded as a string in Hermes bytecode (#399).
+  const localOpf = 'book = ePub(file, { openAs: "opf" });';
+  const legacyReader = "if (type === 'epub' || type === 'opf' || type === 'binary')";
+  require(bundle.includes(localOpf) && !bundle.includes(legacyReader),
+    'The embedded local OPF reader is missing or stale. Refresh the patched reader dependency in the build checkout and rebuild the app.');
   return { ...identity, nativeBinaryCount, nativeStoreModules: [...nativeStoreModules], embeddedVersion: versionLine };
 }
 
