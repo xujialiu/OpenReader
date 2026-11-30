@@ -1,8 +1,16 @@
 diff --git a/node_modules/@epubjs-react-native/core/lib/commonjs/Reader.js b/node_modules/@epubjs-react-native/core/lib/commonjs/Reader.js
-index f65d1fe..db7adec 100644
+index f65d1fe..33e78e5 100644
 --- a/node_modules/@epubjs-react-native/core/lib/commonjs/Reader.js
 +++ b/node_modules/@epubjs-react-native/core/lib/commonjs/Reader.js
-@@ -61,150 +61,71 @@ function Reader({
+@@ -50,6 +50,7 @@ function Reader({
+     success: downloadSuccess,
+     error: downloadError,
+     documentDirectory,
++    publicationRoot,
+     writeAsStringAsync
+   } = useFileSystem();
+   const enableSelection = menuItems ? true : rest.enableSelection || false;
+@@ -61,150 +62,73 @@ function Reader({
    const {
      injectWebViewVariables
    } = (0, _useInjectWebviewVariables.useInjectWebViewVariables)();
@@ -156,13 +164,15 @@ index f65d1fe..db7adec 100644
 +      await writeAsStringAsync(epubjsFileUri, _epubjs.default);
 +      if (!active) return;
 +      if (!src) throw new Error('No document was supplied.');
-+      const sourceType = (0, _getSourceType.getSourceType)(src);
++      const sourceType = publicationRoot ? _sourceType.SourceType.OPF : (0, _getSourceType.getSourceType)(src);
 +      if (!sourceType) throw new Error('The document source type is not supported.');
 +      const external = (0, _isURL.isURL)(src);
 +      let book = src;
 +      let type = sourceType;
 +      let allowedUris = `${jszipFileUri},${epubjsFileUri}`;
-+      if (!external) {
++      if (publicationRoot) {
++        allowedUris = publicationRoot;
++      } else if (!external) {
 +        if ((0, _isFsUri.isFsUri)(src)) allowedUris = `${src},${allowedUris}`;
 +        if (sourceType !== _sourceType.SourceType.BASE64) type = _sourceType.SourceType.BINARY;
 +      } else {
@@ -205,7 +215,7 @@ index f65d1fe..db7adec 100644
 +    return () => { active = false; };
 +    // Keep callback identity out: an inline error handler must not retry a failed write.
 +    // eslint-disable-next-line react-hooks/exhaustive-deps
-+  }, [allowPopups, allowScriptedContent, defaultTheme, documentDirectory, downloadFile, enableSelection, initialLocations, injectWebViewVariables, setIsLoading, src, manager, flow, snap, spread, fullsize, charactersPerLocation]);
++  }, [allowPopups, allowScriptedContent, defaultTheme, documentDirectory, publicationRoot, downloadFile, enableSelection, initialLocations, injectWebViewVariables, setIsLoading, src, manager, flow, snap, spread, fullsize, charactersPerLocation]);
 +  if (failed) return null;
 +  const templateUrl = page?.source === src ? page.uri : null;
 +  const allowedUris = page?.source === src ? page.allowedUris : null;
@@ -328,7 +338,7 @@ index 89aee23..ddcd24a 100644
                });
          }
 diff --git a/node_modules/@epubjs-react-native/core/lib/commonjs/hooks/useInjectWebviewVariables.js b/node_modules/@epubjs-react-native/core/lib/commonjs/hooks/useInjectWebviewVariables.js
-index df6d66e..bb73bb6 100644
+index df6d66e..f75c2b6 100644
 --- a/node_modules/@epubjs-react-native/core/lib/commonjs/hooks/useInjectWebviewVariables.js
 +++ b/node_modules/@epubjs-react-native/core/lib/commonjs/hooks/useInjectWebviewVariables.js
 @@ -25,7 +25,13 @@ function useInjectWebViewVariables() {
@@ -342,12 +352,12 @@ index df6d66e..bb73bb6 100644
 +    // nowhere in the page. Script the app injects through the WebView is not
 +    // subject to it.
 +    const nonce = [0, 1, 2, 3].map(() => Math.random().toString(36).slice(2, 10).padEnd(8, '0')).join('');
-+    return _template.default.replace(/OPENREADER_NONCE/g, nonce).replace(/<script id="jszip"><\/script>/, `<script nonce="${nonce}" src="${jszip}"></script>`).replace(/<script id="epubjs"><\/script>/, `<script nonce="${nonce}" src="${epubjs}"></script>`).replace(/const type = window.type;/, `const type = '${type}';`).replace(/const file = window.book;/, `const file = '${book}';`).replace(/const theme = window.theme;/, `const theme = ${JSON.stringify(theme)};`).replace(/const initialLocations = window.locations;/, `const initialLocations = ${locations};`).replace(/const enableSelection = window.enable_selection;/, `const enableSelection = ${enableSelection};`).replace(/allowScriptedContent: allowScriptedContent/, `allowScriptedContent: ${allowScriptedContent}`).replace(/allowPopups: allowPopups/, `allowPopups: ${allowPopups}`).replace(/manager: "default"/, `manager: ${JSON.stringify(manager)}`).replace(/flow: "auto"/, `flow: ${JSON.stringify(flow)}`).replace(/snap: undefined/, `snap: ${snap ?? undefined}`).replace(/spread: undefined/, `spread: ${spread ? JSON.stringify(spread) : undefined}`).replace(/fullsize: undefined/, `fullsize: ${fullsize ?? undefined}`).replace(/book\.locations\.generate\(1600\)/, `book.locations.generate(${charactersPerLocation})`);
++    return _template.default.replace(/OPENREADER_NONCE/g, nonce).replace(/<script id="jszip"><\/script>/, `<script nonce="${nonce}" src="${jszip}"></script>`).replace(/<script id="epubjs"><\/script>/, `<script nonce="${nonce}" src="${epubjs}"></script>`).replace(/const type = window.type;/, `const type = '${type}';`).replace(/const file = window.book;/, () => `const file = ${JSON.stringify(book ?? '').replace(/</g, '\\u003c')};`).replace(/const theme = window.theme;/, `const theme = ${JSON.stringify(theme)};`).replace(/const initialLocations = window.locations;/, `const initialLocations = ${locations};`).replace(/const enableSelection = window.enable_selection;/, `const enableSelection = ${enableSelection};`).replace(/allowScriptedContent: allowScriptedContent/, `allowScriptedContent: ${allowScriptedContent}`).replace(/allowPopups: allowPopups/, `allowPopups: ${allowPopups}`).replace(/manager: "default"/, `manager: ${JSON.stringify(manager)}`).replace(/flow: "auto"/, `flow: ${JSON.stringify(flow)}`).replace(/snap: undefined/, `snap: ${snap ?? undefined}`).replace(/spread: undefined/, `spread: ${spread ? JSON.stringify(spread) : undefined}`).replace(/fullsize: undefined/, `fullsize: ${fullsize ?? undefined}`).replace(/book\.locations\.generate\(1600\)/, `book.locations.generate(${charactersPerLocation})`);
    }, []);
    return {
      injectWebViewVariables
 diff --git a/node_modules/@epubjs-react-native/core/lib/commonjs/template.js b/node_modules/@epubjs-react-native/core/lib/commonjs/template.js
-index e5431d2..f64078e 100644
+index e5431d2..d4f0245 100644
 --- a/node_modules/@epubjs-react-native/core/lib/commonjs/template.js
 +++ b/node_modules/@epubjs-react-native/core/lib/commonjs/template.js
 @@ -12,7 +12,9 @@ var _default = exports.default = `
@@ -370,7 +380,15 @@ index e5431d2..f64078e 100644
        let book;
        let rendition;
  
-@@ -88,6 +90,23 @@ var _default = exports.default = `
+@@ -69,4 +71,6 @@ var _default = exports.default = `
+-      if (type === 'epub' || type === 'opf' || type === 'binary') {
++      if (type === 'opf') {
++        book = ePub(file, { openAs: "opf" });
++      } else if (type === 'epub' || type === 'binary') {
+         book = ePub(file);
+       } else if (type === 'base64') {
+         book = ePub(file, { encoding: "base64" });
+@@ -88,6 +92,23 @@ var _default = exports.default = `
       const reactNativeWebview = window.ReactNativeWebView !== undefined && window.ReactNativeWebView!== null ? window.ReactNativeWebView: window;
        reactNativeWebview.postMessage(JSON.stringify({ type: "onStarted" }));
  
@@ -394,7 +412,7 @@ index e5431d2..f64078e 100644
        function flatten(chapters) {
          return [].concat.apply([], chapters.map((chapter) => [].concat.apply([chapter], flatten(chapter.subitems))));
        }
-@@ -183,18 +202,22 @@ var _default = exports.default = `
+@@ -183,18 +204,22 @@ var _default = exports.default = `
            });
          })
          .then(function () {
@@ -421,7 +439,7 @@ index e5431d2..f64078e 100644
  
            book
            .coverUrl()
-@@ -242,13 +265,9 @@ var _default = exports.default = `
+@@ -242,13 +267,9 @@ var _default = exports.default = `
                landmarks: item.landmarks
              }));
            });
@@ -472,7 +490,7 @@ index 6399d97..52d1c12 100644
      style: {
        width,
 diff --git a/node_modules/@epubjs-react-native/core/lib/module/Reader.js b/node_modules/@epubjs-react-native/core/lib/module/Reader.js
-index 2350836..fcd4940 100644
+index 2350836..db79a49 100644
 --- a/node_modules/@epubjs-react-native/core/lib/module/Reader.js
 +++ b/node_modules/@epubjs-react-native/core/lib/module/Reader.js
 @@ -1,5 +1,5 @@
@@ -482,7 +500,15 @@ index 2350836..fcd4940 100644
  import { Platform } from 'react-native';
  import { LoadingFile } from './utils/LoadingFile';
  import { View } from './View';
-@@ -52,150 +52,71 @@ export function Reader({
+@@ -41,6 +41,7 @@ export function Reader({
+     success: downloadSuccess,
+     error: downloadError,
+     documentDirectory,
++    publicationRoot,
+     writeAsStringAsync
+   } = useFileSystem();
+   const enableSelection = menuItems ? true : rest.enableSelection || false;
+@@ -52,150 +53,73 @@ export function Reader({
    const {
      injectWebViewVariables
    } = useInjectWebViewVariables();
@@ -636,13 +662,15 @@ index 2350836..fcd4940 100644
 +      await writeAsStringAsync(epubjsFileUri, epubjs);
 +      if (!active) return;
 +      if (!src) throw new Error('No document was supplied.');
-+      const sourceType = getSourceType(src);
++      const sourceType = publicationRoot ? SourceType.OPF : getSourceType(src);
 +      if (!sourceType) throw new Error('The document source type is not supported.');
 +      const external = isURL(src);
 +      let book = src;
 +      let type = sourceType;
 +      let allowedUris = `${jszipFileUri},${epubjsFileUri}`;
-+      if (!external) {
++      if (publicationRoot) {
++        allowedUris = publicationRoot;
++      } else if (!external) {
 +        if (isFsUri(src)) allowedUris = `${src},${allowedUris}`;
 +        if (sourceType !== SourceType.BASE64) type = SourceType.BINARY;
 +      } else {
@@ -685,7 +713,7 @@ index 2350836..fcd4940 100644
 +    return () => { active = false; };
 +    // Keep callback identity out: an inline error handler must not retry a failed write.
 +    // eslint-disable-next-line react-hooks/exhaustive-deps
-+  }, [allowPopups, allowScriptedContent, defaultTheme, documentDirectory, downloadFile, enableSelection, initialLocations, injectWebViewVariables, setIsLoading, src, manager, flow, snap, spread, fullsize, charactersPerLocation]);
++  }, [allowPopups, allowScriptedContent, defaultTheme, documentDirectory, publicationRoot, downloadFile, enableSelection, initialLocations, injectWebViewVariables, setIsLoading, src, manager, flow, snap, spread, fullsize, charactersPerLocation]);
 +  if (failed) return null;
 +  const templateUrl = page?.source === src ? page.uri : null;
 +  const allowedUris = page?.source === src ? page.allowedUris : null;
@@ -808,7 +836,7 @@ index f6b746d..f04b7be 100644
                });
          }
 diff --git a/node_modules/@epubjs-react-native/core/lib/module/hooks/useInjectWebviewVariables.js b/node_modules/@epubjs-react-native/core/lib/module/hooks/useInjectWebviewVariables.js
-index 743ff8c..1b23043 100644
+index 743ff8c..bc1a600 100644
 --- a/node_modules/@epubjs-react-native/core/lib/module/hooks/useInjectWebviewVariables.js
 +++ b/node_modules/@epubjs-react-native/core/lib/module/hooks/useInjectWebviewVariables.js
 @@ -18,7 +18,13 @@ export function useInjectWebViewVariables() {
@@ -822,12 +850,12 @@ index 743ff8c..1b23043 100644
 +    // nowhere in the page. Script the app injects through the WebView is not
 +    // subject to it.
 +    const nonce = [0, 1, 2, 3].map(() => Math.random().toString(36).slice(2, 10).padEnd(8, '0')).join('');
-+    return template.replace(/OPENREADER_NONCE/g, nonce).replace(/<script id="jszip"><\/script>/, `<script nonce="${nonce}" src="${jszip}"></script>`).replace(/<script id="epubjs"><\/script>/, `<script nonce="${nonce}" src="${epubjs}"></script>`).replace(/const type = window.type;/, `const type = '${type}';`).replace(/const file = window.book;/, `const file = '${book}';`).replace(/const theme = window.theme;/, `const theme = ${JSON.stringify(theme)};`).replace(/const initialLocations = window.locations;/, `const initialLocations = ${locations};`).replace(/const enableSelection = window.enable_selection;/, `const enableSelection = ${enableSelection};`).replace(/allowScriptedContent: allowScriptedContent/, `allowScriptedContent: ${allowScriptedContent}`).replace(/allowPopups: allowPopups/, `allowPopups: ${allowPopups}`).replace(/manager: "default"/, `manager: ${JSON.stringify(manager)}`).replace(/flow: "auto"/, `flow: ${JSON.stringify(flow)}`).replace(/snap: undefined/, `snap: ${snap ?? undefined}`).replace(/spread: undefined/, `spread: ${spread ? JSON.stringify(spread) : undefined}`).replace(/fullsize: undefined/, `fullsize: ${fullsize ?? undefined}`).replace(/book\.locations\.generate\(1600\)/, `book.locations.generate(${charactersPerLocation})`);
++    return template.replace(/OPENREADER_NONCE/g, nonce).replace(/<script id="jszip"><\/script>/, `<script nonce="${nonce}" src="${jszip}"></script>`).replace(/<script id="epubjs"><\/script>/, `<script nonce="${nonce}" src="${epubjs}"></script>`).replace(/const type = window.type;/, `const type = '${type}';`).replace(/const file = window.book;/, () => `const file = ${JSON.stringify(book ?? '').replace(/</g, '\\u003c')};`).replace(/const theme = window.theme;/, `const theme = ${JSON.stringify(theme)};`).replace(/const initialLocations = window.locations;/, `const initialLocations = ${locations};`).replace(/const enableSelection = window.enable_selection;/, `const enableSelection = ${enableSelection};`).replace(/allowScriptedContent: allowScriptedContent/, `allowScriptedContent: ${allowScriptedContent}`).replace(/allowPopups: allowPopups/, `allowPopups: ${allowPopups}`).replace(/manager: "default"/, `manager: ${JSON.stringify(manager)}`).replace(/flow: "auto"/, `flow: ${JSON.stringify(flow)}`).replace(/snap: undefined/, `snap: ${snap ?? undefined}`).replace(/spread: undefined/, `spread: ${spread ? JSON.stringify(spread) : undefined}`).replace(/fullsize: undefined/, `fullsize: ${fullsize ?? undefined}`).replace(/book\.locations\.generate\(1600\)/, `book.locations.generate(${charactersPerLocation})`);
    }, []);
    return {
      injectWebViewVariables
 diff --git a/node_modules/@epubjs-react-native/core/lib/module/template.js b/node_modules/@epubjs-react-native/core/lib/module/template.js
-index fbb87aa..41ba542 100644
+index fbb87aa..ca344d1 100644
 --- a/node_modules/@epubjs-react-native/core/lib/module/template.js
 +++ b/node_modules/@epubjs-react-native/core/lib/module/template.js
 @@ -4,7 +4,9 @@ export default `
@@ -850,7 +878,15 @@ index fbb87aa..41ba542 100644
        let book;
        let rendition;
  
-@@ -80,6 +82,23 @@ export default `
+@@ -61,4 +63,6 @@ export default `
+-      if (type === 'epub' || type === 'opf' || type === 'binary') {
++      if (type === 'opf') {
++        book = ePub(file, { openAs: "opf" });
++      } else if (type === 'epub' || type === 'binary') {
+         book = ePub(file);
+       } else if (type === 'base64') {
+         book = ePub(file, { encoding: "base64" });
+@@ -80,6 +84,23 @@ export default `
       const reactNativeWebview = window.ReactNativeWebView !== undefined && window.ReactNativeWebView!== null ? window.ReactNativeWebView: window;
        reactNativeWebview.postMessage(JSON.stringify({ type: "onStarted" }));
  
@@ -874,7 +910,7 @@ index fbb87aa..41ba542 100644
        function flatten(chapters) {
          return [].concat.apply([], chapters.map((chapter) => [].concat.apply([chapter], flatten(chapter.subitems))));
        }
-@@ -175,18 +194,22 @@ export default `
+@@ -175,18 +196,22 @@ export default `
            });
          })
          .then(function () {
@@ -901,7 +937,7 @@ index fbb87aa..41ba542 100644
  
            book
            .coverUrl()
-@@ -234,13 +257,9 @@ export default `
+@@ -234,13 +259,9 @@ export default `
                landmarks: item.landmarks
              }));
            });

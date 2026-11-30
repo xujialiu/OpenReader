@@ -43,7 +43,7 @@ vi.mock('../../src/app/reading-view', () => ({
 vi.mock('../../src/app/document', () => ({
   openDocument: (entry: { id: string; format: string; title: string }) =>
     new Promise((resolve) => {
-      opening.set(entry.id, () => resolve({ identity: { id: entry.id, format: entry.format }, title: entry.title, base64: '' }));
+      opening.set(entry.id, () => resolve({ identity: { id: entry.id, format: entry.format }, title: entry.title, packageUri: 'file:///fixture/content.opf' }));
     }),
 }));
 vi.mock('../../src/app/routes', () => ({ useShell: () => shell.current }));

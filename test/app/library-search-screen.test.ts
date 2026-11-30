@@ -31,6 +31,7 @@ vi.mock('../../src/app/routes', () => ({ useShell: () => shell.current }));
 vi.mock('../../src/app/controls', async () => ({ ...await hosts('DocumentRow', 'FolderRow', 'HeaderButton', 'Note'), INK: {}, useAccent: () => ({ reading: '#345678' }) }));
 vi.mock('../../src/app/document-progress', () => ({ useReadingPercentage: () => readingProgress.value }));
 vi.mock('../../src/app/document-cover', () => ({ useDocumentCover: () => null }));
+vi.mock('../../src/app/epub-publication', () => ({ discardEpubPublication: vi.fn() }));
 vi.mock('../../src/app/document', () => ({ pickDocument: vi.fn() }));
 vi.mock('../../src/app/import-document', () => ({ importDocument: vi.fn() }));
 vi.mock('../../src/app/library', () => ({ documentFile: () => ({ exists: true }) }));

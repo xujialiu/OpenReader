@@ -260,7 +260,7 @@ export function ReadingView({
   onState,
   onSection,
 }: ReadingViewProps) {
-  const fileSystem = useReaderFileSystem;
+  const fileSystem = useReaderFileSystem('visible', document.identity.id);
   const { sync, library, setSettings } = useShell();
   /**
    * `toc` as well as `getMeta` now. The library's own template already posts the
@@ -908,8 +908,8 @@ export function ReadingView({
         {size ? (
           <Reader
             key={page.generation}
-            src={document.base64}
-            fileSystem={fileSystem}
+            src={document.packageUri}
+            fileSystem={() => fileSystem}
             width={size.width}
             height={size.height}
             onReady={onReady}

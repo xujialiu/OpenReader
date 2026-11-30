@@ -219,3 +219,9 @@ the thing worth designing well.
 fresh string evaluation. Instead `injectJavascript` installs our own highlighter
 once, which then drives the CSS Custom Highlight API from inside the WebView on
 the `requestAnimationFrame` loop described in ADR 0005.
+
+## Load an EPUB from its extracted local package (#397)
+
+The visible Reader and the hidden Download Reader open the OPF named by the Library EPUB's container. The archive stays in the Library under its Document Id. A completed extraction in the per-Document cache can serve both readers. Each reader writes its own HTML and scripts beside the publication directory. WKWebView receives the Document's cache directory as its single read-access URL. The reader template passes the package URI to epub.js with an explicit OPF input type.
+
+The previous input was a Base64 string for the entire archive. A 263,054,111-byte EPUB requires 350,738,816 characters, above the 268,435,456-character Hermes limit. The process trapped while Expo converted the native result to a JavaScript string. An extracted package also lets WebKit load chapter assets from disk. The cost is the first extraction and extra cache space, about 273 MiB for the measured book. The cache can be rebuilt from the Library EPUB.

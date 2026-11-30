@@ -60,7 +60,7 @@ vi.mock('../../src/app/reading-view', async () => {
   };
 });
 vi.mock('../../src/app/document', () => ({
-  openDocument: async (entry: { id: string; format: string; title: string }) => ({ identity: { id: entry.id, format: entry.format }, title: entry.title, base64: '' }),
+  openDocument: async (entry: { id: string; format: string; title: string }) => ({ identity: { id: entry.id, format: entry.format }, title: entry.title, packageUri: 'file:///fixture/content.opf' }),
 }));
 vi.mock('../../src/app/routes', () => ({ useShell: () => shell.current }));
 vi.mock('../../src/app/use-provider-secrets', () => ({ useProviderKey: () => ({ presence: { state: 'held' } }) }));

@@ -1,6 +1,7 @@
 import { Reader, ReaderProvider, useReader } from '@epubjs-react-native/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { View, useWindowDimensions } from 'react-native';
+import { prepareEpubPublication } from '../app/epub-publication';
 import { documentFile } from '../app/library';
 import { useReaderFileSystem } from '../app/reader-file-system';
 import { asDocumentId } from '../core/document';
@@ -11,7 +12,6 @@ import { EMPTY_LOCATIONS } from '../renderer/reader-locations';
 import { type NavPoint, sectionChapters } from './model';
 import { failPreparation, finishPreparation, indexDocument, type PreparationRequest, planOf, preparationRequest, useDownloads } from './runtime';
 
-function useIndexFileSystem() { return useReaderFileSystem('epubjs-offline'); }
 const source = highlighterSource();
 
 /** Remains mounted while the selected document is synthesized, but renders
@@ -28,27 +28,29 @@ export function DownloadIndexer() {
 }
 function Indexer({ document, request }: { document: string; request: PreparationRequest | null }) {
   const size = useWindowDimensions();
-  const [bytes, setBytes] = useState<string | null>(null);
+  const id = asDocumentId(document);
+  const fileSystem = useReaderFileSystem('offline', id ?? undefined);
+  const [packageUri, setPackageUri] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const { injectJavascript } = useReader();
   const latest = useRef(request);
   const [initialLocation] = useState(() => request ? planOf(document)?.sections?.[request.section]?.href : undefined);
   useEffect(() => { latest.current = request; }, [request]);
+  const token = request?.token;
   useEffect(() => {
+    if (!id || packageUri) return;
     let alive = true;
-    const id = asDocumentId(document);
-    if (!id) return;
-    void documentFile(id, 'epub').base64().then((value) => { if (alive) setBytes(value); }, (error) => {
-      if (alive && latest.current) failPreparation(latest.current.token, String(error));
+    void prepareEpubPublication(id, documentFile(id, 'epub')).then((uri) => { if (alive) setPackageUri(uri); }, (error) => {
+      if (alive && token !== undefined) failPreparation(token, String(error));
     });
     return () => { alive = false; };
-  }, [document]);
+  }, [id, packageUri, token]);
   useEffect(() => {
-    if (!request) return;
+    if (!request || !packageUri) return;
     const timer = setTimeout(() => failPreparation(request.token, 'Chapter preparation timed out. Continue to try again.'), 60_000);
     if (ready) injectJavascript(`window.openreaderOfflineSection(${request.section}, ${JSON.stringify(request.points)}, ${request.token}); true;`);
     return () => clearTimeout(timer);
-  }, [request, ready, injectJavascript]);
+  }, [request, ready, packageUri, injectJavascript]);
   const receive = useCallback((event: unknown) => {
     const message = event as { type: string; token: number; index: number; blocks: Block[]; points: NavPoint[]; language: string; detail: string };
     if (message.type === 'openreader:document') { setReady(true); return; }
@@ -57,8 +59,8 @@ function Indexer({ document, request }: { document: string; request: Preparation
     try { finishPreparation(message.token, sectionChapters(message.index, message.blocks, message.points, message.language)); }
     catch (error) { failPreparation(message.token, String(error)); }
   }, []);
-  if (!bytes) return null;
-  return <Reader src={bytes} fileSystem={useIndexFileSystem} width={size.width} height={size.height}
+  if (!packageUri) return null;
+  return <Reader src={packageUri} fileSystem={() => fileSystem} width={size.width} height={size.height}
     manager="default" flow="scrolled-doc" initialLocations={EMPTY_LOCATIONS} initialLocation={initialLocation} injectedJavascript={source} onWebViewMessage={receive}
     onDisplayError={(error) => { if (latest.current) failPreparation(latest.current.token, error); }}
     renderLoadingFileComponent={() => null} renderOpeningBookComponent={() => null}

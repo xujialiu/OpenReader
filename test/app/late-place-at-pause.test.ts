@@ -103,7 +103,7 @@ vi.mock('../../src/app/walkthrough-harness', () => ({ hlog() {}, probeScript: ()
 vi.mock('../../src/app/use-provider-secrets', () => ({ useProviderKey: () => ({ presence: { state: 'held' } }) }));
 vi.mock('../../src/app/document', () => ({
   identifyFile: async () => { throw new Error('not in this test'); },
-  openDocument: async (entry: { id: string; format: string }, title: string) => ({ identity: { id: entry.id, format: entry.format }, title, base64: '' }),
+  openDocument: async (entry: { id: string; format: string }, title: string) => ({ identity: { id: entry.id, format: entry.format }, title, packageUri: 'file:///fixture/content.opf' }),
 }));
 vi.mock('../../src/app/display-names', () => ({ displayNames: () => ({}), saveDisplayName: () => {} }));
 vi.mock('../../src/app/library', () => ({

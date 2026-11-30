@@ -15,6 +15,7 @@ import { asDocumentId, type LibraryEntry } from '../core/document';
 import { directFolderCounts, type FolderId, folderAt, folderPath, folderSubtree, type LibraryTarget, targetKey } from '../core/folders';
 import { formatBytes, occupied, removeDownloads, requestInventory } from '../offline/runtime';
 import { DocumentRow, FolderRow, HeaderButton, INK, Note } from './controls';
+import { discardEpubPublication } from './epub-publication';
 import { pickDocument } from './document';
 import { useDocumentCover } from './document-cover';
 import { useReadingPercentage } from './document-progress';
@@ -81,6 +82,7 @@ export function LibraryScreen({ navigation, route }: ScreenProps<'Library' | 'Fo
     if (!document) throw new Error('Invalid document identity.');
     reading.end(document);
     await removeDownloads(document);
+    await discardEpubPublication(document);
     library.remove(document);
   };
   /**

@@ -76,6 +76,12 @@ vi.mock('../../modules/open-reader-offline', () => ({
     } : null;
   },
 }));
+vi.mock('../../src/app/epub-publication', () => ({
+  prepareEpubPublication: async (_id: string, file: File) => {
+    if (disk.files.get(file.uri) !== 'OLD EPUB') throw new Error('Lost saved archive');
+    return 'file:///fixture/content.opf';
+  },
+}));
 vi.mock('../../src/app/document', async () => ({
   ...(await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document')),
   identifyFile: disk.identify,
@@ -164,7 +170,7 @@ describe('real duplicate-import path (#261)', () => {
     });
     expect(app.library.current(id)).toEqual(entry);
     expect(disk.files.get('file:///documents/library.json')).toBe(serializeLibrary([entry]));
-    expect((await openDocument(entry, entry.title)).base64).toBe('OLD EPUB');
+    expect((await openDocument(entry, entry.title)).packageUri).toBe('file:///fixture/content.opf');
     expectNoStaging();
   });
 });

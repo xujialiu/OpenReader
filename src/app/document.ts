@@ -33,6 +33,7 @@ import { File, FileMode } from 'expo-file-system';
 
 import { identifyDocument, type DocumentIdentity } from '../core/document';
 
+import { prepareEpubPublication } from './epub-publication';
 import { documentFile, keepDocument } from './library';
 
 /**
@@ -43,23 +44,11 @@ import { documentFile, keepDocument } from './library';
  */
 export const EPUB_MEDIA_TYPE = 'application/epub+zip';
 
-/** A Document the owner has opened, with the bytes the renderer takes. */
+/** A Library entry and the local package the Reader can display. */
 export interface OpenDocument {
   identity: DocumentIdentity;
-  /** What to call it: the EPUB's own title once it has opened, the file's name until then. */
   title: string;
-  /**
-   * The document's bytes, base64, which is the form `@epubjs-react-native/core`
-   * takes a book in (`getSourceType` → `SourceType.BASE64`, and epub.js is given
-   * `{ encoding: 'base64' }`).
-   *
-   * Base64 rather than the `file://` URI the same component would also accept,
-   * for a reason read out of the installed package: for an fs URI it builds the
-   * WebView's `allowingReadAccessToURL` as `` `${src}${jszipFileUri},…` `` — with
-   * no separator between the book and the first script — and iOS is handed the
-   * result as a single URL. The base64 path does not go near it.
-   */
-  base64: string;
+  packageUri: string;
 }
 
 /**
@@ -174,7 +163,7 @@ export function keepFile(added: AddedDocument, source: File, options: { move: bo
 }
 
 /**
- * The bytes of a Document the Library already holds.
+ * Open the publication for a Document the Library already holds.
  *
  * Throws when the file is gone, in those words. The design file says an entry
  * that no longer points at a file "says so when it is tapped rather than
@@ -186,7 +175,7 @@ export async function openDocument(identity: DocumentIdentity, title: string): P
   if (!file.exists) {
     throw new Error(`${title} is in the Library but its file is not on this device any more. The entry is kept; add the book again to read it.`);
   }
-  return { identity, title, base64: await file.base64() };
+  return { identity, title, packageUri: await prepareEpubPublication(identity.id, file) };
 }
 
 /** The file's name without its extension: what a Document is called until the owner renames it (#226). */

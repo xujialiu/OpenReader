@@ -19,15 +19,15 @@
  * are not decoration.
  *
  * **The three files are regenerated at every mount**, so they live in the cache
- * and not among the owner's documents. Nothing of the owner's is written here
- * at all: a Document is read (`document.ts`) and never copied (philosophy
- * rule 8).
+ * alongside the extracted publication. Each reader writes its own HTML and scripts.
  */
 
 import { Directory, File, Paths } from 'expo-file-system';
 import { useCallback, useMemo, useRef } from 'react';
 
 import { APP_NAME } from '../build/app-name';
+import type { DocumentId } from '../core/document';
+import { publicationCacheRoot } from './epub-publication';
 
 /**
  * What `ReaderProps.fileSystem` must return.
@@ -45,6 +45,7 @@ export interface ReaderFileSystem {
   size: number;
   error: string | null;
   success: boolean;
+  publicationRoot?: string;
   documentDirectory: string | null;
   cacheDirectory: string | null;
   bundleDirectory: string | undefined;
@@ -58,12 +59,13 @@ export interface ReaderFileSystem {
 /** Where the library's own three files go. A subdirectory, so that what it writes is recognisable as not ours. */
 const RENDERER_DIRECTORY = 'epubjs';
 
-export function useReaderFileSystem(name = RENDERER_DIRECTORY): ReaderFileSystem {
+export function useReaderFileSystem(name = RENDERER_DIRECTORY, id?: DocumentId): ReaderFileSystem {
   /** No filesystem work during render (#254). The first write creates the
    * directory inside the Reader's observed startup promise, so a full disk is
    * reported like a failed HTML write rather than escaping from useMemo.
    * Keep the URI slash-free: the library appends `/jszip.min.js` itself. */
-  const directory = `${Paths.cache.uri.replace(/\/+$/, '')}/${name}`;
+  const publicationRoot = id && publicationCacheRoot(id);
+  const directory = `${publicationRoot ?? Paths.cache.uri.replace(/\/+$/, '')}/${name}`;
   const prepared = useRef<string | null>(null);
   const prepareDirectory = useCallback(() => {
     if (prepared.current === directory) return;
@@ -90,7 +92,7 @@ export function useReaderFileSystem(name = RENDERER_DIRECTORY): ReaderFileSystem
    *
    * This is how `<Reader>` opens a book given an `http(s)` address, and OpenReader
    * never gives it one: a Document is a file on the owner's device, read in
-   * `document.ts` and handed over as bytes. Rejecting names that decision at the
+   * the Library and opened through its local package. Rejecting names that decision at the
    * one place it could be quietly undone, where an implementation nothing
    * exercises would be a claim about code that has never run.
    */
@@ -117,6 +119,7 @@ export function useReaderFileSystem(name = RENDERER_DIRECTORY): ReaderFileSystem
       error: null,
       success: false,
 
+      publicationRoot,
       documentDirectory: directory,
       cacheDirectory: Paths.cache.uri.replace(/\/+$/, ''),
       bundleDirectory: Paths.bundle.uri,
@@ -126,6 +129,6 @@ export function useReaderFileSystem(name = RENDERER_DIRECTORY): ReaderFileSystem
       downloadFile,
       getFileInfo,
     }),
-    [directory, readAsStringAsync, writeAsStringAsync, deleteAsync, downloadFile, getFileInfo],
+    [publicationRoot, directory, readAsStringAsync, writeAsStringAsync, deleteAsync, downloadFile, getFileInfo],
   );
 }

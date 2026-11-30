@@ -6,6 +6,8 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import ts from 'typescript';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { asDocumentId, type DocumentId } from '../../src/core/document';
+
 const disk = vi.hoisted(() => ({
   files: new Map<string, string>(), fail: '', directoryFails: false, directoryCreates: 0,
   hold: '', release: null as null | (() => void),
@@ -13,9 +15,9 @@ const disk = vi.hoisted(() => ({
 vi.mock('expo-file-system', () => {
   class Directory {
     uri: string;
-    constructor(base: { uri: string } | string, name?: string) {
+    constructor(base: { uri: string } | string, ...parts: string[]) {
       const root = typeof base === 'string' ? base : base.uri;
-      this.uri = root.replace(/\/+$/, '') + (name ? `/${name}` : '') + '/';
+      this.uri = [root.replace(/\/+$/, ''), ...parts].join('/') + '/';
     }
     create() {
       disk.directoryCreates++;
@@ -49,7 +51,7 @@ function loadReader(build: Build): (props: Record<string, unknown>) => ReactElem
   const stubs: Record<string, unknown> = {
     'react-native': { Platform: { OS: 'ios' } },
     './utils/LoadingFile': { LoadingFile: () => null },
-    './View': { View: (props: { templateUri: string }) => createElement('view', { templateUri: props.templateUri }) },
+    './View': { View: (props: { templateUri: string; allowedUris: string }) => createElement('view', { templateUri: props.templateUri, allowedUris: props.allowedUris }) },
   };
   const req = (id: string) => id in stubs ? stubs[id] : libraryRequire(id);
   new Function('exports', 'require', 'module', source)(module.exports, req, module);
@@ -61,11 +63,11 @@ const unhandled: unknown[] = [];
 const onUnhandled = (error: unknown) => unhandled.push(error);
 const settle = async () => { for (let turn = 0; turn < 4; turn++) await act(async () => { await new Promise<void>((resolve) => setImmediate(resolve)); }); };
 
-async function mount(build: Build) {
+async function mount(build: Build, publication?: { uri: string; id: DocumentId }) {
   const Reader = loadReader(build);
   const { useReaderFileSystem } = await import('../../src/app/reader-file-system');
   function useDisk() {
-    const real = useReaderFileSystem();
+    const real = useReaderFileSystem(publication ? 'visible' : undefined, publication?.id);
     return useMemo(() => ({ ...real, async writeAsStringAsync(uri: string, contents: string) {
       if (disk.hold && uri.endsWith(disk.hold)) {
         disk.hold = '';
@@ -76,7 +78,7 @@ async function mount(build: Build) {
   }
   const errors: string[] = [];
   const props = {
-    src: 'UEsDB'.repeat(300), width: 400, height: 800, fileSystem: useDisk,
+    src: publication?.uri ?? 'UEsDB'.repeat(300), width: 400, height: 800, fileSystem: useDisk,
     onDisplayError: (reason: string) => errors.push(reason),
     renderLoadingFileComponent: () => createElement('loading'),
   };
@@ -99,6 +101,17 @@ afterEach(async () => {
 });
 
 for (const build of BUILDS) describe(`${build} Reader cache preparation (#254)`, () => {
+  it('opens a local OPF with file access restricted to this publication', async () => {
+    const id = asDocumentId(`sha256:${'b'.repeat(64)}`)!;
+    const root = `file:///cache/openreader-publications/${id.slice(7)}`;
+    const uri = `${root}/publication/OEBPS/Book's$&Contents.xml`;
+    const page = await mount(build, { id, uri });
+    expect(page.errors).toEqual([]);
+    expect(tree!.root.findByType('view' as never).props.allowedUris).toBe(root);
+    const html = disk.files.get(`${root}/visible/index.html`);
+    expect(html).toContain(`const file = ${JSON.stringify(uri)};`);
+    expect(html).toContain("const type = 'opf';");
+  });
   it('control: hands the written HTML to the View', async () => {
     const page = await mount(build);
     expect(page.shown()).toBe('view');
