@@ -21,7 +21,7 @@
  * would not keep is said under the Folder card, beside the field it is about.
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { forgetSyncPassword, readSyncPassword, saveSyncPassword } from '../keys/store';
 import { syncWarning, type SyncOutcome } from '../core/sync/transport';
@@ -48,7 +48,12 @@ export function SyncScreen() {
   const { settings, setSettings, sync, syncLast } = useShell();
   const [password, setPassword] = useState('');
   const [passwordReady, setPasswordReady] = useState(false);
-  const [checking, setChecking] = useState(false);
+  const config = useMemo(() => ({ url: settings.sync.url, username: settings.sync.username, password }),
+    [settings.sync.url, settings.sync.username, password]);
+  const [pending, setPending] = useState<typeof config | null>(null);
+  const checking = pending === config;
+  const activeCheck = useRef<symbol | null>(null);
+  useLayoutEffect(() => () => { activeCheck.current = null; }, [config]);
   const [refused, setRefused] = useState<string | null>(null);
   /** What the Keychain said about the password, said under the Folder card rather than as the switch's refusal. */
   const [keychain, setKeychain] = useState<string | null>(null);
@@ -91,15 +96,20 @@ export function SyncScreen() {
    * and the values stay where they are.
    */
   const toggle = async (on: boolean) => {
+    const attempt = Symbol();
+    activeCheck.current = on ? attempt : null;
     setRefused(null);
     if (!on) {
+      setPending(null);
       setFolderCheck(null);
       setSettings((was) => ({ ...was, sync: { ...was.sync, enabled: false } }));
       return;
     }
-    setChecking(true);
-    const checked = await sync.check(settings.sync.url, settings.sync.username, password);
-    setChecking(false);
+    setPending(config);
+    const checked = await sync.check(config.url, config.username, config.password);
+    if (activeCheck.current !== attempt) return;
+    activeCheck.current = null;
+    setPending(null);
     if (!checked.ok) {
       setRefused(checked.reason);
       return;
@@ -108,7 +118,9 @@ export function SyncScreen() {
     // The first sync is the switch's own doing, and it runs from `use-sync.ts`
     // once these settings are in force — a poke from here would run before
     // they are, read the switch as off, and do nothing.
-    setSettings((was) => ({ ...was, sync: { ...was.sync, enabled: true } }));
+    setSettings((was) => was.sync.url === settings.sync.url && was.sync.username === settings.sync.username
+      ? { ...was, sync: { ...was.sync, enabled: true } }
+      : was);
   };
 
   const line = statusLine(syncLast, refused, folderMissing);
@@ -117,7 +129,7 @@ export function SyncScreen() {
     <SettingsPage>
       <SettingsGroup footer={line
         ? <Footnote attention={!!refused || !!syncLast?.warning || syncLast?.result === 'error' || syncLast?.result === 'frozen'}>{line}</Footnote> : undefined}>
-        <SwitchRow label="Keep my place across devices" value={settings.sync.enabled} disabled={checking}
+        <SwitchRow label="Keep my place across devices" value={settings.sync.enabled} disabled={checking || (!passwordReady && !settings.sync.enabled)}
           onChange={(on) => void toggle(on)}
           note={checking ? 'Checking the folder…' : settings.sync.enabled ? 'Turn off to edit.' : undefined} />
       </SettingsGroup>

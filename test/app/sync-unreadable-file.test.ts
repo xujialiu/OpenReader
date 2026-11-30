@@ -1,8 +1,8 @@
-import { createElement, Fragment, type ReactNode } from 'react';
+import { createElement, Fragment, useState, type ReactNode } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { Footnote } from '../../src/app/controls';
+import { FieldRow, Footnote, SwitchRow } from '../../src/app/controls';
 import type { Shell } from '../../src/app/routes';
 import { DEFAULT_SETTINGS } from '../../src/app/settings';
 import { SyncScreen } from '../../src/app/sync-screen';
@@ -164,4 +164,28 @@ describe('an unreadable Positions File is not an ordinary first sync (#178)', ()
       expect(app.line).not.toMatch(/could not be read|replaced/i);
     } finally { await app.close(); }
   });
+});
+
+it.each([false, true])('enables only the checked configuration after leaving the screen = %s (#396)', async leave => {
+  let finish!: () => void;
+  const waiting = new Promise<void>(resolve => { finish = resolve; });
+  const check = vi.fn(async () => { await waiting; return { ok: true as const, folderMissing: false }; });
+  function App({ visit }: { visit: number }) {
+    const [current, setSettings] = useState({ ...DEFAULT_SETTINGS, sync: { ...settings.sync, enabled: false } });
+    phone.shell = { settings: current, setSettings, syncLast: null, sync: { check, poke: vi.fn(), wait: vi.fn() } };
+    return createElement(SyncScreen, { key: visit });
+  }
+  let tree!: ReactTestRenderer;
+  await act(async () => { tree = create(createElement(App, { visit: 0 })); });
+  try {
+    await act(async () => { tree.root.findByType(SwitchRow).props.onChange(true); });
+    if (leave) {
+      await act(async () => { tree.update(createElement(App, { visit: 1 })); });
+      const address = tree.root.findAllByType(FieldRow).find(row => row.props.label === 'Address')!;
+      await act(async () => { address.props.onChangeText('https://b.invalid/'); });
+    }
+    await act(async () => { finish(); });
+    expect(check).toHaveBeenCalledExactlyOnceWith(settings.sync.url, settings.sync.username, '');
+    expect(phone.shell!.settings.sync.enabled).toBe(!leave);
+  } finally { await act(async () => { tree.unmount(); }); }
 });

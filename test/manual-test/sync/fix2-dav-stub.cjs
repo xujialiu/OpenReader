@@ -37,7 +37,7 @@ function log(line) {
 
 function multistatus(hrefs) {
   const entries = hrefs
-    .map((h) => `<D:response><D:href>${h}</D:href><D:propstat><D:prop><D:getlastmodified>Mon, 17 Oct 2026 00:00:00 GMT</D:getlastmodified></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>`)
+    .map((h) => `<D:response><D:href>${h}</D:href><D:propstat><D:prop><D:resourcetype>${h.endsWith('/') ? '<D:collection/>' : ''}</D:resourcetype><D:getlastmodified>Mon, 17 Oct 2026 00:00:00 GMT</D:getlastmodified></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>`)
     .join('');
   return `<?xml version="1.0" encoding="utf-8"?><D:multistatus xmlns:D="DAV:">${entries}</D:multistatus>`;
 }

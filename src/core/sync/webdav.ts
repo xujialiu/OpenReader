@@ -1,3 +1,4 @@
+import { DOMParser, type Element } from '@xmldom/xmldom';
 import { withTimeout } from '../timeout';
 
 /**
@@ -121,6 +122,29 @@ export function parseMultistatus(xml: string): WebDAVFile[] {
   return out;
 }
 
+function answersAsCollection(xml: string, url: string): boolean {
+  const children = (element: Element, name: string) => Array.from(element.children)
+    .filter(child => child.namespaceURI === 'DAV:' && child.localName === name);
+  try {
+    if (/<!DOCTYPE|<!ENTITY/i.test(xml)) return false;
+    const root = new DOMParser({ onError: () => { throw new Error('Invalid XML'); } })
+      .parseFromString(xml, 'application/xml').documentElement;
+    if (!root || root.namespaceURI !== 'DAV:' || root.localName !== 'multistatus') return false;
+    const folder = new URL(url);
+    return children(root, 'response').some(response => {
+      const href = children(response, 'href')[0]?.textContent?.trim();
+      if (!href) return false;
+      const target = new URL(href, folder);
+      if (target.origin !== folder.origin || target.pathname.replace(/\/+$/, '') !== folder.pathname.replace(/\/+$/, '')) return false;
+      return children(response, 'propstat').some(stat =>
+        /^HTTP\/\S+\s+2\d\d\b/i.test(children(stat, 'status')[0]?.textContent?.trim() ?? '') &&
+        children(stat, 'prop').some(prop => children(prop, 'resourcetype').some(type => children(type, 'collection').length > 0)));
+    });
+  } catch {
+    return false;
+  }
+}
+
 /** What list() asks the server for; allprop replies still parse, this just keeps them small. */
 const PROPFIND_BODY = '<?xml version="1.0" encoding="utf-8"?><propfind xmlns="DAV:"><prop><getlastmodified/><resourcetype/></prop></propfind>';
 
@@ -186,11 +210,15 @@ export function createWebDAVClient(cfg: WebDAVConfig, deps: { fetch: typeof fetc
     url,
 
     async check() {
-      const response = await request('PROPFIND', url, (response) => response, { headers: { Depth: '0' } });
-      if (response.status === 404) {
-        throw new WebDAVError('not-found', `The folder ${url} does not exist. It is created on the first upload.`, 404);
-      }
-      if (!response.ok) throw failed('PROPFIND', response);
+      await request('PROPFIND', url, async response => {
+        if (response.status === 404) {
+          throw new WebDAVError('not-found', `The folder ${url} does not exist. It is created on the first upload.`, 404);
+        }
+        if (!response.ok) throw failed('PROPFIND', response);
+        if (!answersAsCollection(await response.text(), response.url || url)) {
+          throw new WebDAVError('http', 'The address did not return a WebDAV folder.', response.status);
+        }
+      }, { headers: { Depth: '0', 'Content-Type': 'application/xml' }, body: PROPFIND_BODY });
     },
 
     async upload(name, text) {

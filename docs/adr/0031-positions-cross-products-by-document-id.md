@@ -26,6 +26,8 @@ keeps its separate attachment-based format, including PDF and snapshot
 positions. The filename transition and eventual final merge are specified
 in section 1 of the plugin's sync contract.
 
+The two copies share a version gate (#392). The parser reads the format and version before inspecting version-specific fields. Either copy declaring a newer version freezes the run before adoption or upload.
+
 ## Why a second positions file rather than the plugin's
 
 The plugin's file cannot be the crossing point, for two reasons each of which
@@ -339,6 +341,8 @@ shows the press as starting, spinner and Pause, without touching the Reading's
 status. Pause takes the press back as before (#160).
 
 ## The switch, and where the password lives
+
+The depth-zero connection check requests the resource type and verifies that the successful DAV property response identifies the requested folder as a collection (#391). The existing missing-folder result still allows creation on the first upload. A check result expires when its settings screen unmounts or its address, username or password changes (#396).
 
 There is a switch, and the reason it is not a switch that does nothing is what
 it does when turned on: it runs the connection check the plugin's pane runs

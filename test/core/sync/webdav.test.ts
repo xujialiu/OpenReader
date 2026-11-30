@@ -15,6 +15,11 @@ function call(fetchImpl: unknown, i = 0) {
 
 const status = (code: number) => new Response(null, { status: code });
 
+const folderXml = '<multistatus xmlns="DAV:"><response><href>/zotero-tts/</href><propstat>' +
+  '<prop><resourcetype><collection/></resourcetype></prop><status>HTTP/1.1 200 OK</status>' +
+  '</propstat></response></multistatus>';
+const collection = () => new Response(folderXml, { status: 207 });
+
 function kindOf(fn: () => unknown): string | undefined {
   try {
     fn();
@@ -49,7 +54,7 @@ describe('basicAuthHeader', () => {
 
 describe('check', () => {
   it('sends PROPFIND with Depth 0 and the credentials to the folder', async () => {
-    const fetchImpl = vi.fn(async () => status(207));
+    const fetchImpl = vi.fn(async () => collection());
     await client(fetchImpl).check();
     const { url, init } = call(fetchImpl);
     expect(url).toBe('https://dav.example.com/zotero-tts/');
@@ -59,8 +64,16 @@ describe('check', () => {
     expect(init.cache).toBe('no-store');
   });
 
+  it.each([
+    new Response('<html><title>Sign in</title></html>', { status: 200 }),
+    new Response(folderXml.replace('<collection/>', ''), { status: 207 }),
+    new Response(folderXml.replace('200 OK', '404 Not Found'), { status: 207 }),
+  ])('requires a successful DAV folder resource type (#391)', async response => {
+    await expect(client(async () => response).check()).rejects.toMatchObject({ kind: 'http' });
+  });
+
   it('sends no Authorization header without a username', async () => {
-    const fetchImpl = vi.fn(async () => status(207));
+    const fetchImpl = vi.fn(async () => collection());
     await client(fetchImpl, { username: '', password: '' }).check();
     expect(call(fetchImpl).init.headers).not.toHaveProperty('Authorization');
   });
@@ -151,7 +164,7 @@ describe('upload', () => {
     [409, 'create the Sync Folder'],
   ] as const)('explains the denied write after an initial PUT returns %s (#285)', async (putStatus, action) => {
     const dav = client(async (_url: string, { method }: RequestInit) => {
-      if (method === 'PROPFIND') return status(207);
+      if (method === 'PROPFIND') return collection();
       if (method === 'GET') return new Response('{}');
       return status(method === 'PUT' ? putStatus : 403);
     });
