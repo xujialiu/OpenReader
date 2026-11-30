@@ -38,7 +38,9 @@ records omit command arguments so credentials are not copied into them.
 
 ## Readiness before acceptance
 
-Use a session-owned, already-booted simulator on a non-secret screen. A runtime
+Run readiness on the assigned, booted simulator on a non-secret screen. The
+[selection rule](../../../MEMORY/device-testing.md#choose-the-simulator) applies
+to reused and newly created targets. A runtime
 still being verified is not a healthy device. Let the system finish its work;
 this tool neither installs runtimes nor changes Gatekeeper/quarantine settings.
 

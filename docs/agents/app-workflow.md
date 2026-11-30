@@ -36,8 +36,9 @@ Before installation or testing, the parent hands off:
   credentials out of these records.
 - The issue/specification, changed interactions, completed checks, remaining
   risks and required platform coverage.
-- Explicit target identities, app variant, Debug/Release configuration and
-  Metro endpoint when used; include the installation receipt for the tester.
+- The target UDID selected under the [simulator reuse rule](../../MEMORY/device-testing.md#choose-the-simulator),
+  its existing or newly created status, app variant, Debug/Release configuration
+  and Metro endpoint when used. Include the installation receipt for the tester.
 - The attempt directory, completed evidence, spent recovery count and session
   resource ledger from [cleanup.md](../../MEMORY/cleanup.md).
 

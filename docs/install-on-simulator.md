@@ -25,9 +25,10 @@ xcrun simctl list devices booted
 lsof -nP -iTCP:8081 -sTCP:LISTEN
 ```
 
-Check the device list first and replace `SIMULATOR_UDID` in the commands
-below with the target for this run. Be especially careful not to use `booted`
-blindly when multiple simulators are running.
+Follow the [simulator selection rule](../MEMORY/device-testing.md#choose-the-simulator)
+before creating or booting a device. Use the named target or reuse a suitable
+idle simulator from the inventory, preferring an already-booted one. Pass its
+explicit `SIMULATOR_UDID` throughout installation and verification.
 If the target is not already running:
 
 ```bash

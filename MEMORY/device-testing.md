@@ -8,6 +8,16 @@ When `xcrun`, Metro, XCTest or a manual step goes wrong or misleads you, add it
 to that README's **Pitfalls**, with its symptom, cause and fix, before you
 finish. That includes problems you only worked around.
 
+## Choose the simulator
+
+Use the simulator the owner names. Otherwise, reuse an idle simulator that
+matches the required device type and runtime. Prefer one already booted, then
+an existing shutdown device. Create a simulator only when no suitable existing
+device is idle. Check active test runs, Metro connections and session ledgers
+to establish availability. Record the selected UDID and whether the device
+was reused or created in the installer handoff. Preserve a reused device's
+app data and credentials, and leave it available after cleanup.
+
 ## Admit and bound simulator work
 
 Before a heavy simulator/build/XCTest phase, read and use
