@@ -111,6 +111,30 @@ export const EPUB_GUARDS_SOURCE =
     queue.openreaderTicks = true;
   }
 
+  /* A cover image can shrink after the continuous manager's initial fill
+     measured its intrinsic height (#400). With no scroll range left, there
+     will be no scroll event to ask for the next section. Observe this opening
+     view only. Its first resized event may already have happened at install. */
+  function refillShortOpening(manager) {
+    var cover = manager.views.last();
+    if (!cover || cover.section.index !== 0 || !cover.section.next()) return;
+    var stage = manager.container;
+    var queued = false;
+    function needsFill() {
+      return manager.views.last() === cover && stage.clientHeight > 0 && stage.scrollHeight <= stage.clientHeight;
+    }
+    function resized() {
+      if (queued || !needsFill()) return;
+      queued = true;
+      manager.q.enqueue(function () {
+        queued = false;
+        if (needsFill()) return manager.check();
+      });
+    }
+    cover.on('resized', resized);
+    resized();
+  }
+
   /* Mapping a scrolled location is a read, not a second layout owner (#359).
      Keep the resize cache untouched until resize has rebuilt the iframe locks.
      Preserve the installed getter's location result and paginated fallback. */

@@ -3871,6 +3871,7 @@ ${EPUB_GUARDS_SOURCE}
   settleRemovedViews(rendition.manager);
   tickWithoutFrames(rendition.manager && rendition.manager.q);
   tickWithoutFrames(rendition.q);
+  refillShortOpening(rendition.manager);
   /* And again whenever the reading position moves, which is what keeps
      \`onScreen\` current after the manager trims a view — a trim displays
      nothing, so the hook does not hear it. Idempotent per document: one lookup
