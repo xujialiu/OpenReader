@@ -1,7 +1,7 @@
 /** Read only the container, package and cover members; never inflate a whole EPUB. */
 import { DOMParser, type Document as XmlDocument, type Element as XmlElement } from '@xmldom/xmldom';
 import { inflateSync, strFromU8 } from 'fflate';
-import { readZipDirectory, type ArchiveBytes, type LocatedZipMember } from './zip';
+import { memberDataOffset, readZipDirectory, type ArchiveBytes, type LocatedZipMember } from './zip';
 
 export interface DocumentCover { bytes: Uint8Array; extension: 'jpg' | 'png' | 'webp' | 'gif'; }
 const XML_LIMIT = 1024 * 1024;
@@ -35,20 +35,11 @@ export function resolveArchivePath(base: string, href: string): string {
 }
 
 export function readArchiveMember(archive: ArchiveBytes, member: LocatedZipMember, limit: number): Uint8Array {
-  const { offset, compressedSize, uncompressedSize, method, flags } = member;
+  const { compressedSize, uncompressedSize, method, flags } = member;
   if (flags & 1 || ![0, 8].includes(method) || compressedSize > limit || uncompressedSize > limit)
     throw new Error('A document member is encrypted, unsupported or too large.');
-  const read = (at: number, length: number) => {
-    if (at < 0 || at + length > archive.size) throw new Error('A document member is outside the archive.');
-    const bytes = archive.read(at, length);
-    if (bytes.length !== length) throw new Error('A document member is truncated.');
-    return bytes;
-  };
-  const header = read(offset, 30);
-  const view = new DataView(header.buffer, header.byteOffset, header.byteLength);
-  if (view.getUint32(0, true) !== 0x04034b50) throw new Error('A document member has no ZIP header.');
-  const at = offset + 30 + view.getUint16(26, true) + view.getUint16(28, true);
-  const data = read(at, compressedSize);
+  const data = archive.read(memberDataOffset(archive, member), compressedSize);
+  if (data.length !== compressedSize) throw new Error('A document member is truncated.');
   const result = method === 0 ? data : inflateSync(data, { out: new Uint8Array(uncompressedSize) });
   if (result.length !== uncompressedSize) throw new Error('A document member has an invalid size.');
   return result;

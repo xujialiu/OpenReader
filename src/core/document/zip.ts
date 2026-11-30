@@ -118,6 +118,11 @@ export function readCentralDirectory(archive: ArchiveBytes): ZipMember[] {
 }
 
 export function readZipDirectory(archive: ArchiveBytes): LocatedZipMember[] {
+  return Array.from(iterateZipDirectory(archive, Infinity));
+}
+
+/** Walk the same records during extraction without loading the whole directory or its extra fields. */
+export function* iterateZipDirectory(archive: ArchiveBytes, windowSize = 64 * 1024): Generator<LocatedZipMember> {
   const { size } = archive;
   if (!Number.isInteger(size) || size < 0) throw new Error(`An archive cannot be ${size} bytes long.`);
   if (size < END_RECORD) {
@@ -159,19 +164,27 @@ export function readZipDirectory(archive: ArchiveBytes): LocatedZipMember[] {
     );
   }
 
-  const directory = range(archive, directoryAt, directorySize);
-  const members: LocatedZipMember[] = [];
+  let window: Uint8Array = new Uint8Array(0);
+  let windowAt = 0;
+  function field(offset: number, length: number) {
+    if (offset < windowAt || offset + length > windowAt + window.length) {
+      windowAt = offset;
+      window = range(archive, directoryAt + offset, Math.min(directorySize - offset, Math.max(windowSize, length)));
+    }
+    return window.subarray(offset - windowAt, offset - windowAt + length);
+  }
   let at = 0;
   for (let seen = 0; seen < entries; seen++) {
     if (at + 46 > directorySize) {
       throw new Error(`This archive's central directory declares ${entries} members but runs out after ${seen}.`);
     }
-    if (u32(directory, at) !== CENTRAL_DIRECTORY_HEADER) {
+    const header = field(at, 46);
+    if (u32(header, 0) !== CENTRAL_DIRECTORY_HEADER) {
       throw new Error(`This archive's central directory has no member header at byte ${at} of it, so it is not a central directory.`);
     }
-    const uncompressedSize = u32(directory, at + 24);
-    const nameLength = u16(directory, at + 28);
-    const record = 46 + nameLength + u16(directory, at + 30) + u16(directory, at + 32);
+    const uncompressedSize = u32(header, 24);
+    const nameLength = u16(header, 28);
+    const record = 46 + nameLength + u16(header, 30) + u16(header, 32);
     if (at + record > directorySize) {
       throw new Error(`Member ${seen + 1} of this archive's central directory extends past the end of it.`);
     }
@@ -181,14 +194,14 @@ export function readZipDirectory(archive: ArchiveBytes): LocatedZipMember[] {
     if (uncompressedSize === ZIP64_32) {
       throw new Error(`Member ${seen + 1} of this archive is 4 GB or larger and records its size in a ZIP64 extra field, which this build cannot read.`);
     }
-    const name = directory.subarray(at + 46, at + 46 + nameLength);
+    const name = field(at + 46, nameLength);
     // A NUL in a name would make the digest's framing ambiguous — the digest
     // separates a name from its numbers with one — so two different archives
     // could produce the same line. Nothing legitimate puts one in a file name.
     if (name.indexOf(0) >= 0) throw new Error(`Member ${seen + 1} of this archive has a NUL in its name.`);
-    members.push({ name, crc32: u32(directory, at + 16), uncompressedSize,
-      compressedSize: u32(directory, at + 20), method: u16(directory, at + 10),
-      flags: u16(directory, at + 8), offset: u32(directory, at + 42) });
+    yield { name, crc32: u32(header, 16), uncompressedSize,
+      compressedSize: u32(header, 20), method: u16(header, 10),
+      flags: u16(header, 8), offset: u32(header, 42) };
     at += record;
   }
   // Slack after the last record means the directory is not what the end record
@@ -196,7 +209,19 @@ export function readZipDirectory(archive: ArchiveBytes): LocatedZipMember[] {
   if (at !== directorySize) {
     throw new Error(`This archive's ${entries} members fill ${at} bytes of a central directory the end record says is ${directorySize}.`);
   }
-  return members;
+}
+
+/** Locate the compressed payload using the local header; sizes come from the central directory
+ * so entries with a trailing ZIP data descriptor work as well. */
+export function memberDataOffset(archive: ArchiveBytes, member: LocatedZipMember): number {
+  if (member.offset < 0 || member.offset + 30 > archive.size) throw new Error('A document member is outside the archive.');
+  const header = range(archive, member.offset, 30);
+  if (u32(header, 0) !== 0x04034b50) throw new Error('A document member has no ZIP header.');
+  if (u16(header, 8) !== member.method || u16(header, 6) !== member.flags)
+    throw new Error('A document member has inconsistent ZIP headers.');
+  const at = member.offset + 30 + u16(header, 26) + u16(header, 28);
+  if (at + member.compressedSize > archive.size) throw new Error('A document member is outside the archive.');
+  return at;
 }
 
 /**

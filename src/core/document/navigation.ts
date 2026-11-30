@@ -19,21 +19,33 @@ const elements = (doc: Document | Element, local: string): Element[] =>
   Array.from(doc.getElementsByTagName('*')).filter((node) => node.localName === local);
 const label = (node?: Element) => node?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
 
+function metadataXml(text: string) {
+  if (/<!ENTITY/i.test(text)) throw new Error('Document metadata contains an entity declaration.');
+  return new DOMParser({ onError: (level, message) => { if (level !== 'warning') throw new Error(message); } })
+    .parseFromString(text, 'application/xml');
+}
+
+/** OCF full-path names a ZIP member. Some producers write a URI-escaped path instead. */
+export function containerPackagePath(text: string, hasMember: (path: string) => boolean): string {
+  const root = elements(metadataXml(text), 'rootfile')[0]?.getAttribute('full-path');
+  if (!root) throw new Error('The EPUB does not name its package.');
+  if (hasMember(root)) return root;
+  // In full-path, '#' and '?' belong to the filename even in an otherwise escaped path.
+  const decoded = resolveArchivePath('', root.replace(/[?#]/g, character => encodeURIComponent(character)));
+  if (!hasMember(decoded)) throw new Error(`Document metadata is missing: ${root}`);
+  return decoded;
+}
+
 /** Read the spine independently of the optional table of contents. */
 export function readDocumentPackage(archive: ArchiveBytes) {
   const members = new Map(readZipDirectory(archive).map((entry) => [strFromU8(entry.name), entry]));
-  const read = (path: string) => {
+  const readText = (path: string) => {
     const member = members.get(path);
     if (!member) throw new Error(`Document metadata is missing: ${path}`);
-    const text = strFromU8(readArchiveMember(archive, member, 8 * 1024 * 1024));
-    if (/<!ENTITY/i.test(text)) throw new Error('Document metadata contains an entity declaration.');
-    return new DOMParser({ onError: (level, message) => { if (level !== 'warning') throw new Error(message); } })
-      .parseFromString(text, 'application/xml');
+    return strFromU8(readArchiveMember(archive, member, 8 * 1024 * 1024));
   };
-  const container = read('META-INF/container.xml');
-  const root = elements(container, 'rootfile')[0]?.getAttribute('full-path');
-  if (!root) throw new Error('The EPUB does not name its package.');
-  const packPath = resolveArchivePath('', root);
+  const read = (path: string) => metadataXml(readText(path));
+  const packPath = containerPackagePath(readText('META-INF/container.xml'), path => members.has(path));
   const pack = read(packPath);
   const manifest = new Map(elements(pack, 'item').map((item) => [item.getAttribute('id'), item]));
   const sections = elements(pack, 'itemref').map((ref) => {
