@@ -99,6 +99,12 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- **A readiness screenshot can expose the owner's profile data (#393 tester, OpenReader1 / iOS 27.0).** Settings contains profile contact fields, so the initial readiness capture included personal values even though the screen looked like a routine setup page. Remove only the screenshot produced by the test; capture on an isolated test view with safe data, or skip the image when the screen contains owner data. Do not treat a successful readiness capture as safe evidence by default.
+
+- **`reading.cjs state` defaults to Metro on port 8081.** During #393 verification, omitting `OPENREADER_METRO=http://127.0.0.1:8427` queried the wrong server and returned `Expected one OpenReader target, found 0` while the assigned app was connected to 8427. Set the environment variable or pass the selected Metro URL through the script's supported environment before reading app state.
+
+- **A composite Reader-position flag can disagree with its captured status lines (#389 tester, OpenReader1 / iOS 27.0).** The first Reader read showed `utterance=null` and `Waiting for the document to render its first section.`, but the one-off helper still emitted `readerFourthAndPaused=true`; the later reopen did show `playing=false utterance=3` and `Paused at Utterance 4 of 4.` The flag was not consistent with the captured first-open log. Derive each clause from its raw status lines, require the target utterance explicitly, and label a pre-render read as incomplete instead of accepting the composite verdict.
+
 - **Dispatch simulated Reading cues from the outer WebView window.** The walkthrough harness runs its `js` probe in that window, where `window.__openReaderHighlighter` receives `speak`, `hold` and `clear`. Looking up the function on a chapter's `document.defaultView` returned `undefined` during #386. Read chapter text and measure painted lines through `rendition.getContents()`. See [the leading-strip probe](scrolling-and-theme/leading-strip-probe.js).
 
 - A simulator runtime can contain a `Books.app` directory made up of resources alone. On the local iOS 26.5, 27.0 and 27.1 runtimes it has no main executable or Info.plist. Check the selected simulator with `simctl get_app_container` before planning an Apple Books UI comparison. For #385 the layout reference came from an iPhone screenshot.
