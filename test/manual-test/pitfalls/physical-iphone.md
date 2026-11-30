@@ -8,6 +8,8 @@ that measured each. Add a new one there, and its run to that day's `notes/`.
 
 ## Physical iPhone screen
 
+- Save a still with `xcrun devicectl device capture screenshot --device IPHONE_UDID --destination /tmp/reader.png`. Passing `--output` reports a missing destination and produces no image.
+
 - **`xcrun devicectl device capture screen-record` refused the owner's iPhone
   16 Pro** (2026-09-23 23:24, Xcode 27): `The capability “Screen Recording” is
   not supported by this device. (com.apple.dt.CoreDeviceError error 1001)`.

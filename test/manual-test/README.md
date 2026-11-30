@@ -99,6 +99,8 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- **A React handler probe can open a Drawer on an offscreen route (#398).** With two Library routes mounted, the first matching header handler requested Library actions while the visible page showed no sheet. Start the control from a single Library route and confirm its native Sheet Grabber and title before navigating behind it.
+
 - **A readiness screenshot can expose the owner's profile data (#393 tester, OpenReader1 / iOS 27.0).** Settings contains profile contact fields, so the initial readiness capture included personal values even though the screen looked like a routine setup page. Remove only the screenshot produced by the test; capture on an isolated test view with safe data, or skip the image when the screen contains owner data. Do not treat a successful readiness capture as safe evidence by default.
 
 - **`reading.cjs state` defaults to Metro on port 8081.** During #393 verification, omitting `OPENREADER_METRO=http://127.0.0.1:8427` queried the wrong server and returned `Expected one OpenReader target, found 0` while the assigned app was connected to 8427. Set the environment variable or pass the selected Metro URL through the script's supported environment before reading app state.

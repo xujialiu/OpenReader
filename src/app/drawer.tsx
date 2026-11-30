@@ -84,7 +84,7 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import {
   createContext, type ReactElement, type ReactNode,
-  useCallback, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore,
+  useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
 } from 'react';
 import {
   type AccessibilityRole, type AccessibilityState, type ColorValue, FlatList, type FlatListProps,
@@ -222,23 +222,26 @@ export function useDrawerTurn(visible: boolean, close: () => void, { animated = 
 } {
   const id = useId();
   const closing = useRef(close);
-  const down = useRef(false);
+  const awaitingDismissal = useRef(false);
   const up = useSyncExternalStore(DRAWER_TURNS.subscribe, () => DRAWER_TURNS.isUp(id));
+  const presented = visible && up;
   useEffect(() => { closing.current = close; });
-  useEffect(() => { if (up) down.current = false; }, [up]);
+  // Two requests can arrive in one commit. Only a sheet actually handed to
+  // native can later report a dismissal for the queue to wait for.
+  useLayoutEffect(() => { if (presented) awaitingDismissal.current = true; }, [presented]);
   useEffect(() => {
     if (visible) DRAWER_TURNS.ask(id, () => closing.current());
     else {
       DRAWER_TURNS.leave(id);
-      if (!animated || down.current) DRAWER_TURNS.gone(id);
+      if (!animated || !awaitingDismissal.current) DRAWER_TURNS.gone(id);
     }
   }, [visible, id, animated]);
   useEffect(() => () => { DRAWER_TURNS.leave(id); DRAWER_TURNS.gone(id); }, [id]);
   const dismissed = useCallback(() => {
-    down.current = true;
+    awaitingDismissal.current = false;
     DRAWER_TURNS.gone(id);
   }, [id]);
-  return { presented: visible && up, dismissed };
+  return { presented, dismissed };
 }
 
 /**
