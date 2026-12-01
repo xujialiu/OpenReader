@@ -365,9 +365,10 @@ describe('what a Provider’s row says is behind it', () => {
     }
   });
 
-  it('names an API key on exactly the Providers that have one', () => {
+  it('names the credential field on each Provider that has one', () => {
     for (const provider of PROVIDER_ORDER) {
-      const mentionsKey = providerFields(provider).some((field) => field.includes('API key'));
+      const credential = provider === 'cloudflare' ? 'API Token' : 'API key';
+      const mentionsKey = providerFields(provider).some((field) => field.includes(credential));
       expect(mentionsKey, provider).toBe(keyIsOffered(provider));
     }
   });

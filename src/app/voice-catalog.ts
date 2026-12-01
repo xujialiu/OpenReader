@@ -14,6 +14,7 @@ const file = () => new File(Paths.document, 'voice-names.json');
 // A self-hosted server's ids are only meaningful at that server, and Azure's
 // list is the region's own.
 export function scope(settings: AppSettings, provider: ProviderId): string {
+  if (provider === 'cloudflare') return JSON.stringify([provider, settings.cloudflare.accountId.trim()]);
   if (provider === 'fish') return JSON.stringify([provider, settings.fish]);
   return JSON.stringify([provider, provider === 'compatible' ? settings.compatible.baseURL.trim() :
     provider === 'local' ? `${settings.local.engine}:${settings.local.baseURL.trim()}` :

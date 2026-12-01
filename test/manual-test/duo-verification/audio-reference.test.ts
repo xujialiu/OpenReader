@@ -39,6 +39,8 @@ describe('audio-reference capture CLI', () => {
     'openai-official': { apiKey: '', model: '' },
     compatible: { baseURL: '', apiKey: '', model: '' },
     azure: { apiKey: '', region: '' },
+    mimo: { apiKey: '' },
+    cloudflare: { accountId: '', apiToken: '' },
     speechify: { apiKey: '' },
     fish: { apiKey: sentinel, model: 'fixture-model' },
     local: { engine: '', baseURL: '' },

@@ -19,6 +19,8 @@ const SETTINGS: ProviderSettings = {
   'openai-official': { apiKey: '', model: 'gpt-4o-mini-tts', voices: '' },
   compatible: { baseURL: 'http://localhost:8004', apiKey: '', model: 'tts-1', voices: '', headers: '' },
   azure: { apiKey: '', region: 'eastasia' },
+  mimo: { apiKey: '' },
+  cloudflare: { accountId: '', apiToken: '' },
   speechify: { apiKey: '' },
   // The free Model, because an absent or unknown `model` header makes Fish fall
   // back to the paid model: the default that costs nothing is the one a test
@@ -86,7 +88,7 @@ describe('createProvider', () => {
   // without an answer here does not compile — which is how Fish arrived: three
   // of ADR 0005's providers report Word Timings over plain HTTP, and Fish is
   // the third. Azure, which ADR 0005 counted out, came with ADR 0037: its
-  // timings arrive over a WebSocket. The plugin's cloudflare, fishspeech, mimo
+  // timings arrive over a WebSocket. The plugin's fishspeech
   // and system are absent from the union, not merely unlisted.
   it('builds every provider there is, and says of each whether it reports word timings', () => {
     const covered: Record<ProviderId, boolean> = {
@@ -95,6 +97,8 @@ describe('createProvider', () => {
       azure: true,
       speechify: true,
       fish: true,
+      mimo: false,
+      cloudflare: false,
       local: true,
     };
     const ids = Object.keys(covered) as ProviderId[];

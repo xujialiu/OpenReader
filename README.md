@@ -23,7 +23,7 @@
 
 OpenReader is an iPhone app that reads EPUB documents aloud with the speech service you choose, using your own account with that service.
 
-- 🗣️ **The voice you choose**: Fish Audio, Azure, Speechify, OpenAI, any OpenAI-compatible server, or a Kokoro-FastAPI server of your own.
+- 🗣️ **The voice you choose**: Fish Audio, Azure, Speechify, OpenAI, Xiaomi MiMo, Cloudflare Workers AI, any OpenAI-compatible server, or a Kokoro-FastAPI server of your own.
 - ✨ **Every word highlighted as it is spoken**, over its sentence, in your own colours.
 - 📥 **Offline narration**: save a book's audio chapter by chapter, then listen without a connection.
 - 🔄 **Sync with [Zotero-OpenReader](https://github.com/xujialiu/Zotero-OpenReader)**: your reading position moves between the phone and Zotero on your computer, through your own WebDAV folder.
@@ -45,7 +45,7 @@ OpenReader comes three ways. Reading, Word Lookup, translation and sync are free
 Apple charges nothing for in-app purchases in a TestFlight beta, so reading aloud stays free there.
 
 1. On an iPhone with iOS 17.2 or later, install OpenReader from the [App Store](https://apps.apple.com/app/id6817809106). For the TestFlight beta instead, open the [TestFlight link](https://testflight.apple.com/join/vjC8QejW), install Apple's TestFlight app, then install OpenReader from it.
-2. In OpenReader, open **Settings → Providers**, choose a service, paste your API key and turn **Enabled** on.
+2. In OpenReader, open **Settings → Providers**, choose a service, enter its credentials and turn **Enabled** on. Cloudflare Workers AI uses an Account ID and API Token.
 3. Add an EPUB with **⋯ → Import file** in the Library, or share one to OpenReader from Files. Open it and press **Play**.
 
 ## Support

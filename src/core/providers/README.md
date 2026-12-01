@@ -26,9 +26,8 @@ plugin, so their relative imports need no editing.
 
 ### What has landed so far
 
-The OpenAI-compatible client and the two sections built on it (`openai.ts`,
-`compatible.ts`), **Azure** (`azure.ts`, `azure-ws.ts`), Speechify, **Fish
-Audio**, the local-engine registry with Kokoro-FastAPI, and the factory,
+The OpenAI-compatible client and its three sections (OpenAI, OpenAI Compatible and Xiaomi MiMo), **Azure** (`azure.ts`, `azure-ws.ts`), Speechify, **Fish
+Audio**, Cloudflare Workers AI, the local-engine registry with Kokoro-FastAPI, and the factory,
 errors, base-URL and audio-bytes pieces they share.
 
 That completes ADR 0005's three providers that report Word Timings over plain
@@ -44,10 +43,7 @@ It is the fourth provider with Word Timings, over a WebSocket rather than plain
 HTTP, and it reports none for its `MAI-Voice-2` voices, which send no
 boundaries at all.
 
-**Not yet:** `cloudflare.ts`, `fishspeech.ts` and `mimo.ts`, which are ordinary
-ports that nobody has needed yet; and `system/`, which is not coming at all —
-the operating system's own voices are a native module under ADR 0014, not a
-member of this layer.
+Xiaomi MiMo offers eight named preset Voices. Cloudflare Workers AI offers Voices from the Aura Models listed by the account. Both return audio with sentence-level highlighting. Fish Speech and system Voices remain outside this layer.
 
 So `ProviderDeps` is `{ fetch, getWebSocket, newRequestId }`. Azure brought the
 last two back; `getWebSocket` returns React Native's own constructor, typed with

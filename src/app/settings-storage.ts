@@ -85,6 +85,7 @@ export function parseSettings(value: unknown): AppSettings {
     openai: { model: string(openai.model, DEFAULT_SETTINGS.openai.model) },
     compatible: { baseURL: string(compatible.baseURL, ''), model: string(compatible.model, '') },
     azure: { region: string(azure.region, '') },
+    cloudflare: { accountId: string(object(data.cloudflare).accountId, '') },
     local: { engine: string(local.engine, DEFAULT_SETTINGS.local.engine), baseURL: string(local.baseURL, DEFAULT_SETTINGS.local.baseURL) },
     fish: { model: string(fish.model, '').trim() || DEFAULT_SETTINGS.fish.model,
       includeOfficial: typeof fish.includeOfficial === 'boolean' ? fish.includeOfficial : true,

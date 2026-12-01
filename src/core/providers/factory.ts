@@ -2,6 +2,8 @@ import { parseHeaderList } from '../headers';
 import { createAzureProvider, type HeaderWebSocket } from './azure';
 import { createCompatibleProvider } from './compatible';
 import { SynthesisError } from './errors';
+import { createCloudflareProvider } from './cloudflare';
+import { createMimoProvider } from './mimo';
 import { createFishProvider } from './fish';
 import { getLocalEngine } from './local/registry';
 import { createOpenAIProvider } from './openai';
@@ -77,6 +79,8 @@ export type ProviderSettings = {
    * still gets every source.
    */
   fish: { apiKey: string; model: string; voices?: string; includeOfficial?: boolean; includeOwn?: boolean; includeManual?: boolean };
+  mimo: { apiKey: string };
+  cloudflare: { accountId: string; apiToken: string };
   local: { engine: string; baseURL: string; headers?: string };
 };
 
@@ -101,6 +105,12 @@ export function createProvider(id: ProviderId, settings: ProviderSettings, deps:
     // field is a field with no ids and not a special case.
     case 'fish':
       return createFishProvider({ ...settings.fish, voices: settings.fish.voices ?? '' }, { fetch: deps.fetch });
+
+    case 'mimo':
+      return createMimoProvider(settings.mimo.apiKey, deps);
+
+    case 'cloudflare':
+      return createCloudflareProvider(settings.cloudflare, deps);
 
     case 'local': {
       const engine = getLocalEngine(settings.local.engine);

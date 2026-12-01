@@ -7,8 +7,8 @@
  * carried as decoration.
  */
 
-/** Every provider that exists here. The plugin's `cloudflare`, `fishspeech`, `mimo` and `system` have not come across (ADR 0014 for the OS voices); `azure` came with ADR 0037. */
-export type ProviderId = 'openai-official' | 'compatible' | 'azure' | 'speechify' | 'fish' | 'local';
+/** Every provider that exists here. The plugin's `fishspeech` and `system` have not come across (ADR 0014 for the OS voices); `azure` came with ADR 0037. */
+export type ProviderId = 'openai-official' | 'compatible' | 'azure' | 'speechify' | 'fish' | 'mimo' | 'cloudflare' | 'local';
 
 /**
  * One Word Timing: where a spoken word falls inside a clip. `start` and `end`
@@ -126,9 +126,9 @@ export interface TTSProvider {
    * (Azure, Speechify, Kokoro) leave this out; OpenAI needs it because its voice
    * list is static and would "succeed" against any URL and any key.
    */
-  checkConnection?(): Promise<void>;
+  checkConnection?(options?: ListVoicesOptions): Promise<void>;
   /** The model ids the server offers, for servers that have a model list (OpenAI and its look-alikes). Rejects like checkConnection. */
-  listModels?(): Promise<string[]>;
+  listModels?(options?: ListVoicesOptions): Promise<string[]>;
   /**
    * Prove the account can actually synthesize — quota not exhausted, voice
    * accepted — with the smallest possible request (a couple of characters).

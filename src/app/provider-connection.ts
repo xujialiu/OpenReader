@@ -17,7 +17,7 @@ export async function testProviderConnection(settings: AppSettings, id: Provider
       key: key?.outcome === 'found' ? key.secret : '', headers: headers?.outcome === 'found' ? headers.secret : '',
     }), providerDepsFor(id));
     // Some voice lists are static. They cannot prove that an address or key works.
-    if (provider.checkConnection) await provider.checkConnection();
+    if (provider.checkConnection) await provider.checkConnection({ signal: abort.signal });
     const voices = await provider.listVoices({ signal: abort.signal });
     if (!voices.length) throw new Error('No voices returned. Check the configuration and try again.');
     return voices;
