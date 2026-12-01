@@ -122,6 +122,10 @@ export function parseMultistatus(xml: string): WebDAVFile[] {
   return out;
 }
 
+function collectionPath(url: URL): string {
+  return url.pathname.replace(/\/+$/, '').replace(/%[0-9a-f]{2}/gi, escape => escape.toUpperCase());
+}
+
 function answersAsCollection(xml: string, url: string): boolean {
   const children = (element: Element, name: string) => Array.from(element.children)
     .filter(child => child.namespaceURI === 'DAV:' && child.localName === name);
@@ -135,7 +139,7 @@ function answersAsCollection(xml: string, url: string): boolean {
       const href = children(response, 'href')[0]?.textContent?.trim();
       if (!href) return false;
       const target = new URL(href, folder);
-      if (target.origin !== folder.origin || target.pathname.replace(/\/+$/, '') !== folder.pathname.replace(/\/+$/, '')) return false;
+      if (target.origin !== folder.origin || collectionPath(target) !== collectionPath(folder)) return false;
       return children(response, 'propstat').some(stat =>
         /^HTTP\/\S+\s+2\d\d\b/i.test(children(stat, 'status')[0]?.textContent?.trim() ?? '') &&
         children(stat, 'prop').some(prop => children(prop, 'resourcetype').some(type => children(type, 'collection').length > 0)));

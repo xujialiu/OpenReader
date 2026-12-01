@@ -53,6 +53,15 @@ describe('basicAuthHeader', () => {
 });
 
 describe('check', () => {
+  it.each([
+    ['/Caf%c3%a9/', true], ['/Caf%C3%a9/', true], ['/caf%c3%a9/', false],
+    ['/Caf%c3%a9%2f/', false], ['/Other/', false],
+  ] as const)('compares the returned folder %s with Café (#406)', async (href, matches) => {
+    const response = () => new Response(folderXml.replace('/zotero-tts/', href), { status: 207 });
+    const check = client(response, { url: 'https://dav.example.com/Café/' }).check();
+    if (matches) await expect(check).resolves.toBeUndefined();
+    else await expect(check).rejects.toThrow('WebDAV folder');
+  });
   it('sends PROPFIND with Depth 0 and the credentials to the folder', async () => {
     const fetchImpl = vi.fn(async () => collection());
     await client(fetchImpl).check();

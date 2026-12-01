@@ -25,7 +25,9 @@ vi.mock('../../src/app/document', () => ({
     disk.kept.push(added.identity.id);
     register?.();
   },
+  indexImportContents: vi.fn(),
   identifyFile: async (source: { name: string; bytes: string }) => ({
+    filesId: `sha256:${source.bytes.repeat(64).slice(0, 64)}`,
     identity: { id: `sha256:${source.bytes.repeat(64).slice(0, 64)}`, format: 'epub', publicationId: null, publicationIdSource: 'none' },
     title: source.name.replace(/\.[^.]+$/, ''),
   }),

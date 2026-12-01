@@ -35,6 +35,8 @@ const npm = (name, version, license, extra = {}) => ({
 const RNAA = 'react-native-audio-api/common/cpp/audioapi';
 
 export const VENDORED = [
+  { name: 'Unicode Case Folding Data', version: '18.0.0', license: 'Unicode-3.0', in: 'unicode-case-folding',
+    found: 'Unicode data notice in index.mjs', text: [{ cache: 'unicode-data.txt', url: 'https://www.unicode.org/license.txt' }] },
   // React Native's third-party dependencies, prebuilt into ReactNativeDependencies.xcframework
   // (ios/Pods/ReactNativeDependencies/Headers names them). Versions: node_modules/react-native/
   // third-party-podspecs/*.podspec and scripts/cocoapods/helpers.rb. The artifact ships no licence file.

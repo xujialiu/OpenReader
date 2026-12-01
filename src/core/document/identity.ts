@@ -128,7 +128,10 @@ export const DOCUMENT_ID_RULE = 'epub-zip-v1';
  * `DOCUMENT_ID_RULE` with it.
  */
 export function documentManifest(archive: ArchiveBytes): Uint8Array {
-  const members = readCentralDirectory(archive).sort(byNameThenContents);
+  return manifestOf(readCentralDirectory(archive).sort(byNameThenContents));
+}
+
+function manifestOf(members: ZipMember[]): Uint8Array {
   const lines = members.map(manifestLine);
   const rule = asciiBytes(`${DOCUMENT_ID_RULE}\n`);
   const manifest = new Uint8Array(lines.reduce((total, line) => total + line.length, rule.length));
@@ -187,7 +190,20 @@ function asciiBytes(text: string): Uint8Array {
  * may not be.
  */
 export function documentIdOf(archive: ArchiveBytes): DocumentId {
-  return `${DOCUMENT_ID_PREFIX}${sha256Hex(documentManifest(archive))}` as DocumentId;
+  return manifestId(documentManifest(archive));
+}
+
+function manifestId(manifest: Uint8Array): DocumentId {
+  return `${DOCUMENT_ID_PREFIX}${sha256Hex(manifest)}` as DocumentId;
+}
+
+/** The public id includes every ZIP record for cross-device compatibility. The
+ * Library can additionally match repacks by their actual files on import. */
+export function importIdsOf(archive: ArchiveBytes): { id: DocumentId; filesId: DocumentId } {
+  const members = readCentralDirectory(archive).sort(byNameThenContents);
+  const id = manifestId(manifestOf(members));
+  const files = members.filter(m => !(m.uncompressedSize === 0 && m.name.at(-1) === 0x2f));
+  return { id, filesId: files.length === members.length ? id : manifestId(manifestOf(files)) };
 }
 
 /** `value` as a Document Id, or null when it is not one. The store's parser reads ids out of a file, where anything could be. */

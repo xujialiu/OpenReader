@@ -257,6 +257,28 @@ it('adds chapters to an unfinished selection and resumes only its work after rel
   expect((await shown()).downloaded).toEqual(['one', 'two']);
 });
 
+it('adding a chapter to an active download retries only selected failures (#408)', async () => {
+  await open([
+    { id: 'one', texts: ['Failed.'] }, { id: 'two', texts: ['In flight.'] }, { id: 'three', texts: ['Added.'] },
+  ], async (_repository, catalog) => {
+    mock.hold = true;
+    await catalog.saveTasks([{ id: 'active', document: 'book', voice, state: 'queued',
+      chapters: ['one', 'two'], failed: ['one'], error: null }]);
+  });
+  await vi.waitFor(() => expect(mock.held.has('In flight.')).toBe(true));
+  await runtime.startDownload('book', voice, ['three']);
+  mock.hold = false;
+  answerAll();
+  const task = runtime.downloadTasks('book')[0];
+  await vi.waitFor(() => expect(task.state).toBe('done'));
+  expect(mock.asked).toEqual(['In flight.', 'Added.']);
+  expect(task.failed).toEqual(['one']);
+  await runtime.startDownload('book', voice, ['one']);
+  await vi.waitFor(() => expect(task.state).toBe('done'));
+  expect(mock.asked).toEqual(['In flight.', 'Added.', 'Failed.']);
+  expect(task.failed).toEqual([]);
+});
+
 it('Retry failed on a legacy completed task requests only its failed chapters (#402)', async () => {
   await open([{ id: 'one', texts: ['Old line.'] }, { id: 'two', texts: ['Retry me.'] }], async (_repository, catalog) => {
     await catalog.saveTasks([{ id: 'legacy', document: 'book', voice, state: 'done',

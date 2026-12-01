@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { File } from 'expo-file-system';
+import { zip, utf8 } from '../core/document/zip-fixture';
 
 import { DOCUMENT_ID_RULE, asDocumentId, createLocator, readingPositionAt, serializeLibrary, type LibraryEntry } from '../../src/core/document';
 import { createFolderStore } from '../../src/core/folders';
@@ -21,6 +22,11 @@ vi.mock('expo-file-system', () => {
     constructor(base: string | { uri: string }, name?: string) {
       const path = typeof base === 'string' ? base : base.uri;
       this.uri = name === undefined ? path : `${path}/${name}`;
+    }
+    get size() { return Buffer.byteLength(disk.files.get(this.uri) ?? '', 'latin1'); }
+    open() {
+      const bytes = Buffer.from(disk.files.get(this.uri) ?? '', 'latin1');
+      return { offset: 0, readBytesSync(length: number) { return bytes.subarray(this.offset, this.offset + length); }, close() {} };
     }
     get name() { return this.uri.split('/').pop()!; }
     get exists() { return disk.files.has(this.uri); }
@@ -119,9 +125,37 @@ beforeEach(() => {
   disk.files.set('file:///documents/library.json', serializeLibrary([entry]));
   disk.files.set(documentFile(id, 'epub').uri, 'OLD EPUB');
   disk.files.set(source, 'NEW EPUB');
-  disk.identify.mockReset(); disk.identify.mockResolvedValue({ identity: entry, title: 'Re-added' });
+  disk.identify.mockReset(); disk.identify.mockResolvedValue({ filesId: entry.id, identity: entry, title: 'Re-added' });
 });
 afterEach(async () => { await act(async () => { for (const tree of trees.splice(0)) tree.unmount(); }); });
+
+it.each([true, false])('reuses the saved entry across repacks after relaunch, stored directory records = %s (#409)', async storedDirs => {
+  const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
+  disk.identify.mockImplementation(identifyFile);
+  const file = { name: 'EPUB/ch1.xhtml', data: utf8('The same words.') };
+  const dir = { name: 'EPUB/', data: new Uint8Array() };
+  const packed = (dirs: boolean) => Buffer.from(zip(dirs ? [dir, file] : [file])).toString('latin1');
+  disk.files.set(source, packed(storedDirs));
+  const original = await identifyFile(new File(source));
+  const kept = documentFile(original.identity.id, 'epub').uri;
+  disk.files.set(kept, packed(storedDirs));
+  disk.files.set('file:///documents/library.json', serializeLibrary([{ ...entry, id: original.identity.id }]));
+  disk.files.set(source, packed(!storedDirs));
+  const current = await mount();
+  await act(async () => {
+    const imported = await current.library.add(new File(source), { move: true });
+    expect(imported).toMatchObject({ duplicate: true, entry: { id: original.identity.id, position: entry.position } });
+  });
+  expect(disk.files.has(source)).toBe(false);
+  expect(disk.files.get(kept)).toBe(packed(storedDirs));
+  expect(readLibrary().entries).toEqual([{ ...entry, id: original.identity.id }]);
+  const changed = { ...file, data: utf8('Other words.') };
+  disk.files.set(source, Buffer.from(zip([dir, changed])).toString('latin1'));
+  await act(async () => {
+    expect(await current.library.add(new File(source), { move: false })).toMatchObject({ duplicate: false });
+  });
+  expect(readLibrary().entries).toHaveLength(2);
+});
 
 describe.each([false, true])('keepDocument with move=%s (#261)', (move) => {
   it.each(['copy', 'replace'] as const)('preserves the old file and source after %s failure', (failure) => {
@@ -178,7 +212,7 @@ describe('real duplicate-import path (#261)', () => {
 
 const newId = asDocumentId(`sha256:${'b'.repeat(64)}`)!;
 function identifyNew(title: string) {
-  disk.identify.mockResolvedValue({ identity: { ...entry, id: newId }, title });
+  disk.identify.mockResolvedValue({ filesId: newId, identity: { ...entry, id: newId }, title });
 }
 
 describe('files after import cancellation or refusal (#265, #309)', () => {

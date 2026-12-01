@@ -14,7 +14,7 @@ const disk = vi.hoisted(() => ({
 }));
 vi.mock('expo-file-system', () => ({ File: class { name = 'new.epub'; } }));
 vi.mock('react-native', () => ({ Alert: { alert: disk.alert } }));
-vi.mock('../../src/app/document', () => ({ identifyFile: disk.identify, keepFile: (_added: unknown, _source: unknown, _options: unknown, register?: () => void) => register?.() }));
+vi.mock('../../src/app/document', () => ({ indexImportContents: vi.fn(), identifyFile: disk.identify, keepFile: (_added: unknown, _source: unknown, _options: unknown, register?: () => void) => register?.() }));
 vi.mock('../../src/app/display-names', () => ({ displayNames: () => ({}), saveDisplayName: vi.fn(), forgetDisplayName: vi.fn() }));
 vi.mock('../../src/app/library', () => ({
   thisDevice: () => 'test-phone',
@@ -50,7 +50,7 @@ async function mount() {
 beforeEach(() => {
   disk.entries = [entry]; disk.full = false; disk.note = null;
   disk.alert.mockReset(); disk.identify.mockReset();
-  disk.identify.mockResolvedValue({ identity: { ...entry, id: other }, title: 'Another Document' });
+  disk.identify.mockResolvedValue({ filesId: other, identity: { ...entry, id: other }, title: 'Another Document' });
 });
 afterEach(async () => { await act(async () => { for (const tree of trees.splice(0)) tree.unmount(); }); });
 
@@ -166,7 +166,7 @@ describe('Library note ownership (#179)', () => {
   });
 
   it('does not clear an import failure when a duplicate is cancelled', async () => {
-    disk.identify.mockResolvedValue({ identity: entry, title: entry.title });
+    disk.identify.mockResolvedValue({ filesId: entry.id, identity: entry, title: entry.title });
     disk.alert.mockImplementation((_title, _message, buttons) => buttons[0].onPress());
     const app = await mount();
     await act(async () => { app.library.report(message, 'import'); });

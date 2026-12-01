@@ -1301,7 +1301,7 @@ export async function enqueue(
     // Chapters the owner paused stay paused: adding others is not resuming them (#56).
     selectChapters(task, chapters);
     task.paused = task.paused?.filter((id) => !chapters.includes(id));
-    task.failed = [];
+    task.failed = task.failed.filter((id) => !chapters.includes(id));
     task.state = "queued";
     task.error = null;
   } else

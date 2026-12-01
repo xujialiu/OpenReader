@@ -262,7 +262,7 @@ index 86d814d..40c38c3 100644
    const goPrevious = (0, _react.useCallback)(options => {
      webViewInjectFunctions.injectJavaScript(book, `
 diff --git a/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js b/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js
-index 89aee23..ddcd24a 100644
+index 89aee23..3a7520d 100644
 --- a/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js
 +++ b/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js
 @@ -1077,7 +1077,16 @@ var _default = exports.default = `
@@ -299,7 +299,7 @@ index 89aee23..ddcd24a 100644
                    "yes" === t.linear
                      ? ((t.prev = function () {
                          let e = t.index;
-@@ -10028,17 +10039,17 @@ var _default = exports.default = `
+@@ -10028,17 +10039,22 @@ var _default = exports.default = `
              };
            }
            parseNcx(t) {
@@ -319,6 +319,11 @@ index 89aee23..ddcd24a 100644
 +            const roots = [];
 +            for (const point of Object(s.qsa)(t, "navPoint")) {
 +              const item = this.ncxItem(point);
++              // NCX links are relative to the NCX document, even if the package is elsewhere (#407).
++              if (this.tocPath && this.tocPath.directory !== "/" && item.href &&
++                  !/^(?:[a-z][a-z0-9+.-]*:|[/?#])/i.test(item.href)) {
++                item.href = item.href.replace(/^[^?#]+/, path => this.tocPath.join(path));
++              }
 +              const parent = entries.get(point.parentNode);
 +              if (parent) parent.subitems.push(item);
 +              else roots.push(item);
@@ -328,7 +333,7 @@ index 89aee23..ddcd24a 100644
            }
            ncxItem(t) {
              var e,
-@@ -10962,6 +10973,8 @@ var _default = exports.default = `
+@@ -10962,6 +10978,8 @@ var _default = exports.default = `
              t &&
                this.open(t, this.settings.openAs).catch((e) => {
                  var i = new Error("Cannot load book at " + t);
@@ -760,7 +765,7 @@ index 1d2825a..735a0b2 100644
    const goPrevious = useCallback(options => {
      webViewInjectFunctions.injectJavaScript(book, `
 diff --git a/node_modules/@epubjs-react-native/core/lib/module/epubjs.js b/node_modules/@epubjs-react-native/core/lib/module/epubjs.js
-index f6b746d..f04b7be 100644
+index f6b746d..d528343 100644
 --- a/node_modules/@epubjs-react-native/core/lib/module/epubjs.js
 +++ b/node_modules/@epubjs-react-native/core/lib/module/epubjs.js
 @@ -1071,7 +1071,16 @@ export default `
@@ -797,7 +802,7 @@ index f6b746d..f04b7be 100644
                    "yes" === t.linear
                      ? ((t.prev = function () {
                          let e = t.index;
-@@ -10022,17 +10033,17 @@ export default `
+@@ -10022,17 +10033,22 @@ export default `
              };
            }
            parseNcx(t) {
@@ -817,6 +822,11 @@ index f6b746d..f04b7be 100644
 +            const roots = [];
 +            for (const point of Object(s.qsa)(t, "navPoint")) {
 +              const item = this.ncxItem(point);
++              // NCX links are relative to the NCX document, even if the package is elsewhere (#407).
++              if (this.tocPath && this.tocPath.directory !== "/" && item.href &&
++                  !/^(?:[a-z][a-z0-9+.-]*:|[/?#])/i.test(item.href)) {
++                item.href = item.href.replace(/^[^?#]+/, path => this.tocPath.join(path));
++              }
 +              const parent = entries.get(point.parentNode);
 +              if (parent) parent.subitems.push(item);
 +              else roots.push(item);
@@ -826,7 +836,7 @@ index f6b746d..f04b7be 100644
            }
            ncxItem(t) {
              var e,
-@@ -10956,6 +10967,8 @@ export default `
+@@ -10956,6 +10972,8 @@ export default `
              t &&
                this.open(t, this.settings.openAs).catch((e) => {
                  var i = new Error("Cannot load book at " + t);

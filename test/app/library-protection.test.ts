@@ -30,7 +30,7 @@ vi.mock('expo-file-system', () => ({
 vi.mock('../../modules/open-reader-offline', () => ({ offlineNative: {
   writeJson: (uri: string, text: string) => { disk.files.set(uri, text); },
 } }));
-vi.mock('../../src/app/document', () => ({ identifyFile: disk.identify, keepFile: disk.keep }));
+vi.mock('../../src/app/document', () => ({ indexImportContents: vi.fn(), identifyFile: disk.identify, keepFile: disk.keep }));
 vi.mock('../../src/app/display-names', () => ({
   displayNames: () => ({ [`sha256:${'a'.repeat(64)}`]: 'Earlier name' }),
   forgetDisplayName: disk.forgetName, saveDisplayName: disk.saveName,
@@ -65,7 +65,7 @@ beforeEach(() => {
   disk.files.set('file:///documents/this-device', 'iPhone-test0001');
   disk.files.set(rule, DOCUMENT_ID_RULE);
   disk.identify.mockReset(); disk.keep.mockReset().mockImplementation((_added, _source, _options, register) => register?.()); disk.forgetName.mockReset(); disk.saveName.mockReset(); disk.folderWrite.mockReset();
-  disk.identify.mockResolvedValue({ identity: entry, title: entry.title });
+  disk.identify.mockResolvedValue({ filesId: entry.id, identity: entry, title: entry.title });
 });
 afterEach(async () => { await act(async () => { for (const tree of trees.splice(0)) tree.unmount(); }); });
 

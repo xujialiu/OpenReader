@@ -1,4 +1,6 @@
 /** Device-local Library organization. Document identities and positions never change with their Folder. */
+import { caseFold } from 'unicode-case-folding';
+
 export type FolderId = string;
 export interface Folder { id: FolderId; name: string; parent: FolderId | null }
 export interface FolderTree {
@@ -55,7 +57,7 @@ export function directFolderCounts(tree: FolderTree, documents: readonly string[
   return counts;
 }
 /** Two names in one Folder are the same when they are after trimming, NFC and ignoring letter case: Folders' and Documents' alike. */
-const nameKey = (name: string) => name.trim().normalize('NFC').toLowerCase();
+const nameKey = (name: string) => caseFold(name.trim().normalize('NFC')).normalize('NFC');
 export function folderNameProblem(tree: FolderTree, name: string, parent: FolderId | null, except?: FolderId): string | null {
   if (!name.trim()) return 'Enter a folder name.';
   if (tree.folders.some((folder) => folder.parent === parent && folder.id !== except && nameKey(folder.name) === nameKey(name.trim()))) {

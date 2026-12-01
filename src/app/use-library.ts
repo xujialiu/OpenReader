@@ -42,7 +42,7 @@ import { APP_NAME } from '../build/app-name';
 import { nextStamp, stampPlace, type DocumentId, type LibraryEntry, type ReadingPlace } from '../core/document';
 import type { PositionsItem } from '../core/sync/positions-file';
 
-import { identifyFile, keepFile } from './document';
+import { identifyFile, indexImportContents, keepFile, keepRepackedFile } from './document';
 import { displayNames, forgetDisplayName, saveDisplayName } from './display-names';
 import { migrateDocumentIds, readLibrary, thisDevice, writeLibrary, type LoadedLibrary } from './library';
 import { assertLibraryWritable } from './library-protection';
@@ -158,6 +158,7 @@ export function useLibrary(): Library {
   const [folders] = useState(openFolderStore);
   const folderSnapshot = useSyncExternalStore(folders.subscribe, folders.getSnapshot);
   const readyRef = useRef(false);
+  const importContents = useRef(new Map<DocumentId, DocumentId>());
   const [entries, setEntries] = useState<readonly LibraryEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadNote, setLoadNote] = useState<string | null>(null);
@@ -248,6 +249,7 @@ export function useLibrary(): Library {
       folders.writable();
       const destination = options.folder === undefined ? folders.getSnapshot().tree.current : options.folder;
       const added = await identifyFile(source);
+      await indexImportContents(entriesRef.current, added, importContents.current);
       // If its destination disappeared while the source was read, use root.
       const parentOf = (tree: FolderTree) => destination !== null && !tree.folders.some((folder) => folder.id === destination) ? null : destination;
       /**
@@ -260,9 +262,16 @@ export function useLibrary(): Library {
        * a book again brings back a file that has gone (`openDocument`).
        */
       const duplicate = () => {
-        const existing = entriesRef.current.find((one) => one.id === added.identity.id);
-        if (existing) keepFile(added, source, options);
-        return existing ? { entry: existing, duplicate: true } : null;
+        const entries = entriesRef.current;
+        const exact = entries.find(one => one.id === added.identity.id);
+        if (exact) {
+          keepFile(added, source, options);
+          return { entry: exact, duplicate: true };
+        }
+        const repacked = entries.find(one => one.id === added.filesId || importContents.current.get(one.id) === added.filesId);
+        if (!repacked) return null;
+        keepRepackedFile(repacked, source, options);
+        return { entry: repacked, duplicate: true };
       };
       folders.writable();
       const held = duplicate();
@@ -303,6 +312,7 @@ export function useLibrary(): Library {
         folders.place(entry.id, parent);
         commit((was) => [...was, entry], true);
       });
+      importContents.current.set(entry.id, added.filesId);
       return { entry, duplicate: false };
     },
     [commit, stamp, folders],

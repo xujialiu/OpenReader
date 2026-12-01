@@ -315,3 +315,9 @@ files orphaned on disk with nothing that would ever delete them.
 One name changed with the rule. `matchIdentities` answered `'same-bytes'` for two
 identities with one id, and that is now false in the case this decision exists
 for — a repack has different bytes and the same id. It answers `'same-contents'`.
+
+## Matching a repack during import (#409)
+
+The Library first checks the incoming Document Id. If the ZIP contains empty directory records, import also computes a digest of the same manifest with those records omitted. Empty files participate in both digests. Both are calculated from one central-directory read. The original Document Id continues to name the stored file, Reading Position, offline audio and WebDAV item.
+
+An existing Library can have been populated from either representation. When neither the incoming id nor the files-only digest matches an entry directly, import reads the stored archives' directories as needed. It remembers the files-only digest for the session and yields between books on a large shelf. A match opens the existing duplicate prompt and preserves that entry and its archive. An exact-id import can still restore a missing file. Two existing entries created before the fix retain their separate histories.

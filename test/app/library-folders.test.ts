@@ -13,7 +13,7 @@ const disk = vi.hoisted(() => ({
 }));
 vi.mock('expo-file-system', () => ({ File: class { name = 'new.epub'; } }));
 vi.mock('react-native', () => ({ Alert: { alert: disk.alert } }));
-vi.mock('../../src/app/document', () => ({ identifyFile: disk.identify, keepFile: (_added: unknown, _source: unknown, _options: unknown, register?: () => void) => register?.() }));
+vi.mock('../../src/app/document', () => ({ indexImportContents: vi.fn(), identifyFile: disk.identify, keepFile: (_added: unknown, _source: unknown, _options: unknown, register?: () => void) => register?.() }));
 vi.mock('../../src/app/display-names', () => ({ displayNames: () => ({}), saveDisplayName: vi.fn() }));
 vi.mock('../../src/app/library', () => ({
   thisDevice: () => 'test-phone',
@@ -49,7 +49,7 @@ async function mount() {
 beforeEach(() => {
   disk.entries = []; disk.folders = null; disk.failLibrary = false; disk.failFolders = false;
   disk.alert.mockReset(); disk.identify.mockReset(); disk.writeLibrary.mockReset();
-  disk.identify.mockResolvedValue({ identity: { id, format: 'epub', publicationId: null, publicationIdSource: 'none' }, title: 'Imported title' });
+  disk.identify.mockResolvedValue({ filesId: id, identity: { id, format: 'epub', publicationId: null, publicationIdSource: 'none' }, title: 'Imported title' });
 });
 
 describe('Library folder integration (#121)', () => {

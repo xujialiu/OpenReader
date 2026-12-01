@@ -138,6 +138,25 @@ for (const build of BUILDS) describe(`the installed ${build} Reader startup (#21
     expect(result.posted.find(event => event.type === 'onDisplayError')?.reason).toBeUndefined();
     expect(result.posted.some(event => event.type === 'onReady')).toBe(true);
   });
+  it('resolves NCX chapter links from the navigation file directory (#407)', async () => {
+    const spine = ['ch1.xhtml', 'Nav/ch1.xhtml'];
+    const pack = opf('<itemref idref="c1"/><itemref idref="c2"/>')
+      .replace('</manifest>', '<item id="c2" href="Nav/ch1.xhtml" media-type="application/xhtml+xml"/>' +
+        '<item id="toc" href="Nav/toc.ncx" media-type="application/x-dtbncx+xml"/></manifest>')
+      .replace('<spine>', '<spine toc="toc">');
+    const point = (name: string, href: string) =>
+      `<navPoint id="${name}"><navLabel><text>${name}</text></navLabel><content src="${href}"/></navPoint>`;
+    const result = await open(build, archive({
+      'META-INF/container.xml': CONTAINER, 'OEBPS/content.opf': pack,
+      'OEBPS/Nav/toc.ncx': '<ncx><navMap>' + point('First', '../ch1.xhtml#start') +
+        point('Second', 'ch1.xhtml#end') + '</navMap></ncx>',
+      'OEBPS/ch1.xhtml': CHAPTER, 'OEBPS/Nav/ch1.xhtml': CHAPTER,
+    }));
+    const toc = result.posted.find(event => event.type === 'onNavigationLoaded')?.toc;
+    expect(contentsOf(toc!, spine).rows.map(row => [row.label, row.target, row.fragment])).toEqual([
+      ['First', 0, 'start'], ['Second', 1, 'end'],
+    ]);
+  });
   it('keeps chapters under the correct NCX parent when IDs repeat (#200)', async () => {
     const point = (id: string, name: string, children = '') =>
       `<navPoint id="${id}"><navLabel><text>${name}</text></navLabel><content src="ch1.xhtml#${name}"/>${children}</navPoint>`;

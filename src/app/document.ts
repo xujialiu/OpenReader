@@ -31,8 +31,9 @@
 
 import { File, FileMode } from 'expo-file-system';
 
-import { identifyDocument, type DocumentIdentity } from '../core/document';
+import type { DocumentId, DocumentIdentity } from '../core/document';
 
+import { importIdsOf } from '../core/document/identity';
 import { prepareEpubPublication } from './epub-publication';
 import { documentFile, keepDocument } from './library';
 
@@ -66,6 +67,7 @@ export async function pickDocument(): Promise<File | null> {
 
 /** A Document just added: who it is and what to call it. */
 export interface AddedDocument {
+  filesId: DocumentId;
   identity: DocumentIdentity;
   title: string;
 }
@@ -135,23 +137,52 @@ export async function identifyFile(source: File): Promise<AddedDocument> {
    *   the very file it is open on.
    */
   const handle = source.open(FileMode.ReadOnly);
-  let identity;
+  let ids;
   try {
-    identity = identifyDocument(
-      {
-        size: source.size,
-        read: (offset, length) => {
-          handle.offset = offset;
-          return handle.readBytesSync(length);
-        },
+    ids = importIdsOf({
+      size: source.size,
+      read(offset, length) {
+        handle.offset = offset;
+        return handle.readBytesSync(length);
       },
-      'epub',
-    );
+    });
   } finally {
     handle.close();
   }
 
-  return { identity, title: named };
+  return { identity: { id: ids.id, format: 'epub', publicationId: null, publicationIdSource: 'none' },
+    filesId: ids.filesId, title: named };
+}
+
+/** Older shelves have no repack index. Read their ZIP directories on the first
+ * import that needs them, yielding between books and caching successful reads. */
+export async function indexImportContents(entries: readonly DocumentIdentity[], added: AddedDocument, known: Map<DocumentId, DocumentId>): Promise<void> {
+  if (entries.some(entry => entry.id === added.identity.id || entry.id === added.filesId || known.get(entry.id) === added.filesId)) return;
+  let lastYield = Date.now();
+  for (const entry of entries) {
+    if (known.has(entry.id)) continue;
+    const file = documentFile(entry.id, entry.format);
+    if (!file.exists) continue;
+    try {
+      const stored = await identifyFile(file);
+      known.set(entry.id, stored.filesId);
+      if (stored.filesId === added.filesId) return;
+    } catch {
+      // An unreadable book can still be restored through its exact Document Id.
+    }
+    if (Date.now() - lastYield >= 12) {
+      await new Promise<void>(resolve => setTimeout(resolve, 0));
+      lastYield = Date.now();
+    }
+  }
+}
+
+/** Prefer the existing archive so its bytes still match the id shared with
+ * other devices. Restore a missing copy under that same Library entry. */
+export function keepRepackedFile(existing: DocumentIdentity, source: File, options: { move: boolean }): void {
+  const kept = documentFile(existing.id, existing.format);
+  if (!kept.exists) keepDocument(existing.id, existing.format, source, options);
+  else if (options.move && source.uri !== kept.uri) source.delete();
 }
 
 /**

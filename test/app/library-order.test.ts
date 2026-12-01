@@ -15,7 +15,7 @@ import { useLibrary, type Library } from '../../src/app/use-library';
 const disk = vi.hoisted(() => ({ entries: [] as LibraryEntry[], identify: vi.fn() }));
 vi.mock('expo-file-system', () => ({ File: class { name = 'new.epub'; } }));
 vi.mock('react-native', () => ({ Alert: { alert: vi.fn() } }));
-vi.mock('../../src/app/document', () => ({ identifyFile: disk.identify, keepFile: (_added: unknown, _source: unknown, _options: unknown, register?: () => void) => register?.() }));
+vi.mock('../../src/app/document', () => ({ indexImportContents: vi.fn(), identifyFile: disk.identify, keepFile: (_added: unknown, _source: unknown, _options: unknown, register?: () => void) => register?.() }));
 vi.mock('../../src/app/display-names', () => ({ displayNames: () => ({}), saveDisplayName: vi.fn() }));
 vi.mock('../../src/app/library', () => ({
   thisDevice: () => 'test-phone',
@@ -57,7 +57,7 @@ beforeEach(() => {
   // A was heard last; B before it.
   disk.entries = [entry(A, 30), entry(B, 20)];
   disk.identify.mockReset();
-  disk.identify.mockResolvedValue({ identity: { id: C, format: 'epub', publicationId: null, publicationIdSource: 'none' }, title: 'Book C' });
+  disk.identify.mockResolvedValue({ filesId: C, identity: { id: C, format: 'epub', publicationId: null, publicationIdSource: 'none' }, title: 'Book C' });
 });
 
 describe('what moves a Document up the Library (#228)', () => {

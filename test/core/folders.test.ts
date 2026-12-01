@@ -29,6 +29,20 @@ describe('exclusive nested Folders (#121)', () => {
     store.create('café', null);
     expect(() => store.create('cafe\u0301', null)).toThrow('already exists');
   });
+  it('refuses a move beside a full case-fold equivalent and preserves both locations (#410)', () => {
+    const { store, io } = storage();
+    const root = store.create('Straße', null);
+    const travel = store.create('Travel', null);
+    const nested = store.create('STRASSE', travel);
+    expect(() => store.moveFolder(nested, null)).toThrow('already exists');
+    expect(createFolderStore(io).getSnapshot().tree.folders).toEqual([
+      { id: root, parent: null, name: 'Straße' }, { id: travel, parent: null, name: 'Travel' },
+      { id: nested, parent: travel, name: 'STRASSE' },
+    ]);
+    expect(() => store.create('STRAẞE', null)).toThrow('already exists');
+    expect(() => store.rename(travel, 'Strasse')).toThrow('already exists');
+    expect(() => store.create('Strässë', null)).not.toThrow();
+  });
   it('allows case-only renaming of the same folder and rejects collisions', () => {
     const { store } = storage();
     const a = store.create('One', null);

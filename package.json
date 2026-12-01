@@ -45,6 +45,7 @@
     "react-native-worklets": "0.13.0",
     "sentencex": "^0.4.2",
     "specificity": "1.0.0",
+    "unicode-case-folding": "2.1.0",
     "unicode-segmenter": "^0.17.3"
   },
   "devDependencies": {
