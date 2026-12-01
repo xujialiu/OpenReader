@@ -21,7 +21,7 @@ import { Directory, File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 
 import type { LibraryEntry } from '../core/document';
-import { cutText, debugLog, describeProblem, shortId } from '../debug/debug-log';
+import { debugLog, describeProblem, shortId } from '../debug/debug-log';
 import { EPUB_MEDIA_TYPE } from './document';
 import { documentFile } from './library';
 import { sharedFileName } from './share-name';
@@ -48,7 +48,7 @@ export async function shareDocument(entry: Pick<LibraryEntry, 'id' | 'format' | 
     outbox.create({ intermediates: true, idempotent: true });
     const copy = new File(outbox, sharedFileName(entry.title, entry.format));
     kept.copySync(copy);
-    debugLog('document', `share ${shortId(entry.id)} as ${cutText(copy.name)}: copied in ${Date.now() - started} ms`);
+    debugLog('document', `share ${shortId(entry.id)} as `, { documentText: copy.name }, `: copied in ${Date.now() - started} ms`);
     // `mimeType` and `dialogTitle` are Android's. On iOS the sheet reads the
     // type from the file's extension, and `UTI` is accepted and never used
     // (read from `SharingModule.swift` in 57.0.22).

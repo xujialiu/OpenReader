@@ -53,7 +53,7 @@ import {
 } from "./continued-processing";
 import { consent, declinedSentence, providerRecipient, type Recipient } from "../app/consent";
 import { purchases } from "../app/purchase";
-import { cutText, debugLog, describeProblem, shortId } from "../debug/debug-log";
+import { debugLog, describeProblem, formatLogMessage, shortId, type LogField } from "../debug/debug-log";
 import { DEBUG_MODE } from "../debug/mode";
 import { onDebugNote } from '../debug/debug-note';
 import { downloadActionLine, offlineSummaryLine, voiceFacts } from './diagnostics';
@@ -558,7 +558,7 @@ async function synthesize(
       const controller = new AbortController();
       const started = Date.now();
       const asked = `${voice.provider} for ${download ? "a download" : "the Reading"}`;
-      if (!download) debugLog("provider", `synthesis ${asked}, voice ${voice.voice}, ${text.length} chars ${cutText(text)}`);
+      if (!download) debugLog("provider", `synthesis ${asked}, voice ${voice.voice}, ${text.length} chars `, { documentText: text });
       let result: SynthesisResult;
       try {
         result = await withTimeout(
@@ -770,7 +770,7 @@ const rechecks = createRechecks({
     if (!foreground || preparation || downloadPreparations) throw new RecheckInterrupted();
     if (DEBUG_MODE && !recheckMeasures.has(document)) {
       recheckMeasures.set(document, { started: Date.now(), sections: 0, lost: 0 });
-      debugLog('offline', `Recheck ${shortId(document)} ${cutText(documentTitles.get(document) ?? '')} started: ${plan!.chapters.filter((c) => c.recheck).length} chapters awaiting`);
+      debugLog('offline', `Recheck ${shortId(document)} `, { documentText: documentTitles.get(document) ?? '' }, ` started: ${plan!.chapters.filter((c) => c.recheck).length} chapters awaiting`);
     }
     await prepareChapter(document, chapter, null);
   },
@@ -802,15 +802,15 @@ async function logOfflineState(reason: string, document?: string, selected?: Off
     for (const voice of voices.values()) {
       const task = tasks.find((t) => t.document === id && sameVoice(t.voice, voice));
       const summary = await catalog.summary(documentKey(id), voiceKey(voice), task ? ownedChapters(task) : []);
-      debugLog('offline', `${reason}: ${offlineSummaryLine(id, documentTitles.get(id) ?? '', voice, summary)}`);
-      if (task) debugLog('offline', `${reason}: ${downloadActionLine('task', task, documentTitles.get(id) ?? '', 'catalogue')}`);
+      debugLog('offline', `${reason}: `, ...offlineSummaryLine(id, documentTitles.get(id) ?? '', voice, summary));
+      if (task) debugLog('offline', `${reason}: `, ...downloadActionLine('task', task, documentTitles.get(id) ?? '', 'catalogue'));
       lines++;
     }
   }
   debugLog('offline', `${reason}: ${lines} Document/Voice summaries; catalogue records, not a file audit`);
 }
 function logDownload(action: string, task: DownloadTask, source: string) {
-  if (DEBUG_MODE) debugLog('download', downloadActionLine(action, task, documentTitles.get(task.document) ?? '', source));
+  if (DEBUG_MODE) debugLog('download', ...downloadActionLine(action, task, documentTitles.get(task.document) ?? '', source));
 }
 export function nameDocuments(
   entries: readonly { id: string; title: string }[],
@@ -856,25 +856,30 @@ function continuedNative(
       updateContinued: update,
       finishContinued: (success) => native.finishContinued(success),
     };
-  const described = ({ title, subtitle, documents }: ContinuedShown) =>
-    `${cutText(title)}, ${subtitle}, for ${documents
-      .map((id) => {
-        const name = documentTitles.get(id);
-        return name === undefined ? shortId(id) : cutText(name);
-      })
-      .join(", ")}`;
+  const described = ({ title, subtitle, documents }: ContinuedShown): LogField[] => {
+    const fields: LogField[] = [{ documentText: title }, `, ${subtitle}, for `];
+    documents.forEach((id, index) => {
+      if (index) fields.push(', ');
+      const name = documentTitles.get(id);
+      fields.push(name === undefined ? shortId(id) : { documentText: name });
+    });
+    return fields;
+  };
   let shown = "";
   return {
     async submitContinued(next) {
       const running = await submit(next);
-      shown = described(next);
-      debugLog("download", `continued task submitted showing ${shown}: ${running ? "running" : "not run"}`);
+      const fields = described(next);
+      shown = formatLogMessage("", ...fields);
+      debugLog("download", "continued task submitted showing ", ...fields, running ? ": running" : ": not run");
       return running;
     },
     updateContinued(next) {
-      if (described(next) !== shown) {
-        shown = described(next);
-        debugLog("download", `continued task shows ${shown}`);
+      const fields = described(next);
+      const description = formatLogMessage("", ...fields);
+      if (description !== shown) {
+        shown = description;
+        debugLog("download", "continued task shows ", ...fields);
       }
       return update(next);
     },

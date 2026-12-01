@@ -73,6 +73,10 @@ describe('#111: the line under a licence', () => {
       .toBe('Version 8.0.1, part of react-native-audio-api. Linked dynamically.');
   });
 
+  it('names multiple shipped versions in the plural (#281)', () => {
+    expect(aboutLine(acknowledgement('entities')!)).toBe('Versions 4.5.0, 7.0.1.');
+  });
+
   it('leaves out what it does not know', () => {
     expect(aboutLine(entry({ version: '1.0.0' }))).toBe('Version 1.0.0.');
     expect(aboutLine(entry({ carriedBy: 'expo-sqlite' }))).toBe('Part of expo-sqlite.');

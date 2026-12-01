@@ -302,6 +302,18 @@ Three guards, each tested in test/debug/credential-rule.test.ts:
    `src/keys/` still imports nothing from `src/core/` (ADR 0002), so
    `credentials.ts` spells out `core/headers.ts`'s split rather than import it.
 
+Book titles, Reading sentences, selections and lookup answers reach the writer
+as separate document-text fields (#187). It redacts each field before shortening
+and JSON-quoting it. Surrounding diagnostics, including a Debug Note's comment,
+receive the full diagnostic rules. Both outputs receive the same formatted line.
+
+Within a quotation, the writer keeps ordinary Basic phrases when the following
+word cannot encode a Basic username and password. It recognizes financial uses
+such as “Bearer Certificates” and authorization statuses such as “Authorization:
+required”. Other ambiguous bearer and header values are redacted. A known
+Keychain value is redacted even when it matches an ordinary word. Explicit
+authorization headers, other key headers and URL credentials retain their guards.
+
 Every Provider in `src/core/providers/` sends its key in a header (Fish,
 Speechify, OpenAI and compatible servers `Authorization: Bearer`; Azure
 `Ocp-Apim-Subscription-Key` on the WebSocket upgrade), and Gateway Headers

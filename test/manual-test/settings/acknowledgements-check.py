@@ -40,7 +40,8 @@ def about_line(entry):
     """`aboutLine` in src/app/acknowledgements.ts."""
     facts = []
     if entry.get('version'):
-        facts.append(f"Version {entry['version']}")
+        label = "Versions" if "," in entry["version"] else "Version"
+        facts.append(f"{label} {entry['version']}")
     if entry.get('carriedBy'):
         facts.append(f"{'part' if facts else 'Part'} of {entry['carriedBy']}")
     lead = f"{', '.join(facts)}." if facts else ''

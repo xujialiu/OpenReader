@@ -33,7 +33,7 @@ import { Portal } from 'react-native-teleport';
 
 import type { DocumentId, ReadingPlace, ReadingPosition, ReadingSpineItem } from '../core/document';
 import type { ProviderId } from '../core/providers/types';
-import { cutText, debugLog, shortId } from '../debug/debug-log';
+import { debugLog, shortId } from '../debug/debug-log';
 import { prioritizeRecheck, setReadingPlays } from '../offline/runtime';
 
 import { openDocument, type OpenDocument } from './document';
@@ -194,7 +194,7 @@ export function ReadingHost({ children }: { children: ReactNode }) {
     sync.poke('open');
     const adoptedAt = library.adoptedAt[heldId] ?? null;
     const started = Date.now();
-    debugLog('document', `opening ${shortId(heldId)} ${cutText(entry.title)}`);
+    debugLog('document', `opening ${shortId(heldId)} `, { documentText: entry.title });
     openDocument(entry, entry.title)
       .then((document) => {
         debugLog('document', `opened ${shortId(heldId)} in ${Date.now() - started} ms`);

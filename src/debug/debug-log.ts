@@ -21,12 +21,12 @@
  * - **One build's**: a launch of another `APP_VERSION` than the one that wrote
  *   the folder empties it first (`clearForVersion`, #305), so the log a new
  *   build keeps is its own.
- * - **Never a credential**: every line passes `withoutCredentials` first
- *   (`credentials.ts`).
+ * - **Credential redaction**: the writer redacts diagnostic fields and document
+ *   quotations before either output (`credentials.ts`).
  * - **Also the system log**, at once, one line each, so that it lines up with
  *   WebKit's and UIKit's lines in a collected archive.
  */
-import { withoutCredentials } from './credentials';
+import { withoutCredentials, withoutDocumentCredentials } from './credentials';
 
 /**
  * What a line is about. `hx` is the walkthrough harness's own lines, `probe` its
@@ -81,8 +81,11 @@ export interface DebugLogDeps {
   systemLog?(line: string): void;
 }
 
+/** Diagnostic strings and explicitly quoted document text keep their origin until the writer redacts them. */
+export type LogField = string | { readonly documentText: string };
+
 export interface DebugLogWriter {
-  write(category: DebugCategory, message: string): void;
+  write(category: DebugCategory, message: string, ...fields: LogField[]): void;
   /** Append what is waiting now. */
   flush(): void;
 }
@@ -115,6 +118,21 @@ function shorten(text: string, limit: number): string {
 /** Document text, a title, a lookup's selection: quoted, and cut to about 80 characters (design 0054). */
 export function cutText(text: string): string {
   return JSON.stringify(shorten(text, TEXT_CHARS));
+}
+
+/** Redact complete values before cutting a quotation or joining it to adjacent diagnostic fields. */
+export function formatLogMessage(message: string, ...fields: LogField[]): string {
+  let out = '';
+  let diagnostic = message;
+  for (const field of fields) {
+    if (typeof field === 'string') {
+      diagnostic += field;
+    } else {
+      out += withoutCredentials(diagnostic) + cutText(withoutDocumentCredentials(field.documentText));
+      diagnostic = '';
+    }
+  }
+  return out + withoutCredentials(diagnostic);
 }
 
 /**
@@ -259,8 +277,8 @@ export function createDebugLog(deps: DebugLogDeps): DebugLogWriter {
     }
   }
 
-  function write(category: DebugCategory, message: string) {
-    const text = shorten(withoutCredentials(message).replace(/\r\n|\r|\n/g, ' ⏎ '), LINE_CHARS);
+  function write(category: DebugCategory, message: string, ...fields: LogField[]) {
+    const text = shorten(formatLogMessage(message, ...fields).replace(/\r\n|\r|\n/g, ' ⏎ '), LINE_CHARS);
     deps.systemLog?.(`[${category}] ${text}`);
     if (waiting.length >= BUFFERED_LINES) {
       dropped += 1;
@@ -297,13 +315,13 @@ export function setDebugLogWriter(next: DebugLogWriter | null): void {
 /**
  * One Debug Log line. Does nothing in a build without Debug Mode.
  *
- * `message` is built at the call site from named facts; quote document text,
- * a title or an address only through `cutText` and `cutAddress`, and never
+ * Build diagnostic fields from named facts, pass book titles and passages in
+ * a `documentText` field, quote addresses through `cutAddress`, and never
  * pass a request's headers, a settings object, or anything read from the
  * Keychain (test/debug/credential-rule.test.ts reads every call for that).
  */
-export function debugLog(category: DebugCategory, message: string): void {
-  writer?.write(category, message);
+export function debugLog(category: DebugCategory, message: string, ...fields: LogField[]): void {
+  writer?.write(category, message, ...fields);
 }
 
 /** Append what is waiting now: on leaving the foreground, and before a fatal error takes the app. */

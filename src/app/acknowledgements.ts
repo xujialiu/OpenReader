@@ -37,7 +37,7 @@ export function acknowledgement(name: string): Acknowledgement | undefined {
 /** The line under a licence: which version, and what it arrived inside, then whatever the note adds. */
 export function aboutLine(entry: Acknowledgement): string {
   const facts: string[] = [];
-  if (entry.version) facts.push(`Version ${entry.version}`);
+  if (entry.version) facts.push(`${entry.version.includes(',') ? 'Versions' : 'Version'} ${entry.version}`);
   if (entry.carriedBy) facts.push(`${facts.length ? 'part' : 'Part'} of ${entry.carriedBy}`);
   return [facts.length ? `${facts.join(', ')}.` : '', entry.note].filter(Boolean).join(' ');
 }
