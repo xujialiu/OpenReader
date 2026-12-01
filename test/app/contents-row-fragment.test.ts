@@ -96,7 +96,7 @@ afterEach(async () => {
   world.displays.length = 0;
 });
 
-async function open() {
+async function open(spine = SPINE) {
   let reading!: Reading;
   function Probe() {
     reading = useReading(READY, { hasKey: false, writtenAt: 0 }, null, DOCUMENT);
@@ -106,7 +106,7 @@ async function open() {
   const arrive = async (message: unknown) => {
     await act(async () => { reading.bridge.readerProps.onWebViewMessage(JSON.parse(JSON.stringify(message))); });
   };
-  await arrive({ type: DOCUMENT_MESSAGE, spine: SPINE.length, hrefs: SPINE });
+  await arrive({ type: DOCUMENT_MESSAGE, spine: spine.length, hrefs: spine });
   return {
     get reading() { return reading; },
     /** The file's Blocks, with where its fragments start, as the page reports them once it is laid out. */
@@ -126,10 +126,11 @@ describe('a Contents row that names a fragment (#307)', () => {
     expect(chapterTwo).toMatchObject({ label: 'CHAPTER II.', target: 1, fragment: 'pgepubid00028' });
   });
 
-  it('asks epub.js for the fragment, in a book with no Reading Position yet', async () => {
-    const book = await open();
-    await book.press(chapterTwo);
-    expect(world.displays.at(-1)).toBe(`${FILE}#pgepubid00028`);
+  it.each([FILE, `./${FILE}`])('opens the fragment using the original spine href %s', async (href) => {
+    const book = await open([SPINE[0], href]);
+    const row = contentsOf(TOC, book.reading.status.spineHrefs).rows[1];
+    await book.press(row);
+    expect(world.displays.at(-1)).toBe(`${href}#pgepubid00028`);
   });
 
   it('reads from the chapter\'s heading once the file reports, in a book with no Reading Position yet', async () => {

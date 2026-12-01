@@ -65,6 +65,42 @@ describe('EPUB 3 navigation from the bundled renderer (#125)', () => {
   });
 });
 
+describe('package-relative dot segments in Contents (#403)', () => {
+  it.each(['chapter.xhtml', './chapter.xhtml'])('opens Birds with manifest href %s', (manifestHref) => {
+    const contents = contentsOf([{ id: 'birds', label: 'Birds', href: '/chapter.xhtml' }], [manifestHref]);
+    expect(targets(contents)).toEqual([0]);
+    expect(contents.unreachable).toBe(0);
+  });
+
+  it('matches dots on either side and keeps the first equivalent spine item and the fragment', () => {
+    const href = '/Text/Illustrations/.././Blue%20bird.xhtml#wing%20tip';
+    const contents = contentsOf([{ id: 'wing', label: 'Wing', href }], [
+      'Other/Blue bird.xhtml', './Text/Drafts/../Blue bird.xhtml', 'Text/Blue bird.xhtml',
+    ]);
+    expect(contents.rows[0]).toMatchObject({ target: 1, href, fragment: 'wing tip' });
+  });
+
+  it('keeps a colon in a local filename distinct from a URI scheme', () => {
+    const contents = contentsOf([
+      { id: 'local', label: 'Local', href: '/part:one.xhtml' },
+      { id: 'remote', label: 'Remote', href: 'part:one.xhtml' },
+    ], ['./part:one.xhtml']);
+    expect(targets(contents)).toEqual([0, null]);
+  });
+
+  it.each([
+    '../chapter.xhtml',
+    '/Other/./chapter.xhtml',
+    'chapter.xhtml/Extras/..',
+    'https://example.org/../chapter.xhtml',
+    '//example.org/../chapter.xhtml',
+    'chapter.xhtml?from=Text/../chapter.xhtml',
+  ])('leaves %s unmatched', (href) => {
+    const contents = contentsOf([{ id: 'other', label: 'Other', href }], ['chapter.xhtml']);
+    expect(targets(contents)).toEqual([null]);
+  });
+});
+
 describe("the owner's book, flattened", () => {
   const book = contentsOf(XIANNI_NAVIGATION, XIANNI_SPINE);
 
