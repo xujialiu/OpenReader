@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { highlightPaintMark } from '../../src/core/document/saved-highlight';
 import { openDatabaseSync } from '../sqlite-sync';
+import * as highlightStore from '../../src/app/saved-highlight-store';
 import { clearDocumentHighlights, colourHighlight, highlightDeletionNotice, moveHighlight, readHighlights, removeHighlights, restoreHighlight, saveHighlight, saveHighlightNote } from '../../src/app/saved-highlight-store';
 
 it('preserves exact excerpts, reading order and overlap identity across undo, removal and reimport', () => {
@@ -84,4 +85,21 @@ it.each([false, true])('retains a legacy excerpt and its range check on upgrade 
     vi.doUnmock('expo-sqlite');
     vi.resetModules();
   }
+});
+
+it('joins a legacy group atomically in its newest colour and preserves writing in excerpt order', () => {
+  const store = highlightStore;
+  const at = (cfi: string, text: string, offset: number) => ({ section: 0, cfi, text, block: 0, offset, endBlock: 0 });
+  const right = at('right', 'cloud soil', 6), left = at('left', 'white cloud', 0);
+  const green = store.saveHighlight('legacy overlap', right, 'One', 'one', 'green');
+  const pink = store.saveHighlight('legacy overlap', left, 'One', 'one', 'pink');
+  store.saveHighlightNote('legacy overlap', green, 'soil note', 100);
+  store.saveHighlightNote('legacy overlap', pink, 'cloud note', 200);
+  const members = [{ id: green, cfi: right.cfi }, { id: pink, cfi: left.cfi }];
+  const group = { passage: at('union', 'white cloud soil', 0), members };
+  expect(store.joinHighlights('legacy overlap', group, { kind: 'upgrade' })).toBe(pink);
+  expect(store.readHighlights('legacy overlap')).toMatchObject([
+    { id: pink, colour: 'pink', text: 'white cloud soil', note: 'cloud note\n\nsoil note' },
+  ]);
+  expect(store.joinHighlights('legacy overlap', group, { kind: 'upgrade' })).toBeNull();
 });

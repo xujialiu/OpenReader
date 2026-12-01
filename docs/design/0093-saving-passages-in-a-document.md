@@ -48,11 +48,13 @@ With Long-press lookup on, long-pressing a word inside a Saved Highlight selects
 
 With Long-press lookup off, pressing “cloud” in that same passage opens Highlight directly with “white cloud” selected and yellow marked with a ×. The reader can copy the full passage, change its colour, drag a handle to edit its range or tap the × to remove it.
 
-If the reader highlights “white cloud” and then “cloud soil”, both excerpts stay in the list with their original text and colour. On the page, “cloud” shows the colour of the more recently created highlight. Removing that highlight reveals the earlier colour. Selecting the exact same range again opens the existing highlight for editing.
+### Passages that share text
 
-A long press on “cloud” targets the visible, more recently saved “cloud soil”. In Highlight, the handles surround the full excerpt so the reader can check what will change. The earlier excerpt can be reached from its visible words or directly from the list.
+The design for [issue #412](https://github.com/xujialiu/OpenReader/issues/412) gives each saved character one colour and one entry in Highlights. Saving green “cloud soil” over yellow “white cloud” keeps one green “white cloud soil”. A selection that spans several existing marks joins all the passages it overlaps. Two passages that meet at an edge can keep their own colours and Notes.
 
-While editing a Saved Highlight in the Highlight tab, dragging its handles changes the passage being kept. If the reader adjusts “white cloud” to “cloud soil”, releasing the handles moves the original mark to “cloud soil” in its existing colour. Its entry in Highlights now reads “cloud soil”. If another mark already covers exactly that range, the two become one entry in the colour of the mark being edited. Its Note keeps any writing from either mark. Two different Notes appear as separate paragraphs, starting with the writing on the mark being moved. A partial overlap keeps both entries.
+Dragging the handles uses the same rule on release. The adjusted selection joins any other marks it overlaps, in the colour of the mark being edited. The handles settle around the full result. With no other mark in its way, the reader can still shorten a passage. A fresh press within a saved passage opens the whole mark for editing when the reader enters Highlight.
+
+Overlapping passages saved by an earlier version become one entry when their chapter first loads in the colour of the most recently created mark in the group. That was the colour visible where it overlapped another mark. Each original Note contributes its writing to the combined Note, in the order of the original excerpts in the Document, with a blank line between contributions. The same ordering applies when passages are joined while reading. The × on the selected colour removes the full combined passage and its Note.
 
 ## When speech reaches a saved passage
 

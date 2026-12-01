@@ -15,6 +15,12 @@ export interface Passage {
   offset: number;
   endBlock: number;
 }
+/** A union measured against the chapter, with the precise rows it can replace. */
+export interface HighlightGroup {
+  passage: Passage;
+  members: { id: number; cfi: string }[];
+}
+
 export interface SavedHighlight extends Passage {
   id: number;
   colour: HighlightColour;

@@ -52,6 +52,7 @@ import {
 } from './highlighter';
 import {
   CONTENTS_PLACE_MESSAGE,
+  HIGHLIGHT_GROUPS_MESSAGE,
   type VisiblePlace,
   DOCUMENT_MESSAGE,
   FOLLOWING_STATE_MESSAGE,
@@ -72,7 +73,7 @@ import {
 } from './messages';
 import { isPageLine, logFromPage } from './renderer-log';
 
-import type { HighlightPaintMark } from '../core/document/saved-highlight';
+import type { HighlightGroup, HighlightPaintMark, Passage } from '../core/document/saved-highlight';
 
 /**
  * The section epub.js has just rendered, and how long the document's spine is.
@@ -260,7 +261,8 @@ export interface ReaderBridge {
   setLookupEnabled(enabled: boolean): void;
   resumeFollowing(): void;
   releaseSelection(): void;
-  setSavedHighlights(marks: readonly HighlightPaintMark[]): void;
+  setSavedHighlights(marks: readonly HighlightPaintMark[], upgrade?: (groups: HighlightGroup[]) => void): void;
+  measureHighlight(passage: Passage, marks: readonly HighlightPaintMark[], receive: (group: HighlightGroup | null) => void): () => void;
   expandSelection(from: string, to: string): void;
   onSelection(callback: (selection: SelectionMessage) => void): () => void;
   closeLookup(resumeFollow: boolean): void;
@@ -645,7 +647,18 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
     send({ kind: 'lookup', enabled });
   }, [send]);
   const saved = useRef<readonly HighlightPaintMark[]>([]);
-  const setSavedHighlights = useCallback((marks: readonly HighlightPaintMark[]) => {
+  const upgradeHighlights = useRef<((groups: HighlightGroup[]) => void) | undefined>(undefined);
+  const nextHighlightRequest = useRef(0);
+  const pendingHighlight = useRef<{ request: number; receive(group: HighlightGroup | null): void } | null>(null);
+  const measureHighlight = useCallback((passage: Passage, marks: readonly HighlightPaintMark[],
+    receive: (group: HighlightGroup | null) => void) => {
+    const request = ++nextHighlightRequest.current;
+    pendingHighlight.current = { request, receive };
+    send({ kind: 'measureHighlight', request, passage, marks });
+    return () => { if (pendingHighlight.current?.request === request) pendingHighlight.current = null; };
+  }, [send]);
+  const setSavedHighlights = useCallback((marks: readonly HighlightPaintMark[], upgrade?: (groups: HighlightGroup[]) => void) => {
+    upgradeHighlights.current = upgrade;
     saved.current = marks;
     send({ kind: 'savedHighlights', marks });
   }, [send]);
@@ -968,6 +981,9 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
   );
 
   const restart = useCallback((): string | null => {
+    const measurement = pendingHighlight.current;
+    pendingHighlight.current = null;
+    measurement?.receive(null);
     restarted.current = true;
     pageReady.current = false;
     restoring.current = true;
@@ -983,6 +999,15 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
     (event: unknown) => {
       const message = asMessage(event);
       if (!message) return;
+      if (message.type === HIGHLIGHT_GROUPS_MESSAGE) {
+        if (message.request === undefined) upgradeHighlights.current?.(message.groups);
+        else if (pendingHighlight.current?.request === message.request) {
+          const { receive } = pendingHighlight.current;
+          pendingHighlight.current = null;
+          receive(message.groups[0] ?? null);
+        }
+        return;
+      }
       if (message.type === CONTENTS_PLACE_MESSAGE) {
         if (message.request === contentsRequest.current) {
           const receive = pendingContents.current;
@@ -1137,7 +1162,7 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
   );
 
   return useMemo(
-    () => ({ contentsPlace, expandSelection, setSavedHighlights, releaseSelection, resumeFollowing, setLookupEnabled, onSelection, closeLookup, clock, setUtterances, show, setInset, setOpenPlayer, setBar, setLinePosition, setScrolling, setAppearance, setTheme, hold, clear, returnToReading, setFollowOnly, setTapLock, goTo, goToSection, prepareSection, browse, snapshot, restart, readerProps }),
-    [contentsPlace, expandSelection, setSavedHighlights, releaseSelection, resumeFollowing, setLookupEnabled, onSelection, closeLookup, clock, setUtterances, show, setInset, setOpenPlayer, setBar, setLinePosition, setScrolling, setAppearance, setTheme, hold, clear, returnToReading, setFollowOnly, setTapLock, goTo, goToSection, prepareSection, browse, snapshot, restart, readerProps],
+    () => ({ contentsPlace, expandSelection, setSavedHighlights, measureHighlight, releaseSelection, resumeFollowing, setLookupEnabled, onSelection, closeLookup, clock, setUtterances, show, setInset, setOpenPlayer, setBar, setLinePosition, setScrolling, setAppearance, setTheme, hold, clear, returnToReading, setFollowOnly, setTapLock, goTo, goToSection, prepareSection, browse, snapshot, restart, readerProps }),
+    [contentsPlace, expandSelection, setSavedHighlights, measureHighlight, releaseSelection, resumeFollowing, setLookupEnabled, onSelection, closeLookup, clock, setUtterances, show, setInset, setOpenPlayer, setBar, setLinePosition, setScrolling, setAppearance, setTheme, hold, clear, returnToReading, setFollowOnly, setTapLock, goTo, goToSection, prepareSection, browse, snapshot, restart, readerProps],
   );
 }

@@ -4,7 +4,7 @@ import { expect, it, vi } from 'vitest';
 import { EMPTY_CONTENTS } from '../../src/core/document/contents';
 import type { ReaderBridge } from '../../src/renderer/reader-bridge';
 import type { HighlightTab } from '../../src/app/lookup-drawer';
-import { readHighlights } from '../../src/app/saved-highlight-store';
+import { readHighlights, saveHighlight, saveHighlightNote } from '../../src/app/saved-highlight-store';
 import { SavedHighlights } from '../../src/app/saved-highlights';
 import type { LookupHandle, LookupSelection } from '../../src/app/use-lookup';
 import { HighlightExcerpt } from '../../src/app/highlight-excerpt';
@@ -65,14 +65,46 @@ it.each(['Highlight tab', 'colour swatch'])('keeps the selected excerpt through 
     });
     const [mark] = readHighlights(entry);
     expect(mark).toMatchObject({ cfi: 'whole', text: 'Red\n\nfox' });
-    expect(lookup.editHighlight).toHaveBeenCalledWith(mark.id);
-    expect(publish).toHaveBeenLastCalledWith([expect.objectContaining({ cfi: 'whole', text: 'Redfox' })]);
+    expect(lookup.editHighlight).toHaveBeenCalledWith(mark.id, location.cfi);
+    expect(publish).toHaveBeenLastCalledWith([expect.objectContaining({ cfi: 'whole', text: 'Redfox' })], expect.any(Function));
 
     const adjusted = { ...location, cfi: 'shorter', text: 'Red\n\nfo', rangeText: 'Redfo' };
     await act(async () => view.update(render({ ...selection, location: adjusted, text: adjusted.text, highlight: { id: mark.id } })));
     expect(tab.noteTarget).toMatchObject({ id: mark.id, cfi: 'shorter', text: 'Red\n\nfo' });
-    expect(publish).toHaveBeenLastCalledWith([expect.objectContaining({ id: mark.id, cfi: 'shorter', text: 'Redfo' })]);
+    expect(publish).toHaveBeenLastCalledWith([expect.objectContaining({ id: mark.id, cfi: 'shorter', text: 'Redfo' })], expect.any(Function));
   } finally {
     await act(async () => view.unmount());
   }
+});
+
+it.each([true, false])('opens and removes the visible Note before a legacy merge completes (highlightOnly=%s)', async highlightOnly => {
+  const document = 'visible-' + highlightOnly;
+  const word = { section: 0, cfi: 'word', text: 'cloud', block: 1, offset: 6, endBlock: 1 };
+  const passage = { ...word, cfi: 'passage', text: 'cloud soil' };
+  const older = saveHighlight(document, word, 'One', 'one', 'yellow');
+  const visible = saveHighlight(document, passage, 'One', 'one', 'green');
+  saveHighlightNote(document, older, 'First note', 100);
+  saveHighlightNote(document, visible, 'Second note', 200);
+  const editHighlight = vi.fn();
+  const bridge = { setSavedHighlights: vi.fn() } as unknown as ReaderBridge;
+  let tab!: HighlightTab;
+  const render = (editing: boolean) => {
+    const location = { ...(editing ? passage : word), inside: visible, top: 0, bottom: 12 };
+    const lookup: LookupHandle = { highlightOnly, editHighlight, result: null, error: null, audioError: null,
+      loading: false, pronouncing: false, close: vi.fn(), mode: vi.fn(), retry: vi.fn(), pronounce: vi.fn(), stopPronunciation: vi.fn(),
+      selection: { mode: 'dictionary', attempt: 0, location, text: location.text, selecting: false,
+        highlight: editing ? { id: visible } : undefined } };
+    return createElement(SavedHighlights, { document, lookup, bridge, contents: EMPTY_CONTENTS, anchors: new Map(),
+      listOpen: false, renderLookup(next) { tab = next; return next.highlightContent; } });
+  };
+  let view!: ReactTestRenderer;
+  await act(async () => { view = create(render(false)); });
+  try {
+    if (!highlightOnly) await act(async () => tab.onHighlight());
+    expect(editHighlight).toHaveBeenLastCalledWith(visible, passage.cfi);
+    await act(async () => view.update(render(true)));
+    expect(tab.noteTarget?.note).toBe('Second note');
+    await act(async () => view.root.findByProps({ accessibilityLabel: 'Remove green highlight' }).props.onPress());
+    expect(readHighlights(document).map(row => row.note)).toEqual(['First note']);
+  } finally { await act(async () => view.unmount()); }
 });

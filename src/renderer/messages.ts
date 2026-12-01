@@ -30,7 +30,7 @@
 
 import type { Block, BlockRole } from '../core/segmenter';
 
-import type { HighlightPaintMark, SelectionLocation } from '../core/document/saved-highlight';
+import type { HighlightGroup, HighlightPaintMark, Passage, SelectionLocation } from '../core/document/saved-highlight';
 
 /** The `type` of the Blocks message. Must not collide with `@epubjs-react-native/core`'s own `internalEvents`, or `View.js` swallows it instead of forwarding it to `onWebViewMessage`. */
 export const BLOCKS_MESSAGE = 'openreader:blocks';
@@ -285,7 +285,15 @@ interface ContentsPlaceMessage {
   place: VisiblePlace | null;
 }
 
+export const HIGHLIGHT_GROUPS_MESSAGE = 'openreader:highlight-groups';
+interface HighlightGroupsMessage {
+  type: typeof HIGHLIGHT_GROUPS_MESSAGE;
+  request?: number;
+  groups: HighlightGroup[];
+}
+
 export type WebViewMessage =
+  | HighlightGroupsMessage
   | ContentsPlaceMessage
   | BlocksMessage
   | DocumentMessage
@@ -677,6 +685,7 @@ export interface SnapshotMessage {
 
 export type HighlightMessage =
   | { kind: 'contentsPlace'; request: number }
+  | { kind: 'measureHighlight'; request: number; passage: Passage; marks: readonly HighlightPaintMark[] }
   | { kind: 'savedHighlights'; marks: readonly HighlightPaintMark[] }
   | { kind: 'prepare'; section: number }
   | LookupControlMessage
@@ -734,6 +743,11 @@ export interface LookupControlMessage {
 export function readWebViewMessage(event: unknown): WebViewMessage | null {
   if (!isObject(event)) return null;
   switch (event.type) {
+    case HIGHLIGHT_GROUPS_MESSAGE:
+      return (event.request === undefined || isIndex(event.request)) && Array.isArray(event.groups) &&
+        event.groups.every(group => isObject(group) && isPassage(group.passage) && Array.isArray(group.members) &&
+          group.members.every(member => isObject(member) && isIndex(member.id) && typeof member.cfi === 'string'))
+        ? event as unknown as HighlightGroupsMessage : null;
     case CONTENTS_PLACE_MESSAGE: {
       const place = event.place;
       return isIndex(event.request) && (place === null || (isObject(place) &&
@@ -790,6 +804,12 @@ function isObject(value: unknown): value is Record<string, unknown> {
 /** A count or an offset: a whole number, zero or more. */
 function isIndex(value: unknown): value is number {
   return Number.isInteger(value) && (value as number) >= 0;
+}
+
+function isPassage(value: unknown): boolean {
+  return isObject(value) && isIndex(value.section) && typeof value.cfi === 'string' && typeof value.text === 'string' &&
+    (value.rangeText == null || typeof value.rangeText === 'string') && isIndex(value.block) && isIndex(value.offset) &&
+    isIndex(value.endBlock);
 }
 
 function validLineBreaks(value: unknown, length: number): boolean {

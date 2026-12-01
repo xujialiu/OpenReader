@@ -1,5 +1,5 @@
 import { openDatabaseSync, type SQLiteDatabase } from 'expo-sqlite';
-import type { HighlightColour, Passage, SavedHighlight } from '../core/document/saved-highlight';
+import type { HighlightColour, HighlightGroup, Passage, SavedHighlight } from '../core/document/saved-highlight';
 
 let database: SQLiteDatabase | undefined;
 function db(): SQLiteDatabase {
@@ -31,21 +31,9 @@ export function readHighlights(document: string): SavedHighlight[] {
 }
 
 export function saveHighlight(document: string, passage: Passage, chapter: string, chapterKey: string, colour?: HighlightColour): number {
-  const { section, cfi, text, rangeText, block, offset, endBlock } = passage;
-  const connection = db();
-  const save = () => connection.getFirstSync<{ id: number }>(`INSERT INTO highlight
-    (document, section, cfi, text, rangeText, block, offset, endBlock, chapter, chapterKey, colour)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT colour FROM pen), 'yellow'))
-    ON CONFLICT(document, cfi) DO UPDATE SET cfi = excluded.cfi RETURNING id`,
-  document, section, cfi, text, rangeText ?? null, block, offset, endBlock, chapter, chapterKey)!.id;
-  if (!colour) return save();
-  let id = 0;
-  connection.withTransactionSync(() => {
-    id = save();
-    connection.runSync('UPDATE highlight SET colour = ? WHERE id = ?', colour, id);
-    connection.runSync('INSERT OR REPLACE INTO pen VALUES (1, ?)', colour);
-  });
-  return id;
+  const exact = db().getFirstSync<SavedHighlight>('SELECT * FROM highlight WHERE document = ? AND cfi = ?', document, passage.cfi);
+  if (exact && !colour) return exact.id;
+  return joinHighlights(document, { passage, members: exact ? [exact] : [] }, { kind: 'save', chapter, chapterKey, colour })!;
 }
 
 export function colourHighlight(document: string, id: number, colour: HighlightColour): void {
@@ -65,22 +53,62 @@ export function saveHighlightNote(document: string, id: number, text: string, cr
   if (!result.changes) throw new Error('The highlight is no longer available.');
 }
 
-/** Keep the edited mark's identity, colour and overlap order on a handle drag. */
-export function moveHighlight(document: string, id: number, passage: Passage, chapter: string, chapterKey: string): void {
-  const { section, cfi, text, rangeText, block, offset, endBlock } = passage;
+type JoinAction =
+  | { kind: 'upgrade' }
+  | { kind: 'save'; chapter: string; chapterKey: string; colour?: HighlightColour }
+  | { kind: 'move'; mark: Pick<SavedHighlight, 'id' | 'cfi'>; chapter: string; chapterKey: string };
+
+/** A delayed measurement may refer to a mark already moved or removed. */
+export function joinHighlights(document: string, group: HighlightGroup, action: JoinAction,
+  snapshot?: readonly Pick<SavedHighlight, 'id' | 'cfi'>[]): number | null {
   const connection = db();
+  const { section, cfi, text, rangeText, block, offset, endBlock } = group.passage;
+  let result: number | null = null;
   connection.withTransactionSync(() => {
-    const other = connection.getFirstSync<{ note: string; noteCreatedAt: number }>(`SELECT note, noteCreatedAt FROM highlight
-      WHERE document = ? AND cfi = ? AND id <> ? AND note IS NOT NULL`, document, cfi, id);
-    if (other) {
-      connection.runSync(`UPDATE highlight SET note = CASE WHEN note IS NULL THEN ? WHEN note = ? THEN note
-        ELSE note || char(10, 10) || ? END, noteCreatedAt = COALESCE(noteCreatedAt, ?) WHERE document = ? AND id = ?`,
-      other.note, other.note, other.note, other.noteCreatedAt, document, id);
+    const rows = connection.getAllSync<SavedHighlight>(
+      'SELECT * FROM highlight WHERE document = ? AND section = ? ORDER BY block, offset, id', document, section);
+    const current = new Map(rows.map(row => [row.id, row]));
+    const matches = (member: { id: number; cfi: string }) => current.get(member.id)?.cfi === member.cfi;
+    if ((snapshot && (snapshot.length !== rows.length || !snapshot.every(matches))) ||
+      !group.members.every(matches) || (action.kind === 'move' && !matches(action.mark))) return;
+    const ids = new Set(group.members.map(member => member.id));
+    if (action.kind === 'upgrade' && ids.size < 2) return;
+    if (action.kind === 'move') ids.add(action.mark.id);
+    const affected = rows.filter(row => ids.has(row.id));
+    const newest = affected.reduce<SavedHighlight | undefined>((last, row) => !last || row.id > last.id ? row : last, undefined);
+    const target = action.kind === 'move' ? current.get(action.mark.id) : newest;
+    const chapter = action.kind === 'upgrade' ? target!.chapter : action.chapter;
+    const chapterKey = action.kind === 'upgrade' ? target!.chapterKey : action.chapterKey;
+    const colour = action.kind === 'save'
+      ? action.colour ?? connection.getFirstSync<{ colour: HighlightColour }>('SELECT colour FROM pen')?.colour ?? 'yellow'
+      : target!.colour;
+    const writing = affected.filter(row => row.note !== null);
+    const note = writing.length ? writing.map(row => row.note).join('\n\n') : null;
+    const created = writing[0]?.noteCreatedAt ?? null;
+    for (const row of affected) {
+      if (row.id !== target?.id) connection.runSync('DELETE FROM highlight WHERE document = ? AND id = ?', document, row.id);
     }
-    connection.runSync(`UPDATE OR REPLACE highlight SET section = ?, cfi = ?, text = ?, rangeText = ?, block = ?, offset = ?,
-      endBlock = ?, chapter = ?, chapterKey = ? WHERE document = ? AND id = ?`,
-    section, cfi, text, rangeText ?? null, block, offset, endBlock, chapter, chapterKey, document, id);
+    if (target) {
+      connection.runSync(`UPDATE highlight SET section = ?, cfi = ?, text = ?, rangeText = ?, block = ?, offset = ?,
+        endBlock = ?, chapter = ?, chapterKey = ?, colour = ?, note = ?, noteCreatedAt = ? WHERE document = ? AND id = ?`,
+      section, cfi, text, rangeText ?? null, block, offset, endBlock, chapter, chapterKey, colour, note, created, document, target.id);
+      result = target.id;
+    } else {
+      result = connection.getFirstSync<{ id: number }>(`INSERT INTO highlight
+        (document, section, cfi, text, rangeText, block, offset, endBlock, chapter, chapterKey, colour)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+      document, section, cfi, text, rangeText ?? null, block, offset, endBlock, chapter, chapterKey, colour)!.id;
+    }
+    if (action.kind === 'save' && action.colour) connection.runSync('INSERT OR REPLACE INTO pen VALUES (1, ?)', colour);
   });
+  return result;
+}
+
+export function moveHighlight(document: string, id: number, passage: Passage, chapter: string, chapterKey: string): void {
+  const marks = readHighlights(document);
+  const mark = marks.find(row => row.id === id);
+  if (mark) joinHighlights(document, { passage, members: marks.filter(row => row.cfi === passage.cfi) },
+    { kind: 'move', mark, chapter, chapterKey });
 }
 
 export function removeHighlights(document: string, ids: readonly number[]): void {

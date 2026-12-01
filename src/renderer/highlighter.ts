@@ -783,6 +783,94 @@ ${constants}
     return layer;
   }
 
+  // Sweep in Document order. Touching endpoints share no characters.
+  function joinedRanges(entries) {
+    var groups = [];
+    entries.sort(function (a, b) { return a.range.compareBoundaryPoints(0, b.range); });
+    entries.forEach(function (entry) {
+      var group = groups[groups.length - 1];
+      var r = entry.range;
+      if (group) {
+        var shared = r.cloneRange();
+        if (group.range.comparePoint(r.endContainer, r.endOffset) > 0) {
+          shared.setEnd(group.range.endContainer, group.range.endOffset);
+        }
+        if (shared.toString().length) {
+          if (group.range.comparePoint(r.endContainer, r.endOffset) > 0) group.range.setEnd(r.endContainer, r.endOffset);
+          group.entries.push(entry);
+          return;
+        }
+      }
+      groups.push({ range: r.cloneRange(), entries: [entry] });
+    });
+    return groups;
+  }
+
+  // WebKit inserts rendered line and paragraph breaks in Selection.toString().
+  // Restore both ends, including the direction of a backwards selection.
+  function renderedExcerpt(contents, range) {
+    var doc = contents.document;
+    var selection = doc.getSelection();
+    var anchor = selection.anchorNode, focus = selection.focusNode;
+    var a = selection.anchorOffset, f = selection.focusOffset;
+    if (selection.rangeCount && contents.cfiFromRange(selection.getRangeAt(0)) === contents.cfiFromRange(range)) {
+      return selection.toString();
+    }
+    try {
+      selection.setBaseAndExtent(range.startContainer, range.startOffset, range.endContainer, range.endOffset);
+      return selection.toString();
+    } finally {
+      if (anchor && focus) {
+        selection.setBaseAndExtent(anchor, a, focus, f);
+        if (lookupSelection && selectionDoc === doc && selection.rangeCount &&
+            contents.cfiFromRange(selection.getRangeAt(0)) === lookupSelection.cfi) {
+          restoredSelection = { document: doc, cfi: lookupSelection.cfi };
+        }
+      } else selection.removeAllRanges();
+    }
+  }
+
+  function measuredGroup(contents, group) {
+    var r = group.range, doc = contents.document;
+    var first = blockOffsetOf(doc, r.startContainer, r.startOffset);
+    var last = blockOffsetOf(doc, r.endContainer, r.endOffset);
+    if (!first || !last) throw new Error('highlight endpoints are unavailable');
+    var raw = r.toString().trim(), text = renderedExcerpt(contents, r);
+    var cfi = contents.cfiFromRange(r);
+    var recovered = contents.range(cfi);
+    if (!recovered || r.compareBoundaryPoints(0, recovered) || r.compareBoundaryPoints(2, recovered)) {
+      throw new Error('combined highlight did not resolve to its endpoints');
+    }
+    return { passage: { section: contents.sectionIndex, cfi: cfi, text: text, rangeText: raw === text ? undefined : raw,
+      block: Number(first.block.split('.')[1]), offset: first.offset, endBlock: Number(last.block.split('.')[1]) },
+      members: group.entries.filter(function (entry) { return entry.mark; }).map(function (entry) {
+        return { id: entry.mark.id, cfi: entry.mark.cfi };
+      }) };
+  }
+
+  function verifiedSavedRange(contents, cfi, text) {
+    var r = contents.range(cfi);
+    return r && !r.collapsed && r.toString().trim() === text ? r : null;
+  }
+
+  function measureHighlight(message) {
+    var groups = [];
+    try {
+      var p = message.passage, contents = liveContents(p.section);
+      var r = verifiedSavedRange(contents, p.cfi, p.rangeText == null ? p.text.trim() : p.rangeText);
+      if (!r) throw new Error('selected passage is unavailable');
+      var entries = message.marks.map(function (mark) {
+        var range = verifiedSavedRange(contents, mark.cfi, mark.text);
+        if (!range) throw new Error('an existing highlight could not be located');
+        return { mark: mark, range: range };
+      });
+      var selection = { range: r };
+      var group = joinedRanges(entries.concat(selection)).find(function (g) { return g.entries.includes(selection); });
+      groups.push(group.entries.length === 1 ? { passage: p, members: [] } : measuredGroup(contents, group));
+    } catch (error) { report('could not measure the saved passage: ' + error); }
+    post({ type: 'openreader:highlight-groups', request: message.request, groups: groups });
+  }
+
   function drawSaved(contents) {
     var doc = contents.document;
     if (!doc || !doc.defaultView) return;
@@ -790,11 +878,20 @@ ${constants}
     savedMarks.forEach(function (mark) {
       if (mark.section !== contents.sectionIndex || !palette[mark.colour]) return;
       try {
-        var range = contents.range(mark.cfi);
-        if (!range || range.collapsed || range.toString().trim() !== mark.text) return;
+        var range = verifiedSavedRange(contents, mark.cfi, mark.text);
+        if (!range) return;
         live.push({ mark: mark, range: range, parts: savedTextParts(range) });
       } catch (_) { /* An unresolved excerpt remains in the saved list. */ }
     });
+    if (live.length > 1) {
+      var groups = [];
+      joinedRanges(live.slice()).forEach(function (group) {
+        if (group.entries.length < 2) return;
+        try { groups.push(measuredGroup(contents, group)); }
+        catch (error) { report('could not join old highlights: ' + error); }
+      });
+      if (groups.length) post({ type: 'openreader:highlight-groups', groups: groups });
+    }
     savedRanges.set(doc, live);
     var layer = savedLayers.get(doc);
     if (!live.length) {
@@ -3972,6 +4069,7 @@ ${EPUB_GUARDS_SOURCE}
       post({ type: 'openreader:contents-place', request: message.request, place: contentsPlace() });
       return;
     }
+    if (message.kind === 'measureHighlight') { measureHighlight(message); return; }
     if (message.kind === 'savedHighlights') {
       savedMarks = message.marks.slice().sort(function (a, b) { return a.id - b.id; });
       rendition.getContents().forEach(drawSaved);

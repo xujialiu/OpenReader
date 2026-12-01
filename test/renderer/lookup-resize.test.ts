@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { HIGHLIGHT_PALETTE, highlightPaintMark } from '../../src/core/document/saved-highlight';
 import { moveHighlight, readHighlights, saveHighlight } from '../../src/app/saved-highlight-store';
 import { createDrawerTurns } from '../../src/app/drawer-turns';
-import { PROBLEM_MESSAGE, SELECTION_MESSAGE, readWebViewMessage } from '../../src/renderer/messages';
+import { HIGHLIGHT_GROUPS_MESSAGE, PROBLEM_MESSAGE, SELECTION_MESSAGE, readWebViewMessage } from '../../src/renderer/messages';
 import { type Section, standInPage } from './stand-in-page';
 
 /** The complete page program and installed epub.js CFI codec, manager.resize,
@@ -63,6 +63,11 @@ function rangeDocument(doc: any, measureText: boolean) {
         if (point < offset(this.startContainer, this.startOffset)) return -1;
         if (point > offset(this.endContainer, this.endOffset)) return 1;
         return 0;
+      },
+      compareBoundaryPoints(how: number, other: any) {
+        const side = how === 0 ? 'start' : 'end';
+        return Math.sign(offset(this[side + 'Container'], this[side + 'Offset']) -
+          offset(other[side + 'Container'], other[side + 'Offset']));
       },
       cloneRange() {
         const copy = doc.createRange();
@@ -700,4 +705,28 @@ it('restores four saved marks inside a paused sentence and remeasures them after
   expect(f.first.doc.body.getElementsByTagName('svg').length).toBe(0);
   f.page.send({ kind: 'clear' });
   expect(rects().map(r => r.getAttribute('height'))).toEqual(['18', '18', '18', '18']);
+});
+
+it('measures the full connected group, excluding a mark that only touches its edge', () => {
+  const f = fixture(true, true, '<p>0123456789</p>');
+  const location = (start: number, end: number) => {
+    f.choose(f.first, start, end, true);
+    return f.messages().at(-1)!.location;
+  };
+  const marks = [[0, 3], [2, 5], [4, 7], [7, 9]].map(([start, end], index) => ({
+    ...location(start, end), id: index + 1, colour: 'green', hasNote: true,
+  }));
+  const selected = location(5, 6);
+  f.page.send({ kind: 'measureHighlight', request: 42, passage: selected, marks });
+  const answer = readWebViewMessage(f.page.posted.at(-1));
+  expect(answer).toMatchObject({ type: HIGHLIGHT_GROUPS_MESSAGE, request: 42, groups: [{
+    passage: { text: '0123456', offset: 0 }, members: marks.slice(0, 3).map(({ id, cfi }) => ({ id, cfi })),
+  }] });
+  f.flush();
+  expect(f.first.selection.toString()).toBe('5');
+  expect(f.first.selection.anchorOffset).toBe(6);
+  f.page.send({ kind: 'savedHighlights', marks });
+  expect(f.page.posted.filter(m => m.type === HIGHLIGHT_GROUPS_MESSAGE).at(-1)).toMatchObject({
+    groups: [{ passage: { text: '0123456' }, members: marks.slice(0, 3).map(({ id, cfi }) => ({ id, cfi })) }],
+  });
 });

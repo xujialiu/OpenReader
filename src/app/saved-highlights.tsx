@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
 import { currentRow, type Contents } from '../core/document/contents';
-import { HIGHLIGHT_PALETTE, highlightPaintMark, type HighlightColour, type SavedHighlight } from '../core/document/saved-highlight';
+import { HIGHLIGHT_PALETTE, highlightPaintMark, type HighlightColour, type HighlightGroup, type Passage, type SavedHighlight } from '../core/document/saved-highlight';
 import type { ReaderBridge } from '../renderer/reader-bridge';
 import { INK, useBorders } from './controls';
 import { Drawer, DrawerFooter, DrawerList } from './drawer';
@@ -10,7 +10,7 @@ import { HighlightExcerpt } from './highlight-excerpt';
 import { Icon } from './icon';
 import type { HighlightTab } from './lookup-drawer';
 import { SelectionButton } from './selection-button';
-import { colourHighlight, moveHighlight, readHighlights, removeHighlights, restoreHighlight, saveHighlight, saveHighlightNote } from './saved-highlight-store';
+import { colourHighlight, joinHighlights, readHighlights, removeHighlights, restoreHighlight, saveHighlightNote } from './saved-highlight-store';
 import { TEXT } from './text-styles';
 import type { LookupHandle } from './use-lookup';
 import { useRowSweep } from './use-sweep';
@@ -120,8 +120,23 @@ export function SavedHighlights({ document, lookup, bridge, contents, anchors, l
     try { refresh(); } catch (error) { Alert.alert('Could not read highlights', String(error)); }
   }, [refresh]);
   const publish = bridge.setSavedHighlights;
+  const upgrade = useEffectEvent((groups: HighlightGroup[]) => {
+    try {
+      let changed = false;
+      for (const group of groups) {
+        const id = joinHighlights(document, group, { kind: 'upgrade' });
+        if (id === null) continue;
+        changed = true;
+        const editing = lookup.selection?.highlight?.id;
+        if (editing && group.members.some(member => member.id === editing)) {
+          lookup.editHighlight(id, group.passage.cfi);
+        }
+      }
+      if (changed) refresh();
+    } catch (error) { Alert.alert('Could not change highlights', String(error)); }
+  });
   useEffect(() => {
-    publish(marks.map(highlightPaintMark));
+    publish(marks.map(highlightPaintMark), groups => upgrade(groups));
   }, [marks, publish]);
   useEffect(() => {
     if (!removed) return;
@@ -130,7 +145,7 @@ export function SavedHighlights({ document, lookup, bridge, contents, anchors, l
   }, [removed]);
   const location = lookup.selection?.location;
   const exact = location && marks.find((mark) => mark.cfi === location.cfi);
-  const active = exact || (location && marks.find((mark) => mark.id === location.inside));
+  const active = (location && marks.find((mark) => mark.id === location.inside)) || exact;
   const rowAt = (section: number, block: number) => currentRow(contents, { sectionIndex: section, block, anchors: anchors.get(section) })?.row;
   const first = location && rowAt(location.section, location.block);
   const crossesChapter = !!location && first !== rowAt(location.section, location.endBlock);
@@ -146,33 +161,58 @@ export function SavedHighlights({ document, lookup, bridge, contents, anchors, l
     // Enter the palette without writing. Existing passages take their full range.
     editHighlight(active?.id ?? null, active?.cfi);
   }, [highlightOnly, hasSelection, selecting, edit, active, editHighlight]);
+  const pendingWrite = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => () => pendingWrite.current?.(), [document, location?.cfi, lookup.selection?.session, lookup.selection?.mode, edit?.id]);
+  const measure = bridge.measureHighlight;
+  const writeSelection = useCallback((passage: Passage, moving?: SavedHighlight, colour?: HighlightColour) => {
+    pendingWrite.current?.();
+    try {
+      const snapshot = readHighlights(document).filter(row => row.section === passage.section);
+      // A different Block span cannot intersect this selection. Include every
+      // mark in the section if a candidate exists, to pick up old overlap chains.
+      const others = snapshot.filter(row => row.id !== moving?.id);
+      const finish = (group: HighlightGroup | null) => {
+        try {
+          if (!group) throw new Error('The selected passage could not be located.');
+          const action = moving ? { kind: 'move' as const, mark: moving, chapter, chapterKey }
+            : { kind: 'save' as const, chapter, chapterKey, colour };
+          const id = joinHighlights(document, group, action, snapshot);
+          if (id === null) throw new Error('The highlights changed. Select the passage again.');
+          setRemoved(null);
+          editHighlight(id, group.passage.cfi);
+          refresh();
+        } catch (error) { Alert.alert('Could not change highlights', String(error)); }
+      };
+      if (others.some(row => row.block <= passage.endBlock && passage.block <= row.endBlock)) {
+        pendingWrite.current = measure(passage, others.map(highlightPaintMark), finish);
+      } else finish({ passage, members: [] });
+    } catch (error) { Alert.alert('Could not change highlights', String(error)); }
+  }, [document, measure, chapter, chapterKey, editHighlight, refresh]);
   useEffect(() => {
     if (!edited || edit?.expandingTo || selecting || !location || crossesChapter || edited.cfi === location.cfi) return;
-    try {
-      moveHighlight(document, edited.id, location, chapter, chapterKey);
-      // Publish the committed range and any merged entry to the list and page.
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      refresh();
-    } catch (error) { Alert.alert('Could not change highlights', String(error)); }
-  }, [edited, edit?.expandingTo, selecting, location, crossesChapter, document, chapter, chapterKey, refresh]);
+    writeSelection(location, edited);
+    return () => pendingWrite.current?.();
+  }, [edited, edit?.expandingTo, selecting, location, crossesChapter, writeSelection]);
   const change = (write: () => void) => {
     try { write(); refresh(); return true; }
     catch (error) { Alert.alert('Could not change highlights', String(error)); return false; }
   };
   const finishPalette = () => setPalette(null);
   const openHighlight = () => {
+    if (selecting) return;
     if (active && !(lookup.selection?.adjusted && !exact)) {
       lookup.editHighlight(active.id, active.cfi);
     } else if (location && !crossesChapter) {
-      change(() => lookup.editHighlight(saveHighlight(document, location, chapter, chapterKey)));
+      writeSelection(location);
     } else {
       lookup.editHighlight(null);
     }
   };
+  const settling = !!(edited && edited.cfi !== location?.cfi);
   const chooseInlineColour = (colour: HighlightColour) => {
-    if (!location || crossesChapter || selecting || edit?.expandingTo) return;
+    if (!location || crossesChapter || selecting || settling || edit?.expandingTo) return;
     if (!edited) {
-      change(() => lookup.editHighlight(saveHighlight(document, location, chapter, chapterKey, colour)));
+      writeSelection(location, undefined, colour);
     } else if (edited.colour === colour) {
       change(() => { removeHighlights(document, [edited.id]); lookup.editHighlight(null); });
     } else {
@@ -196,9 +236,11 @@ export function SavedHighlights({ document, lookup, bridge, contents, anchors, l
     }} />
   </View> : null;
   return <>
+    {/* The callbacks read pendingWrite only when a press invokes them. */}
+    {/* eslint-disable-next-line react-hooks/refs */}
     {renderLookup({
       onHighlight: openHighlight,
-      noteTarget: location && !crossesChapter && !selecting && !edit?.expandingTo ? edited : undefined,
+      noteTarget: location && !crossesChapter && !selecting && !settling && !edit?.expandingTo ? edited : undefined,
       onSaveNote: (id, text, createdAt) => change(() => saveHighlightNote(document, id, text, createdAt)),
       highlightContent: <ScrollView contentContainerStyle={styles.highlightTab}>
         {location && !crossesChapter ? <HighlightColours inline selected={edited?.colour} choose={chooseInlineColour} /> :
