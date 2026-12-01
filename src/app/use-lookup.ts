@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
-import { cutText, debugLog } from '../debug/debug-log';
+import { debugLog } from '../debug/debug-log';
 import { loggedFetch } from '../debug/requests';
 import { readTranslationKey } from '../keys/store';
 import type { ReaderBridge } from '../renderer/reader-bridge';
@@ -113,7 +113,7 @@ export function useLookup(settings: LookupSettings, reading: {
     setLoading(true);
     const asked = `${selection.mode} by ${selection.mode === 'translation' ? requestSettings.service : 'dictionary'}, ${requestSettings.direction}`;
     const started = Date.now();
-    debugLog('lookup', `${asked}: ${cutText(selection.text)}`);
+    debugLog('lookup', `${asked}: `, { documentText: selection.text });
     void (async () => {
       let microsoftKey: string | undefined;
       if (selection.mode === 'translation' && requestSettings.service === 'microsoft') {
@@ -136,7 +136,7 @@ export function useLookup(settings: LookupSettings, reading: {
       const answer = await lookup({ ...requestSettings, ...selection, microsoftKey }, {
         fetch: loggedFetch('lookup', selection.mode, (url, init) => fetch(url, init)), signal: abort.signal,
       });
-      debugLog('lookup', `${asked} answered in ${Date.now() - started} ms from ${answer.source}: ${cutText(answer.text)}`);
+      debugLog('lookup', `${asked} answered in ${Date.now() - started} ms from ${answer.source}: `, { documentText: answer.text });
       if (live) setResult(answer);
     })().catch((failure: unknown) => {
       debugLog('lookup', `${asked} failed after ${Date.now() - started} ms: ${failure instanceof Error ? failure.message : String(failure)}`);

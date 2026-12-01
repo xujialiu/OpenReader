@@ -126,6 +126,41 @@ describe('a Debug Log line', () => {
     expect(shortId('sha256:0123456789abcdef')).toBe('01234567');
   });
 
+  it.each([
+    ['document', 'opening a1b2c3d4 ', 'Bearer Certificates and the Law'],
+    ['provider', 'synthesis fish, 47 chars ', 'Basic knowledge of the subject is assumed here.'],
+    ['lookup', 'selection: ', 'Authorization: required for every member'],
+    ['document', 'opening a1b2c3d4 ', 'Basic Economics, by Thomas Sowell'],
+  ] as const)('preserves the document quotation in %s output (#187)', (category, prefix, documentText) => {
+    const disk = folder();
+    const systemLog = vi.fn();
+    const log = createDebugLog({ files: disk.files, now: () => AT, systemLog });
+    log.write(category, prefix, { documentText });
+    log.flush();
+    const line = `[${category}] ${prefix}${JSON.stringify(documentText)}`;
+    expect(systemLog).toHaveBeenCalledWith(line);
+    expect(disk.text.get(serialName(1))).toContain(line);
+  });
+
+  it('redacts credentials on both sides of a quotation and inside it before cutting it', () => {
+    const disk = folder();
+    const systemLog = vi.fn();
+    const log = createDebugLog({ files: disk.files, now: () => AT, systemLog });
+    forbidCredential('example', 'Certificates');
+    const documentText = 'Bearer Certificates, Authorization: Basic testtoken, x-api-key: alphabetic';
+    log.write('document', 'Bearer diagnostic ', { documentText }, ' Authorization: required');
+    log.write('lookup', '', { documentText: 'Bearer aaa.bbb.ccc or https://demo:password@example.org' });
+    log.write('document', '', { documentText: 'Bearer alphabeticonly, Authorization: alphabeticonly' });
+    log.write('provider', '', { documentText: 'x'.repeat(75) + ' Certificates' });
+    log.flush();
+    for (const output of [systemLog.mock.calls.flat().join('\n'), disk.text.get(serialName(1))!]) {
+      expect(output).toContain('Bearer [credential] "Bearer [credential], Authorization: [credential], x-api-key: [credential]" Authorization: [credential]');
+      expect(output).toContain('Bearer [credential] or https://[credential]@example.org');
+      expect(output).not.toContain('alphabeticonly');
+      expect(output).not.toContain('Cer');
+    }
+  });
+
   it('quotes an address whose password has "@" in it with no part of the password (#314)', () => {
     // The URL standard and Foundation end the user name and password at the last "@" before the host.
     expect(cutAddress('https://alice:p@ssw0rd@dav.example.com/remote.php/dav')).toBe('https://dav.example.com/remote.php/dav');

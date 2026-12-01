@@ -54,6 +54,11 @@ describe('a Debug Note in the Debug Log', () => {
     );
   });
 
+  it('keeps a book title while filtering the free-form comment on the same line (#187)', () => {
+    writeDebugNote({ time: TIME, document: { ...DOCUMENT, title: 'Basic Economics' }, comment: 'Basic Economics' });
+    expect(lines()[0]).toContain('"Basic Economics" (5f1c9a2b): Basic [credential]');
+  });
+
   it('is written at once, not after the batch interval', () => {
     writeDebugNote({ time: TIME, document: DOCUMENT, comment: 'stuck' });
     expect(disk.text.get('debug-log-000001.txt')).toContain('[debug-note]');

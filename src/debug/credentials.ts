@@ -101,8 +101,8 @@ export function forgetCredential(entry: string): void {
 }
 
 /** Case-sensitive and eight characters long, as the header writes them, so that `Basic English` in a title survives. */
-const TOKEN_AFTER_SCHEME = /\b(Bearer|Basic) +[A-Za-z0-9._~+/=-]{8,}/g;
-const KEY_HEADER = /\b(authorization|x-api-key|api-key|xi-api-key|ocp-apim-subscription-key)(["']?\s*[:=]\s*["']?)[^\s"',;}]+/gi;
+const TOKEN_AFTER_SCHEME = /\b(Bearer|Basic) +([A-Za-z0-9._~+/=-]{8,})/g;
+const KEY_HEADER = /\b(authorization|x-api-key|api-key|xi-api-key|ocp-apim-subscription-key)(["']?\s*[:=]\s*["']?)((?:(?:Basic|Bearer)[ \t]+)?[^\s"',;}]+)/gi;
 /**
  * `https://name:password@host`, as an address the owner typed may carry it: up to
  * the last `@` before the host, as the URL standard and Foundation read it, so a
@@ -110,14 +110,49 @@ const KEY_HEADER = /\b(authorization|x-api-key|api-key|xi-api-key|ocp-apim-subsc
  */
 const USERINFO = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/?#]+@/gi;
 
-/** `text` with every held credential, and whatever the three patterns find, replaced by `[credential]`. */
-export function withoutCredentials(text: string): string {
+/** Replace known values even when they look like ordinary words. */
+function withoutHeldValues(text: string): string {
   let out = text;
   for (const value of held) if (out.includes(value)) out = out.split(value).join(REDACTED);
-  return out
-    .replace(TOKEN_AFTER_SCHEME, `$1 ${REDACTED}`)
+  return out;
+}
+
+export function withoutCredentials(text: string): string {
+  return withoutHeldValues(text)
     .replace(KEY_HEADER, `$1$2${REDACTED}`)
+    .replace(TOKEN_AFTER_SCHEME, `$1 ${REDACTED}`)
     .replace(USERINFO, `$1${REDACTED}@`);
+}
+
+/** A bare bearer token may be entirely alphabetic. Only recognize its ordinary financial nouns. */
+function ordinarySchemePhrase(scheme: string, value: string): boolean {
+  const word = value.replace(/\.$/, '');
+  if (scheme === 'Bearer') return /^(?:bonds?|certificates?|instruments?|notes?|securities|shares?)$/i.test(word);
+  if (!/^[A-Z]?[a-z]+$/.test(word) || typeof atob !== 'function') return false;
+  // HTTP Basic carries base64(user:password). A word that decodes to that form stays private.
+  try {
+    return !atob(word).includes(':');
+  } catch {
+    return true; // Invalid base64 cannot be a Basic credential.
+  }
+}
+
+/** Inside a document quote, an English word can follow the same label as a credential.
+ * Explicit auth schemes in headers, other key headers, URLs and held secrets still win.
+ * Raw diagnostics always use withoutCredentials. */
+export function withoutDocumentCredentials(text: string): string {
+  const clean = withoutHeldValues(text)
+    .replace(USERINFO, `$1${REDACTED}@`)
+    .replace(KEY_HEADER, (match: string, name: string, separator: string, value: string) => {
+      // These are prose descriptions of authorization. An assigned/quoted key or an explicit scheme stays private.
+      const proseStatus = name.toLowerCase() === 'authorization' && /^:\s*$/.test(separator)
+        && /^(?:required|granted|denied|pending)[.!?]?$/i.test(value);
+      if (proseStatus) return match;
+      return `${name}${separator}${REDACTED}`;
+    });
+  return clean.replace(TOKEN_AFTER_SCHEME, (match: string, scheme: string, value: string) => {
+    return ordinarySchemePhrase(scheme, value) ? match : `${scheme} ${REDACTED}`;
+  });
 }
 
 /** Forget every held value. For the suite, which runs many owners' worth of secrets in one process. */

@@ -43,10 +43,14 @@ vi.mock('../../src/debug/mode', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/debug/mode')>()),
   get DEBUG_MODE() { return debug.on; },
 }));
-vi.mock('../../src/debug/debug-log', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../src/debug/debug-log')>()),
-  debugLog: mock.debugLog,
-}));
+vi.mock('../../src/debug/debug-log', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/debug/debug-log')>();
+  return {
+    ...actual,
+    debugLog: (tag: string, ...fields: Parameters<typeof actual.formatLogMessage>) =>
+      mock.debugLog(tag, actual.formatLogMessage(...fields)),
+  };
+})
 vi.mock('react-native', () => ({
   AppState: {
     get currentState() { return mock.appStateNow; },

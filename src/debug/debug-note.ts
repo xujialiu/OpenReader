@@ -11,7 +11,7 @@
  * Platform-free, like the rest of `src/debug/` but `install.ts` and `launch.ts`:
  * the alert and the clipboard are the app's (`debug-note-alert.tsx`).
  */
-import { cutText, debugLog, flushDebugLog, shortId } from './debug-log';
+import { debugLog, flushDebugLog, shortId } from './debug-log';
 import type { OfflineVoice } from '../offline/model';
 
 export interface DebugNote {
@@ -59,7 +59,7 @@ export function onDebugNote(listener: Listener): () => void {
  */
 export function writeDebugNote(note: DebugNote): void {
   const said = note.comment.trim() || '(no comment)';
-  debugLog('debug-note', `${note.time} ${cutText(note.document.title)} (${shortId(note.document.id)}): ${said}`);
+  debugLog('debug-note', `${note.time} `, { documentText: note.document.title }, ` (${shortId(note.document.id)}): ${said}`);
   flushDebugLog();
   for (const listener of [...listeners]) listener(note.time, note);
 }

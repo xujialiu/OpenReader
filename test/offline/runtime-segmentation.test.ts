@@ -22,10 +22,14 @@ const mock = vi.hoisted(() => ({
   lifecycle: new Set<(state: string) => void>(),
 }));
 vi.mock('../../src/debug/mode', () => ({ DEBUG_MODE: true }));
-vi.mock('../../src/debug/debug-log', async (importOriginal) => ({
-  ...await importOriginal<typeof import('../../src/debug/debug-log')>(),
-  debugLog: (tag: string, message: string) => { mock.lines.push({ tag, message }); },
-}));
+vi.mock('../../src/debug/debug-log', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/debug/debug-log')>();
+  return {
+    ...actual,
+    debugLog: (tag: string, ...fields: Parameters<typeof actual.formatLogMessage>) =>
+      mock.lines.push({ tag, message: actual.formatLogMessage(...fields) }),
+  };
+})
 vi.mock('react-native', () => ({
   AppState: { get currentState() { return mock.appState; }, addEventListener: (_: string, fn: (state: string) => void) => {
     mock.lifecycle.add(fn); return { remove() { mock.lifecycle.delete(fn); } };
