@@ -19,8 +19,8 @@
  *   relative to the NCX file. The bundled EPUB 3 `navItem` instead joins each
  *   href to the navigation path, rooted at the package directory, adding `/`
  *   even when the navigation and package are siblings (#125). The spine's hrefs
- *   are package-relative. The lookup registers both spellings, not a basename
- *   or suffix guess: `Other/chapter.xhtml` must not match `Text/chapter.xhtml`.
+ *   are package-relative. The lookup matches both spellings after resolving local
+ *   dot segments (#403): `Other/chapter.xhtml` must not match `Text/chapter.xhtml`.
  *   NCX in another directory still needs its own base to resolve correctly;
  *   `unreachable` reports unmatched rows rather than quietly choosing a file.
  * - **`id` is not always a string.** epub.js's `ncxItem` computes it as
@@ -38,10 +38,9 @@
  * lives in the WebView. So `ContentsRow.target` is a spine index or null, and a
  * union with an unreachable CFI branch would be a stub that pretends to work.
  *
- * The cost is stated where it falls: a row is opened at the top of its spine
- * item and `#fragment` is not followed. See `targetOf`. The fragment is kept as
- * `ContentsRow.fragment` all the same, because it is what tells the rows of one
- * file apart once the page has said where each fragment starts (#212).
+ * The row keeps its fragment separately. The reader opens it using the spine
+ * item's original href (#307), and the page reports where each fragment starts
+ * so that rows sharing a file can be told apart (#212).
  */
 
 /**
@@ -91,8 +90,8 @@ export interface ContentsRow {
   target: number | null;
   /**
    * The href's fragment as the download plan spells it (`fragmentOf`), or the
-   * empty string when it has none. Never followed; read only by `currentRow`, to
-   * tell apart rows that share a spine item.
+   * empty string when it has none. Used to open the row and to tell apart rows
+   * that share a spine item.
    */
   fragment: string;
   /**
@@ -226,15 +225,37 @@ function labelOf(label: unknown): string {
   return typeof label === 'string' ? label.replace(/\s+/gu, ' ').trim() : '';
 }
 
+const externalHref = /^(?:[a-z][a-z\d+.-]*:|\/\/)/i;
+
+/** A lookup key only. The reader needs the original spine href when it opens a fragment. */
+function hrefKey(href: string): string {
+  if (externalHref.test(href)) return href;
+  // Explicitly local keys keep e.g. ./part:one.xhtml distinct from a URI with scheme "part".
+  const rooted = href.startsWith('/');
+  const prefix = rooted ? '/./' : './';
+  const local = rooted ? href.slice(1) : href;
+  if (!/(?:^|\/)\.{1,2}(?:[/?#]|$)/.test(local)) return prefix + local;
+
+  const suffix = local.search(/[?#]/);
+  const path = suffix < 0 ? local : local.slice(0, suffix);
+  const parts: string[] = [];
+  for (const part of path.split('/')) {
+    if (part === '.') continue;
+    // An unmatched parent may point outside the package directory. Its base is unknown.
+    const previous = parts.at(-1);
+    if (part === '..' && previous !== undefined && previous !== '..') parts.pop();
+    else parts.push(part);
+  }
+  if (path.endsWith('/.') || path.endsWith('/..')) parts.push('');
+  return prefix + parts.join('/') + local.slice(path.length);
+}
+
 /**
  * Every spelling of every spine href, mapped to its index.
  *
- * This is the table epub.js builds in `Spine.append` — the href, `decodeURI` of
- * it and `encodeURI` of it, all three keyed to the same index — so a row resolves
- * here exactly when `Spine.get(href)` would have resolved it, whichever side of
- * the percent-encoding each file happens to be written on.
- *
- * Two deliberate differences from epub.js:
+ * Match the three spellings in epub.js's `Spine.append`: the href, `decodeURI`
+ * of it and `encodeURI` of it. Local paths also accept the package-rooted form
+ * from EPUB 3 navItem (#125) and equivalent dot segments (#403).
  *
  * - **The first occurrence wins**, where `Spine.append` overwrites and so keeps
  *   the last. A spine that lists one href twice is legal and rare; the earlier
@@ -247,13 +268,13 @@ function labelOf(label: unknown): string {
  */
 function spineLookup(spine: readonly string[]): Map<string, number> {
   const byHref = new Map<string, number>();
-  const put = (href: string, index: number): void => {
-    if (href === '') return;
-    if (!byHref.has(href)) byHref.set(href, index);
+  const put = (spelling: string, index: number): void => {
+    if (spelling === '') return;
+    const key = hrefKey(spelling);
+    if (!byHref.has(key)) byHref.set(key, index);
     // EPUB 3 navItem's tocPath.join roots a package-relative path (#125).
-    // Never alias an external URL or remove directory components.
-    if (!href.startsWith('/') && !/^[a-z][a-z\d+.-]*:/i.test(href)) {
-      const rooted = '/' + href;
+    if (key.startsWith('./')) {
+      const rooted = '/' + key;
       if (!byHref.has(rooted)) byHref.set(rooted, index);
     }
   };
@@ -278,11 +299,8 @@ const recode = (convert: (value: string) => string, href: string): string => {
 /**
  * The spine item an entry's href names, or null.
  *
- * **The fragment is dropped**, as `Spine.get` drops it, and that is the one
- * precision this file loses on purpose: `Text/part1.xhtml#ch3` seeks to the top
- * of `Text/part1.xhtml`. Keeping it would mean handing the href itself to the
- * renderer, which is the third currency ADR 0020 refuses; expressing it as a CFI
- * would mean resolving an element id against a document that is not loaded.
+ * Only the path identifies the spine item. The row carries the fragment to the
+ * reader separately (#307).
  *
  * A bare `#id` — a link into the navigation's own file — resolves to null.
  * `Spine.get` reads it as the spine href `id` with the `#` stripped
@@ -294,7 +312,7 @@ function targetOf(byHref: Map<string, number>, href: string): number | null {
   const hash = href.indexOf('#');
   const bare = hash === -1 ? href : href.slice(0, hash);
   if (bare === '') return null;
-  const index = byHref.get(bare);
+  const index = byHref.get(hrefKey(bare));
   return index === undefined ? null : index;
 }
 
