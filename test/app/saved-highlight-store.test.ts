@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest';
+import { highlightPaintMark } from '../../src/core/document/saved-highlight';
 import { openDatabaseSync } from '../sqlite-sync';
 import { clearDocumentHighlights, colourHighlight, highlightDeletionNotice, moveHighlight, readHighlights, removeHighlights, restoreHighlight, saveHighlight, saveHighlightNote } from '../../src/app/saved-highlight-store';
 
@@ -25,7 +26,7 @@ it('preserves exact excerpts, reading order and overlap identity across undo, re
 
 it('moves the edited mark, merging an exact collision with its own colour and identity', () => {
   const a = { section: 0, cfi: 'a', text: 'white cloud', block: 0, offset: 0, endBlock: 0 };
-  const b = { ...a, cfi: 'b', text: 'cloud soil', offset: 6 };
+  const b = { ...a, cfi: 'b', text: 'cloud\nsoil', rangeText: 'cloudsoil', offset: 6 };
   const id = saveHighlight('move', a, 'One', 'one', 'pink');
   const other = saveHighlight('move', b, 'One', 'one', 'blue');
   saveHighlightNote('move', id, 'First line.', 100);
@@ -34,6 +35,11 @@ it('moves the edited mark, merging an exact collision with its own colour and id
   moveHighlight('move', id, b, 'One', 'one');
   expect(readHighlights('move')).toEqual([{ ...b, id, document: 'move', chapter: 'One', chapterKey: 'one', colour: 'pink',
     note: 'First line.\n\nSecond line.', noteCreatedAt: 100 }]);
+  const [moved] = readHighlights('move');
+  removeHighlights('move', [id]);
+  restoreHighlight('move', moved);
+  expect(readHighlights('move')).toEqual([moved]);
+  expect(highlightPaintMark(moved)).toMatchObject({ id, text: 'cloudsoil', hasNote: true });
   expect(readHighlights('other')[0]).toMatchObject({ id: elsewhere, colour: 'green' });
   removeHighlights('move', [id]);
   saveHighlight('move', b, 'One', 'one', 'purple');
@@ -55,19 +61,25 @@ it('saves and clears only the Note on its original mark and never recreates a de
   expect(readHighlights('notes')).toEqual([]);
 });
 
-it('opens a pre-Note database and attaches writing to the existing highlight', async () => {
+it.each([false, true])('retains a legacy excerpt and its range check on upgrade (had Note columns: %s)', async (hadNotes) => {
   const old = openDatabaseSync();
   old.execSync(`CREATE TABLE highlight (id INTEGER PRIMARY KEY AUTOINCREMENT, document TEXT NOT NULL,
     section INTEGER NOT NULL, cfi TEXT NOT NULL, text TEXT NOT NULL, block INTEGER NOT NULL, offset INTEGER NOT NULL,
     endBlock INTEGER NOT NULL, chapter TEXT NOT NULL, chapterKey TEXT NOT NULL, colour TEXT NOT NULL, UNIQUE(document, cfi));
-    INSERT INTO highlight VALUES (42, 'old', 0, 'range', 'saved words', 1, 2, 1, 'One', '1', 'blue');`);
+    INSERT INTO highlight VALUES (42, 'old', 0, 'range', 'Redfox', 1, 2, 1, 'One', '1', 'blue');`);
+  if (hadNotes) old.execSync(`ALTER TABLE highlight ADD COLUMN note TEXT; ALTER TABLE highlight ADD COLUMN noteCreatedAt INTEGER;
+    UPDATE highlight SET note = 'Earlier note', noteCreatedAt = 10;`);
   vi.resetModules();
   vi.doMock('expo-sqlite', () => ({ openDatabaseSync: () => old }));
   try {
     const store = await import('../../src/app/saved-highlight-store');
-    expect(store.readHighlights('old')[0]).toMatchObject({ id: 42, text: 'saved words', colour: 'blue', note: null });
+    const [legacy] = store.readHighlights('old');
+    expect(legacy).toMatchObject({ id: 42, text: 'Redfox', colour: 'blue', note: hadNotes ? 'Earlier note' : null });
+    expect(highlightPaintMark(legacy)).toMatchObject({ cfi: 'range', text: 'Redfox' });
     store.saveHighlightNote('old', 42, 'Still here', 100);
-    expect(store.readHighlights('old')[0]).toMatchObject({ id: 42, cfi: 'range', note: 'Still here', noteCreatedAt: 100 });
+    expect(store.readHighlights('old')[0]).toMatchObject({ id: 42, cfi: 'range', text: 'Redfox', note: 'Still here', noteCreatedAt: hadNotes ? 10 : 100 });
+    store.moveHighlight('old', legacy.id, { ...legacy, cfi: 'shorter', text: 'Red\nfo', rangeText: 'Redfo' }, 'One', '1');
+    expect(store.readHighlights('old')[0]).toMatchObject({ id: 42, cfi: 'shorter', text: 'Red\nfo', rangeText: 'Redfo', colour: 'blue', note: 'Still here' });
   } finally {
     vi.doUnmock('expo-sqlite');
     vi.resetModules();

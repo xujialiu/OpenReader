@@ -766,6 +766,7 @@ export function readWebViewMessage(event: unknown): WebViewMessage | null {
       const p = event.location;
       if (p !== undefined && (!p || typeof p !== 'object' || !('cfi' in p) || typeof p.cfi !== 'string' ||
         !('text' in p) || typeof p.text !== 'string' || !('section' in p) || !isIndex(p.section) ||
+        ('rangeText' in p && p.rangeText != null && typeof p.rangeText !== 'string') ||
         !('block' in p) || !isIndex(p.block) || !('endBlock' in p) || !isIndex(p.endBlock) ||
         !('offset' in p) || !isIndex(p.offset) || !('inside' in p) || (p.inside !== null && !isIndex(p.inside)) ||
         !('top' in p) || typeof p.top !== 'number' || !('bottom' in p) || typeof p.bottom !== 'number')) return null;

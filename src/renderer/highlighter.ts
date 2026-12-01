@@ -1007,8 +1007,10 @@ ${constants}
         });
         var bounds = range.getBoundingClientRect();
         var frameTop = doc.defaultView.frameElement.getBoundingClientRect().top;
+        var rangeText = range.toString().trim();
         lookupSelection.location = { section: contents.sectionIndex, cfi: lookupSelection.cfi,
-          text: range.toString().trim(), block: Number(first.block.split('.')[1]), endBlock: Number(last.block.split('.')[1]),
+          text: text, rangeText: rangeText === text ? undefined : rangeText,
+          block: Number(first.block.split('.')[1]), endBlock: Number(last.block.split('.')[1]),
           offset: first.offset, inside: inside, top: frameTop + bounds.top, bottom: frameTop + bounds.bottom };
       }
       // Capture while the selecting iframe still exists, not at manager.resize:
