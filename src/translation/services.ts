@@ -101,7 +101,10 @@ export function parseTranslation(value: unknown, service: TranslationService): L
 export async function lookup(request: LookupRequest, deps: { fetch: typeof fetch; signal?: AbortSignal }): Promise<LookupResult> {
   const text = request.text.trim();
   if (!text) throw new Error('Select some text first.');
-  if (text.length > MAX_LOOKUP_LENGTH) throw new Error(`Select at most ${MAX_LOOKUP_LENGTH.toLocaleString()} characters.`);
+  // A code point takes at most two UTF-16 units. Reject larger passages before allocating the array.
+  if (text.length > 2 * MAX_LOOKUP_LENGTH || Array.from(text).length > MAX_LOOKUP_LENGTH) {
+    throw new Error(`Select at most ${MAX_LOOKUP_LENGTH.toLocaleString()} characters.`);
+  }
   const abort = new AbortController();
   const cancel = () => abort.abort();
   deps.signal?.addEventListener('abort', cancel);

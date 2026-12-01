@@ -71,9 +71,22 @@ describe('lookup adapters', () => {
     controller.abort();
     await expect(pending).rejects.toThrow('aborted');
   });
-  it('rejects oversized selections before making a request', async () => {
+  it.each([
+    ['甲', '吉'],
+    ['甲', '𠮷'],
+    ['𠮷', '𠮷'],
+  ])('sends 4,999 copies of %s followed by %s in full', async (repeated, last) => {
+    const text = repeated.repeat(4999) + last;
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ errorCode: 0, translation: ['ok'] }));
+    await expect(lookup({ ...request, text }, { fetch: fetcher })).resolves.toMatchObject({ text: 'ok' });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    const [, init] = fetcher.mock.calls[0];
+    expect(new URLSearchParams(String(init?.body)).get('q')).toBe(text);
+  });
+  it.each(['吉', '𠮷'])('rejects 5,001 characters ending in %s before making a request', async (last) => {
+    const text = '甲'.repeat(5000) + last;
     const fetcher = vi.fn<typeof fetch>();
-    await expect(lookup({ ...request, text: 'a'.repeat(5001) }, { fetch: fetcher })).rejects.toThrow('5,000');
+    await expect(lookup({ ...request, text }, { fetch: fetcher })).rejects.toThrow('Select at most 5,000 characters.');
     expect(fetcher).not.toHaveBeenCalled();
   });
   it('projects persisted settings without keys and repairs unknown enum values', () => {
