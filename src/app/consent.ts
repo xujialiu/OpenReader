@@ -93,7 +93,8 @@ const LOOKUP_NAMES: Readonly<Record<'free-dictionary' | TranslationService, stri
  * company's privacy policy is named only when there is a company.
  */
 export function consentQuestion(recipient: Recipient): { title: string; message: string } {
-  const key = recipient.withKey ? ' with your API key' : '';
+  const credential = recipient.key === 'provider:cloudflare' ? 'API Token' : 'API key';
+  const key = recipient.withKey ? ` with your ${credential}` : '';
   if (recipient.sends === 'selection') {
     return {
       title: `Send selected text to ${recipient.name}?`,

@@ -52,6 +52,8 @@ export type OpenAICompatibleConfig = {
    */
   keyRequired: boolean;
   route: SynthesisRoute;
+  /** MiMo returns a WAV with its own sample rate. Other chat gateways use MP3. */
+  chatFormat?: 'wav' | 'mp3';
   /** The voices the server documents, for one that publishes no list; none when absent. */
   defaultVoices?: readonly string[];
 };
@@ -169,7 +171,7 @@ export type OpenAICompatibleDeps = {
   wait?: (ms: number) => Promise<void>;
 };
 
-export function createOpenAICompatibleProvider(cfg: OpenAICompatibleConfig, deps: OpenAICompatibleDeps): TTSProvider {
+export function createOpenAICompatibleProvider(cfg: OpenAICompatibleConfig, deps: OpenAICompatibleDeps): TTSProvider & Required<Pick<TTSProvider, 'listModels'>> {
   // Tolerates the SDK's `/v1` suffix and trailing slashes
   const base = () => normalizeBaseURL(cfg.baseURL);
   const authHeaders = (): Record<string, string> => ({
@@ -257,16 +259,13 @@ export function createOpenAICompatibleProvider(cfg: OpenAICompatibleConfig, deps
    * chat model in the Model field answers text — is an error here, at a
    * connection check and while reading alike, never a silent empty clip.
    *
-   * MP3 is what this route asks for, and the result says `encoded` honestly.
-   * OpenAI's own audio chat models document a `pcm16` format, but this route
-   * exists for the gateways whose `/v1/audio/speech` is missing, and those
-   * document mp3 and nothing else; asking them for a format nobody has measured
-   * would break the one case the route is for. The reply also names no sample
-   * rate, so calling its bytes PCM would be a guess.
+   * A known MiMo server supplies its WAV header and sample rate. The generic
+   * gateway route keeps requesting MP3.
    */
   async function speakOnChatRoute(text: string, voice: string, signal?: AbortSignal): Promise<SynthesisResult> {
     const what = 'chat/completions audio';
-    const response = await post('/v1/chat/completions', { model: cfg.model, messages: [{ role: 'assistant', content: text }], audio: { format: FALLBACK_FORMAT, voice } }, signal);
+    const format = cfg.chatFormat ?? FALLBACK_FORMAT;
+    const response = await post('/v1/chat/completions', { model: cfg.model, messages: [{ role: 'assistant', content: text }], audio: { format, voice } }, signal);
     if (!response.ok) throw refusalFrom(response.status, await responseErrorText(response, what, signal), what);
     let reply: unknown;
     try {
@@ -278,8 +277,11 @@ export function createOpenAICompatibleProvider(cfg: OpenAICompatibleConfig, deps
     const data = chatAudioData(reply);
     if (!data) throw new SynthesisError('unknown', `${what}: the reply carried no audio — is "${cfg.model}" a speech model?`);
     try {
-      return { audio: 'encoded', bytes: base64ToBytes(data), mediaType: 'audio/mpeg', note: 'audio through /v1/chat/completions' };
+      const bytes = base64ToBytes(data);
+      if (!bytes.length) throw new SynthesisError('unknown', `${what}: the reply carried no audio`);
+      return { audio: 'encoded', bytes, mediaType: format === 'wav' ? 'audio/wav' : 'audio/mpeg', note: 'audio through /v1/chat/completions' };
     } catch (e) {
+      if (e instanceof SynthesisError) throw e;
       throw new SynthesisError('unknown', `${what}: the audio was not valid base64 (${e})`);
     }
   }
@@ -329,13 +331,13 @@ export function createOpenAICompatibleProvider(cfg: OpenAICompatibleConfig, deps
    * a 404 or a 405 (Chatterbox-TTS-Server answers 404), or a reply that is not
    * JSON. A refused key is an error.
    */
-  async function publishedModels(): Promise<string[] | null> {
+  async function publishedModels(signal?: AbortSignal): Promise<string[] | null> {
     const url = `${base()}/v1/models`;
-    const response = await get('/v1/models');
+    const response = await get('/v1/models', signal);
     if (response.status === 404 || response.status === 405) return null;
     if (!response.ok) throw statusError(response.status, url);
     try {
-      return parseModelList(await responseJSON(response, url));
+      return parseModelList(await responseJSON(response, url, signal));
     } catch (error) {
       if (error instanceof SynthesisError) throw error;
       return null;
@@ -361,7 +363,7 @@ export function createOpenAICompatibleProvider(cfg: OpenAICompatibleConfig, deps
     }
   }
 
-  const provider: TTSProvider = {
+  const provider: TTSProvider & Required<Pick<TTSProvider, 'listModels'>> = {
     id: cfg.id,
     // OpenAI's speech endpoint returns no timing information at all, and
     // neither does the chat route (a probed gateway's `transcript` is null,
@@ -384,9 +386,9 @@ export function createOpenAICompatibleProvider(cfg: OpenAICompatibleConfig, deps
     },
 
     /** The model ids the server offers, none when it publishes no list; the cheapest authenticated request the API has. */
-    async listModels(): Promise<string[]> {
+    async listModels({ signal } = {}): Promise<string[]> {
       if (missingKey()) throw noKey();
-      return (await publishedModels()) ?? [];
+      return (await publishedModels(signal)) ?? [];
     },
 
     /**

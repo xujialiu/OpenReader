@@ -199,3 +199,35 @@ it('deletes one Model of a Fish Voice with Delete all current voice audio, and l
   expect(runtime.downloadTasks('book').map((t) => t.id)).toEqual(['free']);
   expect((await catalog.readTasks())?.map((t) => t.id)).toEqual(['free']);
 });
+
+
+it('can download the same chapter with both Cloudflare Lunas and MiMo, then replay each saved Clip offline', async () => {
+  const { runtime, repository } = await fixture();
+  const selections: OfflineVoice[] = [
+    { provider: 'cloudflare', voice: '@cf/deepgram/aura-1/luna', label: 'Luna · Aura 1' },
+    { provider: 'cloudflare', voice: '@cf/deepgram/aura-2-en/luna', label: 'Luna · Aura 2' },
+    { provider: 'mimo', voice: '冰糖', label: '冰糖' },
+  ];
+  const setup = (selection: OfflineVoice): AppSettings => ({
+    ...DEFAULT_SETTINGS, provider: selection.provider, voice: selection.voice, enabledProviders: ['cloudflare', 'mimo'],
+    cloudflare: { accountId: 'a'.repeat(32) },
+  });
+  runtime.configureDownloads(setup(selections[0]!));
+  await start(runtime);
+  for (const selection of selections) {
+    runtime.configureDownloads(setup(selection));
+    mock.synthesize.mockResolvedValue(clip(selection.label));
+    runtime.enqueue('book', selection, ['a']);
+    await vi.waitFor(() => expect(runtime.downloadTasks('book').find((t) => t.voice.voice === selection.voice)?.state).toBe('done'));
+  }
+  expect(await repository.savedVoices('book')).toEqual(expect.arrayContaining(selections));
+  expect(mock.synthesize).toHaveBeenCalledTimes(6);
+  for (const selection of selections) {
+    const offline = { ...setup(selection), enabledProviders: [] };
+    runtime.configureDownloads(offline);
+    const result = await runtime.offlineProvider('book', offline).synthesize('One.', { ...options, voice: selection.voice });
+    expect(result.note).toBe(selection.label);
+    expect(result.timestamps).toBeUndefined();
+  }
+  expect(mock.synthesize).toHaveBeenCalledTimes(6);
+});

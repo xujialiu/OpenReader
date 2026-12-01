@@ -31,6 +31,8 @@ import { DEFAULT_APPEARANCE, type Appearance, type ReadingScheme } from '../rend
 import { DEFAULT_GAP, type GapSettings } from '../playback/gap';
 import { azureRegion, type HeaderWebSocket } from '../core/providers/azure';
 import type { ProviderDeps, ProviderSettings } from '../core/providers/factory';
+import { CLOUDFLARE_URL, validCloudflareAccount } from '../core/providers/cloudflare';
+import { MIMO_URL } from '../core/providers/mimo';
 import { FISH_API } from '../core/providers/fish';
 import { DEFAULT_FISH_MODEL } from '../core/providers/fish-models';
 import { getLocalEngine, LOCAL_ENGINES } from '../core/providers/local/registry';
@@ -97,6 +99,10 @@ export function providerDepsFor(provider: ProviderId): ProviderDeps {
  */
 export function synthesisOrigin(settings: AppSettings, provider: ProviderId): string | null {
   switch (provider) {
+    case 'mimo':
+      return MIMO_URL;
+    case 'cloudflare':
+      return CLOUDFLARE_URL;
     case 'fish':
       return originOf(FISH_API);
     case 'openai-official':
@@ -137,11 +143,13 @@ export const PROVIDER_LABELS: Readonly<Record<ProviderId, string>> = {
   azure: 'Azure',
   speechify: 'Speechify',
   fish: 'Fish Audio',
+  mimo: 'Xiaomi MiMo',
+  cloudflare: 'Cloudflare Workers AI',
   local: 'Kokoro FastAPI',
 };
 
 /** The order the sections are offered in — the plugin's, for the ones both have — with the one that needs no credentials last, because it is the one with an address to type. */
-export const PROVIDER_ORDER: readonly ProviderId[] = ['openai-official', 'compatible', 'azure', 'speechify', 'fish', 'local'];
+export const PROVIDER_ORDER: readonly ProviderId[] = ['openai-official', 'compatible', 'azure', 'speechify', 'fish', 'mimo', 'cloudflare', 'local'];
 
 /**
  * Whether this section has an API key at all.
@@ -158,7 +166,7 @@ export function keyIsOffered(provider: ProviderId): boolean {
 
 /** Whether a request without a key is refused before it goes out. The hosted services; see `keyRequired` in `openai-compatible.ts`. */
 export function keyIsRequired(provider: ProviderId): boolean {
-  return provider === 'openai-official' || provider === 'azure' || provider === 'speechify' || provider === 'fish';
+  return provider !== 'compatible' && provider !== 'local';
 }
 
 /**
@@ -200,6 +208,7 @@ export interface AppSettings {
     baseURL: string;
     model: string;
   };
+  cloudflare: { accountId: string };
   azure: {
     /** As the owner typed it, `East Asia` or `eastasia`; `azureRegion` is what makes it a host name. */
     region: string;
@@ -438,7 +447,7 @@ export const SENTENCES_AT_ONCE: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 
  * after another, and the rest were not measured.
  */
 export const DEFAULT_SENTENCES_AT_ONCE: Readonly<Record<ProviderId, number>> = {
-  'openai-official': 1, compatible: 1, azure: 1, speechify: 1, fish: 5, local: 1,
+  'openai-official': 1, compatible: 1, azure: 1, speechify: 1, fish: 5, mimo: 1, cloudflare: 1, local: 1,
 };
 
 /**
@@ -482,6 +491,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   // Empty rather than the plugin's `eastasia`: a key belongs to one region, and
   // a guessed one is refused with the same 401 as a wrong key.
   azure: { region: '' },
+  cloudflare: { accountId: '' },
   local: { engine: LOCAL_ENGINES[0].id, baseURL: LOCAL_ENGINES[0].defaultBaseURL },
   voice: '',
   rate: 1.5,
@@ -579,6 +589,12 @@ export function missingBeforeVoice(settings: AppSettings, provider: ProviderId, 
       else if (!azureRegion(settings.azure.region)) missing.push('a region id such as eastasia');
       break;
 
+    case 'cloudflare':
+      if (!hasKey) missing.push('an API Token');
+      if (!validCloudflareAccount(settings.cloudflare.accountId)) missing.push('a 32-character hexadecimal Account ID');
+      break;
+
+    case 'mimo':
     case 'speechify':
       if (!hasKey) missing.push('an API key');
       break;
@@ -710,6 +726,7 @@ export function providerFields(provider: ProviderId): readonly string[] {
   if (provider === 'local') fields.push('an engine');
   if (provider === 'local' || provider === 'compatible') fields.push('the address of the server');
   if (provider === 'openai-official' || provider === 'compatible') fields.push('a model');
+  if (provider === 'cloudflare') return ['an Account ID', 'an API Token'];
   if (keyIsOffered(provider)) fields.push(keyIsRequired(provider) ? 'an API key' : 'an API key if the server wants one');
   if (provider === 'azure') fields.push('a region');
   if (headersAreOffered(provider)) fields.push('the headers of a gateway in front of it');
@@ -758,6 +775,8 @@ export function providerSettings(settings: AppSettings, secrets: ProviderSecrets
     // any request, so the key is never sent to a host it did not name.
     azure: { apiKey: keyFor('azure'), region: settings.azure.region },
     speechify: { apiKey: keyFor('speechify') },
+    mimo: { apiKey: keyFor('mimo') },
+    cloudflare: { apiToken: keyFor('cloudflare'), accountId: settings.cloudflare.accountId.trim() },
     // The Model is the owner's choice, for all Fish Voices on this device (#229).
     fish: { apiKey: keyFor('fish'), ...settings.fish },
     // No key — a server of the owner's own is reached by address (ADR 0014) —
@@ -773,7 +792,7 @@ export function providerSettings(settings: AppSettings, secrets: ProviderSecrets
 
 /** The editable, non-secret configuration of a single Provider. */
 export function providerConfiguration(settings: AppSettings, id: ProviderId) {
-  if (id === 'speechify') return null;
+  if (id === 'speechify' || id === 'mimo') return null;
   return id === 'openai-official' ? settings.openai : settings[id];
 }
 

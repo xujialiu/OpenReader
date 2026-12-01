@@ -100,7 +100,9 @@ export function ProviderScreen({ route, navigation }: ScreenProps<'Provider'>) {
       {hasProviderAddress(id) ? <FieldRow label="Address" value={settings[id].baseURL}
         onChangeText={(baseURL) => setSettings((previous) => ({ ...previous, [id]: { ...previous[id], baseURL } }))}
         editable={!locked} keyboard="url" placeholder="https://" /> : null}
-      {keyIsOffered(id) ? <SecretField key={`${id}:key`} id={id} label="API key" secret={key} locked={locked}
+      {id === 'cloudflare' ? <FieldRow label="Account ID" value={settings.cloudflare.accountId} editable={!locked}
+        onChangeText={(accountId) => setSettings((previous) => ({ ...previous, cloudflare: { accountId } }))} /> : null}
+      {keyIsOffered(id) ? <SecretField key={`${id}:key`} id={id} label={id === 'cloudflare' ? 'API Token' : 'API key'} secret={key} locked={locked}
         placeholder="Not set" onEdit={connection.clearNote} onError={reportSecretError} /> : null}
       {id === 'fish' ? <ValueRow label="Model" choices={modelChoices} chosen={settings.fish.model} disabled={locked}
         onChoose={(model) => setSettings((previous) => previous.enabledProviders.includes('fish') ? previous :
