@@ -1,14 +1,14 @@
 import { DatabaseSync } from 'node:sqlite';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
 import { DEFAULT_SETTINGS, type AppSettings } from '../../src/app/settings';
 import type { SynthesisResult } from '../../src/core/providers/types';
 import { BLOCK_WALK } from '../../src/renderer/highlighter';
 import { SEGMENTATION } from '../../src/core/segmenter/revision';
 import { OfflineCatalog, type SqlDatabase, type SqlSession, type StoredAudio } from '../../src/offline/catalog';
-import { audioAddress } from '../../src/offline/catalog-keys';
+import { audioAddress, audioKey } from '../../src/offline/catalog-keys';
 import { OfflineRepository, type AudioFiles } from '../../src/offline/repository';
-import { speechKeying } from '../../src/offline/speech';
+import { downloadSpeech, speechKeying } from '../../src/offline/speech';
 
 /**
  * #146: Delete selected in Manage downloads, as the owner sees it afterwards.
@@ -98,11 +98,10 @@ const files: AudioFiles = {
 
 let db: DatabaseSync;
 let runtime: typeof import('../../src/offline/runtime');
-let stop: () => void = () => {};
+let stop: (() => void) | undefined;
 
 /** A fresh catalogue holding `book`, prepared, and a fresh runtime over it. */
 async function open(book: { id: string; texts: string[] }[], beforeLaunch?: (repository: OfflineRepository, catalog: OfflineCatalog) => Promise<void>) {
-  stop();
   disk.clear();
   mock.held.clear();
   mock.hold = false;
@@ -128,17 +127,22 @@ async function open(book: { id: string; texts: string[] }[], beforeLaunch?: (rep
     version: 2, sections: [{ href: '0', path: '0' }], preparedSections: [],
     chapters: book.map(({ id }) => ({ id, title: id, depth: 0, parent: null, section: 0, fragment: id, prepared: false, texts: [] })),
   });
-  await repository.saveSection('book', 0, book.map(({ id, texts }) => ({ id, title: id, depth: 0, parent: null, texts })));
+  await repository.saveSection('book', 0, book.map(({ id, texts }) => ({ id, title: id, depth: 0, parent: null, texts })),
+    (text) => audioKey(downloadSpeech(text, settings)));
   await catalog.recordSpeechKeying(speechKeying(settings));
   await catalog.recordWalk(BLOCK_WALK);
   await catalog.recordSegmentation(SEGMENTATION);
   mock.repository = repository;
   await beforeLaunch?.(repository, catalog);
+  await launch(settings);
+}
 
+async function launch(configured: AppSettings) {
+  stop?.();
   vi.resetModules();
   runtime = await import('../../src/offline/runtime');
   (await import('../../src/app/consent')).configureConsent({ kept: () => true, keep: () => {}, ask: async () => true });
-  runtime.configureDownloads(settings);
+  runtime.configureDownloads(configured);
   stop = runtime.startDownloads();
   await vi.waitFor(() => expect(runtime.downloadsReady()).toBe(true));
   runtime.requestPlan('book', 'Book');
@@ -146,7 +150,7 @@ async function open(book: { id: string; texts: string[] }[], beforeLaunch?: (rep
   // The drawer is open: it asks for the progress, and every saved clip reads it again.
   runtime.requestProgress('book', voice);
 }
-beforeEach(() => stop());
+afterEach(() => { stop?.(); stop = undefined; });
 
 /** Lets the runtime's chained saves and progress reads settle. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 40));
@@ -188,6 +192,81 @@ async function answerUntil(done: () => Promise<boolean>) {
 const savedOf = async (id: string) =>
   (await (mock.repository as OfflineRepository).progress('book', voice)).find((p) => p.id === id)!.count;
 const answerAll = () => { for (const answer of mock.held.values()) answer(); mock.held.clear(); };
+
+it('downloads only the new selection after a bracket change and keeps earlier audio manageable (#402)', async () => {
+  await open([
+    { id: 'one', texts: ['A [bird] sings.', SHARED] },
+    { id: 'two', texts: ['Rain falls.', SHARED] },
+  ]);
+  const task = () => runtime.downloadTasks('book')[0];
+  const done = () => vi.waitFor(() => expect(task()?.state).toBe('done'));
+  const bracketsOff = { ...settings, stripBrackets: false };
+  const catalog = (mock.repository as OfflineRepository).catalog;
+  runtime.configureDownloads(bracketsOff);
+  await vi.waitFor(async () => expect(await catalog.speechKeying()).toBe(speechKeying(bracketsOff)));
+  expect(await runtime.startDownload('book', voice, ['one'])).toBe(true);
+  await done();
+  expect((await shown()).downloaded).toEqual(['one']);
+  expect(mock.asked).toEqual(['A [bird] sings.', SHARED]);
+  mock.asked = [];
+
+  runtime.configureDownloads(settings);
+  await vi.waitFor(() => expect(runtime.chapterProgress('book', voice).get('one')?.complete).toBe(false));
+  expect(mock.asked).toEqual([]);
+  expect(await runtime.startDownload('book', voice, ['two'])).toBe(true);
+  await done();
+  expect(mock.asked).toEqual(['Rain falls.']);
+  await launch(settings);
+  expect(saved('A [bird] sings.')).toEqual({ file: true, rows: 1 });
+  expect(await shown()).toMatchObject({ counts: { one: 1, two: 2 }, downloaded: ['two'], manage: ['one', 'two'] });
+
+  await runtime.deleteDownloaded('book', voice, ['two']);
+  expect(await shown()).toMatchObject({ counts: { one: 1, two: 0 }, downloaded: [], manage: ['one'] });
+  expect(saved(SHARED)).toEqual({ file: true, rows: 1 });
+  expect(await runtime.startDownload('book', voice, ['one'])).toBe(true);
+  await done();
+  expect(mock.asked).toEqual(['Rain falls.', 'A bird sings.']);
+  expect((await shown()).downloaded).toEqual(['one']);
+});
+
+it('adds chapters to an unfinished selection and resumes only its work after relaunch (#402)', async () => {
+  await open([
+    { id: 'old', texts: ['Old [line].'] },
+    { id: 'one', texts: lines('One', 5) },
+    { id: 'two', texts: ['Two.'] },
+  ]);
+  const task = () => runtime.downloadTasks('book')[0];
+  expect(await runtime.startDownload('book', voice, ['old'])).toBe(true);
+  await vi.waitFor(() => expect(task().state).toBe('done'));
+  expect((await shown()).downloaded).toEqual(['old']);
+  mock.asked = [];
+  mock.hold = true;
+  expect(await runtime.startDownload('book', voice, ['one'])).toBe(true);
+  await vi.waitFor(() => expect(mock.held.size).toBe(3));
+  expect(await runtime.startDownload('book', voice, ['two'])).toBe(true);
+  runtime.toggleTask(task());
+  mock.hold = false;
+  answerAll();
+  await vi.waitFor(() => expect(task()).toMatchObject({ state: 'paused', writing: [] }));
+
+  await launch({ ...settings, stripBrackets: false });
+  expect(task().state).toBe('paused');
+  runtime.toggleTask(task());
+  await vi.waitFor(() => expect(task().state).toBe('done'));
+  expect(mock.asked).toEqual([...lines('One', 5), 'Two.']);
+  expect((await shown()).downloaded).toEqual(['one', 'two']);
+});
+
+it('Retry failed on a legacy completed task requests only its failed chapters (#402)', async () => {
+  await open([{ id: 'one', texts: ['Old line.'] }, { id: 'two', texts: ['Retry me.'] }], async (_repository, catalog) => {
+    await catalog.saveTasks([{ id: 'legacy', document: 'book', voice, state: 'done',
+      chapters: ['one', 'two'], failed: ['two'], error: 'Chapter failed' }]);
+  });
+  const task = runtime.downloadTasks('book')[0];
+  runtime.toggleTask(task);
+  await vi.waitFor(() => expect(task.state).toBe('done'));
+  expect(mock.asked).toEqual(['Retry me.']);
+});
 
 it('deletes every trace of a chapter half downloaded and paused, with requests still out (#146)', async () => {
   await open([{ id: 'one', texts: lines('One', 12) }]);
@@ -384,7 +463,8 @@ it('finishes and saves a Download after deleting its only unfinished, selectable
   expect(task.state).toBe('paused');
   const asked = [...mock.asked];
   await runtime.deleteDownloaded('book', voice, ['two']);
-  expect(task).toMatchObject({ state: 'done', chapters: ['one'], paused: [], error: null });
+  expect(task).toMatchObject({ state: 'done', chapters: [], paused: [], error: null });
+  expect((await shown()).downloaded).toEqual(['one']);
   expect((await (mock.repository as OfflineRepository).tasks())[0].state).toBe('done');
   expect(mock.asked).toEqual(asked);
 });

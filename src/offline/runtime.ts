@@ -281,6 +281,8 @@ export async function requestInventory(
   }
   await inventoryJobs.get(document);
 }
+const ownedChapters = (task: DownloadTask) => task.ownedChapters ?? task.chapters;
+
 /** Each progress snapshot as the owner downloaded it, for the chapter list it was answered for. */
 const downloadedProgress = new WeakMap<
   Map<string, ChapterProgress>,
@@ -308,9 +310,8 @@ export function chapterProgress(
 ): ReadonlyMap<string, ChapterProgress> {
   const saved = progressSnapshots.get(progressKey(document, voice));
   if (!saved) return new Map();
-  const chapters = tasks.find(
-    (task) => task.document === document && sameVoice(task.voice, voice),
-  )?.chapters;
+  const task = tasks.find((t) => t.document === document && sameVoice(t.voice, voice));
+  const chapters = task && ownedChapters(task);
   const known = downloadedProgress.get(saved);
   if (known && known.chapters === chapters) return known.seen;
   const kept = new Set(chapters);
@@ -800,7 +801,7 @@ async function logOfflineState(reason: string, document?: string, selected?: Off
     if (selected) voices.set(narrationIdentity(selected), selected);
     for (const voice of voices.values()) {
       const task = tasks.find((t) => t.document === id && sameVoice(t.voice, voice));
-      const summary = await catalog.summary(documentKey(id), voiceKey(voice), task?.chapters ?? []);
+      const summary = await catalog.summary(documentKey(id), voiceKey(voice), task ? ownedChapters(task) : []);
       debugLog('offline', `${reason}: ${offlineSummaryLine(id, documentTitles.get(id) ?? '', voice, summary)}`);
       if (task) debugLog('offline', `${reason}: ${downloadActionLine('task', task, documentTitles.get(id) ?? '', 'catalogue')}`);
       lines++;
@@ -1264,6 +1265,16 @@ export async function startDownload(
   await enqueue(document, voice, chapters);
   return true;
 }
+/** Keep every chapter's saved audio visible across selections. An unfinished
+ * Download also carries its outstanding work into the next enqueue. */
+function selectChapters(task: DownloadTask, chapters: string[]): void {
+  const inventory = [...new Set([...ownedChapters(task), ...chapters])];
+  const previous = task.state === 'done' ? [] : task.chapters;
+  task.chapters = [...new Set([...previous, ...chapters])];
+  // A first or all-inclusive selection needs just one list in each task save.
+  task.ownedChapters = inventory.length > task.chapters.length ? inventory : undefined;
+}
+
 export async function enqueue(
   document: string,
   voice: OfflineVoice,
@@ -1283,7 +1294,7 @@ export async function enqueue(
   }
   if (task) {
     // Chapters the owner paused stay paused: adding others is not resuming them (#56).
-    task.chapters = [...new Set([...task.chapters, ...chapters])];
+    selectChapters(task, chapters);
     task.paused = task.paused?.filter((id) => !chapters.includes(id));
     task.failed = [];
     task.state = "queued";
@@ -1323,6 +1334,7 @@ export function toggleTask(task: DownloadTask): void {
   // A failed preparation check stays a failure, not a queued task whose save
   // clears the error while the scheduler still cannot run. Relaunch retries it.
   if (!preparationCurrent || !usesCurrentModel(task.voice)) return;
+  if (task.state === 'done' && !task.failed.length) return;
   if (goesOn(task)) { pausing.pauseAll(task); logDownload('paused', task, 'Pause all'); }
   else {
     // Resuming is asking for speech: while read-aloud is locked, the person is
@@ -1334,6 +1346,7 @@ export function toggleTask(task: DownloadTask): void {
     // Resume all, or Retry failed: the owner asking again, so a Provider they
     // refused is asked about again as the download reaches it (#109).
     consent.again();
+    if (task.state === 'done') selectChapters(task, task.failed);
     pausing.resumeAll(task);
     logDownload('resumed', task, 'Resume all');
     continueAway();
@@ -1403,17 +1416,18 @@ export async function deleteDownloaded(
   }
   for (const task of tasks)
     if (task.document === document && sameVoice(task.voice, voice)) {
+      task.ownedChapters = task.ownedChapters?.filter((id) => !selected.has(id));
       task.chapters = task.chapters.filter((id) => !selected.has(id));
       task.failed = task.failed.filter((id) => !selected.has(id));
       task.paused = task.paused?.filter((id) => !selected.has(id));
-      if (!task.chapters.length) task.state = "done";
+      if (!task.chapters.length) finishSelection(task);
     }
-  tasks = tasks.filter((task) => task.chapters.length > 0);
+  tasks = tasks.filter((task) => ownedChapters(task).length > 0);
   await persist();
   const remaining = new Set(
     tasks
       .filter((t) => t.document === document && sameVoice(t.voice, voice))
-      .flatMap((t) => t.chapters),
+      .flatMap(ownedChapters),
   );
   // Counts drop as soon as the audio is hidden; the files go afterwards.
   await (
