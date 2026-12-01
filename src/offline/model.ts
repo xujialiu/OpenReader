@@ -27,7 +27,12 @@ export type TaskState = 'queued' | 'preparing' | 'downloading' | 'paused' | 'wai
 /** Older versions also persisted the waiting state's message as a task error. */
 export const NETWORK_WAIT_MESSAGE = 'No network connection, waiting to reconnect';
 export interface DownloadTask {
-  id: string; document: string; voice: OfflineVoice; chapters: string[];
+  id: string; document: string; voice: OfflineVoice;
+  /** The current selection, including any additions while the Download is unfinished. */
+  chapters: string[];
+  /** All chapters chosen for this Voice and still owned, including earlier selections.
+   * Older tasks and a first selection use chapters for both purposes. */
+  ownedChapters?: readonly string[];
   state: TaskState; error: string | null; failed: string[];
   /**
    * The chapters the owner paused, by their ring or all at once, which the
