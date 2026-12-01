@@ -7,7 +7,10 @@ export const NOTE_FOLD = { maxSize: 8, lineHeightFraction: 0.4 } as const;
 export interface Passage {
   section: number;
   cfi: string;
+  /** The plain text between the selection handles, including rendered breaks. */
   text: string;
+  /** Trimmed DOM Range text for CFI verification when it differs from the excerpt. */
+  rangeText?: string | null;
   block: number;
   offset: number;
   endBlock: number;
@@ -21,8 +24,13 @@ export interface SavedHighlight extends Passage {
   noteCreatedAt: number | null;
 }
 
-/** The reading page needs the fold, while the written Note belongs in the app. */
-export type HighlightPaintMark = Pick<SavedHighlight, 'id' | 'section' | 'cfi' | 'text' | 'colour'> & { hasNote: boolean };
+/** The reading page needs the DOM text for range verification and a flag for the Note fold. */
+export type HighlightPaintMark = Pick<SavedHighlight, 'id' | 'section' | 'cfi' | 'colour'> & { text: string; hasNote: boolean };
+
+export function highlightPaintMark({ id, section, cfi, text, rangeText, colour, note }: SavedHighlight): HighlightPaintMark {
+  // Earlier highlights stored the DOM Range text as their excerpt.
+  return { id, section, cfi, text: rangeText ?? text, colour, hasNote: !!note };
+}
 
 export interface SelectionLocation extends Passage {
   inside: number | null;

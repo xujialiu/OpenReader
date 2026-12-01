@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
 import { currentRow, type Contents } from '../core/document/contents';
-import { HIGHLIGHT_PALETTE, type HighlightColour, type SavedHighlight } from '../core/document/saved-highlight';
+import { HIGHLIGHT_PALETTE, highlightPaintMark, type HighlightColour, type SavedHighlight } from '../core/document/saved-highlight';
 import type { ReaderBridge } from '../renderer/reader-bridge';
 import { INK, useBorders } from './controls';
 import { Drawer, DrawerFooter, DrawerList } from './drawer';
@@ -121,7 +121,7 @@ export function SavedHighlights({ document, lookup, bridge, contents, anchors, l
   }, [refresh]);
   const publish = bridge.setSavedHighlights;
   useEffect(() => {
-    publish(marks.map(({ id, section, cfi, text, colour, note }) => ({ id, section, cfi, text, colour, hasNote: !!note })));
+    publish(marks.map(highlightPaintMark));
   }, [marks, publish]);
   useEffect(() => {
     if (!removed) return;

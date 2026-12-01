@@ -1,10 +1,18 @@
 import { createElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
+import { EMPTY_CONTENTS } from '../../src/core/document/contents';
+import type { ReaderBridge } from '../../src/renderer/reader-bridge';
+import type { HighlightTab } from '../../src/app/lookup-drawer';
+import { readHighlights } from '../../src/app/saved-highlight-store';
+import { SavedHighlights } from '../../src/app/saved-highlights';
+import type { LookupHandle, LookupSelection } from '../../src/app/use-lookup';
 import { HighlightExcerpt } from '../../src/app/highlight-excerpt';
 import { HIGHLIGHT_PALETTE } from '../../src/core/document/saved-highlight';
 
-vi.mock('react-native', () => ({ Text: 'Text', View: 'View', StyleSheet: { create: (styles: unknown) => styles } }));
+vi.mock('react-native', () => ({ Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', View: 'View', StyleSheet: { create: (styles: unknown) => styles } }));
+vi.mock('react-native-gesture-handler', () => ({}));
+vi.mock('../../src/app/icon', () => ({ Icon: 'Icon' }));
 vi.mock('react-native-svg', () => ({ default: 'Svg', Path: 'Path' }));
 vi.mock('../../src/app/controls', () => ({ INK: { text: '#111' } }));
 vi.mock('../../src/app/drawer', () => ({ useDrawerColours: () => ({ page: '#f4f4f6' }) }));
@@ -28,6 +36,42 @@ it('folds the last coloured line of a noted excerpt after wrapping and removes t
     await act(async () => view.update(createElement(HighlightExcerpt, { mark: { ...mark, note: null } })));
     expect(folds()).toHaveLength(0);
     expect(view.root.findByProps({ children: mark.text }).props.style.backgroundColor).toBe(HIGHLIGHT_PALETTE.pink + '66');
+  } finally {
+    await act(async () => view.unmount());
+  }
+});
+
+it.each(['Highlight tab', 'colour swatch'])('keeps the selected excerpt through the %s and a handle edit (#404)', async (entry) => {
+  const location = { section: 0, cfi: 'whole', text: 'Red\n\nfox', rangeText: 'Redfox', block: 0, endBlock: 1,
+    offset: 0, inside: null, top: 0, bottom: 40 };
+  const selection: LookupSelection = { text: location.text, location, mode: 'translation', attempt: 0, selecting: false };
+  const lookup: LookupHandle = { selection, highlightOnly: entry === 'colour swatch', result: null, error: null,
+    audioError: null, loading: false, pronouncing: false, close: vi.fn(), mode: vi.fn(), editHighlight: vi.fn(),
+    retry: vi.fn(), pronounce: vi.fn(), stopPronunciation: vi.fn() };
+  const publish = vi.fn();
+  const bridge = { setSavedHighlights: publish } as unknown as ReaderBridge;
+  let tab!: HighlightTab;
+  const renderLookup = (next: HighlightTab) => { tab = next; return next.highlightContent; };
+  const render = (selection: LookupSelection) => createElement(SavedHighlights, {
+    document: entry, lookup: { ...lookup, selection }, bridge, contents: EMPTY_CONTENTS, anchors: new Map(), listOpen: false, renderLookup,
+  });
+  let view!: ReactTestRenderer;
+  await act(async () => { view = create(render(selection)); });
+  try {
+    expect(readHighlights(entry)).toHaveLength(0);
+    await act(async () => {
+      if (entry === 'colour swatch') view.root.findByProps({ accessibilityLabel: 'green' }).props.onPress();
+      else tab.onHighlight();
+    });
+    const [mark] = readHighlights(entry);
+    expect(mark).toMatchObject({ cfi: 'whole', text: 'Red\n\nfox' });
+    expect(lookup.editHighlight).toHaveBeenCalledWith(mark.id);
+    expect(publish).toHaveBeenLastCalledWith([expect.objectContaining({ cfi: 'whole', text: 'Redfox' })]);
+
+    const adjusted = { ...location, cfi: 'shorter', text: 'Red\n\nfo', rangeText: 'Redfo' };
+    await act(async () => view.update(render({ ...selection, location: adjusted, text: adjusted.text, highlight: { id: mark.id } })));
+    expect(tab.noteTarget).toMatchObject({ id: mark.id, cfi: 'shorter', text: 'Red\n\nfo' });
+    expect(publish).toHaveBeenLastCalledWith([expect.objectContaining({ id: mark.id, cfi: 'shorter', text: 'Redfo' })]);
   } finally {
     await act(async () => view.unmount());
   }

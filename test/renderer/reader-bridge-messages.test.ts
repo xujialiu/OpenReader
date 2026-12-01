@@ -120,6 +120,19 @@ describe('a message with a known type is taken only whole', () => {
     expect(old).not.toHaveBeenCalled();
   });
 
+  it('passes a Saved Highlight with a separate range check only when that check is text', () => {
+    const bridge = mount({});
+    const selected = vi.fn();
+    bridge.setLookupEnabled(true);
+    bridge.onSelection(selected);
+    const location = { section: 0, cfi: 'range', text: 'Red\nfox', block: 0, endBlock: 0, offset: 0, inside: null, top: 0, bottom: 10 };
+    const message = { type: SELECTION_MESSAGE, text: location.text, multipleWords: true, selecting: false };
+    arrive(bridge, { ...message, location: { ...location, rangeText: 42 } });
+    expect(selected).not.toHaveBeenCalled();
+    arrive(bridge, { ...message, location: { ...location, rangeText: 'Redfox' } });
+    expect(selected).toHaveBeenCalledWith(expect.objectContaining({ location: { ...location, rangeText: 'Redfox' } }));
+  });
+
   it('drops a selection with no text while Look Up is on', () => {
     const bridge = mount({});
     const selected = vi.fn();

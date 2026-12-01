@@ -9,7 +9,7 @@ function db(): SQLiteDatabase {
     connection.execSync(`
     CREATE TABLE IF NOT EXISTS highlight (
       id INTEGER PRIMARY KEY AUTOINCREMENT, document TEXT NOT NULL, section INTEGER NOT NULL,
-      cfi TEXT NOT NULL, text TEXT NOT NULL, block INTEGER NOT NULL, offset INTEGER NOT NULL,
+      cfi TEXT NOT NULL, text TEXT NOT NULL, rangeText TEXT, block INTEGER NOT NULL, offset INTEGER NOT NULL,
       endBlock INTEGER NOT NULL, chapter TEXT NOT NULL, chapterKey TEXT NOT NULL, colour TEXT NOT NULL,
       note TEXT, noteCreatedAt INTEGER, UNIQUE(document, cfi)
     );
@@ -17,6 +17,9 @@ function db(): SQLiteDatabase {
     `);
     if (!connection.getFirstSync("SELECT name FROM pragma_table_info('highlight') WHERE name = 'note'")) {
       connection.execSync('ALTER TABLE highlight ADD COLUMN note TEXT; ALTER TABLE highlight ADD COLUMN noteCreatedAt INTEGER;');
+    }
+    if (!connection.getFirstSync("SELECT name FROM pragma_table_info('highlight') WHERE name = 'rangeText'")) {
+      connection.execSync('ALTER TABLE highlight ADD COLUMN rangeText TEXT');
     }
   });
   database = connection;
@@ -28,13 +31,13 @@ export function readHighlights(document: string): SavedHighlight[] {
 }
 
 export function saveHighlight(document: string, passage: Passage, chapter: string, chapterKey: string, colour?: HighlightColour): number {
-  const { section, cfi, text, block, offset, endBlock } = passage;
+  const { section, cfi, text, rangeText, block, offset, endBlock } = passage;
   const connection = db();
   const save = () => connection.getFirstSync<{ id: number }>(`INSERT INTO highlight
-    (document, section, cfi, text, block, offset, endBlock, chapter, chapterKey, colour)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT colour FROM pen), 'yellow'))
+    (document, section, cfi, text, rangeText, block, offset, endBlock, chapter, chapterKey, colour)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT colour FROM pen), 'yellow'))
     ON CONFLICT(document, cfi) DO UPDATE SET cfi = excluded.cfi RETURNING id`,
-  document, section, cfi, text, block, offset, endBlock, chapter, chapterKey)!.id;
+  document, section, cfi, text, rangeText ?? null, block, offset, endBlock, chapter, chapterKey)!.id;
   if (!colour) return save();
   let id = 0;
   connection.withTransactionSync(() => {
@@ -64,7 +67,7 @@ export function saveHighlightNote(document: string, id: number, text: string, cr
 
 /** Keep the edited mark's identity, colour and overlap order on a handle drag. */
 export function moveHighlight(document: string, id: number, passage: Passage, chapter: string, chapterKey: string): void {
-  const { section, cfi, text, block, offset, endBlock } = passage;
+  const { section, cfi, text, rangeText, block, offset, endBlock } = passage;
   const connection = db();
   connection.withTransactionSync(() => {
     const other = connection.getFirstSync<{ note: string; noteCreatedAt: number }>(`SELECT note, noteCreatedAt FROM highlight
@@ -74,9 +77,9 @@ export function moveHighlight(document: string, id: number, passage: Passage, ch
         ELSE note || char(10, 10) || ? END, noteCreatedAt = COALESCE(noteCreatedAt, ?) WHERE document = ? AND id = ?`,
       other.note, other.note, other.note, other.noteCreatedAt, document, id);
     }
-    connection.runSync(`UPDATE OR REPLACE highlight SET section = ?, cfi = ?, text = ?, block = ?, offset = ?,
+    connection.runSync(`UPDATE OR REPLACE highlight SET section = ?, cfi = ?, text = ?, rangeText = ?, block = ?, offset = ?,
       endBlock = ?, chapter = ?, chapterKey = ? WHERE document = ? AND id = ?`,
-    section, cfi, text, block, offset, endBlock, chapter, chapterKey, document, id);
+    section, cfi, text, rangeText ?? null, block, offset, endBlock, chapter, chapterKey, document, id);
   });
 }
 
@@ -88,9 +91,9 @@ export function removeHighlights(document: string, ids: readonly number[]): void
 }
 
 export function restoreHighlight(document: string, mark: SavedHighlight): void {
-  db().runSync(`INSERT INTO highlight (id, document, section, cfi, text, block, offset, endBlock, chapter, chapterKey, colour, note, noteCreatedAt)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(document, cfi) DO NOTHING`,
-  mark.id, document, mark.section, mark.cfi, mark.text, mark.block, mark.offset, mark.endBlock, mark.chapter, mark.chapterKey, mark.colour,
+  db().runSync(`INSERT INTO highlight (id, document, section, cfi, text, rangeText, block, offset, endBlock, chapter, chapterKey, colour, note, noteCreatedAt)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(document, cfi) DO NOTHING`,
+  mark.id, document, mark.section, mark.cfi, mark.text, mark.rangeText ?? null, mark.block, mark.offset, mark.endBlock, mark.chapter, mark.chapterKey, mark.colour,
   mark.note, mark.noteCreatedAt);
 }
 

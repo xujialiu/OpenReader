@@ -2,9 +2,10 @@ import { createRequire } from 'node:module';
 import vm from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
 
-import { HIGHLIGHT_PALETTE } from '../../src/core/document/saved-highlight';
+import { HIGHLIGHT_PALETTE, highlightPaintMark } from '../../src/core/document/saved-highlight';
+import { moveHighlight, readHighlights, saveHighlight } from '../../src/app/saved-highlight-store';
 import { createDrawerTurns } from '../../src/app/drawer-turns';
-import { PROBLEM_MESSAGE, SELECTION_MESSAGE } from '../../src/renderer/messages';
+import { PROBLEM_MESSAGE, SELECTION_MESSAGE, readWebViewMessage } from '../../src/renderer/messages';
 import { type Section, standInPage } from './stand-in-page';
 
 /** The complete page program and installed epub.js CFI codec, manager.resize,
@@ -85,7 +86,7 @@ function rangeDocument(doc: any, measureText: boolean) {
 }
 
 const body = '<p>hope then hope <b>again</b> today.</p>';
-function fixture(deferred = false, measureText = false) {
+function fixture(deferred = false, measureText = false, html = body) {
   const nativeEvents: (() => void)[] = [];
   const trace: string[] = [];
   const page = standInPage({ resize(width, height, target) {
@@ -118,7 +119,7 @@ function fixture(deferred = false, measureText = false) {
     if (deferred) nativeEvents.push(fire); else fire();
   }
   function add(index = 6) {
-    const section = page.addSection(index, body);
+    const section = page.addSection(index, html);
     const doc = section.document;
     const offset = rangeDocument(doc, measureText);
     const createSvg = doc.createElementNS.bind(doc);
@@ -587,6 +588,43 @@ it.each([
   }
   f.flush();
   expect(f.messages().at(-1)!.session === prefix).toBe(continues);
+});
+
+it.each([
+  ['paragraphs', '<p>Red</p><p>fox</p>', 'Red\n\nfox'],
+  ['line break', '<p>Red<br/>fox</p>', 'Red\nfox'],
+  ['inline', '<p>Red <em>fox</em></p>', 'Red fox'],
+])('saves and adjusts the visible excerpt across %s, then paints its original range (#404)', (name, html, visible) => {
+  const f = fixture(true, true, html);
+  const { doc, text, section, selection } = f.first;
+  let last = doc.body;
+  while (last.lastChild) last = last.lastChild;
+  function select(end: number, plainText: string) {
+    selection.setBaseAndExtent(text, 0, last, end);
+    // WebKit Selection includes the rendered break. DOM Range has only text nodes.
+    section.selected = plainText;
+    f.flush();
+    const message = readWebViewMessage(f.messages().at(-1));
+    if (message?.type !== SELECTION_MESSAGE || !message.location || message.selecting) throw new Error('Missing settled passage');
+    return message.location;
+  }
+  const whole = select(3, visible);
+  const id = saveHighlight(name, whole, 'Six', 'six');
+  expect(readHighlights(name)[0].text).toBe(visible);
+  const adjusted = select(2, visible.slice(0, -1));
+  moveHighlight(name, id, adjusted, 'Six', 'six');
+  const [mark] = readHighlights(name);
+  expect(mark).toMatchObject({ id, text: visible.slice(0, -1), cfi: adjusted.cfi });
+  const paint = highlightPaintMark(mark);
+  f.page.send({ kind: 'lookup', close: true });
+  f.page.send({ kind: 'savedHighlights', marks: [paint] });
+  f.resize();
+  const reopened = f.complete();
+  const rects = () => Array.from(reopened.doc.getElementsByTagName('rect') as ArrayLike<Element>);
+  expect(rects().map(rect => rect.getAttribute('width'))).toEqual([String(text.length), '2']);
+  // A mark whose CFI resolves to different words must still be refused.
+  f.page.send({ kind: 'savedHighlights', marks: [{ ...paint, cfi: whole.cfi }] });
+  expect(rects()).toHaveLength(0);
 });
 
 it('captures the range of the second occurrence and repaints it when its chapter is recreated', () => {
