@@ -46,6 +46,20 @@ The methods, in the order a full run uses them:
 - `testSwitchOnAndWait` — turns the switch on with nothing else happening: no
   launch, no book, no backgrounding. Whether the first sync runs is then decided
   by the switch alone, and the caller reads the answer off the server.
+- `testSwitchOnRefusesOtherCollection` (#406) — with Sync off and a loopback
+  address such as `http://127.0.0.1:PORT/Café/`, a local fake answers PROPFIND
+  with a successful collection at `/Other/`. The real switch tap must leave
+  Sync off and show “The address did not return a WebDAV folder.” The method
+  types no fields and captures nothing from Sync. Start it on a synthetic Reader
+  after the positive control has accepted the same URL's returned href
+  `/Caf%c3%a9/` (lowercase escape hex); set the fake to `other-folder` before
+  this probe. It walks back to the Library root before opening Sync:
+
+  ```sh
+  bash test/manual-test/kit/run-probe.sh SyncProbe SIMULATOR_UDID OUTPUT_DIR \
+    -only-testing:testSwitchOnRefusesOtherCollection
+  ```
+
 - `testPlayPauseUploadsPlace` — opens `BOOK_TITLE` with a real touch, presses
   Play, prints **tap-to-playing** (the bound `use-sync.ts` puts on the pre-Play
   sync), plays for `PLAY_SECONDS` and presses Pause. Check the server from the

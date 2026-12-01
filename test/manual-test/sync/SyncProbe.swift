@@ -590,6 +590,41 @@ final class SyncProbe: XCTestCase {
     print("SWITCH-OFF left on the Library: \(row.waitForExistence(timeout: 5))")
   }
 
+  /// #406: a valid DAV collection at another encoded path is not this folder.
+  /// Starts from a Reader/Library stack, returns to the root Library, then
+  /// checks a different collection at a loopback address. It types no
+  /// credentials and captures nothing from the Sync screen.
+  func testSwitchOnRefusesOtherCollection() {
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "top.xujialiu.openreader")
+    app.activate()
+    let settings = app.buttons["Settings"]
+    var backs = 0
+    while !settings.exists && backs < 8 {
+      let back = app.navigationBars.buttons.element(boundBy: 0)
+      guard back.waitForExistence(timeout: 3) else { break }
+      back.tap()
+      _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(
+        predicate: NSPredicate(format: "exists == true"), object: settings)], timeout: 2)
+      backs += 1
+    }
+    XCTAssertTrue(settings.exists, "The root Library did not appear while returning from the Reader")
+    settings.tap()
+    let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Sync'")).firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 5), "Settings has no Sync row")
+    row.tap()
+
+    let toggle = app.switches["Keep my place across devices"]
+    XCTAssertTrue(toggle.waitForExistence(timeout: 10), "Sync screen did not load")
+    XCTAssertFalse(isOn(toggle), "Start this check with Sync off")
+    toggle.tap()
+
+    let refusal = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "WebDAV folder")).firstMatch
+    XCTAssertTrue(refusal.waitForExistence(timeout: 15), "The other collection was not refused")
+    XCTAssertFalse(isOn(toggle), "A different collection must leave Sync off")
+    print("SWITCH-OTHER-COLLECTION status: \(refusal.label); switch on = \(isOn(toggle))")
+  }
+
   /// The Sync screen's status line, printed and nothing else — no screenshot and
   /// no element-tree dump, so it is safe to run while the owner's real folder is
   /// in the Address field. Leaves the screen where it found it.
