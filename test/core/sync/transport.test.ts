@@ -40,7 +40,7 @@ function server(initial: string | null) {
   return { state, client };
 }
 
-function harness(remote: string | null, local: PositionsItem[] = [], options: { enabled?: boolean; client?: SyncClient } = {}) {
+function harness(remote: string | null, local: PositionsItem[] = [], options: { enabled?: boolean; client?: SyncClient; pendingMerge?: () => (() => void) | undefined } = {}) {
   const srv = server(remote);
   let now = 1_000_000;
   const adopted: PositionsItem[][] = [];
@@ -48,7 +48,7 @@ function harness(remote: string | null, local: PositionsItem[] = [], options: { 
   const outcomes: SyncOutcome[] = [];
   const transport = createPositionsTransport({
     enabled: () => options.enabled ?? true,
-    client: async () => options.client ?? srv.client,
+    client: async () => ({ ...(options.client ?? srv.client), completeLegacyMerge: options.pendingMerge?.() }),
     local: () => local,
     adopt: (items) => {
       adopted.push([...items]);
@@ -66,7 +66,7 @@ describe('a first sync against an empty folder', () => {
     const h = harness(null, [item(A, 5)]);
     const outcome = await h.transport.flush('launch');
     expect(outcome).toMatchObject({ result: 'ok', remote: 0, adopted: [], uploaded: true });
-    expect(h.srv.state.uploads).toHaveLength(2);
+    expect(h.srv.state.uploads).toHaveLength(1);
     expect(parsePositionsFile(h.srv.state.uploads[0])).toMatchObject({ ok: true });
   });
 
@@ -189,7 +189,7 @@ describe('waking during a positions sync (#294)', () => {
       const h = harness(null, [item(A, 5)], { client });
       h.transport.poke('pause');
       await vi.advanceTimersByTimeAsync(0);
-      expect(requests).toEqual(['GET', 'GET']);
+      expect(requests).toEqual(['GET']);
       h.transport.poke('background');
       h.advance(3 * 3_600_000);
       awake = true;
@@ -202,10 +202,10 @@ describe('waking during a positions sync (#294)', () => {
         h.transport.poke('open');
         h.transport.poke('foreground');
         await vi.advanceTimersByTimeAsync(0);
-        expect(requests).toEqual(['GET', 'GET', 'GET', 'GET']);
+        expect(requests).toEqual(['GET', 'GET']);
       } else {
         expect(h.transport.last()).toMatchObject({ trigger: 'foreground', result: 'ok', uploaded: true });
-        expect(requests).toEqual(['GET', 'GET', 'GET', 'GET', 'PUT', 'PUT']);
+        expect(requests).toEqual(['GET', 'GET', 'PUT']);
       }
     } finally {
       vi.useRealTimers();
@@ -301,13 +301,11 @@ describe('single flight', () => {
     transport.poke('b');
     transport.poke('c');
     expect(transport.running()).toBe(true);
-    await settle(() => downloads.length === 2);
+    await settle(() => downloads.length === 1);
     downloads[0]();
-    downloads[1]();
     // The trailing run starts when the first ends, and it is one run for b and c.
-    await settle(() => downloads.length === 4);
-    downloads[2]();
-    downloads[3]();
+    await settle(() => downloads.length === 2);
+    downloads[1]();
     await settle(() => !transport.running());
     expect(spy).toHaveBeenCalledTimes(2);
     expect(transport.last()?.trigger).toBe('c');
@@ -348,11 +346,11 @@ describe('single flight', () => {
 
     const flushed = transport.flush('play');
     transport.poke('foreground');
-    await until(() => gates.length === 2);
+    await until(() => gates.length === 1);
     for (const release of gates.splice(0)) release();
     expect(await flushed).toMatchObject({ trigger: 'play', result: 'ok', adopted: [A] });
     // The queued run started meanwhile, found nothing newer, and answers for itself.
-    await until(() => gates.length === 2);
+    await until(() => gates.length === 1);
     for (const release of gates.splice(0)) release();
     await until(() => !transport.running());
     expect(transport.last()).toMatchObject({ trigger: 'foreground', adopted: [] });
@@ -365,51 +363,88 @@ describe('WebDAV filename transition', () => {
 
   it.each([current, legacy])('freezes both copies when %s uses a newer layout (#392)', async (future) => {
     const upload = vi.fn();
+    const complete = vi.fn();
     const h = harness(null, [item(A, 10)], { client: {
       download: async name => name === future
         ? JSON.stringify({ format: 'xujialiu-positions', version: 2, items: { remoteOnly: {} } })
         : serializePositionsFile([item(B, 20)]),
       upload,
-    } });
+    }, pendingMerge: () => complete });
     expect(await h.transport.flush('foreground')).toMatchObject({ result: 'frozen', uploaded: false });
     expect(h.adopted).toEqual([]);
     expect(upload).not.toHaveBeenCalled();
+    expect(complete).not.toHaveBeenCalled();
   });
 
-  it('merges the two copies by document and retries a partial write using fresh reads', async () => {
+  it('prefers local then current-name items on equal stamps and carries unknown formats through the final merge', async () => {
+    const a = item(A, 5, 'local'), b = item(B, 7, 'current');
+    const carried = { ...item('other-publication', 4), format: 'future-format' };
+    const currentBytes = serializePositionsFile([item(A, 5, 'current'), b]);
+    const legacyBytes = serializePositionsFile([item(A, 5, 'legacy'), item(B, 7, 'legacy'), carried]);
+    const upload = vi.fn();
+    const h = harness(null, [a], { pendingMerge: () => vi.fn(), client: {
+      download: async name => name === current ? currentBytes : legacyBytes,
+      upload,
+    } });
+    expect(await h.transport.flush('open')).toMatchObject({ completedLegacyMerge: true, uploaded: true });
+    expect(upload).toHaveBeenCalledExactlyOnceWith(current, serializePositionsFile([a, b, carried]));
+  });
+
+  it.each(['upload', 'reply', 'marker'])('retries a failed %s from fresh reads then ignores later old-client writes', async (failure) => {
     const first = item(A, 10);
-    const latest = item(B, 30);
     const older = item(B, 20);
-    const files = new Map([[current, serializePositionsFile([first, older])], [legacy, serializePositionsFile([latest])]]);
+    const latest = item(B, 30);
+    const legacyBytes = serializePositionsFile([latest]);
+    const files = new Map([[current, serializePositionsFile([first, older])], [legacy, legacyBytes]]);
+    const reads: string[] = [];
     const puts: string[] = [];
-    let failLegacy = true;
+    let fail = true;
+    let complete = false;
     const client = {
-      download: async (name: string) => {
-        const text = files.get(name);
-        if (text === undefined) throw new WebDAVError('not-found', 'missing', 404);
-        return text;
-      },
+      download: async (name: string) => { reads.push(name); return files.get(name)!; },
       upload: async (name: string, text: string) => {
         puts.push(name);
-        if (name === legacy && failLegacy) throw new WebDAVError('network', 'interrupted');
+        if (fail && failure === 'upload') throw new Error('upload refused');
         files.set(name, text);
+        if (fail && failure === 'reply') throw new Error('upload reply lost');
       },
     };
-    const h = harness(null, [], { client });
-    const merged = serializePositionsFile([first, latest]);
-    expect(await h.transport.flush('partial')).toMatchObject({ result: 'error', remote: 2, adopted: [A, B], uploaded: true });
-    expect(files.get(current)).toBe(merged);
-    expect(files.get(legacy)).toBe(serializePositionsFile([latest]));
-    failLegacy = false;
-    await h.transport.flush('retry');
-    expect(files.get(legacy)).toBe(merged);
-    await h.transport.flush('unchanged');
-    expect(puts).toEqual([current, legacy, legacy]);
+    const pendingMerge = () => complete ? undefined : () => {
+      if (fail && failure === 'marker') throw new Error('marker write failed');
+      complete = true;
+    };
+    const h = harness(null, [], { client, pendingMerge });
+    expect(await h.transport.flush('interrupted')).toMatchObject({ result: 'error', remote: 2, adopted: [A, B] });
+    expect(complete).toBe(false);
+    expect(files.get(legacy)).toBe(legacyBytes);
+    const newer = item(B, 41);
+    files.set(legacy, serializePositionsFile([newer]));
+    fail = false;
+    expect(await h.transport.flush('retry')).toMatchObject({ result: 'ok', completedLegacyMerge: true, uploaded: true });
+    expect(files.get(current)).toBe(serializePositionsFile([first, newer]));
+    files.set(legacy, serializePositionsFile([item(B, 90)]));
+    const reopened = harness(null, [], { client, pendingMerge });
+    expect(await reopened.transport.flush('reopen')).toMatchObject({ result: 'ok', uploaded: false });
+    expect(files.get(current)).toBe(serializePositionsFile([first, newer]));
+    expect(reads).toEqual([current, legacy, current, legacy, current]);
+    expect(puts).toEqual([current, current]);
+  });
 
-    files.delete(current);
-    await h.transport.flush('legacy-only');
-    expect(files.get(current)).toBe(merged);
-    expect(puts.at(-1)).toBe(current);
+  it.each(['legacy only', 'current already matches', 'neither file exists'])('completes the final merge when %s', async (setup) => {
+    const bytes = serializePositionsFile([item(A, 15)]);
+    const upload = vi.fn();
+    const complete = vi.fn();
+    const h = harness(null, [], { pendingMerge: () => complete, client: {
+      download: async (name) => {
+        if (setup === 'neither file exists' || (setup === 'legacy only' && name === current)) throw new WebDAVError('not-found', 'absent', 404);
+        return bytes;
+      },
+      upload,
+    } });
+    expect(await h.transport.flush('open')).toMatchObject({ result: 'ok', uploaded: setup === 'legacy only', completedLegacyMerge: true });
+    if (setup === 'legacy only') expect(upload).toHaveBeenCalledWith(current, bytes);
+    else expect(upload).not.toHaveBeenCalled();
+    expect(complete).toHaveBeenCalledOnce();
   });
 
   it('does not write either name if one download fails', async () => {
@@ -421,8 +456,10 @@ describe('WebDAV filename transition', () => {
       },
       upload: async (name: string) => { uploads.push(name); },
     };
-    const h = harness(null, [], { client });
+    const complete = vi.fn();
+    const h = harness(null, [], { client, pendingMerge: () => complete });
     expect((await h.transport.flush('network-error'))?.result).toBe('error');
     expect(uploads).toEqual([]);
+    expect(complete).not.toHaveBeenCalled();
   });
 });

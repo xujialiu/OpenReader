@@ -178,3 +178,13 @@ It is stored on the device, in `Documents/settings.json` through
 `settings-storage.ts`, and not synced: its eventual home is ADR 0003's Sync Folder,
 which is not written. (This paragraph said nothing was stored, which stopped being
 true when `settings-storage.ts` arrived; the heading keeps its original wording.)
+
+## Keep the book’s leading inside mixed prose
+
+A chapter wrapper can hold both bare prose and a heading that inherits the wrapper’s line height. An inline code sample can likewise inherit from its paragraph. Excluding only headings and code from the selector lets the new line height reach them through inheritance. Excluding their ancestors loses the adjustment on the prose around them. [Line Spacing design](../design/0021-changing-how-the-page-looks.md#line-spacing-on-the-reading-page)
+
+For a numeric Line Spacing, the section stylesheet applies the chosen unitless multiple to prose. At the root of each excluded subtree, the rule reads a private custom property holding the book’s own leading. Each time the stylesheet changes, the renderer briefly removes the line-height declaration and sets text-size adjustment to 100%. It reads the roots with the chosen font, saves their leading, then restores the selected adjustment and spacing before paint. All reads precede writes to the elements. The typed computed value retains a unitless multiple that a smaller descendant can inherit. The Original choice omits the declaration entirely.
+
+On iOS a book’s fixed 27 px heading line height measured 40.5 px with 150% text adjustment. Writing the computed 40.5 px back into CSS inflated it again to 60.75 px. Reading at 100% gives the book’s 27 px length for WebKit to scale once.
+
+A WebKit check with a heading at 48 px, a nested label at 14 px and inherited leading of 1.2 measured 57.6 px and 16.8 px respectively through all five choices and the return to Original. Freezing the heading’s used height in pixels would also give the smaller label a 57.6 px line.

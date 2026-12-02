@@ -4,11 +4,11 @@
 # Usage:
 #   webdav-poller.py once FILE   -> one GET of the positions file, prints item summary lines
 #   webdav-poller.py poll FILE SECONDS OUTLOG  -> poll GET every 2 s, log status + Last-Modified + item summary
-# The positions file lives at <folder>/xujialiu-positions.json (src/core/sync/positions-file.ts).
+# The positions file lives at <folder>/openreader-positions.json (src/core/sync/positions-file.ts).
 import sys, time, os, json, urllib.parse, urllib.request
 
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
-POSITIONS_NAME = "xujialiu-positions.json"
+POSITIONS_NAME = "openreader-positions.json"
 
 def load(dirpath):
     # dirpath is either a directory holding url.txt/user.txt/pass.txt or a

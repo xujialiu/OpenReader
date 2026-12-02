@@ -149,6 +149,20 @@ it('shows the adopted position’s time while its text is counted and omits an u
   } finally { await page.close(); }
 });
 
+it.each(['Library', 'Document'] as const)('opens a book and closes the %s actions Drawer in one tap (#415)', async (source) => {
+  const page = await open(null);
+  try {
+    const book = page.nodes('DocumentRow')[0];
+    const drawerOpen = () => source === 'Library' ? page.drawer().props.visible : page.nodes('ReaderActions').length > 0;
+    if (source === 'Library') await page.menu();
+    else await act(async () => book.props.onActions());
+    expect(drawerOpen()).toBe(true);
+    await act(async () => book.props.onPress());
+    expect(page.navigation.navigate).toHaveBeenCalledExactlyOnceWith('Reader', { id: entries[0].id });
+    expect(drawerOpen()).toBe(false);
+  } finally { await page.close(); }
+});
+
 describe('Library Search through the real page and actions Drawer (#332, #339)', () => {
   it('keeps the list, search and selected actions inside live horizontal safe areas (#346)', async () => {
     const page = await open();

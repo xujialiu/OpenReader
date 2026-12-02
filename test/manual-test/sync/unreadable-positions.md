@@ -10,7 +10,8 @@ directory the host can change between runs:
 
 ```sh
 node test/manual-test/sync/fix2-dav-stub.cjs PORT /tmp/openreader-recovery-dav
-# xujialiu-positions.json  the file the app reads and replaces; absent = GET 404
+# openreader-positions.json  the file the app reads and replaces; absent = GET 404
+# xujialiu-positions.json   the older file consulted during the first merge
 # PUT_FAIL                 while present, PUT answers 500 and stores nothing
 # access.log               request method, status and stored bytes; no credentials
 ```
@@ -51,6 +52,12 @@ Inspect the stub's `access.log`, the app's files under
 For the #179 adoption check, give the same Document a newer remote stamp and
 another Text Anchor. The next sync must adopt the position without clearing an
 unrelated Library failure note.
+
+## Final filename merge (#379)
+
+Use a fresh loopback port and account for a folder this installation has never synced. Give the two files different positions for the same Document and one item found only in each. Save the original bytes of the legacy file. With `PUT_FAIL` present, enable Sync and confirm two GETs and a refused PUT to the current name. Change a legacy position to a newer Stamp, remove the flag, and sync again. Both files must be read again. The current file must contain the latest items and original Stamps. The legacy bytes must match the version staged immediately before the retry. The Sync result explains what happens to future progress from old devices.
+
+Stage another, later position only in the legacy file and relaunch normally. The next sync must read only the current filename and ignore that later position. Repeat on a second fresh port with only a legacy file, then return to the first folder. The second folder must create its current file, and returning to the first must still use only its current name. No test should issue a PUT to either folder's legacy name.
 
 ## Limits and cleanup
 

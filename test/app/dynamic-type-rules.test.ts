@@ -10,7 +10,10 @@ it('settings navigation and menu rows share complete, wrapping words (#62, #114)
   const rows = controls.slice(controls.indexOf('export function ValueRow'), controls.indexOf('export function FieldRow'));
   expect(rows).not.toContain('numberOfLines={1}');
   expect(rows.match(/<RowWords /g)).toHaveLength(2);
-  expect(source('drawer.tsx')).toContain('<RowWords ');
+  const drawer = source('drawer.tsx');
+  expect(drawer).toContain('typography={styles.menuTypography}');
+  expect(drawer).toContain('menuTypography: drawerRowText(false)');
+  expect(rows).not.toContain('typography=');
 });
 it('native menus get their height from laid-out content rather than a fixed row (#62)', () => {
   const controls = source('controls.tsx');

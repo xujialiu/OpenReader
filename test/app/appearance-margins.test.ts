@@ -35,6 +35,7 @@ async function panel(initial = 5) {
   await act(async () => { tree = create(createElement(Screen, { visible: true })); });
   return {
     values,
+    spacingMenu: () => tree.root.find((node) => String(node.type) === 'Menu' && node.props.label === 'Line Spacing'),
     button: (label = 'Increase margins') => tree.root.findAll((node) => String(node.type) === 'Pressable' && node.props.accessibilityLabel === label)[0],
     text: () => tree.root.findAll((node) => String(node.type) === 'Text').map((node) => node.props.children),
     event: async (name: string, label = 'Increase margins') => {
@@ -51,6 +52,20 @@ async function panel(initial = 5) {
     unmount: async () => act(async () => tree.unmount()),
   };
 }
+
+it('opens Line Spacing on the current choice and applies a selection in the same drawer', async () => {
+  const p = await panel();
+  try {
+    const menu = p.spacingMenu().props;
+    expect(menu.chosen).toBe(1.5);
+    expect(menu.choices.map((choice: { label: string }) => choice.label)).toEqual(['Original', '1×', '1.25×', '1.5×', '1.75×', '2×']);
+    for (const choice of menu.choices) {
+      await act(async () => { p.spacingMenu().props.onChoose(choice.value); });
+      expect(p.spacingMenu().props.chosen).toBe(choice.value);
+    }
+    expect(p.text()).toContain('5%');
+  } finally { await p.unmount(); }
+});
 
 describe('Margins taps and held buttons (#344)', () => {
   it('shows percent, taps exactly once, and does not add hold behavior to Font Size', async () => {

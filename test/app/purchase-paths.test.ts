@@ -188,9 +188,9 @@ describe('what the app says (#148)', () => {
     pin(ui, "<DetailRow label={PURCHASE} value={value} />", 'the paid row');
     const controls = read('src/app/controls.tsx');
     pin(controls, '<RowWords label={label} value={value} tint={tint ? accent.reading : undefined} />', 'NavigationRow in src/app/controls.tsx');
-    pin(controls, "<Text style={[styles.settingLabel, styles.completeWord, tint ? { color: tint } : null]}>{label}</Text>", 'RowWords in src/app/controls.tsx');
+    pin(controls, "<Text style={[styles.settingLabel, styles.completeWord, typography, tint ? { color: tint } : null]}>{label}</Text>", 'RowWords in src/app/controls.tsx');
     // The value keeps the quiet ink.
-    pin(controls, '{value ? <Text style={[styles.settingDetail, styles.completeWord]}>{value}</Text> : null}', 'RowWords in src/app/controls.tsx');
+    pin(controls, '{value ? <Text style={[styles.settingDetail, styles.completeWord, typography]}>{value}</Text> : null}', 'RowWords in src/app/controls.tsx');
     const shell = read('src/app/shell.tsx');
     pin(shell, '{purchaseScreen(Stack, settingsScreen)}', 'src/app/shell.tsx');
     pin(ui, '<Stack.Screen name="Purchase" component={PurchaseScreen} options={{ title: PURCHASE,', 'the formal route');

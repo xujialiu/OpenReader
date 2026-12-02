@@ -38,9 +38,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { sha256Hex } from '../core/document/sha256';
 import { withTimeout } from '../core/timeout';
-import { createPositionsTransport, SYNC_RETRY_MS, syncWarning, type PositionsTransport, type SyncClient, type SyncOutcome } from '../core/sync/transport';
-import { createWebDAVClient, WebDAVError, type WebDAVClient } from '../core/sync/webdav';
+import { createPositionsTransport, SYNC_RETRY_MS, syncWarning, type PositionsTransport, type SyncOutcome } from '../core/sync/transport';
+import { collectionPath, createWebDAVClient, normalizeWebDAVURL, WebDAVError, type WebDAVClient } from '../core/sync/webdav';
 import { forbidCredential } from '../debug/credentials';
 import { cutAddress, debugLog } from '../debug/debug-log';
 import { SYNC_PASSWORD_ENTRY_NAME } from '../keys/entry-name';
@@ -94,6 +95,7 @@ export interface SyncHandle {
 /** What the platform supplies, replaceable by a test: the client for a folder, the clock, and the network. */
 export interface SyncDeps {
   client(folder: SyncSettings, password: string): Pick<WebDAVClient, 'check' | 'download' | 'upload'>;
+  pendingLegacyMerge?(folder: SyncSettings): (() => void) | undefined;
   now(): number;
   /**
    * Each change of the phone's network path, as the system reports it, until
@@ -103,7 +105,24 @@ export interface SyncDeps {
   onConnectivity?(listener: (connected: boolean) => void): () => void;
 }
 
+/** The marker belongs to the device and this folder/account. No credential is stored in its key. */
+type MergeStore = Pick<typeof import('expo-sqlite/kv-store')['default'], 'getItemSync' | 'setItemSync'>;
+export function pendingLegacyMerge(folder: SyncSettings, storage: MergeStore): (() => void) | undefined {
+  const url = new URL(normalizeWebDAVURL(folder.url));
+  const account = folder.username || url.username;
+  const identity = JSON.stringify([url.origin, collectionPath(url), url.search, account]);
+  const key = 'positions-filename-merge/' + sha256Hex(new TextEncoder().encode(identity));
+  if (storage.getItemSync(key) === 'complete') return undefined;
+  return () => storage.setItemSync(key, 'complete');
+}
+
 const PLATFORM: SyncDeps = {
+  pendingLegacyMerge: (folder) => {
+    // Load the native store only for a sync run.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const storage = (require('expo-sqlite/kv-store') as typeof import('expo-sqlite/kv-store')).default;
+    return pendingLegacyMerge(folder, storage);
+  },
   client: ({ url, username }, password) => createWebDAVClient({ url, username, password }, { fetch: (input, init) => fetch(input, init) }),
   now: () => Date.now(),
   // `NWPathMonitor`, which the Downloads already listen to (`open-reader-offline`).
@@ -144,12 +163,14 @@ export function useSync(settings: AppSettings, library: Library, deps: SyncDeps 
     if (!transportRef.current) {
       transportRef.current = createPositionsTransport({
         enabled: () => settingsRef.current.sync.enabled,
-        client: async (): Promise<SyncClient> => {
+        client: async () => {
           debugLog('sync', `run against ${cutAddress(settingsRef.current.sync.url)}`);
           const lookup = await readSyncPassword();
           if (lookup.outcome === 'refused') passwordRefused(lookup.refusal.message);
           const password = lookup.outcome === 'found' ? lookup.secret : '';
-          return depsRef.current.client(settingsRef.current.sync, password);
+          const folder = settingsRef.current.sync;
+          const platform = depsRef.current;
+          return { ...platform.client(folder, password), completeLegacyMerge: platform.pendingLegacyMerge?.(folder) };
         },
         local: () => libraryRef.current.positionsItems(),
         adopt: (items) => libraryRef.current.adopt(items),

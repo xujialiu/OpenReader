@@ -91,3 +91,13 @@ novel, the sentence stays within a pixel of the middle of the visible text
 across a change that makes the book nearly three times taller. Without it, that
 same change left the sentence more than two screens below where it could be
 seen.
+
+## Line Spacing on the reading page
+
+The agreed design for [issue #413](https://github.com/xujialiu/OpenReader/issues/413) gives new and upgrading readers the same starting Line Spacing across books. A reader can switch back to each book’s own spacing at any time. A book already open at the time of the upgrade may therefore look tighter or looser on its next reading.
+
+A numeric choice gives the full height of a line as a multiple of its font size. For example, at a Font Size of 24, choosing 1.5× gives ordinary prose a line height of 36. A reader can move from a tightly set novel to a loosely set one and get the same line height at the same Font Size.
+
+The choice applies within paragraphs, lists and quotations on the reading page. The book still sets the gaps between paragraphs and the spacing within headings, tables and code. Word Lookup and Text Translation keep their own line spacing for the selected passage, definitions and translations.
+
+Line Spacing sits between Font Size and Margins. Its menu offers Original, 1×, 1.25×, 1.5×, 1.75× and 2×. It starts at 1.5×. Choosing a value updates the visible page immediately and keeps that choice for the next book.

@@ -621,7 +621,7 @@ export function DrawerMenuRow<T extends string | number>({ label, choices, chose
     <View style={styles.menuRow}>
       <ChoiceMenu label={label} choices={choices} chosen={chosen} onChoose={onChoose}>
         <View style={styles.menuWords}>
-          <RowWords label={label} value={choices.find((choice) => choice.value === chosen)?.label} />
+          <RowWords label={label} value={choices.find((choice) => choice.value === chosen)?.label} typography={styles.menuTypography} />
           {busy ? <LoadingSpinner /> : <Icon name="menu" color={INK.secondary} size={18} />}
         </View>
       </ChoiceMenu>
@@ -686,5 +686,6 @@ const styles = StyleSheet.create({
   // The menu's label spans the words, not the drawer: a label as wide as the
   // drawer took the whole drawer off the screen while its menu was open.
   menuRow: { minHeight: DRAWER.row.rowHeight, paddingLeft: DRAWER.row.textInset, paddingRight: DRAWER.row.inset },
+  menuTypography: drawerRowText(false),
   menuWords: { alignItems: 'center', minHeight: DRAWER.row.rowHeight, paddingVertical: 10, flexDirection: 'row', gap: 12, justifyContent: 'space-between' },
 });

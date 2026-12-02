@@ -19,7 +19,7 @@
 import { Host, Menu, RNHostView, Toggle, type ToggleProps } from '@expo/ui/swift-ui';
 import { accessibilityAddTraits, accessibilityElement, accessibilityLabel, disabled as nativeDisabled, menuOrder } from '@expo/ui/swift-ui/modifiers';
 import { Children, createContext, isValidElement, useContext, useMemo, useState, type ReactNode } from 'react';
-import type { ColorValue } from 'react-native';
+import type { ColorValue, TextStyle } from 'react-native';
 import { DynamicColorIOS, Image, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { type ReadingAccent } from './accent';
@@ -596,10 +596,12 @@ export function ChoiceMenu<T extends string | number>({ label, choices, chosen, 
 
 /** Name and value share one line when they fit, otherwise wrap in reading order.
  * The accessory has its own column, so neither words nor units run under it. */
-export function RowWords({ label, value, tint }: { label: string; value?: string; tint?: string }) {
+export function RowWords({ label, value, tint, typography }: {
+  label: string; value?: string; tint?: string; typography?: Pick<TextStyle, 'fontSize' | 'fontWeight' | 'lineHeight'>;
+}) {
   return <View style={styles.rowWords}>
-    <Text style={[styles.settingLabel, styles.completeWord, tint ? { color: tint } : null]}>{label}</Text>
-    {value ? <Text style={[styles.settingDetail, styles.completeWord]}>{value}</Text> : null}
+    <Text style={[styles.settingLabel, styles.completeWord, typography, tint ? { color: tint } : null]}>{label}</Text>
+    {value ? <Text style={[styles.settingDetail, styles.completeWord, typography]}>{value}</Text> : null}
   </View>;
 }
 

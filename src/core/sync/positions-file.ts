@@ -26,7 +26,7 @@ import type { TextAnchor } from '../document/anchor';
 import { newerThan, type Stamp } from '../document/stamp';
 
 export const POSITIONS_FILENAME = 'openreader-positions.json';
-export const POSITIONS_FILENAMES = [POSITIONS_FILENAME, 'xujialiu-positions.json'] as const;
+export const LEGACY_POSITIONS_FILENAME = 'xujialiu-positions.json';
 export const POSITIONS_FORMAT = 'xujialiu-positions';
 /** The only version this build writes, and the highest it reads. */
 export const POSITIONS_VERSION = 1;

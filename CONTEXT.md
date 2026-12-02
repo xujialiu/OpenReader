@@ -290,7 +290,7 @@ _Avoid_: machine id, device id, host name
 
 **Appearance**:
 How the text of a document is set: which font it is shown in, its font size,
-its margins, its text alignment and its highlight colours. What a Word Lookup or Text Translation was
+its line spacing, its margins, its text alignment and its highlight colours. What a Word Lookup or Text Translation was
 asked about, and what it found, are set in the same font and font size, because
 they are read as part of the reading. The app's own words around them, its
 buttons, rows and notes, are not. It belongs to the owner rather than to a
@@ -303,6 +303,11 @@ _Avoid_: theme, style, typography, display settings, font settings
 How big the body text of every document is shown. It is the owner's and never
 the document's, so body text is the same size in every document.
 _Avoid_: scale, zoom, text size, percentage
+
+**Line Spacing**:
+The height of a line of body text on the reading page, expressed as a multiple
+of its font size or taken from the Document's own typesetting.
+_Avoid_: paragraph spacing, leading
 
 **Margins**:
 The owner's chosen share of the available reading window's width left empty

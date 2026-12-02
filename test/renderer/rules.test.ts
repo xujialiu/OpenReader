@@ -378,7 +378,13 @@ describe('never highlight by mutating the DOM, and never check whether you can (
     for (const code of [surface, styling, layer, saved, paint, mixed]) {
       expect(code).not.toMatch(/doc\.body\.append|innerHTML|surroundContents|splitText|CSS\.highlights/);
     }
-    const program = source.replace(preparation, '').replace(surface, '').replace(styling, '').replace(layer, '').replace(saved, '').replace(paint, '').replace(mixed, '');
+    const leading = fn(source, 'preserveBookLeading');
+    expect(leading).toContain("el.style.setProperty('--openreader-book-leading', heights[i])");
+    expect(leading).toContain('text-size-adjust: 100% !important');
+    expect(leading.indexOf('text-size-adjust: 100% !important')).toBeLessThan(leading.indexOf('var heights ='));
+    expect(leading).toContain('sheet.deleteRule(neutralSize)');
+    expect(leading).not.toMatch(/appendChild|setAttribute|textContent =|innerHTML|createElement/);
+    const program = source.replace(leading, '').replace(preparation, '').replace(surface, '').replace(styling, '').replace(layer, '').replace(saved, '').replace(paint, '').replace(mixed, '');
     // Two stylesheets, and the second is not in a Document at all: it is the
     // page epub.js lays the sections out on, and it holds the room kept for
     // the navigation bar and the Player (#67, #371, `reserve`). Nothing of
@@ -413,7 +419,7 @@ describe('never highlight by mutating the DOM, and never check whether you can (
         // else, and that the theme did not become a second `<style>` element out of
         // tidiness: the count above is still one `createElement`.
         expect(program).toContain('var wanted = CSS_TEXT + THEME + APPEARANCE;');
-        expect(program).toContain('if (style.textContent !== wanted) style.textContent = wanted;');
+        expect(program).toContain('if (style.textContent !== wanted) {');
         // The other assignment writes only the outer scroll container's rules.
         expect(program.match(/textContent = /g)).toHaveLength(2);
         expect(fn(program, 'reserve')).toContain('style.textContent = rules;');
@@ -920,7 +926,7 @@ describe('Appearance reaches an open book, and the reading stays in the middle (
   it('bakes the owner’s choice into the program as well, against the Document’s own body text', () => {
     // A Document measured before opens at the owner's size on its first paint,
     // and is not measured again (ADR 0030).
-    const chosen = { font: 'georgia', size: 20, margins: 24, textAlignment: 'left', highlight: DEFAULT_HIGHLIGHT_COLOURS } as const;
+    const chosen = { font: 'georgia', size: 20, lineSpacing: 2, margins: 24, textAlignment: 'left', highlight: DEFAULT_HIGHLIGHT_COLOURS } as const;
     const measured = highlighterSource(chosen, 'light', 12);
     pin(measured, 'var APPEARANCE = ' + JSON.stringify(appearanceCss(chosen, 12)) + ';', 'a measured Document');
     pin(measured, 'var MEASURE = false;', 'a measured Document');
