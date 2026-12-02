@@ -42,7 +42,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
 STATE = os.environ.get('OPENREADER_105_STATE', '/tmp/openreader-105')
-POSITIONS_NAME = 'xujialiu-positions.json'
+POSITIONS_NAME = 'openreader-positions.json'
 EMPTY_FILE = {"format": "xujialiu-positions", "version": 1, "items": []}
 
 os.makedirs(os.path.join(STATE, 'puts'), exist_ok=True)

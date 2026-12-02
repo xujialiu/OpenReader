@@ -7,7 +7,7 @@ import { createWebDAVClient, WebDAVError } from '../../src/core/sync/webdav';
 import { createDebugLog, setDebugLogWriter } from '../../src/debug/debug-log';
 import { DEFAULT_SETTINGS, type AppSettings } from '../../src/app/settings';
 import type { Library } from '../../src/app/use-library';
-import { useSync, type SyncDeps, type SyncHandle } from '../../src/app/use-sync';
+import { pendingLegacyMerge, useSync, type SyncDeps, type SyncHandle } from '../../src/app/use-sync';
 
 /**
  * The two defects the simulator found on 2026-09-21, as the real hook mounted
@@ -43,6 +43,37 @@ const settingsWith = (enabled: boolean): AppSettings => ({ ...DEFAULT_SETTINGS, 
 /** Let every queued microtask and macrotask of a run finish, inside act so the state it sets is drawn. */
 const settle = () => act(async () => { for (let i = 0; i < 8; i++) await new Promise((resolve) => setTimeout(resolve, 0)); });
 
+it('remembers the final merge across hook remounts for each normalized folder and account (#379)', async () => {
+  const markers = new Map<string, string>();
+  const storage = { getItemSync: (key: string) => markers.get(key) ?? null, setItemSync: (key: string, value: string) => { markers.set(key, value); } };
+  const names: string[] = [];
+  const deps: SyncDeps = {
+    client: () => ({
+      check: async () => {}, upload: async () => {},
+      download: async (name) => { names.push(name); throw new WebDAVError('not-found', 'absent', 404); },
+    }),
+    now: Date.now,
+    pendingLegacyMerge: (folder) => pendingLegacyMerge(folder, storage),
+  };
+  async function open(url: string, username: string) {
+    const settings = { ...DEFAULT_SETTINGS, sync: { enabled: true, url, username } };
+    let handle!: SyncHandle;
+    function Probe() { handle = useSync(settings, library, deps).sync; return null; }
+    let tree!: ReactTestRenderer;
+    await act(async () => { tree = create(createElement(Probe)); });
+    try { await act(async () => { await handle.wait('launch'); }); }
+    finally { await act(async () => { tree.unmount(); }); }
+    return names.splice(0);
+  }
+  const current = 'openreader-positions.json', legacy = 'xujialiu-positions.json';
+  expect(await open('https://DAV.example:443/reading', 'ann')).toEqual([current, legacy]);
+  expect(await open('https://dav.example/reading/', 'ann')).toEqual([current]);
+  expect(await open('https://dav.example/reading', 'ben')).toEqual([current, legacy]);
+  expect(await open('https://dav.example/second', 'ann')).toEqual([current, legacy]);
+  expect(await open('https://dav.example/reading', 'ann')).toEqual([current]);
+  expect(markers.size).toBe(3);
+});
+
 describe('turning the switch on runs the first sync (defect 1)', () => {
   it('pokes once the enabled settings are in force, from the hook and not from the screen', async () => {
     const { counts, deps } = folder();
@@ -58,7 +89,7 @@ describe('turning the switch on runs the first sync (defect 1)', () => {
     await settle();
     // On: exactly one run, which saw `enabled` as true and went to the folder.
     expect(counts.clients).toBe(1);
-    expect(counts.downloads).toBe(2);
+    expect(counts.downloads).toBe(1);
     expect(handle!.last).toMatchObject({ trigger: 'switch-on', result: 'ok' });
 
     // Staying on is not a moment; a re-render with the same switch pokes nothing.
@@ -97,7 +128,7 @@ describe('switch-on after a failed sync (#177)', () => {
       corrected = true;
       await act(async () => { handle!.sync.poke('foreground'); });
       await settle();
-      expect(downloads).toEqual([false, false]);
+      expect(downloads).toEqual([false]);
       expect(handle!.last).toMatchObject({ result: 'error' });
 
       clock += elapsed - 25_000;
@@ -105,11 +136,11 @@ describe('switch-on after a failed sync (#177)', () => {
       expect(await handle!.sync.check('https://dav.example/or', 'ann', 'corrected')).toEqual({ ok: true, folderMissing: false });
       await act(async () => { tree.update(createElement(Probe, { settings: settingsWith(true) })); });
       await settle();
-      expect(downloads).toEqual([false, false, true, true]);
+      expect(downloads).toEqual([false, true]);
       expect(handle!.last).toMatchObject({ trigger: 'switch-on', result: 'ok' });
       await act(async () => { tree.update(createElement(Probe, { settings: settingsWith(true) })); });
       await settle();
-      expect(downloads).toEqual([false, false, true, true]);
+      expect(downloads).toEqual([false, true]);
     } finally {
       await act(async () => { tree.unmount(); });
     }
@@ -133,7 +164,7 @@ describe('a completed run never pokes the next one (defect 2)', () => {
     await settle();
     await settle();
     // One trigger, one run — however many times the outcome re-rendered the hook.
-    expect(counts.downloads).toBe(2);
+    expect(counts.downloads).toBe(1);
     expect(handles.length).toBeGreaterThan(1);
     expect(new Set(handles).size).toBe(1);
     await act(async () => { tree.unmount(); });

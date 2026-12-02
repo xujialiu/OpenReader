@@ -84,7 +84,7 @@ describe('one WebDAV deadline, including the body (#168)', () => {
     await vi.advanceTimersByTimeAsync(100);
     expect(await Promise.race([first, Promise.resolve('HUNG')])).toMatchObject({ result: 'error', uploaded: false });
     expect(await Promise.race([next, Promise.resolve('HUNG')])).toMatchObject({ result: 'ok', trigger: 'play' });
-    expect(fetchImpl).toHaveBeenCalledTimes(4);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
     expect(onSynced).toHaveBeenCalledTimes(2);
     expect(adopt).toHaveBeenCalledTimes(1);
     expect(upload).not.toHaveBeenCalled();
