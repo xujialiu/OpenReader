@@ -117,6 +117,11 @@ export function GeneralScreen() {
           onChoose={(drawerHeight) => setSettings((was) => ({ ...was, drawerHeight }))} />
       </SettingsGroup>
 
+      <SettingsGroup title="EPUB sharing">
+        <SwitchRow label="Include highlights and notes" value={settings.shareHighlights}
+          onChange={(shareHighlights) => setSettings((was) => ({ ...was, shareHighlights }))} />
+      </SettingsGroup>
+
       <SettingsGroup title="Reading position" footer={<Footnote>Applies to sentence taps and the sentence and paragraph buttons.</Footnote>}>
         <SwitchRow label="Save position while paused" value={settings.savePositionWhilePaused}
           onChange={(savePositionWhilePaused) => setSettings((was) => ({ ...was, savePositionWhilePaused }))} />

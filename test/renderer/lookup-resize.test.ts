@@ -730,3 +730,25 @@ it('measures the full connected group, excluding a mark that only touches its ed
     groups: [{ passage: { text: '0123456' }, members: marks.slice(0, 3).map(({ id, cfi }) => ({ id, cfi })) }],
   });
 });
+
+it.each([false, true])('a single tap on a marked link opens its full passage (Note=%s)', hasNote => {
+  const f = fixture(false, true, '<p><a id="place" href="other.xhtml">repeat twice</a></p>');
+  const { page, first } = f;
+  const link = first.doc.getElementById('place');
+  const range = first.doc.createRange();
+  range.setStart(link.firstChild, 0);
+  range.setEnd(link.firstChild, 6);
+  const cfi = page.rendition.getContents().find(c => c.document === first.doc)!.cfiFromRange(range);
+  first.doc.selectionRect = { left: 20, top: 0, right: 100, bottom: 20, width: 80, height: 20 };
+  page.send({ kind: 'savedHighlights', marks: [{ section: 6, id: 4, cfi, text: 'repeat', colour: 'green', hasNote }] });
+  page.send({ kind: 'tapLock', on: true });
+  page.click(first.section, link);
+  expect(f.messages()).toHaveLength(0);
+  page.send({ kind: 'tapLock', on: false });
+  page.click(first.section, link);
+  expect(f.messages().map(readWebViewMessage)).toEqual([expect.objectContaining({
+    tappedMark: hasNote ? 'note' : 'highlight', text: 'repeat', location: expect.objectContaining({ cfi, inside: 4 }),
+  })]);
+  expect(page.followed).toEqual([]);
+  expect(page.posted.some(m => m.type === 'openreader:tap')).toBe(false);
+});

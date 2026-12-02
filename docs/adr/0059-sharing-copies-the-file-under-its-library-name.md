@@ -12,7 +12,13 @@ React Native `Modal` with `@expo/ui`'s SwiftUI `BottomSheet`. The share sheet
 rising over the drawer, and the drawer still open after it, were measured below
 for the `Modal` only; in the new drawer they are still to be measured._
 
-## What was done
+## Portable annotations
+
+For #417, Share reads the local General preference and this Document’s Saved Highlights. With the preference off or no marks, it copies the source archive as before. Otherwise it resolves all saved ranges against each original XHTML chapter before adding any markup. The saved DOM text verifies each range, including the separate verification text for cross-paragraph excerpts in ADR 0093. An unmatched range fails the export before the share sheet opens.
+
+The shared copy stores colour on inline spans and uses reciprocal fragment links for each Note. EPUB 3 adds footnote semantics. EPUB 2 uses ordinary XHTML elements. Only marked chapters need decompression. Other resources pass through in compressed chunks. The changed chapters give this edition a distinct Document Id under ADR 0004. These portable annotations are readable book content.
+
+## Original implementation
 
 - `src/app/reader-actions.tsx` passes `Sheet` an `action` on its `menu` page
   only: `{ icon: 'share', label: 'Share', onPress, disabled: sharing }`.

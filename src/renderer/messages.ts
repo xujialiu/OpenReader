@@ -711,6 +711,7 @@ export const SELECTION_MESSAGE = 'openreader:selection';
 /** A native selection, never a Reading Position. Selecting invalidates an in-flight result. */
 export interface SelectionMessage {
   type: typeof SELECTION_MESSAGE;
+  tappedMark?: 'highlight' | 'note';
   /** Stable while a handle moves, including expansion to a saved passage. */
   session?: number;
   location?: SelectionLocation;
@@ -784,6 +785,8 @@ export function readWebViewMessage(event: unknown): WebViewMessage | null {
         !('block' in p) || !isIndex(p.block) || !('endBlock' in p) || !isIndex(p.endBlock) ||
         !('offset' in p) || !isIndex(p.offset) || !('inside' in p) || (p.inside !== null && !isIndex(p.inside)) ||
         !('top' in p) || typeof p.top !== 'number' || !('bottom' in p) || typeof p.bottom !== 'number')) return null;
+      if (event.tappedMark !== undefined && ((event.tappedMark !== 'highlight' && event.tappedMark !== 'note') ||
+        !p || !('inside' in p) || !isIndex(p.inside))) return null;
       return typeof event.text === 'string' && typeof event.multipleWords === 'boolean' && typeof event.selecting === 'boolean'
         ? (event as unknown as SelectionMessage)
         : null;

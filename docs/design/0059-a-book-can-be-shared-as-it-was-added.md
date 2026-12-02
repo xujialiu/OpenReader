@@ -47,12 +47,13 @@ it shares.
 
 ## What goes, and what stays
 
-Only the book goes, exactly as it was added: not a converted copy, not a copy
-with the owner's place written into it. Everything that belongs to the owner's
-reading stays on the phone: the book's row in the Library, the place the reading
-had reached and any narration saved for listening offline.
+The sharing option in [issue #417](https://github.com/xujialiu/OpenReader/issues/417) adds a Settings switch for including Saved Highlights and Notes in a shared EPUB. It starts on and applies to Share from both the Library and the reading page. A recipient using another EPUB reader can see the marked words in context and open a Note from its passage. Turning the switch off shares the original file. The Library keeps the original in either case.
 
-Because the book goes unchanged, OpenReader on another device, or the owner's
+Each saved passage keeps its colour in the shared book. A small number beside a passage with a Note leads to the writing at the end of its chapter. A link there takes the reader back to the passage. An EPUB reader can show a footnote in a popover or follow the link to the chapter end. If a passage can no longer be located precisely, Share reports the failure. The reader can still choose to share the original by switching off **Include highlights and notes** in General.
+
+The Library entry, the Reading Position and Offline Narration stay on the sending device. Importing a copy that contains added marks creates a separate Document.
+
+When sharing the original, OpenReader on another device, or the owner's
 Zotero-TTS plugin on the desktop, recognises it as the same book. If the owner
 sends it to their own iPad and adds it there, the place they reached on the phone
 is already waiting for it.

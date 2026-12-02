@@ -5,4 +5,4 @@
  * it, and the next set advances the base by three. Native configuration and
  * Settings derive their identity from this same line.
  */
-export const APP_VERSION = '1.0.9 (43)';
+export const APP_VERSION = '1.0.9 (46)-beta4';

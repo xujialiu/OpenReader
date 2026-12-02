@@ -211,9 +211,9 @@ _Avoid_: collection, tag, category, directory
 
 **Share**:
 Handing a copy of one document's file, under the name the Library shows for
-it, to another app or person through the phone's own share sheet. Only the file
-goes: the Library entry, its reading position and its offline narration stay
-behind. It has nothing to do with Shared Settings.
+it, to another app or person through the phone's own share sheet. The copy can
+include the reader’s Saved Highlights and Notes. The Library entry, Reading
+Position and Offline Narration stay on the device.
 _Avoid_: export, send
 
 **Saved Highlight**:

@@ -102,7 +102,7 @@ export function ReaderActions({ document, onClose, onDelete, onSelect, onHighlig
   const share = () => {
     setSharing(true);
     setFailure(null);
-    shareDocument(entry).catch((problem: unknown) => setFailure(problem instanceof Error ? problem.message : String(problem))).finally(() => setSharing(false));
+    shareDocument(entry, settings.shareHighlights).catch((problem: unknown) => setFailure(problem instanceof Error ? problem.message : String(problem))).finally(() => setSharing(false));
   };
   const saveNote = (time: string, comment: string) => {
     setNoting(null);

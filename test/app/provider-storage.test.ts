@@ -16,6 +16,13 @@ vi.mock('../../modules/open-reader-offline', () => ({ offlineNative: {
 } }));
 
 describe('local settings persistence', () => {
+  it('includes highlights in a shared EPUB by default and remembers an explicit opt-out', () => {
+    expect(parseSettings({ version: 1, settings: {} }).shareHighlights).toBe(true);
+    for (const shareHighlights of [false, true]) {
+      writeSettings({ ...DEFAULT_SETTINGS, shareHighlights });
+      expect(readSettings().shareHighlights).toBe(shareHighlights);
+    }
+  });
   it('defaults paused position saving off, accepts only true and persists both values (#367)', () => {
     expect(DEFAULT_SETTINGS.savePositionWhilePaused).toBe(false);
     for (const value of [undefined, null, 'true', 'false', 1, 0, {}, []]) {

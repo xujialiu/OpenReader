@@ -13,6 +13,7 @@ import { consent, lookupRecipient } from './consent';
 import type { SelectionLocation } from '../core/document/saved-highlight';
 
 export interface LookupSelection {
+  directNote?: boolean;
   adjusted?: boolean; session?: number; location?: SelectionLocation; text: string; mode: LookupMode; selecting: boolean; attempt: number;
   /** Null id keeps the empty palette open after removal. */
   highlight?: { id: number | null; expandingTo?: string };
@@ -72,6 +73,7 @@ export function useLookup(settings: LookupSettings, reading: {
     const unsubscribe = bridge.onSelection((message) => {
       if (!focused) return;
       const range = message.location?.cfi ?? message.text;
+      if (message.tappedMark) editingSession.current = message.session;
       const editing = message.session !== undefined && message.session === editingSession.current;
       if (!editing) editingSession.current = undefined;
       if (!opened.current) {
@@ -88,8 +90,9 @@ export function useLookup(settings: LookupSettings, reading: {
         const after = message.location;
         const adjusted = !!(before && after && before.section === after.section &&
           previous?.session === message.session);
-        const highlight = editing ? previous?.highlight : undefined;
-        return { adjusted, session: message.session, text: message.text, location: message.location, mode: initialMode,
+        const highlight = message.tappedMark ? { id: message.location!.inside, expandingTo: undefined }
+          : editing ? previous?.highlight : undefined;
+        return { adjusted, directNote: message.tappedMark === 'note', session: message.session, text: message.text, location: message.location, mode: initialMode,
           highlight: highlight?.expandingTo === range ? { id: highlight.id } : highlight,
           selecting: message.selecting, attempt: 0 };
       });

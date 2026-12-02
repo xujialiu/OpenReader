@@ -1,0 +1,147 @@
+import { DOMParser, XMLSerializer, type Element, type Node, type Text } from '@xmldom/xmldom';
+import { HIGHLIGHT_PALETTE, type SavedHighlight } from './saved-highlight';
+
+const XHTML = 'http://www.w3.org/1999/xhtml';
+const EPUB = 'http://www.idpf.org/2007/ops';
+
+function unresolved(): never { throw new Error('A saved highlight could not be located in its chapter.'); }
+
+/** epub.js numbers element and text siblings independently, starting at 2 and 1. */
+function endpoint(root: Element, path: string) {
+  const terminal = /:(\d+)$/.exec(path);
+  if (!terminal) return unresolved();
+  let node: Node = root;
+  const steps = path.slice(0, terminal.index).matchAll(/\/(\d+)(?:\[([^\]]*)\])?/g);
+  let consumed = 0;
+  for (const step of steps) {
+    if (consumed !== step.index) return unresolved();
+    consumed += step[0].length;
+    const n = Number(step[1]);
+    const children = Array.from(node.childNodes).filter(child => child.nodeType === (n % 2 ? 3 : 1));
+    const next = children[Math.floor((n - 1) / 2)];
+    if (!next || (step[2] && (next as Element).getAttribute('id') !== step[2])) return unresolved();
+    node = next;
+  }
+  const offset = Number(terminal[1]);
+  if (consumed !== terminal.index || node.nodeType !== 3 || offset > (node as Text).length) return unresolved();
+  return { node: node as Text, offset };
+}
+
+type Slice = { start: number; end: number; mark: SavedHighlight };
+type Note = { id: string; reference: string; number: number; before: Element | null };
+
+/** Resolve every CFI on the unmodified DOM before adding any inline elements. */
+export function annotateChapter(source: string, marks: SavedHighlight[], fragments: string[], epub3: boolean): string {
+  const doc = new DOMParser({ onError(level, message) { if (level !== 'warning') throw new Error(message); } })
+    .parseFromString(source, 'application/xhtml+xml');
+  const body = doc.getElementsByTagNameNS('*', 'body')[0];
+  if (!body || !doc.documentElement) return unresolved();
+  const texts: Text[] = [];
+  const order = new Map<Node, number>();
+  function index(node: Node) {
+    order.set(node, texts.length);
+    if (node.nodeType === 3) texts.push(node as Text);
+    else for (let child = node.firstChild; child; child = child.nextSibling) index(child);
+  }
+  index(body);
+  const slices = new Map<Text, Slice[]>();
+  const boundaries = fragments.map(id => doc.getElementById(id)).filter((el): el is Element => !!el && order.has(el))
+    .sort((a, b) => order.get(a)! - order.get(b)!);
+  const notes = new Map<number, Note>();
+  const reserved = new Set(Array.from(doc.getElementsByTagName('*')).map(el => el.getAttribute('id')));
+  const allocate = (base: string) => {
+    let id = base;
+    while (reserved.has(id)) id += '-';
+    reserved.add(id);
+    return id;
+  };
+  const endings = new Map<Text, Map<number, Note[]>>();
+  for (const mark of marks) {
+    const range = /^epubcfi\(\/\d+\/(\d+)(?:\[[^\]]*\])?!([^,]*),([^,]+),([^,]+)\)$/.exec(mark.cfi);
+    if (!range || Number(range[1]) !== 2 * (mark.section + 1)) return unresolved();
+    const base = range[2] === '/' ? '' : range[2];
+    const from = endpoint(doc.documentElement, base + range[3]);
+    const to = endpoint(doc.documentElement, base + range[4]);
+    const first = order.get(from.node), last = order.get(to.node);
+    if (first === undefined || last === undefined || last < first) return unresolved();
+    const parts: string[] = [];
+    let lastPart: { node: Text; end: number } | undefined;
+    for (let i = first; i <= last; i++) {
+      const node = texts[i];
+      const start = i === first ? from.offset : 0;
+      const end = i === last ? to.offset : node.length;
+      if (end <= start) continue;
+      parts.push(node.data.slice(start, end));
+      const list = slices.get(node) ?? [];
+      list.push({ start, end, mark });
+      slices.set(node, list);
+      lastPart = { node, end };
+    }
+    if (!lastPart || parts.join('').trim() !== (mark.rangeText ?? mark.text)) return unresolved();
+    if (mark.note) {
+      const note = { id: allocate('openreader-note-' + mark.id), reference: allocate('openreader-ref-' + mark.id),
+        number: notes.size + 1, before: boundaries.find(el => order.get(el)! > last) ?? null };
+      notes.set(mark.id, note);
+      const positions = endings.get(lastPart.node) ?? new Map<number, Note[]>();
+      positions.set(lastPart.end, [...(positions.get(lastPart.end) ?? []), note]);
+      endings.set(lastPart.node, positions);
+    }
+  }
+  function element(name: string) { return doc.createElementNS(body.namespaceURI ?? XHTML, name); }
+  for (const [node, segments] of slices) {
+    const parent = node.parentNode!;
+    const cuts = [...new Set([0, node.length, ...segments.flatMap(s => [s.start, s.end])])].sort((a, b) => a - b);
+    for (let i = 1; i < cuts.length; i++) {
+      const start = cuts[i - 1], end = cuts[i];
+      const text = doc.createTextNode(node.data.slice(start, end));
+      // Older, unreconciled overlaps show the newest colour and keep every Note.
+      const active = segments.filter(s => s.start <= start && s.end >= end).sort((a, b) => b.mark.id - a.mark.id)[0];
+      if (active) {
+        const span = element('span');
+        span.setAttribute('style', 'background-color:' + HIGHLIGHT_PALETTE[active.mark.colour] + ';color:#171717');
+        span.appendChild(text);
+        parent.insertBefore(span, node);
+      } else parent.insertBefore(text, node);
+      for (const note of endings.get(node)?.get(end) ?? []) {
+        const ref = element('a');
+        ref.setAttribute('id', note.reference);
+        ref.setAttribute('href', '#' + note.id);
+        if (epub3) ref.setAttributeNS(EPUB, 'epub:type', 'noteref');
+        const sup = element('sup');
+        sup.textContent = String(note.number);
+        ref.appendChild(sup);
+        // Keep the publisher's hyperlink usable and avoid nesting anchors.
+        let anchor: Node | null = parent;
+        while (anchor && anchor.localName !== 'a') anchor = anchor.parentNode;
+        if (anchor) anchor.parentNode!.insertBefore(ref, anchor.nextSibling);
+        else parent.insertBefore(ref, node);
+      }
+    }
+    parent.removeChild(node);
+  }
+  for (const mark of marks) {
+    const note = notes.get(mark.id);
+    if (!note) continue;
+    const aside = element(epub3 ? 'aside' : 'div');
+    aside.setAttribute('id', note.id);
+    if (epub3) aside.setAttributeNS(EPUB, 'epub:type', 'footnote');
+    const back = element('a');
+    back.setAttribute('href', '#' + note.reference);
+    back.textContent = note.number + ' ↩';
+    aside.appendChild(back);
+    const writing = element('p');
+    writing.setAttribute('style', 'white-space:pre-wrap');
+    writing.textContent = mark.note!;
+    aside.appendChild(writing);
+    // A Contents target can be an empty anchor inside the next chapter heading.
+    let before: Node | null = note.before;
+    while (before?.parentNode && before.parentNode !== body &&
+      order.get(before.parentNode) === order.get(before)) before = before.parentNode;
+    if (before) {
+      while (before.parentNode && ['p', 'a', 'span', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'].includes(before.parentNode.localName ?? ''))
+        before = before.parentNode;
+      before.parentNode!.insertBefore(aside, before);
+    } else body.appendChild(aside);
+  }
+  return new XMLSerializer().serializeToString(doc);
+}

@@ -255,6 +255,7 @@ export interface AppSettings {
   theme: ThemeSetting;
   /** Explicit sentence taps and Skips while paused save the Reading Position immediately (#367). Off preserves speech-only saving. */
   savePositionWhilePaused: boolean;
+  shareHighlights: boolean;
   /**
    * Whether the brackets around text are spoken with it — wherever they stand
    * in a sentence since #25 — which is the **Speech Text** (CONTEXT.md), and
@@ -502,6 +503,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   // room the owner is in.
   theme: 'system',
   savePositionWhilePaused: false,
+  shareHighlights: true,
   // On, and the same list the desktop plugin starts from (ADR 0028).
   stripBrackets: true,
   bracketPairs: DEFAULT_BRACKET_PAIRS,

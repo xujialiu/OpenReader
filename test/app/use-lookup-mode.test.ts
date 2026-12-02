@@ -161,3 +161,13 @@ it('keeps the empty Highlight tab through adjustments and opens lookup on a fres
   expect(mock.lookup).toHaveBeenCalledTimes(2);
   expect(writes).toEqual([]);
 });
+
+it.each(['note', 'highlight'] as const)('opens a tapped %s without sending the passage to lookup', async tappedMark => {
+  await mount();
+  await act(async () => select({ type: SELECTION_MESSAGE, tappedMark, session: 1, text: 'two words',
+    multipleWords: true, selecting: false, location: { cfi: 'range', text: 'two words', section: 0, block: 0,
+      endBlock: 0, offset: 0, inside: 9, top: 0, bottom: 10 } }));
+  expect(handle.selection).toMatchObject({ directNote: tappedMark === 'note', highlight: { id: 9 } });
+  expect(mock.lookup).not.toHaveBeenCalled();
+  expect(writes).toEqual([]);
+});

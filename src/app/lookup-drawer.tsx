@@ -54,6 +54,8 @@ export function LookupDrawer({ lookup, service, onService, onHighlight, highligh
   const tab = lookup.highlightOnly || selection?.highlight ? 'highlight' : selection?.mode ?? 'dictionary';
   const title = lookup.highlightOnly ? 'Highlight' : 'Lookup';
   const close = () => { setWriting(null); lookup.close(); };
+  if (selection?.directNote && noteTarget) return <NoteEditor key={noteTarget.id} mark={noteTarget}
+    onSave={(text, createdAt) => onSaveNote(noteTarget.id, text, createdAt)} onDismiss={close} />;
   return <Drawer visible={!!selection || !!writing} title={title} selectionFooter onClose={close}
     heading={lookup.highlightOnly ? undefined : <LookupModes mode={tab} onMode={(next) => next === 'highlight' ? onHighlight() : lookup.mode(next)} />}>
     {tab === 'highlight' ? highlightContent : selection ? <LookupResult lookup={lookup} service={service} onService={onService} /> : null}

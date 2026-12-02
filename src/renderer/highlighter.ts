@@ -1121,10 +1121,10 @@ ${constants}
       report('could not capture the lookup selection: ' + error);
     }
   }
-  function postSelection(text, multipleWords, selecting) {
+  function postSelection(text, multipleWords, selecting, tappedMark) {
     suppressTapUntil = Date.now() + 700;
     post({ type: SELECTION, text: text, multipleWords: multipleWords, selecting: selecting,
-      session: selectionSession, location: lookupSelection ? lookupSelection.location : undefined });
+      session: selectionSession, tappedMark: tappedMark, location: lookupSelection ? lookupSelection.location : undefined });
   }
   function emitSelection(doc, selecting) {
     if (!lookupEnabled) return;
@@ -1978,6 +1978,45 @@ ${constants}
      link: stopping it there keeps that handler from running, and cancelling
      it keeps the link's own navigation from the section's frame. Stopped, it
      no longer reaches tapped() as it bubbles back, so it is handed there. */
+  // Capture a tap on a painted text fragment before the book's link handler.
+  // A caret alone snaps to nearby words, even across the edge of a short line.
+  function openTappedHighlight(event) {
+    if (!lookupEnabled || tapLock || lookupHeld || Date.now() < suppressTapUntil) return;
+    var doc = event.currentTarget;
+    var marks = savedRanges.get(doc);
+    if (!marks || !marks.length) return;
+    var caret = caretAt(doc, event.clientX, event.clientY);
+    if (!caret) return;
+    var hitBox = doc.createRange();
+    var hit = marks.slice().reverse().find(function (one) {
+      return one.parts.some(function (part) {
+        if (part.node !== caret.node || caret.offset < part.start || caret.offset > part.end) return false;
+        hitBox.setStart(part.node, part.start);
+        hitBox.setEnd(part.node, part.end);
+        return Array.from(hitBox.getClientRects()).some(function (box) {
+          return event.clientX >= box.left && event.clientX < box.right &&
+            event.clientY >= box.top && event.clientY < box.bottom;
+        });
+      });
+    });
+    if (!hit) return;
+    event.preventDefault();
+    event.stopPropagation();
+    clearTimeout(selectionTimer);
+    var range = hit.range;
+    selectionDoc = doc;
+    restoredSelection = { document: doc, cfi: hit.mark.cfi };
+    doc.getSelection().setBaseAndExtent(range.startContainer, range.startOffset, range.endContainer, range.endOffset);
+    var text = selected(doc);
+    if (!text) return;
+    var multiple = multipleLookupWords(text);
+    selectionSession++;
+    rememberLookupSelection(doc, text, multiple, true);
+    if (!lookupSelection || !lookupSelection.location) return;
+    holdForLookup();
+    lookupSelection.location.inside = hit.mark.id;
+    postSelection(text, multiple, false, hit.mark.hasNote ? 'note' : 'highlight');
+  }
   function linkHeld(event) {
     if ((!followOnly && !tapLock) || !linkOf(event.target)) return;
     event.preventDefault();
@@ -2117,6 +2156,7 @@ ${constants}
        act on, and this function is already the one place that runs once per
        document. A document epub.js destroys takes its listener with it. */
     contents.document.addEventListener('click', tapped, false);
+    contents.document.addEventListener('click', openTappedHighlight, true);
     contents.document.addEventListener('click', linkHeld, true);
     contents.document.addEventListener('selectionchange', selectionChanged);
     listenForLookupInput(contents.document);
