@@ -27,6 +27,7 @@ import { useCallback, useMemo, useRef } from 'react';
 
 import { APP_NAME } from '../build/app-name';
 import type { DocumentId } from '../core/document';
+import { ILLUSTRATION_HTML } from './illustration-page';
 import { publicationCacheRoot } from './epub-publication';
 
 /**
@@ -131,4 +132,10 @@ export function useReaderFileSystem(name = RENDERER_DIRECTORY, id?: DocumentId):
     }),
     [publicationRoot, directory, readAsStringAsync, writeAsStringAsync, deleteAsync, downloadFile, getFileInfo],
   );
+}
+
+export function prepareIllustrationPage(directory: string): string {
+  const page = new File(directory, 'illustration.html');
+  page.writeSync(ILLUSTRATION_HTML);
+  return page.uri;
 }

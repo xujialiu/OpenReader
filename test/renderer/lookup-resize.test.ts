@@ -731,7 +731,7 @@ it('measures the full connected group, excluding a mark that only touches its ed
   });
 });
 
-it.each([false, true])('a single tap on a marked link opens its full passage (Note=%s)', hasNote => {
+it.each([[false, false], [false, true], [true, false], [true, true]])('a single tap on a marked link opens its full passage (Note=%s, Tap Lock=%s)', (hasNote, locked) => {
   const f = fixture(false, true, '<p><a id="place" href="other.xhtml">repeat twice</a></p>');
   const { page, first } = f;
   const link = first.doc.getElementById('place');
@@ -741,10 +741,7 @@ it.each([false, true])('a single tap on a marked link opens its full passage (No
   const cfi = page.rendition.getContents().find(c => c.document === first.doc)!.cfiFromRange(range);
   first.doc.selectionRect = { left: 20, top: 0, right: 100, bottom: 20, width: 80, height: 20 };
   page.send({ kind: 'savedHighlights', marks: [{ section: 6, id: 4, cfi, text: 'repeat', colour: 'green', hasNote }] });
-  page.send({ kind: 'tapLock', on: true });
-  page.click(first.section, link);
-  expect(f.messages()).toHaveLength(0);
-  page.send({ kind: 'tapLock', on: false });
+  page.send({ kind: 'tapLock', on: locked });
   page.click(first.section, link);
   expect(f.messages().map(readWebViewMessage)).toEqual([expect.objectContaining({
     tappedMark: hasNote ? 'note' : 'highlight', text: 'repeat', location: expect.objectContaining({ cfi, inside: 4 }),

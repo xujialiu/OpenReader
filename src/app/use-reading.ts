@@ -395,6 +395,7 @@ export function useReading(
   onReached?: (place: ReadingPlace | null) => void,
   onSlept?: () => void,
   onPointed?: (place: ReadingPlace) => void,
+  onIllustration?: (src: string) => void,
 ): Reading {
   const { hasKey, writtenAt } = credentials;
   const onStoppedRef = useRef(onStopped);
@@ -1460,6 +1461,7 @@ export function useReading(
     // tapped place into an Utterance (`cursor.ts`'s `utteranceAt`) and calls this
     // only when there was one, so a tap on blank space arrives as no call at all.
     onTap: pointAt,
+    onIllustration,
     onProblem: handleProblem,
     // A or M (#71): the renderer's answer, only when it changes.
     onFollowing: handleFollowing,

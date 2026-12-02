@@ -247,6 +247,7 @@ export function standInPage(options: { toc?: readonly unknown[]; debugMode?: boo
       const event: any = { type: 'click', target, clientX: 20, clientY: 10, defaultPrevented: false, currentTarget: section.document };
       event.stopPropagation = () => { stopped = true; };
       event.preventDefault = () => { event.defaultPrevented = true; };
+      event.stopImmediatePropagation = event.stopPropagation;
       let text = target.firstChild;
       while (text && text.nodeType !== 3) text = text.firstChild;
       section.document.caretPositionFromPoint = () => ({ offsetNode: text, offset: 1 });

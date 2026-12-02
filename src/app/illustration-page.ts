@@ -1,0 +1,70 @@
+/** The image uses the browser's native pinch and pan in its own viewport. */
+export const ILLUSTRATION_HTML = `<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src file: data:; style-src 'unsafe-inline'">
+<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=10, viewport-fit=cover">
+<style>
+  html, body, button { margin: 0; width: 100%; height: 100%; background: black; }
+  body { overflow: hidden; }
+  button { display: block; padding: 0; border: 0; color: white; font: 1rem system-ui; touch-action: manipulation; }
+  img { display: block; width: 100%; height: 100%; object-fit: contain; user-select: none; -webkit-touch-callout: none; }
+</style>
+<button aria-label="Close illustration"><img alt="" draggable="false"></button>`;
+
+/** Installed by the app after its own page loads. The book supplies only img.src. */
+export function illustrationScript(src: string): string {
+  return `(function () {
+    const button = document.querySelector('button');
+    const image = button.querySelector('img');
+    const scale = () => window.visualViewport ? window.visualViewport.scale : 1;
+    let start = null;
+    let closing = false;
+    let suppressClickUntil = 0;
+    function close() {
+      if (closing) return;
+      closing = true;
+      window.ReactNativeWebView.postMessage('close');
+    }
+    button.addEventListener('click', () => { if (Date.now() >= suppressClickUntil) close(); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+    button.addEventListener('touchstart', e => {
+      if (e.touches.length !== 1) {
+        start = null;
+        return;
+      }
+      suppressClickUntil = 0;
+      const touch = e.touches[0];
+      start = { x: touch.clientX, y: touch.clientY, fit: scale() <= 1.01 };
+    }, { passive: true });
+    button.addEventListener('touchmove', e => {
+      if (start && start.fit && e.touches.length === 1 && scale() <= 1.01 &&
+          e.touches[0].clientY - start.y > 10) e.preventDefault();
+    }, { passive: false });
+    button.addEventListener('touchcancel', () => { start = null; });
+    button.addEventListener('touchend', e => {
+      if (!start) { suppressClickUntil = Date.now() + 350; return; }
+      const touch = e.changedTouches[0];
+      const dx = Math.abs(touch.clientX - start.x), dy = touch.clientY - start.y;
+      if (start.fit && scale() <= 1.01 && dy > 50 && dy > dx) close();
+      if (Math.max(dx, Math.abs(dy)) > 10) suppressClickUntil = Date.now() + 350;
+      start = null;
+    }, { passive: true });
+    image.onerror = () => { button.textContent = 'This illustration could not be opened.'; };
+    image.src = ${JSON.stringify(src)};
+  })(); true;`;
+}
+
+/** Only image data or a resource inside this Document's extracted publication. */
+export function illustrationSource(source: string, root: string): string | null {
+  if (/^data:image\/[\w.+-]+[;,]/i.test(source)) return source;
+  try {
+    const image = new URL(source);
+    const directory = new URL(root + '/publication/');
+    if (image.protocol !== 'file:' || image.host !== directory.host) return null;
+    const path = decodeURIComponent(image.pathname);
+    if (path.includes('\\') || path.split('/').some(part => part === '..' || part === '.')) return null;
+    return path.startsWith(decodeURIComponent(directory.pathname)) ? image.href : null;
+  } catch {
+    return null;
+  }
+}

@@ -33,10 +33,10 @@ dragging the page is Browsing, exactly as before.
 
 ## What was given up
 
-- **Pictures, tables and formulas can no longer be enlarged.** Font Size makes
+- **Pictures, tables and formulas can no longer be enlarged on the reading page.** Font Size makes
   text bigger and leaves pictures as they are, so a small figure in a Document
   stays small. The phone's own accessibility Zoom is untouched, and magnifies
-  anything on the screen, this page included.
+  anything on the screen, this page included. [Design 0095](0095-full-screen-illustrations.md) introduces a separate full-screen view where the reader can magnify an illustration.
 - **A two-finger drag does not count as browsing.** The phone lets two fingers
   scroll the page as one does. The app now takes any gesture with two fingers
   for a pinch, so a page scrolled that way while it follows the voice is

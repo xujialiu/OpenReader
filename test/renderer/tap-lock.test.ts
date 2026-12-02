@@ -5,10 +5,9 @@ import { FOLLOWING_STATE_MESSAGE, RENDERER_MESSAGE, SELECTION_MESSAGE, TAP_MESSA
 import { standInPage, type Section, type StandInPage } from './stand-in-page';
 
 /**
- * **The Tap Lock (#325).** While it is on, a tap on the page does nothing: a
- * tap on text posts no tap, so the Reading does not move, and a tap on a link
- * is stopped before epub.js's own handler can follow it, with the Player open
- * or collapsed. A finger dragging the page is still Browsing, and the long
+ * **The Tap Lock (#325).** While it is on, a
+ * tap on text posts no tap, so the Reading does not move. Links still browse
+ * with the Player open. A finger dragging the page is still Browsing, and the long
  * press of Word Lookup still selects.
  *
  * Run over the real page program and epub.js's own link handler; see
@@ -35,12 +34,12 @@ describe('with the Tap Lock on', () => {
     expect({ taps: taps(page), following: following(page) }).toEqual({ taps: [], following: [] });
   });
 
-  it('a tap on a link is not followed and reads nothing', () => {
+  it('a tap on a link browses without choosing a sentence', () => {
     const { page, section } = open();
     page.send({ kind: 'tapLock', on: true });
     const event = page.click(section, section.document.getElementById('link'));
     expect({ followed: page.followed, taps: taps(page), following: following(page), defaultPrevented: event.defaultPrevented })
-      .toEqual({ followed: [], taps: [], following: [], defaultPrevented: true });
+      .toEqual({ followed: ['/OEBPS/ch7.xhtml#x'], taps: [], following: [false], defaultPrevented: true });
   });
 
   it('with the Player collapsed, neither a tap on text nor one on a link does anything', () => {
@@ -85,7 +84,7 @@ describe('with the Tap Lock off again', () => {
 /**
  * **What a locked tap leaves in the Debug Log (#336).** A Debug Mode build's
  * program says, as a `[renderer]` line, each tap the lock kept from acting: one
- * on the words, naming the Block, and one on a link. A tap on blank space would
+ * on the words, naming the Block. A tap on blank space would
  * have done nothing anyway, so it says nothing; and the plain program, as every
  * build without Debug Mode has it, says nothing at all (ADR 0054).
  */
@@ -106,11 +105,11 @@ describe('the Debug Log under the Tap Lock', () => {
     expect({ lines: lines(page), taps: taps(page) }).toEqual({ lines: ['a tap on block 5.0 did nothing: the Tap Lock is on'], taps: [] });
   });
 
-  it('says a locked tap on a link was not followed', () => {
+  it('writes no lock diagnostic when a link is followed', () => {
     const { page, section } = opened(true);
     page.send({ kind: 'tapLock', on: true });
     page.click(section, section.document.getElementById('link'));
-    expect({ lines: lines(page), followed: page.followed }).toEqual({ lines: ['a tap on a link did nothing: the Tap Lock is on'], followed: [] });
+    expect({ lines: lines(page), followed: page.followed }).toEqual({ lines: [], followed: ['/OEBPS/ch7.xhtml#x'] });
   });
 
   it('says nothing for a locked tap on blank space, which would have done nothing anyway', () => {

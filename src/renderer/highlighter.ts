@@ -61,7 +61,7 @@
  *   Block's id and the offset within it cross the bridge, and the app turns that
  *   into an Utterance to read from (ADR 0020). It is a `click` and not a long
  *   press, for the reason `SELECTABLE` below exists. Under the Tap Lock
- *   ('tapLock', #325) no tap acts, on text or on a link.
+ *   ('tapLock', #325, #423) tapping text cannot select the sentence for speech.
  * - **The clock between corrections.** One position correction arrives about once
  *   a second; `requestAnimationFrame` interpolates against a start time in
  *   between. Nothing crosses the bridge per word (ADR 0005).
@@ -1343,8 +1343,7 @@ ${constants}
   /* The player is collapsed and the page only follows (#71): no finger moves it
      and none starts Browsing. See the 'followOnly' message. */
   var followOnly = false;
-  /* The Tap Lock (#325): a tap on the page does nothing, on text or on a link.
-     See the 'tapLock' message, tapped() and linkHeld(). */
+  /* Tap Lock protects the sentence selected for speech (#423). */
   var tapLock = false;
   /* What a tap the lock kept from acting leaves behind, given what it would
      have done: nothing here, and a \`[renderer]\` line where Debug Mode's
@@ -1955,8 +1954,7 @@ ${constants}
     /* Under the Tap Lock a tap on the words is nothing (#325). Asked only
        here, once the tap has found the Block it would read, so that what the
        lock kept from reading is said and a tap on blank space, which reads
-       nothing anyway, is not (#336). Nothing above acts on the page: a link
-       never gets here under the lock, linkHeld() having stopped it. */
+       nothing anyway, is not (#336). */
     if (tapLock) {
       lockedTap('block ' + place.block);
       return;
@@ -2021,10 +2019,32 @@ ${constants}
      link: stopping it there keeps that handler from running, and cancelling
      it keeps the link's own navigation from the section's frame. Stopped, it
      no longer reaches tapped() as it bubbles back, so it is handed there. */
+  function openIllustration(event) {
+    var node = event.target;
+    if (!node || !node.closest || lookupHeld || Date.now() < suppressTapUntil) return;
+    var picture = node.closest('img, svg');
+    if (!picture) return;
+    var src;
+    if (picture.localName === 'img') {
+      src = picture.currentSrc || picture.src;
+    } else {
+      // EPUB covers often wrap a single raster inside an SVG viewport.
+      var embedded = picture.querySelector('image');
+      if (embedded && !picture.querySelector('path, text, rect, circle, ellipse, polygon, polyline, line, use, image ~ image')) {
+        src = new URL(embedded.href.baseVal, picture.baseURI).href;
+      } else {
+        src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(picture));
+      }
+    }
+    if (!src) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    post({ type: 'openreader:illustration', src: src });
+  }
   // Capture a tap on a painted text fragment before the book's link handler.
   // A caret alone snaps to nearby words, even across the edge of a short line.
   function openTappedHighlight(event) {
-    if (!lookupEnabled || tapLock || lookupHeld || Date.now() < suppressTapUntil) return;
+    if (!lookupEnabled || lookupHeld || Date.now() < suppressTapUntil) return;
     var doc = event.currentTarget;
     var marks = savedRanges.get(doc);
     if (!marks || !marks.length) return;
@@ -2061,13 +2081,10 @@ ${constants}
     postSelection(text, multiple, false, hit.mark.hasNote ? 'note' : 'highlight');
   }
   function linkHeld(event) {
-    if ((!followOnly && !tapLock) || !linkOf(event.target)) return;
+    if (!followOnly || !linkOf(event.target)) return;
     event.preventDefault();
     event.stopPropagation();
-    /* Under the Tap Lock (#325) a link is not followed and its line is not
-       read either: the tap does nothing at all. */
-    if (tapLock) lockedTap('a link');
-    else tapped(event);
+    tapped(event);
   }
 
   /* A finger dragging the page is Browsing too (#52): the page goes where the
@@ -2199,6 +2216,7 @@ ${constants}
        act on, and this function is already the one place that runs once per
        document. A document epub.js destroys takes its listener with it. */
     contents.document.addEventListener('click', tapped, false);
+    contents.document.addEventListener('click', openIllustration, true);
     contents.document.addEventListener('click', openTappedHighlight, true);
     contents.document.addEventListener('click', linkHeld, true);
     contents.document.addEventListener('selectionchange', selectionChanged);

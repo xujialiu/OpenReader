@@ -24,6 +24,8 @@ import { afterEach, beforeEach, vi } from 'vitest';
 // The saved-highlight store uses Expo's synchronous SQLite API. Host tests
 // execute its real SQL against an isolated in-memory SQLite database.
 vi.mock('expo-sqlite', () => import('./sqlite-sync'));
+// Native WebKit is exercised on the device. Reader host tests mount its React boundary.
+vi.mock('react-native-webview', () => ({ default: 'WebView' }));
 
 const forbidden: typeof fetch = (input) => {
   const target = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;

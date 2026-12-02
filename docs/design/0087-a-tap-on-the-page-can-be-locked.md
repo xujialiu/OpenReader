@@ -14,21 +14,20 @@ it changes nothing. One tap closes it and draws it in the colour of the app's
 checks, the colour the owner chose for the spoken word; the next tap opens it
 again. Nothing asks for confirmation.
 
-While it is closed, a tap on the page does nothing:
+The closed padlock protects the sentence being read. A thumb brushing the text
+while the book is playing leaves the voice on its sentence. While paused, the
+same tap leaves the next Play at the sentence already chosen. This also applies
+with the player folded away.
 
-- **A tap on the words does not move the reading**, whether the book is being
-  read or is paused. Paused, it does not change where Play starts either.
-- **A tap on a link in the book does not take the page away.** The page stays
-  where it is, and the reading does not move.
-- **The same holds with the player folded away** to its one round button,
-  where a tap on the words would otherwise read from there.
+The reader can still browse the book while listening. A tap on a text link
+follows it. A tap on an illustration opens the picture, including when the
+picture is itself a link. A tap on a Saved Highlight opens the passage or its
+Note. A long press still selects text for highlighting, word lookup or
+translation. These actions have their usual effect with the padlock closed.
 
-Two things still work, because neither is a tap:
-
-- **Dragging the page** to look further on or back. The reading stays where it
-  is, as it always has, and the M beside the voice's name brings the page back.
-- **Pressing on a word to look it up** or to translate a passage. Looking up
-  has its own switch in Settings for anyone who wants it off.
+These browsing actions also work when the locked Player is folded away. Closing
+a picture during speech brings the page back to the sentence being read.
+[Full-screen illustrations](0095-full-screen-illustrations.md) describes the gestures.
 
 The lock is for one visit to the book. It stays closed while the owner stays
 in the reader, with the screen locked or the app in the background in between,
@@ -68,8 +67,8 @@ the same for the words, when the owner says so.
 - **A strip of the page shows under the card.** Part of a line of the book
   can be seen in the gap between the card and the home bar. No sentence is
   read there: the line being spoken is held above the card.
-- **With the player folded away, a locked tap does nothing and nothing says
-  why.** The round button left on the page shows only whether the book is
+- **With the player folded away, tapping body text gives no feedback about
+  the lock.** The round button left on the page shows only whether the book is
   being read. To see the lock, the owner opens the player.
 - **Locked, the only way to point the reading at a sentence is the player**:
   the sentence and paragraph buttons, and the contents.
@@ -86,9 +85,9 @@ the same for the words, when the owner says so.
   player already stops dragging. A drag or a press on a word is deliberate in a
   way a brushed tap is not, and the owner wanted to keep reading ahead and
   looking words up while listening.
-- **Locking only the words, and still following links.** A tap on a link is a
-  tap, and a link followed by accident takes the page somewhere else just as
-  surely. A lock that lets some taps through is not one.
+- **Blocking links under the lock**, as the first version did, prevented a
+  listener from following a reference while the voice carried on. Protecting
+  the spoken sentence leaves room to explore another passage.
 - **A mark on the folded player's round button, or a flash where a locked tap
   lands.** The lock is said once, by the padlock. The round button says one
   thing, whether the book is being read, and a flash would be a second way of

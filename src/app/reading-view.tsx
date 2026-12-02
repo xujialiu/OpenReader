@@ -41,6 +41,8 @@ import { useLookup } from './use-lookup';
  */
 
 
+import { illustrationSource } from './illustration-page';
+import { IllustrationView, type OpenIllustration } from './illustration-view';
 import { Reader, useReader } from '@epubjs-react-native/core';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, type LayoutChangeEvent, StyleSheet, Text, View } from 'react-native';
@@ -62,7 +64,7 @@ import type { OpenDocument } from './document';
 import { useDocumentCover } from './document-cover';
 import { downloadedRows } from './download-rows';
 import { Player } from './player';
-import { useReaderFileSystem } from './reader-file-system';
+import { prepareIllustrationPage, useReaderFileSystem } from './reader-file-system';
 import { useShell } from './routes';
 import { type AppSettings, NO_PROVIDER_SENTENCE, PROVIDER_LABELS, readiness, readinessNote } from './settings';
 import { TEXT } from './text-styles';
@@ -290,7 +292,22 @@ export function ReadingView({
   /** Where the Reading reports the Sleep Timer's pause (#326); filled in beside the timer below. */
   const sleptRef = useRef<() => void>(() => {});
   const onSlept = useCallback(() => sleptRef.current(), []);
-  const reading = useReading(settings, { hasKey: keyPresence.state === 'held', writtenAt: credentialsWrittenAt }, position, document.identity.id, onStopped, onSpeech, onSlept, onPointed);
+  const [illustration, setIllustration] = useState<OpenIllustration | null>(null);
+  const [illustrationError, setIllustrationError] = useState(false);
+  const showIllustration = useCallback((source: string) => {
+    const root = fileSystem.publicationRoot;
+    if (!shown || !root || !fileSystem.documentDirectory) return;
+    const src = illustrationSource(source, root);
+    try {
+      if (!src) throw new Error('Unavailable image');
+      const page = prepareIllustrationPage(fileSystem.documentDirectory);
+      setIllustrationError(false);
+      setIllustration({ page, root, src });
+    } catch {
+      setIllustrationError(true);
+    }
+  }, [fileSystem, shown]);
+  const reading = useReading(settings, { hasKey: keyPresence.state === 'held', writtenAt: credentialsWrittenAt }, position, document.identity.id, onStopped, onSpeech, onSlept, onPointed, showIllustration);
   /** The lookup's pause is this screen's `pause`, defined below (#216). */
   const pauseRef = useRef<() => void>(() => {});
   const pauseForLookup = useCallback(() => pauseRef.current(), []);
@@ -333,6 +350,8 @@ export function ReadingView({
     // eslint-disable-next-line react-hooks/set-state-in-effect
     closeContents();
     setVoicesOpen(false);
+    setIllustration(null);
+    setIllustrationError(false);
   }, [shown, closeHighlights, closeContents]);
   /** Down to the Reading Button, or the whole strip and the navigation bar with it (#67). Here rather than in the player because pausing re-opens both, and the pause is this screen's. */
   const [collapsed, setCollapsed] = useState(false);
@@ -725,8 +744,9 @@ export function ReadingView({
     if (status.note) say(status.note, true);
     if (inventoryProblem) say(`Saved audio could not be checked: ${inventoryProblem}`, true);
     if (status.voiceError && !voicesOpen) say(status.voiceError, true);
+    if (illustrationError) said.push({ said: 'This illustration could not be opened.', attention: true });
     return said;
-  }, [sayWhatIsMissing, ready, settings.provider, keyPresence, displayError, status, voicesOpen, savedVoice, inventoryProblem]);
+  }, [illustrationError, sayWhatIsMissing, ready, settings.provider, keyPresence, displayError, status, voicesOpen, savedVoice, inventoryProblem]);
 
   /**
    * Whether the player is shown in full, and with it the navigation bar (#67).
@@ -742,18 +762,6 @@ export function ReadingView({
   const setBar = reading.bridge.setBar;
   useEffect(() => { setBar(chrome ? barHeight : 0, barHeight); }, [chrome, barHeight, setBar]);
   /**
-   * The player down to the Reading Button (#67), which is exactly when it draws
-   * no note and the bar is hidden (`chrome` above), and then the page only
-   * follows (#71, ADR 0050): the collapsed player has no M to bring a browsed
-   * page back with, so no finger may take it away, and one already taken comes
-   * back as it collapses. The Reading Button only opens the player, which ends
-   * it.
-   */
-  const followOnly = !chrome;
-  useEffect(() => {
-    reading.bridge.setFollowOnly(followOnly);
-  }, [reading.bridge, followOnly]);
-  /**
    * The **Tap Lock** (CONTEXT.md, #325, ADR 0087): this visit's, not a setting
    * (#336). A view is mounted for each Document and each launch, so the lock
    * starts off with every one of them; leaving the Reader turns it off, also
@@ -762,6 +770,11 @@ export function ReadingView({
    * with it. The page is told, and told again by the bridge when it opens again.
    */
   const [tapLock, setTapLock] = useState(false);
+  // A locked Reading allows Browsing even with the Player folded away (#423).
+  const followOnly = !chrome && !tapLock;
+  useEffect(() => {
+    reading.bridge.setFollowOnly(followOnly);
+  }, [reading.bridge, followOnly]);
   const chooseTapLock = useCallback((on: boolean) => {
     debugLog('reading', `tap lock ${on ? 'on' : 'off'}`);
     setTapLock(on);
@@ -934,6 +947,10 @@ export function ReadingView({
         )}
       </View>
 
+      {shown && illustration ? <IllustrationView image={illustration} onClose={() => {
+        setIllustration(null);
+        if (status.playing || status.buffering) reading.returnToReading();
+      }} /> : null}
       {!lookup.selection ? <Player
         settings={settings}
         playing={status.playing || awaitingSync}

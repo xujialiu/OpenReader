@@ -8,6 +8,8 @@ _The product argument is
 [design 0087](../design/0087-a-tap-on-the-page-can-be-locked.md). Issues #325
 and #336._
 
+The revised [product decision](../design/0087-a-tap-on-the-page-can-be-locked.md) narrows the lock to sentence selection for speech. Under [issue #423](https://github.com/xujialiu/OpenReader/issues/423), only the sentence-selection handler checks this flag. The locked Player allows Browsing even when collapsed. The two-guard implementation below records the original behavior.
+
 ## What was done
 
 - **The reader's own state, for one visit (#336).** `ReadingView` holds it

@@ -1315,11 +1315,8 @@ describe('tapping a word reads from there, and it is a tap (ADR 0020)', () => {
     pin(fn(program, 'linkOf'), "return href.indexOf('mailto:') === 0 || href.indexOf('://') > -1 ? null : at;", 'highlighter.ts, function linkOf');
     // Heard as the click goes down, so that it runs before epub.js's onclick on the link.
     pin(fn(program, 'adopt'), "contents.document.addEventListener('click', linkHeld, true);", 'highlighter.ts, function adopt');
-    pin(fn(program, 'linkHeld'), 'if ((!followOnly && !tapLock) || !linkOf(event.target)) return;', 'highlighter.ts, function linkHeld');
-    // Under the Tap Lock (#325) a stopped link reads nothing either, and says so
-    // in Debug Mode (#336); run in tap-lock.test.ts.
-    pin(fn(program, 'linkHeld'), "if (tapLock) lockedTap('a link');", 'highlighter.ts, function linkHeld');
-    pin(fn(program, 'linkHeld'), 'else tapped(event);', 'highlighter.ts, function linkHeld');
+    pin(fn(program, 'linkHeld'), 'if (!followOnly || !linkOf(event.target)) return;', 'highlighter.ts, function linkHeld');
+    pin(fn(program, 'linkHeld'), 'tapped(event);', 'highlighter.ts, function linkHeld');
     // The lock is asked once the tap has found its Block, so a locked tap on
     // blank space is not said to have been kept from anything (#336), and
     // before the tap is posted, so a locked tap posts nothing (#325).
@@ -1405,6 +1402,15 @@ describe('a resize must not be able to lose the page (ADR 0011)', () => {
 });
 
 describe('what was read out of @epubjs-react-native/core rather than its documentation', () => {
+  it('caps reflowable images and SVGs at their local containing block as well as the column (#422)', () => {
+    for (const build of ['commonjs', 'module']) {
+      const source = readFileSync(new URL(`../../node_modules/@epubjs-react-native/core/lib/${build}/epubjs.js`, import.meta.url), 'utf8');
+      const adjust = source.slice(source.indexOf('adjustImages(t) {'), source.indexOf('getContents() {', source.indexOf('adjustImages(t) {')));
+      expect(adjust).toContain('"min(100%, " + (this._layout.columnWidth - n) + "px)"');
+      expect(adjust.match(/"max-width": maxWidth/g)).toHaveLength(2);
+    }
+  });
+
   it('still forwards the parsed object, not the WebView event', () => {
     // `onWebViewMessage?: (event: any) => void` and the parameter is called `event`,
     // but `View.js` parses the payload first and hands over the object. `asMessage`
@@ -2062,7 +2068,7 @@ describe('A or M, and M bringing the page back (#71, #53, ADR 0050)', () => {
     const view = appCode('reading-view.tsx');
     // Exactly while the Reading Button is shown (#67's `chrome` is its negation).
     pin(view, 'const chrome = !(collapsed && notes.length === 0);', 'reading-view.tsx');
-    pin(view, 'const followOnly = !chrome;', 'reading-view.tsx');
+    pin(view, 'const followOnly = !chrome && !tapLock;', 'reading-view.tsx');
     pin(view, 'reading.bridge.setFollowOnly(followOnly);', 'reading-view.tsx');
   });
 });

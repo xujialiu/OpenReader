@@ -18,8 +18,9 @@ Harness: `{"do":"taplock","on":true}`; `say` prints `tapLock=…`. Real touches:
 `ax.py touch 'Lock Taps'` / `'Unlock Taps'`, read back from the tree each time.
 Tap text and a link with `ax.py`, locked and unlocked, open and collapsed, and
 read `[reading] seek to utterance N` in the Debug Log: a locked tap writes none,
-and writes `[renderer] a tap on block B did nothing: the Tap Lock is on` (or
-`a tap on a link`) instead; a locked tap on blank space writes neither.
+and a tap on body text writes `[renderer] a tap on block B did nothing: the Tap Lock is on`.
+With the Player open, a locked text link follows its target, a Saved Highlight
+opens and an illustration opens full screen. None selects a sentence for speech.
 A drag still turns A to M; a long press still opens a lookup.
 
 The page's text is not in the accessibility tree: `ax.py` touches the Player's buttons, not a

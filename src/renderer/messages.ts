@@ -51,6 +51,7 @@ export const DOCUMENT_MESSAGE = 'openreader:document';
 
 /** The `type` of the tap message. Same constraint. */
 export const TAP_MESSAGE = 'openreader:tap';
+export const ILLUSTRATION_MESSAGE = 'openreader:illustration';
 
 /** The `type` of the message saying whether the page follows the reading. Same constraint. */
 export const FOLLOWING_STATE_MESSAGE = 'openreader:following';
@@ -301,6 +302,7 @@ export type WebViewMessage =
   | ProblemMessage
   | TextErrorMessage
   | TapMessage
+  | { type: typeof ILLUSTRATION_MESSAGE; src: string }
   | SelectionMessage
   | RendererMessage
   | ProbeMessage;
@@ -774,6 +776,8 @@ export function readWebViewMessage(event: unknown): WebViewMessage | null {
       return isIndex(event.sectionIndex) && typeof event.detail === 'string' ? (event as unknown as TextErrorMessage) : null;
     case PROBLEM_MESSAGE:
       return typeof event.utterance === 'number' && typeof event.detail === 'string' ? (event as unknown as ProblemMessage) : null;
+    case ILLUSTRATION_MESSAGE:
+      return typeof event.src === 'string' && event.src.length > 0 ? { type: ILLUSTRATION_MESSAGE, src: event.src } : null;
     case TAP_MESSAGE:
       return typeof event.block === 'string' && isIndex(event.offset) ? (event as unknown as TapMessage) : null;
     case SELECTION_MESSAGE: {
