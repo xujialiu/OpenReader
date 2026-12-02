@@ -103,6 +103,7 @@ import { isPixelSize, PLAIN_BODY_TEXT_SIZE } from './body-text';
 import { EPUB_GUARDS_SOURCE } from './epub-guards';
 import { BAKED_LINE_POSITION, BAKED_SCROLLING, GLIDE_SOURCE } from './glide';
 import { DEFAULT_HIGHLIGHT_COLOURS, type HighlightColours, readHighlightColours, rgba } from './highlight-colours';
+import { REMOVE_BOOK_INDENTS_CSS } from './book-indents';
 import { DEFAULT_MARGIN, type MarginSetting, marginCssValue } from './margins';
 import type { HighlightMessage } from './messages';
 import { BLOCKS_MESSAGE, DOCUMENT_MESSAGE, FOLLOWING_STATE_MESSAGE, PROBLEM_MESSAGE, RENDERER_MESSAGE, SELECTION_MESSAGE, TAP_MESSAGE } from './messages';
@@ -268,6 +269,7 @@ export interface Appearance extends MarginSetting {
   font: ReadingFont | null;
   size: FontSize;
   lineSpacing: LineSpacing;
+  removeBookIndents: boolean;
   textAlignment: TextAlignment;
   highlight: HighlightColours;
 }
@@ -275,7 +277,7 @@ export interface Appearance extends MarginSetting {
 /** New installations: original font, 24-point text at 1.5×, 5% per-side Margins,
  * justified body text and Blue highlights. Saved point margins migrate only
  * after the first visible reader supplies its actual width (#344). */
-export const DEFAULT_APPEARANCE: Appearance = { font: null, size: 24, lineSpacing: 1.5, margins: DEFAULT_MARGIN, marginsUnit: 'percent', textAlignment: 'justify', highlight: DEFAULT_HIGHLIGHT_COLOURS };
+export const DEFAULT_APPEARANCE: Appearance = { font: null, size: 24, lineSpacing: 1.5, removeBookIndents: false, margins: DEFAULT_MARGIN, marginsUnit: 'percent', textAlignment: 'justify', highlight: DEFAULT_HIGHLIGHT_COLOURS };
 
 /** A quarter to four times, whatever the two numbers were: a measurement gone wrong must not make a book unreadable. */
 const MIN_PERCENT = 25;
@@ -379,7 +381,7 @@ export function appearanceCss(appearance: Appearance, bodyTextSize?: number | nu
   css +=
     'body { margin-left: 0 !important; margin-right: 0 !important; ' +
     'padding-left: ' + margins + ' !important; padding-right: ' + margins + ' !important; }\n';
-  return css;
+  return appearance.removeBookIndents ? css + REMOVE_BOOK_INDENTS_CSS : css;
 }
 
 /** Light or dark, once the owner's setting and the system's have been resolved into one (`settings.ts`'s `resolveTheme`). */
@@ -2193,6 +2195,18 @@ ${constants}
      has nothing new in it, and a re-render is a *different* document. */
   function adopt(contents) {
     if (maps.has(contents.document)) return;
+    var index = contents.sectionIndex;
+    var section = null;
+    try {
+      section = book.spine.get(index);
+    } catch (error) {
+      section = null;
+    }
+    if (section && section.reconcileLayoutSettings && rendition.settings && rendition.settings.globalLayoutProperties) {
+      if (section.reconcileLayoutSettings(rendition.settings.globalLayoutProperties).layout === 'pre-paginated') {
+        contents.document.documentElement.setAttribute('data-openreader-fixed-layout', '');
+      }
+    }
     ensureStyle(contents.document);
     /* Once per document, beside the stylesheet and for the same reason: a
        ::highlight() rule and a tap listener both have to live in the document they
@@ -2215,13 +2229,6 @@ ${constants}
     contents.document.addEventListener('mousedown', forgetResizeAnchor, { passive: true });
     contents.document.addEventListener('keydown', forgetResizeAnchor);
 
-    var index = contents.sectionIndex;
-    var section = null;
-    try {
-      section = book.spine.get(index);
-    } catch (error) {
-      section = null;
-    }
     var href = section && section.href ? section.href : String(index);
 
     var previous = bySection.get(index);

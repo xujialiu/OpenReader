@@ -312,8 +312,14 @@ _Avoid_: paragraph spacing, leading
 **Margins**:
 The owner's chosen share of the available reading window's width left empty
 on each side of a document's body text, equal on both sides. A document's
-internal indents, such as quotations and lists, come on top of it.
+internal indents, such as quotations and lists, come on top of it by default.
 _Avoid_: padding, gutter, side space, inset, page margin
+
+**Remove book indents**:
+An Appearance choice that brings indented content out to the reader’s Margins.
+Nested lists keep a small step between levels. The choice applies to the
+Documents on this device.
+_Avoid_: zero margins, flatten pages
 
 **Text Alignment**:
 How the lines of body text meet the margins: flush with both, or with the left

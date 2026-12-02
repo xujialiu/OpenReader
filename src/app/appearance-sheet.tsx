@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Pressable, StyleSheet, Switch, Text, useWindowDimensions, View } from 'react-native';
 import { type Appearance, LINE_SPACINGS, type LineSpacing, READING_FONTS, stepFontSize, stepMargins, TEXT_ALIGNMENTS, type TextAlignment } from '../renderer/highlighter';
 import { type Choice, INK, useAccent } from './controls';
 import { Drawer, DrawerChevron, DrawerMenuRow, DrawerRow, DrawerRowText, DrawerRowValue, DrawerScroll, useDrawerColours } from './drawer';
@@ -93,6 +93,10 @@ export function AppearanceControls({ appearance, onChange, onFonts, onHighlight,
     <StepperRow label="Margins" name="margins" value={appearance.margins} step={stepMargins}
       suffix={appearance.marginsUnit === 'points' ? ' pt' : '%'} repeat active={active && appearance.marginsUnit !== 'points'}
       onStep={(margins) => onChange({ ...appearance, margins, marginsUnit: 'percent' })} />
+    <DrawerRow accessory={<Switch accessibilityLabel="Remove book indents" value={appearance.removeBookIndents}
+      onValueChange={(removeBookIndents) => onChange({ ...appearance, removeBookIndents })} />}>
+      <DrawerRowText>Remove book indents</DrawerRowText>
+    </DrawerRow>
     {/* The system's own menu (ADR 0035), in the drawer's menu row, which is set in to its words so the drawer stays on screen while the menu is open (#117). */}
     <DrawerMenuRow label="Alignment" choices={ALIGNMENT_CHOICES} chosen={appearance.textAlignment}
       onChoose={(textAlignment) => onChange({ ...appearance, textAlignment })} />

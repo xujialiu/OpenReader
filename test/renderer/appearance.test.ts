@@ -72,7 +72,7 @@ describe('Font Size', () => {
 describe('Appearance as a stylesheet', () => {
   it('starts every Document at 24 with 5% Margins and justified body text', () => {
     // The font still starts on the Document's own; size/alignment/margins do not.
-    expect(DEFAULT_APPEARANCE).toEqual({ font: null, size: 24, lineSpacing: 1.5, margins: 5, marginsUnit: 'percent', textAlignment: 'justify', highlight: DEFAULT_HIGHLIGHT_COLOURS });
+    expect(DEFAULT_APPEARANCE).toEqual({ font: null, size: 24, lineSpacing: 1.5, removeBookIndents: false, margins: 5, marginsUnit: 'percent', textAlignment: 'justify', highlight: DEFAULT_HIGHLIGHT_COLOURS });
     expect(appearanceCss(DEFAULT_APPEARANCE, 16)).toBe(
       'html, body, body * { -webkit-text-size-adjust: 150% !important; }\n' +
         'html, body, body * { text-size-adjust: 150% !important; }\n' +
@@ -132,7 +132,7 @@ describe('Appearance as a stylesheet', () => {
         for (const margins of MARGINS) {
           for (const textAlignment of TEXT_ALIGNMENTS) {
             for (const bodyTextSize of [16, 12, 10, 20, 32, 4, 100, Number.NaN]) {
-              const css = appearanceCss({ font, size, margins, lineSpacing: 'original', textAlignment, highlight: DEFAULT_HIGHLIGHT_COLOURS }, bodyTextSize);
+              const css = appearanceCss({ ...DEFAULT_APPEARANCE, font, size, margins, lineSpacing: 'original', textAlignment, highlight: DEFAULT_HIGHLIGHT_COLOURS }, bodyTextSize);
               expect(css).not.toMatch(/user-select|touch-callout|::highlight/);
               // And only the properties there are, each in a rule of its own, the
               // alignment exactly one of its two rules and the Margins one of theirs.
@@ -237,7 +237,7 @@ describe('Text Alignment', () => {
     expect(appearanceCss({ ...DEFAULT_APPEARANCE, textAlignment: 'left' }, 16)).toContain(aligned('start'));
     // One rule either way, and after the font's, so the font rule above it is
     // unchanged by the choice.
-    const css = appearanceCss({ font: 'georgia', size: 16, lineSpacing: 1, margins: 16, textAlignment: 'left', highlight: DEFAULT_HIGHLIGHT_COLOURS }, 16);
+    const css = appearanceCss({ ...DEFAULT_APPEARANCE, font: 'georgia', size: 16, lineSpacing: 1, margins: 16, textAlignment: 'left', highlight: DEFAULT_HIGHLIGHT_COLOURS }, 16);
     expect(css.split('\n').filter(line => line.startsWith('body *:not('))).toHaveLength(1);
     expect(css.indexOf('text-align:')).toBeGreaterThan(css.indexOf('font-family:'));
   });

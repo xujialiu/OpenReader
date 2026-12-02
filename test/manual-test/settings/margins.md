@@ -230,3 +230,9 @@ outside some rows. The highlighted sentence stayed at y 418.3 at 8, 16 and 48.
 That established the old point rule, not percentage behavior on an iPad. Its
 migration and default-16 observations belong to that earlier implementation.
 `../kit/ink.py` still measures screenshot ink, not CSS boxes or input success.
+
+## Remove book indents
+
+On a portrait iPhone, open Kanski Chapter 16 at Figure 16.1. Set Margins to 5% and record the available width, body padding, image width and caption width. In Appearance, toggle **Remove book indents** below Margins. The image and caption should extend to the text margins, the body padding should retain its previous value, and turning the switch off should restore both widths. Reopen the app with the switch on and check it in another Document.
+
+For list depth, use six numbered or bulleted lists nested inside one another. Relative to the outermost list, their content starts at 0, 8, 16, 24, 24 and 24 CSS pixels. Check that the markers keep their original types. Check a paragraph in a table cell and a preformatted code block for their original alignment, and a fixed-layout page for its original placement.
