@@ -271,7 +271,13 @@ export function LibraryScreen({ navigation, route }: ScreenProps<'Library' | 'Fo
           selected={selection.active ? selectedKeys.has(targetKey(rowTarget(item))) : undefined}
           onPress={sweep.guard(() => {
             if (selection.active) selection.toggle(rowTarget(item));
-            else { search.openingResult(item.entry.id); navigation.navigate('Reader', { id: item.entry.id }); }
+            else {
+              setAdding(false);
+              setActions(null);
+              setFolderActions(null);
+              search.openingResult(item.entry.id);
+              navigation.navigate('Reader', { id: item.entry.id });
+            }
           })} onActions={() => setActions(item.entry)} />}
       ListHeaderComponent={problem || library.note || busy ? <View style={styles.banner}>
         {problem ? <Note attention>{problem}</Note> : null}
