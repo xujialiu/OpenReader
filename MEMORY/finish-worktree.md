@@ -30,17 +30,7 @@ result first.
    their state even if `Closes #N` closed them automatically. Findings deferred
    to another task stay open. This ordering overrides the usual close-on-commit
    rule for this workflow.
-5. **Release.** Preserve useful verification results in committed test records
-   or issue comments before deleting scratch artifacts. Release everything
-   this session created through `resource-cleaner`, following [cleanup.md](cleanup.md):
-   Metro and helper processes, session-created simulators, build output, generated native
-   directories and temporary files. Merge accepted sub-worktrees, stop any
-   processes using them, then remove them and delete their merged branches.
-   Resources belonging to other live sessions, pre-existing simulators and
-   shared services stay untouched. The owner's Orca worktree remains theirs
-   to delete; report when it is safe to remove. Retain artifacts still needed
-   for review and unmerged work. After the cleaner returns, retire its own
-   workspace and include it in the release report.
+5. **Release.** The parent follows the [direct release procedure](cleanup.md) under the existing finish authorization. Keep accepted evidence, release the session’s resources, retire merged child checkouts, and report when the owner can delete the main Orca worktree.
 
 The final report names the published commit, verification outcome, closed and
 still-open issues, and resources removed or retained with a reason. Under this

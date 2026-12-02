@@ -6,7 +6,7 @@ Release identity-only work on accepted source follows
 acceptance rather than dispatching installer/tester roles or creating a
 simulator delivery solely for publication.
 
-The parent serially dispatches three roles. Each role has one shared workflow
+The parent dispatches the installer, then the tester. The parent performs routine cleanup. Each delegated role has one shared workflow
 under `.agents/`; the definitions under `.codex/agents/`, `.claude/agents/` and
 `.pi/agents/` select the harness's model and effort and point to that workflow.
 Start with those settings. For a GLM quota error, follow the [subagent model fallback](../../.agents/README.md#glm-quota-fallback). Report other model availability failures.
@@ -15,7 +15,7 @@ Start with those settings. For a GLM quota error, follow the [subagent model fal
 | --- | --- | --- |
 | [app-installer](../../.agents/app-installer.md) | Prepare, build, install and launch OpenReader on the specified simulator | Source identity, build/install/launch results, visible version and runtime connection |
 | [app-tester](../../.agents/app-tester.md) | Verify the changed behavior on the relevant iPhone, iPad and Mac targets | PASS, FAIL or BLOCKED, with raw assertions and coverage limits |
-| [resource-cleaner](../../.agents/resource-cleaner.md) | Release authorized session resources after the work is complete | Resources removed or retained, ownership evidence and blockers |
+| [resource-cleaner](../../.agents/resource-cleaner.md) | Handle an exceptional delegated release under [the cleanup criteria](../../MEMORY/cleanup.md#when-a-worker-is-needed) | Resources removed or retained, ownership evidence and blockers |
 
 When the owner asks for direct installation, the parent takes over the installer role. Stop any active installer worker and continue from its attempt, ledger and receipts. The same verification and delivery requirements apply.
 
@@ -88,21 +88,4 @@ and its Metro running when needed.
 
 ## Release after acceptance and authorization
 
-At ordinary completed-and-committed task completion, the parent offers release
-versus retaining the inspection environment through the harness's question
-tool. An explicit cleanup request or `finish worktree` already authorizes
-release. Follow [cleanup.md](../../MEMORY/cleanup.md) and the
-[finish-worktree ordering](../../MEMORY/finish-worktree.md).
-
-Before dispatching `resource-cleaner`, record verification results in test
-records or issue comments, keep [raw evidence](../../MEMORY/documentation.md#evidence)
-for review, and pass the authorization, ledger, retained
-artifact paths and accepted/merged sub-worktrees. Raw screenshots, logs and
-reports still needed for review stay available; unmerged work stays intact.
-Stop resource consumers before removing their directories. The cleaner reports
-uncertain ownership or an active consumer as a blocker rather than forcing
-release.
-
-The cleaner keeps its own active workspace until it returns. The parent then
-retires that workspace under the sub-worktree rules and reports all resources
-removed or retained. The owner controls deletion of the main Orca worktree.
+The parent applies the authorization and [direct release procedure](../../MEMORY/cleanup.md) using the installation and testing ledger. Keep the installer and tester receipts and any raw evidence still needed for review. For `finish worktree`, release follows publication and issue closure. The cleanup guide defines the cases that need a worker and the handoff for each.

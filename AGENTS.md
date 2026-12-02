@@ -6,13 +6,17 @@ Read the exact versioned docs at https://docs.expo.dev/versions/v58.0.0/ before 
 
 Put each decision that is the owner's — a choice in a grilling round, a batch's acceptance, a finding that changes the plan — to them as a question they answer by choosing, through the harness's question tool (`AskUserQuestion` in Claude Code), with the recommended option first. The reasoning goes in the reply above the question. A custom answer is the decision it states, and it often differs from every option offered.
 
+# Command execution
+
+Use the harness’s private shell for repository and cleanup commands. Typing, pasting, or changing settings in the owner’s open IDE or terminal requires an explicit request to operate that window. A worker whose private shell fails returns its error, completed actions and remaining work to the parent.
+
 # Sub-worktrees
 
 The owner manages the Orca worktrees; you manage the sub-worktrees of the one you run in. A sub-worktree is a worktree you create for another agent, or for a second branch of your own work:
 
 - **Where**: only `./.worktrees/<name>` of the worktree you run in, on branch `<your-branch>--<name>` cut from your branch's HEAD (`git worktree add -b <your-branch>--<name> .worktrees/<name>`). An agent you delegate to works in the sub-worktree you give it as its `cwd` (MEMORY/delegation.md).
 - **Announce**: in your next reply, one line: its path, its branch, who works in it.
-- **Set up**: `npm ci` in it; it shares no `node_modules`.
+- **Set up**: each checkout has its own `node_modules`. Run `npm ci` for project work. An explicitly delegated shell-only cleanup needs only system tools.
 - **Accept**: merge its branch into yours, never into `main`. Then remove it (`git worktree remove`, delete its branch) and say so. An unmerged one stays.
 - **Before your own worktree is done**: `./.worktrees/` is empty, or each one left is listed with why. Deleting your worktree deletes them.
 
@@ -26,12 +30,12 @@ Each file under `MEMORY/` holds the rules for one kind of work. Read it in full 
 - **Interface** — [MEMORY/interface.md](MEMORY/interface.md): before adding or changing any text, screen, control or drawer the owner sees.
 - **Documentation** — [MEMORY/documentation.md](MEMORY/documentation.md): before saving evidence, writing to `docs/design/`, `docs/adr/`, a guide in `docs/`, `notes/`, `CONTEXT.md` or `README.md`, or when a term or decision changes.
 - **Delegation** — [MEMORY/delegation.md](MEMORY/delegation.md): before handing work to another agent, waiting on one, or running work in parallel.
-- **App workflow** — [docs/agents/app-workflow.md](docs/agents/app-workflow.md): before dispatching `app-installer`, `app-tester` or `resource-cleaner`: source identity, serial handoffs and evidence retention.
+- **App workflow** — [docs/agents/app-workflow.md](docs/agents/app-workflow.md): before dispatching `app-installer` or `app-tester`: source identity, serial handoffs and evidence retention.
 - **App change** — [MEMORY/app-change.md](MEMORY/app-change.md): after changing app behavior, dependencies or tracked native configuration: beta version, `app-installer`, `app-tester`, latest app left in the simulator. Release identity-only changes follow the release guide.
 - **Device testing** — [MEMORY/device-testing.md](MEMORY/device-testing.md): before running or writing a simulator, device or manual test, or playing any audio.
 - **Finish worktree** — [MEMORY/finish-worktree.md](MEMORY/finish-worktree.md): when the owner says `finish worktree`; verify, merge to `main`, push, close the resolved issues and release this session's resources.
 - **Commits** — [MEMORY/commits.md](MEMORY/commits.md): before writing any commit message.
-- **Cleanup** — [MEMORY/cleanup.md](MEMORY/cleanup.md): when all tasks are done and committed, before the final reply: authorization and `resource-cleaner` handoff.
+- **Cleanup** — [MEMORY/cleanup.md](MEMORY/cleanup.md): when work is complete or release is requested: the parent releases resources directly; the guide defines the exceptions for delegation.
 - **Mac installation** — [MEMORY/mac-install.md](MEMORY/mac-install.md): before building for, installing on, replacing or diagnosing the owner's local Mac copy.
 - **iPhone** — [docs/install-on-iphone.md](docs/install-on-iphone.md): before installing on the owner's iPhone, fixing its signing or provisioning, or building a standalone Release for it. In anything committed, write its UDID as `IPHONE_UDID`; look up the real one with `xcrun devicectl list devices`.
 - **Demo App** — [docs/install-demo-on-iphone.md](docs/install-demo-on-iphone.md): before installing, rebuilding or removing a Demo App, or when App Review asks for a screen recording.

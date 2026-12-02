@@ -1,47 +1,22 @@
-# Clean up what the session started
+# Release session resources
 
-Every session starts its own Metro on the next free port, often a dedicated
-simulator, and sometimes a helper server (a fake TTS, a `tail -F` on a log).
-All of them outlive the session, and removing a worktree does not stop them. On
-2026-09-28 the 16 GB Mac held 18 Metros, 11 of them serving worktrees already
-deleted: about 9.5 GB for nothing. A booted simulator costs about 4 GB more.
+The parent releases routine resources directly in its private shell. Use the current checkout and installed system tools. A routine release needs no worker, child checkout, dependency install, app build or simulator test.
 
-So keep a list, as you go, of every port, PID, simulator UDID and directory
-the session starts. When all the tasks are done and committed, ask the owner
-whether to clean up. The recommended option, first, is to release everything
-on the list (the owner's default, 2026-10-08); keeping the delivery for
-inspection is the alternative. When the owner invokes
-[finish worktree](finish-worktree.md), release is already authorized: follow its
-ordering without another cleanup question.
+Keep the resource ledger as work happens. For each process record its PID, port, cwd and launch method, including the exact launchd label and plist for a session-owned job. Record which devices and generated directories the session created, which it reused, and where review evidence lives. A worktree can go away while its Metro keeps running. On 2026-09-28 this Mac held 18 Metros using about 9.5 GB, many from deleted worktrees.
 
-After authorization, the parent dispatches `resource-cleaner` with the ledger,
-retained evidence paths and accepted/merged sub-worktrees, following the
-[common handoff contract](../docs/agents/app-workflow.md). Its shared workflow
-is [.agents/resource-cleaner.md](../.agents/resource-cleaner.md); the harness
-definitions select its model and effort. Complete verification and stop active
-resource consumers before release. Preserve screenshots, raw logs and reports
-still needed for review, and persist useful accepted evidence in test records
-or issue comments before deleting scratch copies. Unmerged work stays intact.
+## Authorization
 
-- **What release covers**: the Metros (with their `npm exec` parent and
-  `esbuild` child) and helper servers, stopped; the simulators the session
-  created, the one holding the latest app included, shut down and deleted;
-  and the session's disposable build output and scratch files under `/tmp`,
-  with any `ios/` its prebuild created in the worktree. Retained evidence stays
-  available. Simulators that existed before the session stay as they were.
-  Shared Xcode/iOS runtime packages, security
-  settings, and the shared iOS admission lock file are not session resources;
-  leave them in place. In particular, never unlink an admission lock that
-  another run may be holding or waiting on.
-- **Orphans**: also name any Metro whose `lsof -a -p PID -d cwd` is a directory
-  that no longer exists or lies under `.orca-worktree-trash`; release stops
-  them too. Never stop a process that another live session may be using, or
-  the `openreader-metro-*` launchd services. An orphan's parent is PID 1 as a
-  service's is, so tell them apart with `launchctl list | grep -i metro`.
-- **The worktree**: if the branch is merged (`git merge-base --is-ancestor HEAD
-  main`) and `./.worktrees/` is empty (AGENTS.md, "Sub-worktrees"), remind the
-  owner that the worktree can be deleted. Do not delete it yourself.
-- **The cleaner's workspace**: leave its active cwd until it returns. The
-  parent retires that sub-worktree afterwards, under the usual merge,
-  working-tree and resource checks, and includes it in the final resource
-  report. Other active or unmerged sub-worktrees remain with a stated reason.
+An explicit release request or `finish worktree` authorizes cleanup. For the latter, follow the [finish ordering](finish-worktree.md). Otherwise, once the tasks are verified and committed, offer release (recommended) or retention for inspection through the question tool. An empty ledger needs no cleanup decision. Preserve verification results in test records or issue comments and keep the raw evidence needed for review.
+
+## Direct release
+
+1. Read the ledger once. Batch the read-only checks for current consumers, listener identity, PID and cwd, launchd ownership, generated paths, and merged sub-worktrees. A reused PID, a familiar port or an ignored directory alone cannot establish ownership. Keep ambiguous or actively shared items and record the reason.
+2. Stop the owned consumers first. For a KeepAlive Metro, boot out its exact session-owned launchd job and remove its session-created plist after unloading. For standalone Metro and helpers, stop their identified process trees, including owned npm and esbuild processes. Check Metros in deleted or trashed worktrees against process cwd and launchd registration. Release confirmed session orphans. Preserve other sessions' processes and shared `openreader-metro-*` services.
+3. Remove the recorded disposable build and scratch directories once their consumers have stopped. Include a generated `ios/` only when this session created it. Preserve retained evidence and unmerged work. Use the [device workflow](device-testing.md) and shared guard to shut down and delete a session-created simulator. Reused simulators, app data, shared runtimes, security settings and the admission lock stay in place.
+4. Verify the named jobs, listeners and disposable paths are gone. A resource already absent counts as released after checking its identity or recorded path. Resume a partial release from what remains. Remove accepted child worktrees and their merged branches once their own processes and user shells have left them. Report what was released and what remains. If the branch is in `main` and `.worktrees/` is empty, the owner can retire the Orca worktree after preserving any evidence still needed inside it.
+
+## When a worker is needed
+
+Delegate only if the owner explicitly requests a cleanup agent or an identified resource requires a capability held by a worker alone, such as its private process handle. For that handle, resume the worker that owns it and ask it to release just that resource. Use [resource-cleaner](../.agents/resource-cleaner.md) for an explicitly delegated release with the required private access. The parent completes all other items directly.
+
+Hand off the authorization, exact resource identities, retained evidence paths, completed actions and the outstanding check. The worker uses its private command tool and returns the result. If the tool fails, it returns the failure and the last verified state immediately. The parent takes over from that checkpoint. Keep the worker’s active workspace until it returns, then apply the same worktree checks.

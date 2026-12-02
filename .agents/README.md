@@ -5,7 +5,7 @@
 | [app-installer](app-installer.md) | Build, install or reconnect a source-changing bundle on the assigned simulator and return the installation receipt. |
 | [app-tester](app-tester.md) | Exercise changed behavior on the relevant devices and return observations and evidence. |
 | [app-screenshot](app-screenshot.md) | Capture a named app screen, a README still or GIF, or an App Store screenshot set. |
-| [resource-cleaner](resource-cleaner.md) | Release the session resources authorized for cleanup. |
+| [resource-cleaner](resource-cleaner.md) | Handle an explicitly delegated release when the [cleanup criteria](../MEMORY/cleanup.md#when-a-worker-is-needed) apply. |
 
 Dispatch from the assigned sub-worktree with the source and target from the [handoff guide](../docs/agents/app-workflow.md). Codex and pi role definitions live in `.codex/agents/` and `.pi/agents/`. Claude Code's screenshot role invokes pi so the capture itself runs on `gpt-6.1-terra` with `max` reasoning in all three harnesses.
 
