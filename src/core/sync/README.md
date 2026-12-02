@@ -14,11 +14,13 @@ contract is written down in the plugin repository, not here. This directory
 implements section 6 of it — the **Positions File**, `openreader-positions.json`
 — and adds nothing. Where a rule below looks arbitrary, the spec says why.
 
-During the filename transition, each sync reads both this name and
-`xujialiu-positions.json`, merges both with the Library, then updates
-each differing copy. A failed download or an unsupported version stops
-any writes. A partial upload is repaired after fresh downloads.
-OpenReader #379 tracks the final merge and retirement of the old name.
+On the first successful sync for a folder and account, this device reads the old
+`xujialiu-positions.json` alongside the current file, even if the current file
+already exists. It merges both with the Library and writes the current name
+when its canonical bytes differ. A failed read, upload or local completion
+write leaves the merge pending. Subsequent runs read and write the current
+name alone. The old file remains on the server. A device still writing only
+to the old name can no longer send later progress to this installation.
 
 Three files:
 

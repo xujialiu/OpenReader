@@ -178,3 +178,7 @@ that a person reading the file can tell which device wrote a line.
   the phone, and the phone does not read them; the owner reads papers on the
   desktop and novels on the phone, and said so. The desktop keeps its own file
   for them.
+
+## Continuing to share a position after updating
+
+On its first successful sync with each folder, the updated app gathers the latest reading position for each book from both filenames. This works even if the phone skipped the compatibility release. After that, progress saved by a device that still writes only to the old filename will no longer reach this phone. Update those devices to keep sharing progress. The old file stays in the folder.

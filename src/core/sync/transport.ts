@@ -33,7 +33,8 @@ import { WebDAVError } from './webdav';
 import {
   mergePositions,
   parsePositionsFile,
-  POSITIONS_FILENAMES,
+  POSITIONS_FILENAME,
+  LEGACY_POSITIONS_FILENAME,
   serializePositionsFile,
   usableItems,
   type FileItem,
@@ -53,7 +54,10 @@ export interface PositionsTransportDeps {
   /** Whether the owner has sync on. Read per run, so a switch turned off stops the next run. */
   enabled(): boolean;
   /** A client for the settings as they are now; throws `WebDAVError('config')` for an unusable address. */
-  client(): Promise<SyncClient>;
+  client(): Promise<SyncClient & {
+    /** Present until this device finishes the filename merge for this client's folder. */
+    completeLegacyMerge?: () => void;
+  }>;
   /** Every position this device holds, as items. Entries without a position contribute nothing. */
   local(): readonly PositionsItem[];
   /** Offer the merged usable items; the Library takes what is newer than its own and says which. */
@@ -79,12 +83,15 @@ export interface SyncOutcome {
   /** At least one file write was confirmed, even if a subsequent write failed. */
   uploaded: boolean;
   /** A damaged file is not an ordinary absent file, even when its repair succeeds. */
-  warning: { kind: 'unreadable-file'; reason: string } | null;
+  warning: { kind: 'unreadable-file'; reason: string; legacy?: boolean } | null;
+  /** This run completed the final import of the old filename in its folder. */
+  completedLegacyMerge?: boolean;
 }
 
 /** One account of the completed repair, shared by the status line and the log. */
 export function syncWarning(outcome: SyncOutcome): string | null {
   if (!outcome.warning) return null;
+  if (outcome.warning.legacy) return `The old positions file could not be read (${outcome.warning.reason}). It remains in the Sync Folder.`;
   const problem = `The positions file in the Sync Folder could not be read (${outcome.warning.reason}).`;
   if (outcome.uploaded && outcome.result === 'error') return `${problem} The sync did not finish.`;
   if (outcome.uploaded) return `${problem} It was replaced with this device's reading positions.`;
@@ -160,7 +167,8 @@ export function createPositionsTransport(deps: PositionsTransportDeps): Position
     runningSince = at;
     try {
       const client = await deps.client();
-      const copies: { name: string; text: string | null }[] = await Promise.all(POSITIONS_FILENAMES.map(async (name) => {
+      const names = client.completeLegacyMerge ? [POSITIONS_FILENAME, LEGACY_POSITIONS_FILENAME] : [POSITIONS_FILENAME];
+      const copies: { name: string; text: string | null }[] = await Promise.all(names.map(async (name) => {
         try {
           return { name, text: await client.download(name) };
         } catch (error) {
@@ -180,7 +188,9 @@ export function createPositionsTransport(deps: PositionsTransportDeps): Position
           unreachableAt = null;
           return finish({ at, trigger, result: 'frozen', error, remote: 0, adopted: [], uploaded: false, warning: null });
         } else {
-          warning = { kind: 'unreadable-file', reason: parsed.why };
+          warning ??= copy.name === LEGACY_POSITIONS_FILENAME
+            ? { kind: 'unreadable-file', reason: parsed.why, legacy: true }
+            : { kind: 'unreadable-file', reason: parsed.why };
           copy.text = null;
         }
       }
@@ -189,14 +199,16 @@ export function createPositionsTransport(deps: PositionsTransportDeps): Position
       const merged = mergePositions(deps.local(), remote);
       progress.adopted = deps.adopt(usableItems(merged));
       const text = serializePositionsFile(merged);
-      for (const copy of copies) {
-        if (copy.text === text || (copy.text === null && merged.length === 0)) continue;
-        await client.upload(copy.name, text);
+      const current = copies[0].text;
+      if (current !== text && (current !== null || merged.length > 0)) {
+        await client.upload(POSITIONS_FILENAME, text);
         progress.uploaded = true;
       }
+      client.completeLegacyMerge?.();
       lastFailureAt = Number.NEGATIVE_INFINITY;
       unreachableAt = null;
       const outcome: SyncOutcome = { at, trigger, result: 'ok', error: null, ...progress, warning };
+      if (client.completeLegacyMerge) outcome.completedLegacyMerge = true;
       const said = syncWarning(outcome);
       if (said) reportGated(said);
       return finish(outcome);

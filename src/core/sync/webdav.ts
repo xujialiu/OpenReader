@@ -122,7 +122,7 @@ export function parseMultistatus(xml: string): WebDAVFile[] {
   return out;
 }
 
-function collectionPath(url: URL): string {
+export function collectionPath(url: URL): string {
   return url.pathname.replace(/\/+$/, '').replace(/%[0-9a-f]{2}/gi, escape => escape.toUpperCase());
 }
 

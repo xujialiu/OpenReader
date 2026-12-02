@@ -7,7 +7,7 @@
  * GET of the Positions File, PUT of it, MKCOL. Server-side truth is a plain
  * directory, so the host can stage exact file states between syncs:
  *
- *   davroot/xujialiu-positions.json   the file the app reads and replaces;
+ *   davroot/openreader-positions.json   the file the app reads and replaces;
  *                                     absent means GET 404
  *   davroot/PUT_FAIL                  while present, every PUT answers 500 and
  *                                     stores nothing (reply-with-error shape)
@@ -27,7 +27,7 @@ const path = require('node:path');
 const port = Number(process.argv[2]);
 const root = path.resolve(process.argv[3]);
 fs.mkdirSync(root, { recursive: true });
-const positionsPath = path.join(root, 'xujialiu-positions.json');
+const positionNames = ['openreader-positions.json', 'xujialiu-positions.json'];
 const putFailPath = path.join(root, 'PUT_FAIL');
 const logPath = path.join(root, 'access.log');
 
@@ -49,7 +49,7 @@ const server = http.createServer((req, res) => {
     const decoded = decodeURIComponent(req.url);
     if (req.method === 'PROPFIND') {
       const self = decoded.endsWith('/') ? decoded : decoded.replace(/\/[^/]*$/, '/');
-      const names = fs.existsSync(positionsPath) ? [self + 'xujialiu-positions.json'] : [];
+      const names = positionNames.filter((name) => fs.existsSync(path.join(root, name))).map((name) => self + name);
       const xml = req.headers.depth === '1' ? multistatus(names.length ? names : []) : multistatus([self]);
       res.writeHead(207, { 'Content-Type': 'application/xml; charset=utf-8', DAV: '1' });
       log(`PROPFIND ${req.url} depth=${req.headers.depth} -> 207 (${names.length} files)`);
@@ -62,31 +62,35 @@ const server = http.createServer((req, res) => {
       res.end();
       return;
     }
+    const name = decoded.split('/').at(-1);
+    if (!positionNames.includes(name)) {
+      res.writeHead(404); res.end(); log(`${req.method} ${req.url} -> 404`); return;
+    }
+    const positionsPath = path.join(root, name);
     if (req.method === 'GET') {
-      if (!decoded.endsWith('xujialiu-positions.json')) { res.writeHead(404); res.end(); log(`GET ${req.url} -> 404 (not the positions file)`); return; }
       if (!fs.existsSync(positionsPath)) {
         res.writeHead(404, { 'Content-Type': 'text/plain' });
         res.end('not found');
-        log(`GET positions -> 404 (absent)`);
+        log(`GET ${name} -> 404 (absent)`);
         return;
       }
       const text = fs.readFileSync(positionsPath);
       res.writeHead(200, { 'Content-Type': 'application/json', Date: new Date().toUTCString(), 'Cache-Control': 'no-cache' });
       res.end(text);
-      log(`GET positions -> 200 (${text.length} bytes)`);
+      log(`GET ${name} -> 200 (${text.length} bytes)`);
       return;
     }
     if (req.method === 'PUT') {
       if (fs.existsSync(putFailPath)) {
         res.writeHead(500, { 'Content-Type': 'text/plain' });
         res.end('stubbed storage refusal');
-        log(`PUT positions -> 500 (PUT_FAIL flag; ${body.length} bytes NOT stored)`);
+        log(`PUT ${name} -> 500 (PUT_FAIL flag; ${body.length} bytes NOT stored)`);
         return;
       }
       fs.writeFileSync(positionsPath, body);
       res.writeHead(201, { 'Content-Type': 'text/plain' });
       res.end('Created');
-      log(`PUT positions -> 201 (${body.length} bytes stored)`);
+      log(`PUT ${name} -> 201 (${body.length} bytes stored)`);
       return;
     }
     res.writeHead(405);

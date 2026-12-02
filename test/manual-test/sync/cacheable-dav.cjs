@@ -54,7 +54,7 @@ const PORT = Number(process.argv[2] ?? 8765);
 // caller who passes one lands on the default /tmp/openreader-fix2-dav, which
 // can be another session's state (measured 2026-10-18, pitfalls/shell.md).
 const STATE = process.env.OPENREADER_FIX2_DAV_STATE ?? `/tmp/openreader-fix2-dav`;
-const POSITIONS_NAME = 'xujialiu-positions.json';
+const POSITIONS_NAME = 'openreader-positions.json';
 const SERVED = path.join(STATE, 'positions-served.json');
 const LOG = path.join(STATE, 'requests.log');
 const PUTS = path.join(STATE, 'puts');

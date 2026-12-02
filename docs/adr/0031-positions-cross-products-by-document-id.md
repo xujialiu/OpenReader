@@ -28,6 +28,8 @@ in section 1 of the plugin's sync contract.
 
 The two copies share a version gate (#392). The parser reads the format and version before inspecting version-specific fields. Either copy declaring a newer version freezes the run before adoption or upload.
 
+**Final filename merge (#379).** Each installation keeps a local completion marker keyed by its normalized WebDAV folder and account. The first run reads the current name first in merge order and the old name second, preserving the existing local and remote Stamp tie rules. The only upload target is the current name. A matching current file or an empty union can finish without a PUT. A required PUT must succeed before the marker is written. A lost reply or marker-write failure leaves both names eligible for fresh reads on retry. Subsequent runs use only the current name, across restarts and returns to that folder. The old file remains available to its original readers.
+
 ## Why a second positions file rather than the plugin's
 
 The plugin's file cannot be the crossing point, for two reasons each of which

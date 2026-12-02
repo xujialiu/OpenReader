@@ -41,15 +41,18 @@ const position: PositionsItem = {
 };
 const settings = { ...DEFAULT_SETTINGS, sync: { url: 'https://dav.example/reading', username: 'owner', enabled: true } };
 
-async function open(remote: string | null, { local = [position], uploadFails = false, replyLost = false }: { local?: PositionsItem[]; uploadFails?: boolean; replyLost?: boolean } = {}) {
+async function open(remote: string | null, { local = [position], uploadFails = false, replyLost = false, legacy }: { local?: PositionsItem[]; uploadFails?: boolean; replyLost?: boolean; legacy?: string } = {}) {
   let text = remote;
   const uploads: string[] = [];
+  let migrated = false;
   const library = { positionsItems: () => local, adopt: () => [] } as unknown as Library;
   const deps: SyncDeps = {
     now: () => 1_000_000,
+    pendingLegacyMerge: () => legacy === undefined || migrated ? undefined : () => { migrated = true; },
     client: () => ({
       check: async () => {},
-      download: async () => {
+      download: async (name) => {
+        if (name === 'xujialiu-positions.json' && legacy !== undefined) return legacy;
         if (text === null) throw new WebDAVError('not-found', 'No file yet', 404);
         return text;
       },
@@ -85,7 +88,7 @@ describe('an unreadable Positions File is not an ordinary first sync (#178)', ()
     const app = await open(remote);
     try {
       await app.sync();
-      expect(app.uploads).toHaveLength(2);
+      expect(app.uploads).toHaveLength(1);
       expect(app.line).toMatch(/could not be read/i);
       expect(app.line).toMatch(/replaced/i);
       expect(app.logs).toMatch(/could not be read/i);
@@ -97,7 +100,7 @@ describe('an unreadable Positions File is not an ordinary first sync (#178)', ()
     const app = await open(null);
     try {
       await app.sync();
-      expect(app.uploads).toHaveLength(2);
+      expect(app.uploads).toHaveLength(1);
       expect(app.line).toMatch(/^Synced at /);
       expect(app.line).not.toMatch(/could not be read|replaced/i);
     } finally { await app.close(); }
@@ -139,6 +142,19 @@ describe('an unreadable Positions File is not an ordinary first sync (#178)', ()
     } finally { await app.close(); }
   });
 
+  it('explains old-device writes after the final merge and reports an unreadable legacy file truthfully', async () => {
+    const app = await open(null, { legacy: 'damaged old file' });
+    try {
+      await app.sync();
+      expect(app.line).toContain('The old positions file could not be read');
+      expect(app.line).toContain('It remains in the Sync Folder');
+      expect(app.line).toContain('still writing only to xujialiu-positions.json');
+      await app.sync();
+      expect(app.line).not.toContain('old positions file');
+      expect(app.line).not.toContain('xujialiu-positions.json');
+    } finally { await app.close(); }
+  });
+
   it('still leaves a newer version alone', async () => {
     const remote = '{"format":"xujialiu-positions","version":2,"items":[]}';
     const app = await open(remote);
@@ -159,7 +175,7 @@ describe('an unreadable Positions File is not an ordinary first sync (#178)', ()
       expect(app.line).toMatch(/could not be read/i);
       expect(app.text).toBe(serializePositionsFile([position]));
       await app.sync();
-      expect(app.uploads).toHaveLength(2);
+      expect(app.uploads).toHaveLength(1);
       expect(app.line).toMatch(/^Synced at /);
       expect(app.line).not.toMatch(/could not be read|replaced/i);
     } finally { await app.close(); }

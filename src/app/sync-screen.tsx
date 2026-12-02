@@ -39,7 +39,8 @@ function statusLine(last: SyncOutcome | null, refused: string | null, folderMiss
   const detail = warning ? ` ${warning}` : '';
   if (last.result === 'ok') {
     const moved = last.adopted.length;
-    return `Synced at ${when}${moved ? `, ${moved} place${moved === 1 ? '' : 's'} taken from other devices` : ''}.${detail}`;
+    const migration = last.completedLegacyMerge ? ' Future progress from devices still writing only to xujialiu-positions.json will no longer appear here.' : '';
+    return `Synced at ${when}${moved ? `, ${moved} place${moved === 1 ? '' : 's'} taken from other devices` : ''}.${detail}${migration}`;
   }
   return `Sync at ${when} failed: ${last.error}${detail}`;
 }
