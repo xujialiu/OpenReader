@@ -1,7 +1,7 @@
 ---
 name: app-installer
 description: Build, install and launch the specified working-tree app on a simulator and report source and version evidence.
-model: zai-coding-cn/glm-5.3-flash
+model: openai/gpt-6-luna
 thinking: max
 tools: read, grep, find, ls, bash, edit, write, mcp:mobilebuildmcp
 async: true
