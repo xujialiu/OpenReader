@@ -99,6 +99,10 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- **`isHittable` alone does not prove a row tap is above an open Drawer.** During the #420 verification on OpenReader1 / iOS 27.0, `A Short Test of Reading Aloud` had frame `(0, 464, 402, 84)` while the Drawer began at y=433.27; the probe's point at y=489.2 was under the sheet, and the book did not open. Measure the actual point against `Sheet Grabber.frame.minY` and stop before touching when it is covered. Use a row whose point is above the sheet or scroll the intended row into view.
+
+- **mobilebuildmcp can deliver a navigation before its refreshed snapshot settles.** On #420, tapping `Line Spacing Fixture` returned a successful touch and a 2.5 s snapshot-settle warning; the next fresh snapshot showed Reader controls. An earlier tap returned `didError` without changing the Library. Refresh the native tree before reusing element references or retrying, and distinguish an action result from a failed snapshot refresh (2026-12-02, OpenReader1 / iOS 27.0).
+
 - **A DOM point can miss the same word in a native tap.** On the #418 fixture the DOM point for the highlighted text hit the chapter heading in XCTest. Measure the word after the page settles, include the WebView's origin in the native window, and check the touched element. The missing vertical inset on the measured iPhone was 62 pt.
 
 - **An empty Note field can include its placeholder in its accessibility label.** The iPhone exposed `Note text Add a note...` on the focused text view. An exact `app.textViews["Note text"]` query failed before typing. Query the text views by a label containing `Note text` and verify the saved writing after Done.
