@@ -85,8 +85,8 @@
  * The DOM mutations it makes are a `<style>` element per rendered document,
  * because a `::highlight()` rule has to live in the document it styles, and one
  * attribute on each element the Document itself centres or sets to the right,
- * so that the owner's Text Alignment can pass over it (ADR 0034). Both happen
- * once per document, not once per word, and neither changes any text — an
+ * so that the owner's Text Alignment can pass over it (ADR 0034). Line Spacing
+ * also preserves book leading on the roots of excluded content. None changes any text — an
  * Appearance change rewrites the element's contents and renumbers nothing, so
  * no Block's text, offset, span or CFI moves.
  *
@@ -218,6 +218,13 @@ export const TEXT_ALIGNMENTS = ['left', 'justify'] as const;
 /** One of `TEXT_ALIGNMENTS`. */
 export type TextAlignment = (typeof TEXT_ALIGNMENTS)[number];
 
+export const LINE_SPACINGS = ['original', 1, 1.25, 1.5, 1.75, 2] as const;
+export type LineSpacing = (typeof LINE_SPACINGS)[number];
+
+export function readLineSpacing(value: unknown): LineSpacing {
+  return LINE_SPACINGS.find((spacing) => spacing === value) ?? DEFAULT_APPEARANCE.lineSpacing;
+}
+
 /**
  * Marks elements the Document centers or sets to the end. On a nested heading,
  * its value can also preserve alignment inherited from a wrapper (ADR 0034).
@@ -260,14 +267,15 @@ export const OWN_ALIGNMENTS = ['center', 'right', 'end', '-webkit-center', '-web
 export interface Appearance extends MarginSetting {
   font: ReadingFont | null;
   size: FontSize;
+  lineSpacing: LineSpacing;
   textAlignment: TextAlignment;
   highlight: HighlightColours;
 }
 
-/** New installations: original font, 24-point text, 5% per-side Margins,
+/** New installations: original font, 24-point text at 1.5×, 5% per-side Margins,
  * justified body text and Blue highlights. Saved point margins migrate only
  * after the first visible reader supplies its actual width (#344). */
-export const DEFAULT_APPEARANCE: Appearance = { font: null, size: 24, margins: DEFAULT_MARGIN, marginsUnit: 'percent', textAlignment: 'justify', highlight: DEFAULT_HIGHLIGHT_COLOURS };
+export const DEFAULT_APPEARANCE: Appearance = { font: null, size: 24, lineSpacing: 1.5, margins: DEFAULT_MARGIN, marginsUnit: 'percent', textAlignment: 'justify', highlight: DEFAULT_HIGHLIGHT_COLOURS };
 
 /** A quarter to four times, whatever the two numbers were: a measurement gone wrong must not make a book unreadable. */
 const MIN_PERCENT = 25;
@@ -286,6 +294,8 @@ const MAX_PERCENT = 400;
  */
 const OWN = '[' + OWN_ALIGNMENT + ']';
 const HEADINGS = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'];
+const BOOK_SPACED = ':is(' + [...HEADINGS, '[role~="heading"]', 'table', 'pre', 'code', 'nav', 'header', 'footer', 'figure', 'svg', 'math', 'ruby'].join(', ') + ')';
+const PROSE_SPACING = `:is(body, body *):not(${BOOK_SPACED} *)`;
 const BODY_TEXT = 'body *:not(' + [...HEADINGS, ...HEADINGS.map((heading) => heading + ' *'), OWN].join(', ') + ')';
 
 // A heading can inherit any of these from a wrapper that subsequently takes
@@ -330,7 +340,8 @@ const HEADING_ALIGNMENT_CSS = ['start', 'left', '-webkit-left', 'justify']
  * with `!important` still does not add to the owner's. Nothing inside the body
  * is touched: a Document's indents for quotations and lists come on top.
  *
- * It cannot produce a fifth kind of rule: the font is looked up in
+ * Line Spacing adds a unitless line-height on prose. Original omits the rule.
+ * The font is looked up in
  * `READING_FONTS` rather than interpolated, the size is arithmetic on two
  * numbers, the margins are a number found in `MARGINS`, and the alignment is
  * one of two words written here — so nothing an
@@ -356,6 +367,8 @@ export function appearanceCss(appearance: Appearance, bodyTextSize?: number | nu
   // Document that names a face on an element holding its text — a `p`, a `div`, a
   // `span` — would keep that face wherever it named one.
   if (font) css += 'html, body, body * { font-family: ' + font.stack + ' !important; }\n';
+  const spacing = readLineSpacing(appearance.lineSpacing);
+  if (spacing !== 'original') css += `${PROSE_SPACING} { line-height: var(--openreader-book-leading, ${spacing}) !important; }\n`;
   // Anything that is not `left` is the default, so a value from a settings file
   // this build does not know still lays the book out the way a new one would.
   const align = appearance.textAlignment === 'left' ? 'start' : 'justify';
@@ -1777,14 +1790,41 @@ ${constants}
     for (var k = 0; k < own.length; k++) own[k][0].setAttribute(OWN_ALIGNMENT, own[k][1]);
   }
 
+  /* A chapter wrapper can hold prose and a heading, and a paragraph can hold
+     inline code. The wrapper needs the chosen spacing even when the heading
+     or code inherits its leading from that same wrapper. Read the book's
+     values with the chosen font, at 100% text adjustment. iOS WebKit includes
+     text inflation in a computed pixel length and applies it again to a length
+     written back as CSS. At 150%, a 27px heading became 60.75px instead of 40.5px.
+     Typed OM preserves a unitless inherited multiple for nested text of a
+     different size. Original simply leaves out the rule that uses the values. */
+  function preserveBookLeading(doc, sheet) {
+    if (!sheet) return;
+    var rule = Array.from(sheet.cssRules).find(function (r) { return r.style && r.style.getPropertyValue('line-height'); });
+    if (!rule) return;
+    var roots = Array.from(doc.querySelectorAll('${BOOK_SPACED}:not(${BOOK_SPACED} *)'));
+    if (!roots.length) return;
+    var override = rule.style.removeProperty('line-height');
+    var neutralSize = sheet.insertRule('html, body, body * { -webkit-text-size-adjust: 100% !important; text-size-adjust: 100% !important; }', sheet.cssRules.length);
+    try {
+      var heights = roots.map(function (el) {
+        var typed = el.computedStyleMap && el.computedStyleMap().get('line-height');
+        return typed ? String(typed) : doc.defaultView.getComputedStyle(el).lineHeight;
+      });
+      roots.forEach(function (el, i) { el.style.setProperty('--openreader-book-leading', heights[i]); });
+    } finally {
+      sheet.deleteRule(neutralSize);
+      rule.style.setProperty('line-height', override, 'important');
+    }
+  }
+
   function ensureStyle(doc) {
     /* One element per document: the ::highlight() rules and the owner's
        Appearance are the same stylesheet because they have to live in the
        document they style and there is no reason for two. Its text is not a
        constant any more — Appearance changes while the book is open — so this
-       both creates and updates. The only other DOM change this file makes is the
-       alignment attribute markOwnAlignment() sets once,
-       just before the stylesheet is created. */
+       both creates and updates. Measure original alignment before creating it
+       and original leading before applying the chosen spacing. */
     var style = doc.getElementById(STYLE_ID);
     if (!style) {
       markOwnAlignment(doc);
@@ -1798,7 +1838,10 @@ ${constants}
        the size. No highlight rule is in THEME any more (#118): the owner's
        colours are the same under either theme. */
     var wanted = CSS_TEXT + THEME + APPEARANCE;
-    if (style.textContent !== wanted) style.textContent = wanted;
+    if (style.textContent !== wanted) {
+      style.textContent = wanted;
+      preserveBookLeading(doc, style.sheet);
+    }
   }
 
   /* Every section on the page, restyled. Called when Appearance changes; a

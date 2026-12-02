@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import { type Appearance, READING_FONTS, stepFontSize, stepMargins, TEXT_ALIGNMENTS, type TextAlignment } from '../renderer/highlighter';
+import { type Appearance, LINE_SPACINGS, type LineSpacing, READING_FONTS, stepFontSize, stepMargins, TEXT_ALIGNMENTS, type TextAlignment } from '../renderer/highlighter';
 import { type Choice, INK, useAccent } from './controls';
 import { Drawer, DrawerChevron, DrawerMenuRow, DrawerRow, DrawerRowText, DrawerRowValue, DrawerScroll, useDrawerColours } from './drawer';
 import { drawerRowText } from './drawer-list';
@@ -10,6 +10,10 @@ import { useStepRepeat } from './use-step-repeat';
 
 /** What "follow the document" is called where the owner reads it: the book's own, not "the document font". */
 export const ORIGINAL_FONT = 'Original Book Font';
+
+const LINE_SPACING_CHOICES: readonly Choice<LineSpacing>[] = LINE_SPACINGS.map((value) => ({
+  value, label: value === 'original' ? 'Original' : `${value}×`,
+}));
 
 /**
  * The Alignment menu, in `TEXT_ALIGNMENTS`' order: each word, and the system's
@@ -83,6 +87,8 @@ export function AppearanceControls({ appearance, onChange, onFonts, onHighlight,
     </DrawerRow>
     <StepperRow label="Font Size" name="font size" value={appearance.size} step={stepFontSize}
       onStep={(size) => onChange({ ...appearance, size })} />
+    <DrawerMenuRow label="Line Spacing" choices={LINE_SPACING_CHOICES} chosen={appearance.lineSpacing}
+      onChoose={(lineSpacing) => onChange({ ...appearance, lineSpacing })} />
     {/* Above Alignment, where the owner put it (#84). */}
     <StepperRow label="Margins" name="margins" value={appearance.margins} step={stepMargins}
       suffix={appearance.marginsUnit === 'points' ? ' pt' : '%'} repeat active={active && appearance.marginsUnit !== 'points'}

@@ -4,6 +4,7 @@ import {
   appearanceCss,
   DEFAULT_APPEARANCE,
   FONT_SIZES,
+  LINE_SPACINGS,
   MARGINS,
   OWN_ALIGNMENT,
   stepFontSize,
@@ -25,6 +26,9 @@ const headingRules = ['start', 'left', '-webkit-left', 'justify'].map(value =>
 const aligned = (value: 'start' | 'justify') =>
   'body *:not(h1, h2, h3, h4, h5, h6, h1 *, h2 *, h3 *, h4 *, h5 *, h6 *, [data-openreader-own-alignment]) ' +
   '{ text-align: ' + value + ' !important; }\n' + headingRules;
+
+const bookSpaced = ':is(h1, h2, h3, h4, h5, h6, [role~="heading"], table, pre, code, nav, header, footer, figure, svg, math, ruby)';
+const spaced = (n: number) => `:is(body, body *):not(${bookSpaced} *) { line-height: var(--openreader-book-leading, ${n}) !important; }\n`;
 
 /** The one Margins rule, as `appearanceCss` writes it, for the value given. */
 const margined = (percent: number) =>
@@ -68,11 +72,11 @@ describe('Font Size', () => {
 describe('Appearance as a stylesheet', () => {
   it('starts every Document at 24 with 5% Margins and justified body text', () => {
     // The font still starts on the Document's own; size/alignment/margins do not.
-    expect(DEFAULT_APPEARANCE).toEqual({ font: null, size: 24, margins: 5, marginsUnit: 'percent', textAlignment: 'justify', highlight: DEFAULT_HIGHLIGHT_COLOURS });
+    expect(DEFAULT_APPEARANCE).toEqual({ font: null, size: 24, lineSpacing: 1.5, margins: 5, marginsUnit: 'percent', textAlignment: 'justify', highlight: DEFAULT_HIGHLIGHT_COLOURS });
     expect(appearanceCss(DEFAULT_APPEARANCE, 16)).toBe(
       'html, body, body * { -webkit-text-size-adjust: 150% !important; }\n' +
         'html, body, body * { text-size-adjust: 150% !important; }\n' +
-        aligned('justify') +
+        spaced(1.5) + aligned('justify') +
         margined(5),
     );
   });
@@ -86,13 +90,25 @@ describe('Appearance as a stylesheet', () => {
     expect(appearanceCss({ ...DEFAULT_APPEARANCE, size: 24 }, 16)).toBe(
       'html, body, body * { -webkit-text-size-adjust: 150% !important; }\n' +
         'html, body, body * { text-size-adjust: 150% !important; }\n' +
-        aligned('justify') +
+        spaced(1.5) + aligned('justify') +
         margined(5),
     );
     // A Document that sets its body text at 12px is brought to the owner's 16,
     // rather than kept smaller than every other Document.
     expect(appearanceCss({ ...DEFAULT_APPEARANCE, size: 16 }, 12)).toContain('text-size-adjust: 133.3333% !important;');
     expect(appearanceCss({ ...DEFAULT_APPEARANCE, size: 17 }, 16)).toContain('text-size-adjust: 106.25% !important;');
+  });
+
+  it('limits the Line Spacing rule to the five offered multiples and removes it for Original', () => {
+    expect(LINE_SPACINGS).toEqual(['original', 1, 1.25, 1.5, 1.75, 2]);
+    const original = appearanceCss({ ...DEFAULT_APPEARANCE, lineSpacing: 'original' });
+    expect(original).not.toContain('line-height:');
+    for (const lineSpacing of [1, 1.25, 1.5, 1.75, 2] as const) {
+      const css = appearanceCss({ ...DEFAULT_APPEARANCE, lineSpacing });
+      expect(css).toContain(spaced(lineSpacing));
+      expect(css.replace(spaced(lineSpacing), '')).toBe(original);
+    }
+    expect(appearanceCss({ ...DEFAULT_APPEARANCE, lineSpacing: '2; color: red' as never })).toBe(appearanceCss(DEFAULT_APPEARANCE));
   });
 
   it('changes the font on the descendants too, because a book names one on the elements holding its text', () => {
@@ -116,7 +132,7 @@ describe('Appearance as a stylesheet', () => {
         for (const margins of MARGINS) {
           for (const textAlignment of TEXT_ALIGNMENTS) {
             for (const bodyTextSize of [16, 12, 10, 20, 32, 4, 100, Number.NaN]) {
-              const css = appearanceCss({ font, size, margins, textAlignment, highlight: DEFAULT_HIGHLIGHT_COLOURS }, bodyTextSize);
+              const css = appearanceCss({ font, size, margins, lineSpacing: 'original', textAlignment, highlight: DEFAULT_HIGHLIGHT_COLOURS }, bodyTextSize);
               expect(css).not.toMatch(/user-select|touch-callout|::highlight/);
               // And only the properties there are, each in a rule of its own, the
               // alignment exactly one of its two rules and the Margins one of theirs.
@@ -221,7 +237,7 @@ describe('Text Alignment', () => {
     expect(appearanceCss({ ...DEFAULT_APPEARANCE, textAlignment: 'left' }, 16)).toContain(aligned('start'));
     // One rule either way, and after the font's, so the font rule above it is
     // unchanged by the choice.
-    const css = appearanceCss({ font: 'georgia', size: 16, margins: 16, textAlignment: 'left', highlight: DEFAULT_HIGHLIGHT_COLOURS }, 16);
+    const css = appearanceCss({ font: 'georgia', size: 16, lineSpacing: 1, margins: 16, textAlignment: 'left', highlight: DEFAULT_HIGHLIGHT_COLOURS }, 16);
     expect(css.split('\n').filter(line => line.startsWith('body *:not('))).toHaveLength(1);
     expect(css.indexOf('text-align:')).toBeGreaterThan(css.indexOf('font-family:'));
   });

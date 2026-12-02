@@ -2,7 +2,7 @@
 import { File, Paths } from 'expo-file-system';
 import { offlineNative } from '../../modules/open-reader-offline';
 import { readHighlightColours } from '../renderer/highlight-colours';
-import { FONT_SIZES, READING_FONTS, TEXT_ALIGNMENTS, type FontSize, type ReadingFont, type TextAlignment } from '../renderer/highlighter';
+import { FONT_SIZES, readLineSpacing, READING_FONTS, TEXT_ALIGNMENTS, type FontSize, type ReadingFont, type TextAlignment } from '../renderer/highlighter';
 import { readMarginSetting } from '../renderer/margins';
 import { parseLookupSettings } from '../translation/settings';
 import { CONSENT_KEY } from './consent';
@@ -110,6 +110,7 @@ export function parseSettings(value: unknown): AppSettings {
     appearance: {
       font: readFont(appearance.font),
       size: readSize(appearance.size),
+      lineSpacing: readLineSpacing(appearance.lineSpacing),
       ...readMarginSetting(appearance.margins, appearance.marginsUnit),
       textAlignment: readTextAlignment(appearance.textAlignment),
       // Blue for a file written before #118, and each level's colour and

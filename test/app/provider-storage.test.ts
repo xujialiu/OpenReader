@@ -47,7 +47,7 @@ describe('local settings persistence', () => {
   });
   it('roundtrips enablement, voice history, sources and appearance across reloads', () => {
     const settings = selectVoice({ ...DEFAULT_SETTINGS, enabledProviders: ['fish', 'azure'], azure: { region: 'East Asia' },
-      appearance: { font: 'helvetica', size: 20, margins: 5, marginsUnit: 'percent', textAlignment: 'left', highlight: HIGHLIGHT_PRESETS.amber }, fish: { ...DEFAULT_SETTINGS.fish, includeOfficial: false, includeOwn: true, includeManual: true, voices: 'model-id' } }, 'fish', 'en/model-id');
+      appearance: { font: 'helvetica', size: 20, lineSpacing: 1.75, margins: 5, marginsUnit: 'percent', textAlignment: 'left', highlight: HIGHLIGHT_PRESETS.amber }, fish: { ...DEFAULT_SETTINGS.fish, includeOfficial: false, includeOwn: true, includeManual: true, voices: 'model-id' } }, 'fish', 'en/model-id');
     writeSettings(settings);
     expect(readSettings()).toEqual(settings);
   });
@@ -146,14 +146,23 @@ describe('local settings persistence', () => {
     // The app has not been released, so a percentage saved by the previous build is
     // not converted: it is dropped and the owner starts at the default, 24 (#17).
     expect(parseSettings({ version: 1, settings: { appearance: { font: 'georgia', size: 20 } } }).appearance)
-      .toEqual({ font: 'georgia', size: 20, margins: 5, marginsUnit: 'percent', textAlignment: 'justify', highlight: DEFAULT_HIGHLIGHT_COLOURS });
+      .toEqual({ font: 'georgia', size: 20, lineSpacing: 1.5, margins: 5, marginsUnit: 'percent', textAlignment: 'justify', highlight: DEFAULT_HIGHLIGHT_COLOURS });
     expect(parseSettings({ version: 1, settings: { appearance: { font: 'georgia', scale: 150 } } }).appearance)
-      .toEqual({ font: 'georgia', size: 24, margins: 5, marginsUnit: 'percent', textAlignment: 'justify', highlight: DEFAULT_HIGHLIGHT_COLOURS });
+      .toEqual({ font: 'georgia', size: 24, lineSpacing: 1.5, margins: 5, marginsUnit: 'percent', textAlignment: 'justify', highlight: DEFAULT_HIGHLIGHT_COLOURS });
     for (const size of [25, 17.5, '18', 0, -1, null]) {
       expect(parseSettings({ version: 1, settings: { appearance: { size } } }).appearance.size).toBe(24);
     }
     // A size already saved is kept, the first default among them.
     expect(parseSettings({ version: 1, settings: { appearance: { size: 16 } } }).appearance.size).toBe(16);
+  });
+  it('retains every Line Spacing choice, including Original, and upgrades older settings to 1.5×', () => {
+    for (const lineSpacing of ['original', 1, 1.25, 1.5, 1.75, 2] as const) {
+      writeSettings({ ...DEFAULT_SETTINGS, appearance: { ...DEFAULT_SETTINGS.appearance, lineSpacing } });
+      expect(readSettings().appearance.lineSpacing).toBe(lineSpacing);
+    }
+    for (const lineSpacing of [undefined, null, 1.3, '1.5', 0]) {
+      expect(parseSettings({ appearance: { lineSpacing, size: 20 } }).appearance).toMatchObject({ lineSpacing: 1.5, size: 20 });
+    }
   });
   it('keeps a Text Alignment of the two and reads anything else, or nothing, as Justify', () => {
     // A settings file written before ADR 0034 has no alignment in it, and is read
