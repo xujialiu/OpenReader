@@ -14,7 +14,7 @@ export interface OpenIllustration {
 export function IllustrationView({ image, onClose }: { image: OpenIllustration; onClose(): void }) {
   const source = useMemo(() => ({ uri: image.page }), [image.page]);
   const script = useMemo(() => illustrationScript(image.src), [image.src]);
-  const view = useRef<WebView>(null);
+  const view = useRef<WebView<unknown>>(null);
   // WALKTHROUGH-HARNESS: a pinch request alone cannot establish the resulting zoom.
   useHarnessCommands(command => {
     if (command.do !== 'illustrationstate') return;
@@ -29,7 +29,7 @@ export function IllustrationView({ image, onClose }: { image: OpenIllustration; 
   return (
     <Modal visible animationType="fade" presentationStyle="fullScreen" onRequestClose={onClose}
       supportedOrientations={['portrait', 'portrait-upside-down', 'landscape-left', 'landscape-right']}>
-      <WebView ref={view} webviewDebuggingEnabled={DEBUG_MODE} source={source} style={styles.page} allowingReadAccessToURL={image.root}
+      <WebView<unknown> ref={view} webviewDebuggingEnabled={DEBUG_MODE} source={source} style={styles.page} allowingReadAccessToURL={image.root}
         originWhitelist={['file://*']} injectedJavaScript={script} bounces={false}
         automaticallyAdjustContentInsets={false} contentInsetAdjustmentBehavior="never"
         onShouldStartLoadWithRequest={request => request.url === image.page}
