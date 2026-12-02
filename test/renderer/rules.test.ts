@@ -397,7 +397,9 @@ describe('never highlight by mutating the DOM, and never check whether you can (
     // ADR 0034: one attribute, under one name, on the elements a Document centres
     // or sets to the right — an attribute moves no text node, offset or CFI, and
     // nothing else about an element is touched.
-    expect(program.match(/setAttribute\(/g)).toHaveLength(2);
+    // The third attribute identifies a fixed-layout root for the optional indent rules.
+    expect(program.match(/setAttribute\(/g)).toHaveLength(3);
+    expect(program).toContain("contents.document.documentElement.setAttribute('data-openreader-fixed-layout', '')");
     expect(program).toContain("live.element.setAttribute('data-or-mixed-text', '');");
     expect(program).toContain("own[k][0].setAttribute(OWN_ALIGNMENT, own[k][1]);");
     expect(program).not.toMatch(/removeAttribute|toggleAttribute|setAttributeNS|\.dataset\b|classList|className\s*=|\.style\./);
@@ -926,7 +928,7 @@ describe('Appearance reaches an open book, and the reading stays in the middle (
   it('bakes the owner’s choice into the program as well, against the Document’s own body text', () => {
     // A Document measured before opens at the owner's size on its first paint,
     // and is not measured again (ADR 0030).
-    const chosen = { font: 'georgia', size: 20, lineSpacing: 2, margins: 24, textAlignment: 'left', highlight: DEFAULT_HIGHLIGHT_COLOURS } as const;
+    const chosen = { removeBookIndents: true, font: 'georgia', size: 20, lineSpacing: 2, margins: 24, textAlignment: 'left', highlight: DEFAULT_HIGHLIGHT_COLOURS } as const;
     const measured = highlighterSource(chosen, 'light', 12);
     pin(measured, 'var APPEARANCE = ' + JSON.stringify(appearanceCss(chosen, 12)) + ';', 'a measured Document');
     pin(measured, 'var MEASURE = false;', 'a measured Document');

@@ -6,6 +6,7 @@ import { type Appearance, DEFAULT_APPEARANCE } from '../../src/renderer/highligh
 
 vi.mock('react-native', () => ({
   View: 'View', Text: 'Text', Pressable: 'Pressable',
+  Switch: 'Switch',
   useWindowDimensions: () => ({ fontScale: 1 }),
   StyleSheet: { create: (styles: unknown) => styles },
   AppState: { addEventListener: () => ({ remove() {} }) },
@@ -124,4 +125,22 @@ describe('Margins taps and held buttons (#344)', () => {
     expect(vi.getTimerCount()).toBe(0);
     if (end === 'hide') await p.unmount();
   });
+});
+
+it('places the live Remove book indents switch directly after Margins', async () => {
+  const changed = vi.fn();
+  let tree!: ReactTestRenderer;
+  await act(async () => {
+    tree = create(createElement(AppearanceSheet, { visible: true, document: 'Book', onClose() {},
+      appearance: DEFAULT_APPEARANCE, onChange: changed }));
+  });
+  try {
+    const control = tree.root.findByType('Switch' as never);
+    expect(control.props.accessibilityLabel).toBe('Remove book indents');
+    expect(control.props.value).toBe(false);
+    const labels = tree.root.findAllByType('Label' as never).map(node => node.props.children);
+    expect(labels.indexOf('Remove book indents')).toBe(labels.indexOf('Margins') + 1);
+    await act(async () => control.props.onValueChange(true));
+    expect(changed).toHaveBeenCalledWith({ ...DEFAULT_APPEARANCE, removeBookIndents: true });
+  } finally { await act(async () => tree.unmount()); }
 });

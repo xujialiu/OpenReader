@@ -188,3 +188,5 @@ For a numeric Line Spacing, the section stylesheet applies the chosen unitless m
 On iOS a book’s fixed 27 px heading line height measured 40.5 px with 150% text adjustment. Writing the computed 40.5 px back into CSS inflated it again to 60.75 px. Reading at 100% gives the book’s 27 px length for WebKit to scale once.
 
 A WebKit check with a heading at 48 px, a nested label at 14 px and inherited leading of 1.2 measured 57.6 px and 16.8 px respectively through all five choices and the return to Original. Freezing the heading’s used height in pixels would also give the smaller label a 57.6 px line.
+
+A semantic figure caption (`figcaption` or `role=caption`) starts a new run of prose inside a figure. Numeric Line Spacing resets the inherited `--openreader-book-leading` there and uses the selected unitless multiple on its text. Structured descendants such as code, headings and SVG retain their measured leading. Original emits neither caption override. [Issue #425](https://github.com/xujialiu/OpenReader/issues/425)

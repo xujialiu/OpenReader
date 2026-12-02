@@ -103,6 +103,7 @@ import { isPixelSize, PLAIN_BODY_TEXT_SIZE } from './body-text';
 import { EPUB_GUARDS_SOURCE } from './epub-guards';
 import { BAKED_LINE_POSITION, BAKED_SCROLLING, GLIDE_SOURCE } from './glide';
 import { DEFAULT_HIGHLIGHT_COLOURS, type HighlightColours, readHighlightColours, rgba } from './highlight-colours';
+import { REMOVE_BOOK_INDENTS_CSS } from './book-indents';
 import { DEFAULT_MARGIN, type MarginSetting, marginCssValue } from './margins';
 import type { HighlightMessage } from './messages';
 import { BLOCKS_MESSAGE, DOCUMENT_MESSAGE, FOLLOWING_STATE_MESSAGE, PROBLEM_MESSAGE, RENDERER_MESSAGE, SELECTION_MESSAGE, TAP_MESSAGE } from './messages';
@@ -268,6 +269,7 @@ export interface Appearance extends MarginSetting {
   font: ReadingFont | null;
   size: FontSize;
   lineSpacing: LineSpacing;
+  removeBookIndents: boolean;
   textAlignment: TextAlignment;
   highlight: HighlightColours;
 }
@@ -275,7 +277,7 @@ export interface Appearance extends MarginSetting {
 /** New installations: original font, 24-point text at 1.5×, 5% per-side Margins,
  * justified body text and Blue highlights. Saved point margins migrate only
  * after the first visible reader supplies its actual width (#344). */
-export const DEFAULT_APPEARANCE: Appearance = { font: null, size: 24, lineSpacing: 1.5, margins: DEFAULT_MARGIN, marginsUnit: 'percent', textAlignment: 'justify', highlight: DEFAULT_HIGHLIGHT_COLOURS };
+export const DEFAULT_APPEARANCE: Appearance = { font: null, size: 24, lineSpacing: 1.5, removeBookIndents: false, margins: DEFAULT_MARGIN, marginsUnit: 'percent', textAlignment: 'justify', highlight: DEFAULT_HIGHLIGHT_COLOURS };
 
 /** A quarter to four times, whatever the two numbers were: a measurement gone wrong must not make a book unreadable. */
 const MIN_PERCENT = 25;
@@ -294,8 +296,13 @@ const MAX_PERCENT = 400;
  */
 const OWN = '[' + OWN_ALIGNMENT + ']';
 const HEADINGS = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'];
-const BOOK_SPACED = ':is(' + [...HEADINGS, '[role~="heading"]', 'table', 'pre', 'code', 'nav', 'header', 'footer', 'figure', 'svg', 'math', 'ruby'].join(', ') + ')';
-const PROSE_SPACING = `:is(body, body *):not(${BOOK_SPACED} *)`;
+const SPECIAL_BLOCKS = [...HEADINGS, '[role~="heading"]', 'table', 'pre', 'code', 'nav', 'header', 'footer'];
+const GRAPHICS = ['svg', 'math', 'ruby'];
+const BOOK_SPACED = ':is(' + [...SPECIAL_BLOCKS, 'figure', ...GRAPHICS].join(', ') + ')';
+const CAPTION = ':is(figcaption, [role~="caption"])';
+const SPECIAL_IN_CAPTIONS = ':is(' + [...SPECIAL_BLOCKS, ...GRAPHICS].join(', ') + ')';
+const PROSE_SPACING = `:is(body, body *):not(${BOOK_SPACED} *), :is(${CAPTION}, ${CAPTION} *):not(${SPECIAL_IN_CAPTIONS} *)`;
+const BOOK_LEADING_ROOTS = `${BOOK_SPACED}:not(${BOOK_SPACED} *), ${CAPTION} ${SPECIAL_IN_CAPTIONS}:not(${SPECIAL_IN_CAPTIONS} *)`;
 const BODY_TEXT = 'body *:not(' + [...HEADINGS, ...HEADINGS.map((heading) => heading + ' *'), OWN].join(', ') + ')';
 
 // A heading can inherit any of these from a wrapper that subsequently takes
@@ -368,7 +375,12 @@ export function appearanceCss(appearance: Appearance, bodyTextSize?: number | nu
   // `span` — would keep that face wherever it named one.
   if (font) css += 'html, body, body * { font-family: ' + font.stack + ' !important; }\n';
   const spacing = readLineSpacing(appearance.lineSpacing);
-  if (spacing !== 'original') css += `${PROSE_SPACING} { line-height: var(--openreader-book-leading, ${spacing}) !important; }\n`;
+  if (spacing !== 'original') {
+    // The figure keeps its own leading. Its text caption starts a fresh run of
+    // prose, including an independently sized figure number or credit (#425).
+    css += `${CAPTION} { --openreader-book-leading: initial; }\n` +
+      `${PROSE_SPACING} { line-height: var(--openreader-book-leading, ${spacing}) !important; }\n`;
+  }
   // Anything that is not `left` is the default, so a value from a settings file
   // this build does not know still lays the book out the way a new one would.
   const align = appearance.textAlignment === 'left' ? 'start' : 'justify';
@@ -379,7 +391,7 @@ export function appearanceCss(appearance: Appearance, bodyTextSize?: number | nu
   css +=
     'body { margin-left: 0 !important; margin-right: 0 !important; ' +
     'padding-left: ' + margins + ' !important; padding-right: ' + margins + ' !important; }\n';
-  return css;
+  return appearance.removeBookIndents ? css + REMOVE_BOOK_INDENTS_CSS : css;
 }
 
 /** Light or dark, once the owner's setting and the system's have been resolved into one (`settings.ts`'s `resolveTheme`). */
@@ -1801,7 +1813,7 @@ ${constants}
     if (!sheet) return;
     var rule = Array.from(sheet.cssRules).find(function (r) { return r.style && r.style.getPropertyValue('line-height'); });
     if (!rule) return;
-    var roots = Array.from(doc.querySelectorAll('${BOOK_SPACED}:not(${BOOK_SPACED} *)'));
+    var roots = Array.from(doc.querySelectorAll('${BOOK_LEADING_ROOTS}'));
     if (!roots.length) return;
     var override = rule.style.removeProperty('line-height');
     var neutralSize = sheet.insertRule('html, body, body * { -webkit-text-size-adjust: 100% !important; text-size-adjust: 100% !important; }', sheet.cssRules.length);
@@ -2210,6 +2222,18 @@ ${constants}
      has nothing new in it, and a re-render is a *different* document. */
   function adopt(contents) {
     if (maps.has(contents.document)) return;
+    var index = contents.sectionIndex;
+    var section = null;
+    try {
+      section = book.spine.get(index);
+    } catch (error) {
+      section = null;
+    }
+    if (section && section.reconcileLayoutSettings && rendition.settings && rendition.settings.globalLayoutProperties) {
+      if (section.reconcileLayoutSettings(rendition.settings.globalLayoutProperties).layout === 'pre-paginated') {
+        contents.document.documentElement.setAttribute('data-openreader-fixed-layout', '');
+      }
+    }
     ensureStyle(contents.document);
     /* Once per document, beside the stylesheet and for the same reason: a
        ::highlight() rule and a tap listener both have to live in the document they
@@ -2233,13 +2257,6 @@ ${constants}
     contents.document.addEventListener('mousedown', forgetResizeAnchor, { passive: true });
     contents.document.addEventListener('keydown', forgetResizeAnchor);
 
-    var index = contents.sectionIndex;
-    var section = null;
-    try {
-      section = book.spine.get(index);
-    } catch (error) {
-      section = null;
-    }
     var href = section && section.href ? section.href : String(index);
 
     var previous = bySection.get(index);
