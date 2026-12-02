@@ -1,6 +1,8 @@
 # Delegation
 
-Choose the role for each assignment from the [agent guide](../.agents/README.md). When a GLM subagent exhausts its quota, follow the [model fallback](../.agents/README.md#glm-quota-fallback).
+Keep routine commands in the parent session. Delegate when the owner requests a worker, a project workflow calls for a specialist, or a worker can independently deliver a defined result that justifies the handoff. Name that result, the capability or independence it needs, and the evidence the parent will accept. Resume an existing worker when it already holds the needed context or private process handle.
+
+Choose the role from the [agent guide](../.agents/README.md). If a worker's private shell fails, return its checkpoint to the parent before trying another execution surface. When a required GLM worker exhausts its quota, follow the [model fallback](../.agents/README.md#glm-quota-fallback).
 
 ## Waiting for delegated agents
 
@@ -32,13 +34,14 @@ blocker. Never silently substitute a model or another execution protocol.
 
 Give the agent a sub-worktree (AGENTS.md, "Sub-worktrees") as its `cwd`, with `isolation: none`, and tell it to commit after each logical piece. pi-subagents' own `isolation: worktree` puts the worktree under `~/orca/workspaces/openreader/worktrees/` and removes it when the run ends: on 2026-09-29 (#82) a run that failed with a connection error took its worktree with it, and the agent's uncommitted edits were lost; its commits survived on the branch.
 
-For `app-installer`, `app-tester` and `resource-cleaner`, follow the
+For `app-installer` and `app-tester`, follow the
 [app workflow](../docs/agents/app-workflow.md). The parent serially dispatches
 them. Their workspace and the frozen authoritative source path are distinct;
 hand off the latter explicitly so a HEAD-only child checkout cannot omit the
 parent's uncommitted changes. Preserve evidence, the resource ledger and the
 spent recovery budget across role handoffs, after releasing active admission.
 Commit authority remains limited by each role's explicit parent assignment.
+For an exceptional cleanup handoff, follow [the cleanup criteria](cleanup.md#when-a-worker-is-needed).
 
 ## Running delegated work in parallel
 

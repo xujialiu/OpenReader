@@ -1,6 +1,6 @@
 ---
 name: resource-cleaner
-description: Release authorized worktree session resources while preserving review evidence and unmerged work.
+description: Handle explicitly delegated resource release or a resource requiring worker-only access. The parent performs routine cleanup.
 model: zai-coding-cn/glm-5.3-flash
 thinking: max
 tools: read, grep, find, ls, bash
