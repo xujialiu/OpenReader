@@ -48,10 +48,6 @@ export function folderPageNames(tree: FolderTree, folder: FolderId): { title: st
  * as the Library did before (design 0069); moved, its new path is built. Pages
  * that stay keep their keys, so they stay mounted, and every page after the
  * Library pages (a Reader opened inside the Folder) is kept.
- *
- * Only a drawer left open over a page that was pushed after it can change a
- * Folder whose page is open; this keeps that from leaving a page for a Folder
- * that is not there, or a back swipe to a Folder it is no longer in.
  */
 export function reconcileFolderStack<R extends Route>(routes: readonly R[], tree: FolderTree): (R | LibraryRoute)[] | null {
   let end = 0;

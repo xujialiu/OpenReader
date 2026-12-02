@@ -54,6 +54,13 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
   const entry = useMemo(() => library.entries.find((one) => one.id === id) ?? null, [library.entries, id]);
   const [appearance, setAppearance] = useState(false);
   const [actions, setActions] = useState(false);
+  // Files can open another book by updating the current Reader route in place.
+  const [drawerDocument, setDrawerDocument] = useState(id);
+  if (drawerDocument !== id) {
+    setDrawerDocument(id);
+    setActions(false);
+    setAppearance(false);
+  }
   const [verticalBar, setVerticalBar] = useState(false);
   const [titleHeight, setTitleHeight] = useState(0);
   const observeVerticalBar = useCallback((event: NativeSyntheticEvent<{ edge: VerticalBarEdge }>) => {

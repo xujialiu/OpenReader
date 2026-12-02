@@ -3,10 +3,12 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LibraryScreen } from '../../src/app/library-screen';
 import type { ScreenProps } from '../../src/app/routes';
+import type { HeldReading } from '../../src/app/reading-host';
 import { asDocumentId, createLocator, readingPositionAt, type LibraryEntry } from '../../src/core/document';
 import type { FolderTree } from '../../src/core/folders';
 
 const shell = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
+const heldReading = vi.hoisted(() => ({ current: null as Pick<HeldReading, 'id' | 'playing' | 'buffering'> | null }));
 const readingProgress = vi.hoisted(() => ({ value: null as number | null }));
 const sweeping = vi.hoisted(() => ({ enabled: false, refuse: false }));
 const insets = vi.hoisted(() => ({ top: 0, bottom: 0, left: 0, right: 0 }));
@@ -46,7 +48,7 @@ vi.mock('../../src/app/library-selection-actions', () => hosts('LibrarySelection
 vi.mock('../../src/app/library-search-field', () => hosts('LibrarySearchField'));
 vi.mock('../../modules/open-reader-library-keys', () => hosts('LibraryKeys'));
 vi.mock('../../src/app/reading-button', async () => ({ ...await hosts('ReadingButton'), READING_BUTTON_PLACE: { bottom: 12 } }));
-vi.mock('../../src/app/reading-host', () => ({ useHeldReading: () => ({ current: null, end: vi.fn() }) }));
+vi.mock('../../src/app/reading-host', () => ({ useHeldReading: () => ({ current: heldReading.current, end: vi.fn() }) }));
 vi.mock('../../src/app/text-styles', () => ({ TEXT_EMPHASIZED: { title3: {} } }));
 vi.mock('../../src/app/settings', () => ({ NO_PROVIDER_SENTENCE: 'No provider is enabled.' }));
 vi.mock('../../src/offline/runtime', () => ({ formatBytes: vi.fn(), occupied: vi.fn(), removeDownloads: vi.fn(), requestInventory: vi.fn() }));
@@ -63,6 +65,7 @@ const entry = (digit: string, title: string): LibraryEntry => ({
 let entries: LibraryEntry[];
 let tree: FolderTree;
 beforeEach(() => {
+  heldReading.current = null;
   readingProgress.value = null;
   sweeping.refuse = false;
   Object.assign(insets, { top: 0, bottom: 0, left: 0, right: 0 });
@@ -80,10 +83,20 @@ async function open(at: string | null = 'inner') {
   let options: Record<string, unknown> = {};
   const visit = vi.fn();
   const moveEntries = vi.fn();
+  const blurListeners = new Set<() => void>();
+  let top: { key: string; name: string; params?: { id: string } } = { key: 'folder', name: at === null ? 'Library' : 'Folder' };
+  const leave = (name: string, params?: { id: string }) => {
+    top = { key: 'next', name, params };
+    for (const listener of blurListeners) listener();
+  };
   const navigation = {
     setOptions: (next: Record<string, unknown>) => { options = { ...options, ...next }; },
-    isFocused: () => true, getState: () => ({ index: 0, routes: [{ key: 'folder', name: 'Folder' }] }),
-    addListener: () => () => {}, navigate: vi.fn(), push: vi.fn(),
+    isFocused: () => top.key === 'folder', getState: () => ({ index: 0, routes: [top] }),
+    addListener: (event: string, listener: () => void) => {
+      if (event === 'blur') blurListeners.add(listener);
+      return () => blurListeners.delete(listener);
+    },
+    navigate: vi.fn(leave), push: vi.fn(leave),
   };
   const props = { navigation, route: at === null ? { key: 'folder', name: 'Library' } : { key: 'folder', name: 'Folder', params: { id: at } } } as unknown as ScreenProps<'Library' | 'Folder'>;
   const populate = () => {
@@ -106,7 +119,7 @@ async function open(at: string | null = 'inner') {
   const items = (side: 'left' | 'right') => (options[side === 'left' ? 'unstable_headerLeftItems' : 'unstable_headerRightItems'] as
     (() => NativeItem[]) | undefined)?.() ?? [];
   return {
-    navigation, visit, moveEntries, nodes, drawer, row, field, keys, items,
+    navigation, leave, visit, moveEntries, nodes, drawer, row, field, keys, items,
     options: () => options,
     async menu() {
       await act(async () => items('right')[0].onPress());
@@ -163,6 +176,40 @@ it.each(['Library', 'Document'] as const)('opens a book and closes the %s action
   } finally { await page.close(); }
 });
 
+it('closes Folder actions when opening a child Folder behind them (#420)', async () => {
+  const page = await open('outer');
+  try {
+    const folder = page.nodes('FolderRow')[0];
+    await act(async () => folder.props.onActions());
+    expect(page.drawer('Chinese').props.visible).toBe(true);
+    await act(async () => folder.props.onPress());
+    expect(page.navigation.push).toHaveBeenCalledExactlyOnceWith('Folder', { id: 'inner' });
+    expect(page.drawer('Chinese')).toBeUndefined();
+  } finally { await page.close(); }
+});
+
+it('closes Document actions when returning to the held Reading (#420)', async () => {
+  heldReading.current = { id: entries[1].id, playing: true, buffering: false };
+  const page = await open(null);
+  try {
+    await act(async () => page.nodes('DocumentRow')[0].props.onActions());
+    expect(page.nodes('ReaderActions')).toHaveLength(1);
+    await act(async () => page.nodes('ReadingButton')[0].props.onPress());
+    expect(page.navigation.navigate).toHaveBeenCalledExactlyOnceWith('Reader', { id: entries[1].id });
+    expect(page.nodes('ReaderActions')).toHaveLength(0);
+  } finally { await page.close(); }
+});
+
+it('releases Library actions when another screen takes focus from outside the Library (#420)', async () => {
+  const page = await open(null);
+  try {
+    await page.menu();
+    expect(page.drawer().props.visible).toBe(true);
+    await act(async () => page.leave('Reader'));
+    expect(page.drawer().props.visible).toBe(false);
+  } finally { await page.close(); }
+});
+
 describe('Library Search through the real page and actions Drawer (#332, #339)', () => {
   it('keeps the list, search and selected actions inside live horizontal safe areas (#346)', async () => {
     const page = await open();
@@ -195,12 +242,15 @@ describe('Library Search through the real page and actions Drawer (#332, #339)',
     expect(page.items('right')).toMatchObject([{ label: 'Cancel' }]);
     await page.close();
   });
-  it('draws Settings at the Library root as a native bar item too', async () => {
+  it('opens Settings with one native bar tap and closes the Library actions (#420)', async () => {
     const page = await open(null);
+    await page.menu();
+    expect(page.drawer().props.visible).toBe(true);
     const [settings] = page.items('left');
     expect(settings).toMatchObject({ type: 'button', label: 'Settings', icon: { type: 'sfSymbol', name: 'slider.horizontal.3' } });
     await act(async () => settings.onPress());
-    expect(page.navigation.navigate).toHaveBeenCalledWith('Settings');
+    expect(page.navigation.navigate).toHaveBeenCalledExactlyOnceWith('Settings');
+    expect(page.drawer().props.visible).toBe(false);
     await page.close();
   });
   it('takes no inset from UIKit, so a restored position can reach the bottom a finger reaches', async () => {

@@ -13,7 +13,7 @@ vi.mock('@react-navigation/elements', () => ({ useHeaderHeight: () => 82 }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 34, left: 0, right: 84 }) }));
 vi.mock('react-native-teleport', () => ({ PortalHost: 'PortalHost' }));
 vi.mock('../../src/app/routes', () => ({ useShell: () => ({
-  settings: {}, setSettings: vi.fn(), library: { entries: [{ id: 'book', title: 'A Document' }] },
+  settings: {}, setSettings: vi.fn(), library: { entries: [{ id: 'book', title: 'A Document' }, { id: 'other', title: 'Another Document' }] },
 }) }));
 vi.mock('../../src/app/reading-host', () => ({ useHeldReading: () => held, readerSlot: (id: string) => id }));
 vi.mock('../../src/app/appearance-sheet', () => ({ AppearanceSheet: 'AppearanceSheet' }));
@@ -94,6 +94,26 @@ describe('More actions participates in the native bar arrangement (#362)', () =>
     } finally {
       await act(async () => view.unmount());
     }
+  });
+
+  it('closes More actions when the same Reader route opens another Document (#421)', async () => {
+    const navigation = { setOptions: vi.fn() };
+    const screen = (id: string) => createElement(ReaderScreen, { route: { params: { id } }, navigation } as never);
+    const more = () => Object.assign({}, ...navigation.setOptions.mock.calls.map(([options]) => options))
+      .unstable_headerRightItems()[0].onPress();
+    let view!: ReactTestRenderer;
+    await act(async () => { view = create(screen('book')); });
+    try {
+      await act(async () => more());
+      await act(async () => view.update(screen('book')));
+      expect(view.root.find(ofType('ReaderActions')).props.document).toBe('book');
+      await act(async () => view.update(screen('other')));
+      expect(view.root.findAll(ofType('ReaderActions'))).toHaveLength(0);
+      await act(async () => more());
+      expect(view.root.find(ofType('ReaderActions')).props.document).toBe('other');
+      await act(async () => view.update(screen('book')));
+      expect(view.root.findAll(ofType('ReaderActions'))).toHaveLength(0);
+    } finally { await act(async () => view.unmount()); }
   });
 
   it('uses a measured top title only for the reported native vertical bar, without resizing the reader slot', async () => {

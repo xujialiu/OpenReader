@@ -290,7 +290,7 @@ export function OpenReader() {
     const routes = folderRoutes(tree, tree.current);
     return { index: routes.length - 1, routes };
   });
-  /** A Folder whose page is open, deleted or moved from a drawer left over it: the stack follows the tree. */
+  /** Keep the stack on the current path when an open Folder is moved or deleted. */
   const folderTree = library.folderSnapshot.tree;
   useEffect(() => {
     if (!navigationReady) return;

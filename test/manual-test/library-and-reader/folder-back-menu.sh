@@ -7,7 +7,8 @@
 # relaunch (default) seeds Outer → Inner, Inner being browsed, and relaunches:
 #          the app opens on pages iOS has not shown. PASS is the back label
 #          `Outer` and the menu rows `Outer`, `Library`.
-# moved    seeds Other and Outer → Inner at the root, opens Inner's actions on
+# moved    Historical reproduction for builds before #420 (leaving a Folder now
+#          dismisses its actions). This mode seeds Other and Outer → Inner at the root, opens Inner's actions on
 #          Outer's page, taps Inner's row (the drawer stays up over the pushed
 #          page), and moves Inner into Other from that drawer: the shell puts a
 #          page for Other under Inner's. PASS is the stack Library → Other →

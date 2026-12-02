@@ -100,8 +100,16 @@ strip of the page in use.
 A full drawer covers almost all of the page, and the little that shows above it
 is dimmed, as the phone does, and does not answer a touch.
 
-A tap outside a drawer no longer closes it. At the Drawer Height the tap goes to
-the page; above a full drawer it does nothing. A swipe down closes a drawer.
+At the Drawer Height a tap above the drawer goes to the page. Leaving the
+Library or the Folder being viewed closes that page's actions drawer. One tap
+can open Settings, enter a Folder or return to a book, and the destination
+is ready to use. Browsing destination Folders inside “Move to…” keeps the
+drawer open so the owner can choose where to move the entry. A swipe down
+closes a drawer directly.
+
+Opening another book from Files while reading also closes the previous book's
+actions. The new book opens on its reading page, with its own actions a tap
+away.
 
 The page does not move to make room for a drawer. When a drawer covers the line
 being read, it is left covering it. The page is in use, so the owner can push it

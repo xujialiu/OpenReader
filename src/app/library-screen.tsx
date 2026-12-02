@@ -67,10 +67,16 @@ export function LibraryScreen({ navigation, route }: ScreenProps<'Library' | 'Fo
   const [adding, setAdding] = useState(false);
   const [actions, setActions] = useState<LibraryEntry | null>(null);
   const [folderActions, setFolderActions] = useState<FolderId | null>(null);
+  const closeActions = useCallback(() => {
+    setAdding(false);
+    setActions(null);
+    setFolderActions(null);
+  }, []);
+  useEffect(() => navigation.addListener('blur', closeActions), [navigation, closeActions]);
   const importLocation = useRef<FolderId | null>(null);
   /**
-   * `null` at the root, and for the moment between a drawer left over this
-   * page deleting its Folder and the shell taking the page away
+   * `null` at the root, and for the moment between removal of this
+   * page's Folder and the shell taking the page away
    * (`reconcileFolderStack`): the page then shows nothing, under the name it
    * had, rather than throwing.
    */
@@ -272,9 +278,7 @@ export function LibraryScreen({ navigation, route }: ScreenProps<'Library' | 'Fo
           onPress={sweep.guard(() => {
             if (selection.active) selection.toggle(rowTarget(item));
             else {
-              setAdding(false);
-              setActions(null);
-              setFolderActions(null);
+              closeActions();
               search.openingResult(item.entry.id);
               navigation.navigate('Reader', { id: item.entry.id });
             }
