@@ -107,6 +107,10 @@ and what is committed is what was measured, never their text.
 
 - **A successful MobileBuildMCP swipe may leave the EPUB page unmoved.** On OpenReader1 / iOS 27.0, a fresh reader `swipe` returned `SUCCEEDED` while the page probe still read `scrollTop=1649`; the preset `scroll-up` gesture moved the measured offset. An older scroll reference expired after 61.7 s, and `gesture` rejected `delta=350` before sending it (the limit is 200). Refresh `snapshot_ui` before using element references, keep `delta` at or below 200, and verify page movement with a fresh geometry probe or screenshot before treating a successful action as navigation. The no-move cause was not isolated (2026-12-03, OpenReader1 / iOS 27.0).
 
+- **A successful MobileBuildMCP drag on a generic scroll ref may leave a native sheet open.** During #423 on OpenReader3 / iOS 27.0, swipe and drag on the sheet's generic scroll ref returned success with no screen change. Resolve `Sheet Grabber` from a fresh snapshot and drag that ref; Half screen may collapse to Expanded before a second downward drag dismisses it. A tap on the grabber expanded it.
+
+- **A delivered touch on the full-screen illustration's scroll ref may not dismiss it during presentation.** On the same run, touch on the fresh scroll ref immediately after a DOM image click left the modal open. After the modal settled, the existing native XCTest center tap dismissed it and the Reader controls became hittable. Verify the dismissal with a fresh snapshot before counting it.
+
 - **A DOM point can miss the same word in a native tap.** On the #418 fixture the DOM point for the highlighted text hit the chapter heading in XCTest. Measure the word after the page settles, include the WebView's origin in the native window, and check the touched element. The missing vertical inset on the measured iPhone was 62 pt.
 
 - **An empty Note field can include its placeholder in its accessibility label.** The iPhone exposed `Note text Add a note...` on the focused text view. An exact `app.textViews["Note text"]` query failed before typing. Query the text views by a label containing `Note text` and verify the saved writing after Done.
