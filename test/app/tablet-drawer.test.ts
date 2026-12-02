@@ -51,20 +51,25 @@ beforeEach(() => {
   settings.drawerHeight = 50;
 });
 
-it('presents and dismisses the focused Note editor over the same Highlight Drawer (#386)', async () => {
+it.each(['Add note', 'Edit note'] as const)('saves from %s and returns to its destination', async action => {
   Object.assign(platform, { isPad: false, constants: { interfaceIdiom: 'phone' } });
   Object.assign(screen, { width: 402, height: 874 });
   const mark: SavedHighlight = { id: 1, section: 0, cfi: 'range', text: 'against', block: 0, offset: 0, endBlock: 0,
-    chapter: 'One', chapterKey: '1', colour: 'yellow', note: null, noteCreatedAt: null };
+    chapter: 'One', chapterKey: '1', colour: 'yellow', note: action === 'Add note' ? null : 'Earlier thought', noteCreatedAt: null };
   const lookup: LookupHandle = {
     selection: { text: mark.text, mode: 'dictionary', selecting: false, attempt: 0, highlight: { id: mark.id } },
     highlightOnly: true, result: null, error: null, audioError: null, loading: false, pronouncing: false,
     close: vi.fn(), mode: vi.fn(), editHighlight: vi.fn(), retry: vi.fn(), pronounce: vi.fn(), stopPronunciation: vi.fn(),
   };
   const save = vi.fn(() => true);
-  await act(async () => { mounted = create(createElement(LookupDrawer, {
-    lookup, service: 'youdao', onService: vi.fn(), onHighlight: vi.fn(), highlightContent: null, noteTarget: mark, onSaveNote: save,
-  })); });
+  const render = () => createElement(LookupDrawer, {
+    lookup, service: 'youdao' as const, onService: vi.fn(), onHighlight: vi.fn(), highlightContent: null, noteTarget: mark, onSaveNote: save,
+  });
+  lookup.close = vi.fn(() => {
+    lookup.selection = null;
+    view().update(render());
+  });
+  await act(async () => { mounted = create(render()); });
   const sheet = view().root.findAll(node => String(node.type) === 'BottomSheet' && node.props.isPresented)[0];
   const detents = () => sheet.findAll(node => String(node.type) === 'Group')[0].props.modifiers
     .find((modifier: { detents?: unknown }) => modifier.detents);
@@ -73,7 +78,7 @@ it('presents and dismisses the focused Note editor over the same Highlight Drawe
   });
   const originalDetents = detents();
   const footer = sheet.findAll(node => String(node.type) === 'Pressable' && node.props.accessibilityLabel === 'Copy selected')[0];
-  await press('Add note');
+  await press(action);
   const editor = sheet.findAll(node => node !== sheet && String(node.type) === 'BottomSheet')[0];
   expect(editor.props.isPresented).toBe(true);
   expect(sheet.props.isPresented).toBe(true);
@@ -81,20 +86,25 @@ it('presents and dismisses the focused Note editor over the same Highlight Drawe
   const input = editor.findAll(node => String(node.type) === 'TextInput')[0];
   expect(input.props.autoFocus).toBe(true);
   await act(async () => input.props.onChangeText('One thought'));
+  save.mockReturnValueOnce(false);
   await press('Done');
-  expect(save).toHaveBeenCalledWith(1, 'One thought', expect.any(Number));
-  expect(editor.props.isPresented).toBe(false);
-  expect(sheet.props.isPresented).toBe(true);
-  expect(detents()).toEqual(originalDetents);
-  await act(async () => editor.props.onDismiss());
-  const noted = { ...mark, note: 'One thought' };
-  await act(async () => view().update(createElement(LookupDrawer, {
-    lookup, service: 'youdao', onService: vi.fn(), onHighlight: vi.fn(), highlightContent: null, noteTarget: noted, onSaveNote: save,
-  })));
-  expect(sheet.findAll(node => node === footer)).toHaveLength(1);
-  await press('Edit note');
-  expect(sheet.findAll(node => String(node.type) === 'TextInput')[0].props.defaultValue).toBe('One thought');
+  expect(editor.props.isPresented).toBe(true);
   expect(lookup.close).not.toHaveBeenCalled();
+
+  await press('Done');
+  expect(save).toHaveBeenLastCalledWith(1, 'One thought', expect.any(Number));
+  if (action === 'Add note') {
+    expect(lookup.close).toHaveBeenCalledOnce();
+    expect(sheet.props.isPresented).toBe(false);
+    expect(view().root.findAll(node => String(node.type) === 'TextInput')).toHaveLength(0);
+  } else {
+    expect(editor.props.isPresented).toBe(false);
+    await act(async () => editor.props.onDismiss());
+    expect(lookup.close).not.toHaveBeenCalled();
+    expect(sheet.props.isPresented).toBe(true);
+    expect(detents()).toEqual(originalDetents);
+    expect(sheet.findAll(node => node === footer)).toHaveLength(1);
+  }
 });
 
 async function drawer(extra = {}) {

@@ -62,7 +62,11 @@ export function LookupDrawer({ lookup, service, onService, onHighlight, highligh
     {selection ? <CopySelection key={JSON.stringify([selection.session, selection.location?.cfi ?? selection.text])}
       text={selection.text} disabled={!!selection.highlight?.expandingTo} showNote={tab === 'highlight'} noteTarget={noteTarget}
       onNote={() => { if (noteTarget) setWriting(noteTarget); }} /> : null}
-    {writing ? <NoteEditor key={writing.id} mark={writing} onSave={(text, createdAt) => onSaveNote(writing.id, text, createdAt)}
+    {writing ? <NoteEditor key={writing.id} mark={writing} onSave={(text, createdAt) => {
+      const saved = onSaveNote(writing.id, text, createdAt);
+      if (saved && !writing.note) close();
+      return saved;
+    }}
       onDismiss={() => setWriting(null)} /> : null}
   </Drawer>;
 }
