@@ -1,7 +1,7 @@
 ---
 name: app-tester
 description: Verify final app changes on relevant iPhone, iPad and Mac targets and report evidence.
-model: zai-coding-cn/glm-5.3-flash
+model: openai/gpt-6-luna
 thinking: max
 tools: read, grep, find, ls, bash, edit, write, mcp:mobilebuildmcp
 async: true
