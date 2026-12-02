@@ -99,6 +99,10 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- **A DOM point can miss the same word in a native tap.** On the #418 fixture the DOM point for the highlighted text hit the chapter heading in XCTest. Measure the word after the page settles, include the WebView's origin in the native window, and check the touched element. The missing vertical inset on the measured iPhone was 62 pt.
+
+- **An empty Note field can include its placeholder in its accessibility label.** The iPhone exposed `Note text Add a note...` on the focused text view. An exact `app.textViews["Note text"]` query failed before typing. Query the text views by a label containing `Note text` and verify the saved writing after Done.
+
 - For a Debug-shell version check, a bare XCTest relaunch can follow a stale Metro port and show a red error screen before Settings opens (#405). Pass the verified `-RCT_jsLocation` on each relaunch or inspect the already running app. For a temporary Provider key use the app’s own `saveProviderKey` and confirm `readProviderKey` returns `found`; writing directly to SecureStore’s default service left a Cloudflare Download blocked. Restore older settings through `parseSettings` before handing them to a mounted screen, so newly added Provider sections receive their defaults.
 
 - **A hook index does not identify a Library action.** During #397 a CDP probe dispatched a Library entry into a React hook by index. A Note then received the entry as its child and the React tree disappeared. A real touch on “Actions for Kanski” opened the correct sheet on the same build. Find the control by its accessibility label and exercise it through the UI.
