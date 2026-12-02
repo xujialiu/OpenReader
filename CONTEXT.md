@@ -305,8 +305,9 @@ the document's, so body text is the same size in every document.
 _Avoid_: scale, zoom, text size, percentage
 
 **Line Spacing**:
-The height of a line of body text on the reading page, expressed as a multiple
-of its font size or taken from the Document's own typesetting.
+The height of a line of prose on the reading page, including a figure caption,
+expressed as a multiple of the text's own font size or taken from the
+Document's typesetting.
 _Avoid_: paragraph spacing, leading
 
 **Margins**:
