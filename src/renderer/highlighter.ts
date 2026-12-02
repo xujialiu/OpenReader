@@ -296,8 +296,13 @@ const MAX_PERCENT = 400;
  */
 const OWN = '[' + OWN_ALIGNMENT + ']';
 const HEADINGS = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'];
-const BOOK_SPACED = ':is(' + [...HEADINGS, '[role~="heading"]', 'table', 'pre', 'code', 'nav', 'header', 'footer', 'figure', 'svg', 'math', 'ruby'].join(', ') + ')';
-const PROSE_SPACING = `:is(body, body *):not(${BOOK_SPACED} *)`;
+const SPECIAL_BLOCKS = [...HEADINGS, '[role~="heading"]', 'table', 'pre', 'code', 'nav', 'header', 'footer'];
+const GRAPHICS = ['svg', 'math', 'ruby'];
+const BOOK_SPACED = ':is(' + [...SPECIAL_BLOCKS, 'figure', ...GRAPHICS].join(', ') + ')';
+const CAPTION = ':is(figcaption, [role~="caption"])';
+const SPECIAL_IN_CAPTIONS = ':is(' + [...SPECIAL_BLOCKS, ...GRAPHICS].join(', ') + ')';
+const PROSE_SPACING = `:is(body, body *):not(${BOOK_SPACED} *), :is(${CAPTION}, ${CAPTION} *):not(${SPECIAL_IN_CAPTIONS} *)`;
+const BOOK_LEADING_ROOTS = `${BOOK_SPACED}:not(${BOOK_SPACED} *), ${CAPTION} ${SPECIAL_IN_CAPTIONS}:not(${SPECIAL_IN_CAPTIONS} *)`;
 const BODY_TEXT = 'body *:not(' + [...HEADINGS, ...HEADINGS.map((heading) => heading + ' *'), OWN].join(', ') + ')';
 
 // A heading can inherit any of these from a wrapper that subsequently takes
@@ -370,7 +375,12 @@ export function appearanceCss(appearance: Appearance, bodyTextSize?: number | nu
   // `span` — would keep that face wherever it named one.
   if (font) css += 'html, body, body * { font-family: ' + font.stack + ' !important; }\n';
   const spacing = readLineSpacing(appearance.lineSpacing);
-  if (spacing !== 'original') css += `${PROSE_SPACING} { line-height: var(--openreader-book-leading, ${spacing}) !important; }\n`;
+  if (spacing !== 'original') {
+    // The figure keeps its own leading. Its text caption starts a fresh run of
+    // prose, including an independently sized figure number or credit (#425).
+    css += `${CAPTION} { --openreader-book-leading: initial; }\n` +
+      `${PROSE_SPACING} { line-height: var(--openreader-book-leading, ${spacing}) !important; }\n`;
+  }
   // Anything that is not `left` is the default, so a value from a settings file
   // this build does not know still lays the book out the way a new one would.
   const align = appearance.textAlignment === 'left' ? 'start' : 'justify';
@@ -1804,7 +1814,7 @@ ${constants}
     if (!sheet) return;
     var rule = Array.from(sheet.cssRules).find(function (r) { return r.style && r.style.getPropertyValue('line-height'); });
     if (!rule) return;
-    var roots = Array.from(doc.querySelectorAll('${BOOK_SPACED}:not(${BOOK_SPACED} *)'));
+    var roots = Array.from(doc.querySelectorAll('${BOOK_LEADING_ROOTS}'));
     if (!roots.length) return;
     var override = rule.style.removeProperty('line-height');
     var neutralSize = sheet.insertRule('html, body, body * { -webkit-text-size-adjust: 100% !important; text-size-adjust: 100% !important; }', sheet.cssRules.length);

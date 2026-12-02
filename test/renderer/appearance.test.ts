@@ -28,7 +28,12 @@ const aligned = (value: 'start' | 'justify') =>
   '{ text-align: ' + value + ' !important; }\n' + headingRules;
 
 const bookSpaced = ':is(h1, h2, h3, h4, h5, h6, [role~="heading"], table, pre, code, nav, header, footer, figure, svg, math, ruby)';
-const spaced = (n: number) => `:is(body, body *):not(${bookSpaced} *) { line-height: var(--openreader-book-leading, ${n}) !important; }\n`;
+const caption = ':is(figcaption, [role~="caption"])';
+const protectedCaptionContent = bookSpaced.replace(', figure', '');
+const spaced = (n: number) =>
+  `${caption} { --openreader-book-leading: initial; }\n` +
+  `:is(body, body *):not(${bookSpaced} *), :is(${caption}, ${caption} *):not(${protectedCaptionContent} *) { line-height: var(--openreader-book-leading, ${n}) !important; }\n`;
+
 
 /** The one Margins rule, as `appearanceCss` writes it, for the value given. */
 const margined = (percent: number) =>
