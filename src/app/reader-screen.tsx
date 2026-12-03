@@ -194,7 +194,7 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
         onClose={() => setAppearance(false)}
         document={title}
         appearance={settings.appearance}
-        onChange={(next) => setSettings({ ...settings, appearance: next })}
+        onChange={(edit) => setSettings((was) => ({ ...was, appearance: edit(was.appearance) }))}
       />
       {actions ? <ReaderActions document={id} appearance onHighlights={mine?.opened ? () => { setActions(false); reading.showHighlights(id); } : undefined} debugNote={DEBUG_MODE} onClose={() => setActions(false)} /> : null}
     </View>

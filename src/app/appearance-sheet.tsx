@@ -11,6 +11,8 @@ import { useStepRepeat } from './use-step-repeat';
 /** What "follow the document" is called where the owner reads it: the book's own, not "the document font". */
 export const ORIGINAL_FONT = 'Original Book Font';
 
+export type AppearanceEdit = (previous: Appearance) => Appearance;
+
 const LINE_SPACING_CHOICES: readonly Choice<LineSpacing>[] = LINE_SPACINGS.map((value) => ({
   value, label: value === 'original' ? 'Original' : `${value}×`,
 }));
@@ -74,7 +76,7 @@ function StepperRow<T extends number>({ label, name, value, step, onStep, suffix
  * list with its preview and editor.
  */
 export function AppearanceControls({ appearance, onChange, onFonts, onHighlight, active = true }: {
-  appearance: Appearance; onChange(next: Appearance): void; onFonts(): void; onHighlight(): void; active?: boolean;
+  appearance: Appearance; onChange(edit: AppearanceEdit): void; onFonts(): void; onHighlight(): void; active?: boolean;
 }) {
   const chosen = READING_FONTS.find((font) => font.id === appearance.font)?.label ?? ORIGINAL_FONT;
   const { fontScale } = useWindowDimensions();
@@ -86,20 +88,20 @@ export function AppearanceControls({ appearance, onChange, onFonts, onHighlight,
       {largeText && <DrawerRowText style={styles.fontValue}>{chosen}</DrawerRowText>}
     </DrawerRow>
     <StepperRow label="Font Size" name="font size" value={appearance.size} step={stepFontSize}
-      onStep={(size) => onChange({ ...appearance, size })} />
+      onStep={(size) => onChange((previous) => ({ ...previous, size }))} />
     <DrawerMenuRow label="Line Spacing" choices={LINE_SPACING_CHOICES} chosen={appearance.lineSpacing}
-      onChoose={(lineSpacing) => onChange({ ...appearance, lineSpacing })} />
+      onChoose={(lineSpacing) => onChange((previous) => ({ ...previous, lineSpacing }))} />
     {/* Above Alignment, where the owner put it (#84). */}
     <StepperRow label="Margins" name="margins" value={appearance.margins} step={stepMargins}
       suffix={appearance.marginsUnit === 'points' ? ' pt' : '%'} repeat active={active && appearance.marginsUnit !== 'points'}
-      onStep={(margins) => onChange({ ...appearance, margins, marginsUnit: 'percent' })} />
+      onStep={(margins) => onChange((previous) => ({ ...previous, margins, marginsUnit: 'percent' }))} />
     <DrawerRow accessory={<Switch accessibilityLabel="Remove book indents" value={appearance.removeBookIndents}
-      onValueChange={(removeBookIndents) => onChange({ ...appearance, removeBookIndents })} />}>
+      onValueChange={(removeBookIndents) => onChange((previous) => ({ ...previous, removeBookIndents }))} />}>
       <DrawerRowText>Remove book indents</DrawerRowText>
     </DrawerRow>
     {/* The system's own menu (ADR 0035), in the drawer's menu row, which is set in to its words so the drawer stays on screen while the menu is open (#117). */}
     <DrawerMenuRow label="Alignment" choices={ALIGNMENT_CHOICES} chosen={appearance.textAlignment}
-      onChoose={(textAlignment) => onChange({ ...appearance, textAlignment })} />
+      onChoose={(textAlignment) => onChange((previous) => ({ ...previous, textAlignment }))} />
     <DrawerRow onPress={onHighlight} accessory={<DrawerChevron />}>
       <DrawerRowText>Highlight</DrawerRowText>
     </DrawerRow>
@@ -115,7 +117,7 @@ export function AppearanceControls({ appearance, onChange, onFonts, onHighlight,
  * is set in the interface font, because the book's own face is not known here —
  * it is whatever that book ships, and it differs per book.
  */
-export function FontList({ appearance, onChange }: { appearance: Appearance; onChange(next: Appearance): void }) {
+export function FontList({ appearance, onChange }: { appearance: Appearance; onChange(edit: AppearanceEdit): void }) {
   const rows = [null, ...READING_FONTS.map((font) => font.id)] as const;
   const accent = useAccent();
   return <DrawerScroll>
@@ -123,7 +125,7 @@ export function FontList({ appearance, onChange }: { appearance: Appearance; onC
       const font = READING_FONTS.find((one) => one.id === id);
       const chosen = appearance.font === id;
       return <DrawerRow key={id ?? 'document'} accessibilityState={{ selected: chosen }} accessibilityLabel={font?.label ?? ORIGINAL_FONT}
-        onPress={() => onChange({ ...appearance, font: id })}
+        onPress={() => onChange((previous) => ({ ...previous, font: id }))}
         accessory={chosen ? <Icon name="check" color={accent.reading} size={20} strokeWidth={2.2} /> : null}>
         <DrawerRowText style={font?.preview ? { fontFamily: font.preview } : null}>{font?.label ?? ORIGINAL_FONT}</DrawerRowText>
       </DrawerRow>;
@@ -132,7 +134,7 @@ export function FontList({ appearance, onChange }: { appearance: Appearance; onC
 }
 
 /** Appearance on its own, opened by the walkthrough harness (`appearsheet`); the owner reaches it through a Document's actions. */
-export function AppearanceSheet(props: { visible: boolean; onClose(): void; document: string; appearance: Appearance; onChange(next: Appearance): void }) {
+export function AppearanceSheet(props: { visible: boolean; onClose(): void; document: string; appearance: Appearance; onChange(edit: AppearanceEdit): void }) {
   const [page, setPage] = useState<'appearance' | 'fonts' | 'highlight'>('appearance');
   const titles = { appearance: 'Appearance', fonts: 'Fonts', highlight: 'Highlight' };
   return <Drawer visible={props.visible} title={titles[page]}

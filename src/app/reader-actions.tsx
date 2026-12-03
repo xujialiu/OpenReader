@@ -5,7 +5,7 @@ import { documentNameProblem } from '../core/folders';
 import { localStamp } from '../debug/debug-log';
 import { debugNoteCopy, writeDebugNote } from '../debug/debug-note';
 import { spineIndexOf } from '../renderer';
-import { AppearanceControls, FontList } from './appearance-sheet';
+import { AppearanceControls, type AppearanceEdit, FontList } from './appearance-sheet';
 import { INK } from './controls';
 import { DebugNoteAlert } from './debug-note-alert';
 import { Drawer, DrawerChevron, DrawerFooter, DrawerRow, DrawerRowText, DrawerScroll, type DrawerAction } from './drawer';
@@ -112,7 +112,7 @@ export function ReaderActions({ document, onClose, onDelete, onSelect, onHighlig
       .then(onClose, (problem: unknown) => setFailure(`The Debug Note is saved, but it could not be copied: ${problem instanceof Error ? problem.message : String(problem)}`));
   };
   const back = BACK[page];
-  const onAppearance = (next: typeof settings.appearance) => setSettings((was) => ({ ...was, appearance: next }));
+  const onAppearance = (edit: AppearanceEdit) => setSettings((was) => ({ ...was, appearance: edit(was.appearance) }));
   const header = page === 'menu'
     ? { titleLeft: true as const, title: entry.title, action: { icon: 'share' as const, label: 'Share', onPress: share, disabled: sharing } }
     : page === 'move' ? move.header : { title: TITLES[page], onBack: back ? () => setPage(back) : undefined, action: (page === 'download' || page === 'manage') && selectAll ? selectAll : undefined };

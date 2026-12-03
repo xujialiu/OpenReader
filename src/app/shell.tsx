@@ -74,23 +74,46 @@ import { DownloadIndexer } from '../offline/indexer';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
+/** Apply the fields changed in a screen's settings snapshot to the latest saved values. */
+function rebaseSettingsEdit<T>(shown: T, edited: T, saved: T): T {
+  if (shown === saved) return edited;
+  if (shown === edited) return saved;
+  if (Array.isArray(edited) && Array.isArray(shown)) {
+    // Settings lists contain strings. An unchanged copy still carries the old render's choices.
+    return edited.length === shown.length && edited.every((item, i) => item === shown[i]) ? saved : edited;
+  }
+  // Objects are settings sections. Other values (numbers, strings, booleans or null) are individual choices.
+  if (shown !== null && edited !== null && saved !== null
+      && typeof shown === 'object' && typeof edited === 'object' && typeof saved === 'object') {
+    const merged = { ...saved };
+    for (const key in edited) merged[key] = rebaseSettingsEdit(shown[key], edited[key], saved[key]);
+    return merged;
+  }
+  return edited;
+}
+
 export function OpenReader() {
-  const [settings, updateSettings] = useState<AppSettings>(() => {
+  const [loaded, updateSettings] = useState<AppSettings | null>(() => {
     try { return readSettings(); } catch {
       Alert.alert('Settings could not be loaded', 'The settings file could not be read. Check device storage before editing settings.');
-      return DEFAULT_SETTINGS;
+      return null;
     }
   });
-  const settingsRef = useRef(settings);
+  const settings = loaded ?? DEFAULT_SETTINGS;
+  const settingsRef = useRef(loaded);
   const setSettings = useCallback<Shell['setSettings']>((next) => {
-    const value = typeof next === 'function' ? next(settingsRef.current) : next;
-    try { writeSettings(value); } catch {
+    let value: AppSettings;
+    try {
+      const previous = settingsRef.current ?? readSettings();
+      value = typeof next === 'function' ? next(previous) : rebaseSettingsEdit(settings, next, previous);
+      writeSettings(value);
+    } catch {
       Alert.alert('Settings could not be saved', 'Check device storage and try again.');
       return;
     }
     settingsRef.current = value;
     updateSettings(value);
-  }, []);
+  }, [settings]);
   const library = useLibrary();
   const { sync, last: syncLast } = useSync(settings, library);
   /**
@@ -121,7 +144,7 @@ export function OpenReader() {
    * to send.
    */
   useEffect(() => configureConsent({
-    kept: (key) => settingsRef.current.consent.includes(key),
+    kept: (key) => settingsRef.current?.consent.includes(key) ?? false,
     keep: (key) => setSettings((was) => was.consent.includes(key) ? was : { ...was, consent: [...was.consent, key] }),
     ask: askWithAlert,
   }), [setSettings]);
@@ -143,7 +166,7 @@ export function OpenReader() {
    * background has nothing to fetch, and a failure here stays silent — the sheet
    * asks again, and reports, when it is opened.
    */
-  useEffect(() => { voiceLists.prefetch(settingsRef.current); }, []);
+  useEffect(() => { voiceLists.prefetch(settingsRef.current ?? DEFAULT_SETTINGS); }, []);
   /**
    * How many credentials have been written this session. `routes.ts` says what
    * it is for; what it is *not* is a credential, or even whether there is one —
