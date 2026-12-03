@@ -14,13 +14,18 @@ const folder = () => new Directory(Paths.document.parentDirectory, 'Library', 'A
 const RECORD = 'purchase.json';
 
 function readRecord(): unknown {
-  try {
-    const file = new File(folder(), RECORD);
-    return file.exists ? JSON.parse(file.textSync()) : null;
-  } catch (problem) {
-    debugLog('purchase', `${RECORD} could not be read: ${String(problem)}`);
-    return null;
+  const directory = folder();
+  const file = new File(directory, RECORD);
+  if (!file.exists) {
+    // Expo also returns false when access is denied. Only a newly created
+    // directory or a successful listing can establish that the file is absent.
+    if (!directory.exists) {
+      directory.create();
+      return null;
+    }
+    if (!directory.list().some((entry) => entry.name === RECORD)) return null;
   }
+  return JSON.parse(file.textSync());
 }
 
 function writeRecord(value: unknown): void {

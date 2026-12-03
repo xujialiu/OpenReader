@@ -89,7 +89,16 @@ const DEFAULT_PRODUCT_TIMEOUT_MS = 15_000;
 
 export function createPurchases(deps: PurchaseDeps): Purchases {
   const { store, ask, log } = deps;
-  let cached = deps.lockOn ? deps.record.load() : null;
+  // A refused startup read leaves the backup unknown. Retry inside verification,
+  // where another refusal can settle as unavailable without replacing the file.
+  let cached: PurchaseCache | null | undefined;
+  if (deps.lockOn) {
+    try {
+      cached = deps.record.load();
+    } catch (problem) {
+      log(`purchase backup could not be read at startup: ${String(problem)}`);
+    }
+  }
   let record: PurchaseRecord = EMPTY_RECORD;
   let source: PurchaseSource | null = null;
   let verificationFailed = false;
@@ -144,6 +153,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       const answer = await withTimeout(store.snapshot(PRODUCTS), deps.verificationTimeoutMs ?? DEFAULT_PRODUCT_TIMEOUT_MS,
         () => new Error('Purchase verification did not respond.'));
       if (stopped || turn !== revision) return;
+      if (cached === undefined) cached = deps.record.load();
       const nextSource = parseSource(answer.source);
       const owned = answer.owned.filter((item) => PRODUCTS.some((id) => id === item.productId) && Number.isFinite(item.purchaseDate));
       // A verified live entitlement can authorize this run even if no app identity
@@ -185,7 +195,12 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
   function bought(transaction: StoreTransaction): void {
     const turn = ++revision; // An older read cannot undo a newer verified transaction.
     const nextSource = parseSource(transaction.source);
-    keep(applyTransaction(prior(nextSource), transaction), nextSource);
+    try {
+      keep(applyTransaction(prior(nextSource), transaction), nextSource);
+    } catch (problem) {
+      log(`transaction could not be reconciled with the kept record: ${String(problem)}`);
+      unavailable();
+    }
     settleVerification(turn);
   }
 
