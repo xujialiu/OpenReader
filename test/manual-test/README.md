@@ -922,6 +922,8 @@ Same owned Duo, retained SDK-27.1 shell, Metro 8346; attempt dir `/tmp/openreade
 
 - **MobileBuildMCP can report a Library-row tap without opening that Document.** On OpenReader1, tap on the exact 271e row returned success while the Library stayed open. A fresh-ref down/up touch on that row opened it, and navstate then carried its Document Id. Verify the Reader route after an app action instead of relying on a tap receipt.
 
+- **A Settings tap can report success without navigating.** During formal beta10 startup on OpenReader-464-isolated / iOS 27.0 (2026-12-03), MobileBuildMCP `tap` on the fresh Settings ref returned `SUCCEEDED` while the Library remained visible. A fresh `touch` with `down:true, up:true` opened Settings; its immediate snapshot warned that settling had timed out, and the next snapshot confirmed the route. Verify navigation with a fresh snapshot and `wait_for_ui` on the exact version before delivery.
+
 - **A walkthrough page-probe answer can arrive after a two-second readback.** The continuity-page-state.js probe's [probe] line arrived about 3.2 s after hx.cjs wrote the command; an early read said NO_PROBE_REPLY even though the answer followed. Capture the Debug Log offset before the command, accept only a fresh answer, and allow at least 3 s before declaring it missing.
 
 - **A held section report is subject to the Reader's 15-second preparation timeout (#271).** Holding openreader:blocks past that deadline produced “Preparing the next section timed out. Press Play to try again.” This is a test setup timeout, not evidence for #271. Use continuity-wait-release.py to release the exact report on the first fresh waiting-note line; do not spend the wait window taking a screenshot or running XCTest.
