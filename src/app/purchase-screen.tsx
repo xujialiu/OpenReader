@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 
 import { ActionRow, Footnote, SettingsGroup, SettingsPage } from './controls';
-import { purchases, UNAVAILABLE, VERIFICATION_UNAVAILABLE } from './purchase';
+import { CHECKING_PURCHASES, purchases, UNAVAILABLE, VERIFICATION_UNAVAILABLE } from './purchase';
 import type { ScreenProps } from './routes';
 import { usePurchases } from './use-purchases';
 
@@ -21,17 +21,17 @@ import { usePurchases } from './use-purchases';
  * the page closes.
  */
 export function PurchaseScreen({ navigation }: ScreenProps<'Purchase'>) {
-  const { access, price, unavailable } = usePurchases();
+  const { access, price, unavailable, checking } = usePurchases();
   const done = !access || access.kind === 'unlocked' || access.kind === 'off';
   useEffect(() => {
     if (done && navigation.canGoBack()) navigation.goBack();
   }, [done, navigation]);
   return (
     <SettingsPage>
-      <SettingsGroup footer={access?.kind === 'unavailable' ? <Footnote>{VERIFICATION_UNAVAILABLE.message}</Footnote>
+      <SettingsGroup footer={checking ? <Footnote>{CHECKING_PURCHASES}</Footnote> : access?.kind === 'unavailable' ? <Footnote>{VERIFICATION_UNAVAILABLE.message}</Footnote>
         : unavailable && !price ? <Footnote>{UNAVAILABLE.message}</Footnote> : undefined}>
-        {access?.kind === 'not-started' ? <ActionRow label="Start Free Trial" onPress={() => void purchases.startTrial()} /> : null}
-        {access?.kind !== 'unavailable' ? <ActionRow label={price ? `Unlock for ${price}` : 'Unlock'} onPress={() => void purchases.unlock()} /> : null}
+        {!checking && access?.kind === 'not-started' ? <ActionRow label="Start Free Trial" onPress={() => void purchases.startTrial()} /> : null}
+        {!checking && !done && access?.kind !== 'unavailable' ? <ActionRow label={price ? `Unlock for ${price}` : 'Unlock'} onPress={() => void purchases.unlock()} /> : null}
         <ActionRow label="Restore Purchase" onPress={() => void purchases.restore()} />
       </SettingsGroup>
     </SettingsPage>

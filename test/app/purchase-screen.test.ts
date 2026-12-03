@@ -6,8 +6,8 @@ import { purchaseValue, VERIFICATION_UNAVAILABLE } from '../../src/app/purchase'
 import type { ScreenProps } from '../../src/app/routes';
 import type { Access } from '../../src/purchase/access';
 
-const mock = vi.hoisted(() => ({ access: { kind: 'unavailable' } as Access, goBack: vi.fn() }));
-vi.mock('../../src/app/use-purchases', () => ({ usePurchases: () => ({ access: mock.access, price: '$4.99', unavailable: mock.access.kind === 'unavailable' }) }));
+const mock = vi.hoisted(() => ({ access: { kind: 'unavailable' } as Access, checking: false, goBack: vi.fn() }));
+vi.mock('../../src/app/use-purchases', () => ({ usePurchases: () => ({ access: mock.access, checking: mock.checking, price: '$4.99', unavailable: mock.access.kind === 'unavailable' }) }));
 vi.mock('../../src/app/controls', async () => {
   const { createElement } = await import('react');
   return Object.fromEntries(['ActionRow', 'Footnote', 'SettingsGroup', 'SettingsPage'].map((name) => [name,
@@ -15,7 +15,7 @@ vi.mock('../../src/app/controls', async () => {
 });
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 let view: ReactTestRenderer | undefined;
-afterEach(async () => { if (view) await act(async () => view!.unmount()); view = undefined; vi.clearAllMocks(); });
+afterEach(async () => { if (view) await act(async () => view!.unmount()); view = undefined; mock.checking = false; vi.clearAllMocks(); });
 async function show(access: Access) {
   mock.access = access;
   await act(async () => { view = create(createElement(PurchaseScreen, {
@@ -42,4 +42,11 @@ it('a verified not-started state still offers the Trial and Unlock', async () =>
 it('returns after the Unlock is verified', async () => {
   await show({ kind: 'unlocked' });
   expect(mock.goBack).toHaveBeenCalledOnce();
+});
+
+it('shows verification in progress before offering a purchase (#461)', async () => {
+  mock.checking = true;
+  await show({ kind: 'not-started' });
+  expect(rows()).toEqual(['Restore Purchase']);
+  expect(view!.root.findByType('Footnote' as never).props.children).toContain('Checking purchases…');
 });

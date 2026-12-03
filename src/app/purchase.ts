@@ -51,6 +51,7 @@ export const NOTHING_TO_RESTORE = { title: 'No Purchase Found', message: "There'
 
 /** The Settings row's label, and the title of the page it opens (the owner's wording, 2026-10-09). */
 export const PURCHASE = 'Purchase';
+export const CHECKING_PURCHASES = 'Checking purchases…';
 
 /**
  * What the Purchase row says on its right: the days left, that the Trial has

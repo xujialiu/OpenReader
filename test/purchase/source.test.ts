@@ -108,6 +108,45 @@ it('Restore follows the foreground snapshot even when the superseded lookup is s
   expect(asked).toEqual([]);
 });
 
+it('Restore waits for the Unlock result when a Trial update arrives during its read (#460)', async () => {
+  let answer!: (value: StoreSnapshot) => void;
+  const { controller, event, asked } = setup({ snapshot: () => new Promise(resolve => { answer = resolve; }) });
+  answer(EMPTY);
+  await controller.ready();
+  const restore = controller.restore();
+  await new Promise(resolve => setImmediate(resolve));
+  event({ productId: TRIAL_PRODUCT, purchaseDate: NOW, revoked: false, source: SOURCE });
+  await new Promise(resolve => setImmediate(resolve));
+  expect(asked).toEqual([]);
+  // The snapshot started before the update, so its Trial revocation is stale.
+  answer({ ...EMPTY, owned: [{ productId: UNLOCK_PRODUCT, purchaseDate: NOW }], revoked: [TRIAL_PRODUCT] });
+  expect(await restore).toBe(true);
+  expect(asked).toEqual([]);
+  event({ productId: UNLOCK_PRODUCT, purchaseDate: NOW, revoked: true, source: SOURCE });
+  expect(controller.access().kind).toBe('trial');
+});
+
+it('a Settings Unlock pressed during launch waits for ownership and skips a verified buyer (#461)', async () => {
+  let answer!: (value: StoreSnapshot) => void;
+  const purchase = vi.fn(async () => ({ outcome: 'cancelled' as const }));
+  const { controller } = setup({ snapshot: () => new Promise(resolve => { answer = resolve; }), store: { purchase } });
+  const press = controller.unlock();
+  await new Promise(resolve => setImmediate(resolve));
+  expect(purchase).not.toHaveBeenCalled();
+  answer({ ...EMPTY, owned: [{ productId: UNLOCK_PRODUCT, purchaseDate: NOW }] });
+  expect(await press).toBe(true);
+  expect(purchase).not.toHaveBeenCalled();
+});
+
+it('unavailable verification keeps a Settings Unlock press out of the store (#461)', async () => {
+  const purchase = vi.fn(async () => ({ outcome: 'cancelled' as const }));
+  const { controller, asked } = setup({ snapshot: async () => { throw new Error('offline'); }, store: { purchase } });
+  await controller.ready();
+  expect(await controller.unlock()).toBe(false);
+  expect(purchase).not.toHaveBeenCalled();
+  expect(asked).toEqual(['verification']);
+});
+
 it('Restore waits for a newer verification failure before prompting (#268)', async () => {
   const answers: ((value: StoreSnapshot) => void)[] = [];
   const errors: ((error: Error) => void)[] = [];
@@ -178,13 +217,17 @@ it('a new verified purchase carries its signed date and source, without relying 
 it('an older asynchronous read cannot overwrite a newer verified purchase', async () => {
   let answer!: (value: StoreSnapshot) => void;
   let reads = 0;
+  let finishPurchase!: () => void;
   const { controller, saved } = setup({ snapshot: () => ++reads === 1 ? Promise.resolve(EMPTY) : new Promise((resolve) => { answer = resolve; }),
-    store: { purchase: async () => ({ outcome: 'purchased', transaction: {
+    store: { purchase: () => new Promise(resolve => { finishPurchase = () => resolve({ outcome: 'purchased', transaction: {
       productId: UNLOCK_PRODUCT, purchaseDate: NOW, revoked: false, source: SOURCE,
-    } }) } });
+    } }); }) } });
   await controller.ready();
+  const press = controller.unlock();
+  await new Promise(resolve => setImmediate(resolve));
   const old = controller.refresh();
-  expect(await controller.unlock()).toBe(true);
+  finishPurchase();
+  expect(await press).toBe(true);
   answer({ ...EMPTY, revoked: [UNLOCK_PRODUCT] });
   await old;
   expect(controller.allowsSpeech()).toBe(true);

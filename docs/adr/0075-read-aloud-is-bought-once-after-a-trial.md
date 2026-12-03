@@ -523,6 +523,8 @@ A Reading already playing is not stopped by a verification failure. An unknown
 result never erases the cached record. Same-source empty reads still retain
 verified ownership, preserving the FB22556883 protection.
 
+A same-source Trial transaction updates the Trial immediately. If it arrives during a snapshot, the controller keeps the transaction until the full result supplies the Unlock. The newer Trial decision applies only to its matching source. A Settings Unlock press waits for verification even when the product price has already loaded (#460, #461).
+
 `test/app/purchase-source.test.ts` runs the actual startup, adapter, controller
 and cache across fresh JS runtimes with native StoreKit and files doubled.
 `test/purchase/source.test.ts` covers timeouts, unavailable/recovery, live
@@ -701,6 +703,8 @@ The owner chose the row's wording and look on 2026-10-09:
   opens nothing.
 - It is still the last row of the first card.
 - `READ_ALOUD`/`readAloudValue` became `PURCHASE`/`purchaseValue`.
+
+The initial verification displays “Checking purchases…”. The Purchase page offers its purchase actions once verification settles. While the Trial is active, Settings schedules its next redraw for the next displayed day or expiry. A foreground ownership refresh also updates the displayed time (#461, #466).
 
 ### Builds with Debug Mode ask a pretend App Store
 

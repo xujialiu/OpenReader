@@ -98,6 +98,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
   // Overlapping snapshots share a completion signal. Only the current revision
   // can release callers waiting for the purchase state.
   let checking: Promise<void> | null = null;
+  let trialDuringRead: StoreTransaction | null = null;
   let finishChecking: (() => void) | null = null;
   let products: StoreProduct[] | null = null;
   let failedProducts = false;
@@ -149,7 +150,11 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       // A verified live entitlement can authorize this run even if no app identity
       // is available. Nothing from such an unscoped read is persisted or inherited.
       if (!nextSource && !owned.length && (cached || record.unlocked || record.trialStartedAt !== null)) return unavailable();
-      keep(mergeRecord(prior(nextSource), owned, answer.revoked), nextSource);
+      const snapshot = mergeRecord(prior(nextSource), owned, answer.revoked);
+      // An intervening Trial update is newer for its own product only (#460).
+      const next = trialDuringRead && sameSource(nextSource, trialDuringRead.source)
+        ? applyTransaction(snapshot, trialDuringRead) : snapshot;
+      keep(next, nextSource);
     } catch (problem) {
       if (stopped || turn !== revision) return;
       log(`purchases could not be verified; the kept record is unchanged: ${String(problem)}`);
@@ -175,6 +180,8 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
     if (!deps.lockOn) return true;
     checking ??= new Promise<void>(resolve => { finishChecking = resolve; });
     const turn = ++revision;
+    trialDuringRead = null;
+    notify();
     void readSnapshot(turn).then(() => settleVerification(turn));
     await waitForVerification();
     return !stopped && !verificationFailed;
@@ -183,8 +190,14 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
   const canStartSpeech = () => !deps.lockOn || read && checking === null && speaks(access());
 
   function bought(transaction: StoreTransaction): void {
-    const turn = ++revision; // An older read cannot undo a newer verified transaction.
     const nextSource = parseSource(transaction.source);
+    if (checking && transaction.productId === TRIAL_PRODUCT && sameSource(source, nextSource)) {
+      // Restore still needs the full answer about the Unlock.
+      trialDuringRead = transaction;
+      keep(applyTransaction(record, transaction), nextSource);
+      return;
+    }
+    const turn = ++revision;
     keep(applyTransaction(prior(nextSource), transaction), nextSource);
     settleVerification(turn);
   }
@@ -352,7 +365,16 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
     },
     unlock() {
       return once(async () => {
-        if (!unlockPrice(await loadProducts())) {
+        const price = unlockPrice(await loadProducts());
+        await waitForVerification();
+        if (stopped) return false;
+        const state = access().kind;
+        if (state === 'unlocked' || state === 'off') return true;
+        if (!read || state === 'unavailable') {
+          await ask.unavailable('verification');
+          return false;
+        }
+        if (!price) {
           await ask.unavailable();
           return false;
         }
