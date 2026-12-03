@@ -136,6 +136,103 @@ it('keeps old free addresses through a real SQLite upgrade, scopes chapter delet
   expect(await repository.inventory('book')).toEqual([]);
 });
 
+it('retries the saved Voice lookup for concurrent inventory callers and reuses its Clip (#464)', async () => {
+  const { repository, catalog, runtime } = await fixture();
+  const savedClip = clip(paid.model);
+  await repository.saveClip('book', paid, 'One.', savedClip, () => true);
+
+  const failure = new Error('Saved Voices temporarily unavailable');
+  const read = Promise.withResolvers<OfflineVoice[]>();
+  const lookup = vi.spyOn(catalog, 'savedVoices').mockReturnValueOnce(read.promise);
+  const first = runtime.requestInventory('book', voice);
+  await vi.waitFor(() => expect(lookup).toHaveBeenCalledOnce());
+  expect(runtime.inventoryReady('book')).toBe(false);
+  expect(runtime.occupied('book')).toBe(0);
+  const second = runtime.requestInventory('book');
+  const requests = Promise.allSettled([first, second]);
+  read.reject(failure);
+  expect(await requests).toEqual([
+    { status: 'rejected', reason: failure },
+    { status: 'rejected', reason: failure },
+  ]);
+  expect(runtime.inventoryReady('book')).toBe(false);
+  expect(runtime.inventoryError('book')).toContain(failure.message);
+
+  await Promise.all([runtime.requestInventory('book'), runtime.requestInventory('book', voice)]);
+  expect(lookup).toHaveBeenCalledTimes(2);
+  expect(runtime.inventoryError('book')).toBeNull();
+  expect(runtime.inventoryReady('book')).toBe(true);
+  expect(runtime.savedVoices('book')).toEqual([paid]);
+  expect(runtime.occupied('book', paid)).toBe(3);
+  expect(await runtime.offlineProvider('book', settings(paid.model)).synthesize('One.', options)).toBe(savedClip);
+  expect(mock.synthesize).not.toHaveBeenCalled();
+});
+
+it('clears the drawer error when reopening retries a failed inventory read (#464)', async () => {
+  const { runtime, catalog } = await fixture();
+  await start(runtime);
+  await runtime.startDownload('book', voice, ['a']);
+  await vi.waitFor(() => expect(runtime.downloadTasks('book')[0]?.state).toBe('done'));
+  expect(mock.synthesize).toHaveBeenCalledTimes(2);
+
+  stop();
+  vi.resetModules();
+  const reopened = await import('../../src/offline/runtime');
+  reopened.configureDownloads(settings());
+  await start(reopened);
+  const failure = new Error('Saved Voices temporarily unavailable');
+  vi.spyOn(catalog, 'savedVoices').mockRejectedValueOnce(failure);
+  reopened.requestProgress('book', voice);
+  await vi.waitFor(() => expect(reopened.downloadError()).toBe(failure.message));
+
+  reopened.releaseProgress('book', voice);
+  reopened.requestProgress('book', voice);
+  await vi.waitFor(() => expect(reopened.chapterProgress('book', voice).get('a')?.complete).toBe(true));
+  expect(reopened.savedVoices('book')).toEqual([voice]);
+  expect(reopened.occupied('book', voice)).toBe(6);
+  expect(reopened.inventoryError('book')).toBeNull();
+  expect(reopened.downloadError()).toBeNull();
+  expect(mock.synthesize).toHaveBeenCalledTimes(2);
+});
+
+it('preserves a separate progress error when an inventory retry succeeds (#464)', async () => {
+  const { runtime, catalog, repository } = await fixture();
+  const failure = new Error('Catalogue temporarily unavailable');
+  vi.spyOn(repository, 'progress').mockRejectedValueOnce(failure);
+  runtime.requestProgress('other', voice);
+  await vi.waitFor(() => expect(runtime.downloadError()).toBe(failure.message));
+
+  vi.spyOn(catalog, 'savedVoices').mockRejectedValueOnce(failure);
+  runtime.requestProgress('book', voice);
+  await vi.waitFor(() => expect(runtime.inventoryError('book')).toContain(failure.message));
+  await runtime.requestInventory('book');
+  expect(runtime.inventoryError('book')).toBeNull();
+  expect(runtime.downloadError()).toBe(failure.message);
+});
+
+it('retries inventory after a saved Voice lookup fails while refreshing a previously loaded document (#464)', async () => {
+  const { runtime, catalog, repository } = await fixture();
+  await repository.saveClip('book', voice, 'One.', clip(FREE), () => true);
+  await repository.saveClip('book', paid, 'One.', clip(paid.model), () => true);
+  await runtime.requestInventory('book');
+
+  const failure = new Error('Saved Voices temporarily unavailable');
+  const read = Promise.withResolvers<OfflineVoice[]>();
+  const lookup = vi.spyOn(catalog, 'savedVoices').mockReturnValueOnce(read.promise);
+  const removal = runtime.removeVoiceDownloads('book', paid);
+  await vi.waitFor(() => expect(lookup).toHaveBeenCalledOnce());
+  const inventory = runtime.requestInventory('book');
+  read.reject(failure);
+  await expect(removal).rejects.toBe(failure);
+  await expect(inventory).rejects.toBe(failure);
+  expect(runtime.inventoryReady('book')).toBe(false);
+  await runtime.requestInventory('book');
+  expect(runtime.inventoryReady('book')).toBe(true);
+  expect(runtime.savedVoices('book')).toEqual([voice]);
+  expect(runtime.occupied('book')).toBe(3);
+  expect(runtime.inventoryError('book')).toBeNull();
+});
+
 it('pauses all Fish Downloads, files late replies under the old Model, keeps other Providers running and requires explicit resume', async () => {
   const { runtime, repository, catalog } = await fixture();
   let release!: () => void;

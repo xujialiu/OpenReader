@@ -80,7 +80,7 @@ let foreground = AppState.currentState === "active";
 let expired = false;
 /** A Reading is playing: its audio keeps the app running away from the screen, and a download with it (#75). */
 let readingPlays = false;
-let storeError: string | null = null;
+let storeError: { message: string; inventoryDocument?: string } | null = null;
 const plans = new Map<string, NarrationPlan>();
 const listeners = new Set<() => void>();
 const inventories = new Map<string, VoiceInventory[]>();
@@ -200,7 +200,7 @@ async function persist() {
     await (await offlineRepository()).catalog.saveTasks(snapshot);
     storeError = null;
   } catch (error) {
-    storeError = `Downloads could not be saved: ${String(error)}`;
+    storeError = { message: `Downloads could not be saved: ${String(error)}` };
     tasks.forEach((t) => {
       if (["preparing", "downloading"].includes(t.state)) t.state = "blocked";
     });
@@ -224,7 +224,7 @@ export function useDownloads(): number {
     () => revision,
   );
 }
-export const downloadError = () => storeError;
+export const downloadError = () => storeError?.message ?? null;
 export const downloadsReady = () => loaded && preparationCurrent;
 export const downloadTasks = (document: string) =>
   tasks.filter((t) => t.document === document);
@@ -237,49 +237,59 @@ const registerVoice = (voice: Pick<OfflineVoice, "provider" | "voice" | "model">
 const progressKey = (document: string, voice: OfflineVoice) =>
   JSON.stringify([document, narrationIdentity(voice)]);
 /** Said once: a store that fails on every utterance would otherwise re-render the reader on every utterance. */
-const reportStore = (error: unknown) => {
+const reportStore = (error: unknown, inventoryDocument?: string) => {
   const message = error instanceof Error ? error.message : String(error);
-  if (storeError === message) return;
-  storeError = message;
+  // An inventory retry can clear only its own error in the Download drawer.
+  if (inventoryDocument !== undefined && storeError && storeError.inventoryDocument === undefined) return;
+  if (storeError?.message === message && storeError.inventoryDocument === inventoryDocument) return;
+  storeError = { message, inventoryDocument };
   emit();
 };
 const fire = (promise: Promise<unknown>) => {
   void promise.catch(reportStore);
 };
-export const inventoryReady = (document: string) => inventories.has(document);
+export const inventoryReady = (document: string) =>
+  inventories.has(document) && !inventoryErrors.has(document);
 export const inventoryError = (document: string) =>
   inventoryErrors.get(document) ?? null;
+async function loadInventory(
+  document: string,
+  voice?: Pick<OfflineVoice, "provider" | "voice" | "model">,
+): Promise<void> {
+  const previous = inventoryJobs.get(document);
+  const job = (async () => {
+    // A refresh after a write needs a new read, even if the earlier read failed.
+    if (previous) await previous.catch(() => {});
+    const repository = await offlineRepository();
+    if (voice)
+      await repository.rememberVoice(document, { ...voice, label: voice.voice });
+    const inventory = await repository.inventory(document);
+    const saved = await repository.savedVoices(document);
+    saved.forEach(registerVoice);
+    inventories.set(document, inventory);
+    savedVoiceSnapshots.set(document, saved);
+    inventoryErrors.delete(document);
+    if (storeError?.inventoryDocument === document) storeError = null;
+  })();
+  inventoryJobs.set(document, job);
+  try {
+    await job;
+  } catch (error) {
+    inventoryErrors.set(document, String(error));
+    throw error;
+  } finally {
+    if (inventoryJobs.get(document) === job) inventoryJobs.delete(document);
+    emit();
+  }
+}
 export async function requestInventory(
   document: string,
   voice?: Pick<OfflineVoice, "provider" | "voice" | "model">,
 ): Promise<void> {
   if (voice) registerVoice(voice);
-  if (inventories.has(document)) return;
-  if (!inventoryJobs.has(document)) {
-    const job = (async () => {
-      try {
-        const repository = await offlineRepository();
-        if (voice)
-          await repository.rememberVoice(document, {
-            ...voice,
-            label: voice.voice,
-          });
-        inventories.set(document, await repository.inventory(document));
-        const saved = await repository.savedVoices(document);
-        saved.forEach(registerVoice);
-        savedVoiceSnapshots.set(document, saved);
-        inventoryErrors.delete(document);
-        emit();
-      } catch (error) {
-        inventoryErrors.set(document, String(error));
-        emit();
-        throw error;
-      }
-    })();
-    inventoryJobs.set(document, job);
-    void job.finally(() => inventoryJobs.delete(document)).catch(() => {});
-  }
-  await inventoryJobs.get(document);
+  const pending = inventoryJobs.get(document);
+  if (pending) return pending;
+  if (!inventoryReady(document)) await loadInventory(document, voice);
 }
 const ownedChapters = (task: DownloadTask) => task.ownedChapters ?? task.chapters;
 
@@ -332,8 +342,7 @@ export function requestProgress(document: string, voice: OfflineVoice): void {
     progressDirty.add(key);
     return;
   }
-  const job = (async () => {
-    await requestInventory(document, voice);
+  const job = requestInventory(document, voice).then(async () => {
     const repository = await offlineRepository();
     await loadPlan(document);
     progressSnapshots.set(
@@ -343,7 +352,7 @@ export function requestProgress(document: string, voice: OfflineVoice): void {
       ),
     );
     emit();
-  })();
+  }, (error: unknown) => reportStore(error, document));
   progressJobs.set(key, job);
   void job.catch(reportStore).finally(() => {
     progressJobs.delete(key);
@@ -355,14 +364,9 @@ export function releaseProgress(document: string, voice: OfflineVoice): void {
   progressVoices.delete(progressKey(document, voice));
 }
 async function refresh(document: string) {
-  const repository = await offlineRepository();
-  inventories.set(document, await repository.inventory(document));
-  const saved = await repository.savedVoices(document);
-  saved.forEach(registerVoice);
-  savedVoiceSnapshots.set(document, saved);
+  await loadInventory(document);
   for (const item of progressVoices.values())
     if (item.document === document) requestProgress(document, item.voice);
-  emit();
 }
 export const sameVoice = (a: OfflineVoice, b: OfflineVoice) =>
   narrationIdentity(a) === narrationIdentity(b);
@@ -990,7 +994,7 @@ const kick = () => {
   void scheduler
     .run()
     .catch((error) => {
-      storeError = String(error);
+      storeError = { message: String(error) };
       emit();
     })
     .finally(() => {
