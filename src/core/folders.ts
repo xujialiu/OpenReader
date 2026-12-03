@@ -57,7 +57,7 @@ export function directFolderCounts(tree: FolderTree, documents: readonly string[
   return counts;
 }
 /** Two names in one Folder are the same when they are after trimming, NFC and ignoring letter case: Folders' and Documents' alike. */
-const nameKey = (name: string) => caseFold(name.trim().normalize('NFC')).normalize('NFC');
+export const nameKey = (name: string) => caseFold(name.trim().normalize('NFC')).normalize('NFC');
 export function folderNameProblem(tree: FolderTree, name: string, parent: FolderId | null, except?: FolderId): string | null {
   if (!name.trim()) return 'Enter a folder name.';
   if (tree.folders.some((folder) => folder.parent === parent && folder.id !== except && nameKey(folder.name) === nameKey(name.trim()))) {
@@ -132,8 +132,13 @@ export function parseFolders(text: string): FolderTree {
   }
   const documents: Record<string, string> = {};
   const tree: FolderTree = { version: 1, folders, documents, current: value.current };
+  // Older writers accepted siblings such as Straße and STRASSE. They can
+  // still be browsed and renamed by ID; new names use full case folding.
+  const legacyNames = new Set<string>();
   for (const folder of folders) {
-    if (folderNameProblem(tree, folder.name, folder.parent, folder.id)) throw invalid();
+    const key = JSON.stringify([folder.parent, folder.name.normalize('NFC').toLowerCase()]);
+    if (legacyNames.has(key)) throw invalid();
+    legacyNames.add(key);
     const seen = new Set([folder.id]);
     let parent = folder.parent;
     while (parent !== null) {

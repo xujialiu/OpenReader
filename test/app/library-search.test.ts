@@ -40,6 +40,7 @@ describe('Library Search (#332)', () => {
   });
   it('ignores surrounding input whitespace and case; canonical Unicode forms remain the same name', () => {
     expect(names(' bOdY ')).toHaveLength(2);
+    expect(libraryRows(tree, [entry('4', 'Straße')], null, 'STRASSE')).toHaveLength(1);
     expect(libraryQuery('  CAFE\u0301  ')).toBe('café');
   });
   it('treats punctuation as literal text, not a pattern', () => {

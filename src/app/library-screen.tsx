@@ -187,12 +187,13 @@ export function LibraryScreen({ navigation, route }: ScreenProps<'Library' | 'Fo
    */
   const shown = folder === null || currentFolder !== null;
   const browsed = tree.current;
+  const { folders, beginOperation, report } = library;
   useEffect(() => {
     if (!focused || busy || problem || !shown || browsed === folder) return;
-    const complete = library.beginOperation('visit');
-    try { library.folders.visit(folder); complete(); }
-    catch (error) { library.report(error instanceof Error ? error.message : String(error), 'visit'); }
-  }, [focused, busy, problem, shown, browsed, folder, library]);
+    const complete = beginOperation('visit');
+    try { folders.visit(folder); complete(); }
+    catch (error) { report(error instanceof Error ? error.message : String(error), 'visit'); }
+  }, [focused, busy, problem, shown, browsed, folder, folders, beginOperation, report]);
   const title = selecting ? `${selectedCount} selected` : folder === null ? 'Library' : currentFolder?.name;
   useLayoutEffect(() => {
     const allLabel = selectedCount === rows.length && rows.length > 0 ? 'Deselect all' : 'Select all';

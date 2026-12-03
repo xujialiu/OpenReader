@@ -99,11 +99,14 @@ async function open(at: string | null = 'inner') {
     navigate: vi.fn(leave), push: vi.fn(leave),
   };
   const props = { navigation, route: at === null ? { key: 'folder', name: 'Library' } : { key: 'folder', name: 'Folder', params: { id: at } } } as unknown as ScreenProps<'Library' | 'Folder'>;
+  const folders = { getSnapshot: () => ({ tree, busy: false }), visit, moveEntries };
+  const beginOperation = () => vi.fn();
+  const report = vi.fn();
   const populate = () => {
     shell.current = { settings: { enabledProviders: [] }, sync: { poke: vi.fn() }, library: {
       entries, folderSnapshot: { tree, busy: false, problem: null }, loading: false, note: null,
       current: (id: string) => entries.find((one) => one.id === id),
-      folders: { getSnapshot: () => ({ tree, busy: false }), visit, moveEntries }, beginOperation: () => vi.fn(), report: vi.fn(),
+      folders, beginOperation, report,
     } };
   };
   populate();
@@ -428,4 +431,15 @@ describe('Library Search through the real page and actions Drawer (#332, #339)',
     expect(page.navigation.navigate).toHaveBeenLastCalledWith('Reader', { id: entries[1].id });
     await page.close();
   });
+});
+
+it('does not repeat a refused Folder visit on an unrelated Library render (#445)', async () => {
+  const page = await open();
+  try {
+    tree = { ...tree, current: null };
+    page.visit.mockImplementation(() => { throw new Error('Disk full'); });
+    await page.update();
+    await page.update();
+    expect(page.visit).toHaveBeenCalledExactlyOnceWith('inner');
+  } finally { await page.close(); }
 });
