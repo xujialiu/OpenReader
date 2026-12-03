@@ -85,10 +85,9 @@ describe('a shelf named under the rule ADR 0004 replaced', () => {
     const plan = planIdMigration([older, newer], answers({ [OLD_ONE]: NEW_ONE, [OLD_TWO]: NEW_ONE }));
     expect(plan.merged).toBe(1);
     expect(plan.entries).toEqual([{ ...newer, id: NEW_ONE }]);
-    // Both files move, so neither is left on disk under a name nothing names, and
-    // the survivor's own bytes are the ones left at the destination.
+    // Remove both old names after publication. Only the survivor supplies the new bytes.
     expect(plan.renames).toEqual([
-      { from: OLD_ONE, to: NEW_ONE, format: 'epub' },
+      { from: OLD_ONE, to: NEW_ONE, format: 'epub', superseded: true },
       { from: OLD_TWO, to: NEW_ONE, format: 'epub' },
     ]);
     expect(migrationSentence(plan)).toContain('copy of another book');
@@ -100,10 +99,8 @@ describe('a shelf named under the rule ADR 0004 replaced', () => {
     const plan = planIdMigration([already, old], answers({ [NEW_ONE]: NEW_ONE, [OLD_ONE]: NEW_ONE }));
     expect(plan.entries).toEqual([already]);
     expect(plan.merged).toBe(1);
-    // Only the one that has somewhere to go moves, and it moves onto the entry
-    // that survives — whose own file is already there and is written over by bytes
-    // that are the same Document.
-    expect(plan.renames).toEqual([{ from: OLD_ONE, to: NEW_ONE, format: 'epub' }]);
+    // The survivor's archive is already in place.
+    expect(plan.renames).toEqual([{ from: OLD_ONE, to: NEW_ONE, format: 'epub', superseded: true }]);
   });
 
   it('is safe to run twice, because the second run finds nothing to do', () => {

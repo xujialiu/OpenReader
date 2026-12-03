@@ -24,21 +24,10 @@
  * than usual — the failure mode of getting this wrong is an entry that points at
  * nothing, and it is not visible until the owner taps the book.
  *
- * ## The order the caller must use, and what a crash in the middle costs
- *
- * Identify every entry first, then move every file, then write the Library once.
- * Identifying is the slow part and it changes nothing, so a crash during it
- * leaves the Library exactly as it was and the migration runs again at the next
- * launch. What is left is a window between the first move and the Library write,
- * which is a handful of `rename` calls wide.
- *
- * A crash inside that window leaves an entry naming a file that is now stored
- * under its new name. The Library screen says so — "The file for this book is
- * not on this device any more" — the bytes are still there, and adding the book
- * again re-attaches them, at the cost of that one book's Reading Position. A
- * journal file would close the window, and it was not built: it is a second file
- * and a second set of failures to reason about, to protect a few microseconds of
- * a migration that runs once per change to a rule that has changed once.
+ * Identify every entry before touching its files. The caller copies the
+ * winning bytes to their new identities, commits the catalogue once, then
+ * removes obsolete names. A failed copy or catalogue write leaves the old
+ * entries pointing at their original files, ready for a retry.
  */
 
 import type { DocumentFormat, DocumentId, LibraryEntry } from '../core/document';
@@ -48,6 +37,8 @@ export interface IdRename {
   from: DocumentId;
   to: DocumentId;
   format: DocumentFormat;
+  /** Another copy supplies the surviving entry. Remove only this obsolete source. */
+  superseded?: true;
 }
 
 export interface IdMigrationPlan {
@@ -60,13 +51,8 @@ export interface IdMigrationPlan {
    */
   entries: readonly LibraryEntry[];
   /**
-   * The files to move, **in this order**.
-   *
-   * Order is load-bearing where two entries turn out to be one Document: both
-   * moves have the same destination, and the last one to run is the one whose
-   * entry survives. Moving only the survivor's file would leave the other's bytes
-   * on disk under a name nothing names — the orphan ADR 0004 declined to create
-   * when it kept the `sha256:` prefix.
+   * Every obsolete filename and its new identity. Superseded copies supply
+   * cleanup paths only. The winning source supplies the new file.
    */
   renames: readonly IdRename[];
   /** Entries that collapsed onto another, because two files the old rule called different documents are one under this one. */
@@ -123,11 +109,8 @@ export function planIdMigration(
     const winner = group.reduce((best, one) => (one.entry.stamp.at > best.entry.stamp.at ? one : best));
     winners.set(id, { ...winner.entry, id });
     merged += group.length - 1;
-    // The loser's file moves too, so nothing is orphaned, and it moves **first**
-    // so that the surviving entry's own bytes are the ones left at the
-    // destination. With one member the question does not arise.
     for (const one of group) {
-      if (one !== winner && one.entry.id !== id) renames.push({ from: one.entry.id, to: id, format: one.entry.format });
+      if (one !== winner && one.entry.id !== id) renames.push({ from: one.entry.id, to: id, format: one.entry.format, superseded: true });
     }
     if (winner.entry.id !== id) renames.push({ from: winner.entry.id, to: id, format: winner.entry.format });
   }

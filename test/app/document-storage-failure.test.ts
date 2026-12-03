@@ -13,7 +13,7 @@ import { useLibrary, type Library } from '../../src/app/use-library';
 
 const disk = vi.hoisted(() => ({
   files: new Map<string, string>(), directories: new Set<string>(),
-  failure: null as 'copy' | 'replace' | null, nativeAvailable: true, identify: vi.fn(), alert: vi.fn(), failFolders: false, failLibrary: false,
+  refusedSource: '', refusedCleanup: '', failure: null as 'copy' | 'replace' | null, nativeAvailable: true, identify: vi.fn(), alert: vi.fn(), failFolders: false, failLibrary: false,
 }));
 vi.mock('react-native', () => ({ Platform: { OS: 'ios' }, Alert: { alert: disk.alert } }));
 vi.mock('expo-file-system', () => {
@@ -33,13 +33,13 @@ vi.mock('expo-file-system', () => {
     textSync() { return disk.files.get(this.uri); }
     async base64() { return disk.files.get(this.uri); }
     writeSync(text: string) { disk.files.set(this.uri, text); }
-    delete() { disk.files.delete(this.uri); }
+    delete() { if (disk.refusedCleanup === this.uri) throw new Error('Cleanup refused'); disk.files.delete(this.uri); }
     copySync(to: File, options?: { overwrite?: boolean }) {
       if (options?.overwrite) disk.files.delete(to.uri);
       else if (to.exists) throw new Error('Destination exists');
       const text = disk.files.get(this.uri);
       if (text === undefined) throw new Error('Source is missing');
-      if (disk.failure === 'copy') {
+      if (disk.failure === 'copy' || this.uri === disk.refusedSource) {
         disk.files.set(to.uri, 'PARTIAL');
         throw new Error('Source disconnected');
       }
@@ -118,6 +118,7 @@ function expectNoStaging() {
   expect([...disk.directories].filter((uri) => uri.includes('/.import-'))).toEqual([]);
 }
 beforeEach(() => {
+  disk.refusedSource = ''; disk.refusedCleanup = '';
   disk.alert.mockReset(); disk.failFolders = false; disk.failLibrary = false;
   disk.files.clear(); disk.directories.clear(); disk.failure = null; disk.nativeAvailable = true;
   disk.files.set('file:///documents/this-device', 'iPhone-test0001');
@@ -268,4 +269,55 @@ describe('files after import cancellation or refusal (#265, #309)', () => {
     expect(readLibrary().entries).toEqual([entry]);
     expect(disk.files.get(documentFile(id, 'epub').uri)).toBe('OLD EPUB');
   });
+});
+
+it('opens the registered Document when removal of the picker copy fails (#447)', async () => {
+  identifyNew('Another book');
+  const app = await mount();
+  disk.refusedCleanup = source;
+  const open = vi.fn();
+  await act(async () => { await importDocument(app.library, new File(source), { move: true }, open); });
+  expect(open).toHaveBeenCalledWith(newId);
+  expect(readLibrary().entries.filter((one) => one.id === newId)).toHaveLength(1);
+  expect(disk.files.get(documentFile(newId, 'epub').uri)).toBe('NEW EPUB');
+  expect(app.library.note).toContain('Cleanup refused');
+});
+
+it('publishes a repaired duplicate without writing or changing its saved position (#448)', async () => {
+  disk.files.delete(documentFile(id, 'epub').uri);
+  const app = await mount();
+  const before = app.library.entries;
+  const original = disk.files.get('file:///documents/library.json');
+  await act(async () => { await app.library.add(new File(source), { move: false }); });
+  expect(documentFile(id, 'epub').exists).toBe(true);
+  expect(app.library.entries).not.toBe(before);
+  expect(app.library.entries).toEqual(before);
+  expect(disk.files.get('file:///documents/library.json')).toBe(original);
+});
+
+it.each(['second EPUB', 'catalogue'])('a refused %s keeps every original readable across an import and a retry (#446)', async (fault) => {
+  const other = { ...entry, id: asDocumentId('sha256:' + 'd'.repeat(64))!, title: 'Second old book' };
+  const originals = [entry, other];
+  disk.files.delete('file:///documents/library-id-rule');
+  disk.files.set('file:///documents/library.json', serializeLibrary(originals));
+  const bytes = originals.map(({ title }) => Buffer.from(zip([{ name: 'c.xhtml', data: utf8(title) }])).toString('latin1'));
+  originals.forEach((one, i) => disk.files.set(documentFile(one.id, 'epub').uri, bytes[i]));
+  if (fault === 'second EPUB') disk.refusedSource = documentFile(other.id, 'epub').uri;
+  else disk.failLibrary = true;
+  const app = await mount();
+  expect(app.library.entries.map((one) => one.id)).toEqual(originals.map((one) => one.id));
+  originals.forEach((one, i) => expect(disk.files.get(documentFile(one.id, 'epub').uri)).toBe(bytes[i]));
+  disk.failLibrary = false;
+  identifyNew('Another book');
+  await act(async () => { await app.library.add(new File(source), { move: false }); });
+  expect(readLibrary().entries).toEqual(expect.arrayContaining(originals));
+  disk.refusedSource = '';
+  const reopened = await mount();
+  for (const [i, original] of originals.entries()) {
+    const migrated = reopened.library.entries.find((one) => one.title === original.title)!;
+    expect(migrated.id).not.toBe(original.id);
+    expect(migrated.position).toEqual(original.position);
+    expect(disk.files.get(documentFile(migrated.id, 'epub').uri)).toBe(bytes[i]);
+    expect(documentFile(original.id, 'epub').exists).toBe(false);
+  }
 });

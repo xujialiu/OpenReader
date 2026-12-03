@@ -132,6 +132,20 @@ export function documentFile(id: DocumentId, format: DocumentFormat): File {
   return new File(booksDirectory(), fileNameOf(id, format));
 }
 
+export interface KeepOptions {
+  move: boolean;
+  onCleanupError?(error: unknown): void;
+}
+
+/** Cleanup happens after both the kept file and its Library entry have committed. */
+export function removeImportCopy(copy: File | Directory, options: KeepOptions): void {
+  try { copy.delete(); }
+  catch (error) {
+    if (!options.onCleanupError) throw error;
+    options.onCleanupError(error);
+  }
+}
+
 /**
  * Keep these bytes as the Document's own file, and say where they went.
  *
@@ -140,7 +154,7 @@ export function documentFile(id: DocumentId, format: DocumentFormat): File {
  * Expo's overwrite copy/move deletes the destination before copying (#261):
  * stage a complete copy on this filesystem, then commit it with native rename.
  */
-export function keepDocument(id: DocumentId, format: DocumentFormat, source: File, options: { move: boolean }, register?: () => void): File {
+export function keepDocument(id: DocumentId, format: DocumentFormat, source: File, options: KeepOptions, register?: () => void): File {
   const destination = documentFile(id, format);
   if (source.uri === destination.uri) {
     register?.();
@@ -182,8 +196,8 @@ export function keepDocument(id: DocumentId, format: DocumentFormat, source: Fil
     }
     throw problem;
   }
-  staging.delete();
-  if (options.move) source.delete();
+  removeImportCopy(staging, options);
+  if (options.move) removeImportCopy(source, options);
   return destination;
 }
 
@@ -315,7 +329,7 @@ export interface IdMigration {
  * named under, and a match means not one byte is read.
  *
  * `planIdMigration` decides and this performs, in the order that file says:
- * identify everything, then move every file, then write the Library **once**.
+ * identify the winners, place their bytes, commit the Library, then remove obsolete copies.
  *
  * It refuses to run at all on a Library this build may not write — ADR 0003's
  * frozen file, or one carrying keys this parser does not know. Renaming the files
@@ -347,18 +361,33 @@ export function migrateDocumentIds(loaded: LoadedLibrary): IdMigration {
     return unchanged;
   }
 
+  const newFiles: File[] = [];
   try {
     for (const rename of plan.renames) {
-      documentFile(rename.from, rename.format).moveSync(documentFile(rename.to, rename.format), { overwrite: true });
+      if (!rename.superseded) {
+        const target = documentFile(rename.to, rename.format);
+        if (!target.exists) newFiles.push(target);
+        keepDocument(rename.to, rename.format, documentFile(rename.from, rename.format), { move: false });
+      }
     }
     writeLibrary(plan.entries, loaded);
   } catch (problem) {
-    return {
-      entries: plan.entries,
-      note:
-        `The books on the shelf were renamed to match the way a document is now recognised, and the Library file could ` +
-        `not be written: ${describe(problem)} The Library on screen and the file on disk have stopped agreeing.`,
-    };
+    let note = `The book files could not be updated: ${describe(problem)}. OpenReader will try again at the next launch.`;
+    for (const file of newFiles) {
+      try { if (file.exists) file.delete(); }
+      catch (cleanup) { note += ` A temporary copy could not be removed: ${describe(cleanup)}.`; }
+    }
+    return { entries: loaded.entries, note };
+  }
+  // Every original stays readable until its replacement and the new catalogue
+  // are durable. A cleanup failure can only leave an extra copy on disk.
+  const retained = new Set(plan.entries.map((entry) => entry.id));
+  try {
+    for (const rename of plan.renames) {
+      if (!retained.has(rename.from)) documentFile(rename.from, rename.format).delete();
+    }
+  } catch (problem) {
+    return { entries: plan.entries, note: `The Library was updated. An old book file could not be removed: ${describe(problem)}` };
   }
   writeIdRule(rule);
   return { entries: plan.entries, note: migrationSentence(plan) };
