@@ -109,6 +109,8 @@ and what is committed is what was measured, never their text.
 
 - **A successful MobileBuildMCP drag on a generic scroll ref may leave a native sheet open.** During #423 on OpenReader3 / iOS 27.0, swipe and drag on the sheet's generic scroll ref returned success with no screen change. Resolve `Sheet Grabber` from a fresh snapshot and drag that ref; Half screen may collapse to Expanded before a second downward drag dismisses it. A tap on the grabber expanded it.
 
+- **A pending AXe touch is not proof that Play or Pause was delivered.** During the time-boxed beta6 baseline attempt on OpenReader3 / iOS 27.0 (2026-12-03), `ax.py touch Play` produced no output or completion after more than 14 s; delivery was unknown. A later fresh state showed the Reader paused with Play available and no Consent alert, and the local fake recorded no synthesis POST. Cause is unestablished. Bound AXe calls, verify current app state after a timeout, and classify the interaction NOT RUN once its authorized window expires instead of retrying blindly.
+
 - **A delivered touch on the full-screen illustration's scroll ref may not dismiss it during presentation.** On the same run, touch on the fresh scroll ref immediately after a DOM image click left the modal open. After the modal settled, the existing native XCTest center tap dismissed it and the Reader controls became hittable. Verify the dismissal with a fresh snapshot before counting it.
 
 - **A DOM point can miss the same word in a native tap.** On the #418 fixture the DOM point for the highlighted text hit the chapter heading in XCTest. Measure the word after the page settles, include the WebView's origin in the native window, and check the touched element. The missing vertical inset on the measured iPhone was 62 pt.
