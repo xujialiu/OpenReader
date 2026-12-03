@@ -89,7 +89,16 @@ const DEFAULT_PRODUCT_TIMEOUT_MS = 15_000;
 
 export function createPurchases(deps: PurchaseDeps): Purchases {
   const { store, ask, log } = deps;
-  let cached = deps.lockOn ? deps.record.load() : null;
+  // A refused startup read leaves the backup unknown. Retry inside verification,
+  // where another refusal can settle as unavailable without replacing the file.
+  let cached: PurchaseCache | null | undefined;
+  if (deps.lockOn) {
+    try {
+      cached = deps.record.load();
+    } catch (problem) {
+      log(`purchase backup could not be read at startup: ${String(problem)}`);
+    }
+  }
   let record: PurchaseRecord = EMPTY_RECORD;
   let source: PurchaseSource | null = null;
   let verificationFailed = false;
@@ -145,6 +154,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       const answer = await withTimeout(store.snapshot(PRODUCTS), deps.verificationTimeoutMs ?? DEFAULT_PRODUCT_TIMEOUT_MS,
         () => new Error('Purchase verification did not respond.'));
       if (stopped || turn !== revision) return;
+      if (cached === undefined) cached = deps.record.load();
       const nextSource = parseSource(answer.source);
       const owned = answer.owned.filter((item) => PRODUCTS.some((id) => id === item.productId) && Number.isFinite(item.purchaseDate));
       // A verified live entitlement can authorize this run even if no app identity
@@ -191,14 +201,17 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
 
   function bought(transaction: StoreTransaction): void {
     const nextSource = parseSource(transaction.source);
-    if (checking && transaction.productId === TRIAL_PRODUCT && sameSource(source, nextSource)) {
-      // Restore still needs the full answer about the Unlock.
-      trialDuringRead = transaction;
-      keep(applyTransaction(record, transaction), nextSource);
-      return;
+    const partial = checking && transaction.productId === TRIAL_PRODUCT && sameSource(source, nextSource);
+    // A same-source Trial update leaves the snapshot pending for the Unlock.
+    const turn = partial ? revision : ++revision;
+    try {
+      if (partial) trialDuringRead = transaction;
+      keep(applyTransaction(prior(nextSource), transaction), nextSource);
+    } catch (problem) {
+      log(`transaction could not be reconciled with the kept record: ${String(problem)}`);
+      unavailable();
     }
-    const turn = ++revision;
-    keep(applyTransaction(prior(nextSource), transaction), nextSource);
+    if (partial) return;
     settleVerification(turn);
   }
 

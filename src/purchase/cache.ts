@@ -50,19 +50,28 @@ function unscopedUnlock(data: unknown): boolean {
  * verified source gets nothing from it.
  */
 export function purchaseCacheStore(read: () => unknown, write: (value: unknown) => void) {
-  const data = read() as { version?: unknown; records?: unknown } | null;
-  let records = data?.version === 2 && Array.isArray(data.records)
-    ? data.records.map(parseCache).filter((record): record is PurchaseCache => record !== null) : [];
-  let unscoped = unscopedUnlock(data);
+  let records: PurchaseCache[] | undefined;
+  let unscoped = false;
+
+  function readRecords(): PurchaseCache[] {
+    if (records) return records;
+    const data = read() as { version?: unknown; records?: unknown } | null;
+    records = data?.version === 2 && Array.isArray(data.records)
+      ? data.records.map(parseCache).filter((record): record is PurchaseCache => record !== null) : [];
+    unscoped = unscopedUnlock(data);
+    return records;
+  }
+
   return {
     load(source?: PurchaseSource): PurchaseCache | null {
-      const kept = source ? records.findLast((entry) => sameSource(entry.source, source)) : records.at(-1);
+      const entries = readRecords();
+      const kept = source ? entries.findLast((entry) => sameSource(entry.source, source)) : entries.at(-1);
       if (kept) return kept;
       return unscoped && source?.environment === 'production' ? purchaseCache(source, { unlocked: true, trialStartedAt: null }) : null;
     },
     save(next: PurchaseCache): void {
+      records = [...readRecords().filter((entry) => !sameSource(entry.source, next.source)), next];
       unscoped = false;
-      records = [...records.filter((entry) => !sameSource(entry.source, next.source)), next];
       write({ version: 2, records });
     },
   };

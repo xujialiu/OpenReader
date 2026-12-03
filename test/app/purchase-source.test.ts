@@ -5,6 +5,9 @@ const UNLOCK = 'top.xujialiu.openreader.unlock';
 const TRIAL = 'top.xujialiu.openreader.trial';
 const phone = vi.hoisted(() => ({
   files: new Map<string, string>(),
+  directories: new Set<string>(),
+  refusedReads: 0,
+  hiddenRecord: false,
   environment: 'sandbox', account: 'internal', sourceKnown: true,
   owned: [] as { productId: string; purchaseDate: number }[],
   revoked: [] as string[],
@@ -14,13 +17,25 @@ vi.mock('expo-file-system', () => {
   class Directory {
     readonly path: string;
     constructor(...parts: (string | { path: string })[]) { this.path = parts.map((part) => typeof part === 'string' ? part : part.path).join('/'); }
-    create() {}
+    get exists() { return phone.directories.has(this.path); }
+    create() { phone.directories.add(this.path); }
+    list() {
+      const prefix = this.path + '/';
+      return [...phone.files.keys()].filter((path) => path.startsWith(prefix))
+        .map((path) => ({ name: path.slice(prefix.length) }));
+    }
   }
   class File {
     readonly path: string;
     constructor(directory: { path: string }, name: string) { this.path = `${directory.path}/${name}`; }
-    get exists() { return phone.files.has(this.path); }
-    textSync() { return phone.files.get(this.path)!; }
+    get exists() { return !phone.hiddenRecord && phone.files.has(this.path); }
+    textSync() {
+      if (phone.refusedReads > 0) {
+        phone.refusedReads--;
+        throw new Error('purchase file temporarily unavailable');
+      }
+      return phone.files.get(this.path)!;
+    }
     writeSync(text: string) { phone.files.set(this.path, text); }
   }
   return { Directory, File, Paths: { document: { parentDirectory: new Directory('Container') } } };
@@ -67,6 +82,9 @@ async function launch(environment: string, account = 'internal') {
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'], now: START });
   phone.files.clear();
+  phone.directories.clear();
+  phone.refusedReads = 0;
+  phone.hiddenRecord = false;
   phone.sourceKnown = true;
   phone.nativeReads = 0;
   phone.owned = [];
@@ -207,4 +225,76 @@ it('does not use or erase a kept purchase when the current source is unavailable
   phone.sourceKnown = true;
   expect(await app.askForSpeech()).toBe(true);
   expect(app.access()).toEqual({ kind: 'unlocked' });
+});
+
+it('keeps the verified Unlock through a refused purchase-file read and a clean restart (#459)', async () => {
+  phone.owned = [{ productId: UNLOCK, purchaseDate: START }];
+  expect((await launch('production')).access()?.kind).toBe('unlocked');
+
+  phone.owned = [];
+  phone.refusedReads = 1;
+  const afterFault = (await launch('production')).access()?.kind;
+  const afterRestart = (await launch('production')).access()?.kind;
+  expect([afterFault, afterRestart]).toEqual(['unlocked', 'unlocked']);
+});
+
+it('keeps every source when Expo reports an inaccessible purchase file as absent (#459)', async () => {
+  phone.owned = [{ productId: UNLOCK, purchaseDate: START }];
+  await launch('production');
+  phone.owned = [{ productId: TRIAL, purchaseDate: START }];
+  await launch('sandbox');
+
+  phone.owned = [];
+  phone.hiddenRecord = true;
+  phone.refusedReads = Infinity;
+  const before = phone.files.get(RECORD);
+  const app = await launch('production');
+  expect(app.access()?.kind).toBe('unavailable');
+  expect(app.allowsSpeech()).toBe(false);
+  expect(await app.restore()).toBe(false);
+  expect(phone.files.get(RECORD)).toBe(before);
+
+  phone.hiddenRecord = false;
+  phone.refusedReads = 0;
+  expect(await app.restore()).toBe(true);
+  expect(app.access()?.kind).toBe('unlocked');
+  expect((await launch('sandbox')).access()?.kind).toBe('trial');
+});
+
+it('applies the verified refund on recovery without discarding the Trial or another buyer’s Unlock (#459)', async () => {
+  phone.owned = [{ productId: UNLOCK, purchaseDate: START }];
+  await launch('production', 'other');
+  phone.owned = [...phone.owned, { productId: TRIAL, purchaseDate: START - 40 * 86400000 }];
+  await launch('production');
+
+  phone.owned = [];
+  phone.revoked = [UNLOCK];
+  phone.refusedReads = Infinity;
+  const before = phone.files.get(RECORD);
+  const app = await launch('production');
+  expect(app.access()?.kind).toBe('unavailable');
+  expect(phone.files.get(RECORD)).toBe(before);
+
+  phone.refusedReads = 0;
+  await app.restore();
+  expect(app.access()?.kind).toBe('ended');
+  phone.revoked = [];
+  expect((await launch('production')).access()?.kind).toBe('ended');
+  expect((await launch('production', 'other')).access()?.kind).toBe('unlocked');
+});
+
+it('uses a recovered Unlock only for its verified source (#459)', async () => {
+  phone.owned = [{ productId: UNLOCK, purchaseDate: START }];
+  await launch('production');
+  const kept = phone.files.get(RECORD);
+  phone.owned = [];
+  phone.sourceKnown = false;
+  phone.refusedReads = 1;
+  expect((await launch('production')).access()?.kind).toBe('unavailable');
+  expect(phone.files.get(RECORD)).toBe(kept);
+
+  phone.sourceKnown = true;
+  phone.refusedReads = 1;
+  expect((await launch('production', 'other')).access()?.kind).toBe('not-started');
+  expect((await launch('production')).access()?.kind).toBe('unlocked');
 });
