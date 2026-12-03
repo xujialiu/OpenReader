@@ -302,3 +302,19 @@ describe('list', () => {
     await expect(client(vi.fn(async () => status(500))).list()).rejects.toMatchObject({ kind: 'http', status: 500 });
   });
 });
+
+it('preserves the folder query when checking, reading, creating and uploading (#449)', async () => {
+  const path = 'https://dav.example.com/zotero-tts';
+  const query = '?tenant=study%2Fone&sort=';
+  const fetchImpl = vi.fn().mockResolvedValueOnce(collection()).mockResolvedValueOnce(new Response('{}'))
+    .mockResolvedValueOnce(status(409)).mockResolvedValueOnce(status(201)).mockResolvedValueOnce(status(201));
+  const dav = client(fetchImpl, { url: path + query });
+  await dav.check();
+  await dav.download('positions.json');
+  await dav.upload('positions.json', '{}');
+  const folder = path + '/' + query;
+  const positions = path + '/positions.json' + query;
+  expect(fetchImpl.mock.calls.map(([url, init]) => [init.method, url])).toEqual([
+    ['PROPFIND', folder], ['GET', positions], ['PUT', positions], ['MKCOL', folder], ['PUT', positions],
+  ]);
+});

@@ -263,17 +263,24 @@ export function useLibrary(): Library {
        * Its file is still kept over the one in the Library, which is how adding
        * a book again brings back a file that has gone (`openDocument`).
        */
+      const keepOptions = {
+        move: options.move,
+        onCleanupError: (error: unknown) => putReport({
+          text: `The book was saved. A temporary copy could not be removed: ${describe(error)}`,
+          operation: 'import',
+        }),
+      };
       const duplicate = () => {
         const entries = entriesRef.current;
         const exact = entries.find(one => one.id === added.identity.id);
-        if (exact) {
-          keepFile(added, source, options);
-          return { entry: exact, duplicate: true };
-        }
-        const repacked = entries.find(one => one.id === added.filesId || importContents.current.get(one.id) === added.filesId);
-        if (!repacked) return null;
-        keepRepackedFile(repacked, source, options);
-        return { entry: repacked, duplicate: true };
+        const kept = exact ?? entries.find(one => one.id === added.filesId || importContents.current.get(one.id) === added.filesId);
+        if (!kept) return null;
+        if (exact) keepFile(added, source, keepOptions);
+        else keepRepackedFile(kept, source, keepOptions);
+        // A duplicate may have repaired a missing file. Refresh file presence
+        // without rewriting the Library or changing its Reading Position.
+        setEntries([...entries]);
+        return { entry: kept, duplicate: true };
       };
       folders.writable();
       const held = duplicate();
@@ -309,7 +316,7 @@ export function useLibrary(): Library {
       const entry: LibraryEntry = { ...added.identity, title, position: null, stamp: stamp() };
       // Membership is saved first: an interrupted import may leave an unused
       // mapping, but can never expose a successfully imported book in the wrong folder.
-      keepFile(added, source, options, () => {
+      keepFile(added, source, keepOptions, () => {
         clearDocumentHighlights(entry.id);
         folders.place(entry.id, parent);
         commit((was) => [...was, entry], true);
@@ -317,7 +324,7 @@ export function useLibrary(): Library {
       importContents.current.set(entry.id, added.filesId);
       return { entry, duplicate: false };
     },
-    [commit, stamp, folders],
+    [commit, stamp, folders, putReport],
   );
 
   const change = useCallback(
@@ -352,7 +359,11 @@ export function useLibrary(): Library {
       if (loadedRef.current.frozen || loadedRef.current.ignored.length > 0) return [];
       const plan = planAdoption(entriesRef.current, items);
       if (plan.adopted.length === 0) return [];
-      commit(() => plan.entries);
+      try { commit(() => plan.entries, true); }
+      catch (error) {
+        setWriteNote(describe(error));
+        throw error;
+      }
       const now = Date.now();
       setAdoptedAt((was) => {
         const next = { ...was };

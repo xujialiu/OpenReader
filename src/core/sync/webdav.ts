@@ -53,7 +53,17 @@ export function normalizeWebDAVURL(url: string): string {
   const trimmed = url.trim();
   if (!trimmed) throw new WebDAVError('config', 'Set the WebDAV URL first.');
   if (!/^https?:\/\//i.test(trimmed)) throw new WebDAVError('config', 'The WebDAV URL must start with http:// or https://.');
-  return trimmed.replace(/\/+$/, '') + '/';
+  try { new URL(trimmed); }
+  catch { throw new WebDAVError('config', 'The WebDAV URL could not be read.'); }
+  return resourceAddress(trimmed, '');
+}
+
+/** Keep the supplied authority and query spelling intact when appending a file. */
+function resourceAddress(folder: string, name: string): string {
+  const [resource] = folder.split('#', 1);
+  const query = resource.indexOf('?');
+  const path = query < 0 ? resource : resource.slice(0, query);
+  return path.replace(/\/+$/, '') + '/' + encodeURIComponent(name) + (query < 0 ? '' : resource.slice(query));
 }
 
 /** `Basic` credentials: base64 of the UTF-8 bytes of `user:password` (RFC 7617). */
@@ -226,7 +236,7 @@ export function createWebDAVClient(cfg: WebDAVConfig, deps: { fetch: typeof fetc
     },
 
     async upload(name, text) {
-      const target = url + name;
+      const target = resourceAddress(url, name);
       const put = () => request('PUT', target, (response) => response, { headers: { 'Content-Type': 'application/json' }, body: text });
       let response = await put();
       // RFC 4918 answers 409 to a PUT whose parent collection is missing;
@@ -241,7 +251,7 @@ export function createWebDAVClient(cfg: WebDAVConfig, deps: { fetch: typeof fetc
     },
 
     async download(name) {
-      const target = url + name;
+      const target = resourceAddress(url, name);
       // Expo fetch drops RequestInit.cache before the native URLSession request.
       // Revalidate even a fresh cached copy: another device may have just uploaded.
       return request('GET', target, (response) => {

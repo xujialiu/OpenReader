@@ -197,3 +197,18 @@ describe('what the move drawer offers in each folder (#151)', () => {
     expect(moveChoice(found, moving, 'b', 'b', 'results').folders.map((folder) => folder.id)).toEqual(['c']);
   });
 });
+
+it('keeps legacy siblings with newly equivalent names available for rename (#442)', () => {
+  const original = { ...emptyFolders(), folders: [
+    { id: 'a', name: 'Straße', parent: null }, { id: 'b', name: 'STRASSE', parent: null },
+  ], documents: { one: 'a', two: 'b' } };
+  const { store, io } = storage(JSON.stringify(original));
+  expect(store.getSnapshot().tree).toEqual(original);
+  expect(() => store.create('strasse', null)).toThrow();
+  store.rename('b', 'Second');
+  store.place('three', 'b');
+  expect(createFolderStore(io).getSnapshot().tree).toEqual({
+    ...original, folders: [original.folders[0], { ...original.folders[1], name: 'Second' }],
+    documents: { one: 'a', two: 'b', three: 'b' },
+  });
+});

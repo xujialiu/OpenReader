@@ -273,21 +273,9 @@ migration runs again by itself.
 so the same book repacked at another compression level had two ids and could sit
 on the shelf twice — the table above, three files and one id, arriving on the
 shelf. The newer **Stamp** wins, which is the rule the Library already sorts and
-merges by. The loser's file is moved too, and moved **first**, so that the
-survivor's own bytes are what is left at the destination and nothing is orphaned
-on disk under a name nothing names.
+merges by. The winning entry supplies the EPUB bytes at the new identity. If its file already has the correct name, it stays in place.
 
-**The order, and what a crash in the middle costs.** Identify everything, then move
-every file, then write the Library **once**. Identifying is the slow part and
-changes nothing, so a crash during it leaves the Library as it was and the
-migration runs again. What is left is a window between the first move and the
-Library write, which is a handful of `rename` calls wide. A crash inside it leaves
-an entry naming a file now stored under its new name: the Library screen says "The
-file for this book is not on this device any more", the bytes are still there, and
-adding the book again re-attaches them at the cost of that one book's position. A
-journal file would close the window and was not built — a second file and a second
-set of failures to reason about, to protect a few microseconds of a migration that
-runs once per change to a rule that has changed once.
+**Commit order (#446).** Copy each winning EPUB through the atomic file-placement path. Retain the originals until the new Library has been written successfully. A refused copy or catalogue write leaves the previous entries usable in memory and on disk. A later launch retries the migration. Once the catalogue commits, delete the obsolete originals and record the rule. Interruption during cleanup can leave an extra file on disk. Each saved entry still points to its complete EPUB.
 
 It refuses to run at all on a Library this build may not write — ADR 0003's frozen
 file, or one carrying keys this parser does not know — because renaming the files

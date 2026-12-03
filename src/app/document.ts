@@ -35,7 +35,7 @@ import type { DocumentId, DocumentIdentity } from '../core/document';
 
 import { importIdsOf } from '../core/document/identity';
 import { prepareEpubPublication } from './epub-publication';
-import { documentFile, keepDocument } from './library';
+import { documentFile, keepDocument, removeImportCopy, type KeepOptions } from './library';
 
 /**
  * The media type of an EPUB, which on Apple platforms resolves through
@@ -179,17 +179,17 @@ export async function indexImportContents(entries: readonly DocumentIdentity[], 
 
 /** Prefer the existing archive so its bytes still match the id shared with
  * other devices. Restore a missing copy under that same Library entry. */
-export function keepRepackedFile(existing: DocumentIdentity, source: File, options: { move: boolean }): void {
+export function keepRepackedFile(existing: DocumentIdentity, source: File, options: KeepOptions): void {
   const kept = documentFile(existing.id, existing.format);
   if (!kept.exists) keepDocument(existing.id, existing.format, source, options);
-  else if (options.move && source.uri !== kept.uri) source.delete();
+  else if (options.move && source.uri !== kept.uri) removeImportCopy(source, options);
 }
 
 /**
  * Keep the file `identifyFile` read, under its Document Id, moved or copied as
  * `options` says. Read `source.name` before this, never after (`identifyFile`).
  */
-export function keepFile(added: AddedDocument, source: File, options: { move: boolean }, register?: () => void): void {
+export function keepFile(added: AddedDocument, source: File, options: KeepOptions, register?: () => void): void {
   keepDocument(added.identity.id, added.identity.format, source, options, register);
 }
 
