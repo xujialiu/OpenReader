@@ -205,3 +205,23 @@ it.each([false, true])('enables only the checked configuration after leaving the
     expect(phone.shell!.settings.sync.enabled).toBe(!leave);
   } finally { await act(async () => { tree.unmount(); }); }
 });
+
+it.each([false, true])('counts unkeyable rows without claiming an unconfirmed rewrite, refused = %s (#451)', async uploadFails => {
+  const original = JSON.parse(serializePositionsFile([position]));
+  original.items.push({ format: 'epub' }, { id: null, format: 'epub' });
+  const input = JSON.stringify(original);
+  const app = await open(input, { uploadFails });
+  try {
+    await app.sync();
+    expect(app.line).toContain('2 entries without a Document ID');
+    expect(app.logs).toContain('2 entries without a Document ID');
+    if (uploadFails) {
+      expect(app.line).toContain('Upload refused');
+      expect(app.line).not.toContain('omitted');
+      expect(app.text).toBe(input);
+    } else {
+      expect(app.line).toContain('omitted');
+      expect(app.text).toBe(serializePositionsFile([position]));
+    }
+  } finally { await app.close(); }
+});

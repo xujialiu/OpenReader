@@ -8,6 +8,8 @@ import { DOCUMENT_ID_RULE, asDocumentId, createLocator, readingPositionAt, seria
 import { createFolderStore } from '../../src/core/folders';
 import { documentFile, keepDocument, readLibrary } from '../../src/app/library';
 import { importDocument } from '../../src/app/import-document';
+import { createPositionsTransport } from '../../src/core/sync/transport';
+import { serializePositionsFile } from '../../src/core/sync/positions-file';
 import { openDocument } from '../../src/app/document';
 import { useLibrary, type Library } from '../../src/app/use-library';
 
@@ -320,4 +322,21 @@ it.each(['second EPUB', 'catalogue'])('a refused %s keeps every original readabl
     expect(disk.files.get(documentFile(migrated.id, 'epub').uri)).toBe(bytes[i]);
     expect(documentFile(original.id, 'epub').exists).toBe(false);
   }
+});
+
+it('reports a refused adoption and persists the remote place on the next successful sync (#444)', async () => {
+  const app = await mount();
+  const [local] = app.library.positionsItems();
+  const remote = { ...local, locator: 'epubcfi(/6/8!/4/2)', stamp: { at: 42, device: 'desktop' } };
+  const transport = createPositionsTransport({
+    enabled: () => true, client: async () => ({ download: async () => serializePositionsFile([remote]), upload: vi.fn() }),
+    local: () => app.library.positionsItems(), adopt: (items) => app.library.adopt(items), now: () => 100, report: vi.fn(),
+  });
+  disk.failLibrary = true;
+  await act(async () => { expect(await transport.flush('open')).toMatchObject({ result: 'error', adopted: [] }); });
+  expect(app.library.current(id)?.position).toEqual(entry.position);
+  disk.failLibrary = false;
+  await act(async () => { expect(await transport.flush('foreground')).toMatchObject({ result: 'ok', adopted: [id] }); });
+  const reopened = await mount();
+  expect(reopened.library.current(id)?.position?.stamp).toEqual(remote.stamp);
 });

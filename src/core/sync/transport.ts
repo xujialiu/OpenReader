@@ -83,21 +83,36 @@ export interface SyncOutcome {
   /** At least one file write was confirmed, even if a subsequent write failed. */
   uploaded: boolean;
   /** A damaged file is not an ordinary absent file, even when its repair succeeds. */
-  warning: { kind: 'unreadable-file'; reason: string; legacy?: boolean } | null;
+  warning: { unreadable?: { reason: string; legacy: boolean }; dropped?: number; skippedLegacy?: number } | null;
   /** This run completed the final import of the old filename in its folder. */
   completedLegacyMerge?: boolean;
 }
 
 /** One account of the completed repair, shared by the status line and the log. */
 export function syncWarning(outcome: SyncOutcome): string | null {
-  if (!outcome.warning) return null;
-  if (outcome.warning.legacy) return `The old positions file could not be read (${outcome.warning.reason}). It remains in the Sync Folder.`;
-  const problem = `The positions file in the Sync Folder could not be read (${outcome.warning.reason}).`;
-  if (outcome.uploaded && outcome.result === 'error') return `${problem} The sync did not finish.`;
-  if (outcome.uploaded) return `${problem} It was replaced with this device's reading positions.`;
-  // A rejected PUT may have reached the server before its reply was lost.
-  if (outcome.result === 'error') return `${problem} Its replacement was not confirmed.`;
-  return `${problem} It was not replaced because this device has no reading positions.`;
+  const warning = outcome.warning;
+  if (!warning) return null;
+  const notes: string[] = [];
+  if (warning.unreadable) {
+    const { reason, legacy } = warning.unreadable;
+    if (legacy) notes.push(`The old positions file could not be read (${reason}). It remains in the Sync Folder.`);
+    else {
+      notes.push(`The positions file in the Sync Folder could not be read (${reason}).`);
+      if (outcome.uploaded && outcome.result === 'error') notes.push('The sync did not finish.');
+      else if (outcome.uploaded) notes.push("It was replaced with this device's reading positions.");
+      else if (outcome.result === 'error') notes.push('Its replacement was not confirmed.');
+      else notes.push('It was not replaced because this device has no reading positions.');
+    }
+  }
+  if (warning.dropped) {
+    const rows = `${warning.dropped} ${warning.dropped === 1 ? 'entry' : 'entries'} without a Document ID`;
+    notes.push(outcome.uploaded ? `Sync omitted ${rows} from the updated positions file.` : `The positions file contained ${rows}.`);
+  }
+  if (warning.skippedLegacy) {
+    const rows = `${warning.skippedLegacy} ${warning.skippedLegacy === 1 ? 'entry' : 'entries'} without a Document ID`;
+    notes.push(`The old positions file contains ${rows}. It remains in the Sync Folder.`);
+  }
+  return notes.join(' ');
 }
 
 export interface PositionsTransport {
@@ -181,6 +196,11 @@ export function createPositionsTransport(deps: PositionsTransportDeps): Position
         if (copy.text === null) continue;
         const parsed = parsePositionsFile(copy.text);
         if (parsed.ok) {
+          if (parsed.dropped) {
+            warning ??= {};
+            if (copy.name === LEGACY_POSITIONS_FILENAME) warning.skippedLegacy = parsed.dropped;
+            else warning.dropped = parsed.dropped;
+          }
           for (const item of parsed.items) entries.push(item);
         } else if (parsed.reason === 'newer') {
           const error = `The positions file on the server is version ${parsed.version}, which this version of the app does not read. It was left alone; update the app to sync again.`;
@@ -188,9 +208,8 @@ export function createPositionsTransport(deps: PositionsTransportDeps): Position
           unreachableAt = null;
           return finish({ at, trigger, result: 'frozen', error, remote: 0, adopted: [], uploaded: false, warning: null });
         } else {
-          warning ??= copy.name === LEGACY_POSITIONS_FILENAME
-            ? { kind: 'unreadable-file', reason: parsed.why, legacy: true }
-            : { kind: 'unreadable-file', reason: parsed.why };
+          warning ??= {};
+          warning.unreadable ??= { reason: parsed.why, legacy: copy.name === LEGACY_POSITIONS_FILENAME };
           copy.text = null;
         }
       }

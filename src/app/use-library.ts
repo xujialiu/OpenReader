@@ -357,7 +357,11 @@ export function useLibrary(): Library {
       if (loadedRef.current.frozen || loadedRef.current.ignored.length > 0) return [];
       const plan = planAdoption(entriesRef.current, items);
       if (plan.adopted.length === 0) return [];
-      commit(() => plan.entries);
+      try { commit(() => plan.entries, true); }
+      catch (error) {
+        setWriteNote(describe(error));
+        throw error;
+      }
       const now = Date.now();
       setAdoptedAt((was) => {
         const next = { ...was };
