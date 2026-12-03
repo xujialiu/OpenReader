@@ -30,7 +30,7 @@ async function mount() {
   let renderer!: ReactTestRenderer;
   function Probe() {
     const folderSnapshot = useSyncExternalStore(folders.subscribe, folders.getSnapshot);
-    mock.shell = { library: { entries: live, folders, folderSnapshot, current: (id: string) => live.find((entry) => entry.id === id), report, beginOperation } };
+    mock.shell = { library: { assertWritable: () => {}, entries: live, folders, folderSnapshot, current: (id: string) => live.find((entry) => entry.id === id), report, beginOperation } };
     const rows: LibraryTarget[] = [
       ...folderSnapshot.tree.folders.filter((folder) => folder.parent === folderSnapshot.tree.current).map((folder): LibraryTarget => ({ kind: 'folder', id: folder.id })),
       ...live.filter((entry) => (folderSnapshot.tree.documents[entry.id] ?? null) === folderSnapshot.tree.current).map((entry): LibraryTarget => ({ kind: 'document', id: entry.id })),

@@ -494,6 +494,9 @@ export class OfflineCatalog {
     );
     return row?.value ?? null;
   }
+  async clearSpeechKeying() {
+    await this.write((tx) => tx.runAsync("DELETE FROM state WHERE name='speech'"));
+  }
   async recordSpeechKeying(value: string) {
     await this.write(async (tx) => {
       await tx.runAsync(

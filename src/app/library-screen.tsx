@@ -86,6 +86,7 @@ export function LibraryScreen({ navigation, route }: ScreenProps<'Library' | 'Fo
   const removeDocument = async (id: string) => {
     const document = asDocumentId(id);
     if (!document) throw new Error('Invalid document identity.');
+    library.assertWritable();
     reading.end(document);
     await removeDownloads(document);
     await discardEpubPublication(document);
@@ -148,6 +149,7 @@ export function LibraryScreen({ navigation, route }: ScreenProps<'Library' | 'Fo
     try { notice = highlightDeletionNotice(documents.map((entry) => entry.id)); }
     catch (error) { reportDeletion(error); return; }
     confirmFolderDeletion(folderAt(snapshot, id).name, subtree.size - 1, documents.length, () => {
+      try { library.assertWritable(); } catch (error) { reportDeletion(error); return; }
       if (library.folders.getSnapshot().tree !== snapshot) {
         library.report('The folder contents changed. Review them and confirm deletion again.', 'delete');
         return;

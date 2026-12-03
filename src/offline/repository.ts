@@ -344,9 +344,10 @@ export class OfflineRepository {
    * their new Speech Text, and switching back makes the old audio count again
    * without a byte of it having moved. One chapter per transaction, so a book
    * of two thousand chapters does not hold the store for the whole walk; an
-   * interrupted walk leaves the old record, and the next start walks again.
+   * interrupted walk leaves no completed setting, so even a switch back retries.
    */
   async rekey(keyOf: (text: string) => string, keying: string) {
+    await this.catalog.clearSpeechKeying();
     for (const { document, id } of await this.catalog.preparedChapters()) {
       for (;;) {
         const chapter = await this.catalog.chapter(document, id);

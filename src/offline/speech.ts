@@ -24,5 +24,7 @@ export function downloadSpeech(text: string, settings: BracketSettings): string 
  * The list does not matter while the switch is off, so it is not recorded then.
  */
 export function speechKeying(settings: BracketSettings): string {
-  return JSON.stringify(settings.stripBrackets ? [true, settings.bracketPairs] : [false]);
+  // Earlier catalogues could carry a completed setting after a partial walk.
+  // Recompute those memberships once, keeping every existing Clip.
+  return JSON.stringify(settings.stripBrackets ? [2, true, settings.bracketPairs] : [2, false]);
 }

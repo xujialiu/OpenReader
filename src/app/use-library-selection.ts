@@ -75,6 +75,7 @@ export function useLibrarySelection(navigation: Pick<ScreenProps<'Library' | 'Fo
           setConfirming(false);
           const now = latest.current;
           try {
+            now.assertWritable();
             const currentPlan = selectionPlan(now.folders.getSnapshot().tree, batch, now.entries.map((entry) => entry.id), scope);
             if (now.folders.getSnapshot().tree !== snapshot || currentPlan.documents.size !== plan.documents.size ||
                 [...currentPlan.documents].some((id) => !plan.documents.has(id))) {

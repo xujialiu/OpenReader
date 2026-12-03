@@ -93,6 +93,8 @@ export interface Library {
    */
   heard(id: DocumentId): void;
   rename(id: DocumentId, title: string): void;
+  /** Refuse before a deletion changes the Reading, Folders or Offline Narration. */
+  assertWritable(): void;
   remove(id: DocumentId): void;
   /**
    * Where speech stopped (ADR 0008). Written through to the file like every
@@ -388,11 +390,12 @@ export function useLibrary(): Library {
       change(id, (entry) => ({ ...entry, title: title.trim() }));
     }
   }, [change, folders]);
+  const assertWritable = useCallback(() => assertLibraryWritable(loadedRef.current), []);
   const remove = useCallback((id: DocumentId) => {
     commit((was) => was.filter((entry) => entry.id !== id), true);
     clearDocumentHighlights(id);
   }, [commit]);
-  return { folders, folderSnapshot, entries, loading, note, dismissNote, beginOperation, add, heard, rename, remove, reached, report, device, current, positionsItems, adopt, adoptedAt };
+  return { folders, folderSnapshot, entries, loading, note, dismissNote, beginOperation, add, heard, rename, assertWritable, remove, reached, report, device, current, positionsItems, adopt, adoptedAt };
 }
 
 /**

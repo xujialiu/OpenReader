@@ -1,6 +1,9 @@
 import { createElement, type ReactNode } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Alert } from 'react-native';
+import { removeDownloads, requestInventory } from '../../src/offline/runtime';
+import { discardEpubPublication } from '../../src/app/epub-publication';
 import { LibraryScreen } from '../../src/app/library-screen';
 import type { ScreenProps } from '../../src/app/routes';
 import type { HeldReading } from '../../src/app/reading-host';
@@ -79,7 +82,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 type NativeItem = { type: string; label: string; icon?: { type: string; name: string }; disabled?: boolean; onPress(): void };
 
-async function open(at: string | null = 'inner') {
+async function open(at: string | null = 'inner', assertWritable = () => {}) {
   let options: Record<string, unknown> = {};
   const visit = vi.fn();
   const moveEntries = vi.fn();
@@ -101,7 +104,7 @@ async function open(at: string | null = 'inner') {
   const props = { navigation, route: at === null ? { key: 'folder', name: 'Library' } : { key: 'folder', name: 'Folder', params: { id: at } } } as unknown as ScreenProps<'Library' | 'Folder'>;
   const populate = () => {
     shell.current = { settings: { enabledProviders: [] }, sync: { poke: vi.fn() }, library: {
-      entries, folderSnapshot: { tree, busy: false, problem: null }, loading: false, note: null,
+      assertWritable, entries, folderSnapshot: { tree, busy: false, problem: null }, loading: false, note: null,
       current: (id: string) => entries.find((one) => one.id === id),
       folders: { getSnapshot: () => ({ tree, busy: false }), visit, moveEntries }, beginOperation: () => vi.fn(), report: vi.fn(),
     } };
@@ -428,4 +431,19 @@ describe('Library Search through the real page and actions Drawer (#332, #339)',
     expect(page.navigation.navigate).toHaveBeenLastCalledWith('Reader', { id: entries[1].id });
     await page.close();
   });
+});
+
+it('keeps the audio and publication when a confirmed deletion hits the Library protection (#443)', async () => {
+  const page = await open(null, () => { throw new Error('Protected Library'); });
+  try {
+    vi.mocked(requestInventory).mockResolvedValue(undefined);
+    vi.mocked(removeDownloads).mockClear();
+    vi.mocked(discardEpubPublication).mockClear();
+    await act(async () => page.nodes('DocumentRow')[0].props.onActions());
+    await act(async () => page.nodes('ReaderActions')[0].props.onDelete());
+    const buttons = vi.mocked(Alert.alert).mock.lastCall![2]!;
+    await act(async () => buttons.find((button) => button.text === 'Delete')!.onPress!());
+    expect(removeDownloads).not.toHaveBeenCalled();
+    expect(discardEpubPublication).not.toHaveBeenCalled();
+  } finally { await page.close(); }
 });

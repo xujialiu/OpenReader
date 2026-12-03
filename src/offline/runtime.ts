@@ -1407,43 +1407,49 @@ async function reconcileStoppedDownloads(document?: string): Promise<void> {
   if (changed) await persist();
 }
 
-export async function deleteDownloaded(
-  document: string,
-  voice: OfflineVoice,
-  chapters: string[],
-): Promise<void> {
-  const plan = planOf(document);
-  if (!plan) return;
+// Two deletions sharing a Clip must each see the other's committed ownership.
+let chapterDeletion: Promise<void> = Promise.resolve();
+export async function deleteDownloaded(document: string, voice: OfflineVoice, chapters: string[]): Promise<void> {
+  const deletion = chapterDeletion.then(() => deleteSelectedChapters(document, voice, chapters));
+  chapterDeletion = deletion.catch(() => {});
+  return deletion;
+}
+
+async function deleteSelectedChapters(document: string, voice: OfflineVoice, chapters: string[]): Promise<void> {
+  if (!planOf(document)) return;
   const selected = new Set(chapters);
+  const matches = (task: DownloadTask) => task.document === document && sameVoice(task.voice, voice);
   for (const chapter of selected) {
-    const key = JSON.stringify([
-      document,
-      narrationIdentity(voice),
-      chapter,
-    ]);
+    const key = JSON.stringify([document, narrationIdentity(voice), chapter]);
     deletionEpochs.set(key, (deletionEpochs.get(key) ?? 0) + 1);
   }
-  for (const task of tasks)
-    if (task.document === document && sameVoice(task.voice, voice)) {
-      task.ownedChapters = task.ownedChapters?.filter((id) => !selected.has(id));
-      task.chapters = task.chapters.filter((id) => !selected.has(id));
-      task.failed = task.failed.filter((id) => !selected.has(id));
-      task.paused = task.paused?.filter((id) => !selected.has(id));
-      if (!task.chapters.length) finishSelection(task);
-    }
-  tasks = tasks.filter((task) => ownedChapters(task).length > 0);
+  for (const task of tasks.filter(matches)) {
+    // Stop requests immediately, but keep saved chapters reachable if marking
+    // their files for deletion fails, including after a relaunch.
+    task.ownedChapters = ownedChapters(task);
+    task.chapters = task.chapters.filter((id) => !selected.has(id));
+    task.failed = task.failed.filter((id) => !selected.has(id));
+    task.paused = task.paused?.filter((id) => !selected.has(id));
+    if (!task.chapters.length) finishSelection(task);
+  }
   await persist();
-  const remaining = new Set(
-    tasks
-      .filter((t) => t.document === document && sameVoice(t.voice, voice))
-      .flatMap(ownedChapters),
-  );
-  // Counts drop as soon as the audio is hidden; the files go afterwards.
-  await (
-    await offlineRepository()
-  ).deleteChapters(document, voice, chapters, [...remaining], () =>
-    refresh(document),
-  );
+  const repository = await offlineRepository();
+  const remaining = new Set<string>();
+  for (const task of tasks.filter(matches)) {
+    const active = new Set(task.chapters);
+    for (const id of ownedChapters(task)) {
+      if (!selected.has(id) || active.has(id)) remaining.add(id);
+    }
+  }
+  await repository.deleteChapters(document, voice, chapters, [...remaining], async () => {
+    for (const task of tasks.filter(matches)) {
+      const reselected = new Set(task.chapters);
+      task.ownedChapters = ownedChapters(task).filter((id) => !selected.has(id) || reselected.has(id));
+    }
+    tasks = tasks.filter((task) => !matches(task) || ownedChapters(task).length > 0);
+    await persist();
+    await refresh(document);
+  });
   await reconcileStoppedDownloads(document);
 }
 /**

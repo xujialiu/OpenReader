@@ -591,3 +591,63 @@ it('keeps no answer still out at the Provider for a Voice whose audio was all de
   expect(db.prepare('SELECT COUNT(*) AS n FROM writes').get()).toEqual({ n: 0 });
   expect(runtime.downloadTasks('book')).toEqual([]);
 });
+
+it('keeps a refused chapter deletion manageable across relaunch, then deletes it on retry (#462)', async () => {
+  await open([{ id: 'keep', texts: [SHARED] }, { id: 'remove', texts: [SHARED, 'Only here.'] }]);
+  await runtime.startDownload('book', voice, ['keep', 'remove']);
+  await vi.waitFor(() => expect(runtime.downloadTasks('book')[0]?.state).toBe('done'));
+  const repository = mock.repository as OfflineRepository;
+  vi.spyOn(repository.catalog, 'beginDelete').mockRejectedValueOnce(new Error('SQLite busy'));
+  await expect(runtime.deleteDownloaded('book', voice, ['remove'])).rejects.toThrow('SQLite busy');
+  expect((await shown()).manage).toEqual(['keep', 'remove']);
+  await launch(settings);
+  expect((await shown()).downloaded).toEqual(['keep', 'remove']);
+  await runtime.deleteDownloaded('book', voice, ['remove']);
+  expect((await shown()).manage).toEqual(['keep']);
+  expect(saved(SHARED)).toEqual({ file: true, rows: 1 });
+  expect(saved('Only here.')).toEqual({ file: false, rows: 0 });
+});
+
+it('recovers both chapters after an interrupted bracket change and return to the original setting (#463)', async () => {
+  await open([{ id: 'a', texts: ['The [first] example.'] }, { id: 'b', texts: ['The [second] example.'] }]);
+  await runtime.startDownload('book', voice, ['a', 'b']);
+  await vi.waitFor(() => expect(runtime.downloadTasks('book')[0]?.state).toBe('done'));
+  mock.asked = [];
+  const { catalog } = mock.repository as OfflineRepository;
+  const real = catalog.rekeyChapter.bind(catalog);
+  const refuse = vi.spyOn(catalog, 'rekeyChapter').mockImplementation(async (...args) => {
+    if (args[1] === 'b') throw new Error('Refused second chapter');
+    return real(...args);
+  });
+  runtime.configureDownloads({ ...settings, stripBrackets: false });
+  await vi.waitFor(() => expect(runtime.downloadError()).toContain('Refused second chapter'));
+  refuse.mockRestore();
+  await launch(settings);
+  expect(await shown()).toMatchObject({ downloaded: ['a', 'b'], manage: ['a', 'b'], files: 2 });
+  expect(mock.asked).toEqual([]);
+});
+
+it('removes a shared clip after both chapters are deleted concurrently (#462)', async () => {
+  await open([{ id: 'one', texts: [SHARED] }, { id: 'two', texts: [SHARED] }]);
+  await runtime.startDownload('book', voice, ['one', 'two']);
+  await vi.waitFor(() => expect(runtime.downloadTasks('book')[0]?.state).toBe('done'));
+  await Promise.all(['one', 'two'].map((id) => runtime.deleteDownloaded('book', voice, [id])));
+  await launch(settings);
+  expect(await shown()).toMatchObject({ manage: [], files: 0 });
+  expect(saved(SHARED)).toEqual({ file: false, rows: 0 });
+});
+
+it('repairs a legacy catalogue whose bracket stamp survived a partial rewrite (#463)', async () => {
+  const text = 'The [old] example.';
+  await open([{ id: 'one', texts: [text] }]);
+  await runtime.startDownload('book', voice, ['one']);
+  await vi.waitFor(() => expect(runtime.downloadTasks('book')[0]?.state).toBe('done'));
+  const { catalog } = mock.repository as OfflineRepository;
+  const document = audioAddress('book', voice, text).document;
+  await catalog.rekeyChapter(document, 'one', [text], [audioKey(text)]);
+  await catalog.recordSpeechKeying(JSON.stringify([true, settings.bracketPairs]));
+  mock.asked = [];
+  await launch(settings);
+  expect((await shown()).manage).toEqual(['one']);
+  expect(mock.asked).toEqual([]);
+});
