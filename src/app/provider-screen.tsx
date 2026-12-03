@@ -119,7 +119,7 @@ export function ProviderScreen({ route, navigation }: ScreenProps<'Provider'>) {
     {id === 'fish' ? <SettingsGroup title="Voice sources">
       {([['includeOfficial', 'Official voices'], ['includeOwn', 'Your voices'], ['includeManual', 'Manual voices']] as const).map(([source, label]) =>
         <SwitchRow key={source} label={label} value={settings.fish[source]} disabled={locked}
-          onChange={() => setSettings((previous) => ({ ...previous, fish: { ...previous.fish, [source]: !previous.fish[source] } }))} />)}
+          onChange={(included) => setSettings((previous) => ({ ...previous, fish: { ...previous.fish, [source]: included } }))} />)}
       {settings.fish.includeManual ? <TextRow label="Voices" value={settings.fish.voices} editable={!locked}
         placeholder="IDs or links, separated by spaces or commas"
         onChangeText={(voices) => setSettings((previous) => ({ ...previous, fish: { ...previous.fish, voices } }))} /> : null}

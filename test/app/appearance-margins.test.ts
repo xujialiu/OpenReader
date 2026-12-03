@@ -31,7 +31,11 @@ async function panel(initial = 5) {
   function Screen({ visible }: { visible: boolean }) {
     const [appearance, setAppearance] = useState<Appearance>({ ...DEFAULT_APPEARANCE, margins: initial });
     return createElement(AppearanceSheet, { visible, document: 'Book', onClose() {}, appearance,
-      onChange: (next: Appearance) => { values.push(next.margins); setAppearance(next); } });
+      onChange: (edit) => {
+        const next = edit(appearance);
+        values.push(next.margins);
+        setAppearance(next);
+      } });
   }
   await act(async () => { tree = create(createElement(Screen, { visible: true })); });
   return {
@@ -128,11 +132,11 @@ describe('Margins taps and held buttons (#344)', () => {
 });
 
 it('places the live Remove book indents switch directly after Margins', async () => {
-  const changed = vi.fn();
+  let changed: Appearance | undefined;
   let tree!: ReactTestRenderer;
   await act(async () => {
     tree = create(createElement(AppearanceSheet, { visible: true, document: 'Book', onClose() {},
-      appearance: DEFAULT_APPEARANCE, onChange: changed }));
+      appearance: DEFAULT_APPEARANCE, onChange: (edit) => { changed = edit(DEFAULT_APPEARANCE); } }));
   });
   try {
     const control = tree.root.findByType('Switch' as never);
@@ -141,6 +145,21 @@ it('places the live Remove book indents switch directly after Margins', async ()
     const labels = tree.root.findAllByType('Label' as never).map(node => node.props.children);
     expect(labels.indexOf('Remove book indents')).toBe(labels.indexOf('Margins') + 1);
     await act(async () => control.props.onValueChange(true));
-    expect(changed).toHaveBeenCalledWith({ ...DEFAULT_APPEARANCE, removeBookIndents: true });
+    expect(changed).toEqual({ ...DEFAULT_APPEARANCE, removeBookIndents: true });
+  } finally { await act(async () => tree.unmount()); }
+});
+
+it('applies a margins tap from the fallback Appearance to the recovered preferences (#427)', async () => {
+  const recovered: Appearance = { ...DEFAULT_APPEARANCE, font: 'georgia', margins: 24, marginsUnit: 'points' };
+  let applied = recovered;
+  let tree!: ReactTestRenderer;
+  await act(async () => {
+    tree = create(createElement(AppearanceSheet, { visible: true, document: 'Book', onClose() {},
+      appearance: DEFAULT_APPEARANCE, onChange: (edit) => { applied = edit(recovered); } }));
+  });
+  try {
+    const plus = tree.root.findByProps({ accessibilityLabel: 'Increase margins' });
+    await act(async () => plus.props.onPress());
+    expect(applied).toEqual({ ...recovered, margins: 6, marginsUnit: 'percent' });
   } finally { await act(async () => tree.unmount()); }
 });

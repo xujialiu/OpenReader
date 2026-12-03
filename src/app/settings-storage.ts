@@ -8,6 +8,7 @@ import { parseLookupSettings } from '../translation/settings';
 import { CONSENT_KEY } from './consent';
 import { type AppSettings, DEFAULT_SETTINGS, DRAWER_HEIGHTS, isProviderId, LINE_POSITIONS, PARAGRAPH_PAUSES_MS, SCROLLINGS, type Scrolling, SENTENCE_PAUSES_MS, SENTENCES_AT_ONCE } from './settings';
 
+const SETTINGS_FILE = 'settings.json';
 const object = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const string = (value: unknown, fallback: string) => typeof value === 'string' ? value : fallback;
@@ -128,9 +129,13 @@ export function parseSettings(value: unknown): AppSettings {
       ? [...new Set(data.consent.filter((key): key is string => typeof key === 'string' && CONSENT_KEY.test(key)))] : [],
   };
 }
+
 export function readSettings(): AppSettings {
-  const file = new File(Paths.document, 'settings.json');
-  return file.exists ? parseSettings(JSON.parse(file.textSync())) : DEFAULT_SETTINGS;
+  const file = new File(Paths.document, SETTINGS_FILE);
+  // Expo also reports exists=false when read access is denied. Only a successful
+  // directory listing can distinguish a fresh install from an inaccessible file.
+  if (!file.exists && !file.parentDirectory.list().some((entry) => entry.name === SETTINGS_FILE)) return DEFAULT_SETTINGS;
+  return parseSettings(JSON.parse(file.textSync()));
 }
 export function writeSettings(settings: AppSettings): void {
   const clean = parseSettings({ version: 1, settings: { ...settings,
@@ -139,5 +144,5 @@ export function writeSettings(settings: AppSettings): void {
   // File.write truncates before a failed write; moveSync(overwrite) deletes the
   // destination first. Neither preserves the last saved settings on failure (#186).
   if (!offlineNative) throw new Error('Atomic settings storage is unavailable.');
-  offlineNative.writeJson(new File(Paths.document, 'settings.json').uri, JSON.stringify({ version: 1, settings: clean }));
+  offlineNative.writeJson(new File(Paths.document, SETTINGS_FILE).uri, JSON.stringify({ version: 1, settings: clean }));
 }

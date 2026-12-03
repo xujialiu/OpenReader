@@ -124,3 +124,13 @@ it('keeps the Model menu locked while enabled or testing', async () => {
   expect(mock.settings.fish.model).toBe('saved-model');
   expect(load).toHaveBeenCalledTimes(1);
 });
+
+it('keeps the selected Voice source on if it was already enabled in the recovered settings (#427)', async () => {
+  await show();
+  const manual = view!.root.find((node) => String(node.type) === 'SwitchRow' && node.props.label === 'Manual voices');
+  expect(manual.props.value).toBe(false);
+  const recovered = { ...mock.settings, fish: { ...mock.settings.fish, includeManual: true, voices: 'my voice' } };
+  mock.settings = recovered;
+  await act(async () => manual.props.onChange(true));
+  expect(mock.settings).toEqual(recovered);
+});

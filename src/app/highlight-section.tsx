@@ -10,6 +10,7 @@ import {
   type HighlightColour, type HighlightColours,
 } from '../renderer/highlight-colours';
 import { READING_FONTS, type Appearance } from '../renderer/highlighter';
+import type { AppearanceEdit } from './appearance-sheet';
 import { DRAWER, DrawerScroll, useDrawerColours } from './drawer';
 import { HIGHLIGHT_PAGE, paintOver, sentencePaint, wordPaint } from './highlight-paint';
 import { TEXT } from './text-styles';
@@ -17,7 +18,7 @@ import { TEXT } from './text-styles';
 /** The owner's original Aa tiles, measured for #118 (notes, 2026-10-02 10:05). */
 const TILE = { gap: 13, height: 30, width: 60, radius: 6, ring: 2, ringGap: 1.5 } as const;
 
-export function HighlightPage({ appearance, onChange }: { appearance: Appearance; onChange(next: Appearance): void }) {
+export function HighlightPage({ appearance, onChange }: { appearance: Appearance; onChange(edit: AppearanceEdit): void }) {
   const colours = useDrawerColours();
   const { fontScale } = useWindowDimensions();
   const page = HIGHLIGHT_PAGE[colours.scheme];
@@ -25,7 +26,6 @@ export function HighlightPage({ appearance, onChange }: { appearance: Appearance
   const [target, setTarget] = useState<keyof HighlightColours>('sentence');
   const [width, setWidth] = useState(0);
   const fontFamily = READING_FONTS.find((font) => font.id === appearance.font)?.preview ?? undefined;
-  const set = (next: HighlightColours) => onChange({ ...appearance, highlight: next });
   // Shorten the words, never the font: retain an unmarked sentence, a marked
   // sentence and a word inside it, even at accessibility text sizes.
   const short = fontScale > 1.5 || (width > 0 && width < 340);
@@ -40,7 +40,8 @@ export function HighlightPage({ appearance, onChange }: { appearance: Appearance
           </Text>
         </Text>
       </View>
-      <PresetTiles highlight={highlight} page={page} fontFamily={fontFamily} onChoose={set} />
+      <PresetTiles highlight={highlight} page={page} fontFamily={fontFamily}
+        onChoose={(preset) => onChange((previous) => ({ ...previous, highlight: preset }))} />
       <Host matchContents={{ vertical: true }} colorScheme={colours.scheme} style={styles.modes}>
         <Picker label="Highlight" selection={target} onSelectionChange={(next) => {
           if (next === 'sentence' || next === 'word') setTarget(next);
@@ -55,7 +56,7 @@ export function HighlightPage({ appearance, onChange }: { appearance: Appearance
           The palette scrolls here; the sample and shortcuts never scroll away. */}
       {width > 0 ? <PaletteEditor key={target} level={highlight[target]} scheme={colours.scheme}
         height={Math.max(520, (width - 32) * 10 / 12 + 248)}
-        onChange={(level) => set({ ...highlight, [target]: level })} /> : null}
+        onChange={(level) => onChange((previous) => ({ ...previous, highlight: { ...previous.highlight, [target]: level } }))} /> : null}
     </DrawerScroll>
   </View>;
 }

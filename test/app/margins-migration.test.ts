@@ -10,6 +10,7 @@ vi.mock('expo-file-system', () => ({ Paths: { document: 'test' }, File: class {
   constructor(_directory: string, private name: string) {}
   get uri() { return this.name; }
   get exists() { return disk.has(this.name); }
+  get parentDirectory() { return { list: () => Array.from(disk.keys(), (name) => ({ name })) }; }
   textSync() { return disk.get(this.name); }
 } }));
 vi.mock('../../modules/open-reader-offline', () => ({ offlineNative: {
