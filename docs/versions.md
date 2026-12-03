@@ -33,3 +33,6 @@
 | 1.0.9 | 43 | Formal | Trial and Unlock | Off | Internal `owner` (automatic); submitted for App Store review with manual release | VALID | `52397ee9` |
 | 1.0.9 | 44 | Free test | None | Off | Internal `owner` (automatic); absent from `public` | VALID | `52397ee9` |
 | 1.0.9 | 45 | Debug | None | On | Internal `owner` (automatic); absent from `public` | VALID | `52397ee9` |
+| 1.0.10 | 46 | Formal | Trial and Unlock | Off | Internal `owner` (automatic); submitted for App Store review with manual release | VALID | `aa91342a` |
+| 1.0.10 | 47 | Free test | None | Off | Internal `owner` (automatic); absent from `public` | VALID | `aa91342a` |
+| 1.0.10 | 48 | Debug | None | On | Internal `owner` (automatic); absent from `public` | VALID | `aa91342a` |
