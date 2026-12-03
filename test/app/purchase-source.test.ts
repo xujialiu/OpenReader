@@ -298,3 +298,15 @@ it('uses a recovered Unlock only for its verified source (#459)', async () => {
   expect((await launch('production', 'other')).access()?.kind).toBe('not-started');
   expect((await launch('production')).access()?.kind).toBe('unlocked');
 });
+
+it.each([UNLOCK, TRIAL])('honors a live verified product while its local backup remains unreadable (#459)', async (productId) => {
+  phone.owned = [{ productId: UNLOCK, purchaseDate: START }];
+  await launch('production', 'other');
+  const before = phone.files.get(RECORD);
+  phone.owned = [{ productId, purchaseDate: START }];
+  phone.refusedReads = Infinity;
+  const app = await launch('production');
+  expect(app.access()?.kind).toBe(productId === UNLOCK ? 'unlocked' : 'trial');
+  expect(app.allowsSpeech()).toBe(true);
+  expect(phone.files.get(RECORD)).toBe(before);
+});

@@ -154,9 +154,20 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       const answer = await withTimeout(store.snapshot(PRODUCTS), deps.verificationTimeoutMs ?? DEFAULT_PRODUCT_TIMEOUT_MS,
         () => new Error('Purchase verification did not respond.'));
       if (stopped || turn !== revision) return;
-      if (cached === undefined) cached = deps.record.load();
       const nextSource = parseSource(answer.source);
       const owned = answer.owned.filter((item) => PRODUCTS.some((id) => id === item.productId) && Number.isFinite(item.purchaseDate));
+      if (cached === undefined) {
+        try {
+          cached = deps.record.load();
+        } catch (problem) {
+          // A verified live entitlement can still authorize this session. The
+          // full source record must be readable before any backup is replaced.
+          const live = mergeRecord(EMPTY_RECORD, owned, answer.revoked);
+          if (!speaks(accessOf({ ...live, lockOn: true, now: deps.now() }))) throw problem;
+          keep(live, null);
+          return;
+        }
+      }
       // A verified live entitlement can authorize this run even if no app identity
       // is available. Nothing from such an unscoped read is persisted or inherited.
       if (!nextSource && !owned.length && (cached || record.unlocked || record.trialStartedAt !== null)) return unavailable();
@@ -383,7 +394,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
         if (stopped) return false;
         const state = access().kind;
         if (state === 'unlocked' || state === 'off') return true;
-        if (!read || state === 'unavailable') {
+        if (!read || cached === undefined || state === 'unavailable') {
           await ask.unavailable('verification');
           return false;
         }

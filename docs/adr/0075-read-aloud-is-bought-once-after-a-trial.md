@@ -523,6 +523,8 @@ A Reading already playing is not stopped by a verification failure. An unknown
 result never erases the cached record. Same-source empty reads still retain
 verified ownership, preserving the FB22556883 protection.
 
+A failed local purchase-file read is retried during verification. While the backup remains unreadable, a verified live entitlement can sustain speech for the session. An empty store reply leaves verification unavailable. The backup remains intact for a later retry, which applies the store's current ownership and refunds (#459).
+
 A same-source Trial transaction updates the Trial immediately. If it arrives during a snapshot, the controller keeps the transaction until the full result supplies the Unlock. The newer Trial decision applies only to its matching source. A Settings Unlock press waits for verification even when the product price has already loaded (#460, #461).
 
 `test/app/purchase-source.test.ts` runs the actual startup, adapter, controller
