@@ -71,10 +71,12 @@ Utterances' own.
 
 Membership keys are therefore only right for the setting they were computed
 under, so the catalog records that setting in `state` as `speech`
-(`speechKeying`: `[false]`, or `[true, pairs]`). `ensureSpeechKeys` in
+(`speechKeying` records `[2, false]` or `[2, true, pairs]`). The revision prefix
+makes older catalogues recheck once. An earlier pass could have updated some
+chapters while their previous setting still appeared complete (#463). `ensureSpeechKeys` in
 `runtime.ts` compares it with the current one before the scheduler's first run
 and whenever `configureDownloads` sees the setting change, and on a difference
-`repository.rekey` recomputes every prepared chapter's keys from its stored
+`repository.rekey` clears the completed setting and recomputes every prepared chapter's keys from its stored
 texts, one chapter per transaction, then records the new value. A section saved
 while the setting changed under it forces a re-key. This keeps design 0028's
 promise mechanically: after a change, a downloaded chapter reports what is

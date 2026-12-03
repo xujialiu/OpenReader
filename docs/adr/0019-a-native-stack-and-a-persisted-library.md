@@ -79,7 +79,9 @@ or Folder membership, and background entry changes leave memory alone. A
 migration does not mark an unreadable Library as migrated. Dismissing the load
 note cannot lift that session's protection. This is preservation, not automatic
 recovery or a reset: the original stays where it was. The storage and real-hook
-regressions are in `test/app/library-protection.test.ts`.
+regressions are in `test/app/library-protection.test.ts`. Confirmed Document,
+Folder and batch deletion apply the same guard before ending a Reading,
+removing its Offline Narration or changing the Folder tree (#443).
 
 Not SQLite, and not `AsyncStorage`. A shelf of a few hundred entries is a few
 tens of kilobytes; the whole of it is rewritten faster than a query would be
