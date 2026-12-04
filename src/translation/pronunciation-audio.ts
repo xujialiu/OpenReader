@@ -28,27 +28,36 @@ export async function playPronunciation(url: string, signal: AbortSignal, onAudi
     if (event.type === 'began') { onAudioLost(); stop(); }
   });
   let timedOut = false;
-  const timeout = setTimeout(() => { timedOut = true; stop(); }, 15000);
+  const timeout = setTimeout(() => {
+    if (!abort.signal.aborted) { timedOut = true; stop(); }
+  }, 15000);
+  // Fetch can reject on abort, but a native decode or resume can still resolve.
+  const stopped = () => {
+    if (timedOut) throw new Error('Pronunciation timed out.');
+    return abort.signal.aborted;
+  };
   try {
     if (signal.aborted) return;
     const response = await fetch(url, { signal: abort.signal });
+    if (stopped()) return;
     if (!response.ok) throw new Error('Pronunciation unavailable.');
     const bytes = await response.arrayBuffer();
-    if (signal.aborted || abort.signal.aborted) return;
+    if (stopped()) return;
     AudioManager.setAudioSessionOptions({ iosCategory: 'playback', iosMode: 'spokenAudio' });
     await AudioManager.setAudioSessionActivity(true);
+    if (stopped()) return;
     context = createNativeAudioContext();
     const buffer = await context.decodeAudioData(bytes);
-    if (signal.aborted || abort.signal.aborted) return;
+    if (stopped()) return;
     source = context.createBufferSource();
     source.buffer = buffer;
     source.connect(context.destination);
     const ended = new Promise<void>((resolve) => { end = resolve; source!.onEnded = () => resolve(); });
     await context.resume();
-    if (signal.aborted || abort.signal.aborted) return;
+    if (stopped()) return;
     source.start();
     await ended;
-    if (timedOut) throw new Error('Pronunciation timed out.');
+    stopped();
   } finally {
     clearTimeout(timeout);
     signal.removeEventListener('abort', stop);

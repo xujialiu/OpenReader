@@ -31,7 +31,14 @@ export function TranslationScreen() {
     setBusy(true); setError(null);
     try {
       const result = await (remove ? forgetTranslationKey() : saveTranslationKey(key));
-      if (result.outcome === 'refused') { setError('The key could not be saved. Try again.'); return; }
+      if (result.outcome === 'refused') {
+        // Replacing a key deletes the old entry before writing the new one.
+        const current = await readTranslationKey();
+        setHeld(current.outcome === 'found');
+        setError(current.outcome === 'refused' ? 'The saved key could not be read. Try again.'
+          : remove ? 'The key could not be removed. Try again.' : 'The key could not be saved. Try again.');
+        return;
+      }
       setHeld(!remove); setKey('');
     } catch { setError('The key could not be saved. Try again.'); }
     finally { setBusy(false); }

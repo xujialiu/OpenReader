@@ -2042,17 +2042,22 @@ ${constants}
       src = picture.currentSrc || picture.src;
     } else {
       // EPUB covers often wrap a single raster inside an SVG viewport.
-      var embedded = picture.querySelector('image');
-      if (embedded && !picture.querySelector('path, text, rect, circle, ellipse, polygon, polyline, line, use, image ~ image')) {
-        src = new URL(embedded.href.baseVal, picture.baseURI).href;
+      while (picture.ownerSVGElement) picture = picture.ownerSVGElement;
+      var images = picture.querySelectorAll('image');
+      if (images.length === 1 && !picture.querySelector('path, text, rect, circle, ellipse, polygon, polyline, line, use')) {
+        src = new URL(images[0].href.baseVal, picture.baseURI).href;
       } else {
-        src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(picture));
+        // A serialized SVG has no access to other files in the publication.
+        var selfContained = Array.from(picture.querySelectorAll('image, use, feImage')).every(function (part) {
+          var href = part.href.baseVal;
+          return href.startsWith('#') || href.toLowerCase().startsWith('data:image/');
+        });
+        if (selfContained) src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(picture));
       }
     }
-    if (!src) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    post({ type: 'openreader:illustration', src: src });
+    if (src) post({ type: 'openreader:illustration', src: src });
   }
   // Capture a tap on a painted text fragment before the book's link handler.
   // A caret alone snaps to nearby words, even across the edge of a short line.

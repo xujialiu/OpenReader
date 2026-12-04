@@ -1,8 +1,9 @@
-import { createElement, Fragment, type ReactNode } from 'react';
+import { createElement, type ReactNode } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
 import { DownloadContent } from '../../src/app/download-sheet';
 import type { Chapter, DownloadTask, OfflineVoice } from '../../src/offline/model';
+import { tapChapter } from '../../src/offline/pausing';
 import { narrationIdentity } from '../../src/offline/narration-voice';
 
 const mock = vi.hoisted(() => ({
@@ -14,6 +15,7 @@ const mock = vi.hoisted(() => ({
   chapters: [] as Chapter[],
   tasks: [] as DownloadTask[],
   progress: new Map<string, { count: number; complete: boolean }>(),
+  toggleChapter: vi.fn((task: DownloadTask, id: string) => tapChapter(task, id, new Set())),
   removeVoiceDownloads: vi.fn(async () => {}),
 }));
 const hosts = vi.hoisted(() => async (...names: string[]) => {
@@ -21,21 +23,26 @@ const hosts = vi.hoisted(() => async (...names: string[]) => {
   return Object.fromEntries(names.map((name) => [name, ({ children, ...props }: Record<string, unknown> & { children?: ReactNode }) => createElement(name, props, children)]));
 });
 vi.mock('react-native', async () => ({ ...await hosts('View', 'Text', 'Pressable', 'ActivityIndicator'),
+  Animated: { Value: class { interpolate() { return '0deg'; } }, View: 'AnimatedView' },
   StyleSheet: { create: (styles: unknown) => styles }, Alert: { alert: mock.alert },
 }));
 vi.mock('react-native-gesture-handler', () => hosts('GestureDetector'));
 vi.mock('../../src/app/controls', async () => ({ ...await hosts('ChoiceMenu'), INK: {}, useAccent: () => ({}), useBorders: () => ({}) }));
 vi.mock('../../src/app/drawer', async () => ({
-  ...await hosts('DrawerRow', 'DrawerRowText'), DRAWER: { row: {} },
+  ...await hosts('DrawerRowText'),
+  DrawerRow: ({ children, accessory, ...props }: { children: ReactNode; accessory?: ReactNode }) =>
+    createElement('DrawerRow', props, children, accessory),
+  DRAWER: { row: {} },
   DrawerList: ({ data, renderItem }: { data: Chapter[]; renderItem(row: { item: Chapter }): ReactNode }) =>
-    data.map((item) => createElement(Fragment, { key: item.id }, renderItem({ item }))),
+    data.map((item) => createElement('Chapter', { key: item.id, id: item.id }, renderItem({ item }))),
 }));
-vi.mock('../../src/app/download-ring', () => hosts('DownloadRing'));
+vi.mock('react-native-svg', () => ({ default: 'Svg', Circle: 'Circle', Rect: 'Rect', Path: 'Path' }));
 vi.mock('../../src/app/icon', () => hosts('Icon'));
 vi.mock('../../src/app/use-sweep', () => ({ useSweep: () => ({ list: {}, gesture: {}, guard: (press: () => void) => press }) }));
 vi.mock('../../src/app/routes', () => ({ useShell: () => ({ settings: { fish: { model: mock.model } } }) }));
 vi.mock('../../src/app/settings', () => ({ PROVIDER_LABELS: { fish: 'Fish Audio', azure: 'Azure' } }));
 vi.mock('../../src/offline/runtime', () => ({
+  goesOn: () => true, toggleChapter: mock.toggleChapter,
   useDownloads: () => {}, requestPlan: () => {}, downloadTasks: () => mock.tasks, indexingState: () => null,
   requestProgress: mock.requestProgress, releaseProgress: mock.releaseProgress,
   planOf: () => ({ version: 2, chapters: mock.chapters }), chapterProgress: () => mock.progress,
@@ -89,6 +96,51 @@ it.each([false, true])('exposes chapter progress and independent volume controls
     mock.chapters = [];
     mock.tasks = [];
     mock.progress.clear();
+  }
+});
+
+it.each([false, true])('pauses and resumes just the narrated introduction and folds it independently, with another chapter selectable=%s (#465)', async (selectable) => {
+  const voice: OfflineVoice = { provider: 'azure', voice: 'v', label: 'Voice' };
+  mock.chapters = [
+    { id: 'intro', title: 'Introduction', depth: 0, parent: null, texts: ['Introduction.'] },
+    { id: 'child', title: 'Child', depth: 1, parent: 'intro', texts: ['A chapter.'] },
+  ];
+  if (selectable) mock.chapters.push({ id: 'extra', title: 'Extra', depth: 1, parent: 'intro', texts: ['Another chapter.'] });
+  const task: DownloadTask = { id: 't', document: 'book', voice, chapters: ['intro', 'child'], writing: ['intro', 'child'],
+    state: 'downloading', error: null, failed: [] };
+  mock.tasks = [task];
+  mock.toggleChapter.mockClear();
+  let tree!: ReactTestRenderer;
+  const render = () => createElement(DownloadContent, {
+    document: 'book', title: 'Book', voice, place: null, manage: false, onManage: vi.fn(), onSelectAll: vi.fn(),
+  });
+  const chapter = (id: string) => tree.root.findByProps({ id });
+  const button = (id: string, label: string) => chapter(id).find(n =>
+    String(n.type) === 'Pressable' && n.props.accessibilityLabel === label && n.props.accessibilityRole === 'button');
+  try {
+    await act(async () => { tree = create(render()); });
+    const pause = button('intro', 'Pause download');
+    await act(async () => { pause.props.onPress(); tree.update(render()); });
+    expect(task.paused).toEqual(['intro']);
+    expect(button('child', 'Pause download')).toBeDefined();
+    await act(async () => button('intro', 'Collapse Introduction').props.onPress());
+    expect(tree.root.findAllByProps({ id: 'child' })).toHaveLength(0);
+    await act(async () => { button('intro', 'Resume download').props.onPress(); tree.update(render()); });
+    expect(task.paused).toEqual([]);
+    expect(button('intro', 'Pause download')).toBeDefined();
+    await act(async () => button('intro', 'Expand Introduction').props.onPress());
+    expect(button('child', 'Pause download')).toBeDefined();
+    expect(mock.toggleChapter.mock.calls.map(([, id]) => id)).toEqual(['intro', 'intro']);
+    if (selectable) {
+      const checkbox = chapter('intro').findByProps({ accessibilityRole: 'checkbox' });
+      expect(checkbox.findAll(n => n.props.accessibilityRole === 'button')).toHaveLength(0);
+      await act(async () => checkbox.props.onPress());
+      expect(chapter('extra').findByProps({ accessibilityRole: 'checkbox' }).props.accessibilityState.checked).toBe(true);
+    }
+  } finally {
+    if (tree) await act(async () => tree.unmount());
+    mock.chapters = [];
+    mock.tasks = [];
   }
 });
 

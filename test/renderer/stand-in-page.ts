@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import vm from 'node:vm';
 
-import { DOMParser } from '@xmldom/xmldom';
+import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 
 import { highlighterSource } from '../../src/renderer/highlighter';
 import { BLOCKS_MESSAGE, type ReportedBlock } from '../../src/renderer/messages';
@@ -176,7 +176,7 @@ export function standInPage(options: { toc?: readonly unknown[]; debugMode?: boo
     getElementById: () => null, createElement: () => ({ style: {}, textContent: '' }), head: { appendChild() {} },
   };
   top.activeElement = top.body;
-  vm.runInContext(highlighterSource(undefined, undefined, options.bodyTextSize, options.debugMode ?? false), vm.createContext({ window, document: top, rendition, book, performance: window.performance, setTimeout, clearTimeout, console, Promise }));
+  vm.runInContext(highlighterSource(undefined, undefined, options.bodyTextSize, options.debugMode ?? false), vm.createContext({ window, document: top, rendition, book, performance: window.performance, setTimeout, clearTimeout, console, Promise, URL, XMLSerializer }));
   const follow = linkHandler();
 
   /** A section epub.js has rendered: its links given epub.js's `onclick` first, then the content hook, as in epub.js's Contents. */

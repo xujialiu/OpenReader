@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createNativeAudioContext } from '../../src/playback/audio-graph';
+import { createPronunciationController } from '../../src/translation/pronunciation';
 import { playPronunciation } from '../../src/translation/pronunciation-audio';
 
 const fake = vi.hoisted(() => {
@@ -36,4 +37,37 @@ it('pronunciation really constructs a native-only graph and closes it after the 
   expect(fake.context.resume).toHaveBeenCalledOnce();
   expect(fake.source.start).toHaveBeenCalledOnce();
   expect(fake.context.close).toHaveBeenCalledOnce();
+});
+
+it.each(['timeout', 'manual stop'] as const)('handles a %s while decoding pronunciation (#458)', async (reason) => {
+  vi.useFakeTimers();
+  try {
+    vi.stubGlobal('fetch', () => new Promise(resolve => setTimeout(() => resolve(new Response(new ArrayBuffer(4))), 14900)));
+    fake.context.decodeAudioData.mockImplementationOnce(() => new Promise(resolve => setTimeout(() => resolve({}), 300)));
+    const pause = vi.fn(), resume = vi.fn(), failed = vi.fn();
+    const controller = createPronunciationController({
+      playing: () => true, pause, resume, failed, changed: vi.fn(),
+      audio: (url, signal) => playPronunciation(url, signal, vi.fn()),
+    });
+
+    const playing = controller.play('https://example.test/pronunciation.wav');
+    await vi.advanceTimersByTimeAsync(14900);
+    expect(fake.context.decodeAudioData).toHaveBeenCalledOnce();
+    if (reason === 'manual stop') controller.stop(false);
+    await vi.advanceTimersByTimeAsync(300);
+    await playing;
+
+    expect(fake.source.start).not.toHaveBeenCalled();
+    expect(fake.context.close).toHaveBeenCalledOnce();
+    expect(pause).toHaveBeenCalledOnce();
+    if (reason === 'timeout') {
+      expect(failed).toHaveBeenCalledExactlyOnceWith('Pronunciation could not be played. Try again.');
+      expect(resume).toHaveBeenCalledOnce();
+    } else {
+      expect(failed).not.toHaveBeenCalled();
+      expect(resume).not.toHaveBeenCalled();
+    }
+  } finally {
+    vi.useRealTimers();
+  }
 });
