@@ -72,6 +72,8 @@ Returning to an excerpt follows the same browsing rules as [choosing a chapter i
 
 The first version keeps Saved Highlights on the device where they were made. Saving and revisiting a passage both work offline. A reader who continues the same book on another device can sync the Reading Position but will find these excerpts only on the original device.
 
+When a reader taps a highlighted passage to edit its Note, briefly switching apps keeps the draft open. Done saves the edited text.
+
 ## Removing highlights
 
 Undo is available for an individual removal from the Highlights list. In the Highlight tab the colour choices themselves let the reader mark the passage again. To remove several, the reader taps Select at the top right of Highlights, then taps anywhere on a row to toggle it. A two-finger sweep can start or extend a selection, as in the Library. The selection can include excerpts from several chapters. Select All includes every highlight in this Document, even those off screen.

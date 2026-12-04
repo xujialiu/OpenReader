@@ -125,7 +125,7 @@ a synthetic `unlocked` purchase; unsupported purchase actions answer false.
 Info.plist records the role, exposed by the existing diagnostic native module.
 Startup compares it to Metro's static role before running the app. The build
 verifiers check actual bytecode/source inventories and native Mach-O contents,
-including framework symlinks. They do not upload or read app data containers.
+including framework symlinks. The identity check reads whole string-table entries from Hermes bytecode or string literals from plain Metro JavaScript. It requires one distinct source version, including its complete Beta suffix. They do not upload or read app data containers.
 Use [the current verification recipe](../../test/manual-test/purchase/release-variants.md)
 for scope and limits. SDK 57 prebuild recreates native folders by default;
 `--no-clean` opts out. The parser still accepts the hidden `--clean` flag;
