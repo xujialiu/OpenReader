@@ -1,5 +1,5 @@
 import { selectAll } from 'css-select';
-import { parseDocument } from 'htmlparser2';
+import { DomUtils, parseDocument } from 'htmlparser2';
 import { describe, expect, it } from 'vitest';
 import { ILLUSTRATION_MESSAGE, TAP_MESSAGE } from '../../src/renderer/messages';
 import { illustrationSource } from '../../src/app/illustration-page';
@@ -33,8 +33,8 @@ describe('opening an illustration', () => {
     target.closest = () => svg;
     svg.baseURI = root + '/publication/chapter.xhtml';
     // xmldom supplies the section tree. Add WebKit's selectors and SVGAnimatedString.
-    const parsed = parseDocument(panels, { xmlMode: true });
-    svg.querySelectorAll = (selector: string) => selectAll(selector, parsed.children)
+    const groups = parseDocument(panels, { xmlMode: true }).children.filter(DomUtils.isTag);
+    svg.querySelectorAll = (selector: string) => selectAll(selector, groups)
       .map(node => section.document.getElementById(node.attribs.id));
     svg.querySelector = (selector: string) => svg.querySelectorAll(selector)[0] ?? null;
     for (const image of svg.getElementsByTagName('image')) image.href = { baseVal: image.getAttribute('href') };
