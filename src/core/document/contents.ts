@@ -58,6 +58,8 @@ export interface NavigationEntry {
   id: string;
   /** NCX's raw `src`, or EPUB 3's package-rooted href, possibly carrying a fragment. */
   href: string;
+  /** The source document for a fragment-only href, identified before epub.js joins the href to its directory. */
+  navigationHref?: string;
   /** The label as the document wrote it, untrimmed. */
   label: string;
   /** The entries beneath this one. Optional because the library types it `Array<any>`. */
@@ -150,11 +152,18 @@ export const EMPTY_CONTENTS: Contents = { rows: [], sections: [], unreachable: 0
  * of spine item `i`, which is the number `goToSection` takes. Only the WebView
  * knows them; see this directory's README for what the renderer must send.
  *
+ * The renderer identifies the source on individual fragment-only entries. A caller
+ * with a separately reported navigation document can also supply its manifest href.
+ *
  * Document order is preserved exactly: a row's index in `rows` is its position in
  * the document's own list, which is what makes "scroll to the current row" mean
  * anything.
  */
-export function contentsOf(navigation: readonly NavigationEntry[], spine: readonly string[]): Contents {
+export function contentsOf(
+  navigation: readonly NavigationEntry[],
+  spine: readonly string[],
+  navigationHref?: string,
+): Contents {
   const byHref = spineLookup(spine);
   const rows: ContentsRow[] = [];
   const sections: { start: number; end: number }[] = [];
@@ -175,7 +184,7 @@ export function contentsOf(navigation: readonly NavigationEntry[], spine: readon
       headed = heading;
     }
 
-    const target = targetOf(byHref, href);
+    const target = targetOf(byHref, href, entry.navigationHref ?? navigationHref);
     if (target === null) unreachable++;
     rows.push({
       id: typeof entry.id === 'string' ? entry.id : '',
@@ -233,7 +242,7 @@ function hrefKey(href: string): string {
   // Explicitly local keys keep e.g. ./part:one.xhtml distinct from a URI with scheme "part".
   const rooted = href.startsWith('/');
   const prefix = rooted ? '/./' : './';
-  const local = rooted ? href.slice(1) : href;
+  const local = (rooted ? href.slice(1) : href).replace(/%[a-f\d]{2}/gi, escape => escape.toUpperCase());
   if (!/(?:^|\/)\.{1,2}(?:[/?#]|$)/.test(local)) return prefix + local;
 
   const suffix = local.search(/[?#]/);
@@ -302,18 +311,21 @@ const recode = (convert: (value: string) => string, href: string): string => {
  * Only the path identifies the spine item. The row carries the fragment to the
  * reader separately (#307).
  *
- * A bare `#id` — a link into the navigation's own file — resolves to null.
- * `Spine.get` reads it as the spine href `id` with the `#` stripped
- * (`target.indexOf("#") === 0`), which would silently land on whichever spine
- * item happens to be spelled that way. That is a wrong answer dressed as a right
- * one, so it is not copied.
+ * A fragment-only href comes from epub.js with its source directory prepended
+ * (#471). Only the navigation file can supply the missing filename.
  */
-function targetOf(byHref: Map<string, number>, href: string): number | null {
+function targetOf(byHref: Map<string, number>, href: string, navigationHref?: string): number | null {
   const hash = href.indexOf('#');
   const bare = hash === -1 ? href : href.slice(0, hash);
-  if (bare === '') return null;
-  const index = byHref.get(hrefKey(bare));
-  return index === undefined ? null : index;
+  if (hash >= 0 && typeof navigationHref === 'string' && (bare === '' || bare.endsWith('/'))) {
+    // Compare the package-relative directory after the path join performed by navItem.
+    const directory = navigationHref.slice(0, navigationHref.lastIndexOf('/') + 1);
+    const directoryKey = (path: string) => hrefKey(path.replace(/\/+/g, '/').replace(/^\//, ''));
+    if (bare === '' || (!externalHref.test(bare) && directoryKey(bare) === directoryKey(directory))) {
+      return byHref.get(hrefKey(navigationHref)) ?? null;
+    }
+  }
+  return bare ? byHref.get(hrefKey(bare)) ?? null : null;
 }
 
 /**
