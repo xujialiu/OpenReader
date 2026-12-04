@@ -216,7 +216,7 @@ const settle = async () => {
   for (let i = 0; i < 6; i++) await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
 };
 /** A press in Now Playing (the Lock Screen, Control Centre, the Dynamic Island), as the native module reports it. */
-async function press(command: 'play' | 'pause') {
+async function press(command: 'play' | 'pause' | 'toggle') {
   if (!world.nowPlaying.claimed) throw new Error('Now Playing has not been shown a Reading, so no press can reach the app.');
   await act(async () => { world.nowPlaying.listener!({ command }); });
   await settle();
@@ -305,6 +305,25 @@ describe('Play in Now Playing, with a Sync Folder that takes a moment to answer'
     await settle();
     expect(reading()).toEqual(PAUSED);
     expect(world.player!.buffering).toBe(false);
+    await folderAnswers();
+    expect(reading()).toEqual(PAUSED);
+  });
+
+  it('a second headphone toggle cancels the start while the folder is still answering (#435)', async () => {
+    await pausedWithSlowFolder();
+    await press('toggle');
+    expect(reading()).toEqual(STARTING);
+    await press('toggle');
+    await folderAnswers();
+    expect(reading()).toEqual(PAUSED);
+  });
+
+  it('also cancels two toggle events delivered before the next render (#435)', async () => {
+    await pausedWithSlowFolder();
+    await act(async () => {
+      world.nowPlaying.listener!({ command: 'toggle' });
+      world.nowPlaying.listener!({ command: 'toggle' });
+    });
     await folderAnswers();
     expect(reading()).toEqual(PAUSED);
   });

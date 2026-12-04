@@ -167,6 +167,8 @@ export interface NowPlaying {
    */
   cover: string | null | undefined;
   playing: boolean;
+  /** A remote toggle can cancel a start before sync completes or React renders the spinner. */
+  isStarting?(): boolean;
   /** The owner's reading speed, which is also the rate iOS extrapolates the elapsed time at. */
   rate: number;
   /**
@@ -197,25 +199,25 @@ export interface NowPlaying {
  * the life of the screen, because a listener torn down and rebuilt on every state
  * change is a window in which a press is dropped.
  */
-export function useNowPlaying({ title, chapter, cover, playing, rate, live, onIntent }: NowPlaying): void {
+export function useNowPlaying({ title, chapter, cover, playing, isStarting, rate, live, onIntent }: NowPlaying): void {
   /**
    * The current state, for the subscription that was registered once. A handler
    * that closed over `playing` would resolve a toggle against whatever was true
    * when the screen mounted, which for a toggle is the whole of the answer.
    */
-  const now = useRef({ playing, onIntent });
+  const now = useRef({ playing, isStarting, onIntent });
   // In an effect and not in the render body, because `react-hooks/refs` refuses the
   // latter — and rightly: this runs after every render, and a remote press cannot
   // arrive between a render and its effects.
   useEffect(() => {
-    now.current = { playing, onIntent };
+    now.current = { playing, isStarting, onIntent };
   });
 
   useEffect(() => {
     const subscription = lockScreen().addListener('remoteCommand', ({ command }: RemoteCommandEvent) => {
-      const { playing: running, onIntent: act } = now.current;
+      const { playing: running, isStarting: pending, onIntent: act } = now.current;
       debugLog('playback', `remote command=${command} playing=${running}`);
-      act(intentOf(command, running));
+      act(intentOf(command, running || pending?.() === true));
     });
     return () => subscription.remove();
   }, []);

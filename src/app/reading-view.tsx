@@ -612,8 +612,8 @@ export function ReadingView({
     [contentsOpen, contents.rows, plan, progress],
   );
 
-  /** The latest press of Play, numbered: `play` waits for its sync with it, and `pause` moves it on (#160). */
-  const playRequestRef = useRef(0);
+  /** The Play still waiting for sync. Pause or a newer request retires its ticket (#160, #435). */
+  const playRequestRef = useRef<symbol | null>(null);
   /**
    * A press of Play is waiting for its sync: the Player shows it as starting,
    * spinner and Pause, from the moment of the press (#304). Before, nothing
@@ -645,7 +645,7 @@ export function ReadingView({
   const pause = useCallback(() => {
     reading.pause();
     setCollapsed(false);
-    playRequestRef.current += 1;
+    playRequestRef.current = null;
     setAwaitingSync(false);
     lookup.stopPronunciation(false);
     // `reading` is a fresh object every render; its `pause` is the stable callback.
@@ -668,16 +668,18 @@ export function ReadingView({
    * Reading keeps it and takes it when it stops, unless the reading has moved on
    * since (#105). The Player shows the press as starting throughout the wait (#304).
    *
-   * Each press is numbered, and a Pause or a later Play moves the number on, so
+   * Each press has a ticket, and Pause or a later Play retires it, so
    * a press taken back during the wait starts nothing when the wait ends (#160).
    */
   const play = useCallback(() => {
     if (reading.isSpeaking()) return;
     lookup.stopPronunciation(false);
-    const request = ++playRequestRef.current;
+    const request = Symbol('play');
+    playRequestRef.current = request;
     setAwaitingSync(true);
     void sync.wait('play').then((outcome) => {
       if (request !== playRequestRef.current) return;
+      playRequestRef.current = null;
       setAwaitingSync(false);
       if (outcome && outcome !== 'late' && outcome.adopted.includes(document.identity.id)) {
         const place = library.current(document.identity.id)?.position;
@@ -715,6 +717,7 @@ export function ReadingView({
     chapter: chapterOf(contents, status.section === null ? null : readingPlace),
     cover,
     playing: status.playing,
+    isStarting: () => playRequestRef.current !== null,
     rate: settings.rate,
     live: status.utterance !== null,
     onIntent: (intent) => (intent === 'play' ? play() : pause()),
