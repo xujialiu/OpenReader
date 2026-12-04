@@ -6,20 +6,45 @@ const EPUB = 'http://www.idpf.org/2007/ops';
 
 function unresolved(): never { throw new Error('A saved highlight could not be located in its chapter.'); }
 
+type TableGroup = { nodeType: 1; nodeName: 'tbody' | 'colgroup'; childNodes: Node[] };
+type PathNode = Node | TableGroup;
+
+/** Show CFI traversal the groups created by the HTML reader, keeping every XML node in place. */
+function displayedChildren(node: PathNode): PathNode[] {
+  const children = Array.from(node.childNodes);
+  if (node.nodeName !== 'table') return children;
+  const displayed: PathNode[] = [];
+  let group: TableGroup | undefined;
+  for (const child of children) {
+    if (child.nodeType === 1) {
+      const name = child.nodeName;
+      const implied = name === 'tr' ? 'tbody' : name === 'col' ? 'colgroup' : undefined;
+      if (implied && group?.nodeName !== implied) {
+        group = { nodeType: 1, nodeName: implied, childNodes: [] };
+        displayed.push(group);
+      } else if (!implied && name !== 'template' && !(group?.nodeName === 'tbody' && (name === 'script' || name === 'style'))) {
+        group = undefined;
+      }
+    }
+    (group?.childNodes ?? displayed).push(child);
+  }
+  return displayed;
+}
+
 /** epub.js numbers element and text siblings independently, starting at 2 and 1. */
 function endpoint(root: Element, path: string) {
   const terminal = /:(\d+)$/.exec(path);
   if (!terminal) return unresolved();
-  let node: Node = root;
+  let node: PathNode = root;
   const steps = path.slice(0, terminal.index).matchAll(/\/(\d+)(?:\[([^\]]*)\])?/g);
   let consumed = 0;
   for (const step of steps) {
     if (consumed !== step.index) return unresolved();
     consumed += step[0].length;
     const n = Number(step[1]);
-    const children = Array.from(node.childNodes).filter(child => child.nodeType === (n % 2 ? 3 : 1));
+    const children: PathNode[] = displayedChildren(node).filter(child => child.nodeType === (n % 2 ? 3 : 1));
     const next = children[Math.floor((n - 1) / 2)];
-    if (!next || (step[2] && (next as Element).getAttribute('id') !== step[2])) return unresolved();
+    if (!next || (step[2] && (next as Element).getAttribute?.('id') !== step[2])) return unresolved();
     node = next;
   }
   const offset = Number(terminal[1]);
