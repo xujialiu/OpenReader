@@ -633,6 +633,8 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
    */
   function onBufferEnded(bufferId: string): void {
     audioByBuffer.delete(bufferId);
+    const ended = timeline.clips().find((clip) => clip.bufferId === bufferId);
+    if (!ended) return; // Already retired by a position report or a queue edit.
     timeline.ended(bufferId);
     const front = timeline.front();
     if (front) {
@@ -642,6 +644,9 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
         last = { clip: front, inClip: front.offset ?? 0, inGap: false, position: timeline.anchor() };
       }
       if (front.utterance !== cued) cue(front);
+    } else {
+      // An entire replacement can fit between position reports on an empty queue.
+      landed(ended, true);
     }
     pump();
   }
@@ -776,7 +781,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
     if (cancelVoiceSwitch()) pump();
   }
 
-  function landed(front: QueuedClip) {
+  function landed(front: QueuedClip, ended = false) {
     const target = pending;
     if (!target?.armed || front.voiceGeneration !== target.id) return;
     pending = null;
@@ -791,7 +796,9 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
     nextToEnqueue = front.utterance + 1;
     for (const [index, audio] of target.ready) if (index >= nextToEnqueue) prepared.set(index, audio.clip);
     cued = null;
-    last = { clip: front, inClip: front.offset ?? 0, inGap: false, position: timeline.anchor() };
+    cursor = front.utterance;
+    last = { clip: front, inClip: (front.offset ?? 0) + (ended ? front.speech : 0),
+      inGap: ended && front.gap > 0, position: timeline.anchor() };
     cue(front);
     correct(last);
     // The native queue has crossed the boundary. Receipt of a network response
@@ -807,7 +814,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
     target.armed = { cut, removed };
     queueAudio(audio, gapContentSeconds(gap, startsNewBlock(utterances[audio.clip.utterance]!, utterances[audio.clip.utterance + 1])), offset, audio.duration, target.id);
     // With an empty old queue, this is the first playable source. Wait for its
-    // native position event before publishing selection.
+    // native position or buffer-end event before publishing selection.
     if (playing) graph.resume();
     publish();
   }

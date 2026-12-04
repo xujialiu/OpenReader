@@ -149,12 +149,13 @@ const settle = async () => { for (let i = 0; i < 12; i++) await new Promise((res
 /** What a Provider sends for one sentence. */
 type Reply =
   | 'pcm' // 0.5 s of PCM
+  | 'short' // 0.1 s of PCM
   | 'mp3' // an MP3 that decodes
   | 'broken' // an MP3 that does not decode
   | 'empty' // a 200 that carried no audio
   | 'refuse'; // a refusal
 
-const pcm = (): SynthesisResult => ({ audio: 'pcm', samples: new Uint8Array(Math.round(audio.SPEECH * 24_000) * 2), sampleRate: 24_000 });
+const pcm = (seconds = audio.SPEECH): SynthesisResult => ({ audio: 'pcm', samples: new Uint8Array(Math.round(seconds * 24_000) * 2), sampleRate: 24_000 });
 
 /** A Provider that answers each sentence as `replies` says, holding the ones in `slow` until the test releases them. */
 function scripted(lines: readonly string[], id: 'compatible' | 'fish', replies: Record<number, Reply> = {}, slow: readonly number[] = []) {
@@ -169,6 +170,7 @@ function scripted(lines: readonly string[], id: 'compatible' | 'fish', replies: 
       const reply = replies[index] ?? 'pcm';
       if (reply === 'refuse') throw new Error('refused by the server');
       if (reply === 'empty') return { audio: 'pcm', samples: new Uint8Array(0), sampleRate: 24_000 };
+      if (reply === 'short') return pcm(0.1);
       if (reply === 'pcm') return pcm();
       return { audio: 'encoded', mediaType: 'audio/mpeg', bytes: new Uint8Array([reply === 'broken' ? 0xff : 0x01, 2, 3, 4]) };
     },
@@ -437,5 +439,34 @@ describe('a Voice choice cancelled after its first Clip was queued on an empty q
     expect(r.outcome.selected, r.told()).toBe(1);
     expect(r.cues, r.told()).toEqual([0, 1, 2, 3]);
     expect(r.next.asked, r.told()).toContain(3);
+  });
+});
+
+describe('a short replacement on an empty native queue (#432)', () => {
+  it('lands at its end before a position report and reads on in the new Voice', async () => {
+    const r = await armedOnEmptyQueue({ 1: 'short' }, [2]);
+    await r.run(0.15);
+    expect(r.outcome.selected).toBe(1);
+    expect(r.engine.snapshot().utterance).toBe(1);
+    expect(r.cues).toEqual([0, 1]);
+
+    r.next.release(2);
+    await r.run(5);
+    expect(r.cues).toEqual([0, 1, 2, 3]);
+    expect(r.next.asked).toContain(3);
+    expect(r.notes).toEqual(['out of text']);
+    expect(r.outcome).toEqual({ selected: 1, failed: [] });
+  });
+
+  it('ignores an old end notification while the unheard replacement can still be cancelled', async () => {
+    const r = await armedOnEmptyQueue({ 1: 'short' });
+    const source = audio.world.source!;
+    source.onBufferEnded?.({ bufferId: '1', isLastBufferInQueue: true });
+    expect(r.outcome.selected).toBe(0);
+    r.engine.cancelVoiceSwitch();
+    await r.run(5);
+    expect(r.outcome.selected).toBe(0);
+    expect(r.cues).toEqual([0, 1, 2, 3]);
+    expect(r.notes).toEqual(['out of text']);
   });
 });
