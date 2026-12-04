@@ -44,6 +44,10 @@ export interface SectionedBlock {
   sectionIndex: number;
 }
 
+// withSection publishes a new Blocks array on every change. Each section is
+// contiguous, so locating its first Block once serves every later lookup.
+const sectionStarts = new WeakMap<readonly SectionedBlock[], Map<number, number>>();
+
 /**
  * A reported Block's spine item, and its ordinal among that spine item's
  * Blocks; null for an index with no Block.
@@ -57,9 +61,19 @@ export interface SectionedBlock {
 export function blockInSection(blocks: readonly SectionedBlock[], index: number): { sectionIndex: number; ordinal: number } | null {
   const block = blocks[index];
   if (!block) return null;
-  let first = index;
-  while (first > 0 && blocks[first - 1].sectionIndex === block.sectionIndex) first--;
-  return { sectionIndex: block.sectionIndex, ordinal: index - first };
+  const sectionIndex = block.sectionIndex;
+  let starts = sectionStarts.get(blocks);
+  if (!starts) {
+    starts = new Map();
+    sectionStarts.set(blocks, starts);
+  }
+  let first = starts.get(sectionIndex);
+  if (first === undefined) {
+    first = index;
+    while (first > 0 && blocks[first - 1].sectionIndex === sectionIndex) first--;
+    starts.set(sectionIndex, first);
+  }
+  return { sectionIndex, ordinal: index - first };
 }
 
 /**

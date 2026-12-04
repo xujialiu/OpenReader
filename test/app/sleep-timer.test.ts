@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { chapterEnd, countdown, sleepChoices, sleepLabel, type ChapterWalk } from '../../src/app/sleep-timer';
+import { blockInSection } from '../../src/app/segment';
 import { contentsOf } from '../../src/core/document/contents';
 
 /**
@@ -63,6 +64,39 @@ describe('the end of the current chapter', () => {
   it('takes in a page the Contents does not list, as part of the row before it', () => {
     const places: [number, number][] = [[2, 0], [2, 1], [3, 0], [3, 1], [4, 0]];
     expect(chapterEnd(walk(places, 0))).toBe(3);
+  });
+
+  it.each([500, 1000, 2000])('uses linear section-index reads for %i one-sentence paragraphs (#457)', (count) => {
+    let reads = 0;
+    const blocks = Array.from({ length: count }, () => ({
+      get sectionIndex() { reads++; return 1; },
+    }));
+    const w = walk([], 0, { ended: true });
+    expect(chapterEnd({
+      ...w, through: count,
+      placeOf(at) {
+        const block = blockInSection(blocks, at)!;
+        return { section: block.sectionIndex, block: block.ordinal };
+      },
+    })).toBe(count - 1);
+    expect(reads).toBeLessThanOrEqual(2 * count);
+  });
+
+  it('walks through repeated fragment IDs whose Contents entries point to other files', () => {
+    const count = 100;
+    const ids = Array.from({ length: count }, (_, i) => [`id${i}`, i] as const);
+    const w = walk(ids.map(([, block]) => [1, block]), 0, {
+      ended: true,
+      navigation: [
+        { href: 'one.xhtml', label: 'One' },
+        ...ids.map(([id]) => ({ href: `three.xhtml#${id}`, label: id })),
+      ],
+      anchors: [[1, Object.fromEntries(ids)]],
+    });
+    let reads = 0;
+    const rows = w.rows.map((row) => ({ ...row, get target() { reads++; return row.target; } }));
+    expect(chapterEnd({ ...w, rows })).toBe(count - 1);
+    expect(reads).toBeLessThanOrEqual(2 * rows.length);
   });
 
   it('ends the text before the first row where that row starts', () => {

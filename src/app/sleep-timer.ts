@@ -6,7 +6,7 @@
  * and `use-reading.ts` hands the line to the engine (`stopAfter`).
  */
 
-import { anchoredStart, rowOfPlace, type ContentsRow } from '../core/document/contents';
+import { rowOfPlace, type ContentsRow } from '../core/document/contents';
 
 /** The end of the Contents row the Reading is in, or a length of listening in minutes. */
 export type SleepChoice = 'chapter' | number;
@@ -62,34 +62,45 @@ export interface ChapterWalk {
  * arrives.
  *
  * The row is the one the Contents marks, by `currentRow`'s own rule
- * (`rowOfPlace`, each Block moved back to the start of its stretch), so the
- * chapter the timer ends is the chapter the owner sees marked. A page the
+ * (`rowOfPlace`), so the timer ends the chapter marked on screen. A page the
  * Contents does not list is part of the row before it, and text before the
  * first row is a stretch of its own. At the end of the Document the row ends
  * with the text.
  */
 export function chapterEnd(walk: ChapterWalk): number | null {
+  return chapterBoundary(walk).line;
+}
+
+/** Every cue in [from, through) has the same stop line, including a line still awaiting more text. */
+export function chapterBoundary(walk: ChapterWalk): { from: number; through: number; line: number | null } {
   const { from, through, ended, placeOf, anchors, rows } = walk;
-  const known = new Map<string, number>();
+  let previousSection: number | null = null;
+  let nextAnchor = 0;
+  let row = -1;
   const rowAt = (utterance: number): number | null => {
     const { section, block } = placeOf(utterance);
     if (section === null) return null;
-    const inSection = anchors.get(section) ?? null;
-    const start = inSection && block !== null ? anchoredStart(inSection, block) : null;
-    const key = `${section}:${start}`;
-    let row = known.get(key);
-    if (row === undefined) {
-      row = rowOfPlace(rows, (one) => one.target, (one) => one.fragment, { sectionIndex: section, block: start, anchorsBySection: anchors })?.row ?? -1;
-      known.set(key, row);
+    // In reading order this row holds until another row starts in this file.
+    // The page can also report IDs whose Contents links name a different file.
+    if (section === previousSection && block !== null && block < nextAnchor) return row;
+    previousSection = section;
+    nextAnchor = block === null ? 0 : Infinity;
+    const inSection = anchors.get(section);
+    if (inSection?.size && block !== null) {
+      for (const entry of rows) {
+        if (entry.target !== section || !entry.fragment) continue;
+        const at = inSection.get(entry.fragment);
+        if (at !== undefined && at > block && at < nextAnchor) nextAnchor = at;
+      }
     }
+    row = rowOfPlace(rows, (one) => one.target, (one) => one.fragment, { sectionIndex: section, block, anchorsBySection: anchors })?.row ?? -1;
     return row;
   };
   const here = rowAt(from);
-  if (here === null) return null;
+  if (here === null) return { from, through: from + 1, line: null };
   for (let at = from + 1; at < through; at++) {
-    const row = rowAt(at);
-    if (row === null) return null;
-    if (row !== here) return at - 1;
+    const next = rowAt(at);
+    if (next !== here) return { from, through: at, line: next === null ? null : at - 1 };
   }
-  return ended && through > from ? through - 1 : null;
+  return { from, through, line: ended && through > from ? through - 1 : null };
 }
