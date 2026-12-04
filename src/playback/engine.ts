@@ -329,6 +329,8 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
   let waiting = false;
   /** `stopAfter`'s Utterance, or null. Cleared by `restart` and by reaching it. */
   let stopLine: number | null = null;
+  /** Even after the timer clears its request, hold the finished sentence until Play or a restart. */
+  let pausedAtLine = false;
   let lastQueued: number | null = null;
   let chapterPause: { next: number; ready: boolean; timer: ReturnType<typeof setTimeout> } | null = null;
   let lastState = '';
@@ -367,6 +369,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
 
   /** How far the queue may go: the text there is, and no further than the stop line. */
   function queueLimit(): number {
+    if (pausedAtLine) return nextToEnqueue;
     const through = availableThrough();
     return stopLine === null ? through : Math.min(through, stopLine + 1);
   }
@@ -381,6 +384,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
     if (stopLine === null || !playing || waiting || nextToEnqueue <= stopLine || timeline.pending() > 0) return;
     const line = stopLine;
     stopLine = null;
+    pausedAtLine = true;
     pauseNow('stop-line');
     deps.onStopLine?.(line);
   }
@@ -494,7 +498,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
     draining = true;
     drainRequested = false;
     try {
-      while (!disposed && !pending?.armed && nextToEnqueue < queueLimit() && nextToEnqueue <= enqueueCeiling(cursor)) {
+      while (!disposed && !waiting && !pending?.armed && nextToEnqueue < queueLimit() && nextToEnqueue <= enqueueCeiling(cursor)) {
         if (!sectionReady(nextToEnqueue)) break;
         const clip = prepared.get(nextToEnqueue);
         if (!clip) {
@@ -512,28 +516,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
           }
           break;
         }
-        const index = nextToEnqueue;
-        const mine = generation;
-        try {
-          await enqueue(clip, mine);
-        } catch (error) {
-          // A Clip that would not decode, or an audio session that would not
-          // start for it, blocks here too; never claim unheard text was read.
-          // Round again rather than out: the pass that finds it missing is the
-          // one that stops the Reading on it. Out, nothing but another fetch
-          // settling would make that pass, and with nothing else out at the
-          // Provider the Reading played on a spinner with no sound (#276).
-          if (mine === generation && !disposed) {
-            deps.onError(error);
-            failed.add(nextToEnqueue);
-            lastRefusal = error;
-            prepared.delete(index);
-            continue;
-          }
-        }
-        if (mine !== generation || pending?.armed) break;
-        prepared.delete(index);
-        nextToEnqueue = index + 1;
+        await enqueue(clip, generation);
       }
     } catch (error) {
       deps.onError(error);
@@ -563,21 +546,34 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
   }
 
   async function enqueue(clip: PreparedClip, mine: number): Promise<void> {
-    const current = utterances[clip.utterance];
-    if (!current) return;
-    const paragraphAhead = startsNewBlock(current, utterances[clip.utterance + 1]);
-    const built = await ensureGraph(clip);
-    if (!built || disposed) return;
-
-    const audio = await built.prepare(clip);
-    if (disposed || mine !== generation || pending?.armed) return;
-    const wasEmpty = timeline.pending() === 0;
-    queueAudio(audio, gapContentSeconds(gap, paragraphAhead));
-
-    // Starting the node is what activates the engine, so it happens after there
-    // is something to play rather than at construction. Calling it again while
-    // playing is a no-op (see `AudioGraph.resume`).
-    if (playing) built.resume();
+    const index = clip.utterance;
+    // A stop line can move the queue boundary and rewind nextToEnqueue during decode.
+    const stillNext = () => !disposed && mine === generation && !pending?.armed &&
+      index === nextToEnqueue && index < queueLimit();
+    let wasEmpty: boolean;
+    try {
+      const built = await ensureGraph(clip);
+      if (!built || disposed) return;
+      const audio = await built.prepare(clip);
+      if (!stillNext()) return;
+      wasEmpty = timeline.pending() === 0;
+      const paragraphAhead = startsNewBlock(utterances[index]!, utterances[index + 1]);
+      queueAudio(audio, gapContentSeconds(gap, paragraphAhead));
+      // The first buffer starts the node. Resuming an already playing node is a no-op.
+      if (playing) built.resume();
+    } catch (error) {
+      // The next drain pass stops at this refusal once earlier audio finishes (#276).
+      if (stillNext()) {
+        failed.add(nextToEnqueue);
+        lastRefusal = error;
+        prepared.delete(index);
+        deps.onError(error);
+      }
+      return;
+    }
+    // Commit the native insertion before a cue can synchronously restate the stop line.
+    prepared.delete(index);
+    nextToEnqueue = index + 1;
 
     // A load, seek or fully drained chapter has no preceding buffer left to
     // announce the next Clip. Cue it here; otherwise its first word would wait
@@ -743,6 +739,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
     timeline.reset();
     lastQueued = null;
     stopLine = null;
+    pausedAtLine = false;
     if (chapterPause) clearTimeout(chapterPause.timer);
     chapterPause = null;
     audioByBuffer.clear();
@@ -933,6 +930,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
       // A quiet load's first cue was waiting for this press: the front is cued
       // just below, or by `enqueue` when its Clip arrives.
       quiet = false;
+      pausedAtLine = false;
       // A line whose sentence was already finished when the Reading paused is
       // behind it: this press reads on from the sentence after it (#326).
       if (stopLine !== null && timeline.pending() === 0 && nextToEnqueue > stopLine) stopLine = null;
