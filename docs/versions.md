@@ -36,3 +36,6 @@
 | 1.0.10 | 46 | Formal | Trial and Unlock | Off | Internal `owner` (automatic); submitted for App Store review with manual release | VALID | `aa91342a` |
 | 1.0.10 | 47 | Free test | None | Off | Internal `owner` (automatic); absent from `public` | VALID | `aa91342a` |
 | 1.0.10 | 48 | Debug | None | On | Internal `owner` (automatic); absent from `public` | VALID | `aa91342a` |
+| 1.0.11 | 49 | Formal | Trial and Unlock | Off | Internal `owner` (automatic); selected for App Store review with manual release | VALID | `29d1fdb6` |
+| 1.0.11 | 50 | Free test | None | Off | Internal `owner` (automatic); external `public`, WAITING_FOR_BETA_REVIEW | VALID | `29d1fdb6` |
+| 1.0.11 | 51 | Debug | None | On | Internal `owner` (automatic) | VALID | `29d1fdb6` |
