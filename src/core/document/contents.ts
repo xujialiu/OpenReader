@@ -367,6 +367,8 @@ export interface ReadingSpineItem {
    * not said.
    */
   anchors?: ReadonlyMap<string, number> | null;
+  /** All reported sections, so an unlisted continuation can inherit the last placed chapter of a shared file. */
+  anchorsBySection?: ReadonlyMap<number, ReadonlyMap<string, number>>;
 }
 
 /**
@@ -425,7 +427,9 @@ export interface CurrentRow {
  * The row the reading is in, or null when no row can contain it.
  *
  * The rule, stated once: **the row whose spine item is the latest one at or
- * before the reading's, and the first such row in document order.**
+ * before the reading's.** The first row in navigation order is the coarse
+ * answer until the page locates the chapters of a shared file. An unlisted
+ * continuation inherits the chapter at the end of the preceding listed file.
  *
  * Written that way rather than as "the last row at or before the reading"
  * because the two differ on a navigation whose entries are not in spine order,
@@ -486,25 +490,40 @@ export function rowOfPlace<Row>(
 ): CurrentRow | null {
   const targets = rows.map(sectionOf);
   const coarse = rowOfSection(targets, reading.sectionIndex);
-  const { block, anchors } = reading;
-  if (coarse?.precision !== 'shared' || !anchors || block === null || block === undefined) return coarse;
-  let row = -1;
-  let start = -1;
-  let placed = false;
-  for (let index = 0; index < rows.length; index++) {
-    if (targets[index] !== reading.sectionIndex) continue;
-    const fragment = fragmentOfRow(rows[index]);
-    const at = fragment === '' ? 0 : anchors.get(fragment);
-    if (at === undefined) continue;
-    placed = true;
-    // `>=`: of two rows starting at one Block, the later is the narrower.
-    if (at <= block && at >= start) {
-      row = index;
-      start = at;
+  if (!coarse) return null;
+
+  // Undefined when no row could be placed, null when every placed row is later.
+  function atBlock(section: number, block: number, anchors: ReadonlyMap<string, number>): number | null | undefined {
+    let row: number | null | undefined;
+    let start = -1;
+    for (let index = 0; index < rows.length; index++) {
+      if (targets[index] !== section) continue;
+      const fragment = fragmentOfRow(rows[index]);
+      const at = fragment === '' ? 0 : anchors.get(fragment);
+      if (at === undefined) continue;
+      if (row === undefined) row = null;
+      // Of two rows starting at one Block, the later is the narrower.
+      if (at <= block && at >= start) {
+        row = index;
+        start = at;
+      }
     }
+    return row;
   }
-  if (!placed) return coarse;
-  if (row >= 0) return { row, precision: 'exact' };
+
+  function preceding(fallback: number): CurrentRow {
+    const section = targets[fallback]!;
+    const anchors = reading.anchorsBySection?.get(section);
+    const last = anchors && atBlock(section, Infinity, anchors);
+    return { row: last ?? fallback, precision: 'before' };
+  }
+
+  if (coarse.precision === 'before') return preceding(coarse.row);
+  const anchors = reading.anchors ?? reading.anchorsBySection?.get(reading.sectionIndex);
+  if (coarse.precision !== 'shared' || !anchors || reading.block == null) return coarse;
+  const row = atBlock(reading.sectionIndex, reading.block, anchors);
+  if (row === undefined) return coarse;
+  if (row !== null) return { row, precision: 'exact' };
   // Above every row of its file: the nearest row before is the last of the
   // latest spine item before, since the reading is past all of them.
   let before = -1;
@@ -515,7 +534,7 @@ export function rowOfPlace<Row>(
     latest = target;
     before = index;
   }
-  return before >= 0 ? { row: before, precision: 'before' } : null;
+  return before >= 0 ? preceding(before) : null;
 }
 
 /**

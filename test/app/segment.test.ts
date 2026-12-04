@@ -250,6 +250,12 @@ describe('blockInSection', () => {
       { sectionIndex: 7, ordinal: 0 },
     ]);
   });
+  it('uses the ordinals of the new Blocks array when a section is replaced', () => {
+    expect(blockInSection(reported, 3)).toEqual({ sectionIndex: 3, ordinal: 1 });
+    const replaced = [reported[0], ...reported.slice(2), reported[5]];
+    expect(blockInSection(replaced, 3)).toEqual({ sectionIndex: 3, ordinal: 2 });
+    expect(blockInSection(reported, 3)).toEqual({ sectionIndex: 3, ordinal: 1 });
+  });
   it('is null for an index with no Block', () => {
     expect(blockInSection(reported, 6)).toBeNull();
     expect(blockInSection([], 0)).toBeNull();

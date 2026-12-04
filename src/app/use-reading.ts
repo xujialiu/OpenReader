@@ -94,7 +94,7 @@ import {
 } from './settings';
 import { samePlace } from './sync-items';
 import type { ContentsRow } from '../core/document/contents';
-import { chapterEnd } from './sleep-timer';
+import { chapterBoundary } from './sleep-timer';
 
 /** How much text is marked as it is spoken (CONTEXT.md). Which one is in use is the Provider's answer, never a preference. */
 export type HighlightLevel = 'word' | 'utterance';
@@ -668,6 +668,7 @@ export function useReading(
 
   /** The Sleep Timer's request (`stopAt`, #326), until it is reached or replaced. */
   const stopRef = useRef<StopRequest>(null);
+  const chapterStopRef = useRef<(ReturnType<typeof chapterBoundary> & { rows: readonly ContentsRow[] }) | null>(null);
   /**
    * Hand the engine its stop line again, from the Sleep Timer's request and
    * where the reading is now (#326).
@@ -691,10 +692,17 @@ export function useReading(
       engine.stopAfter(from);
       return;
     }
+    const known = chapterStopRef.current;
+    if (known?.rows === request.rows && from >= known.from && from < known.through) {
+      engine.stopAfter(known.line);
+      return;
+    }
     const extent = readingExtent(loadedRef.current, loadedBlocksRef.current, from, reportedSectionsRef.current, renderedRef.current?.spine ?? 0);
-    engine.stopAfter(chapterEnd({
+    const boundary = chapterBoundary({
       from, through: extent.end, ended: extent.next === null, placeOf, anchors: anchorsRef.current, rows: request.rows,
-    }));
+    });
+    chapterStopRef.current = { ...boundary, rows: request.rows };
+    engine.stopAfter(boundary.line);
   }, [placeOf]);
   const stopAt = useCallback((request: StopRequest) => {
     debugLog('reading', `sleep timer: stop after ${request ? request.kind : 'nothing'}`);
@@ -1290,6 +1298,7 @@ export function useReading(
   /** The Blocks of every section rendered so far, as Utterances — for the renderer, which draws them, and for the engine, which speaks them. */
   const handleBlocks = useCallback(
     (reported: readonly ReportedBlock[], section: RenderedSection) => {
+      chapterStopRef.current = null;
       const next = segmentDocument(reported, languageRef.current);
       // Both, and the very array `onBlocks` gave us: `UtteranceSpan.block` is an
       // index into it, and passing a copy is how the two get out of step.
@@ -1400,15 +1409,17 @@ export function useReading(
    * held, so a section scrolled back into view costs no render.
    */
   const handleAnchors = useCallback((section: number, anchors: ReadonlyMap<string, number>) => {
-    anchorsRef.current.set(section, anchors);
-    setStatus((was) => {
-      const held = was.anchors.get(section);
-      if (held && held.size === anchors.size && [...anchors].every(([fragment, at]) => held.get(fragment) === at)) return was;
-      const next = new Map(was.anchors);
-      next.set(section, anchors);
-      return { ...was, anchors: next };
-    });
-  }, []);
+    const held = anchorsRef.current.get(section);
+    if (held && held.size === anchors.size && [...anchors].every(([fragment, at]) => held.get(fragment) === at)) return;
+    const next = new Map(anchorsRef.current);
+    next.set(section, anchors);
+    anchorsRef.current = next;
+    setStatus((was) => ({ ...was, anchors: next }));
+    chapterStopRef.current = null;
+    // onBlocks may follow in this same bridge message. Use its new indices
+    // if it does, and update the queued line even for an anchor-only report.
+    if (stopRef.current?.kind === 'chapter') queueMicrotask(restateStop);
+  }, [restateStop]);
 
   /**
    * M (#71, #53): the page back to the reading, and nothing else. `atRef` is the

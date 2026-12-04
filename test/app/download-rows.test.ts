@@ -136,6 +136,8 @@ describe('which row the download drawer marks and opens at (#88)', () => {
     const anchors = new Map([['one', 0], ['two', 4]]);
     expect(readingChapter(shown, { sectionIndex: 4, block: 2, anchors })).toBe('c2a');
     expect(readingChapter(shown, { sectionIndex: 4, block: 4, anchors })).toBe('c2b');
+    const continuation = { sectionIndex: 5, block: 0, anchorsBySection: new Map([[4, anchors]]) };
+    expect(readingChapter(shown, continuation)).toBe('c2b');
     // A folded volume still answers for its chapters.
     expect(readingChapter([at('Volume 1', 2), at('Volume 2', 7)], { sectionIndex: 4, block: 4, anchors })).toBe('Volume 1');
   });

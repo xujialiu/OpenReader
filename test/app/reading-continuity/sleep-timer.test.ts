@@ -28,6 +28,7 @@ interface FakeNode {
 const world = vi.hoisted(() => ({
   nodes: [] as FakeNode[],
   nextBuffer: 0,
+  onAnchors: null as null | ((section: number, anchors: ReadonlyMap<string, number>) => void),
   onBlocks: null as null | ((blocks: readonly unknown[], section: { index: number; href: string; spine: number }) => void),
   /** The audio thread finishing every queued buffer, front first. */
   endAll() {
@@ -85,7 +86,8 @@ vi.mock('../../../src/renderer', async () => {
   const cursor = await vi.importActual<typeof import('../../../src/renderer/cursor')>('../../../src/renderer/cursor');
   return {
     ...cursor,
-    useReaderBridge: (options: { onBlocks?: typeof world.onBlocks }) => {
+    useReaderBridge: (options: { onBlocks?: typeof world.onBlocks; onAnchors?: typeof world.onAnchors }) => {
+      world.onAnchors = options.onAnchors ?? null;
       world.onBlocks = options.onBlocks ?? null;
       return {
         goTo() {}, goToSection() {}, prepareSection() {}, browse() {}, show() {},
@@ -127,8 +129,8 @@ function blocks(section: number, texts: readonly string[]): ReportedBlock[] {
   }));
 }
 
-/** Three chapters of two sentences each, every one laid out. */
-async function open() {
+/** Three chapters of two sentences each, reported in order. */
+async function open(sections = SPINE) {
   let reading!: Reading;
   const slept: number[] = [];
   function Probe() {
@@ -146,11 +148,12 @@ async function open() {
     ...blocks(1, ['First of two.', 'Second of two.']),
     ...blocks(2, ['First of three.', 'Second of three.']),
   ];
-  for (let section = 0; section < SPINE; section++) {
-    await act(async () => { world.onBlocks!(all.filter((block) => block.sectionIndex <= section), { index: section, href: `s${section}.xhtml`, spine: SPINE }); await settle(); });
-  }
+  const report = (section: number, reported = all.filter((block) => block.sectionIndex <= section)) =>
+    act(async () => { world.onBlocks!(reported, { index: section, href: `s${section}.xhtml`, spine: SPINE }); await settle(); });
+  for (let section = 0; section < sections; section++) await report(section);
   return {
     slept,
+    report,
     play: () => act(async () => { reading.play(); await settle(150); }),
     stopAt: (request: Parameters<Reading['stopAt']>[0]) => act(async () => { reading.stopAt(request); await settle(); }),
     /** The front buffer is heard to its end, and the 100 ms the engine adds between chapters passes. */
@@ -189,6 +192,68 @@ describe('the Sleep Timer stops the Reading by itself', () => {
     await book.play();
     expect(book.status).toMatchObject({ playing: true, utterance: 2 });
     await book.close();
+  });
+
+  it.each([1, SPINE])('reuses the chapter walk on subsequent cues with %i sections reported (#457)', async (sections) => {
+    const book = await open(sections);
+    try {
+      let reads = 0;
+      const rows = ROWS.map((row) => ({ ...row, get target() { reads++; return row.target; } }));
+      await book.play();
+      await book.stopAt({ kind: 'chapter', rows });
+      expect(reads).toBeGreaterThan(0);
+      reads = 0;
+      await book.hearOne();
+      expect(book.status.utterance).toBe(1);
+      expect(reads).toBe(0);
+      if (sections === 1) {
+        await book.report(1);
+        expect(reads).toBeGreaterThan(0);
+      }
+      await book.hearOne();
+      expect(book.status).toMatchObject({ playing: false, utterance: 1 });
+      expect(book.slept).toHaveLength(1);
+    } finally {
+      await book.close();
+    }
+  });
+
+  it('extends a known stop when a new paragraph arrives in the chapter (#457)', async () => {
+    const book = await open();
+    try {
+      await book.play();
+      await book.stopAt({ kind: 'chapter', rows: ROWS });
+      await book.report(0, [
+        ...blocks(0, ['First of one.', 'Second of one.', 'Third of one.']),
+        ...blocks(1, ['First of two.', 'Second of two.']),
+        ...blocks(2, ['First of three.', 'Second of three.']),
+      ]);
+      for (let i = 0; i < 3; i++) await book.hearOne();
+      expect(book.status).toMatchObject({ playing: false, utterance: 2 });
+      expect(book.slept).toHaveLength(1);
+    } finally {
+      await book.close();
+    }
+  });
+
+  it('moves a queued stop when only a fragment position changes (#457)', async () => {
+    const book = await open();
+    try {
+      const rows = contentsOf(
+        ['a', 'b'].map((id) => ({ id, href: `s0.xhtml#${id}`, label: id })),
+        ['s0.xhtml', 's1.xhtml', 's2.xhtml'],
+      ).rows;
+      const place = (block: number) => act(async () => { world.onAnchors!(0, new Map([['a', 0], ['b', block]])); });
+      await place(2);
+      await book.play();
+      await book.stopAt({ kind: 'chapter', rows });
+      await place(1);
+      await book.hearOne();
+      expect(book.status).toMatchObject({ playing: false, utterance: 0 });
+      expect(book.slept).toHaveLength(1);
+    } finally {
+      await book.close();
+    }
   });
 
   it('once: after it, the Reading reads on through the next chapter', async () => {
