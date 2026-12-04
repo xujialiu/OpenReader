@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { debugLog } from '../debug/debug-log';
 import { loggedFetch } from '../debug/requests';
@@ -100,10 +100,15 @@ export function useLookup(settings: LookupSettings, reading: {
     return unsubscribe;
   }, [settings.enabled, focused, reading.bridge, close, pronunciation]);
 
+  const leaveActive = useEffectEvent(() => {
+    // The direct Note editor holds the unsaved text. Keep it mounted until Done.
+    if (selection?.directNote) pronunciation.stop(false);
+    else close(false);
+  });
   useEffect(() => {
-    const subscription = AppState.addEventListener('change', (state) => { if (state !== 'active') close(false); });
+    const subscription = AppState.addEventListener('change', (state) => { if (state !== 'active') leaveActive(); });
     return () => { subscription.remove(); pronunciation.stop(false); };
-  }, [close, pronunciation]);
+  }, [pronunciation]);
 
   useEffect(() => {
     // Clear the previous network response as the subscribed selection changes.

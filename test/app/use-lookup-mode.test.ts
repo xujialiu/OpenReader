@@ -7,9 +7,10 @@ import type { ReaderBridge } from '../../src/renderer/reader-bridge';
 import { DEFAULT_LOOKUP, parseLookupSettings, type LookupMode } from '../../src/translation/settings';
 
 const mock = vi.hoisted(() => ({
+  lifecycle: (_state: string) => {},
   lookup: vi.fn(async (request: { text: string }) => ({ source: 'test', text: request.text, pronunciations: [] })),
 }));
-vi.mock('react-native', () => ({ AppState: { addEventListener: () => ({ remove() {} }) } }));
+vi.mock('react-native', () => ({ AppState: { addEventListener: (_event: string, callback: typeof mock.lifecycle) => { mock.lifecycle = callback; return { remove() {} }; } } }));
 vi.mock('../../src/debug/debug-log', () => ({ debugLog() {}, cutText: (text: string) => text }));
 vi.mock('../../src/debug/requests', () => ({ loggedFetch: (_what: string, _which: string, fetch: typeof globalThis.fetch) => fetch }));
 vi.mock('../../src/keys/store', () => ({ readTranslationKey: async () => ({ outcome: 'absent' }) }));
@@ -170,4 +171,16 @@ it.each(['note', 'highlight'] as const)('opens a tapped %s without sending the p
   expect(handle.selection).toMatchObject({ directNote: tappedMark === 'note', highlight: { id: 9 } });
   expect(mock.lookup).not.toHaveBeenCalled();
   expect(writes).toEqual([]);
+});
+
+it.each(['note', 'highlight'] as const)('returns from inactivity with a direct %s session (#452)', async tappedMark => {
+  await mount();
+  await act(async () => select({ type: SELECTION_MESSAGE, tappedMark, session: 2, text: 'two words',
+    multipleWords: true, selecting: false, location: { cfi: 'range', text: 'two words', section: 0, block: 0,
+      endBlock: 0, offset: 0, inside: 9, top: 0, bottom: 10 } }));
+  const before = handle.selection;
+  await act(async () => { mock.lifecycle('inactive'); mock.lifecycle('background'); mock.lifecycle('active'); });
+  expect(handle.selection).toBe(tappedMark === 'note' ? before : null);
+  await act(async () => handle.close());
+  expect(handle.selection).toBeNull();
 });
