@@ -1851,8 +1851,8 @@ describe('browsing leaves the page where the owner put it (#52)', () => {
     pin(branch('hold', 'browse'), 'if (message.stop) halt();', "highlighter.ts, the 'hold' branch");
     const reading = readFileSync(new URL('../../src/app/use-reading.ts', import.meta.url).pathname, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
     // pause(), a failure, a Contents row with nothing after it (#86), and an
-    // engine-originated pause (#152), and text preparation failure (#153).
-    expect(reading.match(/bridgeRef\.current\?\.hold\(\{ stop: true \}\);/g)).toHaveLength(5);
+    // engine-originated pause (#152), text preparation failure (#153), or a Next waiting for text (#453).
+    expect(reading.match(/bridgeRef\.current\?\.hold\(\{ stop: true \}\);/g)).toHaveLength(6);
     // The paused cue's hold stops the tick loop only.
     pin(reading, 'if (!playIntent.current) bridgeRef.current?.hold();', 'use-reading.ts, the clock');
   });
