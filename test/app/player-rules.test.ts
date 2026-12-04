@@ -63,22 +63,22 @@ describe('a tap, a skip or a Contents row stops the sound at the press (#86)', (
   it('seeks from the press itself, with no timer in between', () => {
     const reading = code('use-reading.ts');
     const seekTo = within(reading, 'const seekTo = useCallback(', '}, [placeOf');
-    // Three calls into the engine's seek in the whole file: this one, and the two
-    // that end a Contents row's silenced wait at the sentence the reading is on.
-    expect(reading.match(/\.seek\(/g)).toHaveLength(3);
+    // Besides the destination itself, the other seeks release a silenced wait
+    // for a Contents row or a manual Next.
+    expect(reading.match(/\.seek\(/g)).toHaveLength(4);
     pin(seekTo, 'engineRef.current?.seek(at);', 'use-reading.ts seekTo');
     expect(seekTo).not.toContain('setTimeout(');
     expect(reading).not.toContain('SKIP_DEBOUNCE');
   });
 
   it('counts a skip from the sentence the previous press already sought to', () => {
-    const skip = within(code('use-reading.ts'), 'const skip = useCallback(', '[pointAt]');
+    const skip = within(code('use-reading.ts'), 'const skip = useCallback(', '[pointAt,');
     pin(skip, 'const from = atRef.current ?? 0;', 'use-reading.ts skip');
   });
 
   it('stops the sound while a Contents row waits for its chapter, and only a seek ends the wait', () => {
     const reading = code('use-reading.ts');
-    const goToSection = within(reading, 'const goToSection = useCallback(', '[followRow]');
+    const goToSection = within(reading, 'const goToSection = useCallback(', '[followRow,');
     pin(goToSection, 'followRow(section, playIntent.current, fragment);', 'use-reading.ts goToSection');
     pin(goToSection, 'if (waited?.onward) engineRef.current?.seek(atRef.current);', 'use-reading.ts goToSection');
     const followRow = within(reading, 'const followRow = useCallback(', '}, [seekTo]);');
@@ -161,7 +161,7 @@ describe('coming back to a book resumes the reading, not only the page (ADR 0008
     // What has rendered goes with it, so a place waits for its own section rather
     // than being found in whatever reported first — a contents page (#51).
     expect(attempt).toContain('reported: reportedSectionsRef.current');
-    const blocks = within(reading, 'const handleBlocks = useCallback(', '[adopt, walkForward, tryResume, seekTo, followRow, revealPendingPlace, stopWaitingIfArrived],');
+    const blocks = within(reading, 'const handleBlocks = useCallback(', '\n    [adopt,');
     // `true`: the resume has pointed the cursor into the new list already, so a
     // renumbering must not carry it across a second time (#46).
     expect(blocks).toContain('tryResume(next, reported, () => adopt(next, reported, true))');
@@ -211,10 +211,10 @@ describe('a section that arrives mid-reading reaches the engine at once (notes/N
   const reading = code('use-reading.ts');
 
   it('hands a longer list over through extend, not load', () => {
-    const adopt = within(reading, 'const adopt = useCallback(', '}, [placeOf, restateStop]);');
+    const adopt = within(reading, 'const adopt = useCallback(', '}, [placeOf, restateStop');
     // A list that continues the one the engine holds goes over whole, and returns
     // before any `load` is reached.
-    const continued = within(adopt, 'if (samePrefix(held.utterances.slice(0, heldEnd), next)) {', 'return;');
+    const continued = within(adopt, 'if (samePrefix(held, incoming, heldEnd)) {', 'return;');
     expect(continued).toContain('engine?.extend(next);');
     expect(continued).not.toContain('load(');
     // The `load`s left are a renumbering's (#46): at the sentence carried across,
@@ -283,7 +283,7 @@ describe('changing the Voice keeps the place (ADR 0025, notes/NOTES_2026-09-20.m
     // sentence again, because that sentence's own section changed (#46): every
     // other renumbering carries the cursor across (`carryUtterance`).
     expect(reading.match(/atRef\.current = null;/g)).toHaveLength(1);
-    pin(within(reading, 'const adopt = useCallback(', '}, [placeOf, restateStop]);'), 'atRef.current = null;', 'use-reading.ts, adopt');
+    pin(within(reading, 'const adopt = useCallback(', '}, [placeOf, restateStop'), 'atRef.current = null;', 'use-reading.ts, adopt');
   });
 
   it('leaves the highlight on the sentence the cursor names, rather than clearing it', () => {
@@ -301,7 +301,7 @@ describe('changing the Voice keeps the place (ADR 0025, notes/NOTES_2026-09-20.m
     // Sections render out of order, so the last to report is routinely behind the
     // furthest — and a document's last spine items are where the sections that
     // render with no text in them live.
-    const blocks = within(reading, 'const handleBlocks = useCallback(', '[adopt, walkForward, tryResume, seekTo, followRow, revealPendingPlace, stopWaitingIfArrived],');
+    const blocks = within(reading, 'const handleBlocks = useCallback(', '\n    [adopt,');
     expect(blocks).toContain('reportedSectionsRef.current.add(section.index);');
   });
 });

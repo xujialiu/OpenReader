@@ -497,6 +497,25 @@ describe('a section reported above the reading (#46)', () => {
   const READY: AppSettings = { ...DEFAULT_SETTINGS, provider: 'local', enabledProviders: ['local'], voice: 'af_bella' };
   const RENUMBERED = /renumbered/;
 
+  it.each(['Interlude.', 'Another heading.'])('keeps the selected locator when an earlier chapter reports “%s” (#454)', async (heading) => {
+    const m = mount({ settings: READY, spine: CHAPTERS });
+    await m.up();
+    try {
+      const selected = blocks(5, ['Interlude.']);
+      await m.report(selected, 5);
+      await m.press((reading) => reading.seekTo(0));
+      await m.report([...blocks(4, [heading]), ...selected], 4);
+      await m.press((reading) => reading.play());
+      const engine = engines.built[0];
+      const { from } = engine.loads[0];
+      await m.press(() => engine.deps.clock.onClip({ utterance: from, words: null, duration: 1, rate: 1 }));
+      expect(m.reading.readingPosition()).toEqual(readingPlaceAt(createLocator('epub', 'epubcfi(/6/12!/4/2)'), selected[0].text, 0, selected[0].text.length));
+      expect(m.reading.status).toMatchObject({ section: 5, utterance: 1 });
+    } finally {
+      await m.down();
+    }
+  });
+
   it('keeps the chapter a Contents row chose while the sections above it report, and Play reads it', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {

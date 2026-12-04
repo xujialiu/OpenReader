@@ -51,10 +51,18 @@ describe('documentLanguage', () => {
   });
 });
 
+/** A section's Blocks as the renderer reports them, with the ids `highlighter.ts` gives them. */
+const section = (index: number, ...texts: string[]) =>
+  texts.map((text, i) => ({ id: `${index}.${i}`, text, section: `s${index}.xhtml`, sectionIndex: index, role: 'paragraph' as const }));
+const segmented = (...sections: ReturnType<typeof section>[]) => {
+  const blocks = sections.flat();
+  return { utterances: segmentDocument(blocks, 'en'), blocks };
+};
+
 describe('samePrefix', () => {
-  const first = segmentDocument(blocks('One. Two.'), 'en');
-  const appended = segmentDocument(blocks('One. Two.', 'Three.'), 'en');
-  const prepended = segmentDocument(blocks('Nought.', 'One. Two.'), 'en');
+  const first = segmented(section(1, 'One. Two.'));
+  const appended = segmented(section(1, 'One. Two.'), section(2, 'Three.'));
+  const prepended = segmented(section(0, 'Nought.'), section(1, 'One. Two.'));
 
   it('accepts a longer list that starts with the same Utterances — a section rendered after the one being read', () => {
     expect(samePrefix(first, appended)).toBe(true);
@@ -69,11 +77,15 @@ describe('samePrefix', () => {
   });
 
   it('accepts an unchanged list, which is what a re-rendered section produces', () => {
-    expect(samePrefix(first, segmentDocument(blocks('One. Two.'), 'en'))).toBe(true);
+    expect(samePrefix(first, segmented(section(1, 'One. Two.')))).toBe(true);
   });
 
-  it('compares the text rather than the objects, because the list is built again each time', () => {
-    expect(samePrefix(first, first.map((utterance) => ({ ...utterance })))).toBe(true);
+  it('refuses the same words moved to another offset in the same Block', () => {
+    expect(samePrefix(first, segmented(section(1, '  One. Two.')))).toBe(false);
+  });
+
+  it('refuses the same words from a different Block', () => {
+    expect(samePrefix(first, segmented(section(2, 'One. Two.')))).toBe(false);
   });
 });
 
@@ -87,14 +99,6 @@ describe('samePrefix', () => {
  * its section and its place there, where in that Block it starts, and its text.
  */
 describe('carryUtterance', () => {
-  /** A section's Blocks as the renderer reports them, with the ids `highlighter.ts` gives them. */
-  const section = (index: number, ...texts: string[]) =>
-    texts.map((text, i) => ({ id: `${index}.${i}`, text, section: `s${index}.xhtml`, sectionIndex: index, role: 'paragraph' as const }));
-  const segmented = (...sections: ReturnType<typeof section>[]) => {
-    const blocks = sections.flat();
-    return { utterances: segmentDocument(blocks, 'en'), blocks };
-  };
-
   const one = section(1, 'Section one opens. It goes on.');
   const two = section(2, 'Section two is short.');
   const five = section(5, 'Chapter five.', 'The reading is on this sentence. And then this one.');

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
+import { segmentDocument } from '../../src/app/segment';
+import { standInPage } from './stand-in-page';
 import { blockIds, EMPTY_BLOCKS, withSection, type BlockIndex } from '../../src/renderer/blocks';
 import { BLOCKS_MESSAGE, type BlocksMessage, type ReportedBlock } from '../../src/renderer/messages';
 
@@ -56,6 +58,22 @@ describe('withSection', () => {
   it('notices a re-render whose text changed, even at the same length', () => {
     const index = withSection(EMPTY_BLOCKS, message(0, ['one', 'two']));
     expect(texts(withSection(index, message(0, ['one', 'TWO'])))).toEqual(['one', 'TWO']);
+  });
+
+  it('resegments the same text when it reflows into separate table cells (#472)', () => {
+    function report(display: string): BlocksMessage {
+      const page = standInPage();
+      const body = ['lower cost', 'faster startup'].map((text) => `<div style="display:${display}">${text}</div>`).join('');
+      const section = page.addSection(3, body);
+      page.sweep();
+      return { ...message(3, []), blocks: page.blocks(section) };
+    }
+    const spoken = (index: BlockIndex) => segmentDocument(index.blocks, 'en').map((u) => u.text);
+    const paragraphs = withSection(EMPTY_BLOCKS, report('block'));
+    expect(spoken(paragraphs)).toEqual(['lower cost faster startup']);
+    const cells = withSection(paragraphs, report('table-cell'));
+    expect(spoken(cells)).toEqual(['lower cost', 'faster startup']);
+    expect(withSection(cells, report('table-cell'))).toBe(cells);
   });
 
   it('refreshes identical text when the explicit breaks move', () => {

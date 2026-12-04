@@ -30,6 +30,10 @@ interface FakeNode {
 const world = vi.hoisted(() => ({
   nodes: [] as FakeNode[],
   nextBuffer: 0,
+  routeChange: null as null | ((event: { reason: string }) => void),
+  prepareSection: vi.fn<(section: number) => void>(),
+  synthesize: vi.fn(async (_text: string) => ({ audio: 'pcm', samples: new Uint8Array(4800), sampleRate: 24000 })),
+  onTextError: null as null | ((section: number, detail: string) => void),
   onBlocks: null as null | ((blocks: readonly unknown[], section: { index: number; href: string; spine: number }) => void),
   /** The audio thread finishing every queued buffer, front first. */
   endAll() {
@@ -78,7 +82,10 @@ vi.mock('react-native-audio-api', () => {
     setAudioSessionActivity: () => Promise.resolve(),
     getDevicePreferredSampleRate: () => 48000,
     observeAudioInterruptions() {},
-    addSystemEventListener: () => ({ remove() {} }),
+    addSystemEventListener(event: string, listener: NonNullable<typeof world.routeChange>) {
+      if (event === 'routeChange') world.routeChange = listener;
+      return { remove() {} };
+    },
   };
   return { AudioContext, AudioManager };
 });
@@ -87,10 +94,11 @@ vi.mock('../../../src/renderer', async () => {
   const cursor = await vi.importActual<typeof import('../../../src/renderer/cursor')>('../../../src/renderer/cursor');
   return {
     ...cursor,
-    useReaderBridge: (options: { onBlocks?: typeof world.onBlocks }) => {
+    useReaderBridge: (options: { onBlocks?: typeof world.onBlocks; onTextError?: typeof world.onTextError }) => {
+      world.onTextError = options.onTextError ?? null;
       world.onBlocks = options.onBlocks ?? null;
       return {
-        goTo() {}, goToSection() {}, prepareSection() {}, browse() {}, show() {},
+        goTo() {}, goToSection() {}, prepareSection: world.prepareSection, browse() {}, show() {},
         clock: { onClip() {}, onPosition() {} },
         setUtterances() {}, setInset() {}, setOpenPlayer() {}, setLinePosition() {}, setScrolling() {}, setBar() {},
         setAppearance() {}, setTheme() {}, resumeFollowing() {}, hold() {}, clear() {},
@@ -106,7 +114,7 @@ vi.mock('../../../src/offline/runtime', () => ({
     id: 'local',
     capabilities: { wordTimestamps: false },
     listVoices: async () => [],
-    synthesize: async () => ({ audio: 'pcm', samples: new Uint8Array(4800), sampleRate: 24000 }),
+    synthesize: world.synthesize,
   }),
 }));
 vi.mock('../../../src/now-playing', () => ({ lockScreenPosition: () => {}, restateNowPlaying: () => {} }));
@@ -126,11 +134,12 @@ function blocks(section: number, texts: readonly string[]): ReportedBlock[] {
   }));
 }
 
-/** A Document of two spine items, opened; the first holds two sentences. */
-async function open() {
+async function open(spine = 2, settings = READY) {
+  world.prepareSection.mockClear();
+  world.synthesize.mockClear();
   let reading!: Reading;
   function Probe() {
-    reading = useReading(READY, { hasKey: false, writtenAt: 0 }, null, DOCUMENT);
+    reading = useReading(settings, { hasKey: false, writtenAt: 0 }, null, DOCUMENT);
     return null;
   }
   let tree!: ReactTestRenderer;
@@ -143,8 +152,10 @@ async function open() {
   return {
     /** The page reports spine item `section` for the first time: every Block so far, and that section's index. */
     report: (all: readonly ReportedBlock[], section: number) =>
-      act(async () => { world.onBlocks!(all, { index: section, href: `s${section}.xhtml`, spine: 2 }); await settle(); }),
+      act(async () => { world.onBlocks!(all, { index: section, href: `s${section}.xhtml`, spine }); await settle(); }),
     text,
+    get reading() { return reading; },
+    press: (action: (r: Reading) => void) => act(async () => { action(reading); await settle(); }),
     play: () => act(async () => { reading.play(); await settle(); }),
     pause: () => act(async () => { reading.pause(); await settle(); }),
     /** Both sentences are heard to their end, and a moment passes. */
@@ -209,5 +220,129 @@ describe('the last spine item holds no text', () => {
     expect(book.status).toMatchObject({ playing: false, buffering: false });
     expect(book.status.note).toContain(ENDED);
     await book.close();
+  });
+});
+
+describe('manual Next at a section boundary (#453)', () => {
+  it.each(['next-sentence', 'next-paragraph'] as const)('%s waits for each missing section, then points while paused', async (target) => {
+    const book = await open(40);
+    try {
+      const here = blocks(1, ['Opening.', 'Ending.']);
+      const far = blocks(39, ['Far away.']);
+      await book.report(here, 1);
+      await book.report([...here, ...far], 39);
+      await book.press((r) => r.seekTo(1));
+      await book.press((r) => r.skip(target));
+      expect(world.prepareSection.mock.calls).toEqual([[2]]);
+      expect(book.reading.status).toMatchObject({ section: 1, utterance: 1, playing: false });
+
+      const prefix = [...blocks(0, ['Introduction.']), ...here];
+      await book.report([...prefix, ...far], 0);
+      expect(world.prepareSection.mock.calls).toEqual([[2]]);
+      await book.report([...prefix, ...far], 2); // Empty.
+      expect(world.prepareSection.mock.calls).toEqual([[2], [3]]);
+      await book.report([...prefix, ...blocks(3, ['Adjacent.']), ...far], 3);
+      expect(book.reading.status).toMatchObject({ section: 3, block: 0, playing: false });
+      expect(world.synthesize).not.toHaveBeenCalled();
+      await book.play();
+      expect(book.reading.readingPosition()?.anchor.exact).toBe('Adjacent.');
+    } finally { await book.close(); }
+  });
+
+  it.each(['before Next', 'during the wait'] as const)('plays from the requested section when Play was pressed %s', async (when) => {
+    const book = await open(3);
+    try {
+      const here = blocks(0, ['Last sentence.']);
+      const far = blocks(2, ['Far away.']);
+      await book.report(here, 0);
+      await book.report([...here, ...far], 2);
+      if (when === 'before Next') await book.play();
+      world.synthesize.mockClear();
+      await book.press((r) => r.skip('next-sentence'));
+      if (when === 'during the wait') await book.play();
+      expect(book.reading.status).toMatchObject({ playing: true, buffering: true });
+      expect(world.synthesize).not.toHaveBeenCalled();
+      await book.report([...here, ...blocks(1, ['Adjacent.']), ...far], 1);
+      expect(book.reading.status).toMatchObject({ playing: true, buffering: false, section: 1 });
+      expect(book.reading.readingPosition()?.anchor.exact).toBe('Adjacent.');
+    } finally { await book.close(); }
+  });
+
+  it.each(['seek', 'previous', 'browse', 'pause', 'output loss'] as const)('a newer %s cancels the pending skip', async (action) => {
+    const book = await open(3);
+    try {
+      const here = blocks(0, ['First.', 'Last.']);
+      const far = blocks(2, ['Far away.']);
+      await book.report(here, 0);
+      await book.report([...here, ...far], 2);
+      await book.press((r) => r.seekTo(1));
+      const wasPlaying = action === 'pause' || action === 'output loss';
+      if (wasPlaying) await book.play();
+      await book.press((r) => r.skip('next-paragraph'));
+      expect(world.prepareSection.mock.calls).toEqual([[1]]);
+      await book.press((r) => {
+        if (action === 'output loss') world.routeChange!({ reason: 'OldDeviceUnavailable' });
+        if (action === 'pause') r.pause();
+        if (action === 'seek') r.seekTo(0);
+        if (action === 'previous') r.skip('previous-sentence');
+        if (action === 'browse') r.goToSection(2);
+      });
+      await book.report([...here, ...blocks(1, ['Adjacent.']), ...far], 1);
+      expect(book.reading.status).toMatchObject({ section: 0, playing: false, utterance: wasPlaying || action === 'browse' ? 1 : 0 });
+      await book.play();
+      expect(book.reading.readingPosition()?.anchor.exact).toBe(wasPlaying || action === 'browse' ? 'Last.' : 'First.');
+    } finally { await book.close(); }
+  });
+
+  it('keeps ordinary in-section skips and clamps only at the confirmed end', async () => {
+    const book = await open(2);
+    try {
+      const here = blocks(0, ['One. Two.', 'Three. Four.']);
+      await book.report(here, 0);
+      await book.press((r) => r.skip('next-sentence'));
+      expect(book.reading.status.utterance).toBe(1);
+      await book.press((r) => r.skip('next-paragraph'));
+      expect(book.reading.status.utterance).toBe(2);
+      expect(world.prepareSection).not.toHaveBeenCalled();
+      await book.press((r) => r.skip('next-paragraph'));
+      expect(world.prepareSection.mock.calls).toEqual([[1]]);
+      expect(book.reading.status.utterance).toBe(2);
+      await book.report(here, 1); // No next paragraph. Clamp to the final sentence.
+      expect(book.reading.status).toMatchObject({ utterance: 3, playing: false });
+      await book.press((r) => r.skip('next-sentence'));
+      expect(book.reading.status.utterance).toBe(3);
+      expect(world.prepareSection.mock.calls).toEqual([[1]]);
+    } finally { await book.close(); }
+  });
+
+  it('saves a paused choice only once the adjacent sentence has been found', async () => {
+    const book = await open(3, { ...READY, savePositionWhilePaused: true });
+    try {
+      const here = blocks(0, ['One.']);
+      const far = blocks(2, ['Three.']);
+      await book.report(here, 0);
+      await book.report([...here, ...far], 2);
+      await book.press((r) => r.skip('next-sentence'));
+      expect(book.reading.readingPosition()).toBeNull();
+      await book.report([...here, ...blocks(1, ['Two.']), ...far], 1);
+      expect(book.reading.readingPosition()?.anchor.exact).toBe('Two.');
+      expect(book.reading.status.playing).toBe(false);
+    } finally { await book.close(); }
+  });
+
+  it('releases a failed preparation so it can be retried', async () => {
+    const book = await open();
+    try {
+      const here = blocks(0, ['One.']);
+      await book.report(here, 0);
+      await book.press((r) => r.seekTo(0));
+      await book.press((r) => r.skip('next-sentence'));
+      await book.press(() => world.onTextError!(1, 'timeout'));
+      expect(book.reading.status).toMatchObject({ playing: false, section: 0, note: 'The next section could not be prepared: timeout' });
+      await book.press((r) => r.skip('next-sentence'));
+      expect(world.prepareSection.mock.calls).toEqual([[1], [1]]);
+      await book.report([...here, ...blocks(1, ['Two.'])], 1);
+      expect(book.reading.status).toMatchObject({ section: 1, playing: false, note: null });
+    } finally { await book.close(); }
   });
 });

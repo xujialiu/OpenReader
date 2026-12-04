@@ -51,6 +51,7 @@ import {
   nextSentence,
   previousParagraph,
   previousSentence,
+  startsParagraph,
   type OutOfTextReport,
   type PlaybackEngine,
   type ReaderClock,
@@ -505,6 +506,8 @@ export function useReading(
    * only (#307).
    */
   const pendingSectionRef = useRef<{ section: number; onward: boolean; fragment: string } | null>(null);
+  /** The first missing spine item and the manual Next to replay when it reports. */
+  const pendingNextRef = useRef<{ section: number; target: 'next-sentence' | 'next-paragraph' } | null>(null);
   /**
    * `status.anchors`, as it arrives rather than as the last render had it: a row
    * waiting on its section reads its fragment's start here in the same message
@@ -710,6 +713,15 @@ export function useReading(
     restateStop();
   }, [restateStop]);
 
+  // A new seek ends the engine's silence itself. A cancellation that stays at
+  // the old sentence must also release it, so a later Play can read from there.
+  const cancelPendingNext = useCallback(() => {
+    if (!pendingNextRef.current) return;
+    pendingNextRef.current = null;
+    engineRef.current?.seek(atRef.current ?? 0);
+    restateStop();
+  }, [restateStop]);
+
   /**
    * The sentence at an Utterance, written as a place (ADR 0008): the Block's
    * CFI and the Utterance's own characters quoted out of the Block's text.
@@ -854,7 +866,7 @@ export function useReading(
 
     // Text past the old gap could never be queued or fetched. Filling that gap
     // may renumber that unused tail, but must not restart the audible sentence.
-    if (samePrefix(held.utterances.slice(0, heldEnd), next)) {
+    if (samePrefix(held, incoming, heldEnd)) {
       engine?.extend(next);
       // More text may reach the end of the chapter the Sleep Timer waits for.
       restateStop();
@@ -870,6 +882,7 @@ export function useReading(
       switchRequest.current++;
       pendingChoice.current = null;
       engine?.pause();
+      cancelPendingNext();
       bridgeRef.current?.clear();
       // Quiet, as every paused reload here is: a cue of the top of the document
       // would move the page there, under a note saying the reading stopped here.
@@ -906,7 +919,7 @@ export function useReading(
     restateStop();
     if (at === null) return;
     setStatus((was) => ({ ...was, utterance: at, ...placeOf(at) }));
-  }, [placeOf, restateStop]);
+  }, [placeOf, restateStop, cancelPendingNext]);
 
   /**
    * One spine item on, or the end of the document.
@@ -937,6 +950,13 @@ export function useReading(
         'Play reached the last section of this document without finding one with text in it. ' +
         'There is nothing here that can be read aloud.',
     }));
+  }, []);
+
+  const cancelVoiceChoice = useCallback(() => {
+    switchRequest.current++;
+    pendingChoice.current = null;
+    engineRef.current?.cancelVoiceSwitch();
+    setStatus((was) => ({ ...was, pendingVoice: null, voiceError: null }));
   }, []);
 
   /**
@@ -971,10 +991,8 @@ export function useReading(
     // Nothing loaded is not a position to clamp into: `navigation.ts` throws on it
     // rather than fabricate one, and there is nothing here to seek either.
     if (list.length === 0) return;
-    switchRequest.current++;
-    pendingChoice.current = null;
-    engineRef.current?.cancelVoiceSwitch();
-    setStatus((was) => ({ ...was, pendingVoice: null, voiceError: null }));
+    pendingNextRef.current = null;
+    cancelVoiceChoice();
     // A word tapped, a skip, a contents row: the owner has pointed somewhere, so
     // the bookmark is done asking. The resume's own call clears the ref first, so
     // this is a no-op on that path.
@@ -991,7 +1009,7 @@ export function useReading(
     // built will be loaded there.
     engineRef.current?.seek(at);
     restateStop();
-  }, [placeOf, abandonResume, restateStop]);
+  }, [placeOf, abandonResume, restateStop, cancelVoiceChoice]);
 
   /**
    * A tapped word or a skip: the owner pointing the reading at a sentence.
@@ -1042,18 +1060,41 @@ export function useReading(
   const skip = useCallback(
     (target: SkipTarget) => {
       const list = loadedRef.current;
-      if (list.length === 0) return;
+      if (endedRef.current || list.length === 0) return;
       const from = atRef.current ?? 0;
       debugLog('reading', `skip ${target} from utterance ${from}`);
       const to = target === 'previous-sentence' ? previousSentence(list, from)
         : target === 'next-sentence' ? nextSentence(list, from)
         : target === 'previous-paragraph' ? previousParagraph(list, from)
         : nextParagraph(list, from);
+      if (target === 'next-sentence' || target === 'next-paragraph') {
+        const extent = readingExtent(list, loadedBlocksRef.current, from, reportedSectionsRef.current, renderedRef.current?.spine ?? 0);
+        // nextParagraph clamps to the last sentence if it finds no paragraph.
+        // That fallback is valid only once we know the rest of the book.
+        const found = to > from && to < extent.end && (target === 'next-sentence' || startsParagraph(list, to));
+        if (!found && extent.next !== null) {
+          const waiting = pendingNextRef.current;
+          pendingNextRef.current = { section: extent.next, target };
+          if (waiting?.section === extent.next) return;
+          if (!waiting) {
+            abandonResume();
+            pendingSectionRef.current = null;
+            unreadRef.current = false;
+            atRef.current = from; // Carry the origin if an earlier section reports during the wait.
+            cancelVoiceChoice();
+            engineRef.current?.silence();
+            bridgeRef.current?.hold({ stop: true });
+            setStatus((was) => ({ ...was, note: null }));
+          }
+          bridgeRef.current?.prepareSection(extent.next);
+          return;
+        }
+      }
       // Keep the existing seek behaviour, but an inert boundary Skip must not
       // save a cursor chosen before the option was enabled (#367).
       pointAt(to, to !== from);
     },
-    [pointAt],
+    [pointAt, abandonResume, cancelVoiceChoice],
   );
 
   /**
@@ -1125,6 +1166,7 @@ export function useReading(
    */
   const goToSection = useCallback(
     (section: number, fragment = '') => {
+      cancelPendingNext();
       /**
        * Browsing (#52, #107): with the reading on a sentence that is its Reading
        * Position, the row moves the page and nothing else, playing or paused. No
@@ -1162,7 +1204,7 @@ export function useReading(
       bridgeRef.current?.goToSection(section, fragment);
       followRow(section, playIntent.current, fragment);
     },
-    [followRow],
+    [followRow, cancelPendingNext],
   );
 
   /**
@@ -1268,6 +1310,7 @@ export function useReading(
         lateRef.current = { place, at: reachedRef.current.place };
         return false;
       }
+      cancelPendingNext();
       lateRef.current = null;
       reachedRef.current = { place, toWrite: null };
       onReachedRef.current?.(null);
@@ -1292,7 +1335,7 @@ export function useReading(
       stopWaitingIfArrived();
       return true;
     },
-    [tryResume, revealPendingPlace, stopWaitingIfArrived, placeAt],
+    [tryResume, revealPendingPlace, stopWaitingIfArrived, placeAt, cancelPendingNext],
   );
 
   /** The Blocks of every section rendered so far, as Utterances — for the renderer, which draws them, and for the engine, which speaks them. */
@@ -1317,6 +1360,7 @@ export function useReading(
        * on only if Play asked it to.
        */
       if (next.length === 0) {
+        if (pendingNextRef.current) adopt(next, reported);
         if (seekingRef.current) walkForward(section);
         const waited = pendingSectionRef.current;
         if (waited?.section === section.index) {
@@ -1380,19 +1424,22 @@ export function useReading(
       }
 
       adopt(next, reported);
+      const pending = pendingNextRef.current;
+      if (pending?.section === section.index) skip(pending.target);
     },
-    [adopt, walkForward, tryResume, seekTo, followRow, revealPendingPlace, stopWaitingIfArrived],
+    [adopt, walkForward, tryResume, seekTo, followRow, revealPendingPlace, stopWaitingIfArrived, skip],
   );
 
   const handleTextError = useCallback((section: number, detail: string) => {
     const extent = readingExtent(loadedRef.current, loadedBlocksRef.current, atRef.current ?? 0, reportedSectionsRef.current, renderedRef.current?.spine ?? 0);
     // A late failure of a section the owner has left is not this Reading's fault.
-    if (!playIntent.current || extent.next !== section) return;
+    if (pendingNextRef.current?.section !== section && (!playIntent.current || extent.next !== section)) return;
     playIntent.current = false;
     engineRef.current?.pause();
+    cancelPendingNext();
     bridgeRef.current?.hold({ stop: true });
     setStatus((was) => ({ ...was, playing: false, buffering: false, note: `The next section could not be prepared: ${detail}` }));
-  }, []);
+  }, [cancelPendingNext]);
 
   const handleProblem = useCallback((problem: ProblemMessage) => {
     setStatus((was) => ({ ...was, note: `The highlight could not be drawn: ${problem.detail}` }));
@@ -1568,7 +1615,10 @@ export function useReading(
         if (!buildingRef.current) {
           // Output loss pauses inside the engine, without passing through the
           // owner's pause(). Stop the page's independent word clock too (#152).
-          if (playIntent.current && !state.playing) bridgeRef.current?.hold({ stop: true });
+          if (playIntent.current && !state.playing) {
+            bridgeRef.current?.hold({ stop: true });
+            cancelPendingNext();
+          }
           playIntent.current = state.playing;
         }
         // A playable clip ends a section wait. Another diagnostic may have replaced its note.
@@ -1605,11 +1655,12 @@ export function useReading(
     // with no stored place and not yet pointed anywhere, where the top *is* where the
     // reading starts. It survives an engine rebuild (ADR 0025), so it is no longer the
     // fallback a Voice change fell through.
+    if (pendingNextRef.current) engine.silence();
     engine.load(loadedRef.current, atRef.current ?? 0);
     restateStop();
     setStatus((was) => ({ ...was, reportsWordTimings: provider.capabilities.wordTimestamps, note: null }));
     return engine;
-  }, [settings, hasKey, clock, report, ranOutOfText, document, sectionOf, restateStop]);
+  }, [settings, hasKey, clock, report, ranOutOfText, document, sectionOf, restateStop, cancelPendingNext]);
 
   /**
    * What a press of Play starts, once `play` below has let it through, and what
@@ -1798,12 +1849,13 @@ export function useReading(
     // the paused book when its section reports, as any place taken while paused does.
     awaitingPlaceRef.current = false;
     engineRef.current?.pause();
+    cancelPendingNext();
     // Not a third clock message: a pause stops the position stream, and a WebView
     // still interpolating against `requestAnimationFrame` would run the highlight
     // ahead of silence (`reader-bridge.ts`). And the page stops with the voice (#71).
     bridgeRef.current?.hold({ stop: true });
     setStatus((was) => ({ ...was, playing: false, buffering: false, seeking: false }));
-  }, []);
+  }, [cancelPendingNext]);
 
   const chooseVoice = useCallback((provider: ProviderId, voice: string, selected: () => void) => {
     if (playIntent.current && pendingChoice.current?.provider === provider && pendingChoice.current.voice === voice) return;
@@ -1972,6 +2024,7 @@ export function useReading(
       seekingRef.current = false;
       awaitingPlaceRef.current = false;
       pendingSectionRef.current = null;
+      pendingNextRef.current = null;
       void engine?.dispose();
       /**
        * The highlight follows the cursor rather than the engine, for the same
