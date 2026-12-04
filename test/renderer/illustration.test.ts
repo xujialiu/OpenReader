@@ -1,3 +1,5 @@
+import { selectAll } from 'css-select';
+import { parseDocument } from 'htmlparser2';
 import { describe, expect, it } from 'vitest';
 import { ILLUSTRATION_MESSAGE, TAP_MESSAGE } from '../../src/renderer/messages';
 import { illustrationSource } from '../../src/app/illustration-page';
@@ -22,6 +24,44 @@ describe('opening an illustration', () => {
         .toEqual([{ type: ILLUSTRATION_MESSAGE, src }]);
     });
   }
+
+  function tapSvg(panels: string) {
+    const page = standInPage();
+    const section = page.addSection(1, '<a href="chapter2.xhtml"><svg id="figure" xmlns="http://www.w3.org/2000/svg">' + panels + '</svg></a>');
+    const svg = section.document.getElementById('figure');
+    const target = section.document.getElementById('left');
+    target.closest = () => svg;
+    svg.baseURI = root + '/publication/chapter.xhtml';
+    // xmldom supplies the section tree. Add WebKit's selectors and SVGAnimatedString.
+    const parsed = parseDocument(panels, { xmlMode: true });
+    svg.querySelectorAll = (selector: string) => selectAll(selector, parsed.children)
+      .map(node => section.document.getElementById(node.attribs.id));
+    svg.querySelector = (selector: string) => svg.querySelectorAll(selector)[0] ?? null;
+    for (const image of svg.getElementsByTagName('image')) image.href = { baseVal: image.getAttribute('href') };
+    page.sweep();
+    page.click(section, target);
+    expect(page.followed).toEqual([]);
+    return page.posted.filter(m => m.type === ILLUSTRATION_MESSAGE || m.type === TAP_MESSAGE);
+  }
+
+  it('leaves a linked figure on the page when its grouped image files depend on the EPUB (#455)', () => {
+    const messages = tapSvg('<g><image id="left" href="left.png"/></g><g><image id="right" href="right.png"/></g>');
+    expect(messages).toEqual([]);
+  });
+
+  it('opens a single wrapped raster from its section directory', () => {
+    expect(tapSvg('<g><image id="left" href="images/fig%201.jpg"/></g>')).toEqual([{ type: ILLUSTRATION_MESSAGE, src }]);
+  });
+
+  it('opens the whole figure when both grouped panels are embedded', () => {
+    const messages = tapSvg('<g><image id="left" href="data:image/png;base64,AA=="/></g><g><image id="right" href="data:image/png;base64,AQ=="/></g>');
+    expect(messages).toHaveLength(1);
+    expect(messages[0].type).toBe(ILLUSTRATION_MESSAGE);
+    expect(messages[0].src).toMatch(/^data:image\/svg\+xml/);
+    const figure = decodeURIComponent(messages[0].src.split(',').slice(1).join(','));
+    expect(figure).toContain('data:image/png;base64,AA==');
+    expect(figure).toContain('data:image/png;base64,AQ==');
+  });
 
   it('opens local resources within the current publication or embedded image data', () => {
     expect(illustrationSource(src, root)).toBe(src);
