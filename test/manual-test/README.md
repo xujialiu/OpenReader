@@ -99,6 +99,10 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- A worker can inherit an empty `CI`. Expo's `export:embed` then exits with `GetEnv.NoBoolean` during the Release bundle phase. Unset the variable or set `CI=0` in the build environment. When reusing simulator DerivedData, keep the original Xcode toolchain and path to avoid stale Swift module contexts.
+- A loopback fixture started with `nohup` disappeared between private-shell commands during provider verification. Check the listener and complete a successful control request before injecting faults. Keeping the fixture alive for the entire measurement in the same command worked. Record its PID and stop it after the measurement.
+
+
 - **Manage can display both saved chapters while the compact MobileBuildMCP tree omits their checkboxes.** On beta11 under Inventory One, Select all enabled Delete selected (2). The screenshot showed both titles and the full `kit/ax.py UDID tree` exposed `First chapter, being read, downloaded` and `Second chapter, downloaded`. Match the title and downloaded state on the same row, allowing the optional reading marker. After a confirmed chapter deletion, check task ownership, the per-chapter saved count, clip row and payload. Prepared membership rows still describe the text available for a future download.
 
 - **The Delete confirmation can expose two controls named Delete.** In the protected Library check the compact tree included the underlying drawer button and the alert button. A tap on the drawer button left the alert up. Scope the touch to the alert with `ax.py UDID alert-touch Delete`, then check dismissal and the resulting Library message. For a post-confirmation storage assertion, collect row and payload fingerprints after that dismissal.
