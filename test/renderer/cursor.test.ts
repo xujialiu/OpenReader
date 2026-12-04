@@ -505,6 +505,36 @@ describe('a stored Reading Position becoming an Utterance to read from (ADR 0008
     expect(resume).toEqual({ outcome: 'resumed', utterance: 2, agreement: 'exact', moved: null });
   });
 
+  it('resumes the same occurrence after both copies of a sentence are edited (#467)', () => {
+    const quote = 'The horse jumped over the fence.';
+    const paragraph = `First time. ${quote} Second time. ${quote} The end.`;
+    const original = reported([paragraph]);
+    const written = positionOf(segment(original), original, 3);
+    for (const [text, agreement] of [
+      [paragraph, 'exact'],
+      [paragraph.replaceAll('the fence', 'the old fence'), 'aligned'],
+      [paragraph.replaceAll('jumped over', 'jumped'), 'aligned'],
+    ] as const) {
+      const blocks = reported([text]);
+      expect(resolveResume(written, segment(blocks), blocks, renderedOf(blocks))).toEqual({
+        outcome: 'resumed', utterance: 3, agreement, moved: null,
+      });
+    }
+  });
+
+  it('reports ambiguity when the edited copies have the same context (#467)', () => {
+    const quote = 'The horse jumped over the fence.';
+    const original = reported([quote]);
+    const written = positionOf(segment(original), original, 0);
+    const edited = quote.replace('the fence', 'the old fence');
+    for (const cfis of [undefined, ['epubcfi(/6/2!/4/88)']]) {
+      const blocks = reported([`${edited} ${edited}`], cfis);
+      expect(resolveResume(written, segment(blocks), blocks, renderedOf(blocks))).toMatchObject({
+        outcome: 'lost', why: 'ambiguous',
+      });
+    }
+  });
+
   it('comes back to the right sentence when the Blocks before it have been renumbered', () => {
     // The Utterance index is not stored and this is why (ADR 0008): the same book
     // with one more Block in front of the one that was quoted numbers every

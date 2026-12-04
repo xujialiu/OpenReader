@@ -33,12 +33,9 @@
  *
  * ## Why the aligner
  *
- * `core/align.ts` is 292 lines of longest-common-subsequence matching with
- * bridging, written for the same class of problem — a provider reporting words
- * that differ from the ones it was given. An anchor that no longer matches
- * exactly, because the document was re-flowed or re-punctuated, is the same
- * question asked of different inputs, and ADR 0008 names it as the reason this
- * design is cheap here.
+ * The token paths share the comparison keys of the word-timing aligner.
+ * A reading position needs every plausible occurrence so saved context can
+ * distinguish repeated text, even after the quotation has been edited.
  *
  * ## What is never used to find a place
  *
@@ -47,7 +44,7 @@
  * side. Nothing in this directory takes an Utterance index.
  */
 
-import { alignWords, tokenize, type TimedWord } from '../align';
+import { alignedTokenSpans, tokenize } from '../align';
 
 type Token = ReturnType<typeof tokenize>[number];
 
@@ -163,42 +160,34 @@ export function matchAnchor(anchor: TextAnchor, text: string): AnchorMatch | nul
   if (!anchor.exact || !text) return null;
   const tokens = tokenize(text);
 
-  let agreement: AnchorAgreement = 'exact';
-  const characters = characterSpans(text, anchor.exact);
-  // A substring inside another word/number is not an exact quotation (#282).
-  let spans = characters.filter((span) => quotationEdgesAgree(anchor, text, span));
-
-  if (!spans.length) {
-    agreement = 'aligned';
-    const keys = tokenize(anchor.exact).map((token) => token.key);
-    if (!keys.length) return null;
-    spans = runSpans(tokens, keys).filter((span) => quotationEdgesAgree(anchor, text, span));
-    if (!spans.length) {
-      // Token-exact matching may still find a valid reflowed quotation elsewhere,
-      // but an approximate match must not rescue a rejected character substring.
-      if (characters.length) return null;
-      // A bare, whole-Block heading needs all its words: dropping its number
-      // would turn "Volume One Chapter 1" into "Volume One Chapter 10".
-      if (!anchor.prefix && !anchor.suffix && WORD_END.test(anchor.exact)) return null;
-      const span = alignedSpan(anchor.exact, text, tokens, keys.length);
-      if (!span) return null;
-      spans = [span];
-    }
-    spans = spans.filter((span) => quotationEdgesAgree(anchor, text, span));
-  }
-
   const prefixKeys = tokenize(anchor.prefix).map((token) => token.key);
   const suffixKeys = tokenize(anchor.suffix).map((token) => token.key);
-  // Keep only the winner and whether it tied. Every occurrence is eligible,
-  // not just a prefix of the Block (#283); no sort or per-hit full-text scan.
-  let best: AnchorMatch | null = null;
-  for (const span of spans) {
-    const candidate: AnchorMatch = { ...span, agreement, context: contextScore(tokens, prefixKeys, suffixKeys, span), ambiguous: false };
-    const order = best ? compareMatches(candidate, best) : -1;
-    if (order < 0) best = candidate;
-    else if (order === 0 && best) best.ambiguous = true;
+
+  function bestOf(spans: Iterable<Span>, agreement: AnchorAgreement): AnchorMatch | null {
+    let best: AnchorMatch | null = null;
+    for (const span of spans) {
+      if (best && span.matched < best.matched) continue;
+      if (!quotationEdgesAgree(anchor, text, span)) continue;
+      const candidate = { ...span, agreement, context: contextScore(tokens, prefixKeys, suffixKeys, span), ambiguous: false };
+      const order = best ? compareMatches(candidate, best) : -1;
+      if (order < 0) best = candidate;
+      else if (order === 0 && best) best.ambiguous = true;
+    }
+    return best;
   }
-  return best;
+
+  const characters = characterSpans(text, anchor.exact);
+  const exact = bestOf(characters, 'exact');
+  if (exact) return exact;
+  const keys = tokenize(anchor.exact).map((token) => token.key);
+  if (!keys.length) return null;
+  const run = bestOf(runSpans(tokens, keys), 'aligned');
+  if (run) return run;
+
+  // Approximation must not rescue a rejected character substring (#282), or
+  // turn a bare whole-Block heading "Volume One Chapter 1" into "Volume One Chapter 10".
+  if (characters.length || (!anchor.prefix && !anchor.suffix && WORD_END.test(anchor.exact))) return null;
+  return bestOf(approximateSpans(tokens, keys), 'aligned');
 }
 
 /**
@@ -298,27 +287,11 @@ function runSpans(tokens: readonly Token[], keys: readonly string[]): Span[] {
   return out;
 }
 
-/**
- * The one span `core/align.ts` pairs the anchor's words onto, when they are not
- * all there in order.
- *
- * Each of the anchor's tokens is handed to the aligner as a "spoken word" whose
- * time is its own index, which is exactly the shape the aligner was written
- * for: a list of words that may differ from the text, to be placed on that
- * text. What comes back is the char spans it paired, in the text's own
- * coordinates.
- */
-function alignedSpan(exact: string, text: string, tokens: readonly Token[], total: number): Span | null {
-  const words: TimedWord[] = tokenize(exact).map((token, i) => ({ text: exact.slice(token.start, token.end), start: i, end: i + 1 }));
-  const report = alignWords(words, text);
-  if (!report.timestamps.length) return null;
-  const matched = report.paired / total;
-  if (matched < MIN_MATCHED) return null;
-  const start = report.timestamps[0].charStart;
-  const end = report.timestamps[report.timestamps.length - 1].charEnd;
-  const inside = tokens.filter((token) => token.start >= start && token.end <= end).length;
-  if (!inside || report.paired / inside < MIN_DENSITY) return null;
-  return { start, end, matched };
+function* approximateSpans(tokens: readonly Token[], keys: readonly string[]): Generator<Span> {
+  for (const { start, end, paired } of alignedTokenSpans(keys, tokens, Math.ceil(keys.length * MIN_MATCHED))) {
+    if (paired / (end - start + 1) < MIN_DENSITY) continue;
+    yield { start: tokens[start].start, end: tokens[end].end, matched: paired / keys.length };
+  }
 }
 
 /**

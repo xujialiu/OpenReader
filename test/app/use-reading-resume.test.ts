@@ -278,6 +278,29 @@ describe('the highlight when output is lost (#152)', () => {
   });
 });
 
+it('leaves the saved position pending when two edited copies have its context (#467)', async () => {
+  const quote = 'The horse jumped over the fence.';
+  const original = `Before. ${quote} After.`;
+  const edited = original.replace('the fence', 'the old fence');
+  const page = blocks(0, [`${edited} ${edited}`]);
+  const start = original.indexOf(quote);
+  const stored = readingPlaceAt(createLocator('epub', page[0].cfi), original, start, start + quote.length);
+  const m = mount({ resume: stored });
+  await m.up();
+  try {
+    await m.report(page, 0);
+    expect(m.reading.status.utterance).toBeNull();
+    expect(bridge.show).not.toHaveBeenCalled();
+    expect(m.reading.readingPosition()).toBeNull();
+    // A later report disambiguates the pending place without a new resume request.
+    await m.report(blocks(0, [edited]), 0);
+    expect(m.reading.status.utterance).toBe(1);
+    expect(m.reading.readingPosition()).toBeNull();
+  } finally {
+    await m.down();
+  }
+});
+
 describe('an adopted place in a section not yet reported (defect 3)', () => {
   it('asks the renderer for that section once, and lands the moment the section reports', async () => {
     const m = mount();
