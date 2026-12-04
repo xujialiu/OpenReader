@@ -21,9 +21,11 @@ export function resolveBuildVariant({ variant, debugMode, unlocked }: BuildEnvir
   return debugMode === '1' ? 'debug' : unlocked === '1' ? 'free' : 'formal';
 }
 
+export const APP_VERSION_PATTERN = /^(\d+\.\d+\.\d+) \(([1-9]\d*)\)(-beta[1-9]\d*)?$/;
+
 export function buildIdentity(versionLine: string, variant: BuildVariant) {
   if (variant !== 'formal' && variant !== 'free' && variant !== 'debug') throw new Error(`Unknown build variant '${variant}'.`);
-  const match = /^(\d+\.\d+\.\d+) \(([1-9]\d*)\)(-beta[1-9]\d*)?$/.exec(versionLine);
+  const match = APP_VERSION_PATTERN.exec(versionLine);
   if (!match) throw new Error(`APP_VERSION '${versionLine}' is neither 'x.y.z (n)' nor 'x.y.z (n)-betaN'.`);
   const base = Number(match[2]);
   if (!Number.isSafeInteger(base) || base > Number.MAX_SAFE_INTEGER - 2) {

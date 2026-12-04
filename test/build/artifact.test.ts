@@ -13,7 +13,7 @@ function evidence(variant: BuildVariant, readerTemplate = localOpf) {
       CFBundleVersion: identity.buildNumber, OpenReaderBuildVariant: variant,
       ITSAppUsesNonExemptEncryption: false, UIDeviceFamily: [1, 2], UIRequiresFullScreen: false,
       NSMicrophoneUsageDescription: 'OpenReader does not record audio.', UIBackgroundModes: ['audio'] },
-    bundle: Buffer.from(`${source}\nopenreader-variant:${variant}\n${readerTemplate}\n${identity.purchases ? 'OpenReaderStore top.xujialiu.openreader.trial top.xujialiu.openreader.unlock' : ''}`),
+    bundle: Buffer.from(`"${source}"; "openreader-variant:${variant}";\n${readerTemplate}\n// ${identity.purchases ? 'OpenReaderStore top.xujialiu.openreader.trial top.xujialiu.openreader.unlock' : ''}`),
     nativeBinaryCount: 1,
     nativeStoreModules: identity.purchases ? ['OpenReader'] : [],
   };
@@ -55,6 +55,6 @@ describe('artifact identity and purchase footprint (#324)', () => {
   it('requires the formal copy to retain both sides of its real purchase capability', () => {
     const formal = evidence('formal');
     expect(() => inspectArtifact(source, 'formal', { ...formal, nativeStoreModules: [] })).toThrow(/Native purchase/);
-    expect(() => inspectArtifact(source, 'formal', { ...formal, bundle: Buffer.from(`${source}\nopenreader-variant:formal`) })).toThrow(/Purchase JavaScript/);
+    expect(() => inspectArtifact(source, 'formal', { ...formal, bundle: Buffer.from(`"${source}"; "openreader-variant:formal";`) })).toThrow(/Purchase JavaScript/);
   });
 });

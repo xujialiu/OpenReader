@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -36,7 +36,7 @@ it('rejects external symlinks instead of silently skipping an uninspected binary
 });
 
 it('checks the source inventory as well as purchase strings', () => {
-  const bundle = Buffer.from(`${APP_VERSION} openreader-variant:free`);
+  const bundle = Buffer.from(`"${APP_VERSION}"; "openreader-variant:free"`);
   expect(inspectBundle(APP_VERSION, 'free', bundle, ['/src/app/purchase-free.ts']).sourceMapChecked).toBe(true);
   expect(() => inspectBundle(APP_VERSION, 'free', bundle, ['/src/purchase/products.ts'])).toThrow(/purchase graph/);
   expect(() => inspectBundle(APP_VERSION, 'free', bundle, [])).toThrow(/no modules/);
@@ -45,7 +45,7 @@ it('checks the source inventory as well as purchase strings', () => {
 it.each(['flat', 'indexed'])('executes the bundle-check CLI with a %s map through a symlink and fails closed', (format) => {
   const dir = temporary();
   const bundle = path.join(dir, 'main.jsbundle');
-  writeFileSync(bundle, `${APP_VERSION} openreader-variant:free`);
+  writeFileSync(bundle, `"${APP_VERSION}"; "openreader-variant:free"`);
   const flat = { version: 3, sources: ['/src/app/purchase-free.ts'] };
   const map = format === 'flat' ? flat : { version: 3, sections: [{ offset: { line: 0, column: 0 }, map: flat }] };
   writeFileSync(`${bundle}.map`, JSON.stringify(map));
@@ -54,7 +54,7 @@ it.each(['flat', 'indexed'])('executes the bundle-check CLI with a %s map throug
   const args = ['--require', 'tsx/cjs', entry, '--bundle', bundle, '--variant', 'free'];
   const result = JSON.parse(execFileSync(process.execPath, args, { cwd: root, encoding: 'utf8' }));
   expect(result).toMatchObject({ variant: 'free', sourceMapChecked: true, paidSources: [] });
-  writeFileSync(bundle, `${APP_VERSION} openreader-variant:formal`);
+  writeFileSync(bundle, `"${APP_VERSION}"; "openreader-variant:formal"`);
   const rejected = spawnSync(process.execPath, args, { cwd: root, encoding: 'utf8' });
   expect(rejected.status).not.toBe(0);
   expect(rejected.stderr).toContain('JavaScript identity');
@@ -77,11 +77,35 @@ it.skipIf(process.platform !== 'darwin')('executes the app verifier against a lo
     <key>UIBackgroundModes</key><array><string>audio</string></array>
   </dict></plist>`);
   writeFileSync(path.join(app, 'OpenReader'), macho());
-  writeFileSync(path.join(app, 'main.jsbundle'), `${APP_VERSION} openreader-variant:free\nbook = ePub(file, { openAs: "opf" });`);
+  writeFileSync(path.join(app, 'main.jsbundle'), `"${APP_VERSION}"; "openreader-variant:free";\nbook = ePub(file, { openAs: "opf" });`);
   const args = ['--require', 'tsx/cjs', 'scripts/verify-build.ts', '--app', app, '--variant', 'free'];
   expect(JSON.parse(execFileSync(process.execPath, args, { cwd: root, encoding: 'utf8' }))).toMatchObject({ variant: 'free', nativeBinaryCount: 1 });
   writeFileSync(path.join(app, 'OpenReader.debug.dylib'), macho('OpenReaderStore'));
   const rejected = spawnSync(process.execPath, args, { cwd: root, encoding: 'utf8' });
   expect(rejected.status).not.toBe(0);
   expect(rejected.stderr).toContain('Native purchase module');
+});
+
+it('also distinguishes complete literals in a plain Metro bundle and rejects ambiguous identities', () => {
+  const version = '1.0.2 (13)-beta13';
+  const js = Buffer.from(`show('${version}', 'openreader-variant:free');`);
+  expect(inspectBundle(version, 'free', js).embeddedVersion).toBe(version);
+  expect(() => inspectBundle('1.0.2 (13)', 'free', js)).toThrow(/APP_VERSION/);
+  const mixed = Buffer.concat([js, Buffer.from('show("1.0.2 (13)");')]);
+  expect(() => inspectBundle(version, 'free', mixed)).toThrow(/exactly one/);
+});
+
+it('reads the complete Hermes version literal when one Beta starts with the name of another (#428)', () => {
+  const directory = temporary();
+  const js = path.join(directory, 'version.js');
+  const hbc = path.join(directory, 'version.hbc');
+  const bin = process.platform === 'darwin' ? 'osx-bin/hermesc' : process.platform === 'win32' ? 'win64-bin/hermesc.exe' : 'linux64-bin/hermesc';
+  const compiler = path.join(path.dirname(require.resolve('hermes-compiler/package.json')), 'hermesc', bin);
+  writeFileSync(js, 'print("1.0.2 (13)-beta13", "openreader-variant:free");');
+  execFileSync(compiler, ['-emit-binary', '-out', hbc, js]);
+  const bundle = readFileSync(hbc);
+  expect(inspectBundle('1.0.2 (13)-beta13', 'free', bundle).embeddedVersion).toBe('1.0.2 (13)-beta13');
+  for (const stale of ['1.0.2 (13)-beta1', '1.0.2 (13)']) {
+    expect(() => inspectBundle(stale, 'free', bundle)).toThrow(/APP_VERSION/);
+  }
 });

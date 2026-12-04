@@ -3,6 +3,7 @@ import { closeSync, openSync, readdirSync, readFileSync, readSync, realpathSync,
 import path from 'node:path';
 
 import { buildIdentity, type BuildVariant } from '../../src/build/build-variant';
+import { embeddedVersion } from './bundle-version';
 import { isPurchaseSource } from './metro-resolution';
 
 interface ArtifactEvidence {
@@ -18,7 +19,8 @@ const STORE_STRINGS = ['OpenReaderStore', 'top.xujialiu.openreader.trial', 'top.
 export function inspectBundle(versionLine: string, variant: BuildVariant, bundle: Buffer, sources?: readonly string[], root = process.cwd()) {
   const identity = buildIdentity(versionLine, variant);
   const require = (condition: boolean, message: string) => { if (!condition) throw new Error(message); };
-  require(bundle.includes(versionLine), 'The embedded bundle does not contain the current APP_VERSION.');
+  const version = embeddedVersion(bundle);
+  require(version === versionLine, `Embedded APP_VERSION '${version}' differs from '${versionLine}'.`);
   for (const role of ['formal', 'free', 'debug'] as const) {
     require(bundle.includes(`openreader-variant:${role}`) === (role === variant), `Embedded JavaScript identity is not exclusively ${variant}.`);
   }
@@ -38,7 +40,7 @@ export function inspectBundle(versionLine: string, variant: BuildVariant, bundle
     require(sources.length > 0, 'The source map contains no modules.');
     require((paidSources.length > 0) === identity.purchases, 'Source map purchase graph does not match the build role.');
   }
-  return { variant, embeddedVersion: versionLine, bytes: bundle.length, sourceMapChecked: sources !== undefined, paidSources };
+  return { variant, embeddedVersion: version, bytes: bundle.length, sourceMapChecked: sources !== undefined, paidSources };
 }
 
 /** Check evidence, not the shell switches used to request a build. No upload or data-container access. */
@@ -57,13 +59,13 @@ export function inspectArtifact(versionLine: string, variant: BuildVariant, evid
   require(Array.isArray(plist.UIBackgroundModes) && plist.UIBackgroundModes.includes('audio'), 'Background audio mode is missing.');
   require(nativeBinaryCount > 0, 'No Mach-O binary was inspected.');
   require((nativeStoreModules.length > 0) === identity.purchases, `Native purchase module must be ${identity.purchases ? 'present' : 'absent'} in ${variant}.`);
-  inspectBundle(versionLine, variant, bundle);
+  const checked = inspectBundle(versionLine, variant, bundle);
   // The WebView template is embedded as a string in Hermes bytecode (#399).
   const localOpf = 'book = ePub(file, { openAs: "opf" });';
   const legacyReader = "if (type === 'epub' || type === 'opf' || type === 'binary')";
   require(bundle.includes(localOpf) && !bundle.includes(legacyReader),
     'The embedded local OPF reader is missing or stale. Refresh the patched reader dependency in the build checkout and rebuild the app.');
-  return { ...identity, nativeBinaryCount, nativeStoreModules: [...nativeStoreModules], embeddedVersion: versionLine };
+  return { ...identity, nativeBinaryCount, nativeStoreModules: [...nativeStoreModules], embeddedVersion: checked.embeddedVersion };
 }
 
 /** Native code can live in the executable, a .debug.dylib or embedded frameworks. */
