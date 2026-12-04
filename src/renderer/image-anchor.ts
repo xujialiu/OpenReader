@@ -1,16 +1,17 @@
-import { compareMatches, matchAnchor, type AnchorMatch, type TextAnchor } from '../core/document';
+import { compareMatches, searchTextAnchor, type AnchorEvidence, type TextAnchor } from '../core/document';
 import type { ReportedBlock } from './messages';
 
 /** The desktop includes inline image descriptions in its quotation. Speech and DOM offsets omit them. */
-export function matchImageAnchor(anchor: TextAnchor, text: string, images: NonNullable<ReportedBlock['images']>): AnchorMatch | null {
-  const plain = matchAnchor(anchor, text);
+export function matchImageAnchor(anchor: TextAnchor, text: string, images: NonNullable<ReportedBlock['images']>): AnchorEvidence {
+  const plain = searchTextAnchor(anchor, text);
   let expanded = '';
   let at = 0;
   for (const image of images) {
     expanded += text.slice(at, image.at) + image.text;
     at = image.at;
   }
-  const desktop = matchAnchor(anchor, expanded + text.slice(at));
+  const desktop = searchTextAnchor(anchor, expanded + text.slice(at));
+  if (desktop === 'uncertain') return plain && plain !== 'uncertain' && plain.agreement === 'exact' ? plain : 'uncertain';
   if (!desktop) return plain;
 
   function spokenOffset(offset: number): number {
@@ -26,6 +27,7 @@ export function matchImageAnchor(anchor: TextAnchor, text: string, images: NonNu
   const firstText = text.slice(mapped.start, mapped.end).search(/\S/u);
   if (firstText < 0) return plain;
   mapped.start += firstText;
+  if (plain === 'uncertain') return mapped.agreement === 'exact' ? mapped : 'uncertain';
   if (!plain) return mapped;
 
   const order = compareMatches(plain, mapped);

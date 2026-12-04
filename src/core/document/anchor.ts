@@ -45,6 +45,7 @@
  */
 
 import { alignedTokenSpans, tokenize } from '../align';
+import { boundedTokenSpans, occurrences } from './anchor-search';
 
 type Token = ReturnType<typeof tokenize>[number];
 
@@ -125,6 +126,9 @@ export interface AnchorMatch {
   ambiguous: boolean;
 }
 
+/** A large approximate search could neither certify a winner nor rule one out. */
+export type AnchorEvidence = AnchorMatch | 'uncertain' | null;
+
 /**
  * Below this fraction of the anchor's words, the text is not called the same
  * Utterance. Chosen to be strict rather than generous: the cost of refusing is
@@ -157,17 +161,24 @@ const MIN_DENSITY = 0.5;
  * characters, because there is nothing for the aligner to pair.
  */
 export function matchAnchor(anchor: TextAnchor, text: string): AnchorMatch | null {
+  const result = searchTextAnchor(anchor, text);
+  return result === 'uncertain' ? null : result;
+}
+
+/** Keeps inconclusive evidence distinct from absence when ranking other Blocks. */
+export function searchTextAnchor(anchor: TextAnchor, text: string): AnchorEvidence {
   if (!anchor.exact || !text) return null;
   const tokens = tokenize(text);
 
   const prefixKeys = tokenize(anchor.prefix).map((token) => token.key);
   const suffixKeys = tokenize(anchor.suffix).map((token) => token.key);
 
-  function bestOf(spans: Iterable<Span>, agreement: AnchorAgreement): AnchorMatch | null {
+  function bestOf(spans: Iterable<Span>, agreement: AnchorAgreement, equallyRanked = false): AnchorMatch | null {
     let best: AnchorMatch | null = null;
     for (const span of spans) {
       if (best && span.matched < best.matched) continue;
       if (!quotationEdgesAgree(anchor, text, span)) continue;
+      if (best && equallyRanked) return { ...best, ambiguous: true };
       const candidate = { ...span, agreement, context: contextScore(tokens, prefixKeys, suffixKeys, span), ambiguous: false };
       const order = best ? compareMatches(candidate, best) : -1;
       if (order < 0) best = candidate;
@@ -181,13 +192,20 @@ export function matchAnchor(anchor: TextAnchor, text: string): AnchorMatch | nul
   if (exact) return exact;
   const keys = tokenize(anchor.exact).map((token) => token.key);
   if (!keys.length) return null;
-  const run = bestOf(runSpans(tokens, keys), 'aligned');
+  const blockKeys = tokens.map(token => token.key);
+  const run = bestOf(runSpans(tokens, blockKeys, keys), 'aligned');
   if (run) return run;
 
   // Approximation must not rescue a rejected character substring (#282), or
   // turn a bare whole-Block heading "Volume One Chapter 1" into "Volume One Chapter 10".
   if (characters.length || (!anchor.prefix && !anchor.suffix && WORD_END.test(anchor.exact))) return null;
-  return bestOf(approximateSpans(tokens, keys), 'aligned');
+  const minimum = Math.ceil(keys.length * MIN_MATCHED);
+  const aligned = alignedTokenSpans(keys, tokens, minimum);
+  if (aligned) return bestOf(approximateSpans(tokens, keys.length, aligned), 'aligned');
+  const bounded = boundedTokenSpans(keys, blockKeys, prefixKeys, suffixKeys, minimum, MIN_DENSITY);
+  if (bounded === null) return null;
+  // Every certified span attains the same upper bounds on coverage and context.
+  return bestOf(approximateSpans(tokens, keys.length, bounded), 'aligned', true) ?? 'uncertain';
 }
 
 /**
@@ -258,7 +276,7 @@ const WORD_END = /[\p{L}\p{M}\p{N}]$/u;
  * combining marks and astral letters. Context permits legitimate adjacent text
  * in scripts without spaces; empty context never invents such a boundary.
  */
-function quotationEdgesAgree(anchor: TextAnchor, text: string, span: Span): boolean {
+function quotationEdgesAgree(anchor: TextAnchor, text: string, span: Pick<Span, 'start' | 'end'>): boolean {
   const before = Array.from(text.slice(Math.max(0, span.start - 2), span.start)).at(-1) ?? '';
   const after = text.slice(span.end, span.end + 2);
   if (WORD_END.test(before) && WORD_START.test(text.slice(span.start, span.start + 2)) && !anchor.prefix.endsWith(before)) return false;
@@ -269,28 +287,17 @@ function quotationEdgesAgree(anchor: TextAnchor, text: string, span: Span): bool
   return true;
 }
 
-function occurrences(text: string, needle: string): number[] {
-  const out: number[] = [];
-  if (!needle) return out;
-  for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + 1)) out.push(at);
-  return out;
-}
-
-/** Every run of `tokens` whose keys are exactly the anchor's, in order: the same words, spelled or spaced differently. */
-function runSpans(tokens: readonly Token[], keys: readonly string[]): Span[] {
-  const out: Span[] = [];
-  for (let i = 0; i + keys.length <= tokens.length; i++) {
-    let j = 0;
-    while (j < keys.length && tokens[i + j].key === keys[j]) j++;
-    if (j === keys.length) out.push({ start: tokens[i].start, end: tokens[i + keys.length - 1].end, matched: 1 });
+/** Every word-for-word quotation, including overlapping runs of the same words. */
+function* runSpans(tokens: readonly Token[], blockKeys: readonly string[], keys: readonly string[]): Generator<Span> {
+  for (const i of occurrences(blockKeys, keys)) {
+    yield { start: tokens[i].start, end: tokens[i + keys.length - 1].end, matched: 1 };
   }
-  return out;
 }
 
-function* approximateSpans(tokens: readonly Token[], keys: readonly string[]): Generator<Span> {
-  for (const { start, end, paired } of alignedTokenSpans(keys, tokens, Math.ceil(keys.length * MIN_MATCHED))) {
+function* approximateSpans(tokens: readonly Token[], total: number, aligned: Iterable<{ start: number; end: number; paired: number }>): Generator<Span> {
+  for (const { start, end, paired } of aligned) {
     if (paired / (end - start + 1) < MIN_DENSITY) continue;
-    yield { start: tokens[start].start, end: tokens[end].end, matched: paired / keys.length };
+    yield { start: tokens[start].start, end: tokens[end].end, matched: paired / total };
   }
 }
 

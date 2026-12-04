@@ -98,7 +98,7 @@ export async function readingPercentage(archive: ArchiveBytes, sections: Section
   const { length, start, text, images } = await measure(source, steps, hidden, yieldIfBusy);
   if (start === null || length !== sections[section].length) return null;
   const match = images.length ? matchImageAnchor(place.anchor, text, images) : matchAnchor(place.anchor, text);
-  if (!match || match.ambiguous) return null;
+  if (!match || match === 'uncertain' || match.ambiguous) return null;
   const before = sections.slice(0, section).reduce((sum, item) => sum + item.length, 0);
   return Math.round(100 * (before + start + weight(text.slice(0, match.start))) / total);
 }

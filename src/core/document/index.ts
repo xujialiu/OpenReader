@@ -70,6 +70,8 @@ export {
   compareMatches,
   createTextAnchor,
   matchAnchor,
+  searchTextAnchor,
+  type AnchorEvidence,
   normalizeAnchorText,
   type AnchorAgreement,
   type AnchorMatch,

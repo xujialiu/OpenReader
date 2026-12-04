@@ -9,7 +9,7 @@ const spoken = (words: string[], from = 0): TimedWord[] => words.map((text, i) =
 
 it('finds overlapping local alignments, trimming both ends to the paired words (#467)', () => {
   const spans = alignedTokenSpans(['a', 'b', 'a'], tokenize('a gap b a b a'), 2);
-  expect([...spans]).toEqual([
+  expect([...spans!]).toEqual([
     { start: 0, end: 2, paired: 2 },
     { start: 2, end: 3, paired: 2 },
     { start: 0, end: 3, paired: 3 },

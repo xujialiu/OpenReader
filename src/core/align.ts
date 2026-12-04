@@ -143,8 +143,8 @@ export function tokenize(text: string): Token[] {
 
 /**
  * All minimal source spans that share at least `minimum` tokens in order
- * with the quotation, using inclusive token indices. Minimal for a given number of pairs means that dropping
- * either end loses a pair. Two alignments inside the same span are one place.
+ * with the quotation, using inclusive token indices. Dropping either end of a
+ * minimal span loses a pair. Two alignments inside the same span are one place.
  *
  * A streaming semi-local LCS. For every possible left edge s, imagine the
  * usual LCS table for source[s..end]. In the current column, adding quotation
@@ -152,8 +152,14 @@ export function tokenize(text: string): Token[] {
  * number of edges >= s is the LCS length for that suffix. One array encodes
  * the column for *all* left edges, without restarting a search at each hit.
  * Q quotation tokens and B block tokens take O(Q * B) time and O(Q) workspace.
+ * Return null above the work budget so the caller can check contextual evidence.
  */
-export function* alignedTokenSpans(quotation: readonly string[], source: readonly Token[], minimum: number) {
+export function alignedTokenSpans(quotation: readonly string[], source: readonly Token[], minimum: number) {
+  if (quotation.length * source.length > MAX_LCS_CELLS) return null;
+  return localLcsSpans(quotation, source, minimum);
+}
+
+function* localLcsSpans(quotation: readonly string[], source: readonly Token[], minimum: number) {
   if (!quotation.length || minimum < 1 || minimum > Math.min(quotation.length, source.length)) return;
   const firstRow = new Map<string, number>();
   for (let i = 0; i < quotation.length; i++) {
