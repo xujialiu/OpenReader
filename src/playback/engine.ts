@@ -600,6 +600,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
       onOutputLost,
       onInterrupted,
       onInterruptionEnded,
+      onResumeFailed: () => pauseNow('resume-failed'),
       onError: deps.onError,
     });
     built.setRate(rate);

@@ -69,6 +69,8 @@ export interface AudioGraphHandlers {
   onInterrupted(): void;
   /** iOS has ended the interruption. `shouldResume` is its permission to carry on, which it does not always give (#303). */
   onInterruptionEnded(shouldResume: boolean): void;
+  /** The current Play could not restart the context. The error itself goes to onError. */
+  onResumeFailed?(): void;
   onError(error: unknown): void;
 }
 
@@ -221,18 +223,28 @@ export async function createAudioGraph(first: PreparedClip, handlers: AudioGraph
    * context `dispose` has already closed, which would refuse it as an error.
    */
   let running = true;
+  let driveRequest = 0;
   let driving: Promise<void> = Promise.resolve();
   let closed = false;
   function drive(next: boolean): void {
     if (running === next) return;
     running = next;
+    const request = ++driveRequest;
     trace(next ? 'resume.request' : 'suspend.request');
     driving = driving
       .then(() => {
         if (closed) return;
         return (next ? context.resume() : context.suspend()).then(() => trace(next ? 'resume.done' : 'suspend.done'));
       })
-      .catch(handlers.onError);
+      .catch((error: unknown) => {
+        if (closed || request !== driveRequest) return;
+        if (next) {
+          // The context stayed suspended. Let one Play issue a fresh resume.
+          running = false;
+          handlers.onResumeFailed?.();
+        }
+        handlers.onError(error);
+      });
   }
 
   /**

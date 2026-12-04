@@ -24,6 +24,7 @@ const audio = vi.hoisted(() => {
     /** Whether the graph last asked the context to run: whether sound is coming out. */
     running: false,
     observing: false,
+    nextResume: null as Promise<void> | null,
     listeners: new Map<string, Set<(event: unknown) => void>>(),
   };
   class AudioContext {
@@ -44,7 +45,12 @@ const audio = vi.hoisted(() => {
       };
     }
     createBuffer(_channels: number, length: number) { return { length, copyToChannel() {} }; }
-    async resume() { world.running = true; }
+    async resume() {
+      const pending = world.nextResume;
+      world.nextResume = null;
+      await pending;
+      world.running = true;
+    }
     async suspend() { world.running = false; }
     async close() {}
   }
@@ -91,12 +97,12 @@ afterEach(async () => {
 });
 
 /** A Reading that is playing and sounding; `published()` is the last state the engine told the Reading. */
-async function playing() {
+async function playing(onError: (error: unknown) => void = (error) => { throw error; }) {
   let state = { playing: false, buffering: false };
   const engine = createPlaybackEngine({
     provider, voice: 'v',
     clock: { onClip: () => {}, onPosition: () => {} },
-    onError: (error) => { throw error; }, onState: (next) => { state = next; }, onOutOfText: () => {},
+    onError, onState: (next) => { state = next; }, onOutOfText: () => {},
   });
   engines.push(engine);
   engine.load(sentences, 0);
@@ -164,5 +170,57 @@ describe('iOS takes the audio away while the Reading plays (#303)', () => {
     await settle();
     expect(published().playing).toBe(false);
     expect(audio.world.running).toBe(false);
+  });
+});
+
+describe('the context refuses a resume (#433)', () => {
+  async function pendingResume() {
+    const onError = vi.fn();
+    const r = await playing(onError);
+    r.engine.pause();
+    await settle();
+    expect(audio.world.running).toBe(false);
+    const error = new Error('resume refused');
+    let refuse!: () => void;
+    audio.world.nextResume = new Promise<void>((_resolve, reject) => { refuse = () => reject(error); });
+    r.engine.play();
+    await settle();
+    expect(audio.world.nextResume).toBeNull(); // The resume has reached the native context.
+    return { ...r, onError, refuse, error };
+  }
+
+  it('publishes a pause, preserves the queue and retries on one Play', async () => {
+    const r = await pendingResume();
+    const queued = r.engine.snapshot().queued;
+    r.refuse();
+    await settle();
+    expect(r.onError.mock.calls).toEqual([[r.error]]);
+    expect(r.published()).toEqual({ playing: false, buffering: false });
+    expect(r.engine.snapshot()).toMatchObject({ queued, utterance: 0 });
+    expect(audio.world.running).toBe(false);
+
+    r.engine.play();
+    await settle();
+    expect(audio.world.running).toBe(true);
+    expect(r.published()).toEqual({ playing: true, buffering: false });
+  });
+
+  it.each([false, true])('honours the later Pause or Pause and Play (play again: %s)', async (playAgain) => {
+    const r = await pendingResume();
+    r.engine.pause();
+    if (playAgain) r.engine.play();
+    r.refuse();
+    await settle();
+    expect(r.published()).toEqual({ playing: playAgain, buffering: false });
+    expect(audio.world.running).toBe(playAgain);
+    expect(r.onError).not.toHaveBeenCalled();
+  });
+
+  it('ignores a refusal from a disposed graph', async () => {
+    const r = await pendingResume();
+    await r.engine.dispose();
+    r.refuse();
+    await settle();
+    expect(r.onError).not.toHaveBeenCalled();
   });
 });
