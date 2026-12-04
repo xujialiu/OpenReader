@@ -18,6 +18,8 @@ import { createPlaybackEngine, type PlaybackEngine } from '../../src/playback/en
 const engines: PlaybackEngine[] = [];
 afterEach(async () => {
   for (const engine of engines.splice(0)) await engine.dispose();
+  audio.flags.holdDecode = false;
+  audio.held.length = 0;
 });
 
 const audio = vi.hoisted(() => {
@@ -146,14 +148,16 @@ const settle = async () => { for (let i = 0; i < 12; i++) await new Promise((res
 const LINES = Array.from({ length: 12 }, (_, i) => `Sentence number ${i} is here.`);
 
 /** A Reading of `LINES` from the first sentence, already playing, with every Provider answer immediate. */
-function reading() {
+function reading(encodedAt?: number) {
   Object.assign(audio.world, { hz: 0, source: null, suspended: false, frames: 0, ids: 0 });
   const utterances = segmentDocument(LINES.map((text) => ({ text, role: 'paragraph' as const })), 'en');
   const asked: number[] = [];
   const provider: ClipProvider = {
     id: 'compatible', capabilities: { wordTimestamps: false }, listVoices: async () => [],
     async synthesize(text) {
-      asked.push(LINES.indexOf(text));
+      const index = LINES.indexOf(text);
+      asked.push(index);
+      if (index === encodedAt) return { audio: 'encoded', mediaType: 'audio/mpeg', bytes: Uint8Array.of(1) };
       return { audio: 'pcm', samples: new Uint8Array(Math.round(audio.SPEECH * 24_000) * 2), sampleRate: 24_000 };
     },
   };
@@ -274,5 +278,49 @@ describe('a stop line taken back or overtaken', () => {
     await r.run(1.2);
     expect({ lines: r.lines, playing: r.states.at(-1) }, r.told()).toEqual({ lines: [0], playing: true });
     expect(r.cues.at(-1), r.told()).toBeGreaterThan(1);
+  });
+});
+
+describe('the stop line moves while a Clip is decoding (#434)', () => {
+  it.each([false, true])('holds the next Clip for Play (decode finishes after the pause: %s)', async (afterPause) => {
+    audio.flags.holdDecode = true;
+    const r = reading(1);
+    await r.run(0.1);
+    expect(audio.held).toHaveLength(1);
+    expect(r.queued()).toBe(1);
+    r.engine.stopAfter(0);
+    if (afterPause) {
+      await r.run(1);
+      expect(r.lines).toEqual([0]);
+      r.engine.stopAfter(null); // The Reading clears the timer that just fired.
+    }
+    audio.flags.holdDecode = false;
+    audio.held.shift()!();
+    await settle();
+    expect(r.queued()).toBe(afterPause ? 0 : 1);
+    await r.run(1);
+    expect(r.cues).toEqual([0]);
+    expect(r.lines).toEqual([0]);
+    expect(r.engine.snapshot()).toMatchObject({ playing: false, utterance: 0, queued: 0 });
+
+    r.engine.play();
+    await r.run(0.7);
+    expect(r.cues).toEqual([0, 1, 2]);
+    expect(r.asked.filter((index) => index === 1)).toEqual([1]);
+  });
+
+  it.each([1, 2])('cancelling the line before sentence %i finishes decoding preserves book order', async (encodedAt) => {
+    audio.flags.holdDecode = true;
+    const r = reading(encodedAt);
+    await r.run(0.1);
+    expect(audio.held).toHaveLength(1);
+    expect(r.queued()).toBe(encodedAt);
+    r.engine.stopAfter(0);
+    r.engine.stopAfter(null);
+    audio.flags.holdDecode = false;
+    audio.held.shift()!();
+    await r.run(1.2);
+    expect(r.lines).toEqual([]);
+    expect(r.cues).toEqual([0, 1, 2]);
   });
 });

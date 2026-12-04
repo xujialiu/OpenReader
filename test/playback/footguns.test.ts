@@ -330,9 +330,9 @@ describe('footgun 3 again: the engine says when the silence is permanent', () =>
     const startFetch = engine.slice(engine.indexOf('function startFetch('), engine.indexOf('async function drain('));
     pin(startFetch, 'failed.add(index);', 'engine.ts, startFetch');
     pin(startFetch, 'lastRefusal = error;', 'engine.ts, startFetch');
-    const drain = engine.slice(engine.indexOf('async function drain('), engine.indexOf('async function enqueue('));
-    pin(drain, 'failed.add(nextToEnqueue);', 'engine.ts, drain');
-    pin(drain, 'lastRefusal = error;', 'engine.ts, drain');
+    const enqueue = engine.slice(engine.indexOf('async function enqueue('), engine.indexOf('async function ensureGraph('));
+    pin(enqueue, 'failed.add(nextToEnqueue);', 'engine.ts, enqueue');
+    pin(enqueue, 'lastRefusal = error;', 'engine.ts, enqueue');
     // Sliced to `restart` itself rather than through `member`, whose close marker is
     // an object member's and reaches to the end of the returned object.
     const restart = engine.slice(engine.indexOf('function restart('), engine.indexOf('function cancelVoiceSwitch('));
@@ -429,8 +429,8 @@ describe('a quiet load cues nothing until Play (#46)', () => {
   it('guards the first cue, sets the flag only on a paused quiet load, and clears it on Play and on every restart', () => {
     pin(slice('async function enqueue(', 'async function ensureGraph('), 'if ((cued === null || wasEmpty) && front && !quiet) cue(front);', 'engine.ts, enqueue');
     const enqueue = slice('async function enqueue(', 'async function ensureGraph(');
-    pin(enqueue, 'const wasEmpty = timeline.pending() === 0;', 'engine.ts, before enqueue');
-    expect(enqueue.indexOf('const wasEmpty = timeline.pending() === 0;')).toBeLessThan(enqueue.indexOf('queueAudio(audio,'));
+    pin(enqueue, 'wasEmpty = timeline.pending() === 0;', 'engine.ts, before enqueue');
+    expect(enqueue.indexOf('wasEmpty = timeline.pending() === 0;')).toBeLessThan(enqueue.indexOf('queueAudio(audio,'));
     pin(slice('load(list, from = 0, options = {}) {', 'extend(list) {'), 'quiet = options.quiet === true && !playing;', 'engine.ts, load');
     pin(slice('function restart(', 'function cancelVoiceSwitch('), 'quiet = false;', 'engine.ts, restart');
     const play = engineBody(engine, '    play() {');
