@@ -396,13 +396,23 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
    * The read-ahead has usually queued up to three sentences after the one
    * being spoken, so a line set mid-sentence would otherwise let them play. The
    * splice is the voice switch's own: whole buffers after the last one at or
-   * before the line, which the audio thread is not reading. Not while a switch
-   * has its replacement queued, whose tail it would tear.
+   * before the line, which the audio thread is not reading.
    */
   function cutAtLine(line: number): void {
-    if (nextToEnqueue <= line + 1 || !graph || pending?.armed) return;
+    if (!graph) return;
+    const clips = timeline.clips();
+    const target = pending;
+    if (target?.armed) {
+      if (!clips.some((clip) => clip.voiceGeneration === target.id && clip.utterance > line)) return;
+      // The replacement starts after the current sentence. Keep it decoded for
+      // Play, along with the old Voice's removed tail in case the choice changes.
+      for (const { clip, audio } of target.armed.removed) prepared.set(clip.utterance, audio.clip);
+      target.armed = null;
+      if (target.deadline) clearTimeout(target.deadline);
+      target.deadline = null;
+    } else if (nextToEnqueue <= line + 1) return;
     let keep: QueuedClip | null = null;
-    for (const clip of timeline.clips()) if (clip.utterance <= line) keep = clip;
+    for (const clip of clips) if (clip.utterance <= line) keep = clip;
     const removed = timeline.truncateAfter(keep?.bufferId ?? null);
     graph.remove(removed.map((clip) => clip.bufferId));
     for (const clip of removed) {
@@ -411,7 +421,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
       if (audio && clip.voiceGeneration === voiceGeneration) prepared.set(clip.utterance, audio.clip);
     }
     nextToEnqueue = line + 1;
-    if (keep) lastQueued = keep.utterance;
+    lastQueued = keep?.utterance ?? cursor;
     if (chapterPause) clearTimeout(chapterPause.timer);
     chapterPause = null;
   }

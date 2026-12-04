@@ -470,3 +470,27 @@ describe('a short replacement on an empty native queue (#432)', () => {
     expect(r.notes).toEqual(['out of text']);
   });
 });
+
+it.each([true, false])('holds an armed Voice at a new stop line, keep replacement: %s (#432, #434)', async (keep) => {
+  const r = reading(THREE);
+  await r.run(0.1);
+  const next = scripted(THREE, 'fish');
+  const selected = vi.fn();
+  r.engine.switchVoice(next.provider, 'nova', selected, () => {});
+  await settle();
+  expect(next.asked).toContain(1);
+  expect(selected).not.toHaveBeenCalled();
+
+  r.engine.stopAfter(0);
+  await r.run(3);
+  expect(r.cues).toEqual([0]);
+  expect(r.engine.snapshot()).toMatchObject({ playing: false, utterance: 0, queued: 0 });
+  expect(selected).not.toHaveBeenCalled();
+
+  if (!keep) r.engine.cancelVoiceSwitch();
+  r.engine.play();
+  await r.run(3);
+  expect(selected).toHaveBeenCalledTimes(keep ? 1 : 0);
+  expect(r.cues).toEqual([0, 1, 2]);
+  expect(new Set(r.old.asked).size).toBe(r.old.asked.length);
+});

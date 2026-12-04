@@ -15,7 +15,8 @@ _The product argument is
 
 - **Nothing past it is fetched or queued.** `queueLimit()` is
   `min(availableThrough(), line + 1)`, used by `fetchWindow` and by `drain`'s
-  loop in place of `availableThrough()`. The out-of-text test still uses
+  loop. The engine checks the same boundary again after an asynchronous decode,
+  immediately before queueing the Clip. The out-of-text test still uses
   `availableThrough()`, so the line never looks like the end of the text.
 - **What is already queued past it is taken off** (`cutAtLine`). The
   read-ahead keeps up to three sentences queued after the one being spoken
@@ -24,9 +25,9 @@ _The product argument is
   last buffer at or before the line, `graph.remove` (the patched
   `dequeueBuffer`) for the rest, their `DecodedClip.clip` back into `prepared`
   so the next Play does not ask the Provider again, `nextToEnqueue = line + 1`.
-  Not while a voice switch has its replacement queued (`pending.armed`): its
-  tail and the `removed` list it would restore on cancel are not this splice's
-  to tear, so the line is reached once what is queued has played.
+  If a new Voice already has a replacement queued beyond the line, the engine
+  retracts it and keeps its decoded audio for the next Play. A replacement
+  within the line can finish the chosen sentence.
 - **Reaching it** (`reachLine`, in `pump` before `outOfText`): playing, not
   `waiting`, `nextToEnqueue > line` and `timeline.pending() === 0`, that is,
   every buffer up to and including the line's has ended, its pause after it
@@ -56,13 +57,13 @@ from `atRef` and calls `engine.stopAfter`:
   renumbering `load`;
 - after `seekTo`, and after `build`'s first `load`.
 
-For a sentence, the line is `atRef`. For a chapter, `chapterEnd` in
-`src/app/sleep-timer.ts` walks from `atRef` through `readingExtent(...).end`
-and returns the last Utterance before the Contents row changes, by
-`rowOfPlace`, the rule `currentRow` and the download drawer already share,
-with each Block moved to `anchoredStart` and the answer cached per
-`(section, start)`; null while the contiguous text does not reach the row's
-end, unless that text reaches the Document's end (`next === null`). The engine
+For a sentence, the line is `atRef`. For a chapter, `chapterBoundary` walks
+the contiguous text and uses the same row rule as Contents and Downloads.
+An unlisted file continues the last known heading of the previous listed
+file, including a heading that starts partway through it. The Reading reuses
+the boundary for subsequent cues inside its span. A new Block report, changed
+anchors or different Contents rows trigger recalculation. The line is null
+while the chapter may continue in an unprepared section. The engine
 then holds no line until more text arrives, and the next section is laid out
 well before its first sentence is needed (ADR 0023), so the line is in place
 before the boundary. If it is not, the engine is already waiting at the
