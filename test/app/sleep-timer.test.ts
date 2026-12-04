@@ -49,6 +49,17 @@ describe('the end of the current chapter', () => {
     expect(chapterEnd({ ...w, from: 3 })).toBe(4);
   });
 
+  it('reads the unlisted continuation of the last chapter in a shared file (#456)', () => {
+    const places: [number, number][] = [[1, 0], [1, 1], [2, 0], [4, 0]];
+    const w = walk(places, 0, {
+      navigation: [{ href: 'one.xhtml#a', label: 'One' }, { href: 'one.xhtml#b', label: 'Two' }, { href: 'three.xhtml', label: 'Three' }],
+      anchors: [[1, { a: 0, b: 1 }]],
+    });
+    expect(chapterEnd(w)).toBe(0);
+    expect(chapterEnd({ ...w, from: 1 })).toBe(2);
+    expect(chapterEnd({ ...w, from: 2 })).toBe(2);
+  });
+
   it('takes in a page the Contents does not list, as part of the row before it', () => {
     const places: [number, number][] = [[2, 0], [2, 1], [3, 0], [3, 1], [4, 0]];
     expect(chapterEnd(walk(places, 0))).toBe(3);

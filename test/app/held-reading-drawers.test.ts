@@ -229,22 +229,24 @@ describe('a Drawer of the Reader, open when the Reader is left (#214)', () => {
 });
 
 describe('the chapter marked when Contents opens (#383)', () => {
-  it('never paints the first chapter of a shared file while waiting for the visible block', async () => {
-    world.shared = true;
-    let reply!: (place: ReadingSpineItem) => void;
-    world.sample = (receive) => { reply = receive; };
-    const tree = await playing();
-    try {
-      await act(async () => { world.page!.onAnchors!(0, new Map([['c0', 0], ['c1', 2]])); });
-      await act(async () => { world.player!.onContents(); });
-      expect(sheets.contents).toBe(true);
-      expect(tree.root.findAllByProps({ marked: true })).toHaveLength(0);
-      await act(async () => { reply({ sectionIndex: 0, block: 2 }); });
-      expect(tree.root.findByProps({ marked: true }).findByProps({ emphasized: true }).props.children).toBe('Chapter 10');
-    } finally {
-      await act(async () => { tree.unmount(); });
-    }
-  });
+  it.each([{ sectionIndex: 0, block: 2 }, { sectionIndex: 1, block: 0 }])(
+    'waits for the visible block and marks the chapter at $sectionIndex.$block', async (place) => {
+      world.shared = true;
+      let reply!: (place: ReadingSpineItem) => void;
+      world.sample = (receive) => { reply = receive; };
+      const tree = await playing();
+      try {
+        await act(async () => { world.page!.onAnchors!(0, new Map([['c0', 0], ['c1', 2]])); });
+        await act(async () => { world.player!.onContents(); });
+        expect(sheets.contents).toBe(true);
+        expect(tree.root.findAllByProps({ marked: true })).toHaveLength(0);
+        await act(async () => { reply(place); });
+        expect(tree.root.findByProps({ marked: true }).findByProps({ emphasized: true }).props.children).toBe('Chapter 10');
+      } finally {
+        await act(async () => { tree.unmount(); });
+      }
+    },
+  );
   it.each([true, false])('marks the visible chapter with playback running=%s', async (running) => {
     const tree = await playing();
     try {

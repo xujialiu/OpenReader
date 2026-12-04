@@ -575,11 +575,11 @@ export function ReadingView({
   const anchors = at === null ? null : status.anchors.get(at) ?? null;
   const settled = anchors && status.section === at && status.block !== null ? anchoredStart(anchors, status.block) : null;
   const readingPlace = useMemo<ReadingSpineItem | null>(
-    () => (at === null ? null : { sectionIndex: at, block: settled, anchors }),
-    [at, settled, anchors],
+    () => (at === null ? null : { sectionIndex: at, block: settled, anchorsBySection: status.anchors }),
+    [at, settled, status.anchors],
   );
   const contentsPlace = useMemo(() => visiblePlace
-    ? { ...visiblePlace, anchors: status.anchors.get(visiblePlace.sectionIndex) } : null,
+    ? { ...visiblePlace, anchorsBySection: status.anchors } : null,
   [visiblePlace, status.anchors]);
   useEffect(() => { onSection(readingPlace); }, [readingPlace, onSection]);
 

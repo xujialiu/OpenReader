@@ -79,7 +79,7 @@ export function chapterEnd(walk: ChapterWalk): number | null {
     const key = `${section}:${start}`;
     let row = known.get(key);
     if (row === undefined) {
-      row = rowOfPlace(rows, (one) => one.target, (one) => one.fragment, { sectionIndex: section, block: start, anchors: inSection })?.row ?? -1;
+      row = rowOfPlace(rows, (one) => one.target, (one) => one.fragment, { sectionIndex: section, block: start, anchorsBySection: anchors })?.row ?? -1;
       known.set(key, row);
     }
     return row;

@@ -590,6 +590,18 @@ describe('a file several rows share, once the page has said where each starts (#
     expect(currentRow(part, { sectionIndex: 0, block: 0, anchors: new Map([['c1', 0], ['c2', 6]]) })).toEqual({ row: 1, precision: 'exact' });
   });
 
+  it('marks the last placed chapter of the preceding file across unlisted pages (#456)', () => {
+    const nav = ['a', 'b', 'missing'].map((id) => ({ id, href: `f.xhtml#${id}`, label: id }));
+    const contents = contentsOf(nav, ['f.xhtml', 'continuation.xhtml', 'more.xhtml']);
+    const anchorsBySection = new Map([[0, new Map([['a', 0], ['b', 3]])]]);
+    for (const sectionIndex of [1, 2]) {
+      expect(currentRow(contents, { sectionIndex, block: 0, anchorsBySection })).toEqual({ row: 1, precision: 'before' });
+    }
+    // Physical position wins even when Contents lists the fragments in another order.
+    anchorsBySection.set(0, new Map([['a', 4], ['b', 1]]));
+    expect(currentRow(contents, { sectionIndex: 2, anchorsBySection })).toEqual({ row: 0, precision: 'before' });
+  });
+
   it('leaves a file one row names as it was, wherever its fragment starts', () => {
     expect(currentRow(book, { sectionIndex: 1, block: 0, anchors: new Map() })).toEqual({ row: 3, precision: 'exact' });
     const lone = contentsOf([{ id: 'a', href: 'f0.xhtml#a', label: 'Chapter I.' }], ['f0.xhtml']);

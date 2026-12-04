@@ -146,7 +146,7 @@ export function SavedHighlights({ document, lookup, bridge, contents, anchors, l
   const location = lookup.selection?.location;
   const exact = location && marks.find((mark) => mark.cfi === location.cfi);
   const active = (location && marks.find((mark) => mark.id === location.inside)) || exact;
-  const rowAt = (section: number, block: number) => currentRow(contents, { sectionIndex: section, block, anchors: anchors.get(section) })?.row;
+  const rowAt = (section: number, block: number) => currentRow(contents, { sectionIndex: section, block, anchorsBySection: anchors })?.row;
   const first = location && rowAt(location.section, location.block);
   const crossesChapter = !!location && first !== rowAt(location.section, location.endBlock);
   const chapter = first === undefined ? `Section ${(location?.section ?? 0) + 1}` : contents.rows[first].label;
