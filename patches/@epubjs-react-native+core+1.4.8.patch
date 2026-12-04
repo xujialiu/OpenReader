@@ -262,7 +262,7 @@ index 86d814d..40c38c3 100644
    const goPrevious = (0, _react.useCallback)(options => {
      webViewInjectFunctions.injectJavaScript(book, `
 diff --git a/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js b/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js
-index 89aee23..d3c5b21 100644
+index 89aee23..23408d6 100644
 --- a/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js
 +++ b/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js
 @@ -1077,7 +1077,16 @@ var _default = exports.default = `
@@ -329,7 +329,18 @@ index 89aee23..d3c5b21 100644
                    "yes" === t.linear
                      ? ((t.prev = function () {
                          let e = t.index;
-@@ -10028,17 +10036,22 @@ var _default = exports.default = `
+@@ -9999,7 +10007,9 @@ var _default = exports.default = `
+               l = Object(s.filterChildren)(t, "ol", !0);
+             return (
+               l && (h = this.parseNavList(l, i)),
+-              { id: i, href: o, label: a, subitems: h, parent: e }
++              // A fragment-only href names the navigation document. Joining it drops the filename (#471).
++              { id: i, href: o, label: a, subitems: h, parent: e,
++                navigationHref: r.startsWith("#") ? this.tocPath.path : undefined }
+             );
+           }
+           parseLandmarks(t) {
+@@ -10028,17 +10038,22 @@ var _default = exports.default = `
              };
            }
            parseNcx(t) {
@@ -363,7 +374,7 @@ index 89aee23..d3c5b21 100644
            }
            ncxItem(t) {
              var e,
-@@ -10962,6 +10975,8 @@ var _default = exports.default = `
+@@ -10962,6 +10977,8 @@ var _default = exports.default = `
              t &&
                this.open(t, this.settings.openAs).catch((e) => {
                  var i = new Error("Cannot load book at " + t);
@@ -795,7 +806,7 @@ index 1d2825a..735a0b2 100644
    const goPrevious = useCallback(options => {
      webViewInjectFunctions.injectJavaScript(book, `
 diff --git a/node_modules/@epubjs-react-native/core/lib/module/epubjs.js b/node_modules/@epubjs-react-native/core/lib/module/epubjs.js
-index f6b746d..6811fcd 100644
+index f6b746d..52829ef 100644
 --- a/node_modules/@epubjs-react-native/core/lib/module/epubjs.js
 +++ b/node_modules/@epubjs-react-native/core/lib/module/epubjs.js
 @@ -1071,7 +1071,16 @@ export default `
@@ -862,7 +873,18 @@ index f6b746d..6811fcd 100644
                    "yes" === t.linear
                      ? ((t.prev = function () {
                          let e = t.index;
-@@ -10022,17 +10030,22 @@ export default `
+@@ -9993,7 +10001,9 @@ export default `
+               l = Object(s.filterChildren)(t, "ol", !0);
+             return (
+               l && (h = this.parseNavList(l, i)),
+-              { id: i, href: o, label: a, subitems: h, parent: e }
++              // A fragment-only href names the navigation document. Joining it drops the filename (#471).
++              { id: i, href: o, label: a, subitems: h, parent: e,
++                navigationHref: r.startsWith("#") ? this.tocPath.path : undefined }
+             );
+           }
+           parseLandmarks(t) {
+@@ -10022,17 +10032,22 @@ export default `
              };
            }
            parseNcx(t) {
@@ -896,7 +918,7 @@ index f6b746d..6811fcd 100644
            }
            ncxItem(t) {
              var e,
-@@ -10956,6 +10969,8 @@ export default `
+@@ -10956,6 +10971,8 @@ export default `
              t &&
                this.open(t, this.settings.openAs).catch((e) => {
                  var i = new Error("Cannot load book at " + t);

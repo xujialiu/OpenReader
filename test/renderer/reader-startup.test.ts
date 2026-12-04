@@ -138,6 +138,29 @@ for (const build of BUILDS) describe(`the installed ${build} Reader startup (#21
     expect(result.posted.find(event => event.type === 'onDisplayError')?.reason).toBeUndefined();
     expect(result.posted.some(event => event.type === 'onReady')).toBe(true);
   });
+  it.each([
+    ['guide.xhtml', true], ['Nav/Guides/guide.xhtml', true], ['Nav/Guides/guide.xhtml', false],
+  ] as const)('resolves a heading in %s with navigation in spine = %s (#471)', async (source, inSpine) => {
+    const spine = ['ch1.xhtml', 'Other/guide.xhtml', ...(inSpine ? [source] : [])];
+    const pack = opf('<itemref idref="c1"/><itemref idref="other"/>' + (inSpine ? '<itemref idref="nav"/>' : ''))
+      .replace('version="2.0"', 'version="3.0"')
+      .replace('</manifest>', '<item id="other" href="Other/guide.xhtml" media-type="application/xhtml+xml"/>' +
+        `<item id="nav" href="${source}" properties="nav" media-type="application/xhtml+xml"/></manifest>`);
+    const nav = '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">' +
+      '<head><title>Guide</title></head><body><nav epub:type="toc"><ol>' +
+      '<li><a href="#first">First</a></li><li><a href="./#first">Directory</a></li>' +
+      '</ol></nav><h1 id="first">First</h1></body></html>';
+    const result = await open(build, archive({
+      'META-INF/container.xml': CONTAINER, 'OEBPS/content.opf': pack, 'OEBPS/ch1.xhtml': CHAPTER,
+      'OEBPS/Other/guide.xhtml': CHAPTER, [`OEBPS/${source}`]: nav,
+    }));
+    expect(result.posted.some(event => event.type === 'onReady')).toBe(true);
+    const toc = result.posted.find(event => event.type === 'onNavigationLoaded')!.toc!;
+    const contents = contentsOf(toc, spine);
+    expect(contents.rows.map(row => [row.label, row.target, row.fragment])).toEqual([
+      ['First', inSpine ? 2 : null, 'first'], ['Directory', null, 'first'],
+    ]);
+  });
   it('resolves NCX chapter links from the navigation file directory (#407)', async () => {
     const spine = ['ch1.xhtml', 'Nav/ch1.xhtml'];
     const pack = opf('<itemref idref="c1"/><itemref idref="c2"/>')
