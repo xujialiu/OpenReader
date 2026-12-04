@@ -233,7 +233,7 @@ function hrefKey(href: string): string {
   // Explicitly local keys keep e.g. ./part:one.xhtml distinct from a URI with scheme "part".
   const rooted = href.startsWith('/');
   const prefix = rooted ? '/./' : './';
-  const local = rooted ? href.slice(1) : href;
+  const local = (rooted ? href.slice(1) : href).replace(/%[a-f\d]{2}/gi, escape => escape.toUpperCase());
   if (!/(?:^|\/)\.{1,2}(?:[/?#]|$)/.test(local)) return prefix + local;
 
   const suffix = local.search(/[?#]/);
