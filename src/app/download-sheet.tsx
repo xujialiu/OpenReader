@@ -224,7 +224,7 @@ export function DownloadContent({ document, title, voice, place, manage, onManag
     const picked = ids.length > 0 && ids.every((id) => selected.has(id));
     const count = progress.get(item.id)?.count ?? 0;
     const failed = !!task?.failed.includes(item.id);
-    const mark = children ? null : markers.get(item.id);
+    const mark = markers.get(item.id);
     // Marked as Contents marks the row being read (#88), on both pages.
     const current = item.id === here;
     // The accent a step further on the marked row, which is a step off the drawer (`accent.ts`).
@@ -239,34 +239,43 @@ export function DownloadContent({ document, title, voice, place, manage, onManag
       <DrawerRowText emphasized={current || children} style={current && { color: ink }}>{name}</DrawerRowText>
       {showCount ? <Text style={styles.count}>{failed ? 'Failed · ' : ''}{count} / {total}</Text> : null}
     </>;
-    if (mark?.kind === 'ring' && task) {
-      return <DrawerRow level={item.depth} marked={current} accessibilityLabel={label}
-        accessory={<DownloadRing colour={ink} fraction={mark.fraction} spinning={mark.spinning} halted={mark.halted} onPress={sweep.guard(() => downloads.toggleChapter(task, item.id))} />}>
-        {words}
-      </DrawerRow>;
-    }
+    const ring = speaks(item) && mark?.kind === 'ring' && task
+      ? <DownloadRing colour={ink} fraction={mark.fraction} spinning={mark.spinning} halted={mark.halted}
+          onPress={sweep.guard(() => downloads.toggleChapter(task, item.id))} />
+      : null;
     const box = done && !manage ? <Icon name="check" color={ink} size={22} />
       : ids.length || !children ? <View style={[styles.circle, { borderColor: picked ? ink : borders.quiet }, picked && { backgroundColor: ink }]}>
         {picked ? <Icon name="check" color={INK.page} size={17} /> : null}
       </View> : <View style={styles.column} />;
-    const row = <DrawerRow level={item.depth} marked={current} onPress={sweep.guard(() => toggle(ids))} disabled={!ids.length}
-      accessibilityRole="checkbox" accessibilityLabel={`${label}${done ? ', downloaded' : summary}`} accessibilityState={{ checked: picked, disabled: !ids.length }}
-      accessory={<>{children && <View style={styles.arrow} />}{box}</>}>
+    const selection = ring && !ids.length ? {} : {
+      onPress: sweep.guard(() => toggle(ids)), disabled: !ids.length, accessibilityRole: 'checkbox' as const,
+      accessibilityState: { checked: picked, disabled: !ids.length },
+    };
+    const row = <DrawerRow level={item.depth} marked={current} {...selection}
+      accessibilityLabel={ring ? label : `${label}${done ? ', downloaded' : summary}`}
+      accessory={<>
+        {children && ring && ids.length > 0 ? box : null}
+        {children && <View style={styles.arrow} />}
+        {children && ring ? <View style={styles.column} /> : ring ?? box}
+      </>}>
       {words}
     </DrawerRow>;
     if (!children) return row;
-    // Keep the disclosure in its accessory slot, outside the accessible checkbox.
+    // The volume's disclosure and its own ring are siblings of any group checkbox.
     return <View style={styles.volume}>
       {row}
-      <Pressable accessibilityRole="button" accessibilityLabel={`${folded ? 'Expand' : 'Collapse'} ${name}`}
-        accessibilityState={{ expanded: !folded }} hitSlop={8} style={[styles.arrow, styles.volumeArrow]}
-        onPress={sweep.guard(() => setCollapsed((was) => {
-          const next = new Set(was);
-          if (next.has(item.id)) next.delete(item.id); else next.add(item.id);
-          return next;
-        }))}>
-        <Icon name={folded ? 'next' : 'down'} color={INK.quiet} size={20} strokeWidth={2} />
-      </Pressable>
+      <View pointerEvents="box-none" style={[styles.volumeControls, !ring && styles.beforeMarker]}>
+        <Pressable accessibilityRole="button" accessibilityLabel={`${folded ? 'Expand' : 'Collapse'} ${name}`}
+          accessibilityState={{ expanded: !folded }} hitSlop={8} style={styles.arrow}
+          onPress={sweep.guard(() => setCollapsed((was) => {
+            const next = new Set(was);
+            if (next.has(item.id)) next.delete(item.id); else next.add(item.id);
+            return next;
+          }))}>
+          <Icon name={folded ? 'next' : 'down'} color={INK.quiet} size={20} strokeWidth={2} />
+        </Pressable>
+        {ring}
+      </View>
     </View>;
   };
 
@@ -343,7 +352,9 @@ const styles = StyleSheet.create({
   empty: { paddingLeft: DRAWER.row.textInset, paddingTop: 12 },
   count: { ...TEXT.footnote, color: INK.quiet },
   volume: { justifyContent: 'center' },
-  volumeArrow: { position: 'absolute', end: DRAWER.row.inset + MARKER_WIDTH + DRAWER.row.gap / 2 },
+  volumeControls: { position: 'absolute', top: 0, bottom: 0, end: 0, paddingStart: 8, paddingEnd: DRAWER.row.inset,
+    flexDirection: 'row', alignItems: 'center', gap: DRAWER.row.gap / 2 },
+  beforeMarker: { end: MARKER_WIDTH + DRAWER.row.gap / 2 },
   arrow: { alignItems: 'center', height: 44, justifyContent: 'center', width: MARKER_WIDTH },
   circle: { alignItems: 'center', borderRadius: 12, borderWidth: 1.5, height: MARKER_WIDTH, justifyContent: 'center', width: MARKER_WIDTH },
   column: { width: MARKER_WIDTH },
