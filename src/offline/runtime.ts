@@ -43,6 +43,8 @@ import {
   type OfflineVoice,
 } from "./model";
 import { createScheduler, PreparationInterrupted } from "./scheduler";
+import { chaptersBySection, remapTask, sameSpine, sectionOnly } from './plan-upgrade';
+import type { OfflineRepository } from './repository';
 import * as pausing from "./pausing";
 import { finishSelection, selectionComplete } from './completion';
 import {
@@ -82,6 +84,7 @@ let expired = false;
 let readingPlays = false;
 let storeError: { message: string; inventoryDocument?: string } | null = null;
 const plans = new Map<string, NarrationPlan>();
+const retainedFallback = new Set<string>();
 const listeners = new Set<() => void>();
 const inventories = new Map<string, VoiceInventory[]>();
 const inventoryJobs = new Map<string, Promise<void>>();
@@ -114,12 +117,14 @@ export interface PreparationRequest {
   document: string;
   section: number;
   points: ChapterMetadata[];
+  locatePreparedText?: boolean;
 }
 let preparation:
   | (PreparationRequest & {
       task: DownloadTask | null;
       settled: Promise<void>;
       saving?: boolean;
+      capture?(chapters: Chapter[]): void;
       resolve(): void;
       reject(error: Error): void;
     })
@@ -159,7 +164,7 @@ function abandonPreparation() {
   const abandoned = preparation;
   preparation = null;
   emit();
-  if (!abandoned.task) debugLog('offline', `Recheck ${shortId(abandoned.document)} section ${abandoned.section} interrupted`);
+  if (!abandoned.task) debugLog('offline', `${abandoned.capture ? 'Navigation recovery' : 'Recheck'} ${shortId(abandoned.document)} section ${abandoned.section} interrupted`);
   abandoned.reject(abandoned.task ? new PreparationInterrupted() : new RecheckInterrupted());
 }
 /** Only the transient Clip and its pending request depend on the configured server or Model (#174). */
@@ -182,22 +187,25 @@ const emit = () => {
   revision++;
   listeners.forEach((listener) => { listener(); });
 };
+// A catalogue upgrade changes the chapter IDs in the durable task snapshot.
+// Take subsequent snapshots after the same IDs have reached the live tasks.
+let taskWrites = Promise.resolve();
+function withTaskState<T>(run: () => Promise<T>): Promise<T> {
+  const job = taskWrites.then(run);
+  taskWrites = job.then(() => {}, () => {});
+  return job;
+}
 async function persist() {
   cancelInactivePreparation();
   if (!loaded) {
     emit();
     return;
   }
-  const snapshot = tasks.map((task) => ({
-    ...task,
-    voice: { ...task.voice },
-    chapters: [...task.chapters],
-    failed: [...task.failed],
-    paused: [...(task.paused ?? [])],
-    writing: [...(task.writing ?? [])],
-  }));
   try {
-    await (await offlineRepository()).catalog.saveTasks(snapshot);
+    await withTaskState(async () => {
+      const repository = await offlineRepository();
+      await repository.catalog.saveTasks(tasks);
+    });
     storeError = null;
   } catch (error) {
     storeError = { message: `Downloads could not be saved: ${String(error)}` };
@@ -703,7 +711,7 @@ let downloadPreparations = 0;
 async function prepareChapter(document: string, chapter: Chapter, task: DownloadTask | null): Promise<void> {
   if (task) downloadPreparations++;
   try {
-    if (task && preparation && !preparation.task && !preparation.saving) abandonPreparation();
+    if (task && preparation && !preparation.task && !preparation.saving && !preparation.capture) abandonPreparation();
     while (preparation) await preparation.settled.catch(() => {});
     if (!foreground) throw task ? new PreparationInterrupted() : new RecheckInterrupted();
     if (task && (!tasks.includes(task) || !['preparing', 'downloading'].includes(task.state)))
@@ -718,36 +726,30 @@ async function prepareChapter(document: string, chapter: Chapter, task: Download
     const started = Date.now();
     const which = `${shortId(document)} chapter ${chapter.id} (section ${section})`;
     if (task) debugLog("download", `preparing ${which}`);
-    let resolve!: () => void;
-    let reject!: (error: Error) => void;
-    const settled = new Promise<void>((yes, no) => { resolve = yes; reject = no; });
-    rendererDocument = document;
-    preparation = {
-      token: ++preparationSerial,
-      document,
-      section,
-      task,
-      settled,
-      resolve,
-      reject,
-      points: plan.chapters
-        .filter((c) => c.section === section && !c.id.startsWith("section-"))
-        .map((c) => ({
-          id: c.id,
-          title: c.title,
-          parent: c.parent,
-          depth: c.depth,
-          section,
-          fragment: c.fragment ?? "",
-        })),
-    };
-    emit();
+    const settled = requestSection(document, section, plan.chapters.filter(c => c.section === section), task);
     await settled.catch((problem: unknown) => {
       if (task) debugLog("download", `preparing ${which} ${problem instanceof PreparationInterrupted ? "waits for the foreground" : "failed"} after ${Date.now() - started} ms: ${describeProblem(problem)}`);
       throw problem;
     });
     if (task) debugLog("download", `prepared ${which} in ${Date.now() - started} ms`);
   } finally { if (task) downloadPreparations--; }
+}
+
+function requestSection(document: string, section: number, chapters: Chapter[], task: DownloadTask | null,
+  capture?: (chapters: Chapter[]) => void): Promise<void> {
+  let resolve!: () => void;
+  let reject!: (error: Error) => void;
+  const settled = new Promise<void>((yes, no) => { resolve = yes; reject = no; });
+  rendererDocument = document;
+  preparation = {
+    token: ++preparationSerial, document, section, task, settled, resolve, reject, capture,
+    locatePreparedText: !!capture,
+    points: chapters.filter(c => !c.id.startsWith('section-')).map(c => ({
+      id: c.id, title: c.title, parent: c.parent, depth: c.depth, section, fragment: c.fragment ?? '',
+    })),
+  };
+  emit();
+  return settled;
 }
 
 let recheckCurrent: RecheckSection | null = null;
@@ -1086,8 +1088,10 @@ export function startDownloads(): () => void {
   rechecks.start();
   if (!loaded && !starting) {
     starting = (async () => {
-      tasks = await (await offlineRepository()).tasks();
-      for (const document of new Set(tasks.map((t) => t.document))) await refreshRecheckHolds(document);
+      await withTaskState(async () => {
+        tasks = await (await offlineRepository()).tasks();
+        for (const document of new Set(tasks.map((t) => t.document))) await refreshRecheckHolds(document);
+      });
       tasks.forEach((task) => {
         task.writing = []; // No request survives a fresh runtime.
         if ((task.state === 'waiting' || task.state === 'queued') && task.error === NETWORK_WAIT_MESSAGE) task.error = null;
@@ -1119,6 +1123,7 @@ export function startDownloads(): () => void {
       if (downloadWatchers > 0) rechecks.start();
       emit();
       // A stopped task's unavailable metadata cannot hold all Downloads at launch.
+      checkRestoredPlans();
       void reconcileStoppedDownloads().catch(reportStore);
       // Only a Download still permitted to go on may start away (#77).
       continueAway();
@@ -1172,6 +1177,7 @@ export function startDownloads(): () => void {
     foreground = value === "active";
     if (foreground) {
       rechecks.retry();
+      checkRestoredPlans();
       expired = false;
       void offlineNative?.endBackground();
       for (const task of tasks)
@@ -1482,10 +1488,86 @@ export async function removeDownloads(document: string): Promise<void> {
   plans.delete(document);
   inventories.delete(document);
   savedVoiceSnapshots.delete(document);
+  retainedFallback.delete(document);
   indexing.delete(document);
   emit();
   kick();
 }
+function epubPlan(document: string): NarrationPlan {
+  const id = asDocumentId(document);
+  if (!id) throw new Error("Invalid document identity.");
+  const file = documentFile(id, "epub");
+  const handle = file.open(FileMode.ReadOnly);
+  try {
+    return navigationPlan(
+      readDocumentNavigation({
+        size: file.size,
+        read: (offset, length) => {
+          handle.offset = offset;
+          return handle.readBytesSync(length);
+        },
+      }),
+    );
+  } finally {
+    handle.close();
+  }
+}
+
+async function upgradePlan(document: string, previous: NarrationPlan, repository: OfflineRepository) {
+  const key = documentKey(document);
+  if (!await repository.catalog.uncheckedSectionPlan(key)) return previous;
+  const recovered = epubPlan(document);
+  if (sectionOnly(recovered)) {
+    // A genuine section-only EPUB is immutable under its content identity.
+    await repository.catalog.recordNavigationChecked(key);
+    return previous;
+  }
+  if (!sameSpine(previous.sections, recovered.sections)) return previous;
+  const rendered = new Map<number, Chapter[]>();
+  const groups = chaptersBySection(recovered);
+  for (const chapter of previous.chapters) {
+    const section = chapter.section!;
+    const group = groups.get(section)!;
+    if (!chapter.prepared || !chapter.textCount || group.length === 1) continue;
+    while (preparation) await preparation.settled.catch(() => {});
+    if (!foreground) throw new PreparationInterrupted();
+    await requestSection(document, section, group, null, parts => rendered.set(section, parts));
+  }
+
+  // Rekey walks a snapshot of chapter IDs. Finish its pass before moving those
+  // IDs, and let any subsequent rekey start with the recovered chapters.
+  const commit = keying.then(() => withTaskState(async () => {
+    const replacements = await repository.catalog.replaceFallbackPlan(key, document, recovered, rendered);
+    if (replacements) for (const task of tasks) {
+      if (task.document === document) remapTask(task, replacements);
+    }
+  }));
+  keying = commit.catch(() => {});
+  await commit;
+  return repository.plan(document);
+}
+
+// A stopped or finished Download may never reach the scheduler. Check only
+// tasks which reference fallback IDs, after launch has released the runners.
+let restoredPlansPending = true;
+function checkRestoredPlans() {
+  if (!restoredPlansPending || !preparationCurrent || !foreground || !downloadWatchers) return;
+  restoredPlansPending = false;
+  void restoreFallbackPlans().catch(error => debugLog('offline', `Download navigation recovery: ${describeProblem(error)}`));
+}
+async function restoreFallbackPlans() {
+  const candidates = new Set(tasks.filter(t => asDocumentId(t.document) &&
+    ownedChapters(t).some(id => id.startsWith('section-'))).map(t => t.document));
+  if (!candidates.size) return;
+  const catalog = (await offlineRepository()).catalog;
+  for (const document of candidates) {
+    if (!foreground || !downloadWatchers) { restoredPlansPending = true; return; }
+    if (!await catalog.uncheckedSectionPlan(documentKey(document))) continue;
+    await loadPlan(document);
+    emit();
+  }
+}
+
 async function loadPlan(
   document: string,
   title?: string,
@@ -1493,27 +1575,25 @@ async function loadPlan(
   if (plans.has(document)) return plans.get(document)!;
   if (!planJobs.has(document)) {
     const job = (async () => {
+      // An explicit retry of a retained plan waits for deletions that took
+      // their ownership decisions under the old IDs.
+      if (retainedFallback.delete(document)) await chapterDeletion;
       const repository = await offlineRepository();
       let plan = await repository.plan(document);
-      if (!plan && title) {
-        const id = asDocumentId(document);
-        if (!id) throw new Error("Invalid document identity.");
-        const file = documentFile(id, "epub");
-        const handle = file.open(FileMode.ReadOnly);
+      if (plan && asDocumentId(document) && sectionOnly(plan)) {
         try {
-          plan = navigationPlan(
-            readDocumentNavigation({
-              size: file.size,
-              read: (offset, length) => {
-                handle.offset = offset;
-                return handle.readBytesSync(length);
-              },
-            }),
-          );
-        } finally {
-          handle.close();
+          plan = await upgradePlan(document, plan, repository);
+        } catch (error) {
+          // The previous plan remains usable, including its normal Recheck if
+          // an old walk produced different text. Reopen or relaunch to retry.
+          retainedFallback.add(document);
+          debugLog('offline', `Retained Download navigation for ${shortId(document)}: ${describeProblem(error)}`);
+          plan = await repository.plan(document);
         }
+      } else if (!plan && title) {
+        plan = epubPlan(document);
         await repository.savePlan(document, plan);
+        if (sectionOnly(plan)) await repository.catalog.recordNavigationChecked(documentKey(document));
         plan = await repository.plan(document);
       }
       if (plan) plans.set(document, plan);
@@ -1525,8 +1605,14 @@ async function loadPlan(
   return planJobs.get(document)!;
 }
 export function requestPlan(document: string, title: string): void {
-  if (plans.has(document) || indexing.get(document)?.state === "preparing")
-    return;
+  if (indexing.get(document)?.state === "preparing") return;
+  if (plans.has(document)) {
+    // Keep the plan of a running pass stable. A later open of a stopped
+    // Download can retry a renderer interruption or a failed transaction.
+    if (!retainedFallback.has(document) || preparation?.document === document ||
+      tasks.some(t => t.document === document && pausing.GOES_ON.includes(t.state))) return;
+    plans.delete(document);
+  }
   indexing.set(document, { title, state: "preparing", count: 0 });
   emit();
   void loadPlan(document, title).then(
@@ -1564,6 +1650,13 @@ async function refreshRecheckHolds(document: string) {
 export function finishPreparation(token: number, chapters: Chapter[]): void {
   const request = preparation;
   if (!request || request.token !== token || request.saving) return;
+  if (request.capture) {
+    request.capture(chapters);
+    preparation = null;
+    request.resolve();
+    emit();
+    return;
+  }
   request.saving = true;
   void (async () => {
     try {

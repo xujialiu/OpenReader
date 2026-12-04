@@ -64,7 +64,7 @@ export interface NavPoint { id: string; title: string; depth: number; parent: st
  * it has any, is read with the entry before it, so every sentence of the section
  * is still prepared, and the entry is returned with nothing to speak, as a cover
  * page is. */
-export function sectionChapters(section: number, blocks: Block[], points: NavPoint[], language: string): Chapter[] {
+export function sectionChapters(section: number, blocks: Block[], points: NavPoint[], language: string, locatePreparedText = false): Chapter[] {
   const ordered = points
     .filter((point): point is NavPoint & { block: number } => point.block !== null)
     .sort((a, b) => a.block - b.block);
@@ -73,12 +73,22 @@ export function sectionChapters(section: number, blocks: Block[], points: NavPoi
     depth: 0, parent: null, block: 0,
   });
   const chapters: Chapter[] = ordered.map(({ block: _, ...point }) => ({ ...point, texts: [] }));
+  let at = 0;
+  function append(block: number, text: string) {
+    while (at + 1 < ordered.length && ordered[at + 1].block <= block) at++;
+    chapters[at].texts.push(text);
+  }
   for (const utterance of segmentNarration(blocks, language)) {
     if (!utterance.speakable) continue;
-    const block = utterance.spans[0].block;
-    let at = 0;
-    while (at + 1 < ordered.length && ordered[at + 1].block <= block) at++;
-    chapters[at].texts.push(utterance.text);
+    if (locatePreparedText) {
+      // Recover the fragment boundary even inside a sentence joined by the
+      // current splitter. The catalogue owns the historical utterance cuts.
+      utterance.spans.forEach((span, i) => {
+        append(span.block, utterance.text.slice(span.textOffset, utterance.spans[i + 1]?.textOffset));
+      });
+    } else {
+      append(utterance.spans[0].block, utterance.text);
+    }
   }
   for (const { block, ...point } of points) if (block === null) chapters.push({ ...point, texts: [] });
   return chapters;

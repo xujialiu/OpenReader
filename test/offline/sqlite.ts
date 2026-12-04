@@ -6,8 +6,8 @@ import {
 } from "../../src/offline/catalog";
 
 /** A real SQLite database. `observe.transaction` is called once per exclusive transaction, for the tests that count them. */
-export function testCatalog(observe?: { transaction?(): void }) {
-  const db = new DatabaseSync(":memory:");
+export function testCatalog(observe?: { path?: string; transaction?(): void }) {
+  const db = new DatabaseSync(observe?.path ?? ":memory:");
   const session: SqlSession = {
     execAsync: async (sql) => {
       db.exec(sql);
