@@ -284,16 +284,14 @@ function fullStop(said: string): string {
  * the WebView are holding would then mean a different sentence, which is drift of
  * the worst kind: silent, and about position rather than time.
  *
- * So the prefix is compared before the longer list is trusted. Text, not object
- * identity — the list is built again from scratch each time — and the same
- * principle as ADR 0008's text anchor: the text is what says whether two
- * locators mean the same place. When the prefix has changed, `carryUtterance`
- * below is what finds each held sentence again in the new list (#46).
+ * Compare the previously reachable prefix. Filling a gap may renumber an
+ * unreachable tail. Identical words in another section still name a different
+ * occurrence, so the prefix and the cursor use the same source identity.
  */
-export function samePrefix(loaded: readonly Utterance[], next: readonly Utterance[]): boolean {
-  if (next.length < loaded.length) return false;
-  for (let at = 0; at < loaded.length; at++) {
-    if (next[at].text !== loaded[at].text) return false;
+export function samePrefix(loaded: Segmented, next: Segmented, end = loaded.utterances.length): boolean {
+  if (next.utterances.length < end) return false;
+  for (let at = 0; at < end; at++) {
+    if (!sameOccurrence(loaded, at, next, at)) return false;
   }
   return true;
 }
@@ -332,16 +330,17 @@ export interface Segmented {
  * ones just reported: `span.block` is an index into its own array.
  */
 export function carryUtterance(at: number, from: Segmented, to: Segmented): number | null {
-  const utterance = from.utterances[at];
-  const span = utterance?.spans[0];
-  const block = span ? from.blocks[span.block] : undefined;
-  if (!utterance || !span || !block) return null;
-  for (let index = 0; index < to.utterances.length; index++) {
-    const candidate = to.utterances[index];
-    const first = candidate.spans[0];
-    if (first && first.start === span.start && candidate.text === utterance.text && to.blocks[first.block]?.id === block.id) {
-      return index;
-    }
-  }
-  return null;
+  const index = to.utterances.findIndex((_, candidate) => sameOccurrence(from, at, to, candidate));
+  return index === -1 ? null : index;
+}
+
+function sameOccurrence(from: Segmented, at: number, to: Segmented, candidate: number): boolean {
+  const held = from.utterances[at];
+  const next = to.utterances[candidate];
+  if (!held || !next || held.text !== next.text) return false;
+  const start = held.spans[0];
+  const other = next.spans[0];
+  if (!start || !other || start.start !== other.start) return false;
+  const block = from.blocks[start.block];
+  return !!block && block.id === to.blocks[other.block]?.id;
 }

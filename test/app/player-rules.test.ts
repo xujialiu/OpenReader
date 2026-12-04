@@ -214,7 +214,7 @@ describe('a section that arrives mid-reading reaches the engine at once (notes/N
     const adopt = within(reading, 'const adopt = useCallback(', '}, [placeOf, restateStop]);');
     // A list that continues the one the engine holds goes over whole, and returns
     // before any `load` is reached.
-    const continued = within(adopt, 'if (samePrefix(held.utterances.slice(0, heldEnd), next)) {', 'return;');
+    const continued = within(adopt, 'if (samePrefix(held, incoming, heldEnd)) {', 'return;');
     expect(continued).toContain('engine?.extend(next);');
     expect(continued).not.toContain('load(');
     // The `load`s left are a renumbering's (#46): at the sentence carried across,

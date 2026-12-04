@@ -846,7 +846,7 @@ export function useReading(
 
     // Text past the old gap could never be queued or fetched. Filling that gap
     // may renumber that unused tail, but must not restart the audible sentence.
-    if (samePrefix(held.utterances.slice(0, heldEnd), next)) {
+    if (samePrefix(held, incoming, heldEnd)) {
       engine?.extend(next);
       // More text may reach the end of the chapter the Sleep Timer waits for.
       restateStop();
