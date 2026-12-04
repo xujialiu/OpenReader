@@ -239,6 +239,17 @@ describe('matchAnchor, when the text says the same thing twice', () => {
     expect(match!.context).toBeGreaterThan(0);
   });
 
+  it('uses context for the last of 10,000 edited copies (#467)', () => {
+    const quote = 'The horse jumped over the fence.';
+    const original = Array.from({ length: 10_000 }, (_, i) => `Marker ${i}. ${quote}`).join(' ');
+    const anchor = createTextAnchor(original, original.lastIndexOf(quote), original.length);
+    const edited = original.replaceAll('jumped', 'leapt');
+    expect(matchAnchor(anchor, edited)).toMatchObject({
+      start: edited.lastIndexOf('The horse'), end: edited.length - 1,
+      agreement: 'aligned', matched: 5 / 6, ambiguous: false,
+    });
+  });
+
   it('reports ambiguity when the context cannot choose either', () => {
     const text = 'He said nothing. He said nothing.';
     const anchor = { exact: 'He said nothing.', prefix: '', suffix: '' };

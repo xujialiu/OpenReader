@@ -51,7 +51,7 @@
  * milliseconds and nothing else. There is no rate in it.
  */
 
-import type { AnchorAgreement, LocatorProblem, Place, PlaceReader, ReadingPlace } from '../core/document';
+import type { AnchorAgreement, LocatorProblem, Place, PlaceReader, ReadingPlace, SearchProblem } from '../core/document';
 import { createLocator, readLocator, resolveReadingPosition } from '../core/document';
 import type { Timestamp } from '../core/providers/types';
 import type { Utterance } from '../core/segmenter';
@@ -422,15 +422,7 @@ export function awaitedSection(position: ReadingPlace, rendered: RenderedSection
 }
 
 /** Why a stored Reading Position did not name an Utterance. */
-export type ResumeFailure =
-  /** The anchor is nowhere in the Blocks reported so far, or nowhere that agrees well enough. */
-  | 'not-found'
-  /** Two places matched equally well and nothing distinguishes them. Refused rather than picked (ADR 0008). */
-  | 'ambiguous'
-  /** The quotation holds no letter or digit — a scene break — so only an exact character match could ever have found it. */
-  | 'anchor-not-matchable'
-  /** The place was found and no Utterance covers it: the Block is there and contributed none. */
-  | 'no-utterance';
+export type ResumeFailure = SearchProblem | 'no-utterance';
 
 /**
  * What a stored Reading Position came to, against the document as it has
@@ -555,6 +547,7 @@ export function resumeSentence(resume: Exclude<Resume, { outcome: 'waiting' }>):
 const LOST_BECAUSE: Readonly<Record<ResumeFailure, string>> = {
   'not-found': 'The sentence this book was left on is not in the text that has rendered.',
   ambiguous: 'The sentence this book was left on appears in more than one place, and nothing here can choose between them.',
+  uncertain: 'The saved wording and surrounding text could not identify one sentence to resume from.',
   'anchor-not-matchable': 'The place this book was left at was not on any words, so there is nothing to find it by.',
   'no-utterance': 'The place this book was left at is on the page and holds nothing that can be read aloud.',
 };

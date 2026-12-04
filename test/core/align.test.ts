@@ -1,11 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import { alignWords, alignWordsToText, type TimedWord } from '../../src/core/align';
+import { alignedTokenSpans, alignWords, alignWordsToText, tokenize, type TimedWord } from '../../src/core/align';
 
 /** The words of `text` in order, as the timestamps slice them. */
 const slices = (text: string, out: { charStart: number; charEnd: number }[]) => out.map((t) => text.slice(t.charStart, t.charEnd));
 
 /** Server words with running times, a tenth of a second each, from `from`. */
 const spoken = (words: string[], from = 0): TimedWord[] => words.map((text, i) => ({ text, start: from + i / 10, end: from + (i + 1) / 10 }));
+
+it('finds overlapping local alignments, trimming both ends to the paired words (#467)', () => {
+  const spans = alignedTokenSpans(['a', 'b', 'a'], tokenize('a gap b a b a'), 2);
+  expect([...spans!]).toEqual([
+    { start: 0, end: 2, paired: 2 },
+    { start: 2, end: 3, paired: 2 },
+    { start: 0, end: 3, paired: 3 },
+    { start: 3, end: 4, paired: 2 },
+    { start: 4, end: 5, paired: 2 },
+    { start: 3, end: 5, paired: 3 },
+  ]);
+});
 
 describe('alignWordsToText', () => {
   it('maps each word onto its character span in the source text', () => {

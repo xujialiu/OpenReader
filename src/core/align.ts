@@ -141,6 +141,61 @@ export function tokenize(text: string): Token[] {
   return tokens;
 }
 
+/**
+ * All minimal source spans that share at least `minimum` tokens in order
+ * with the quotation, using inclusive token indices. Dropping either end of a
+ * minimal span loses a pair. Two alignments inside the same span are one place.
+ *
+ * A streaming semi-local LCS. For every possible left edge s, imagine the
+ * usual LCS table for source[s..end]. In the current column, adding quotation
+ * token i increases the LCS length by one exactly for s <= edges[i]. Thus the
+ * number of edges >= s is the LCS length for that suffix. One array encodes
+ * the column for *all* left edges, without restarting a search at each hit.
+ * Q quotation tokens and B block tokens take O(Q * B) time and O(Q) workspace.
+ * Return null above the work budget so the caller can check contextual evidence.
+ */
+export function alignedTokenSpans(quotation: readonly string[], source: readonly Token[], minimum: number) {
+  if (quotation.length * source.length > MAX_LCS_CELLS) return null;
+  return localLcsSpans(quotation, source, minimum);
+}
+
+function* localLcsSpans(quotation: readonly string[], source: readonly Token[], minimum: number) {
+  if (!quotation.length || minimum < 1 || minimum > Math.min(quotation.length, source.length)) return;
+  const firstRow = new Map<string, number>();
+  for (let i = 0; i < quotation.length; i++) {
+    if (!firstRow.has(quotation[i])) firstRow.set(quotation[i], i);
+  }
+  const edges = new Int32Array(quotation.length).fill(-1);
+  // Keep the same edges in descending order. starts[k-1] is the latest
+  // left edge that still gives k pairs, or -1 when none does.
+  const starts = new Int32Array(quotation.length).fill(-1);
+  for (let end = 0; end < source.length; end++) {
+    const key = source[end].key;
+    const first = firstRow.get(key);
+    if (first === undefined) continue;
+    let carry = end;
+    for (let i = first; i < quotation.length; i++) {
+      // A match takes the diagonal plus one (exchange the two edges).
+      // A mismatch takes max(top, left), leaving the smaller edge in the row.
+      if (key === quotation[i] || carry < edges[i]) {
+        const old = edges[i];
+        edges[i] = carry;
+        carry = old;
+      }
+    }
+    // This column added end and evicted carry. An unchanged start
+    // already qualified at an earlier end and would just widen a previous span.
+    let start = end;
+    for (let i = 0; i < starts.length && start !== carry; i++) {
+      const old = starts[i];
+      starts[i] = start;
+      const paired = i + 1;
+      if (paired >= minimum) yield { start, end, paired };
+      start = old;
+    }
+  }
+}
+
 /** Above this many cells the LCS table is not built; the pairing walks a window instead. */
 const MAX_LCS_CELLS = 4_000_000;
 const GREEDY_WINDOW = 40;

@@ -33,7 +33,7 @@
  * finds the Utterance inside the Block.
  */
 
-import { anchorHasWords, compareMatches, createTextAnchor, matchAnchor, type AnchorAgreement, type AnchorMatch, type TextAnchor } from './anchor';
+import { anchorHasWords, compareMatches, createTextAnchor, searchTextAnchor, type AnchorEvidence, type AnchorAgreement, type AnchorMatch, type TextAnchor } from './anchor';
 import type { DocumentFormat } from './identity';
 import type { Stamp } from './stamp';
 
@@ -126,7 +126,7 @@ export function readingPositionAt(locator: Locator, text: string, start: number,
 /** One candidate place and its own text. For EPUB, a Block: its element CFI and the text the renderer reports for it, verbatim. */
 export interface Place {
   /** Optional matcher for another representation of this text, returning offsets in this place. */
-  match?(anchor: TextAnchor): AnchorMatch | null;
+  match?(anchor: TextAnchor): AnchorEvidence;
   locator: Locator;
   text: string;
 }
@@ -162,6 +162,8 @@ export type SearchProblem =
    * away that ADR 0008 and philosophy rule 1 forbid.
    */
   | 'ambiguous'
+  /** The bounded search could not verify a unique approximate match. */
+  | 'uncertain'
   /** The quotation holds no letter or digit — a scene break, an Utterance that is not Speakable — so only an exact character match could ever have found it. */
   | 'anchor-not-matchable';
 
@@ -225,14 +227,16 @@ export type PositionResolution<P extends Place = Place> =
  */
 export function resolveReadingPosition<P extends Place>(position: ReadingPlace, document: PlaceReader<P>): PositionResolution<P> {
   const candidates = document.at(position.locator);
-  const local = findAnchor(position.anchor, candidates);
+  const local = searchPlaces(position.anchor, candidates);
+  if (local === 'uncertain') return { outcome: 'unresolved', because: 'text-disagreed', search: local };
   if (local) {
     if (local.ambiguous) return { outcome: 'unresolved', because: 'text-disagreed', search: 'ambiguous' };
     return { outcome: 'verified', place: local.place, locator: position.locator, ...found(local.match) };
   }
 
   const because: LocatorProblem = candidates.length ? 'text-disagreed' : 'locator-did-not-resolve';
-  const search = findAnchor(position.anchor, document.places());
+  const search = searchPlaces(position.anchor, document.places());
+  if (search === 'uncertain') return { outcome: 'unresolved', because, search };
   if (!search) return { outcome: 'unresolved', because, search: anchorHasWords(position.anchor) ? 'not-found' : 'anchor-not-matchable' };
   if (search.ambiguous) return { outcome: 'unresolved', because, search: 'ambiguous' };
   return { outcome: 'recovered', place: search.place, locator: search.place.locator, ...found(search.match), because };
@@ -257,10 +261,20 @@ export interface AnchorSearch<P extends Place = Place> {
  * pass over the document's Blocks, paid only on the fallback path.
  */
 export function findAnchor<P extends Place>(anchor: TextAnchor, places: Iterable<P>): AnchorSearch<P> | null {
+  const result = searchPlaces(anchor, places);
+  return result === 'uncertain' ? null : result;
+}
+
+function searchPlaces<P extends Place>(anchor: TextAnchor, places: Iterable<P>): AnchorSearch<P> | 'uncertain' | null {
+  let incomplete = false;
   let best: { place: P; match: AnchorMatch } | null = null;
   let tied = false;
   for (const place of places) {
-    const match = place.match ? place.match(anchor) : matchAnchor(anchor, place.text);
+    const match = place.match ? place.match(anchor) : searchTextAnchor(anchor, place.text);
+    if (match === 'uncertain') {
+      incomplete = true;
+      continue;
+    }
     if (!match) continue;
     if (!best) {
       best = { place, match };
@@ -274,5 +288,6 @@ export function findAnchor<P extends Place>(anchor: TextAnchor, places: Iterable
       tied = true;
     }
   }
+  if (incomplete && best?.match.agreement !== 'exact') return 'uncertain';
   return best ? { ...best, ambiguous: tied || best.match.ambiguous } : null;
 }
