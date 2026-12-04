@@ -44,7 +44,7 @@ vi.mock('expo-file-system', async () => {
       if (options?.intermediates) fs.mkdirSync(dirname(this.path), { recursive: true });
       fs.writeFileSync(this.path, '', { flag: 'wx' });
     }
-    textSync() { return fs.readFileSync(this.path, 'utf8'); }
+    bytesSync() { return fs.readFileSync(this.path); }
     open(mode: 'r' | 'w') {
       const uri = this.uri;
       const fd = fs.openSync(this.path, mode === 'r' ? 'r' : 'r+');
@@ -112,6 +112,16 @@ it('opens the declared package and restores stored and deflated resources at the
     expect(fs.readFileSync(join(documentRoot, 'publication', name))).toEqual(bytes);
     fs.rmSync(documentRoot, { recursive: true });
   }
+});
+
+it('opens a publication whose container is UTF-16 (#469)', async () => {
+  const contents = '<container><rootfile full-path="book.opf"/></container>';
+  fs.writeFileSync(fileURLToPath(archive.uri), zip([
+    { name: 'META-INF/container.xml', data: Buffer.from('\uFEFF' + contents, 'utf16le') },
+    { name: 'book.opf', data: utf8(packageText) },
+  ]));
+  const uri = await prepareEpubPublication(id, archive);
+  expect(fs.readFileSync(new URL(uri), 'utf8')).toBe(packageText);
 });
 
 it('bounds ZIP directory reads, payload reads and inflated writes and gives the UI a turn during extraction', async () => {

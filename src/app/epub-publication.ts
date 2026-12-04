@@ -1,6 +1,7 @@
 import { Directory, File, FileMode, Paths, type FileHandle } from 'expo-file-system';
 import { Inflate } from 'fflate';
 
+import { decodeEpubText } from '../core/document/epub-text';
 import { asDocumentId, type DocumentId } from '../core/document/identity';
 import { containerPackagePath } from '../core/document/navigation';
 import { memberDataOffset, iterateZipDirectory, type ArchiveBytes, type LocatedZipMember } from '../core/document/zip';
@@ -108,7 +109,7 @@ async function extract(archive: ArchiveBytes, member: LocatedZipMember, handle: 
 function packagePath(directory: Directory, names: Set<string>) {
   const container = new File(directory, CONTAINER);
   if (!names.has(CONTAINER) || container.size > 8 * 1024 * 1024) throw new Error('Missing or oversized EPUB container metadata.');
-  return containerPackagePath(container.textSync(), name => names.has(name));
+  return containerPackagePath(decodeEpubText(container.bytesSync()), name => names.has(name));
 }
 
 async function filesOnDisk(directory: Directory, archive: ArchiveBytes, yieldIfBusy: () => Promise<void>) {

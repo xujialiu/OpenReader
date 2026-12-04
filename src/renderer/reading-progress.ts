@@ -1,5 +1,6 @@
 import { Parser } from 'htmlparser2';
 import { strFromU8 } from 'fflate';
+import { decodeEpubText } from '../core/document/epub-text';
 import { matchAnchor, readLocator, type ReadingPlace } from '../core/document';
 import { readArchiveMember, resolveArchivePath } from '../core/document/cover';
 import { readDocumentPackage } from '../core/document/navigation';
@@ -14,7 +15,7 @@ export type SectionLength = { path: string; length: number };
 
 function markup(archive: ArchiveBytes, member?: LocatedZipMember): string {
   if (!member) throw new Error('Missing spine section.');
-  return strFromU8(readArchiveMember(archive, member, 32 * 1024 * 1024));
+  return decodeEpubText(readArchiveMember(archive, member, 32 * 1024 * 1024));
 }
 
 function stylesIn(archive: ArchiveBytes, members: Map<string, LocatedZipMember>) {

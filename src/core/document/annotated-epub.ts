@@ -1,4 +1,5 @@
 import { Zip, ZipDeflate, ZipPassThrough, strToU8, type ZipInputFile } from 'fflate';
+import { decodeEpubText } from './epub-text';
 import { annotateChapter } from './annotated-chapter';
 import { readArchiveMember } from './cover';
 import { readDocumentNavigation, readDocumentPackage } from './navigation';
@@ -34,9 +35,7 @@ export async function writeAnnotatedEpub(archive: ArchiveBytes, marks: SavedHigh
     const selected = byPath.get(name);
     if (selected) {
       const bytes = readArchiveMember(archive, member, 32 * 1024 * 1024);
-      const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le'
-        : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8';
-      const source = new TextDecoder(encoding, { fatal: true }).decode(bytes)
+      const source = decodeEpubText(bytes, { fatal: true })
         .replace(/^(<\?xml\s+[^?]*?encoding\s*=\s*["'])[^"']+/i, '$1UTF-8');
       const fragments = chapters.filter(c => c.section === selected[0].section && c.fragment).map(c => c.fragment);
       const changed = annotateChapter(source, selected, fragments, epub3);

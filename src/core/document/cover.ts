@@ -1,6 +1,7 @@
 /** Read only the container, package and cover members; never inflate a whole EPUB. */
 import { DOMParser, type Document as XmlDocument, type Element as XmlElement } from '@xmldom/xmldom';
 import { inflateSync, strFromU8 } from 'fflate';
+import { decodeEpubText } from './epub-text';
 import { memberDataOffset, readZipDirectory, type ArchiveBytes, type LocatedZipMember } from './zip';
 
 export interface DocumentCover { bytes: Uint8Array; extension: 'jpg' | 'png' | 'webp' | 'gif'; }
@@ -10,7 +11,7 @@ const elements = (doc: XmlDocument, local: string): XmlElement[] =>
   Array.from(doc.getElementsByTagName('*')).filter((node) => node.localName === local);
 
 function xml(bytes: Uint8Array): XmlDocument {
-  const text = strFromU8(bytes);
+  const text = decodeEpubText(bytes);
   if (/<!DOCTYPE|<!ENTITY/i.test(text)) throw new Error('Cover metadata contains a document type.');
   return new DOMParser({ onError: (level, message) => { if (level !== 'warning') throw new Error(message); } })
     .parseFromString(text, 'application/xml');
@@ -32,6 +33,15 @@ export function resolveArchivePath(base: string, href: string): string {
     else parts.push(part);
   }
   return parts.join('/');
+}
+
+/** OCF full-path is a member name. Accept URI escapes only when the literal member is absent. */
+export function resolvePackagePath(root: string, hasMember: (path: string) => boolean): string {
+  if (hasMember(root)) return root;
+  // In full-path, '#' and '?' belong to the filename even in an otherwise escaped path.
+  const decoded = resolveArchivePath('', root.replace(/[?#]/g, character => encodeURIComponent(character)));
+  if (!hasMember(decoded)) throw new Error(`Document metadata is missing: ${root}`);
+  return decoded;
 }
 
 export function readArchiveMember(archive: ArchiveBytes, member: LocatedZipMember, limit: number): Uint8Array {
@@ -56,7 +66,7 @@ export function readDocumentCover(archive: ArchiveBytes): DocumentCover | null {
   const roots = elements(container, 'rootfile');
   const root = roots.find((item) => item.getAttribute('media-type') === 'application/oebps-package+xml') ?? roots[0];
   if (!root) return null;
-  const packagePath = resolveArchivePath('', root.getAttribute('full-path') ?? '');
+  const packagePath = resolvePackagePath(root.getAttribute('full-path') ?? '', path => members.has(path));
   const pack = xml(read(packagePath, XML_LIMIT));
   const items = elements(pack, 'item');
   const coverId = elements(pack, 'meta').find((meta) => meta.getAttribute('name') === 'cover')?.getAttribute('content');

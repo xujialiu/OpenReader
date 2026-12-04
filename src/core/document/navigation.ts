@@ -1,7 +1,8 @@
 import { DOMParser, ParseError, type Element, type Document } from '@xmldom/xmldom';
 import { strFromU8 } from 'fflate';
+import { decodeEpubText } from './epub-text';
 import { fragmentOf } from './contents';
-import { readArchiveMember, resolveArchivePath } from './cover';
+import { readArchiveMember, resolveArchivePath, resolvePackagePath } from './cover';
 import { readZipDirectory, type ArchiveBytes } from './zip';
 
 export interface ChapterMetadata {
@@ -29,11 +30,7 @@ function metadataXml(text: string) {
 export function containerPackagePath(text: string, hasMember: (path: string) => boolean): string {
   const root = elements(metadataXml(text), 'rootfile')[0]?.getAttribute('full-path');
   if (!root) throw new Error('The EPUB does not name its package.');
-  if (hasMember(root)) return root;
-  // In full-path, '#' and '?' belong to the filename even in an otherwise escaped path.
-  const decoded = resolveArchivePath('', root.replace(/[?#]/g, character => encodeURIComponent(character)));
-  if (!hasMember(decoded)) throw new Error(`Document metadata is missing: ${root}`);
-  return decoded;
+  return resolvePackagePath(root, hasMember);
 }
 
 /** Read the spine independently of the optional table of contents. */
@@ -42,7 +39,7 @@ export function readDocumentPackage(archive: ArchiveBytes) {
   const readText = (path: string) => {
     const member = members.get(path);
     if (!member) throw new Error(`Document metadata is missing: ${path}`);
-    return strFromU8(readArchiveMember(archive, member, 8 * 1024 * 1024));
+    return decodeEpubText(readArchiveMember(archive, member, 8 * 1024 * 1024));
   };
   const read = (path: string) => metadataXml(readText(path));
   const packPath = containerPackagePath(readText('META-INF/container.xml'), path => members.has(path));
