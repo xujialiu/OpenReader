@@ -28,8 +28,9 @@ free distribution.
 
 Preparing all three belongs to an explicit request to upload. An ordinary app
 change, simulator check or local installation does not upload three copies.
-Uploading does not itself authorize public testing, submission or release;
-each remains the author's decision.
+Every upload sends the free test copy to the existing public TestFlight group.
+Testers can install it once Apple clears it for external testing. The author
+decides when to submit the store copy and when to release it on the App Store.
 
 All three are the same app on the device: installing one replaces another
 rather than adding a second app. Documents, settings, credentials, Reading

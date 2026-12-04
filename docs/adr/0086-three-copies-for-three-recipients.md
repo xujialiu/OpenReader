@@ -29,7 +29,7 @@ use its Version. Parity has no meaning.
 | Role | Build Number | App purchases | Debug Mode | Settings role suffix | Distribution |
 | --- | --- | --- | --- | --- | --- |
 | Formal | `N` | Trial and Unlock | Off | None | App Review and App Store, by owner decision |
-| Free test | `N + 1` | No purchase capability | Off | `-free` | Public TestFlight testing, by owner decision |
+| Free test | `N + 1` | No purchase capability | Off | `-free` | External TestFlight group `public` on every authorized upload |
 | Debug | `N + 2` | No purchase capability | On | `-debug` | Internal `owner` only; local install also allowed |
 
 The owner explicitly chose this next set, which has not been uploaded by
@@ -89,12 +89,13 @@ place, the owner chose to keep this one and to install the Debug copy from
 TestFlight by hand. The formal and free copies therefore reach the author's
 TestFlight too; the Debug copy, highest of each set, is the one to install.
 
-Public testing, App Review submission and App Store release remain separate
-owner decisions. TestFlight's What to Test names each role and allowed use;
-never choose the highest/newest upload as the App Store candidate. App
-Review here means review of an App Store version; the free copy may separately
-undergo TestFlight Beta App Review before public testing. That does not make
-it eligible for App Store submission. Debug remains internal-only.
+Every authorized upload includes placing its free test build in the existing
+external TestFlight group `public` (#476). Match the processed Apple build ID
+to `N + 1`, verify group membership and record the external testing state.
+Apple may require TestFlight Beta App Review before testers can install it.
+Each copy’s What to Test names its role. App Store submission selects the
+formal build `N`; publication on the App Store requires the owner’s release
+decision. Debug stays internal.
 
 On a partial failure, stop, retain every attempted identity and actual state
 in the run notes and owner receipt, and ask the owner whether to retry or

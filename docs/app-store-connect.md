@@ -38,7 +38,7 @@ saved reference values. Upload history belongs in notes and the confirmed
   before changing group assignments. Internal `owner` distributes
   automatically and cannot be switched to manual (neither its Settings tab
   nor the API allows it), so it receives every upload; the owner installs
-  the Debug copy by hand. `public` receives only owner-selected free test copies.
+  the Debug copy by hand. Each authorized Upload Set adds its free test copy to `public`.
 - The Team key OpenReader README badge has the Developer role, which is
   read-only for TestFlight builds/external groups, not globally read-only.
   The key does not expire and its role cannot be edited.
@@ -61,6 +61,12 @@ saved reference values. Upload history belongs in notes and the confirmed
   returned build ID. The build's `betaGroups` relationship supports assignment
   and removal, not GET-related: requesting `/v1/builds/{build}/betaGroups`
   returns 403. The badge script uses the supported group filter.
+
+## Add the free test copy to public
+
+1. From the processed Upload Set, match the iOS version, free build number (formal base + 1), Apple build ID and free-role What to Test. In OpenReader’s TestFlight tab, open External Testing → `public`. Use the group filter above to check whether that build ID is already assigned.
+2. If missing, choose Add Builds and select that exact free build. Complete What to Test and use Submit Review or Start Testing as offered by Apple. On retry, an existing assignment or pending Beta App Review is enough to continue with readback. Preserve the public link settings and earlier build memberships. [Apple’s external testing guide](https://developer.apple.com/help/app-store-connect/test-a-beta-version/invite-external-testers/)
+3. Query the group-filtered build list again. Check that it contains the free build ID and excludes this set’s formal and Debug IDs. Read the free build’s external testing state separately. Include its version, build number, group membership and actual state in the release receipt. When the build is assigned and review is pending, record both facts. Testing establishes availability.
 
 ## Metadata and review
 

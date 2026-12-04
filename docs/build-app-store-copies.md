@@ -95,5 +95,6 @@ Never replace a failed role with another artifact or reuse an accepted number.
 
 For Apple fields, What to Test API details and group setup, read
 [App Store Connect reference](app-store-connect.md). Return to the main guide
-for processing, ledger, tag, owner receipt and publication gates. This branch
-does not authorize public testing, App Store submission or release.
+after export to confirm processing, route the free build to `public`, record the ledger
+and tag, and deliver the owner receipt. The main guide governs App Store submission
+and release.

@@ -6,7 +6,7 @@ When the owner asks to increase the release version, for example
 `发布版本+0.0.1`, apply the requested increment, upload the three-copy set and
 submit its formal copy for App Store review. This request is the explicit
 upload and submission decision; do not ask again which stage to reach. Keep
-manual release and treat public testing as a separate decision.
+manual App Store release. Each authorized upload includes adding its free test build to the existing external TestFlight group `public`.
 
 Proceed only for an explicit owner upload or submission request, after current
 source, Apple identities, signing and group routing pass the checks below. The
@@ -26,8 +26,8 @@ before starting it.
 The requested upload/submission also authorizes its necessary identity
 commit, `main`/tag pushes and release records. Complete those actions without
 asking again whether to continue. Ask when a new owner decision changes the
-scope; uploading alone still authorizes no submission, public testing or
-App Store release. Keep the three-copy Upload Set and exact formal-build
+scope. App Store submission follows the requested stage, and publication on
+the App Store requires the owner’s release decision. Keep the three-copy Upload Set and exact formal-build
 selection rules below.
 
 ## Prepare and upload
@@ -48,8 +48,8 @@ selection rules below.
    all three roles' release configuration before building.
 3. **Know where the copies go.** Internal `owner` receives every copy as soon
    as Apple processes it; that setting cannot be turned off, and the owner
-   installs the Debug copy from TestFlight by hand. External `public` receives
-   a build only when one is added to it. For signing/API/group setup, read
+   installs the Debug copy from TestFlight by hand. Each Upload Set sends its free test copy (formal base + 1, purchases off,
+   Debug Mode off) to external `public`. For signing/API/group setup, read
    [App Store Connect reference](app-store-connect.md) before starting
    [the archive/upload branch](build-app-store-copies.md), whose export step
    uploads.
@@ -57,8 +57,10 @@ selection rules below.
    with a fresh native tree and matching role at every step. Inspect actual
    native/embedded identity and purchase presence before exporting. Read each
    accepted build and its processing state from Apple, and label each one's
-   What to Test with its role and permitted use. Public testing
-   remains separately approved. On partial failure, stop, record/report below
+   What to Test with its role and permitted use. Once the free build is processed,
+   assign its exact Apple build ID to `public` and complete any required TestFlight
+   Beta App Review submission using the [group routing steps](app-store-connect.md#add-the-free-test-copy-to-public).
+   Read back membership and external testing state. On a retry, continue from Apple’s current state. On partial failure, stop, record/report below
    and ask the owner whether to retry or rebuild; preserve identities/roles.
 5. **Tag the complete set.** After all three are verified and processed, check
    `git show "${RELEASE_COMMIT}:src/build/app-version.ts"` has the uploaded identity and no
@@ -80,7 +82,7 @@ selection rules below.
    failed, containing:
    - exact `X.Y.Z (N)` and formal/free/Debug identity;
    - purchase presence, Debug Mode and permitted channel;
-   - observed upload/processing state and TestFlight group/App Store review state;
+   - observed upload/processing state, TestFlight groups, external testing state for the free build, and App Store review state;
    - source commit and any incomplete-set or artifact-mismatch warning.
 
    End by naming the **one exact formal build eligible for App Store review**
@@ -88,12 +90,10 @@ selection rules below.
    If verification is incomplete, say no build is cleared for submission.
    Completion requires the receipt and confirmed ledger rows to match the
    artifacts and Apple's answers; “all uploaded” or “choose the latest” fails
-   that check. Uploading alone authorizes no public testing, submission or release.
+   that check. If the free build is assigned and awaiting TestFlight review, record
+   both facts. Report it as available to external testers only when Apple shows Testing.
 
-## Publish only on the owner's explicit decision
-
-- **Public testing:** use the free copy; TestFlight Beta App Review is separate
-  from App Store version review. Keep Debug internal-only.
+## App Store submission and release
 - **App Store submission:** read [metadata and review](app-store-connect.md#metadata-and-review)
   for fields, screenshots, the review key and reuse of review-flow evidence.
   Select the exact formal build from the confirmed ledger and recheck
