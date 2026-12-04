@@ -140,7 +140,7 @@ describe('a Contents row that names a fragment (#307)', () => {
     const source = './Nav/Guides/guide.xhtml';
     const book = await open(['Other/guide.xhtml', source]);
     const row = contentsOf([{
-      id: 'second', label: 'Second', href: 'Nav/Guides/#pgepubid00028', navigationHref: source,
+      id: 'second', label: 'Second', href: source + '#pgepubid00028',
     }], book.reading.status.spineHrefs).rows[0];
     await book.press(row);
     expect(world.displays.at(-1)).toBe('./Nav/Guides/guide.xhtml#pgepubid00028');

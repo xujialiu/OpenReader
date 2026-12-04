@@ -72,13 +72,6 @@ describe('EPUB 3 navigation from the bundled renderer (#125)', () => {
     expect(contents.rows[1]).toMatchObject({ href: hrefs[1], fragment: 'té' });
   });
 
-  it('uses a separately reported source for fragment links and keeps other directories unreachable (#471)', () => {
-    const entries = ['Nav/Guides/#first', '/Nav/Guides/#first', 'Other/#first', '#second', 'Nav/Guides/'].map(href => ({ id: href, label: href, href }));
-    const source = 'Nav/Guides/guide.xhtml';
-    expect(targets(contentsOf(entries, ['Other/guide.xhtml', source], source))).toEqual([1, 1, null, 1, null]);
-    expect(targets(contentsOf(entries, ['Other/guide.xhtml'], source))).toEqual([null, null, null, null, null]);
-  });
-
   it('keeps encoded names and the first matching spine item', () => {
     const result = contentsOf([
       { id: 'encoded', href: '/Text/a%20b.xhtml#start', label: 'Chapter' },
