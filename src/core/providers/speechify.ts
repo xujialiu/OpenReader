@@ -193,7 +193,11 @@ export function splitForSpeechify(text: string, max = MAX_INPUT_CHARS): { text: 
         }
       }
     }
-    if (cut < 1) cut = max;
+    if (cut < 1) {
+      cut = window.length;
+      if (/[\uD800-\uDBFF]$/.test(window) && /[\uDC00-\uDFFF]/.test(text[offset + cut])) cut--;
+      if (!cut) throw new RangeError('Speechify input limit cannot fit one character.');
+    }
     pieces.push({ text: window.slice(0, cut), offset });
     offset += cut;
   }

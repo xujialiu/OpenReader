@@ -100,3 +100,11 @@ describe('LANGUAGE_NAMES', () => {
     }
   });
 });
+
+it('keeps double quotes inside Hebrew abbreviations (#441)', () => {
+  for (const text of ['ספר תנ"ך חדש', 'ספר תנ״ך חדש', 'ספר תָנָ"ך חדש']) {
+    expect(countWords(text)).toBe(icuWords(text));
+    expect(fishLanguageHint(text, 'he')).toBe('[Speak in Hebrew] ');
+  }
+  for (const text of ['a"b', 'א"b', 'b"א']) expect(countWords(text)).toBe(2);
+});

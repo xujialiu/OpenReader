@@ -397,3 +397,10 @@ describe('fallback notes', () => {
     expect(result.note).toMatch(/without word timestamps/);
   });
 });
+
+it('passes a plain-speech rate limit to Download for bounded retry (#438)', async () => {
+  const fetchImpl = vi.fn().mockResolvedValueOnce(new Response('', { status: 404 }))
+    .mockResolvedValueOnce(new Response('', { status: 429 }));
+  await expect(provider(fetchImpl).synthesize('Hi', opts)).rejects.toMatchObject({ kind: 'rate-limit', retriable: true });
+  expect(fetchImpl).toHaveBeenCalledTimes(2);
+});

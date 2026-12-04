@@ -1,3 +1,4 @@
+import { SynthesisError } from './errors';
 import type { SynthesisResult } from './types';
 
 /**
@@ -56,7 +57,7 @@ export function pcmSeconds(bytes: number, sampleRate: number): number {
 const essenceOf = (contentType: string | null | undefined): string => (contentType ?? '').split(';')[0].trim().toLowerCase();
 
 /** The media types that name raw samples rather than a container. `audio/L16` is the registered one (RFC 2586); the rest are what servers write in practice. */
-const PCM_TYPES = new Set(['audio/l16', 'audio/pcm', 'audio/x-pcm', 'audio/raw']);
+const PCM_TYPES = new Set(['audio/pcm', 'audio/x-pcm', 'audio/raw']);
 
 /** `audio/L16;rate=16000` — the one parameter that changes how the samples must be played. */
 function declaredRate(contentType: string | null | undefined): number | null {
@@ -117,6 +118,26 @@ export function sniffContainer(bytes: Uint8Array): string | null {
   return null;
 }
 
+/** RFC 2586 samples are interleaved and big endian. Playback stores little-endian mono. */
+function l16Mono(bytes: Uint8Array<ArrayBuffer>, contentType: string | null | undefined): Uint8Array<ArrayBuffer> {
+  const parameter = /;\s*channels\s*=\s*([^;]*)/i.exec(contentType ?? '');
+  const value = parameter?.[1].trim();
+  const count = value?.replace(/^"(.*)"$/, '$1') ?? '1';
+  if (!/^0*[12]$/.test(count)) throw new SynthesisError('decode-failed', 'Unsupported L16 channel count.');
+  const channels = Number(count);
+  const frameBytes = channels * 2;
+  if (bytes.length % frameBytes) throw new SynthesisError('decode-failed', 'Incomplete L16 audio frame.');
+  const source = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const mono = new Uint8Array(bytes.length / channels);
+  const output = new DataView(mono.buffer);
+  for (let i = 0; i < bytes.length; i += frameBytes) {
+    const left = source.getInt16(i);
+    const sample = channels === 1 ? left : Math.round((left + source.getInt16(i + 2)) / 2);
+    output.setInt16(i / channels, sample, true);
+  }
+  return mono;
+}
+
 /**
  * What a reply's bytes are. PCM is what every provider here asks its server
  * for, so PCM is the answer unless something says otherwise, in this order:
@@ -139,6 +160,7 @@ export function readClip(bytes: Uint8Array<ArrayBuffer>, contentType?: string | 
   if (container) return encoded(container);
 
   const essence = essenceOf(contentType);
+  if (essence === 'audio/l16') return { audio: 'pcm', samples: l16Mono(bytes, contentType), sampleRate: declaredRate(contentType) ?? PCM_SAMPLE_RATE };
   if (PCM_TYPES.has(essence)) return pcm(declaredRate(contentType) ?? PCM_SAMPLE_RATE);
   // `application/octet-stream` is "some bytes", which is no declaration at all
   if (essence.startsWith('audio/')) return encoded(essence);

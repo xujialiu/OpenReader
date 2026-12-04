@@ -265,3 +265,19 @@ describe('a Download prepares the same Blocks as the Reading', () => {
     expect(reading).toEqual(['Chapter 1:\nNightmare Begins', 'The list:', 'lower cost', 'faster startup']);
   });
 });
+
+it('ignores hidden breaks and keeps visible breaks in Reading and Download (#473)', async () => {
+  const { page, section } = open('<p>note<br style="display:none"/>book</p><p>line<br/>two</p>');
+  expect(page.blocks(section).map(block => block.text)).toEqual(['notebook', 'line\ntwo']);
+  expect((await page.prepare(3)).blocks.map((block: { text: string }) => block.text)).toEqual(['notebook', 'line\ntwo']);
+});
+
+it.each([['»', '«'], ['«', '»'], ['„', '“']])('keeps German %s dialogue and its closing mark together (#475)', async (left, right) => {
+  const first = left + 'Ich komme.' + right;
+  const { page, section } = open('<p>' + first + ' Er stand auf.</p>');
+  const blocks = page.blocks(section);
+  const sentences = segmentDocument(blocks, 'de-DE');
+  expect(sentences.map(u => u.text)).toEqual([first, 'Er stand auf.']);
+  expect(utteranceAt(sentences, ['paragraph'], 'paragraph', first.length - 1)).toBe(0);
+  expect(sectionChapters(3, (await page.prepare(3)).blocks, [], 'de-DE')[0].texts).toEqual([first, 'Er stand auf.']);
+});

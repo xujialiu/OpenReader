@@ -130,3 +130,12 @@ describe('readClip', () => {
     expect(readClip(new Uint8Array(0))).toEqual({ audio: 'pcm', samples: new Uint8Array(0), sampleRate: PCM_SAMPLE_RATE });
   });
 });
+
+it('downmixes stereo L16 in network byte order to little-endian mono frames (#439)', () => {
+  // (+16384, 0), then (-16384, 0) give +8192 and -8192.
+  const frames = Uint8Array.of(0x40, 0, 0, 0, 0xc0, 0, 0, 0);
+  expect(readClip(frames, 'audio/L16;rate=16000;channels="2"')).toEqual({
+    audio: 'pcm', sampleRate: 16000, samples: Uint8Array.of(0, 0x20, 0, 0xe0),
+  });
+  expect(() => readClip(frames.subarray(0, 6), 'audio/L16;channels=2')).toThrow(/frame/i);
+});

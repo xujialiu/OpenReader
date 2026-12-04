@@ -751,3 +751,30 @@ describe('a server that cannot be reached is named (#280)', () => {
     expect(fetchImpl).toHaveBeenCalledOnce();
   });
 });
+
+it('rejects unrelated discovery JSON when no speech route exists (#436)', async () => {
+  const fetchImpl = vi.fn(async (url: string) => url.endsWith('/models')
+    ? Response.json({ message: 'No route' })
+    : notFound());
+  await expect(provider(fetchImpl).checkConnection!()).rejects.toThrow(/nothing at .* answers/);
+  expect(fetchImpl.mock.calls.map(([url]) => new URL(url).pathname))
+    .toEqual(['/v1/models', '/v1/audio/voices', '/v1/audio/speech']);
+});
+
+it('retries the first MP3 fallback in the active format (#437)', async () => {
+  const fetchImpl = vi.fn().mockResolvedValueOnce(new Response('', { status: 422 }))
+    .mockResolvedValueOnce(new Response('', { status: 503 })).mockResolvedValueOnce(mp3());
+  await expect(provider(fetchImpl).synthesize('Hi', opts)).resolves.toMatchObject({ audio: 'encoded' });
+  expect(fetchImpl.mock.calls.map((_, i) => formatOf(fetchImpl, i))).toEqual(['pcm', 'mp3', 'mp3']);
+});
+
+it('reports the final fallback error and only remembers a successful format (#437)', async () => {
+  const fetchImpl = vi.fn().mockResolvedValueOnce(new Response('', { status: 422 }))
+    .mockImplementation(async () => new Response('', { status: 503 }));
+  const p = provider(fetchImpl);
+  await expect(p.synthesize('One', opts)).rejects.toThrow(/503/);
+  expect(fetchImpl.mock.calls.map((_, i) => formatOf(fetchImpl, i))).toEqual(['pcm', 'mp3', 'mp3', 'mp3']);
+  fetchImpl.mockResolvedValueOnce(samples(0, 0));
+  await p.synthesize('Two', opts);
+  expect(formatOf(fetchImpl, 4)).toBe('pcm');
+});

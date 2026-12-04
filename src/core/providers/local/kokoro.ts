@@ -75,12 +75,12 @@ function createKokoroProvider(rawBaseURL: string, deps: LocalEngineDeps): TTSPro
   // that is a different problem from the server being down, and the owner is
   // told so ("rejected the credentials") instead of being sent to Docker.
   // A 5xx is the server's passing failure, which a synthesis asks again (#237, ADR 0084).
-  const statusError = (what: string, status: number): SynthesisError =>
-    status === 401 || status === 403
-      ? new SynthesisError('auth', `${what}: the server rejected the credentials (${status})`)
-      : status >= 500
-        ? new ServerError(status, `${what} returned ${status}`)
-        : new SynthesisError('unknown', `${what} returned ${status}`);
+  function statusError(what: string, status: number): SynthesisError {
+    if (status === 401 || status === 403) return new SynthesisError('auth', `${what}: the server rejected the credentials (${status})`);
+    if (status === 429) return new SynthesisError('rate-limit', `${what}: rate limited (429)`);
+    if (status >= 500) return new ServerError(status, `${what} returned ${status}`);
+    return new SynthesisError('unknown', `${what} returned ${status}`);
+  }
   const pause = deps.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const call = async (path: string, init: RequestInit): Promise<Response> => {
     const headers = { ...(deps.headers ?? {}), ...((init.headers as Record<string, string> | undefined) ?? {}) };

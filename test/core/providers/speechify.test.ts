@@ -574,3 +574,12 @@ describe('createSpeechifyProvider', () => {
     });
   });
 });
+
+it('sends complete supplementary characters at the request limit (#440)', async () => {
+  const prefix = '甲'.repeat(MAX_INPUT_CHARS - 1);
+  const text = prefix + '𠮷乙。';
+  const fetchImpl = vi.fn(async () => reply([]));
+  await provider(fetchImpl).synthesize(text, AKARI);
+  expect([call(fetchImpl, 0).body.input, call(fetchImpl, 1).body.input]).toEqual([prefix, '𠮷乙。']);
+  expect(splitForSpeechify(text)[1].offset).toBe(prefix.length);
+});

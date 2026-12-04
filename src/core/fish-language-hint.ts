@@ -44,6 +44,7 @@ export const HINT_WORDS = 4;
 /** Scripts written without spaces, counted one letter per word: the owner's choice for Chinese, Japanese and Korean (#23). */
 const PER_LETTER = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
 const LETTER = /\p{L}/u;
+const hebrewLetter = (ch?: string) => !!ch && LETTER.test(ch) && /\p{Script=Hebrew}/u.test(ch);
 const MARK = /\p{M}/u;
 const DIGIT = /\p{Nd}/u;
 const WORD = /[\p{L}\p{M}\p{N}_\u203F\u2040\u2054\uFE33\uFE34\uFE4D-\uFE4F\uFF3F]/u;
@@ -98,6 +99,14 @@ export function countWords(text: string, limit = Number.POSITIVE_INFINITY): numb
       continue;
     }
     if (inWord) {
+      // Hebrew_Letter × Double_Quote × Hebrew_Letter (UAX #29 WB7b/c).
+      if (ch === '"') {
+        let left = i - 1;
+        let right = i + 1;
+        while (left >= 0 && MARK.test(chars[left])) left--;
+        while (right < chars.length && MARK.test(chars[right])) right++;
+        if (hebrewLetter(chars[left]) && hebrewLetter(chars[right])) continue;
+      }
       const before = chars[i - 1];
       const after = chars[i + 1];
       if (isLetter(before) || (before !== undefined && MARK.test(before))) {

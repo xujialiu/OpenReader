@@ -224,32 +224,28 @@ export function createOpenAICompatibleProvider(cfg: OpenAICompatibleConfig, deps
    * every sentence boundary (ADR 0013). But this route is spoken by *any*
    * server, and a self-hosted one may only emit MP3: a 400 or a 422 — the
    * statuses a server uses for a `response_format` it does not know, 422
-   * being FastAPI's (the owner's Chatterbox, #65) — is asked again as MP3 and
-   * reported as `encoded` bytes for the playback layer to decode. If that
-   * second request fails too, the first refusal is what surfaces, since one
-   * that is not about the format says something more useful.
+   * being FastAPI's (the owner's Chatterbox, #65) — switches this sentence to
+   * MP3. Its retries keep that format. Other sentences learn it only once
+   * a fallback produces audio.
    */
-  async function speakOnSpeechRoute(text: string, voice: string, signal?: AbortSignal): Promise<SynthesisResult> {
+  function speechAttempt(text: string, voice: string, signal?: AbortSignal) {
     const what = `${cfg.label} speech`;
-    const ask = async (format: string): Promise<Response> => post('/v1/audio/speech', { model: cfg.model, voice, input: text, response_format: format }, signal);
-
-    const refusesPcm = pcmRefusals.has(server());
-    let response = refusesPcm ? await ask(FALLBACK_FORMAT) : await ask(PCM_FORMAT);
-    let note = refusesPcm ? 'the server does not do PCM; asked for MP3' : '';
-
-    if (!response.ok && !refusesPcm) {
-      const refusal = refusalFrom(response.status, await responseErrorText(response, what, signal), what);
-      if (!FORMAT_REFUSALS.includes(response.status)) throw refusal;
-      const retry = await ask(FALLBACK_FORMAT);
-      if (!retry.ok) throw refusal;
+    const ask = (format: string) => post('/v1/audio/speech', { model: cfg.model, voice, input: text, response_format: format }, signal);
+    const knownMp3 = pcmRefusals.has(server());
+    let format = knownMp3 ? FALLBACK_FORMAT : PCM_FORMAT;
+    return async (): Promise<SynthesisResult> => {
+      let response = await ask(format);
+      if (format === PCM_FORMAT && FORMAT_REFUSALS.includes(response.status)) {
+        await responseErrorText(response, what, signal);
+        format = FALLBACK_FORMAT;
+        response = await ask(format);
+      }
+      if (!response.ok) throw refusalFrom(response.status, await responseErrorText(response, what, signal), what);
+      const clip = await responseAudio(response, what, signal);
+      if (format === PCM_FORMAT) return clip;
       pcmRefusals.add(server());
-      response = retry;
-      note = 'the server refused PCM; asked for MP3';
-    }
-    if (!response.ok) throw refusalFrom(response.status, await responseErrorText(response, what, signal), what);
-
-    const clip = await responseAudio(response, what, signal);
-    return note ? { ...clip, note } : clip;
+      return { ...clip, note: knownMp3 ? 'the server does not do PCM; asked for MP3' : 'the server refused PCM; asked for MP3' };
+    };
   }
 
   /**
@@ -293,7 +289,7 @@ export function createOpenAICompatibleProvider(cfg: OpenAICompatibleConfig, deps
    */
   const speak = (text: string, voice: string, signal?: AbortSignal): Promise<SynthesisResult> =>
     askThroughServerErrors(
-      () => (cfg.route === 'chat' ? speakOnChatRoute(text, voice, signal) : speakOnSpeechRoute(text, voice, signal)),
+      cfg.route === 'chat' ? () => speakOnChatRoute(text, voice, signal) : speechAttempt(text, voice, signal),
       { pause, signal, what: cfg.label },
     );
 
@@ -401,7 +397,7 @@ export function createOpenAICompatibleProvider(cfg: OpenAICompatibleConfig, deps
      */
     async checkConnection(): Promise<void> {
       if (missingKey()) throw noKey();
-      if (await publishedModels()) return;
+      if ((await publishedModels())?.length) return;
       if (await publishedVoices()) return;
       await synthesisRouteAnswers();
     },

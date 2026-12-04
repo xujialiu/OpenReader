@@ -132,8 +132,9 @@ export const HIGHLIGHTER = '__openReaderHighlighter';
  * `<br>` apart (#192). 3 reports explicit paragraph break offsets (#380).
  * 4 keeps a wrapped drop cap inside its word (#263).
  * 5 recognizes Blocks and Contents anchors inside headings (#262, #275).
+ * 6 omits hidden line breaks from the text (#473).
  */
-export const BLOCK_WALK = 5;
+export const BLOCK_WALK = 6;
 
 /**
  * The fonts **Appearance** offers, as the owner reads them and as CSS names
@@ -1502,9 +1503,9 @@ ${constants}
       var tag = node.tagName ? node.tagName.toUpperCase() : '';
       if (SKIP[tag]) return;
       if (tag === 'BR') {
-        if (!open) return;
+        if (!open || win.getComputedStyle(node).display === 'none') return;
         open.broken = true;
-        if (roleOf(owner) === 'paragraph' && win.getComputedStyle(node).display !== 'none') {
+        if (roleOf(owner) === 'paragraph') {
           if (!open.lineBreaks) open.lineBreaks = [];
           open.lineBreaks.push(open.text.length);
         }
