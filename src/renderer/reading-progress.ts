@@ -28,26 +28,47 @@ function stylesIn(archive: ArchiveBytes, members: Map<string, LocatedZipMember>)
 
 /** Count body text without retaining a DOM. For a saved CFI retain only its element's text. */
 async function measure(source: string, steps: number[], hidden: (at: number, css?: string) => boolean, yieldIfBusy: () => Promise<void>) {
-  const stack: { children: number; visible: boolean; onPath: boolean }[] = [];
+  const stack: { name: string; implied: boolean; children: number; visible: boolean; onPath: boolean }[] = [];
   let length = 0;
   let start: number | null = null;
   let inside = false;
   const parts: string[] = [];
   let textOffset = 0;
   const images: { at: number; text: string }[] = [];
+  function enter(name: string, visible: boolean, implied = false) {
+    const parent = stack.at(-1);
+    const step = parent ? 2 * ++parent.children : 0;
+    // epub.js paths start at the document element's children.
+    const onPath = parent ? parent.onPath && step === steps[stack.length - 1] : name === 'html';
+    stack.push({ name, implied, children: 0, visible, onPath });
+    if (visible && onPath && stack.length === steps.length + 1) {
+      start = length;
+      inside = true;
+    }
+  }
+  function leave() {
+    stack.pop();
+    if (stack.length <= steps.length) inside = false;
+  }
   const parser = new Parser({
     onopentag(name, attributes) {
-      const parent = stack.at(-1);
-      const step = parent ? 2 * ++parent.children : 0;
-      // epub.js paths start at the document element's children.
-      const onPath = parent ? parent.onPath && step === steps[stack.length - 1] : name === 'html';
+      let parent = stack.at(-1);
+      // The HTML reader opens a group for direct rows or columns. It can span several parser callbacks.
+      if (parent?.implied) {
+        const continues = name === 'template' || (parent.name === 'tbody'
+          ? name === 'tr' || name === 'script' || name === 'style'
+          : name === 'col');
+        if (!continues) {
+          leave();
+          parent = stack.at(-1);
+        }
+      }
+      if (parent?.name === 'table' && (name === 'tr' || name === 'col')) {
+        enter(name === 'tr' ? 'tbody' : 'colgroup', parent.visible, true);
+      }
       const visible = (name === 'body' || !!parent?.visible) && !excluded.has(name)
         && attributes.hidden === undefined && !hidden(parser.startIndex, attributes.style);
-      stack.push({ children: 0, visible, onPath });
-      if (visible && onPath && stack.length === steps.length + 1) {
-        start = length;
-        inside = true;
-      }
+      enter(name, visible);
       if (!visible || !inside) return;
       if (name === 'br') { parts.push('\n'); textOffset++; }
       if (name === 'img') {
@@ -60,9 +81,9 @@ async function measure(source: string, steps: number[], hidden: (at: number, css
       length += weight(text);
       if (inside) { parts.push(text); textOffset += text.length; }
     },
-    onclosetag() {
-      stack.pop();
-      if (stack.length <= steps.length) inside = false;
+    onclosetag(name) {
+      if (name === 'table' && stack.at(-1)?.implied) leave();
+      leave();
     },
   }, { recognizeSelfClosing: true });
   await parseSection(parser, source, yieldIfBusy);
