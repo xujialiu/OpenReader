@@ -839,6 +839,10 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
     const queue = timeline.clips();
     const front = queue[0];
     const index = front?.utterance ?? nextToEnqueue;
+    // A later reported section can occupy the index where the missing chapter will go.
+    // Use the same exclusive bound for prepared replacements and new requests.
+    const limit = queueLimit();
+    if (index >= limit) return;
     const replacement = target.ready.get(index);
     if (replacement && !front) { arm(target, replacement, null, 0); return; }
     if (replacement && front) {
@@ -850,10 +854,10 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
         Math.abs((clip.offset ?? 0) + clip.speech - boundary.end) <= 1 / graph!.sampleRate);
       if (boundary && cut) { arm(target, replacement, cut.bufferId, boundary.offset); return; }
     }
-    const following = target.ready.get(index + 1);
+    const following = index + 1 < limit ? target.ready.get(index + 1) : undefined;
     const lastOfCurrent = queue.filter((clip) => clip.utterance === index).at(-1);
     if (following && lastOfCurrent) { arm(target, following, lastOfCurrent.bufferId, 0); return; }
-    for (const at of [index, index + 1]) {
+    for (let at = index; at <= index + 1 && at < limit; at++) {
       const text = utterances[at];
       if (!text || target.ready.has(at) || target.fetching.has(at) || target.fetching.size >= 2) continue;
       target.fetching.add(at);
