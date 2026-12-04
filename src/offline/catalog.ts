@@ -1,3 +1,4 @@
+import { replaceFallback } from './plan-upgrade';
 /** Offline metadata queries. Audio files and platform APIs stay outside this module. */
 import type {
   Chapter,
@@ -220,6 +221,19 @@ export class OfflineCatalog {
         : {}),
     };
   }
+  replaceFallbackPlan(document: string, taskDocument: string, plan: NarrationPlan, rendered: ReadonlyMap<number, Chapter[]>) {
+    return this.write(tx => replaceFallback(tx, document, taskDocument, plan, rendered));
+  }
+  async uncheckedSectionPlan(document: string): Promise<boolean> {
+    const rows = await this.db.getAllAsync(`SELECT 1 FROM plans WHERE document=?
+      AND NOT EXISTS(SELECT 1 FROM state WHERE name=?)
+      AND NOT EXISTS(SELECT 1 FROM chapters WHERE document=? AND id GLOB 'nav.*')`,
+      document, `navigation-checked:${document}`, document);
+    return rows.length > 0;
+  }
+  recordNavigationChecked(document: string) {
+    return this.write(tx => tx.runAsync("INSERT OR REPLACE INTO state VALUES(?, '1')", `navigation-checked:${document}`));
+  }
   async chapter(document: string, id: string): Promise<Chapter | null> {
     const [row] = await this.db.getAllAsync<
       Omit<Chapter, "texts"> & { texts: string }
@@ -434,11 +448,13 @@ export class OfflineCatalog {
         LEFT JOIN clips c ON c.document=m.document AND c.voice=v.key AND c.key=m.clip_key AND c.state='ready'
         WHERE ch.document=? AND ch.section=? AND ch.recheck=1 AND ch.prepared=1 AND ch.text_count>0
         GROUP BY v.key,ch.id HAVING COUNT(c.key)=ch.text_count`, document, section);
-      for (const chapter of await tx.getAllAsync<{ id: string }>(
-        "SELECT id FROM chapters WHERE document=? AND section=?",
-        document,
-        section,
-      )) {
+      const stored = await tx.getAllAsync<{ id: string }>(
+        "SELECT id FROM chapters WHERE document=? AND section=?", document, section);
+      // A preparation that started with the old section-only points can finish
+      // after navigation recovery. Its single answer cannot replace the split.
+      const fallback = `section-${section}`;
+      if (chapters.length === 1 && chapters[0].id === fallback && stored.some(c => c.id !== fallback)) return;
+      for (const chapter of stored) {
         const content = chapters.find((c) => c.id === chapter.id);
         await tx.runAsync(
           `UPDATE chapters SET texts=?,text_count=?,prepared=1,recheck=0,title=CASE WHEN id LIKE 'section-%' THEN COALESCE(?,title) ELSE title END WHERE document=? AND id=?`,
@@ -603,6 +619,7 @@ export class OfflineCatalog {
       );
       for (const table of ["memberships", "chapters", "plans", "voices", "recheck_holds"])
         await tx.runAsync(`DELETE FROM ${table} WHERE document=?`, document);
+      await tx.runAsync('DELETE FROM state WHERE name=?', `navigation-checked:${document}`);
       // The document's directory goes as one; per-clip removal is for chapters.
       await tx.runAsync("INSERT OR IGNORE INTO removals VALUES(?)", document);
     });

@@ -56,7 +56,7 @@ function Indexer({ document, request }: { document: string; request: Preparation
     if (message.type === 'openreader:document') { setReady(true); return; }
     if (message.type === 'openreader:offline-error') { failPreparation(message.token, message.detail); return; }
     if (message.type !== 'openreader:offline-section') return;
-    try { finishPreparation(message.token, sectionChapters(message.index, message.blocks, message.points, message.language)); }
+    try { finishPreparation(message.token, sectionChapters(message.index, message.blocks, message.points, message.language, latest.current?.locatePreparedText)); }
     catch (error) { failPreparation(message.token, String(error)); }
   }, []);
   if (!packageUri) return null;

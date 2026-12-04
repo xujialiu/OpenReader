@@ -111,7 +111,10 @@ async function open(spine = SPINE) {
     get reading() { return reading; },
     /** The file's Blocks, with where its fragments start, as the page reports them once it is laid out. */
     report: (anchors: SectionAnchors | undefined = ANCHORS) =>
-      arrive({ type: BLOCKS_MESSAGE, sectionIndex: 1, section: FILE, blocks: BLOCKS, sizes: null, anchors }),
+      arrive({
+        type: BLOCKS_MESSAGE, sectionIndex: 1, section: spine[1],
+        blocks: BLOCKS.map(block => ({ ...block, section: spine[1] })), sizes: null, anchors,
+      }),
     /** `contents-sheet.tsx`'s row press, as `reading-view.tsx` wires it. */
     press: async (row: typeof chapterTwo) => {
       await act(async () => { reading.goToSection(row.target!, row.fragment); });
@@ -131,6 +134,18 @@ describe('a Contents row that names a fragment (#307)', () => {
     const row = contentsOf(TOC, book.reading.status.spineHrefs).rows[1];
     await book.press(row);
     expect(world.displays.at(-1)).toBe(`${href}#pgepubid00028`);
+  });
+
+  it('opens a self-fragment at its heading in the navigation document (#471)', async () => {
+    const source = './Nav/Guides/guide.xhtml';
+    const book = await open(['Other/guide.xhtml', source]);
+    const row = contentsOf([{
+      id: 'second', label: 'Second', href: source + '#pgepubid00028',
+    }], book.reading.status.spineHrefs).rows[0];
+    await book.press(row);
+    expect(world.displays.at(-1)).toBe('./Nav/Guides/guide.xhtml#pgepubid00028');
+    await book.report();
+    expect(book.reading.status.utterance).toBe(indexOf('CHAPTER II.'));
   });
 
   it('reads from the chapter\'s heading once the file reports, in a book with no Reading Position yet', async () => {

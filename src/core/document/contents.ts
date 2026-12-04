@@ -233,7 +233,7 @@ function hrefKey(href: string): string {
   // Explicitly local keys keep e.g. ./part:one.xhtml distinct from a URI with scheme "part".
   const rooted = href.startsWith('/');
   const prefix = rooted ? '/./' : './';
-  const local = rooted ? href.slice(1) : href;
+  const local = (rooted ? href.slice(1) : href).replace(/%[a-f\d]{2}/gi, escape => escape.toUpperCase());
   if (!/(?:^|\/)\.{1,2}(?:[/?#]|$)/.test(local)) return prefix + local;
 
   const suffix = local.search(/[?#]/);
@@ -302,7 +302,8 @@ const recode = (convert: (value: string) => string, href: string): string => {
  * Only the path identifies the spine item. The row carries the fragment to the
  * reader separately (#307).
  *
- * A bare `#id` — a link into the navigation's own file — resolves to null.
+ * A bare `#id` has no source here and resolves to null. The EPUB 3 parser
+ * includes the navigation filename when it resolves its own fragment links.
  * `Spine.get` reads it as the spine href `id` with the `#` stripped
  * (`target.indexOf("#") === 0`), which would silently land on whichever spine
  * item happens to be spelled that way. That is a wrong answer dressed as a right

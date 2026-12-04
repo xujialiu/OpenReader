@@ -57,6 +57,21 @@ describe('EPUB 3 navigation from the bundled renderer (#125)', () => {
     expect(result.rows[0].href).toBe(`/${href}#pgepubid00022`);
   });
 
+  it('matches percent escapes case-insensitively and preserves filename case and encoded separators (#470)', () => {
+    const hrefs = [
+      '/Text/caf%C3%A9.xhtml#t%C3%A9',
+      '/Text/caf%c3%a9.xhtml#t%c3%a9',
+      '/Text/Caf%c3%A9.xhtml',
+      '/Text/a%2fb.xhtml',
+      '/Text/a/b.xhtml',
+    ];
+    const contents = contentsOf(hrefs.map(href => ({ id: href, href, label: href })), [
+      'Text/café.xhtml', 'Text/Caf%C3%A9.xhtml', 'Text/a%2Fb.xhtml', 'Text/a/b.xhtml',
+    ]);
+    expect(targets(contents)).toEqual([0, 0, 1, 2, 3]);
+    expect(contents.rows[1]).toMatchObject({ href: hrefs[1], fragment: 'té' });
+  });
+
   it('keeps encoded names and the first matching spine item', () => {
     const result = contentsOf([
       { id: 'encoded', href: '/Text/a%20b.xhtml#start', label: 'Chapter' },
