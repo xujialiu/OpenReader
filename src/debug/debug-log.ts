@@ -263,15 +263,26 @@ export function createDebugLog(deps: DebugLogDeps): DebugLogWriter {
     if (dropped) waiting.push(`${localStamp(deps.now())} [app] ${dropped} lines were dropped: more than ${BUFFERED_LINES} arrived between two writes`);
     dropped = 0;
     if (!waiting.length) return;
-    const text = `${waiting.join('\n')}\n`;
+    const lines = waiting;
     waiting = [];
-    const bytes = utf8Bytes(text);
-    try {
+    let first = 0;
+    let bytes = 0;
+    function appendThrough(end: number) {
       const file = target(bytes);
-      deps.files.append(nameOf(file.serial), text);
+      deps.files.append(nameOf(file.serial), lines.slice(first, end).join('\n') + '\n');
       file.bytes += bytes;
+      first = end;
+      bytes = 0;
+    }
+    try {
+      for (let at = 0; at < lines.length; at++) {
+        const lineBytes = utf8Bytes(lines[at]) + 1;
+        if (bytes + lineBytes > FILE_BYTES) appendThrough(at);
+        bytes += lineBytes;
+      }
+      appendThrough(lines.length);
     } catch (problem) {
-      // Never `console`, which is itself written here. The batch is lost; the next one tries again from the folder.
+      // Never `console`, which is itself written here. The unwritten lines are lost; the next flush reads the file size again.
       current = null;
       deps.systemLog?.(`[app] the Debug Log could not be written: ${describeProblem(problem)}`);
     }
@@ -298,7 +309,7 @@ function utf8Bytes(text: string): number {
     const code = text.charCodeAt(i);
     if (code < 0x80) bytes += 1;
     else if (code < 0x800) bytes += 2;
-    else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+    else if (code >= 0xd800 && code <= 0xdbff && text.codePointAt(i)! > 0xffff) {
       bytes += 4;
       i += 1;
     } else bytes += 3;

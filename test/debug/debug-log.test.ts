@@ -261,6 +261,23 @@ describe('rolling: twenty files of 5 MB, the oldest dropped first (#305)', () =>
     );
   });
 
+  it('splits a multibyte flush at whole lines and keeps their order (#430)', () => {
+    const disk = folder();
+    const log = createDebugLog({ files: disk.files, now: () => AT });
+    const message = '读'.repeat(1900);
+    for (let i = 0; i < 1000; i++) log.write('warn', i + ' ' + message);
+    log.flush();
+    expect(disk.appends).toEqual([serialName(1), serialName(2)]);
+    const numbers: number[] = [];
+    for (const name of disk.appends) {
+      expect(disk.files.size(name)).toBeLessThanOrEqual(FILE_BYTES);
+      const lines = disk.text.get(name)!.split('\n');
+      expect(lines.pop()).toBe('');
+      for (const line of lines) numbers.push(Number(/\[warn\] (\d+) /.exec(line)?.[1]));
+    }
+    expect(numbers).toEqual(Array.from({ length: 1000 }, (_, i) => i));
+  });
+
   it('never lets a file pass 5 MB, and never holds more than twenty, however long it runs', () => {
     const disk = sizesOnly();
     const log = createDebugLog({ files: disk.files, now: () => AT });
