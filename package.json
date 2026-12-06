@@ -22,6 +22,7 @@
     "@react-navigation/native": "^7.4.1",
     "@react-navigation/native-stack": "^7.19.2",
     "@xmldom/xmldom": "^0.9.12",
+    "commonmark": "0.31.2",
     "css-select": "5.2.2",
     "css-tree": "2.3.1",
     "expo": "~58.0.23",
@@ -50,6 +51,7 @@
     "unicode-segmenter": "^0.17.3"
   },
   "devDependencies": {
+    "@types/commonmark": "0.27.10",
     "@types/css-tree": "2.3.11",
     "@types/react": "~19.3.0",
     "@types/react-test-renderer": "^19.3.0",
