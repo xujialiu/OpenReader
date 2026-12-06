@@ -4,7 +4,7 @@ status: accepted
 
 # Keep the imported source and generate an EPUB for reading
 
-For the planned TXT and Markdown support, retain the imported bytes and the source format on one Document. Generate an EPUB locally for the existing reader. Share can then present an output format before passing a file to the system. The generated EPUB belongs to the source Document in the Library.
+TXT and Markdown import retains the original bytes and the source format on one Document. The importer generates an EPUB locally for the existing reader. Share can then present an output format before passing a file to the system. The generated EPUB belongs to the source Document in the Library.
 
 This extends [ADR 0007](0007-epub-first-formats-stay-pluggable.md). A separate renderer per text format would also have to supply the positions and text ranges used by Following, resume and Offline Narration. Generating an EPUB reuses those paths at the cost of storing two representations and keeping locations stable when the reading copy is regenerated. The release check includes resolving the same saved sentence from an independent import on another device.
 
