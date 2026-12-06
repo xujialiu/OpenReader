@@ -113,7 +113,8 @@ export function parseSettings(value: unknown): AppSettings {
       font: readFont(appearance.font),
       size: readSize(appearance.size),
       lineSpacing: readLineSpacing(appearance.lineSpacing),
-      removeBookIndents: appearance.removeBookIndents === true,
+      removeBookIndents: typeof appearance.removeBookIndents === 'boolean'
+        ? appearance.removeBookIndents : DEFAULT_SETTINGS.appearance.removeBookIndents,
       ...readMarginSetting(appearance.margins, appearance.marginsUnit),
       textAlignment: readTextAlignment(appearance.textAlignment),
       // Blue for a file written before #118, and each level's colour and

@@ -5,9 +5,8 @@ The three indents accumulate. A phone that has room for a line of prose may
 show only a few words of the caption on each line.
 
 **Remove book indents** is a switch immediately below Margins in Appearance.
-It starts off, so a book first opens with the spacing its publisher chose.
-Switching it on brings paragraphs, quotations, lists, illustrations and
-captions out to the reader's chosen margins and removes first-line indents.
+It starts on, bringing paragraphs, quotations, lists, illustrations and
+captions out to the reader's chosen margins and removing first-line indents.
 The change takes effect on the open page and carries over to other books on
 the same device. Turning it off restores the book's layout.
 

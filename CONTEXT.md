@@ -313,7 +313,7 @@ _Avoid_: paragraph spacing, leading
 **Margins**:
 The owner's chosen share of the available reading window's width left empty
 on each side of a document's body text, equal on both sides. A document's
-internal indents, such as quotations and lists, come on top of it by default.
+internal indents, such as those on quotations and lists, come on top when Remove book indents is off.
 _Avoid_: padding, gutter, side space, inset, page margin
 
 **Remove book indents**:

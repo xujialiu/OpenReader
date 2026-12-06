@@ -275,10 +275,10 @@ export interface Appearance extends MarginSetting {
   highlight: HighlightColours;
 }
 
-/** New installations: original font, 24-point text at 1.5×, 5% per-side Margins,
+/** New installations: original font, 24-point text at 1.25×, book indents removed, 5% per-side Margins,
  * justified body text and Blue highlights. Saved point margins migrate only
  * after the first visible reader supplies its actual width (#344). */
-export const DEFAULT_APPEARANCE: Appearance = { font: null, size: 24, lineSpacing: 1.5, removeBookIndents: false, margins: DEFAULT_MARGIN, marginsUnit: 'percent', textAlignment: 'justify', highlight: DEFAULT_HIGHLIGHT_COLOURS };
+export const DEFAULT_APPEARANCE: Appearance = { font: null, size: 24, lineSpacing: 1.25, removeBookIndents: true, margins: DEFAULT_MARGIN, marginsUnit: 'percent', textAlignment: 'justify', highlight: DEFAULT_HIGHLIGHT_COLOURS };
 
 /** A quarter to four times, whatever the two numbers were: a measurement gone wrong must not make a book unreadable. */
 const MIN_PERCENT = 25;

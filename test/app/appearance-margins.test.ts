@@ -141,11 +141,11 @@ it('places the live Remove book indents switch directly after Margins', async ()
   try {
     const control = tree.root.findByType('Switch' as never);
     expect(control.props.accessibilityLabel).toBe('Remove book indents');
-    expect(control.props.value).toBe(false);
+    expect(control.props.value).toBe(true);
     const labels = tree.root.findAllByType('Label' as never).map(node => node.props.children);
     expect(labels.indexOf('Remove book indents')).toBe(labels.indexOf('Margins') + 1);
-    await act(async () => control.props.onValueChange(true));
-    expect(changed).toEqual({ ...DEFAULT_APPEARANCE, removeBookIndents: true });
+    await act(async () => control.props.onValueChange(false));
+    expect(changed).toEqual({ ...DEFAULT_APPEARANCE, removeBookIndents: false });
   } finally { await act(async () => tree.unmount()); }
 });
 

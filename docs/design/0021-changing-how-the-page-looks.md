@@ -100,4 +100,4 @@ A numeric choice gives the full height of a line as a multiple of its font size.
 
 The choice applies within paragraphs, lists, quotations and figure captions on the reading page. A caption set in smaller type uses the same multiple of its own letter size. The labels drawn into an illustration keep their original spacing. The book still sets the gaps between paragraphs and the spacing within headings, tables and code. Word Lookup and Text Translation keep their own line spacing for the selected passage, definitions and translations.
 
-Line Spacing sits between Font Size and Margins. Its menu offers Original, 1×, 1.25×, 1.5×, 1.75× and 2×. It starts at 1.5×. Choosing a value updates the visible page immediately and keeps that choice for the next book.
+Line Spacing sits between Font Size and Margins. Its menu offers Original, 1×, 1.25×, 1.5×, 1.75× and 2×. It starts at 1.25× unless the reader has a saved choice. Choosing a value updates the visible page immediately and keeps that choice for the next book.

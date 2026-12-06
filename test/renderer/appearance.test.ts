@@ -15,6 +15,7 @@ import {
   UTTERANCE_HIGHLIGHT,
   WORD_HIGHLIGHT,
 } from '../../src/renderer/highlighter';
+import { REMOVE_BOOK_INDENTS_CSS } from '../../src/renderer/book-indents';
 import { standInPage } from './stand-in-page';
 import { pin } from '../structural';
 import { DEFAULT_HIGHLIGHT_COLOURS, HIGHLIGHT_PRESETS, type HighlightColours } from '../../src/renderer/highlight-colours';
@@ -77,12 +78,13 @@ describe('Font Size', () => {
 describe('Appearance as a stylesheet', () => {
   it('starts every Document at 24 with 5% Margins and justified body text', () => {
     // The font still starts on the Document's own; size/alignment/margins do not.
-    expect(DEFAULT_APPEARANCE).toEqual({ font: null, size: 24, lineSpacing: 1.5, removeBookIndents: false, margins: 5, marginsUnit: 'percent', textAlignment: 'justify', highlight: DEFAULT_HIGHLIGHT_COLOURS });
+    expect(DEFAULT_APPEARANCE).toEqual({ font: null, size: 24, lineSpacing: 1.25, removeBookIndents: true, margins: 5, marginsUnit: 'percent', textAlignment: 'justify', highlight: DEFAULT_HIGHLIGHT_COLOURS });
+    expect(REMOVE_BOOK_INDENTS_CSS).not.toMatch(/user-select|touch-callout|::highlight/);
     expect(appearanceCss(DEFAULT_APPEARANCE, 16)).toBe(
       'html, body, body * { -webkit-text-size-adjust: 150% !important; }\n' +
         'html, body, body * { text-size-adjust: 150% !important; }\n' +
-        spaced(1.5) + aligned('justify') +
-        margined(5),
+        spaced(1.25) + aligned('justify') +
+        margined(5) + REMOVE_BOOK_INDENTS_CSS,
     );
   });
 
@@ -95,8 +97,8 @@ describe('Appearance as a stylesheet', () => {
     expect(appearanceCss({ ...DEFAULT_APPEARANCE, size: 24 }, 16)).toBe(
       'html, body, body * { -webkit-text-size-adjust: 150% !important; }\n' +
         'html, body, body * { text-size-adjust: 150% !important; }\n' +
-        spaced(1.5) + aligned('justify') +
-        margined(5),
+        spaced(1.25) + aligned('justify') +
+        margined(5) + REMOVE_BOOK_INDENTS_CSS,
     );
     // A Document that sets its body text at 12px is brought to the owner's 16,
     // rather than kept smaller than every other Document.
@@ -137,7 +139,7 @@ describe('Appearance as a stylesheet', () => {
         for (const margins of MARGINS) {
           for (const textAlignment of TEXT_ALIGNMENTS) {
             for (const bodyTextSize of [16, 12, 10, 20, 32, 4, 100, Number.NaN]) {
-              const css = appearanceCss({ ...DEFAULT_APPEARANCE, font, size, margins, lineSpacing: 'original', textAlignment, highlight: DEFAULT_HIGHLIGHT_COLOURS }, bodyTextSize);
+              const css = appearanceCss({ ...DEFAULT_APPEARANCE, font, size, margins, lineSpacing: 'original', removeBookIndents: false, textAlignment, highlight: DEFAULT_HIGHLIGHT_COLOURS }, bodyTextSize);
               expect(css).not.toMatch(/user-select|touch-callout|::highlight/);
               // And only the properties there are, each in a rule of its own, the
               // alignment exactly one of its two rules and the Margins one of theirs.
@@ -322,13 +324,13 @@ describe('Margins', () => {
     for (const margins of MARGINS) {
       const css = appearanceCss({ ...DEFAULT_APPEARANCE, margins }, 16);
       expect(css).toContain(margined(margins));
-      expect(css.match(/padding/g)).toHaveLength(2);
+      expect(css.match(/padding-(?:left|right):/g)).toHaveLength(2);
     }
   });
 
   it('reaches the body alone, so a Document\'s own indents come on top', () => {
     // A quotation's or a list's indent is inside the body and is the Document's.
-    const rule = appearanceCss(DEFAULT_APPEARANCE, 16).split('\n').find((line) => line.includes('padding'));
+    const rule = appearanceCss({ ...DEFAULT_APPEARANCE, removeBookIndents: false }, 16).split('\n').find((line) => line.includes('padding'));
     expect(rule?.startsWith('body { ')).toBe(true);
   });
 
