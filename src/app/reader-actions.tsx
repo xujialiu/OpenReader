@@ -1,6 +1,7 @@
 import * as Clipboard from 'expo-clipboard';
 import { useState } from 'react';
-import { readLocator, type DocumentId, type ReadingPosition, type ReadingSpineItem } from '../core/document';
+import { Alert } from 'react-native';
+import { readLocator, type DocumentFormat, type DocumentId, type ReadingPosition, type ReadingSpineItem } from '../core/document';
 import { documentNameProblem } from '../core/folders';
 import { localStamp } from '../debug/debug-log';
 import { debugNoteCopy, writeDebugNote } from '../debug/debug-note';
@@ -25,6 +26,16 @@ type Page = keyof typeof BACK;
 /** Move's header is its own (`useMovePage`). */
 const TITLES: Record<Exclude<Page, 'menu' | 'move'>, string> = { appearance: 'Appearance', fonts: 'Fonts', highlight: 'Highlight', download: 'Download', manage: 'Manage' };
 
+function chooseShareFormat(source: Exclude<DocumentFormat, 'epub'>): Promise<DocumentFormat | null> {
+  return new Promise(resolve => {
+    Alert.alert('Share as', undefined, [
+      { text: source === 'txt' ? 'TXT' : 'Markdown', onPress: () => resolve(source) },
+      { text: 'EPUB', onPress: () => resolve('epub') },
+      { text: 'Cancel', style: 'cancel', onPress: () => resolve(null) },
+    ], { cancelable: true, onDismiss: () => resolve(null) });
+  });
+}
+
 /**
  * A Document's actions, as one drawer wherever it is asked for.
  *
@@ -42,10 +53,10 @@ const TITLES: Record<Exclude<Page, 'menu' | 'move'>, string> = { appearance: 'Ap
  *
  * **Share** (#95) is the icon beside the Document's name (#97), on the menu
  * page only: the other pages are titled with their own names, and the button
- * shares the book the title names. It is offered wherever the drawer is, since
- * the file is the same from the Library and from the reader. The drawer stays
- * open under the share sheet, so cancelling comes back to it; a failure is said
- * here, under the rows, because this is where the owner is looking.
+ * shares the book the title names. Both the Library and the reader offer the
+ * source format or EPUB for text imports (#478). An EPUB opens the system
+ * share sheet directly. Cancelling returns to the open drawer. A sharing
+ * failure appears there under the rows.
  *
  * **Pages** (#117). The menu's rows are the drawer's plain list; a row that
  * opens a page has a chevron. Every page has a back button to the page it was
@@ -99,10 +110,17 @@ export function ReaderActions({ document, onClose, onDelete, onSelect, onHighlig
   // The one Voice (ADR 0089): what Download writes, and what its checks are about.
   const voice = { provider: settings.provider, voice: settings.voice, label: settings.voice ? knownVoice(settings)?.label ?? `${PROVIDER_LABELS[settings.provider]} · ${settings.voice}` : '' };
   if (!entry) return null;
-  const share = () => {
+  const share = async () => {
     setSharing(true);
     setFailure(null);
-    shareDocument(entry, settings.shareHighlights).catch((problem: unknown) => setFailure(problem instanceof Error ? problem.message : String(problem))).finally(() => setSharing(false));
+    try {
+      const format = entry.format === 'epub' ? 'epub' : await chooseShareFormat(entry.format);
+      if (format) await shareDocument(entry, settings.shareHighlights, format);
+    } catch (problem) {
+      setFailure(problem instanceof Error ? problem.message : String(problem));
+    } finally {
+      setSharing(false);
+    }
   };
   const saveNote = (time: string, comment: string) => {
     setNoting(null);
