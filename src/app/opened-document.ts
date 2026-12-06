@@ -50,7 +50,7 @@ import { File, Paths } from 'expo-file-system';
 import { useEffect, useRef } from 'react';
 import { Linking } from 'react-native';
 
-import { EPUB_MEDIA_TYPE } from './document';
+import { sourceFormat } from './source-format';
 
 /** A file another app has handed over, and whether it is ours to move. */
 export interface HandedOverFile {
@@ -70,7 +70,7 @@ export function isInboxFile(file: File): boolean {
 }
 
 /**
- * Hand every EPUB another app sends to `onFile`, starting with the one that
+ * Hand every supported Document another app sends to `onFile`, starting with the one that
  * launched the app.
  *
  * This subscribes **once** and never again: `Linking.getInitialURL()` answers
@@ -112,7 +112,7 @@ export function useHandedOverDocuments(onFile: (handed: HandedOverFile) => void)
 /**
  * The URL as a file this app should take, or null.
  *
- * Null for anything that is not a `file:` URL and anything that is not an EPUB.
+ * Null for anything that is not a `file:` URL and files outside the supported formats.
  * A custom scheme is not an error here — it is a deep link nothing in this app
  * claims yet — and neither is a file of another type: iOS only sends what
  * `CFBundleDocumentTypes` declared, so a `.pdf` arriving means the declaration
@@ -124,11 +124,8 @@ function handedOver(url: string): HandedOverFile | null {
 
   const file = new File(url);
   if (!file.exists) return null;
-  // `type` is the file's own UTI-derived media type from the OS, and the
-  // extension is the fallback for a file the OS will not type — a document that
-  // arrived through a share sheet sometimes has neither a quarantine record nor
-  // an extended attribute to go on.
-  if (file.type !== EPUB_MEDIA_TYPE && file.extension.toLowerCase() !== '.epub') return null;
+  // The extension distinguishes the source formats even when iOS offers a generic MIME type.
+  if (!sourceFormat(file.name, file.type)) return null;
 
   return { file, move: isInboxFile(file) };
 }

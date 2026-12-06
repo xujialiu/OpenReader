@@ -32,7 +32,7 @@ async function run(plist: InfoPlist): Promise<InfoPlist> {
 }
 
 describe('ADR 0019: iOS is told this app opens EPUBs', () => {
-  it('declares the EPUB content type by its UTI', async () => {
+  it('declares each supported source format and its Apple type', async () => {
     const plist = await run({});
     // The system's own type on Apple platforms — `UTType(mimeType:
     // "application/epub+zip")` resolves to it, which is what the file picker in
@@ -45,6 +45,8 @@ describe('ADR 0019: iOS is told this app opens EPUBs', () => {
         LSHandlerRank: 'Alternate',
         LSItemContentTypes: ['org.idpf.epub-container'],
       },
+      { CFBundleTypeName: 'Plain Text', CFBundleTypeRole: 'Viewer', LSHandlerRank: 'Alternate', LSItemContentTypes: ['public.plain-text'] },
+      { CFBundleTypeName: 'Markdown', CFBundleTypeRole: 'Viewer', LSHandlerRank: 'Alternate', LSItemContentTypes: ['net.daringfireball.markdown'] },
     ]);
   });
 

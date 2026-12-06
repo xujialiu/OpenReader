@@ -4,6 +4,7 @@ import {
   asDocumentFormat,
   asDocumentId,
   documentIdOf,
+  textDocumentId,
   documentManifest,
   identifyDocument,
   matchIdentities,
@@ -326,4 +327,14 @@ describe('matchIdentities', () => {
     expect(matchIdentities(a, b)).toBe('same-publication');
     expect(matchIdentities(a, { ...b, format: 'pdf' as DocumentFormat })).toBe('different');
   });
+});
+
+
+it('keeps the source identity stable across the 64 KiB leaf boundary', async () => {
+  const bytes = new Uint8Array(65_537).fill(120);
+  const id = await textDocumentId(bytes, 'txt');
+  expect(id).toBe('sha256:6464962d11ba6eb79421e22e7ca034f7c97c5394aea34dff4dbd4308e6fecdc9');
+  expect(await textDocumentId(bytes, 'md')).not.toBe(id);
+  bytes[65_536] = 121;
+  expect(await textDocumentId(bytes, 'txt')).not.toBe(id);
 });

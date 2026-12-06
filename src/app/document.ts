@@ -33,17 +33,12 @@ import { File, FileMode } from 'expo-file-system';
 
 import type { DocumentId, DocumentIdentity } from '../core/document';
 
-import { importIdsOf } from '../core/document/identity';
+import { importIdsOf, textDocumentId } from '../core/document/identity';
 import { prepareEpubPublication } from './epub-publication';
 import { documentFile, keepDocument, removeImportCopy, type KeepOptions } from './library';
 
-/**
- * The media type of an EPUB, which on Apple platforms resolves through
- * `UTType(mimeType:)` to `org.idpf.epub-container`, so the picker offers EPUBs
- * and nothing else. PDF and HTML arrive later and through the same picker
- * (ADR 0007); this list is where they will be added.
- */
-export const EPUB_MEDIA_TYPE = 'application/epub+zip';
+import { DOCUMENT_MEDIA_TYPES, sourceFormat } from './source-format';
+export { EPUB_MEDIA_TYPE } from './source-format';
 
 /** A Library entry and the local package the Reader can display. */
 export interface OpenDocument {
@@ -53,7 +48,7 @@ export interface OpenDocument {
 }
 
 /**
- * Ask the owner for an EPUB. `null` means the picker closed without one.
+ * Ask the owner for a supported Document. `null` means the picker closed without one.
  *
  * It also means the pick failed, which is not a distinction this API can make:
  * `File.pickFileAsync` catches everything its native module throws and reports
@@ -61,13 +56,15 @@ export interface OpenDocument {
  * worth working around — the owner is looking at the picker either way.
  */
 export async function pickDocument(): Promise<File | null> {
-  const picked = await File.pickFileAsync({ mimeTypes: [EPUB_MEDIA_TYPE] });
+  const picked = await File.pickFileAsync({ mimeTypes: DOCUMENT_MEDIA_TYPES });
   return picked.canceled ? null : picked.result;
 }
 
 /** A Document just added: who it is and what to call it. */
 export interface AddedDocument {
   filesId: DocumentId;
+  textSource?: Uint8Array;
+  readingCopy?: Uint8Array;
   identity: DocumentIdentity;
   title: string;
 }
@@ -118,6 +115,13 @@ export async function identifyFile(source: File): Promise<AddedDocument> {
    * `sha256-e933d9c41d9db4d9…`. It did, for the 34 MB novel.
    */
   const named = titleFromFileName(source.name);
+  const format = sourceFormat(source.name, source.type);
+  if (!format) throw new Error('Choose an EPUB, TXT or Markdown file.');
+  if (format !== 'epub') {
+    const textSource = await source.bytes();
+    const id = await textDocumentId(textSource, format);
+    return { identity: { id, format, publicationId: null, publicationIdSource: 'none' }, title: named, filesId: id, textSource };
+  }
 
   /**
    * **The file is read in ranges, and never whole.** ADR 0004's amendment: a
@@ -157,10 +161,11 @@ export async function identifyFile(source: File): Promise<AddedDocument> {
 /** Older shelves have no repack index. Read their ZIP directories on the first
  * import that needs them, yielding between books and caching successful reads. */
 export async function indexImportContents(entries: readonly DocumentIdentity[], added: AddedDocument, known: Map<DocumentId, DocumentId>): Promise<void> {
+  if (added.identity.format !== 'epub') return;
   if (entries.some(entry => entry.id === added.identity.id || entry.id === added.filesId || known.get(entry.id) === added.filesId)) return;
   let lastYield = Date.now();
   for (const entry of entries) {
-    if (known.has(entry.id)) continue;
+    if (entry.format !== 'epub' || known.has(entry.id)) continue;
     const file = documentFile(entry.id, entry.format);
     if (!file.exists) continue;
     try {
@@ -190,7 +195,21 @@ export function keepRepackedFile(existing: DocumentIdentity, source: File, optio
  * `options` says. Read `source.name` before this, never after (`identifyFile`).
  */
 export function keepFile(added: AddedDocument, source: File, options: KeepOptions, register?: () => void): void {
-  keepDocument(added.identity.id, added.identity.format, source, options, register);
+  const { id, format } = added.identity;
+  if (!added.textSource) {
+    keepDocument(id, format, source, options, register);
+    return;
+  }
+  const readingCopy = added.readingCopy;
+  keepDocument(id, format, added.textSource, options, () => {
+    if (documentFile(id, 'epub').exists) {
+      register?.();
+      return;
+    }
+    if (!readingCopy) throw new Error('The reading copy was removed during import. Add the document again.');
+    keepDocument(id, 'epub', readingCopy, options, register);
+  });
+  if (options.move && source.uri !== documentFile(id, format).uri) removeImportCopy(source, options);
 }
 
 /**
@@ -206,7 +225,9 @@ export async function openDocument(identity: DocumentIdentity, title: string): P
   if (!file.exists) {
     throw new Error(`${title} is in the Library but its file is not on this device any more. The entry is kept; add the book again to read it.`);
   }
-  return { identity, title, packageUri: await prepareEpubPublication(identity.id, file) };
+  const archive = identity.format === 'epub' ? file : documentFile(identity.id, 'epub');
+  if (!archive.exists) throw new Error('The reading copy is missing. Add the original file again to restore it.');
+  return { identity, title, packageUri: await prepareEpubPublication(identity.id, archive) };
 }
 
 /** The file's name without its extension: what a Document is called until the owner renames it (#226). */

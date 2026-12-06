@@ -154,9 +154,9 @@ export function removeImportCopy(copy: File | Directory, options: KeepOptions): 
  * Expo's overwrite copy/move deletes the destination before copying (#261):
  * stage a complete copy on this filesystem, then commit it with native rename.
  */
-export function keepDocument(id: DocumentId, format: DocumentFormat, source: File, options: KeepOptions, register?: () => void): File {
+export function keepDocument(id: DocumentId, format: DocumentFormat, source: File | Uint8Array, options: KeepOptions, register?: () => void): File {
   const destination = documentFile(id, format);
-  if (source.uri === destination.uri) {
+  if (!(source instanceof Uint8Array) && source.uri === destination.uri) {
     register?.();
     return destination;
   }
@@ -174,7 +174,8 @@ export function keepDocument(id: DocumentId, format: DocumentFormat, source: Fil
     if (previous) destination.copySync(previous);
     // Keep Expo's scoped access to a file handed over by Files. Even a move keeps
     // its source until the new file has been committed successfully.
-    source.copySync(pending);
+    if (source instanceof Uint8Array) pending.writeSync(source);
+    else source.copySync(pending);
     offlineNative.replaceFile(pending.uri, destination.uri);
   } catch (problem) {
     try {
@@ -197,7 +198,7 @@ export function keepDocument(id: DocumentId, format: DocumentFormat, source: Fil
     throw problem;
   }
   removeImportCopy(staging, options);
-  if (options.move) removeImportCopy(source, options);
+  if (options.move && !(source instanceof Uint8Array)) removeImportCopy(source, options);
   return destination;
 }
 
@@ -295,6 +296,7 @@ export function writeLibrary(entries: readonly LibraryEntry[], loaded: LoadedLib
  * as it is, and the plan says how many were.
  */
 function identifyStored(entry: LibraryEntry): DocumentId | null {
+  if (entry.format !== 'epub') return entry.id; // Only EPUB ever used the former identity rule.
   const file = documentFile(entry.id, entry.format);
   if (!file.exists) return null;
   const handle = file.open(FileMode.ReadOnly);

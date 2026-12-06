@@ -121,3 +121,20 @@ describe('planAdoption', () => {
     expect(planAdoption(entries, [item(A, 999, { format: 'pdf' })]).adopted).toEqual([]);
   });
 });
+
+describe('positions in generated reading copies', () => {
+  it.each(['txt', 'md'] as const)('resumes the EPUB locator after syncing a %s original to another device', async format => {
+    const { parsePositionsFile, serializePositionsFile, usableItems } = await import('../../src/core/sync/positions-file');
+    const { parseLibrary, serializeLibrary } = await import('../../src/core/document');
+    const source = entry(A, { format });
+    const wire = parsePositionsFile(serializePositionsFile(itemsOf([source], 'first')));
+    if (!wire.ok) throw new Error('Positions File unreadable');
+    const result = planAdoption([entry(A, { format, title: 'Renamed', position: null })], usableItems(wire.items));
+    expect(result.adopted).toEqual([A]);
+    const disk = parseLibrary(serializeLibrary(result.entries));
+    if (!disk.ok) throw new Error('Library unreadable');
+    const position = disk.entries[0].position!;
+    expect(readLocator(position.locator, 'epub')).toBe('epubcfi(/6/8!/4/2/4/4)');
+    expect(position.anchor).toEqual(source.position!.anchor);
+  });
+});

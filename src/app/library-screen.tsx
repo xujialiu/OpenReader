@@ -238,7 +238,9 @@ export function LibraryScreen({ navigation, route }: ScreenProps<'Library' | 'Fo
   const present = useMemo(() => {
     const found = new Set<string>();
     for (const entry of library.entries) {
-      try { if (documentFile(entry.id, entry.format).exists) found.add(entry.id); }
+      try {
+        if (documentFile(entry.id, entry.format).exists && (entry.format === 'epub' || documentFile(entry.id, 'epub').exists)) found.add(entry.id);
+      }
       catch { /* Unreadable stays visible with a failure rather than silently disappearing. */ }
     }
     return found;

@@ -33,12 +33,8 @@
 import { sha256Hex } from './sha256';
 import { readCentralDirectory, type ArchiveBytes, type ZipMember } from './zip';
 
-/**
- * Every format that can be read. ADR 0007: only EPUB today, and **nothing may
- * assume it** — a Document records which format it is, so adding `'pdf'` here
- * is what adding PDF looks like from this directory's point of view.
- */
-export const DOCUMENT_FORMATS = ['epub'] as const;
+/** The imported format identifies the original kept in the Library (ADR 0097). */
+export const DOCUMENT_FORMATS = ['epub', 'txt', 'md'] as const;
 
 export type DocumentFormat = (typeof DOCUMENT_FORMATS)[number];
 
@@ -75,6 +71,21 @@ declare const documentId: unique symbol;
  * way in from outside, and it validates.
  */
 export type DocumentId = string & { readonly [documentId]: 'DocumentId' };
+
+/** Hash the original text bytes in fixed-size leaves so a long novel can yield the JS thread. */
+export async function textDocumentId(bytes: Uint8Array, format: 'txt' | 'md'): Promise<DocumentId> {
+  const hashes = [`openreader-text-v1/${format}/${bytes.length}`];
+  const leafSize = 64 * 1024;
+  let lastYield = Date.now();
+  for (let offset = 0; offset < bytes.length; offset += leafSize) {
+    hashes.push(sha256Hex(bytes.subarray(offset, offset + leafSize)));
+    if (Date.now() - lastYield >= 12) {
+      await new Promise<void>(resolve => setTimeout(resolve, 0));
+      lastYield = Date.now();
+    }
+  }
+  return `sha256:${sha256Hex(new TextEncoder().encode(hashes.join('\n')))}` as DocumentId;
+}
 
 /** The prefix every Document Id carries, and the algorithm it names. */
 export const DOCUMENT_ID_PREFIX = 'sha256:';
@@ -267,7 +278,7 @@ export interface DocumentIdentity {
  * in it both come out as `publicationIdSource: 'none'`, because from here they
  * are the same fact: the document did not say.
  */
-export function identifyDocument(archive: ArchiveBytes, format: DocumentFormat, publication?: PackageIdentifiers | null): DocumentIdentity {
+export function identifyDocument(archive: ArchiveBytes, format: 'epub', publication?: PackageIdentifiers | null): DocumentIdentity {
   const [publicationId, publicationIdSource] = choosePublicationId(publication);
   return { id: documentIdOf(archive), format, publicationId, publicationIdSource };
 }

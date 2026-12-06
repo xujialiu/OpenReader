@@ -22,6 +22,7 @@
  *   every device holds its own items locally (spec 2.2).
  */
 
+import { asDocumentFormat } from '../document/identity';
 import type { TextAnchor } from '../document/anchor';
 import { newerThan, type Stamp } from '../document/stamp';
 
@@ -30,9 +31,6 @@ export const LEGACY_POSITIONS_FILENAME = 'xujialiu-positions.json';
 export const POSITIONS_FORMAT = 'xujialiu-positions';
 /** The only version this build writes, and the highest it reads. */
 export const POSITIONS_VERSION = 1;
-
-/** The formats this build can adopt a position for. Everything else is carried through. */
-const USABLE_FORMATS: readonly string[] = ['epub'];
 
 const DOCUMENT_ID = /^sha256:[0-9a-f]{64}$/;
 
@@ -89,7 +87,7 @@ function parseItem(raw: unknown): FileItem | null {
   const carried: CarriedItem = { id, carried: true, fields, stamp };
 
   if (!DOCUMENT_ID.test(id)) return carried;
-  if (typeof raw.format !== 'string' || !USABLE_FORMATS.includes(raw.format)) return carried;
+  if (typeof raw.format !== 'string' || !asDocumentFormat(raw.format)) return carried;
   if (raw.publicationId !== null && typeof raw.publicationId !== 'string') return carried;
   if (typeof raw.locator !== 'string' || !raw.locator) return carried;
   const anchor = raw.anchor;

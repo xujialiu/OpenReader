@@ -1,6 +1,6 @@
 # OpenReader
 
-A reader for EPUB — later PDF and HTML — that speaks the text aloud through a
+A reader that speaks a Document aloud through a
 text-to-speech provider the reader's owner chooses and pays for directly, and
 that keeps its place in sync across the owner's phones, tablets and their
 desktop copy of Zotero-OpenReader.
@@ -14,7 +14,7 @@ owner's.
 ### What is read
 
 **Document**:
-One file the owner reads: an EPUB now, a PDF or HTML page later.
+One work the owner adds to the Library from a file and reads or listens to. A TXT or Markdown original and its EPUB reading copy belong to the same Document.
 _Avoid_: book, attachment, item, file, publication
 
 **Document Id**:

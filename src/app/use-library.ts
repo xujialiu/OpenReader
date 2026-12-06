@@ -42,9 +42,10 @@ import { APP_NAME } from '../build/app-name';
 import { nextStamp, stampPlace, type DocumentId, type LibraryEntry, type ReadingPlace } from '../core/document';
 import type { PositionsItem } from '../core/sync/positions-file';
 
+import { prepareTextImport, type EncodingChoice } from './text-import';
 import { identifyFile, indexImportContents, keepFile, keepRepackedFile } from './document';
 import { displayNames, forgetDisplayName, saveDisplayName } from './display-names';
-import { migrateDocumentIds, readLibrary, thisDevice, writeLibrary, type LoadedLibrary } from './library';
+import { documentFile, migrateDocumentIds, readLibrary, thisDevice, writeLibrary, type LoadedLibrary } from './library';
 import { assertLibraryWritable } from './library-protection';
 import { itemsOf, planAdoption, samePlace } from './sync-items';
 
@@ -145,6 +146,7 @@ export interface Library {
 }
 
 export interface AddOptions {
+  chooseEncoding?(choices: EncodingChoice[]): Promise<string | null>;
   move: boolean;
   folder?: FolderId | null;
   nameTaken?(taken: { name: string; free: string; folder: FolderId | null }): Promise<boolean>;
@@ -251,6 +253,7 @@ export function useLibrary(): Library {
       folders.writable();
       const destination = options.folder === undefined ? folders.getSnapshot().tree.current : options.folder;
       const added = await identifyFile(source);
+      if (added.textSource && !await prepareTextImport(added, options.chooseEncoding)) return null;
       await indexImportContents(entriesRef.current, added, importContents.current);
       // If its destination disappeared while the source was read, use root.
       const parentOf = (tree: FolderTree) => destination !== null && !tree.folders.some((folder) => folder.id === destination) ? null : destination;
@@ -403,8 +406,15 @@ export function useLibrary(): Library {
   }, [change, folders]);
   const assertWritable = useCallback(() => assertLibraryWritable(loadedRef.current), []);
   const remove = useCallback((id: DocumentId) => {
+    const removed = entriesRef.current.find(entry => entry.id === id);
     commit((was) => was.filter((entry) => entry.id !== id), true);
     clearDocumentHighlights(id);
+    if (removed && removed.format !== 'epub') {
+      for (const format of [removed.format, 'epub'] as const) {
+        const file = documentFile(id, format);
+        if (file.exists) file.delete();
+      }
+    }
   }, [commit]);
   return { folders, folderSnapshot, entries, loading, note, dismissNote, beginOperation, add, heard, rename, assertWritable, remove, reached, report, device, current, positionsItems, adopt, adoptedAt };
 }

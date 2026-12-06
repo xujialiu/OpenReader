@@ -35,3 +35,7 @@ do not remove it under this rule.
 read [design 0042](../docs/design/0042-the-app-follows-the-phones-own-look.md).
 Let the phone draw it where it can; otherwise copy the phone's own look,
 measured from the phone rather than remembered.
+
+## Reviewing new UI
+
+Capture each new screen, menu or distinct state in the running app. Save the screenshots under the worktree’s `./.tmp/` with names that identify the interaction and state. At handoff, show the owner the screenshots with captions and links to the full-size files so they can point directly to the part they want changed. Keep the images available through review. Record the requested change in the feature’s issue or corresponding design file and show the revised state alongside the earlier capture.

@@ -33,8 +33,9 @@ vi.mock('expo-file-system', () => {
     get name() { return this.uri.split('/').pop()!; }
     get exists() { return disk.files.has(this.uri); }
     textSync() { return disk.files.get(this.uri); }
+    async bytes() { return Uint8Array.from(Buffer.from(disk.files.get(this.uri)!, 'latin1')); }
     async base64() { return disk.files.get(this.uri); }
-    writeSync(text: string) { disk.files.set(this.uri, text); }
+    writeSync(data: string | Uint8Array) { disk.files.set(this.uri, typeof data === 'string' ? data : Buffer.from(data).toString('latin1')); }
     delete() { if (disk.refusedCleanup === this.uri) throw new Error('Cleanup refused'); disk.files.delete(this.uri); }
     copySync(to: File, options?: { overwrite?: boolean }) {
       if (options?.overwrite) disk.files.delete(to.uri);
@@ -339,4 +340,74 @@ it('reports a refused adoption and persists the remote place on the next success
   await act(async () => { expect(await transport.flush('foreground')).toMatchObject({ result: 'ok', adopted: [id] }); });
   const reopened = await mount();
   expect(reopened.library.current(id)?.position?.stamp).toEqual(remote.stamp);
+});
+
+it.each(['txt', 'md'] as const)('keeps the exact %s source and a readable EPUB under the same Library entry', async format => {
+  const actual = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
+  disk.identify.mockImplementation(actual.identifyFile);
+  const book = new File(`file:///Manuscript.${format}`);
+  const bytes = Buffer.from('# Introduction\r\n\r\nA sentence to remember.\r\n', 'utf8').toString('latin1');
+  disk.files.set(book.uri, bytes);
+  const mounted = await mount();
+  let id!: LibraryEntry['id'];
+  await act(async () => {
+    const result = await mounted.library.add(book, { move: false });
+    expect(result).toMatchObject({ duplicate: false, entry: { format, title: 'Manuscript' } });
+    id = result!.entry.id;
+  });
+  expect(disk.files.get(documentFile(id, format).uri)).toBe(bytes);
+  const epub = disk.files.get(documentFile(id, 'epub').uri)!;
+  expect(epub.slice(0, 2)).toBe('PK');
+  const renamed = new File(`file:///Renamed.${format}`);
+  disk.files.set(renamed.uri, bytes);
+  await act(async () => {
+    const again = await mounted.library.add(renamed, { move: true });
+    expect(again).toMatchObject({ duplicate: true, entry: { id, title: 'Manuscript' } });
+  });
+  expect(disk.files.has(renamed.uri)).toBe(false);
+  expect(disk.files.get(book.uri)).toBe(bytes);
+  expect(disk.files.get(documentFile(id, 'epub').uri)).toBe(epub);
+  expect(readLibrary().entries.filter(one => one.id === id)).toHaveLength(1);
+  await act(async () => { mounted.library.remove(id); });
+  expect(documentFile(id, format).exists).toBe(false);
+  expect(documentFile(id, 'epub').exists).toBe(false);
+  expect(book.exists).toBe(true);
+});
+
+it('rolls back the original and reading copy together when registration is refused', async () => {
+  const actual = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
+  disk.identify.mockImplementation(actual.identifyFile);
+  const book = new File('file:///import.txt');
+  disk.files.set(book.uri, 'An original paragraph.');
+  const { identity } = await actual.identifyFile(book);
+  const mounted = await mount();
+  disk.failLibrary = true;
+  await act(async () => {
+    await expect(mounted.library.add(book, { move: true })).rejects.toThrow('Library write refused');
+  });
+  expect(book.exists).toBe(true);
+  expect(documentFile(identity.id, 'txt').exists).toBe(false);
+  expect(documentFile(identity.id, 'epub').exists).toBe(false);
+  expectNoStaging();
+});
+
+it('cancels ambiguous text decoding before adding any files or opening the reader', async () => {
+  const actual = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
+  disk.identify.mockImplementation(actual.identifyFile);
+  const fixture = new File('file:///documents/Inbox/legacy.txt');
+  // Chinese text encoded as GBK; each pair also decodes as a Big5 character.
+  disk.files.set(fixture.uri, Buffer.from([0xd6, 0xd0, 0xce, 0xc4]).toString('latin1'));
+  const mounted = await mount();
+  const open = vi.fn();
+  disk.alert.mockImplementation((_title, _preview, buttons) => {
+    const cancel = buttons.find((button: { style?: string }) => button.style === 'cancel');
+    cancel.onPress();
+  });
+  await act(async () => { await importDocument(mounted.library, fixture, { move: true }, open); });
+  expect(disk.alert.mock.calls[0][0]).toBe('Choose text encoding');
+  expect(disk.alert.mock.calls[0][1]).toContain('中文');
+  expect(open).not.toHaveBeenCalled();
+  expect(fixture.exists).toBe(false);
+  expect(readLibrary().entries).toEqual([entry]);
+  expectNoStaging();
 });

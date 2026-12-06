@@ -51,9 +51,14 @@ export interface Locator {
   readonly [locatorText]: string;
 }
 
+/** TXT and Markdown positions address the locally generated EPUB reading copy. */
+function locatorDialect(format: DocumentFormat): DocumentFormat {
+  return format === 'txt' || format === 'md' ? 'epub' : format;
+}
+
 /** A locator for `format`. The renderer that resolves this dialect is the only thing that should call this. */
 export function createLocator(format: DocumentFormat, text: string): Locator {
-  return { [locatorFormat]: format, [locatorText]: text };
+  return { [locatorFormat]: locatorDialect(format), [locatorText]: text };
 }
 
 /**
@@ -66,7 +71,7 @@ export function createLocator(format: DocumentFormat, text: string): Locator {
  * wrong place.
  */
 export function readLocator(locator: Locator, format: DocumentFormat): string | null {
-  return locator[locatorFormat] === format ? locator[locatorText] : null;
+  return locator[locatorFormat] === locatorDialect(format) ? locator[locatorText] : null;
 }
 
 /** Whether two locators name the same place. What a caller compares after a `recovered` resolution, to decide whether to write the new one back. */
