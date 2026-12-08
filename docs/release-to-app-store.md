@@ -101,3 +101,12 @@ selection rules below.
 - **Release:** preserve manual release; the owner decides when to publish.
 - **Public link or README badges:** read [badge diagnostics](testflight-badge.md)
   when checking what testers can install or changing installation badges.
+
+## Clean up the release browser
+
+Track the Chrome tab groups and tabs Playwright opens for the release, including
+connection and retry tabs. After the last App Store Connect readback, or when an
+attempt stops, close those groups and any remaining tabs opened for the run.
+Remove any saved entries Chrome leaves for groups created during the run.
+Preserve pre-existing tabs and groups. Before sending the receipt, confirm the
+recorded tabs and groups are gone from the tab strip and Saved Tab Groups.
