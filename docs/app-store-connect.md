@@ -82,8 +82,15 @@ with the review key left where it was, never passes through the agent.
 On the version page, What's New is `#whatsNew` and the review notes `#notes`.
 
 **Working in the page**: use Playwright MCP for App Store Connect browser
-interactions. Use the Chrome browser whose `osPlatform` is macOS. Its
-App Store Connect sign-in lapses: a run can open on the login page (blank,
+interactions. Use the Chrome browser whose `osPlatform` is macOS. Keep one
+MCP connection and one App Store Connect tab for the run. Navigate that tab
+between Distribution and TestFlight. On a click or navigation timeout,
+inspect the current tab and read back any attempted write before retrying
+the step there. An extension handshake timeout occurs before the first tab
+is available. Check the configured extension token and Chrome profile,
+then verify the connection by listing tabs before resuming.
+
+The App Store Connect sign-in can lapse. A run can open on the login page (blank,
 `authResult=FAILED`), and a session can end mid-run or right after Submit for
 Review. Open the app's page before the first web step; on the login page, ask
 the owner to sign in in that tab, and wait for the answer. A page that turns
@@ -97,8 +104,9 @@ with a `submittedDate`.
 
 With Playwright MCP, keep the Chrome window visible while using controls:
 macOS window occlusion can make `document.visibilityState` read `hidden` and
-leave action-stability checks waiting. Activating the tab alone does not
-necessarily reveal the window. If file-path upload returns
+leave a click waiting for a visible, enabled and stable control. Bring the
+same page forward with `page.bringToFront()` and recheck visibility before
+retrying. If file-path upload returns
 `DOM.setFileInputFiles: Not allowed`, load the actual PNG bytes through MCP,
 verify each SHA-256 against its local file, create `File` objects in a
 `DataTransfer`, assign its files to the media file input and dispatch `change`.
