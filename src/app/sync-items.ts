@@ -1,3 +1,4 @@
+import { isKindleFormat } from '../core/document/identity';
 /**
  * The Library as the Positions File sees it, and the Positions File as the
  * Library takes it — the two pure halves of adoption, kept out of the hook so
@@ -85,7 +86,7 @@ export function planAdoption(entries: readonly LibraryEntry[], items: readonly P
   const adopted: DocumentId[] = [];
   const next = entries.map((entry) => {
     const item = byId.get(entry.id);
-    if (!item || item.format !== entry.format) return entry;
+    if (!item || (item.format !== entry.format && !(isKindleFormat(item.format) && isKindleFormat(entry.format)))) return entry;
     if (!newerThan(item.stamp, entry.position?.stamp)) return entry;
     const position: ReadingPosition = {
       locator: createLocator(entry.format, item.locator),

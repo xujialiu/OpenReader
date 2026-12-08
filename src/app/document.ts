@@ -33,7 +33,7 @@ import { File, FileMode } from 'expo-file-system';
 
 import type { DocumentId, DocumentIdentity } from '../core/document';
 
-import { importIdsOf, textDocumentId } from '../core/document/identity';
+import { importIdsOf, sourceDocumentId } from '../core/document/identity';
 import { prepareEpubPublication } from './epub-publication';
 import { documentFile, keepDocument, removeImportCopy, type KeepOptions } from './library';
 
@@ -63,7 +63,7 @@ export async function pickDocument(): Promise<File | null> {
 /** A Document just added: who it is and what to call it. */
 export interface AddedDocument {
   filesId: DocumentId;
-  textSource?: Uint8Array;
+  sourceBytes?: Uint8Array;
   readingCopy?: Uint8Array;
   identity: DocumentIdentity;
   title: string;
@@ -116,11 +116,11 @@ export async function identifyFile(source: File): Promise<AddedDocument> {
    */
   const named = titleFromFileName(source.name);
   const format = sourceFormat(source.name, source.type);
-  if (!format) throw new Error('Choose an EPUB, TXT or Markdown file.');
+  if (!format) throw new Error('Choose an EPUB, TXT, Markdown, MOBI, AZW or AZW3 file.');
   if (format !== 'epub') {
-    const textSource = await source.bytes();
-    const id = await textDocumentId(textSource, format);
-    return { identity: { id, format, publicationId: null, publicationIdSource: 'none' }, title: named, filesId: id, textSource };
+    const sourceBytes = await source.bytes();
+    const id = await sourceDocumentId(sourceBytes, format);
+    return { identity: { id, format, publicationId: null, publicationIdSource: 'none' }, title: named, filesId: id, sourceBytes };
   }
 
   /**
@@ -196,12 +196,12 @@ export function keepRepackedFile(existing: DocumentIdentity, source: File, optio
  */
 export function keepFile(added: AddedDocument, source: File, options: KeepOptions, register?: () => void): void {
   const { id, format } = added.identity;
-  if (!added.textSource) {
+  if (!added.sourceBytes) {
     keepDocument(id, format, source, options, register);
     return;
   }
   const readingCopy = added.readingCopy;
-  keepDocument(id, format, added.textSource, options, () => {
+  keepDocument(id, format, added.sourceBytes, options, () => {
     if (documentFile(id, 'epub').exists) {
       register?.();
       return;

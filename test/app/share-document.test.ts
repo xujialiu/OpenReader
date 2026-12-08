@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { beforeEach, expect, it, vi } from 'vitest';
 
@@ -49,7 +50,9 @@ vi.mock('../../src/app/library', async () => {
 const id = asDocumentId('sha256:' + 'a'.repeat(64))!;
 const title = 'Renamed / manuscript';
 const entry = { id, title };
+const kindle = new Uint8Array(readFileSync(new URL('../fixtures/kindle/harbour.mobi', import.meta.url)));
 const source = {
+  mobi: kindle, azw: kindle, azw3: new Uint8Array(readFileSync(new URL('../fixtures/kindle/harbour.azw3', import.meta.url))),
   txt: new Uint8Array([0xff, 0xfe, 0xe9, 0, 13, 0, 10, 0]),
   md: strToU8('\uFEFF# Heading\r\n\r\n*Keep* [this](#heading).\r\n'),
 };
@@ -70,14 +73,14 @@ beforeEach(() => {
   }]);
 });
 
-it.each([['txt', 'text/plain'], ['md', 'text/markdown']] as const)('shares exact imported %s bytes under the Library name with annotations enabled', async (format, mimeType) => {
+it.each([['txt', 'text/plain'], ['md', 'text/markdown'], ['mobi', 'application/x-mobipocket-ebook'], ['azw', 'application/vnd.amazon.ebook'], ['azw3', 'application/vnd.amazon.mobi8-ebook']] as const)('shares exact imported %s bytes under the Library name with annotations enabled', async (format, mimeType) => {
   await shareDocument({ ...entry, format }, true, format);
   expect(sheet).toHaveBeenCalledExactlyOnceWith(outbox + format, { mimeType, dialogTitle: title });
   expect(disk.get(outbox + format)).toEqual(source[format]);
   expect(readHighlights).not.toHaveBeenCalled();
 });
 
-it.each(['txt', 'md', 'epub'] as const)('shares the annotated EPUB for a %s import and leaves both kept files intact', async format => {
+it.each(['txt', 'md', 'epub', 'mobi', 'azw', 'azw3'] as const)('shares the annotated EPUB for a %s import and leaves both kept files intact', async format => {
   await shareDocument({ ...entry, format }, true, 'epub');
   expect(sheet).toHaveBeenCalledExactlyOnceWith(outbox + 'epub', { mimeType: 'application/epub+zip', dialogTitle: title });
   expect(readHighlights).toHaveBeenCalledExactlyOnceWith(id);

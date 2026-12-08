@@ -42,7 +42,7 @@ import { APP_NAME } from '../build/app-name';
 import { nextStamp, stampPlace, type DocumentId, type LibraryEntry, type ReadingPlace } from '../core/document';
 import type { PositionsItem } from '../core/sync/positions-file';
 
-import { prepareTextImport, type EncodingChoice } from './text-import';
+import { prepareReadingCopy, type EncodingChoice } from './text-import';
 import { identifyFile, indexImportContents, keepFile, keepRepackedFile } from './document';
 import { displayNames, forgetDisplayName, saveDisplayName } from './display-names';
 import { documentFile, migrateDocumentIds, readLibrary, thisDevice, writeLibrary, type LoadedLibrary } from './library';
@@ -253,7 +253,7 @@ export function useLibrary(): Library {
       folders.writable();
       const destination = options.folder === undefined ? folders.getSnapshot().tree.current : options.folder;
       const added = await identifyFile(source);
-      if (added.textSource && !await prepareTextImport(added, options.chooseEncoding)) return null;
+      if (added.sourceBytes && !await prepareReadingCopy(added, options.chooseEncoding)) return null;
       await indexImportContents(entriesRef.current, added, importContents.current);
       // If its destination disappeared while the source was read, use root.
       const parentOf = (tree: FolderTree) => destination !== null && !tree.folders.some((folder) => folder.id === destination) ? null : destination;
@@ -278,7 +278,7 @@ export function useLibrary(): Library {
         const exact = entries.find(one => one.id === added.identity.id);
         const kept = exact ?? entries.find(one => one.id === added.filesId || importContents.current.get(one.id) === added.filesId);
         if (!kept) return null;
-        if (exact) keepFile(added, source, keepOptions);
+        if (exact) keepFile({ ...added, identity: exact }, source, keepOptions);
         else keepRepackedFile(kept, source, keepOptions);
         // A duplicate may have repaired a missing file. Refresh file presence
         // without rewriting the Library or changing its Reading Position.

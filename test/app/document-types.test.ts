@@ -47,6 +47,9 @@ describe('ADR 0019: iOS is told this app opens EPUBs', () => {
       },
       { CFBundleTypeName: 'Plain Text', CFBundleTypeRole: 'Viewer', LSHandlerRank: 'Alternate', LSItemContentTypes: ['public.plain-text'] },
       { CFBundleTypeName: 'Markdown', CFBundleTypeRole: 'Viewer', LSHandlerRank: 'Alternate', LSItemContentTypes: ['net.daringfireball.markdown'] },
+      ...[['MOBI', 'com.mobipocket.ebook'], ['AZW', 'com.amazon.azw'], ['AZW3', 'com.amazon.azw3']].map(([name, type]) => ({
+        CFBundleTypeName: name, CFBundleTypeRole: 'Viewer', LSHandlerRank: 'Alternate', LSItemContentTypes: [type],
+      })),
     ]);
   });
 

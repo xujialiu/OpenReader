@@ -29,7 +29,7 @@ const TITLES: Record<Exclude<Page, 'menu' | 'move'>, string> = { appearance: 'Ap
 function chooseShareFormat(source: Exclude<DocumentFormat, 'epub'>): Promise<DocumentFormat | null> {
   return new Promise(resolve => {
     Alert.alert('Share as', undefined, [
-      { text: source === 'txt' ? 'TXT' : 'Markdown', onPress: () => resolve(source) },
+      { text: source === 'md' ? 'Markdown' : source.toUpperCase(), onPress: () => resolve(source) },
       { text: 'EPUB', onPress: () => resolve('epub') },
       { text: 'Cancel', style: 'cancel', onPress: () => resolve(null) },
     ], { cancelable: true, onDismiss: () => resolve(null) });

@@ -18,7 +18,7 @@ const viewer = (name: string, contentType: string) => ({
 
 const epub = viewer('EPUB', 'org.idpf.epub-container');
 const markdownType = 'net.daringfireball.markdown';
-const types = [epub, viewer('Plain Text', 'public.plain-text'), viewer('Markdown', markdownType)];
+const previousTypes = [epub, viewer('Plain Text', 'public.plain-text'), viewer('Markdown', markdownType)];
 const markdown = {
   UTTypeIdentifier: markdownType,
   UTTypeDescription: 'Markdown',
@@ -29,22 +29,37 @@ const markdown = {
   },
 };
 
+const kindle = [
+  ['mobi', 'com.mobipocket.ebook', 'application/x-mobipocket-ebook'],
+  ['azw', 'com.amazon.azw', 'application/vnd.amazon.ebook'],
+  ['azw3', 'com.amazon.azw3', 'application/vnd.amazon.mobi8-ebook'],
+].map(([ext, identifier, mime]) => ({
+  UTTypeIdentifier: identifier,
+  UTTypeDescription: ext.toUpperCase(),
+  UTTypeConformsTo: ['public.data'],
+  UTTypeTagSpecification: { 'public.filename-extension': [ext], 'public.mime-type': mime },
+}));
+const types = [...previousTypes, ...kindle.map(type => viewer(type.UTTypeDescription, type.UTTypeIdentifier))];
+
 const withEpubDocumentTypes: ConfigPlugin = (config) =>
   withInfoPlist(config, (infoPlistConfig) => {
     const plist = infoPlistConfig.modResults;
 
     const existing = structuredClone(plist.CFBundleDocumentTypes);
-    if (existing !== undefined && !isDeepStrictEqual(existing, types) && !isDeepStrictEqual(existing, [epub])) {
+    if (existing !== undefined && !isDeepStrictEqual(existing, types) && !isDeepStrictEqual(existing, [epub]) && !isDeepStrictEqual(existing, previousTypes)) {
       throw new Error('[with-epub-document-types] Info.plist already contains CFBundleDocumentTypes with a different declaration.');
     }
     const imported = structuredClone(plist.UTImportedTypeDeclarations ?? []);
     if (!Array.isArray(imported)) throw new Error('Invalid imported file types.');
-    const held = imported.find(type => typeof type === 'object' && type !== null && 'UTTypeIdentifier' in type && type.UTTypeIdentifier === markdownType);
-    if (held && !isDeepStrictEqual(held, markdown)) throw new Error('Conflicting Markdown file type declaration.');
+    for (const declaration of [markdown, ...kindle]) {
+      const held = imported.find(type => typeof type === 'object' && type !== null && 'UTTypeIdentifier' in type && type.UTTypeIdentifier === declaration.UTTypeIdentifier);
+      if (held && !isDeepStrictEqual(held, declaration)) throw new Error(`Conflicting ${declaration.UTTypeDescription} file type declaration.`);
+      if (!held) imported.push(declaration);
+    }
     if (plist.LSSupportsOpeningDocumentsInPlace !== undefined && plist.LSSupportsOpeningDocumentsInPlace !== true) {
       throw new Error(`[with-epub-document-types] Info.plist already sets LSSupportsOpeningDocumentsInPlace to ${plist.LSSupportsOpeningDocumentsInPlace}. Expected true.`);
     }
-    plist.UTImportedTypeDeclarations = held ? imported : [...imported, markdown];
+    plist.UTImportedTypeDeclarations = imported;
     plist.CFBundleDocumentTypes = types;
     plist.LSSupportsOpeningDocumentsInPlace = true;
     return infoPlistConfig;

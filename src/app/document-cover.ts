@@ -8,7 +8,7 @@ import { documentFile } from './library';
 const directory = () => new Directory(Paths.cache, 'document-covers');
 const remembered = new Map<string, string | null>();
 function coverOf(entry: Pick<LibraryEntry, 'id' | 'format'>): string | null {
-  if (entry.format !== 'epub') return null;
+  if (entry.format === 'txt' || entry.format === 'md') return null;
   const previous = remembered.get(entry.id);
   if (previous && new File(previous).exists) return previous;
   if (previous === null) return null;
@@ -18,7 +18,7 @@ function coverOf(entry: Pick<LibraryEntry, 'id' | 'format'>): string | null {
     const file = new File(dir, `${entry.id}.${extension}`);
     if (file.exists) { remembered.set(entry.id, file.uri); return file.uri; }
   }
-  const file = documentFile(entry.id, entry.format);
+  const file = documentFile(entry.id, 'epub');
   if (!file.exists) return null; // A later import can restore the file.
   const handle = file.open(FileMode.ReadOnly);
   try {

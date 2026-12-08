@@ -22,13 +22,12 @@ import { writeAnnotatedEpub } from '../core/document/annotated-epub';
 import { readHighlights } from './saved-highlight-store';
 import type { LibraryEntry } from '../core/document';
 import { debugLog, describeProblem, shortId } from '../debug/debug-log';
-import { EPUB_MEDIA_TYPE } from './document';
+import { MEDIA_TYPE } from './source-format';
 import { documentFile } from './library';
 import { sharedFileName } from './share-name';
 
 /** The cache folder the named copy is made in. */
 const SHARE_DIRECTORY = 'share';
-const MEDIA_TYPE = { epub: EPUB_MEDIA_TYPE, txt: 'text/plain', md: 'text/markdown' };
 let sharing = false;
 
 /**

@@ -1,0 +1,153 @@
+import { strToU8 } from 'fflate';
+import { DomUtils, parseDocument } from 'htmlparser2';
+import type { KindleContents } from 'foliate-js/mobi.js';
+import { openKindle, kindleSections, type Destination } from './kindle-sections';
+import { KindleResources } from './kindle-resources';
+import { writeReadingCopy } from './reading-copy';
+import { xml } from './text-spine';
+
+type Element = ReturnType<typeof DomUtils.findAll>[number];
+interface Contents { title: string; href: string; children?: Contents[] }
+const part = (index: number) => `part-${index + 1}.xhtml`;
+const byName = (el: Element, name: string) => el.name.toLowerCase() === name;
+
+function sectionDom(raw: string, decode: (s: string) => string) {
+  const doc = parseDocument(decode(raw), { withStartIndices: true, withEndIndices: true, recognizeSelfClosing: true });
+  const all = DomUtils.findAll(() => true, doc.children);
+  const body = all.find(el => byName(el, 'body'));
+  const head = all.find(el => byName(el, 'head'));
+  // MOBI6 splits at pagebreaks, so only the first section may have a body tag.
+  const nodes = body?.children ?? doc.children;
+  const elements = DomUtils.findAll(() => true, nodes);
+  return { raw, nodes, elements, head, guide: all.find(el => el.name === 'reference' && el.attribs.type === 'toc') };
+}
+
+function sourceLink(el: Element): string {
+  return el.attribs.filepos !== undefined ? 'filepos:' + Number(el.attribs.filepos) : el.attribs.href ?? '';
+}
+
+function navigation(items: Contents[], resolve: (key: string) => string | undefined): string {
+  return '<ol>' + items.map(item => {
+    const href = resolve(item.href);
+    const label = href ? `<a href="${xml(href)}">${xml(item.title)}</a>` : `<span>${xml(item.title)}</span>`;
+    return '<li>' + label + (item.children?.length ? navigation(item.children, resolve) : '') + '</li>';
+  }).join('') + '</ol>';
+}
+
+function ncxItem(item: KindleContents): Contents {
+  const href = item.pos ? `kindle:pos:fid:${item.pos[0].toString(32)}:off:${item.pos[1].toString(32)}` : `filepos:${item.offset}`;
+  return { title: item.label, href, children: item.children?.map(ncxItem) };
+}
+
+interface Target extends Destination { href: string }
+function attachTargets(page: ReturnType<typeof sectionDom>, targets: Target[], decode: (s: string) => string, resolved: Map<string, string>) {
+  // Both filepos and KF8 fragment offsets count original bytes. Convert monotonically
+  // so accents and CJK earlier in a section cannot move a link to the next paragraph.
+  let byte = 0, character = 0, next = 0;
+  const elements = page.elements.filter(el => !['html', 'head', 'body', 'guide', 'reference'].includes(el.name));
+  const ids = new Set(elements.map(el => el.attribs.id).filter(Boolean));
+  for (const target of targets.sort((a, b) => a.offset - b.offset)) {
+    character += decode(page.raw.slice(byte, target.offset)).length;
+    byte = target.offset;
+    while (next < elements.length && elements[next].startIndex! < character) next++;
+    const previous = elements[next - 1];
+    const el = previous && (previous.endIndex ?? -1) >= character && elements[next]?.startIndex !== character
+      ? previous : elements[next] ?? previous;
+    let href = part(target.section);
+    if (el) {
+      if (!el.attribs.id) {
+        let id = 'openreader-k-' + byte;
+        while (ids.has(id)) id += '-';
+        ids.add(id);
+        el.attribs.id = id;
+      }
+      href += '#' + encodeURIComponent(el.attribs.id);
+    }
+    resolved.set(target.href, href);
+  }
+}
+
+const removed = new Set(['script', 'iframe', 'object', 'embed', 'form', 'base', 'mbp:pagebreak', 'pagebreak', 'guide', 'reference']);
+const legacyTags: Record<string, string> = { font: 'span', center: 'div', big: 'span', small: 'small', strike: 's', tt: 'code' };
+async function prepareElement(el: Element, resources: KindleResources, resolve: (key: string) => string | undefined) {
+  if (removed.has(el.name) || el.name.startsWith('mbp:')) { DomUtils.removeElement(el); return; }
+  if (el.name === 'a') {
+    const href = sourceLink(el);
+    const resolved = resolve(href);
+    if (resolved) el.attribs.href = resolved;
+    else if (/^(?:kindle:pos|filepos:|javascript:)/i.test(href)) delete el.attribs.href;
+    if (el.attribs.name && !el.attribs.id) el.attribs.id = el.attribs.name;
+    delete el.attribs.name;
+  }
+  if (el.name === 'img') {
+    if (el.attribs.recindex) el.attribs.src = (await resources.save('embed', Number(el.attribs.recindex))).href;
+    el.attribs.alt ??= '';
+  }
+  if (el.name === 'svg') el.attribs.xmlns = 'http://www.w3.org/2000/svg';
+  if (el.name === 'math') el.attribs.xmlns = 'http://www.w3.org/1998/Math/MathML';
+  const style = el.attribs.style ? [el.attribs.style] : [];
+  if (el.name === 'center') style.push('text-align:center');
+  if (el.attribs.align && /^(left|right|center|justify)$/i.test(el.attribs.align)) style.push('text-align:' + el.attribs.align);
+  if (style.length) el.attribs.style = style.join(';');
+  el.name = legacyTags[el.name] ?? el.name;
+  for (const [key, value] of Object.entries(el.attribs)) {
+    if (/^on/i.test(key) || ['filepos', 'recindex', 'aid', 'align', 'bgcolor', 'face', 'size', 'color', 'border', 'cellpadding', 'cellspacing'].includes(key) ||
+      (['height', 'width'].includes(key) && !['img', 'svg', 'image', 'rect', 'table', 'td', 'th', 'video'].includes(el.name))) {
+      delete el.attribs[key];
+    } else if (value.includes('kindle:')) el.attribs[key] = await resources.replace(value);
+  }
+}
+
+export async function generateKindleEpub(bytes: Uint8Array, fallbackTitle: string, id: string): Promise<Uint8Array> {
+  const book = await openKindle(bytes);
+  const source = await kindleSections(book);
+  const decode = (binary: string) => book.decode(strToU8(binary, true));
+  const pages = source.markup.map(raw => sectionDom(raw, decode));
+  if (!pages.some(page => page.nodes.some(node => DomUtils.textContent(node).trim())))
+    throw new Error('This Kindle book contains no readable text.');
+  const resources = new KindleResources(book, source);
+  const { exth, mobi } = book.headers;
+  const title = exth?.title || book.decode(mobi.title) || fallbackTitle;
+  let contents = (await book.getNCX())?.map(ncxItem) ?? [];
+  if (!contents.length) {
+    const guide = pages[0].guide;
+    const location = guide && source.destination(sourceLink(guide));
+    if (location) contents = pages[location.section].elements.filter(el => el.name === 'a' && el.attribs.filepos)
+      .map(el => ({ title: DomUtils.textContent(el).trim(), href: sourceLink(el) })).filter(item => item.title);
+  }
+  const targets = pages.map((): Target[] => []);
+  const keys = new Set<string>();
+  function collect(key: string) {
+    if (keys.has(key)) return;
+    keys.add(key);
+    const dest = source.destination(key);
+    if (dest) targets[dest.section].push({ ...dest, href: key });
+  }
+  function collectContents(items: Contents[]) {
+    for (const item of items) { collect(item.href); if (item.children) collectContents(item.children); }
+  }
+  collectContents(contents);
+  for (const page of pages) for (const el of page.elements) if (el.name === 'a') collect(sourceLink(el));
+  const resolved = new Map<string, string>();
+  pages.forEach((page, i) => attachTargets(page, targets[i], decode, resolved));
+  const resolve = (key: string) => resolved.get(key);
+  const serialize = (el: Parameters<typeof DomUtils.getOuterHTML>[0]) => DomUtils.getOuterHTML(el, { xmlMode: true, encodeEntities: 'utf8' });
+  const sections = [];
+  for (const [i, page] of pages.entries()) {
+    for (const el of page.elements) await prepareElement(el, resources, resolve);
+    const heading = page.elements.find(el => /^h[1-6]$/.test(el.name));
+    const label = (heading && DomUtils.textContent(heading).trim()) || title;
+    const styles = page.head ? DomUtils.findAll(el => el.name === 'style' || (el.name === 'link' && el.attribs.rel === 'stylesheet'), page.head.children) : [];
+    const head = await resources.replace(styles.map(serialize).join(''));
+    const props = ['svg', 'math'].filter(tag => page.elements.some(el => el.name === tag)).map(tag => tag === 'math' ? 'mathml' : tag);
+    sections.push({ href: part(i), title: label, body: page.nodes.filter(el => el.type !== 'directive').map(serialize).join(''),
+      head, properties: props.join(' ') });
+    if (i % 16 === 15) await new Promise(resolve => setTimeout(resolve, 0));
+  }
+  if (exth?.coverOffset !== undefined && exth.coverOffset < 0xffffffff)
+    (await resources.save('embed', exth.coverOffset + 1)).properties = 'cover-image';
+  const toc = contents.length ? navigation(contents, resolve)
+    : navigation(sections.map(s => ({ title: s.title, href: s.href })), href => href);
+  return writeReadingCopy({ id, title, language: exth?.language?.[0] || mobi.language || 'und',
+    authors: exth?.creator, contents: toc, sections, resources: resources.all });
+}

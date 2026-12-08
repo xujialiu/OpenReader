@@ -1,3 +1,4 @@
+import { isKindleFormat } from './identity';
 /**
  * A **Reading Position**: where speech stopped in a Document, and how it is
  * found again (ADR 0008).
@@ -51,9 +52,9 @@ export interface Locator {
   readonly [locatorText]: string;
 }
 
-/** TXT and Markdown positions address the locally generated EPUB reading copy. */
+/** Imported source positions address the locally generated EPUB reading copy. */
 function locatorDialect(format: DocumentFormat): DocumentFormat {
-  return format === 'txt' || format === 'md' ? 'epub' : format;
+  return format === 'txt' || format === 'md' || isKindleFormat(format) ? 'epub' : format;
 }
 
 /** A locator for `format`. The renderer that resolves this dialect is the only thing that should call this. */

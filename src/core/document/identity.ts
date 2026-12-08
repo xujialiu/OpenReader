@@ -34,9 +34,15 @@ import { sha256Hex } from './sha256';
 import { readCentralDirectory, type ArchiveBytes, type ZipMember } from './zip';
 
 /** The imported format identifies the original kept in the Library (ADR 0097). */
-export const DOCUMENT_FORMATS = ['epub', 'txt', 'md'] as const;
+export const DOCUMENT_FORMATS = ['epub', 'txt', 'md', 'mobi', 'azw', 'azw3'] as const;
 
 export type DocumentFormat = (typeof DOCUMENT_FORMATS)[number];
+
+export type KindleFormat = 'mobi' | 'azw' | 'azw3';
+
+export function isKindleFormat(format: unknown): format is KindleFormat {
+  return format === 'mobi' || format === 'azw' || format === 'azw3';
+}
 
 /** `value` as a format this build knows, or null. Used by the store's parser, where the string came out of a file. */
 export function asDocumentFormat(value: unknown): DocumentFormat | null {
@@ -72,9 +78,10 @@ declare const documentId: unique symbol;
  */
 export type DocumentId = string & { readonly [documentId]: 'DocumentId' };
 
-/** Hash the original text bytes in fixed-size leaves so a long novel can yield the JS thread. */
-export async function textDocumentId(bytes: Uint8Array, format: 'txt' | 'md'): Promise<DocumentId> {
-  const hashes = [`openreader-text-v1/${format}/${bytes.length}`];
+/** Hash the original bytes in fixed-size leaves so a long novel can yield the JS thread. */
+export async function sourceDocumentId(bytes: Uint8Array, format: Exclude<DocumentFormat, 'epub'>): Promise<DocumentId> {
+  const prefix = isKindleFormat(format) ? 'openreader-kindle-v1' : `openreader-text-v1/${format}`;
+  const hashes = [`${prefix}/${bytes.length}`];
   const leafSize = 64 * 1024;
   let lastYield = Date.now();
   for (let offset = 0; offset < bytes.length; offset += leafSize) {

@@ -123,7 +123,7 @@ describe('planAdoption', () => {
 });
 
 describe('positions in generated reading copies', () => {
-  it.each(['txt', 'md'] as const)('resumes the EPUB locator after syncing a %s original to another device', async format => {
+  it.each(['txt', 'md', 'mobi', 'azw', 'azw3'] as const)('resumes the EPUB locator after syncing a %s original to another device', async format => {
     const { parsePositionsFile, serializePositionsFile, usableItems } = await import('../../src/core/sync/positions-file');
     const { parseLibrary, serializeLibrary } = await import('../../src/core/document');
     const source = entry(A, { format });

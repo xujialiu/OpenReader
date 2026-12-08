@@ -4,7 +4,7 @@ import {
   asDocumentFormat,
   asDocumentId,
   documentIdOf,
-  textDocumentId,
+  sourceDocumentId,
   documentManifest,
   identifyDocument,
   matchIdentities,
@@ -332,9 +332,9 @@ describe('matchIdentities', () => {
 
 it('keeps the source identity stable across the 64 KiB leaf boundary', async () => {
   const bytes = new Uint8Array(65_537).fill(120);
-  const id = await textDocumentId(bytes, 'txt');
+  const id = await sourceDocumentId(bytes, 'txt');
   expect(id).toBe('sha256:6464962d11ba6eb79421e22e7ca034f7c97c5394aea34dff4dbd4308e6fecdc9');
-  expect(await textDocumentId(bytes, 'md')).not.toBe(id);
+  expect(await sourceDocumentId(bytes, 'md')).not.toBe(id);
   bytes[65_536] = 121;
-  expect(await textDocumentId(bytes, 'txt')).not.toBe(id);
+  expect(await sourceDocumentId(bytes, 'txt')).not.toBe(id);
 });

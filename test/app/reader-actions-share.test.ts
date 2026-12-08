@@ -55,7 +55,7 @@ function picker() {
 }
 
 describe.each(['Library', 'reader'] as const)('Share from the %s', entrance => {
-  it.each([['txt', 'TXT'], ['md', 'Markdown']] as const)('offers the original %s first, then EPUB, before opening the share sheet', async (format, label) => {
+  it.each([['txt', 'TXT'], ['md', 'Markdown'], ['mobi', 'MOBI'], ['azw', 'AZW'], ['azw3', 'AZW3']] as const)('offers the original %s first, then EPUB, before opening the share sheet', async (format, label) => {
     await open(entrance, format);
     await pressShare();
     expect(header().disabled).toBe(true);

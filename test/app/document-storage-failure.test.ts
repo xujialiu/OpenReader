@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { createElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -342,11 +343,12 @@ it('reports a refused adoption and persists the remote place on the next success
   expect(reopened.library.current(id)?.position?.stamp).toEqual(remote.stamp);
 });
 
-it.each(['txt', 'md'] as const)('keeps the exact %s source and a readable EPUB under the same Library entry', async format => {
+it.each(['txt', 'md', 'mobi', 'azw', 'azw3'] as const)('keeps the exact %s source and a readable EPUB under the same Library entry', async format => {
   const actual = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
   disk.identify.mockImplementation(actual.identifyFile);
   const book = new File(`file:///Manuscript.${format}`);
-  const bytes = Buffer.from('# Introduction\r\n\r\nA sentence to remember.\r\n', 'utf8').toString('latin1');
+  const bytes = format === 'txt' || format === 'md' ? Buffer.from('# Introduction\r\n\r\nA sentence to remember.\r\n', 'utf8').toString('latin1')
+    : readFileSync(new URL('../fixtures/kindle/harbour.' + (format === 'azw3' ? 'azw3' : 'mobi'), import.meta.url)).toString('latin1');
   disk.files.set(book.uri, bytes);
   const mounted = await mount();
   let id!: LibraryEntry['id'];
@@ -358,7 +360,7 @@ it.each(['txt', 'md'] as const)('keeps the exact %s source and a readable EPUB u
   expect(disk.files.get(documentFile(id, format).uri)).toBe(bytes);
   const epub = disk.files.get(documentFile(id, 'epub').uri)!;
   expect(epub.slice(0, 2)).toBe('PK');
-  const renamed = new File(`file:///Renamed.${format}`);
+  const renamed = new File(`file:///Renamed.${format === 'mobi' ? 'azw' : format}`);
   disk.files.set(renamed.uri, bytes);
   await act(async () => {
     const again = await mounted.library.add(renamed, { move: true });
