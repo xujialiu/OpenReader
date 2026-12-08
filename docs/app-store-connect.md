@@ -97,10 +97,12 @@ the owner to sign in in that tab, and wait for the answer. A page that turns
 blank, or whose buttons have no text, comes back when entered again from
 Apps → OpenReader about ten seconds later; click a button once its label shows.
 Read every web change back through `scripts/asc-api.mjs`, which needs no web
-session: a submission whose click ends on the login page went through when
-the version reads `WAITING_FOR_REVIEW` with the formal build, and
-`/v1/reviewSubmissions?filter[app]=6817809106` lists it `WAITING_FOR_REVIEW`
-with a `submittedDate`.
+session. Confirm submission when the version reads `WAITING_FOR_REVIEW` with
+the formal build and `/v1/reviewSubmissions?filter[app]=6817809106` lists that
+submission as `WAITING_FOR_REVIEW` with a `submittedDate`. The browser may
+show `1 Item Submitted` even after a failed request. When the request has
+failed and the API still shows the verified draft as `READY_FOR_REVIEW`
+without a `submittedDate`, retry that draft in the same tab.
 
 With Playwright MCP, keep the Chrome window visible while using controls:
 macOS window occlusion can make `document.visibilityState` read `hidden` and
