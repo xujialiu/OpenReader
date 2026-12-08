@@ -62,7 +62,7 @@ it('opens Line Spacing on the current choice and applies a selection in the same
   const p = await panel();
   try {
     const menu = p.spacingMenu().props;
-    expect(menu.chosen).toBe(1.5);
+    expect(menu.chosen).toBe(1.25);
     expect(menu.choices.map((choice: { label: string }) => choice.label)).toEqual(['Original', '1×', '1.25×', '1.5×', '1.75×', '2×']);
     for (const choice of menu.choices) {
       await act(async () => { p.spacingMenu().props.onChoose(choice.value); });

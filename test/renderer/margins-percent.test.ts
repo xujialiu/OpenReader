@@ -9,7 +9,7 @@ describe('percentage Margins (#344)', () => {
     expect(stepMargins(8, -1)).toBe(7);
   });
   it('applies the chosen share to each side of the whole EPUB viewport, without flattening internal indents', () => {
-    const css = appearanceCss({ ...DEFAULT_APPEARANCE, margins: 8 });
+    const css = appearanceCss({ ...DEFAULT_APPEARANCE, margins: 8, removeBookIndents: false });
     expect(css).toContain('body { margin-left: 0 !important; margin-right: 0 !important; padding-left: 8% !important; padding-right: 8% !important; }');
     expect(css).not.toMatch(/max-width|p\s*\{[^}]*padding|blockquote\s*\{/);
   });
