@@ -215,6 +215,11 @@ const config: ExpoConfig = {
 
   plugins: [
     'expo-sqlite',
+    ['expo-media-library', {
+      photosPermission: false,
+      savePhotosPermission: 'Save illustrations you choose to your photo library.',
+      granularPermissions: [],
+    }],
     ['./plugins/with-release-variant.ts', { variant: BUILD.variant }],
     // SDK 58 owns the scene lifecycle (ADR 0018). This extends only its scene's
     // orientation policy after positive hinge evidence; ordinary masks stay put.

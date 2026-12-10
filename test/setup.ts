@@ -26,6 +26,7 @@ import { afterEach, beforeEach, vi } from 'vitest';
 vi.mock('expo-sqlite', () => import('./sqlite-sync'));
 // Native WebKit is exercised on the device. Reader host tests mount its React boundary.
 vi.mock('react-native-webview', () => ({ default: 'WebView' }));
+vi.mock('react-native-svg', () => ({ default: 'Svg', Circle: 'Circle', Path: 'Path' }));
 
 const forbidden: typeof fetch = (input) => {
   const target = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;

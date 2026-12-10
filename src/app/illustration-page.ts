@@ -49,6 +49,7 @@ export function illustrationScript(src: string): string {
       if (Math.max(dx, Math.abs(dy)) > 10) suppressClickUntil = Date.now() + 350;
       start = null;
     }, { passive: true });
+    image.onload = () => window.ReactNativeWebView.postMessage('ready');
     image.onerror = () => { button.textContent = 'This illustration could not be opened.'; };
     image.src = ${JSON.stringify(src)};
   })(); true;`;
@@ -67,4 +68,29 @@ export function illustrationSource(source: string, root: string): string | null 
   } catch {
     return null;
   }
+}
+
+/** Decode independently of the zoomed viewport. A data URI also keeps a
+ * publication file from tainting the export canvas under WebKit's file origin. */
+export function illustrationPngScript(dataUri: string, request: number): string {
+  return `(async function () {
+    const canvas = document.createElement('canvas');
+    const reply = value => window.ReactNativeWebView.postMessage('png ${request} ' + value);
+    try {
+      const image = new Image();
+      image.src = ${JSON.stringify(dataUri)};
+      await image.decode();
+      const width = image.naturalWidth, height = image.naturalHeight;
+      if (!width || !height) throw new Error('Empty image');
+      const edge = Math.max(width, height);
+      const vector = /^data:image\\/svg\\+xml[;,]/i.test(image.src);
+      const scale = vector ? 4096 / edge : Math.min(1, 4096 / edge);
+      canvas.width = Math.max(1, Math.round(width * scale));
+      canvas.height = Math.max(1, Math.round(height * scale));
+      canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+      const png = canvas.toDataURL('image/png');
+      reply(png.startsWith('data:image/png;base64,') ? png.slice(22) : '');
+    } catch { reply(''); }
+    finally { canvas.width = canvas.height = 0; }
+  })(); true;`;
 }

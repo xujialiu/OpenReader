@@ -13,7 +13,7 @@ destination.
 
 A pinch enlarges the picture. While it is enlarged, dragging in any direction
 moves around its details. Pinching back to the whole picture makes a downward
-drag dismiss it. A single tap closes the picture at any size.
+drag dismiss it. A single tap on the picture closes it at any size.
 
 Speech continues while the picture is open. Closing it during playback brings
 the reader to the sentence the voice has reached. While paused, closing it
@@ -23,3 +23,22 @@ An illustration opens with Tap Lock on as well as off. The lock protects the
 speech starting point, so the reader can explore a diagram while listening.
 [Tap Lock](0087-a-tap-on-the-page-can-be-locked.md) also covers links, saved
 passages and long presses.
+
+## Taking an illustration out of the reader
+
+Three separate dark grey circles sit in the bottom right corner, above the
+screen edge. From left to right, their white symbols are the app’s share arrow,
+a downward arrow landing in a tray, and two overlapping pages. The buttons
+stay in reach while the reader zooms or moves around a diagram.
+
+Share opens the phone’s share sheet for the whole illustration. Save adds the
+whole illustration to Photos, asking for permission when first needed. Copy
+puts the whole illustration on the clipboard so the reader can paste it as a
+picture. This lets someone inspect a small label and still send the diagram
+that gives it context. Only the picture travels, including any labels printed
+in it. After a successful Save or Copy, the button briefly shows a check and
+the reader stays at the same magnification and place.
+
+For a vector diagram, all three actions produce a high-resolution PNG so the
+reader can send the diagram to a chat or paste it into a note. Fine lines can
+eventually show pixels when the recipient enlarges that copy.

@@ -210,10 +210,11 @@ Document and Folder belongs to exactly one parent Folder or to the Library root.
 _Avoid_: collection, tag, category, directory
 
 **Share**:
-Handing a copy of one document's file, under the name the Library shows for
-it, to another app or person through the phone's own share sheet. The copy can
-include the reader’s Saved Highlights and Notes. The Library entry, Reading
-Position and Offline Narration stay on the device.
+Handing a copy of a Document or one of its illustrations to another app or
+person through the phone's own share sheet. A shared Document carries its
+Library name and can include the reader’s Saved Highlights and Notes. A shared
+illustration contains the whole picture. The Library entry, Reading Position
+and Offline Narration stay on the device.
 _Avoid_: export, send
 
 **Saved Highlight**:

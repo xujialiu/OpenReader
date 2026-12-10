@@ -17,6 +17,7 @@ const paths = {
   folder: 'M3 7V5h7l2 3h9v12H3V7Z',
   minus: 'M5 12h14',
   download: 'M12 3v12 m-5-5 5 5 5-5 M4 16v5h16v-5',
+  copy: 'M8 6V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1h-2 M5 8h9a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z',
   rename: 'M4 9h7.5 M4 15h5.5 M17.5 5.5v13 M15 5.5h5 M15 18.5h5',
   more: '',
   contents: 'M9 6h11 M9 12h11 M9 18h11',

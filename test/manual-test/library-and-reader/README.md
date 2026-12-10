@@ -839,3 +839,13 @@ different word after reflow; a hope-only predicate would silently miss it. The
 renderer retains the exact range across redisplay; verify its boundaries with
 `lookup-dom-range.js`, and label visual highlight/handle evidence separately.
 Historical run measurements belong in `notes/`, not a current behavior claim.
+
+## Share a full-screen illustration on iPad
+
+Open a Document illustration full screen in a regular-width iPad simulator, then run:
+
+```sh
+bash test/manual-test/kit/run-probe.sh IllustrationShareProbe SIMULATOR_UDID OUTPUT_DIR -parallel-testing-enabled NO
+```
+
+The probe taps Share illustration, waits for the system Copy activity, captures the presentation, then taps outside it. The original button must be hittable at the same position after dismissal. No share destination is selected.
