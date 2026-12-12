@@ -147,6 +147,48 @@ const settle = async () => { for (let i = 0; i < 12; i++) await new Promise((res
 
 const LINES = Array.from({ length: 12 }, (_, i) => `Sentence number ${i} is here.`);
 
+it.each([true, false])('starts no more speech after the front fails, first reply refused first=%s (#579)', async refusedFirst => {
+  const front = Promise.withResolvers<void>();
+  const second = Promise.withResolvers<void>();
+  const sent: number[] = [];
+  const afterStop: number[] = [];
+  const onError = vi.fn();
+  const provider: ClipProvider = {
+    id: 'compatible', capabilities: { wordTimestamps: false }, listVoices: async () => [],
+    async synthesize(text) {
+      const index = LINES.indexOf(text);
+      if (!engine.snapshot().playing) afterStop.push(index);
+      const firstTry = !sent.includes(index);
+      sent.push(index);
+      if (firstTry && index === 0) await front.promise;
+      if (firstTry && index === 1) await second.promise;
+      return { audio: 'pcm', samples: new Uint8Array(24_000), sampleRate: 24_000 };
+    },
+  };
+  const engine = createPlaybackEngine({
+    provider, voice: 'fixture', clock: { onClip() {}, onPosition() {} }, onError,
+  });
+  engines.push(engine);
+  engine.load(segmentDocument(LINES.slice(0, 4).map(text => ({ text, role: 'paragraph' as const })), 'en'));
+  engine.play();
+  await settle();
+  expect(sent).toEqual([0, 1]);
+  if (!refusedFirst) { second.resolve(); await settle(); }
+  const refused = Error('No audio');
+  front.reject(refused);
+  await settle();
+  expect(engine.snapshot().playing).toBe(false);
+  expect(onError).toHaveBeenLastCalledWith(refused);
+  second.resolve();
+  await settle();
+  expect(afterStop).toEqual([]);
+  if (refusedFirst) expect(sent).toEqual([0, 1]);
+  engine.play();
+  await settle();
+  expect(sent.slice().sort()).toEqual([0, 0, 1, 2, 3]);
+  expect(engine.snapshot()).toMatchObject({ playing: true, queued: 4 });
+});
+
 describe('Reading requests waiting for Consent (#576)', () => {
   function gated(texts = LINES.slice(0, 6)) {
     const answer = Promise.withResolvers<void>();

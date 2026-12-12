@@ -265,8 +265,8 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
   let utterances: readonly Utterance[] = [];
   let rate = clampRate(deps.rate ?? NATURAL_PACE);
   let playing = false;
-  // A manual Pause can arrive while Consent is on screen. Let responses
-  // already on their way populate the cache, without filling new slots.
+  // A pause can arrive while Consent is on screen or another Clip is out.
+  // Keep dispatched responses without filling new slots until Play.
   let requestsPaused = false;
   let disposed = false;
   /**
@@ -729,6 +729,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
 
   function pauseNow(reason = 'engine'): void {
     trace(`pause.${reason}`);
+    requestsPaused = true;
     playing = false;
     graph?.pause();
     publish();
@@ -1018,7 +1019,6 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
     pause: () => {
       // The owner's Pause outlasts the interruption: its end must not undo it (#303).
       interrupted = false;
-      requestsPaused = true;
       pauseNow('request');
     },
 

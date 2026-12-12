@@ -123,6 +123,14 @@ picks up by itself the moment another section reports.
 
 ## The third sentence: a Provider failure is not the end of a book
 
+All engine pauses hold new speech dispatch until Play (#579). The manual
+Pause already did so after #576. When only the blocked sentence stopped
+the engine, a cut response left indices 2 and 3 free to start after the
+stop at index 0. The simulator's local service received them 67 and 68 ms
+later. Moving the hold to `pauseNow` also covers a newly reported section
+during a system interruption. Play, including an authorized automatic
+resume, reopens the window. Responses already dispatched remain reusable.
+
 Added 2026-09-20 after the first end-to-end walkthrough
 (`notes/NOTES_2026-09-20.md`, 07:48). Fish Audio answered "cannot reach
 api.fish.audio … The network connection was lost" for the last clips of a

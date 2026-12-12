@@ -114,6 +114,29 @@ async function playing(onError: (error: unknown) => void = (error) => { throw er
 }
 
 describe('iOS takes the audio away while the Reading plays (#303)', () => {
+  it('waits for permitted resume before requesting the next section (#579)', async () => {
+    const synthesize = vi.fn(provider.synthesize);
+    const engine = createPlaybackEngine({
+      provider: { ...provider, synthesize }, voice: 'v',
+      clock: { onClip() {}, onPosition() {} }, onError: error => { throw error; },
+    });
+    engines.push(engine);
+    engine.load(sentences.slice(0, 1));
+    engine.play();
+    await settle();
+    expect(synthesize).toHaveBeenCalledTimes(1);
+    audio.interruption('began');
+    await settle();
+    expect(engine.snapshot().playing).toBe(false);
+    engine.extend(sentences);
+    await settle();
+    expect(synthesize).toHaveBeenCalledTimes(1);
+    audio.interruption('ended', true);
+    await settle();
+    expect(engine.snapshot().playing).toBe(true);
+    expect(synthesize).toHaveBeenCalledTimes(4);
+  });
+
   it('the engine stops and says so, and the sound is stopped on its side too', async () => {
     const { published } = await playing();
     audio.interruption('began');
