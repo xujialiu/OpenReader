@@ -190,9 +190,14 @@ export function DownloadContent({ document, title, voice, place, manage, onManag
     `All saved audio for this document, across all providers, models and voices, will be deleted, freeing ${downloads.formatBytes(downloads.occupied(document))}. The document and reading position will be kept.`, [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Delete', style: 'destructive', onPress: () => {
-        void downloads.removeDownloads(document).then(() => {
+        const reopen = () => {
           setSelected(new Set()); onManage(false); downloads.requestPlan(document, title);
-        }, (e) => Alert.alert('Could not delete audio', String(e)));
+        };
+        void downloads.removeDownloads(document).then(reopen, (e) => {
+          // File cleanup can fail after SQLite already removed the plan (#486).
+          if (!downloads.planOf(document)) reopen();
+          Alert.alert('Could not delete audio', String(e));
+        });
       } },
     ]);
   /**
