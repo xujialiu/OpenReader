@@ -115,6 +115,27 @@ it('keeps an escaped ampersand in the published chapter title', () => {
   expect(readDocumentNavigation(bytesAsArchive(fixture(nav))).chapters[0]).toMatchObject({ title: 'Q&A', section: 0 });
 });
 
+it('includes image alternatives in Download chapter names without reading the images (#503)', () => {
+  const nav = '<html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>' +
+    '<li><span><img src="art.png" alt="Volume One"/></span><ol>' +
+    '<li><a href="../text/one.xhtml"><img src="one.png" alt="Chapter 1"/></a></li>' +
+    '<li><a href="../text/two.xhtml">Chapter <em><img src="two.png" alt="2"/></em>' +
+    '<img src="rule.png" alt="" title="Rule"/>   &amp; more</a></li></ol></li>' +
+    '</ol></nav></body></html>';
+  const plan = navigationPlan(readDocumentNavigation(bytesAsArchive(fixture(nav))));
+  expect(plan.chapters.map(c => [c.title, c.section, c.parent])).toEqual([
+    ['Volume One', null, null], ['Chapter 1', 0, 'nav.0'], ['Chapter 2 & more', 1, 'nav.0'],
+  ]);
+});
+
+it('only uses a Contents link title when there is no label text (#503)', () => {
+  const nav = '<html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>' +
+    '<li><a href="../text/one.xhtml" title="  First   part "><img src="one.png" alt=""/></a></li>' +
+    '<li><a href="../text/two.xhtml" title="Tooltip">Second part</a></li></ol></nav></body></html>';
+  const { chapters } = readDocumentNavigation(bytesAsArchive(fixture(nav)));
+  expect(chapters.map(c => c.title)).toEqual(['First part', 'Second part']);
+});
+
 it('continues to refuse entity declarations in navigation metadata', () => {
   const nav = '<!DOCTYPE html [<!ENTITY title "test">]><html/>';
   expect(() => readDocumentNavigation(bytesAsArchive(fixture(nav)))).toThrow('entity declaration');
