@@ -226,10 +226,16 @@ export function SavedHighlights({ document, lookup, bridge, contents, anchors, l
     writeSelection(location, edited);
     return () => pendingWrite.current?.();
   }, [edited, edit?.expandingTo, selecting, location, crossesChapter, writeSelection]);
-  const change = (write: () => void) => {
-    try { write(); refresh(); return true; }
+  const change = (write: () => void, update = refresh) => {
+    try { write(); update(); return true; }
     catch (error) { Alert.alert('Could not change highlights', String(error)); return false; }
   };
+  const deleteRows = (rows: readonly SavedHighlight[]) => change(() => removeHighlights(document, rows), () => {
+    // The transaction removed exactly these rows. A second read could fail
+    // after commit, leaving the deleted passage on screen without Undo.
+    const ids = new Set(rows.map(row => row.id));
+    setMarks(current => current.filter(mark => !ids.has(mark.id)));
+  });
   const finishPalette = () => setPalette(null);
   const openHighlight = () => {
     if (selecting) return;
@@ -247,13 +253,13 @@ export function SavedHighlights({ document, lookup, bridge, contents, anchors, l
     if (!edited) {
       writeSelection(location, undefined, colour);
     } else if (edited.colour === colour) {
-      change(() => { removeHighlights(document, [edited]); lookup.editHighlight(null); });
+      if (deleteRows([edited])) lookup.editHighlight(null);
     } else {
       change(() => colourHighlight(document, edited.id, colour));
     }
   };
   const remove = (rows: readonly SavedHighlight[], single: boolean) => {
-    if (!change(() => removeHighlights(document, rows))) return false;
+    if (!deleteRows(rows)) return false;
     setRemoved(single ? rows[0] : null);
     return true;
   };

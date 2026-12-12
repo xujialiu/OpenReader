@@ -2,6 +2,7 @@ import { cloneElement, createElement, type ReactElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
 import { readHighlights, saveHighlight, saveHighlightNote } from '../../src/app/saved-highlight-store';
+import * as store from '../../src/app/saved-highlight-store';
 import { SavedHighlights } from '../../src/app/saved-highlights';
 import type { LookupHandle } from '../../src/app/use-lookup';
 import { EMPTY_CONTENTS } from '../../src/core/document/contents';
@@ -24,6 +25,22 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 let tree: ReactTestRenderer;
 afterEach(async () => { await act(async () => tree.unmount()); alert.mockClear(); vi.useRealTimers(); });
 
+async function highlightsList(document: string) {
+  const publish = vi.fn<ReaderBridge['setSavedHighlights']>();
+  const bridge = { browse: vi.fn(), setSavedHighlights: publish } as unknown as ReaderBridge;
+  const lookup = { selection: null } as LookupHandle;
+  await act(async () => { tree = create(createElement(SavedHighlights, {
+    document, lookup, bridge, contents: EMPTY_CONTENTS, anchors: new Map(), listOpen: true, renderLookup: () => null,
+  })); });
+  const press = (label: string) => act(async () => { tree.root.findByProps({ accessibilityLabel: label }).props.onPress(); });
+  const choose = (label: string) => {
+    const button = alert.mock.lastCall![2].find((one: { text: string }) => one.text === label);
+    return act(async () => button.onPress());
+  };
+  const select = () => act(async () => tree.root.findByProps({ title: 'Highlights' }).props.action.onPress());
+  return { press, choose, select, publish, bridge, notes: () => readHighlights(document).map(mark => mark.note) };
+}
+
 // Browsing from Highlights leaves the list open. The chapter can finish
 // loading and report its old overlaps while a native alert is still up.
 async function legacyChapter(document: string, nested = false) {
@@ -34,26 +51,15 @@ async function legacyChapter(document: string, nested = false) {
   saveHighlightNote(document, earlier, 'First note', 100);
   saveHighlightNote(document, later, 'Second note', 200);
   const passage = nested ? right : { ...left, cfi: 'union', text: 'white cloud soil' };
-  const publish = vi.fn<ReaderBridge['setSavedHighlights']>();
-  const bridge = { browse: vi.fn(), setSavedHighlights: publish } as unknown as ReaderBridge;
-  const lookup = { selection: null } as LookupHandle;
-  await act(async () => { tree = create(createElement(SavedHighlights, {
-    document, lookup, bridge, contents: EMPTY_CONTENTS, anchors: new Map(), listOpen: true, renderLookup: () => null,
-  })); });
-  const press = (label: string) => act(async () => { tree.root.findByProps({ accessibilityLabel: label }).props.onPress(); });
-  await press('cloud soil, has note');
-  expect(bridge.browse).toHaveBeenCalledWith(4, '', right.cfi);
+  const list = await highlightsList(document);
+  await list.press('cloud soil, has note');
+  expect(list.bridge.browse).toHaveBeenCalledWith(4, '', right.cfi);
   const load = () => act(async () => {
-    const [paint, upgrade] = publish.mock.lastCall!;
+    const [paint, upgrade] = list.publish.mock.lastCall!;
     const members = paint.filter(mark => mark.section === passage.section).map(({ id, cfi }) => ({ id, cfi }));
     if (members.length > 1) upgrade!([{ passage, members }]);
   });
-  const choose = (label: string) => {
-    const button = alert.mock.lastCall![2].find((one: { text: string }) => one.text === label);
-    return act(async () => button.onPress());
-  };
-  const select = () => act(async () => tree.root.findByProps({ title: 'Highlights' }).props.action.onPress());
-  return { press, load, choose, select, publish, notes: () => readHighlights(document).map(mark => mark.note) };
+  return { ...list, load };
 }
 
 it.each(['white cloud', 'cloud soil'])('keeps both Notes when rows join under an open Remove menu for %s (#556)', async text => {
@@ -164,4 +170,31 @@ it('still joins a different Block while Undo is available (#556)', async () => {
   const undo = tree.root.findByProps({ children: 'Undo remove' });
   await act(async () => undo.parent!.props.onPress());
   expect(notes()).toEqual(['First note\n\nSecond note', 'River note']);
+});
+
+it.each(['read', 'write'] as const)('shows the committed removal and Undo state when the next list %s fails (#567)', async failure => {
+  const document = 'failure-' + failure;
+  const id = saveHighlight(document, { section: 0, cfi: 'one', text: 'cloud', block: 0, offset: 0, endBlock: 0 }, 'One', 'one');
+  saveHighlightNote(document, id, 'Thought', 100);
+  const { press, choose, notes } = await highlightsList(document);
+  await press('Actions for cloud');
+  const refuse = () => { throw new Error('disk I/O error'); };
+  const fault = failure === 'read' ? vi.spyOn(store, 'readHighlights').mockImplementationOnce(refuse)
+    : vi.spyOn(store, 'removeHighlights').mockImplementationOnce(refuse);
+  try { await choose('Remove'); } finally { fault.mockRestore(); }
+  const undo = tree.root.findAllByProps({ children: 'Undo remove' });
+  const rows = () => tree.root.findAllByProps({ accessibilityLabel: 'cloud, has note' });
+  if (failure === 'write') {
+    expect(notes()).toEqual(['Thought']);
+    expect(rows()).toHaveLength(1);
+    expect(undo).toHaveLength(0);
+    expect(alert).toHaveBeenLastCalledWith('Could not change highlights', expect.stringContaining('disk I/O error'));
+    return;
+  }
+  expect(notes()).toEqual([]);
+  expect(undo).toHaveLength(1);
+  expect(rows()).toHaveLength(0);
+  await act(async () => undo[0].parent!.props.onPress());
+  expect(notes()).toEqual(['Thought']);
+  expect(rows()).toHaveLength(1);
 });
