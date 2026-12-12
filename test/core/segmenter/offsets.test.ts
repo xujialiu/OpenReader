@@ -281,6 +281,25 @@ describe('the cap of last resort', () => {
     checkSpans(utterances, [{ text }]);
   });
 
+  it.each([
+    ['Start [one two]', 12, ['Start', '[one two]']],
+    ['Start [a [b] c]', 12, ['Start', '[a [b] c]']],
+    ['甲👩‍🔬【好呀】', 8, ['甲👩‍🔬', '【好呀】']],
+    ['Start <a < b>', 11, ['Start', '<a < b>']],
+    // Comparisons, unpaired marks on a line and groups too long for one request
+    // keep the ordinary whitespace cut.
+    ['a < b > c', 6, ['a < b', '> c']],
+    ['Start [one two', 12, ['Start [one', 'two']],
+    ['Start [one\ntwo]', 12, ['Start [one', 'two]']],
+    ['Start [one two three]', 12, ['Start [one', 'two three]']],
+    // Together these two crossing pairs cannot fit in six code units.
+    ['[a (b] c)', 6, ['[a (b]', 'c)']],
+  ] as const)('preserves short bracket groups and source spans in %j (#559)', (text, maxLength, expected) => {
+    const utterances = segmentBlock(text, 'en', { ...options, maxLength });
+    expect(utterances.map((u) => u.text)).toEqual(expected);
+    checkSpans(utterances, [{ text }]);
+  });
+
   /**
    * A Chinese paragraph punctuated only with `，` is one sentence to
    * `sentencex` and has no whitespace to cut on. There is no word segmenter

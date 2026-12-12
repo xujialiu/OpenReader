@@ -12,5 +12,6 @@
  * 6: skip formatting whitespace after a floated English initial (#484).
  * 7: keep paragraph boundaries after quoted or bracketed sentence ends (#550).
  * 8: keep separate spine items apart even when their href repeats (#557).
+ * 9: keep short bracket groups together at the length limit (#559).
  */
-export const SEGMENTATION = 8;
+export const SEGMENTATION = 9;

@@ -76,49 +76,12 @@ export function validateBracketPairs(value: string): BracketValidation {
 export function prepareSpeechText(text: string, enabled: boolean, pairs = DEFAULT_BRACKET_PAIRS): { text: string; removed: number[] } {
   const unchanged = { text, removed: [] as number[] };
   if (!enabled) return unchanged;
-  const parsed = validateBracketPairs(pairs);
-  // An invalid list — restored from a settings backup, or typed and not yet
-  // corrected — must never cause guessed deletions.
-  if (!parsed.ok) return unchanged;
-  /** For each bracket character, the pair it belongs to and which side it is on; null when the list gives it two roles. */
-  const roles = new Map<string, { pair: number; opens: boolean } | null>();
-  parsed.pairs.forEach(([open, close], pair) => {
-    for (const [char, opens] of [[open, true], [close, false]] as const) {
-      roles.set(char, roles.has(char) ? null : { pair, opens });
-    }
-  });
-  const angle = parsed.pairs.findIndex(([open, close]) => open === '<' && close === '>');
-  type Open = { at: number; width: number };
-  const plain = parsed.pairs.map(() => [] as Open[]);
-  /** `<` that read as a sign, kept apart so a plain `>` prefers a plain `<` (only the `<>` pair uses it). */
-  const signs: Open[] = [];
   const removed: number[] = [];
-  const chars = Array.from(text);
-  let index = 0;
-  for (let c = 0; c < chars.length; c++) {
-    const char = chars[c];
-    const at = index;
-    index += char.length;
-    const role = roles.get(char);
-    if (role === undefined) continue;
-    // Ambiguous text is preserved, as before: guessing which pair a shared
-    // character belongs to could delete the wrong one.
-    if (role === null) return unchanged;
-    const sign = role.pair === angle && readsAsSign(char, chars[c - 1] ?? '', chars[c + 1] ?? '');
-    if (role.opens) {
-      (sign ? signs : plain[role.pair]).push({ at, width: char.length });
-      continue;
+  for (const match of matchedBrackets(text, pairs)) {
+    for (const at of match) {
+      removed.push(at);
+      if (text.codePointAt(at)! > 0xffff) removed.push(at + 1);
     }
-    if (sign) {
-      // A comparison's two signs pair and stay, so neither is taken by a later
-      // plain bracket.
-      signs.pop();
-      continue;
-    }
-    const open = plain[role.pair].pop() ?? (role.pair === angle ? signs.pop() : undefined);
-    if (!open) continue;
-    for (let j = 0; j < open.width; j++) removed.push(open.at + j);
-    for (let j = 0; j < char.length; j++) removed.push(at + j);
   }
   if (!removed.length) return unchanged;
   removed.sort((a, b) => a - b);
@@ -130,6 +93,52 @@ export function prepareSpeechText(text: string, enabled: boolean, pairs = DEFAUL
   }
   parts.push(text.slice(from));
   return { text: parts.join(''), removed };
+}
+
+/** UTF-16 starts of paired marks, shared with the length guard so it can avoid cutting between them. */
+export function matchedBrackets(text: string, pairs: string): [open: number, close: number][] {
+  const parsed = validateBracketPairs(pairs);
+  // An invalid list — restored from a settings backup, or typed and not yet
+  // corrected — must never cause guessed deletions.
+  if (!parsed.ok) return [];
+  /** For each bracket character, the pair it belongs to and which side it is on; null when the list gives it two roles. */
+  const roles = new Map<string, { pair: number; opens: boolean } | null>();
+  parsed.pairs.forEach(([open, close], pair) => {
+    for (const [char, opens] of [[open, true], [close, false]] as const) {
+      roles.set(char, roles.has(char) ? null : { pair, opens });
+    }
+  });
+  const angle = parsed.pairs.findIndex(([open, close]) => open === '<' && close === '>');
+  const plain = parsed.pairs.map(() => [] as number[]);
+  /** `<` that read as a sign, kept apart so a plain `>` prefers a plain `<` (only the `<>` pair uses it). */
+  const signs: number[] = [];
+  const matches: [number, number][] = [];
+  const chars = Array.from(text);
+  let index = 0;
+  for (let c = 0; c < chars.length; c++) {
+    const char = chars[c];
+    const at = index;
+    index += char.length;
+    const role = roles.get(char);
+    if (role === undefined) continue;
+    // Ambiguous text is preserved, as before: guessing which pair a shared
+    // character belongs to could delete the wrong one.
+    if (role === null) return [];
+    const sign = role.pair === angle && readsAsSign(char, chars[c - 1] ?? '', chars[c + 1] ?? '');
+    if (role.opens) {
+      (sign ? signs : plain[role.pair]).push(at);
+      continue;
+    }
+    if (sign) {
+      // A comparison's two signs pair and stay, so neither is taken by a later
+      // plain bracket.
+      signs.pop();
+      continue;
+    }
+    const open = plain[role.pair].pop() ?? (role.pair === angle ? signs.pop() : undefined);
+    if (open !== undefined) matches.push([open, at]);
+  }
+  return matches;
 }
 
 const SPACE = /^\s$/u;
