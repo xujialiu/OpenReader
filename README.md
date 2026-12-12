@@ -1,7 +1,7 @@
 <p align="center"><img src="assets/readme/icon.png" width="80" alt="OpenReader icon"></p>
 <h1 align="center">OpenReader</h1>
 
-<p align="center"><em>Text-to-speech for EPUB on iPhone: the speech service you choose, every word highlighted as it is spoken.</em></p>
+<p align="center"><em>Listen to your books and documents on iPhone and iPad with the voice you choose.</em></p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/iOS-17.2%2B-0071E3?style=flat-square&logo=apple" alt="iOS 17.2+">
@@ -21,7 +21,9 @@
 
 ## What it does
 
-OpenReader is an iPhone app that reads EPUB documents aloud with the speech service you choose, using your own account with that service.
+OpenReader reads **EPUB** books, **plain text** (`.txt`) and **Markdown** (`.md`) aloud. It also opens **DRM-free, reflowable Kindle books** in MOBI, AZW and AZW3 formats. You choose the speech service and use your own account with it.
+
+When you import a text, Markdown or Kindle file, OpenReader keeps the original and prepares an EPUB reading copy on your device. You can share either one.
 
 - 🗣️ **The voice you choose**: Fish Audio, Azure, Speechify, OpenAI, Xiaomi MiMo, Cloudflare Workers AI, any OpenAI-compatible server, or a Kokoro-FastAPI server of your own.
 - ✨ **Every word highlighted as it is spoken**, over its sentence, in your own colours.
@@ -44,9 +46,9 @@ OpenReader comes three ways. Reading, Word Lookup, translation and sync are free
 
 Apple charges nothing for in-app purchases in a TestFlight beta, so reading aloud stays free there.
 
-1. On an iPhone with iOS 17.2 or later, install OpenReader from the [App Store](https://apps.apple.com/app/id6817809106). For the TestFlight beta instead, open the [TestFlight link](https://testflight.apple.com/join/vjC8QejW), install Apple's TestFlight app, then install OpenReader from it.
+1. On an iPhone or iPad running iOS or iPadOS 17.2 or later, install OpenReader from the [App Store](https://apps.apple.com/app/id6817809106). For the TestFlight beta instead, open the [TestFlight link](https://testflight.apple.com/join/vjC8QejW), install Apple's TestFlight app, then install OpenReader from it.
 2. In OpenReader, open **Settings → Providers**, choose a service, enter its credentials and turn **Enabled** on. Cloudflare Workers AI uses an Account ID and API Token.
-3. Add an EPUB with **⋯ → Import file** in the Library, or share one to OpenReader from Files. Open it and press **Play**.
+3. Choose **⋯ → Import file** in the Library, or share a supported file to OpenReader from Files. Open the document and press **Play**.
 
 ## Support
 
