@@ -9,9 +9,17 @@ function unresolved(): never { throw new Error('A saved highlight could not be l
 type TableGroup = { nodeType: 1; nodeName: 'tbody' | 'colgroup'; childNodes: Node[] };
 type PathNode = Node | TableGroup;
 
+// HTML srcdoc drops one LF immediately after <pre>. Keep it in the source
+// but omit it from both the displayed offsets and the verified excerpt (#516).
+function displayedStart(node: Text): number {
+  return !node.previousSibling && node.parentNode?.localName === 'pre' && node.data.startsWith('\n') ? 1 : 0;
+}
+
 /** Show CFI traversal the groups created by the HTML reader, keeping every XML node in place. */
 function displayedChildren(node: PathNode): PathNode[] {
   const children = Array.from(node.childNodes);
+  // A newline on its own leaves no text step before the first inline element.
+  if (node.nodeName === 'pre' && children[0]?.nodeType === 3 && children[0].nodeValue === '\n') return children.slice(1);
   if (node.nodeName !== 'table') return children;
   const displayed: PathNode[] = [];
   let group: TableGroup | undefined;
@@ -47,9 +55,11 @@ function endpoint(root: Element, path: string) {
     if (!next || (step[2] && (next as Element).getAttribute?.('id') !== step[2])) return unresolved();
     node = next;
   }
-  const offset = Number(terminal[1]);
-  if (consumed !== terminal.index || node.nodeType !== 3 || offset > (node as Text).length) return unresolved();
-  return { node: node as Text, offset };
+  if (consumed !== terminal.index || node.nodeType !== 3) return unresolved();
+  const text = node as Text;
+  const offset = Number(terminal[1]) + displayedStart(text);
+  if (offset > text.length) return unresolved();
+  return { node: text, offset };
 }
 
 type Slice = { start: number; end: number; mark: SavedHighlight };
@@ -125,7 +135,7 @@ export function annotateChapter(source: string, marks: SavedHighlight[], fragmen
     let lastPart: { node: Text; end: number } | undefined;
     for (let i = first; i <= last; i++) {
       const node = texts[i];
-      const start = i === first ? from.offset : 0;
+      const start = i === first ? from.offset : displayedStart(node);
       const end = i === last ? to.offset : node.length;
       if (end <= start) continue;
       parts.push(node.data.slice(start, end));

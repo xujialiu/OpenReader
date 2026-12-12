@@ -26,6 +26,14 @@ const noted: SavedHighlight = { ...mark, id: 2, offset: 10, text: 'hope again', 
   cfi: 'epubcfi(/6/2[c]!/4/2,/1:10,/2/2/1:5)', note: writing };
 const archive = (bytes: Uint8Array) => ({ size: bytes.length, read: (offset: number, length: number) => bytes.subarray(offset, offset + length) });
 
+async function sharedChapter(body: string, selection: Partial<SavedHighlight>, version = '3.0') {
+  const source = chapter.replace(/<body>.*<\/body>/, '<body>' + body + '</body>');
+  const chunks: Uint8Array[] = [];
+  await writeAnnotatedEpub(archive(book(version, source)), [{ ...mark, ...selection }], chunk => chunks.push(chunk));
+  const xml = strFromU8(unzipSync(Buffer.concat(chunks))['OPS/c.xhtml']);
+  return new DOMParser().parseFromString(xml, 'application/xhtml+xml');
+}
+
 it.each(['3.0', '2.0'])('writes portable %s marks and reciprocal Note links at the right chapter boundary', async version => {
   const input = book(version);
   const chunks: Uint8Array[] = [];
@@ -62,12 +70,7 @@ it.each([
   ['2.0', '<table><tr><td>hope</td><td id="next">Next</td></tr></table>', '/4/2/2/2/2', 'td'],
   ['3.0', '<table><tbody><tr><td>hope</td></tr>\n<tr id="next"><td>Next</td></tr></tbody></table>', '/4/2/2/2/2', 'tr'],
 ])('keeps a Note before the next chapter in EPUB %s with %s (#496)', async (version, body, path, child) => {
-  const source = chapter.replace(/<body>.*<\/body>/, '<body>' + body + '</body>');
-  const chunks: Uint8Array[] = [];
-  await writeAnnotatedEpub(archive(book(version, source)), [{ ...mark, note: writing,
-    cfi: 'epubcfi(/6/2[c]!' + path + ',/1:0,/1:4)' }], chunk => chunks.push(chunk));
-  const xml = strFromU8(unzipSync(Buffer.concat(chunks))['OPS/c.xhtml']);
-  const doc = new DOMParser().parseFromString(xml, 'application/xhtml+xml');
+  const doc = await sharedChapter(body, { note: writing, cfi: 'epubcfi(/6/2[c]!' + path + ',/1:0,/1:4)' }, version);
   const next = doc.getElementById('next')!;
   const siblings = Array.from(next.parentNode!.childNodes).filter(node => node.nodeType === 1);
   expect(siblings.map(node => node.nodeName)).toEqual([child, child]);
@@ -82,9 +85,32 @@ it.each([
 });
 
 it('keeps the Note after its passage when the next anchor shares the paragraph (#496)', async () => {
-  const source = chapter.replace(/<body>.*<\/body>/, '<body><p>hope <span id="next">Next</span></p></body>');
-  const chunks: Uint8Array[] = [];
-  await writeAnnotatedEpub(archive(book('3.0', source)), [{ ...mark, note: writing }], chunk => chunks.push(chunk));
-  const doc = new DOMParser().parseFromString(strFromU8(unzipSync(Buffer.concat(chunks))['OPS/c.xhtml']), 'application/xhtml+xml');
+  const doc = await sharedChapter('<p>hope <span id="next">Next</span></p>', { note: writing });
   expect(doc.getElementsByTagName('p')[0].nextSibling?.localName).toBe('aside');
+});
+
+// The installed epub.js codec counts text steps and UTF-16 offsets after the
+// HTML parser omits a newline immediately following the opening pre tag.
+it.each([
+  ['\nChapter', '1:0', '1:7', '\nChapter'],
+  ['\n   Chapter', '1:3', '1:10', '\n   Chapter'],
+  ['\n\nChapter', '1:1', '1:8', '\n\nChapter'],
+  ['\n<b>One</b>Chapter', '1:0', '1:7', '\nOneChapter'],
+  ['<!--intro-->\nChapter', '1:1', '1:8', '\nChapter'],
+  [' \nChapter', '1:2', '1:9', ' \nChapter'],
+])('paints the displayed word in preformatted text %j and preserves its whitespace (#516)', async (source, start, end, text) => {
+  const doc = await sharedChapter('<pre>' + source + '</pre>', {
+    cfi: 'epubcfi(/6/2[c]!/4/2,/' + start + ',/' + end + ')', text: 'Chapter',
+  });
+  const pre = doc.getElementsByTagName('pre')[0];
+  expect(pre.textContent).toBe(text);
+  expect(pre.getElementsByTagName('span')[0].textContent).toBe('Chapter');
+});
+
+it('keeps the omitted newline out of a mark spanning a preformatted passage (#516)', async () => {
+  const doc = await sharedChapter('<p>one</p><pre>\ntwo</pre><p>three</p>', {
+    cfi: 'epubcfi(/6/2[c]!/4,/2/1:0,/6/1:5)', text: 'one two three', rangeText: 'onetwothree',
+  });
+  expect(Array.from(doc.getElementsByTagName('span'), span => span.textContent)).toEqual(['one', 'two', 'three']);
+  expect(doc.getElementsByTagName('pre')[0].textContent).toBe('\ntwo');
 });
