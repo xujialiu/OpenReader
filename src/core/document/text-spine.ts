@@ -1,3 +1,5 @@
+import { graphemeSegments } from 'unicode-segmenter/grapheme';
+
 // Keep each WebView and Download preparation small. The budget is in UTF-16 code units.
 // Prefer block boundaries and allow a normal paragraph to finish before forcing a cut.
 const SECTION_SIZE = 48 * 1024;
@@ -21,12 +23,23 @@ function newSection(number: number): Section {
   return { href: `part-${number}.xhtml`, markup: [], headings: [] };
 }
 
-// Prefer a space, sentence end or line ending to cutting a word. Preserve every source character.
-function chunkEnd(text: string, start: number) {
-  const end = start + SECTION_SIZE;
-  if (end >= text.length) return text.length;
-  for (let i = end - 1; i > end - 1024; i--) if (/[\s。！？.!?]/u.test(text[i])) return i + 1;
-  return /[\udc00-\udfff]/.test(text[end]) ? end - 1 : end;
+// A break after punctuation must also keep any combining marks with it (#495).
+// Only oversized runs need segmentation. Walk each once, keeping the last preferred break.
+function* chunkEnds(text: string) {
+  if (text.length > SECTION_SIZE) {
+    let start = 0, preferred = 0;
+    for (const { index, segment } of graphemeSegments(text)) {
+      const end = index + segment.length;
+      if (index > start && end > start + SECTION_SIZE) {
+        // A single oversized grapheme stays whole in its own section.
+        start = preferred > start + SECTION_SIZE - 1024 && end <= preferred + SECTION_SIZE ? preferred : index;
+        yield start;
+        if (text.length - start <= SECTION_SIZE) break;
+      }
+      if (/^[\s。！？.!?]/u.test(segment)) preferred = end;
+    }
+  }
+  if (text.length) yield text.length;
 }
 
 export class TextSpine {
@@ -92,8 +105,8 @@ export class TextSpine {
 
   text(value: string) {
     if (!this.hasReadingText && /\S/u.test(value)) this.hasReadingText = true;
-    for (let at = 0; at < value.length;) {
-      const end = chunkEnd(value, at);
+    let at = 0;
+    for (const end of chunkEnds(value)) {
       if (at || this.size >= SECTION_SIZE * 2 || (end < value.length && this.size >= SECTION_SIZE)) this.split();
       this.append(xml(value.slice(at, end)));
       at = end;

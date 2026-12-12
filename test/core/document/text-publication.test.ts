@@ -143,6 +143,27 @@ it('preserves every scalar and ordered-list ordinal across forced breaks inside 
   expect(bodies.flatMap(b => Array.from(b.getElementsByTagName('code')).map(c => c.textContent)).join('')).toBe(long + '\n');
 });
 
+it.each(['txt', 'md'] as const)('keeps a whole grapheme on one side of a %s section break (#495)', format => {
+  const budget = 48 * 1024;
+  for (const [cluster, before] of [['e\u0301', 1], ['🇭🇰', 2], ['👨‍👩‍👧‍👦', 4], ['क्‍ष', 1], ['葛\u{e0100}', 1], ['。\ufe00', 1]] as const) {
+    const source = '甲'.repeat(budget - before) + cluster + '乙';
+    const parts = readCopy(source, format).bodies.map(body => body.textContent);
+    expect(parts).toHaveLength(2);
+    expect(parts.join('')).toBe(source);
+    expect(parts.some(part => part?.includes(cluster)), cluster).toBe(true);
+  }
+});
+
+it('keeps a marked sentence ending and advances past a grapheme longer than the section budget (#495)', () => {
+  const budget = 48 * 1024;
+  const sentence = '甲'.repeat(budget - 5) + '。\ufe00';
+  const cluster = 'e' + '\u0301'.repeat(budget);
+  const source = sentence + '乙乙乙乙' + cluster + '丙';
+  const parts = readCopy(source, 'txt').bodies.map(body => body.textContent);
+  expect(parts.map(part => part?.length)).toEqual([sentence.length, 4, cluster.length, 1]);
+  expect(parts.join('')).toBe(source);
+});
+
 it('resolves a saved sentence through the existing progress reader after independent conversion', async () => {
   const source = '# Start\n\nOne.\n\n## End\n\nTwo.';
   const first = readCopy(source, 'md');
