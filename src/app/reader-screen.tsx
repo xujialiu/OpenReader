@@ -155,7 +155,7 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
   // WALKTHROUGH-HARNESS
   useHarnessCommands((command: HarnessCommand) => {
     if (String(command.do) === 'appearsheet') setAppearance(Boolean(command.on));
-  });
+  }, 'screen');
 
   const waiting = !entry || !mine?.opened;
   return (

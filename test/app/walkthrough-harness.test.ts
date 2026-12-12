@@ -26,7 +26,7 @@ async function mounted(debugMode: boolean) {
   vi.doMock('../../src/debug/mode', () => ({ DEBUG_MODE: debugMode }));
   const { useHarnessCommands } = await import('../../src/app/walkthrough-harness');
   const run = vi.fn();
-  function Probe() { useHarnessCommands(run); return null; }
+  function Probe() { useHarnessCommands(run, 'shell'); return null; }
   let tree: ReturnType<typeof create> | undefined;
   await act(async () => { tree = create(createElement(Probe)); });
   await act(async () => { vi.advanceTimersByTime(2_000); });
@@ -34,7 +34,11 @@ async function mounted(debugMode: boolean) {
   return run;
 }
 
-beforeEach(() => { vi.useFakeTimers(); disk.opened = []; });
+beforeEach(() => {
+  vi.useFakeTimers();
+  disk.opened = [];
+  disk.body = '{"seq":1,"do":"go","route":"Library"}';
+});
 afterEach(() => { vi.doUnmock('../../src/debug/mode'); vi.useRealTimers(); });
 
 it('never reads harness.json in a build without Debug Mode', async () => {
@@ -49,6 +53,51 @@ it('polls it four times a second in Debug Mode, and runs a command once per seq'
   expect(new Set(disk.opened)).toEqual(new Set(['Documents/harness.json']));
   expect(run).toHaveBeenCalledTimes(1);
   expect(run).toHaveBeenCalledWith({ seq: 1, do: 'go', route: 'Library' });
+});
+
+it('does not repeatedly dispatch a command with an unreadable sequence (#575)', async () => {
+  disk.body = '{"seq":"invalid","do":"play"}';
+  const run = await mounted(true);
+  expect(run).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['reader', 'js'], ['reader', 'play'], ['illustration', 'illustrationstate'], ['screen', 'appearsheet'],
+] as const)('delivers a staged %s command %s once across replacement views (#575)', async (target, action) => {
+  vi.resetModules();
+  vi.doMock('../../src/debug/mode', () => ({ DEBUG_MODE: true }));
+  const { useHarnessCommands } = await import('../../src/app/walkthrough-harness');
+  const shell = vi.fn();
+  const seen = vi.fn();
+  const tick = () => act(async () => { vi.advanceTimersByTime(500); });
+  function Handler({ view }: { view: string }) {
+    useHarnessCommands(command => { if (command.do === action) seen(view, command.seq); }, target);
+    return null;
+  }
+  function Shell({ view }: { view?: string }) {
+    useHarnessCommands(shell, 'shell');
+    return view ? createElement(Handler, { key: view, view }) : null;
+  }
+  const original = JSON.stringify({ seq: 30, do: action });
+  disk.body = original;
+  let tree!: ReturnType<typeof create>;
+  await act(async () => { tree = create(createElement(Shell)); });
+  try {
+    await tick();
+    expect(shell).toHaveBeenCalledTimes(1);
+    await act(async () => tree.update(createElement(Shell, { view: 'one' })));
+    await tick();
+    expect(seen.mock.calls).toEqual([['one', 30]]);
+    await act(async () => tree.update(createElement(Shell, { view: 'two' })));
+    await tick();
+    expect(seen.mock.calls).toEqual([['one', 30]]);
+    expect(disk.body).toBe(original);
+    disk.body = JSON.stringify({ seq: 31, do: action });
+    await tick();
+    expect(seen.mock.calls).toEqual([['one', 30], ['two', 31]]);
+    expect(shell).toHaveBeenCalledTimes(2);
+  } finally { await act(async () => tree.unmount()); }
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 /**

@@ -890,7 +890,7 @@ export function ReadingView({
       injectJavascript(probeScript(String(command.code)));
       return;
     }
-  });
+  }, 'reader');
   const watched = useRef({ line: '', ticks: 0 });
   useEffect(() => {
     const timer = setInterval(() => {

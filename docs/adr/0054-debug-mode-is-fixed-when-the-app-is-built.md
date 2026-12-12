@@ -416,6 +416,13 @@ Debug Mode; without it no `File` is ever constructed
 (test/app/walkthrough-harness.test.ts). Every harness command, the `js` that
 runs code in the reader included, arrives only through that poll.
 
+The shell, Reader screen, held Reading and illustration each remember the
+last sequence they saw for the lifetime of this runtime (#575). A per-mount
+ref let a second illustration run the first one's measurement before the
+WebView bridge existed. A single shared sequence would let the shell swallow
+a command meant for a later Reader. The lookup gate keeps its own global
+sequence. The file is untouched and a cold launch can consume a staged command.
+
 Settings' version line and its accessibility label are
 `shownVersion(APP_VERSION)`: `0.0.2-beta51-debug` in Debug Mode, `0.0.2-beta51`
 without, and the rows above it the same either way

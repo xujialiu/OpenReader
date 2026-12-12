@@ -278,7 +278,7 @@ export function OpenReader() {
     if (what === 'breakfetch') return breakFetch(String(command.host), Number(command.from));
     if (what === 'unbreakfetch') return unbreakFetch();
     if (what === 'watchfetch') return watchFetch(String(command.host));
-  });
+  }, 'shell');
 
   /**
    * Imports from Files, Mail or a messaging app leave the current screen
