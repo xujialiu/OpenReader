@@ -17,9 +17,15 @@ const phone = vi.hoisted(() => ({
   lines: [] as string[],
 }));
 vi.mock('../../src/app/routes', () => ({ useShell: () => phone.shell }));
-vi.mock('../../src/keys/store', () => ({
-  readSyncPassword: async () => ({ outcome: 'absent' }),
-  saveSyncPassword: vi.fn(), forgetSyncPassword: vi.fn(),
+const storage = vi.hoisted(() => ({
+  value: null as string | null,
+  read: vi.fn<() => Promise<string | null>>(),
+  remove: vi.fn<() => Promise<void>>(),
+  write: vi.fn<(name: string, value: string) => Promise<void>>(),
+}));
+vi.mock('expo-secure-store', () => ({
+  AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 1,
+  getItemAsync: storage.read, setItemAsync: storage.write, deleteItemAsync: storage.remove,
 }));
 vi.mock('../../src/debug/debug-log', () => ({
   cutAddress: (url: string) => url,
@@ -81,7 +87,14 @@ async function open(remote: string | null, { local = [position], uploadFails = f
   };
 }
 
-beforeEach(() => { phone.shell = null; phone.lines = []; });
+beforeEach(() => {
+  phone.shell = null;
+  phone.lines = [];
+  storage.value = null;
+  storage.read.mockReset().mockImplementation(async () => storage.value);
+  storage.remove.mockReset().mockImplementation(async () => { storage.value = null; });
+  storage.write.mockReset().mockImplementation(async (_name, value) => { storage.value = value; });
+});
 
 describe('an unreadable Positions File is not an ordinary first sync (#178)', () => {
   it.each(['{not json', '', '<html>Sign in</html>', '{"format":"foreign","version":1,"items":[]}'])('says the unreadable file was replaced: %s', async (remote) => {
@@ -224,4 +237,77 @@ it.each([false, true])('counts unkeyable rows without claiming an unconfirmed re
       expect(app.text).toBe(serializePositionsFile([position]));
     }
   } finally { await app.close(); }
+});
+
+describe('enabling Sync requires the saved password (#539)', () => {
+  async function editing() {
+    const sent: string[] = [];
+    const library = { positionsItems: () => [], adopt: () => [] } as unknown as Library;
+    const deps: SyncDeps = {
+      now: Date.now,
+      client: (_config, password) => ({
+        check: async () => { sent.push(password === storage.value ? 'checked saved' : 'checked draft'); },
+        download: async () => {
+          sent.push(password === 'replacement' ? 'download with edit' : 'download with other');
+          return serializePositionsFile([]);
+        },
+        upload: async () => {},
+      }),
+    };
+    function App() {
+      const [current, setSettings] = useState({ ...DEFAULT_SETTINGS, sync: { ...settings.sync, enabled: false } });
+      const { sync, last } = useSync(current, library, deps);
+      phone.shell = { settings: current, setSettings, syncLast: last, sync };
+      return createElement(SyncScreen);
+    }
+    let tree!: ReactTestRenderer;
+    await act(async () => { tree = create(createElement(App)); });
+    const control = () => tree.root.findByType(SwitchRow).props;
+    const field = () => tree.root.findAllByType(FieldRow).find(row => row.props.label === 'Password')!.props;
+    return {
+      sent, control, field,
+      edit: (value: string) => act(async () => { field().onChangeText(value); }),
+      enable: () => act(async () => { control().onChange(true); }),
+      close: () => act(async () => { tree.unmount(); }),
+    };
+  }
+
+  it.each(['read', 'remove', 'write'] as const)('keeps Sync off after a refused %s until a successful edit', async fault => {
+    storage.value = 'previous';
+    storage[fault].mockRejectedValueOnce(new Error('Keychain refused'));
+    const screen = await editing();
+    try {
+      if (fault !== 'read') await screen.edit(fault === 'write' ? 'draft' : '');
+      expect(screen.field().editable).toBe(true);
+      expect(screen.control().disabled).toBe(true);
+      await screen.enable();
+      expect(phone.shell!.settings.sync.enabled).toBe(false);
+      expect(screen.sent).toEqual([]);
+      await screen.edit('replacement');
+      expect(screen.control().disabled).toBe(false);
+      await screen.enable();
+      expect(phone.shell!.settings.sync.enabled).toBe(true);
+      expect(screen.sent).toEqual(['checked saved', 'download with edit']);
+    } finally { await screen.close(); }
+  });
+
+  it('waits for the last edit even after an earlier write succeeds', async () => {
+    const pending = Promise.withResolvers<void>();
+    storage.write.mockResolvedValueOnce().mockImplementationOnce(async (_name, value) => {
+      await pending.promise;
+      storage.value = value;
+    });
+    const screen = await editing();
+    try {
+      await act(async () => {
+        screen.field().onChangeText('first');
+        screen.field().onChangeText('replacement');
+      });
+      expect(screen.control().disabled).toBe(true);
+      await act(async () => { pending.resolve(); });
+      expect(screen.control().disabled).toBe(false);
+      await screen.enable();
+      expect(screen.sent).toEqual(['checked saved', 'download with edit']);
+    } finally { pending.resolve(); await screen.close(); }
+  });
 });

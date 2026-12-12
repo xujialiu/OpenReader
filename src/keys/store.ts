@@ -170,9 +170,8 @@ async function readSecret(name: string, forbid: (entry: string, secret: string) 
  *
  * `done` means no entry remains, which is not the same claim as "an entry was
  * removed": `deleteValueWithKeyAsync` issues `SecItemDelete` for all three query
- * shapes the package has ever written and ignores every status, so forgetting
- * something that was never there succeeds. Reporting that as a failure would be
- * the false signal — what the caller asked to be true is true.
+ * shapes the package has ever written. SDK 58 accepts success and item-not-found
+ * for each alias and reports any other refusal after trying all three.
  *
  * Only then does the Debug Log's guard stop holding the entry's value: an entry
  * the Keychain would not remove still holds its secret, and stays held.

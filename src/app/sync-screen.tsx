@@ -48,7 +48,8 @@ function statusLine(last: SyncOutcome | null, refused: string | null, folderMiss
 export function SyncScreen() {
   const { settings, setSettings, sync, syncLast } = useShell();
   const [password, setPassword] = useState('');
-  const [passwordReady, setPasswordReady] = useState(false);
+  const [passwordState, setPasswordState] = useState<'loading' | 'saving' | 'ready' | 'refused'>('loading');
+  const passwordEdit = useRef(0);
   const config = useMemo(() => ({ url: settings.sync.url, username: settings.sync.username, password }),
     [settings.sync.url, settings.sync.username, password]);
   const [pending, setPending] = useState<typeof config | null>(null);
@@ -75,7 +76,7 @@ export function SyncScreen() {
       if (!mounted) return;
       if (lookup.outcome === 'found') setPassword(lookup.secret);
       if (lookup.outcome === 'refused') setKeychain(`The Keychain would not say whether a password is saved: ${lookup.refusal.message}`);
-      setPasswordReady(true);
+      setPasswordState(lookup.outcome === 'refused' ? 'refused' : 'ready');
     });
     return () => {
       mounted = false;
@@ -85,8 +86,15 @@ export function SyncScreen() {
   const locked = settings.sync.enabled || checking;
 
   const changePassword = (next: string) => {
+    // A sync reads the Keychain, even when the check used a typed draft.
+    // Only the last edit can establish that the two agree (#539).
+    const edit = ++passwordEdit.current;
     setPassword(next);
+    setPasswordState('saving');
+    setKeychain(null);
     void (next ? saveSyncPassword(next) : forgetSyncPassword()).then((change) => {
+      if (edit !== passwordEdit.current) return;
+      setPasswordState(change.outcome === 'refused' ? 'refused' : 'ready');
       setKeychain(change.outcome === 'refused' ? `The password could not be saved: ${change.refusal.message}` : null);
     });
   };
@@ -97,6 +105,7 @@ export function SyncScreen() {
    * and the values stay where they are.
    */
   const toggle = async (on: boolean) => {
+    if (on && passwordState !== 'ready') return;
     const attempt = Symbol();
     activeCheck.current = on ? attempt : null;
     setRefused(null);
@@ -130,7 +139,7 @@ export function SyncScreen() {
     <SettingsPage>
       <SettingsGroup footer={line
         ? <Footnote attention={!!refused || !!syncLast?.warning || syncLast?.result === 'error' || syncLast?.result === 'frozen'}>{line}</Footnote> : undefined}>
-        <SwitchRow label="Keep my place across devices" value={settings.sync.enabled} disabled={checking || (!passwordReady && !settings.sync.enabled)}
+        <SwitchRow label="Keep my place across devices" value={settings.sync.enabled} disabled={checking || (passwordState !== 'ready' && !settings.sync.enabled)}
           onChange={(on) => void toggle(on)}
           note={checking ? 'Checking the folder…' : settings.sync.enabled ? 'Turn off to edit.' : undefined} />
       </SettingsGroup>
@@ -150,7 +159,7 @@ export function SyncScreen() {
           editable={!locked}
           onChangeText={(username) => setSettings((was) => ({ ...was, sync: { ...was.sync, username } }))}
         />
-        <FieldRow label="Password" value={password} editable={passwordReady && !locked} secure onChangeText={changePassword} placeholder="Not set" />
+        <FieldRow label="Password" value={password} editable={passwordState !== 'loading' && !locked} secure onChangeText={changePassword} placeholder="Not set" />
       </SettingsGroup>
     </SettingsPage>
   );

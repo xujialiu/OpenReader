@@ -344,7 +344,9 @@ status. Pause takes the press back as before (#160).
 
 ## The switch, and where the password lives
 
-The depth-zero connection check requests the resource type and verifies that the successful DAV property response identifies the requested folder as a collection (#391). The existing missing-folder result still allows creation on the first upload. A check result expires when its settings screen unmounts or its address, username or password changes (#396).
+The depth-zero connection check requests the resource type and verifies that the successful DAV property response identifies the requested folder as a collection (#391). The existing missing-folder result still allows creation on the first upload. A check result expires when its settings screen unmounts or its address, username or password changes (#396). Enabling requires a successful Keychain read or completion of the latest password edit, so the check and the first run use the same value (#539).
+
+Disabling Sync or changing the folder or account expires the current run even if the same folder is enabled again (#485). The client asks pending requests to stop. A late response cannot start another request, adopt positions, mark the filename transition complete or publish a result. A write already sent may still reach the server.
 
 There is a switch, and the reason it is not a switch that does nothing is what
 it does when turned on: it runs the connection check the plugin's pane runs
