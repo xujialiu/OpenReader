@@ -23,6 +23,19 @@ describe('local settings persistence', () => {
       expect(readSettings().shareHighlights).toBe(shareHighlights);
     }
   });
+  it('keeps double tapping off on upgrade and remembers a local choice without restarting speech (#555)', () => {
+    expect(DEFAULT_SETTINGS.doubleTapToChooseSentence).toBe(false);
+    for (const value of [undefined, null, 'true', 'false', 1, 0, {}, []]) {
+      expect(parseSettings({ version: 1, settings: { doubleTapToChooseSentence: value } }).doubleTapToChooseSentence).toBe(false);
+    }
+    for (const doubleTapToChooseSentence of [true, false]) {
+      const settings = { ...DEFAULT_SETTINGS, doubleTapToChooseSentence };
+      writeSettings(settings);
+      expect(readSettings()).toEqual(settings);
+      expect(engineIdentity(settings)).toBe(engineIdentity(DEFAULT_SETTINGS));
+    }
+  });
+
   it('defaults paused position saving off, accepts only true and persists both values (#367)', () => {
     expect(DEFAULT_SETTINGS.savePositionWhilePaused).toBe(false);
     for (const value of [undefined, null, 'true', 'false', 1, 0, {}, []]) {

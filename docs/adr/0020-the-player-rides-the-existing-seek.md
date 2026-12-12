@@ -307,6 +307,40 @@ text selection stays enabled and the long press belongs to the platform.
 A tap that lands on no text node does nothing. It is explicitly **not** a
 toggle for the player's visibility: see the design file.
 
+### Two touches can identify one sentence (#555)
+
+The page knows where a finger landed. Only the app has the Utterances.
+On the iPhone 17 Pro simulator running iOS 27, a native double tap on one
+paragraph produced two `touchstart` events 66 ms apart, two `touchend` events
+and a single `click` with pointer type `mouse`. Listening for two clicks
+therefore lost the first tap. The control with two separate XCTest `tap()`
+calls delivered separate clicks, but the contacts were over 350 ms apart.
+
+When **Double-tap to choose a sentence** is on, a passive `touchend` listener
+reports each short, stationary contact through the ordinary hit test and
+Tap Lock. It excludes gestures owned by selection, links, illustrations
+and Saved Highlights. Their click handlers stay in place. The extra click
+after a finger touch cannot choose a sentence again. A real mouse press
+is identified by its earlier `pointerdown`. Switching the setting off restores
+the click path. The bridge resends the choice when the page opens again.
+
+The bridge waits for two consecutive contacts starting at most 350 ms apart.
+A drag or a miss uses a contact number even though it sends no tap. Using
+the event time keeps a busy React Native thread from turning two slow taps
+into a double tap when it catches up.
+
+`utteranceAt` resolves each hit. The first span's Block id and start offset
+identify the sentence through renumbering as earlier sections arrive.
+Two copies of the same words have different starts. Comparing click positions
+would rule out two words on different lines of one sentence. A mismatch
+starts another pair and a match consumes both touches. A first tap cannot
+call `pointAt`, end Browsing, restart speech or save a paused choice.
+
+Clicks from a mouse or trackpad keep the single-click path. General hides
+the switch when [`ProcessInfo.isiOSAppOnMac`](https://developer.apple.com/documentation/foundation/processinfo/isiosapponmac)
+identifies the iPad app on a Mac. This app does not use Mac Catalyst
+([ADR 0085](0085-the-app-fits-ipad-and-mac-windows.md)).
+
 ### A link epub.js follows is Browsing, not a tap (#191)
 
 epub.js gives every `a[href]` of a section an `onclick` that hands the link to
@@ -333,7 +367,7 @@ begins on a page that follows displays the reading's Block. It is asked before
 the lookup guard, because epub.js follows the link whatever that guard says;
 during a lookup it sets the Browsing the lookup's close gives back.
 
-With the player collapsed (`followOnly`, #71) nothing may start Browsing, so a
+With the Player collapsed and Tap Lock off (`followOnly`, #71, #423) nothing may start Browsing, so a
 link is not followed: `linkHeld()`, a capture-phase click listener on each
 section document, runs before the link's `onclick`, cancels the click and stops
 it, and hands it to `tapped()` as an ordinary tap on the link's text.

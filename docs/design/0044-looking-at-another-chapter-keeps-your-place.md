@@ -46,7 +46,7 @@ playing and it opens at its beginning again. The book has a saved place once
 speech starts, or one arrives from another device. A tap can choose where
 Play starts without saving that choice.
 
-**Tapping a sentence still moves the reading**, and so do the buttons that go
+**Choosing a sentence still moves the reading**, and so do the buttons that go
 back and forward a sentence or a paragraph. Those point at a sentence and mean
 "read from here". While paused, the highlight moves and the next Play starts
 there, but by default your saved place stays where speech stopped. Leaving without
@@ -63,10 +63,12 @@ place under the default behaviour, read from it.
 
 _The optional behaviour below extends the default in [#367](https://github.com/xujialiu/OpenReader/issues/367)._
 
-An optional setting, off by default, lets a sentence tapped while paused become
-the saved place without starting speech. The four buttons that go back or
-forward a sentence or a paragraph do the same. Scrolling, choosing a chapter
-in the contents and looking up words do not save a new place.
+An optional setting, off by default, lets a sentence chosen while paused become
+the saved place without starting speech. When [Double-tap to choose a
+sentence](0020-the-player-and-knowing-where-you-are.md#protecting-the-reading-from-a-stray-tap)
+is on, only the completed pair counts as a choice on the page. A single press
+of a sentence or paragraph button still saves a changed position. Scrolling,
+choosing a chapter in the contents and looking up words do not save a new place.
 
 This is the same Reading Position the other devices share, not a second place
 kept only for reopening on this phone. The setting applies to all Documents on

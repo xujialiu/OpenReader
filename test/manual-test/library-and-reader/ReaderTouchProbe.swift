@@ -16,8 +16,11 @@ import XCTest
 ///                          empty RCTMetroPort — pitfalls/metro.md)
 ///   OPENREADER_TOUCH_X / OPENREADER_TOUCH_Y  the point in app coordinates
 ///                          (points, the space ax.py tree prints), default 0/0
-///   OPENREADER_TOUCH_MODE  `tap` (default) or `press`
+///   OPENREADER_TOUCH_MODE  `tap` (default), `press`, or `double`
 ///   OPENREADER_PRESS_SECONDS  press duration for `press` (default 1.0)
+///
+/// `double` makes one native double tap. WebKit can combine its two contacts
+/// into one click. Check the resulting seek in the app's Debug Log (#555).
 ///
 /// The running app is brought to the foreground without a cold launch when it
 /// is already running (`activate()`), so `simctl launch`'s pinned
@@ -45,6 +48,8 @@ final class ReaderTouchProbe: XCTestCase {
     if mode == "press" {
       let seconds = Double(env["OPENREADER_PRESS_SECONDS"] ?? "1.0") ?? 1.0
       coordinate.press(forDuration: seconds)
+    } else if mode == "double" {
+      coordinate.doubleTap()
     } else {
       coordinate.tap()
     }

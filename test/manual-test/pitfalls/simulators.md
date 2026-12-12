@@ -497,3 +497,24 @@ The record is `notes/NOTES_2026-11-02.md`, 19:09.
   viewport coordinates and compare it with the card in the same screenshot.
   Read the scroll extent again after the note appears.
 - **`ios_ready.py --metro` can miss a connected device when a renamed simulator keeps its pre-rename CDP `deviceName`.** During #478 installation (2026-12-06), `OpenReader3` (`4F054889-…`) was launched from its own UDID, its container plist held `RCT_jsLocation=127.0.0.1:8478`, its app fetched from 8478, and the same Metro listed the device as `OpenReader-416-417` while `xcrun simctl list` said `OpenReader3`. `ios_ready.py --metro` derives `OPENREADER_DEVICE` from `simctl`'s current name, so it answered `Expected one OpenReader debug target for OpenReader3; found 0 (connected: OpenReader-416-417)` even though the app was ready; the same CDP target answered `openreader-ios-ready` when selected by the stale CDP name. Fix: after a rename, correlate the explicit UDID launch, container plist, `simctl` listing, the actual Metro's `/json/list` name and the visible Settings version; use `OPENREADER_DEVICE=<advertised CDP name>` for CDP probes and record the mismatch instead of spending a recovery.
+
+## Double taps on the reading page (#555)
+
+- **A double tap can produce only one click.** On iOS 27 a native
+  `doubleTap()` gave two completed touches 66 ms apart. Two separate
+  `tap()` calls with a 200 ms sleep landed 619 ms apart, outside the
+  350 ms window. Use `ReaderTouchProbe` in `double` mode. Check the
+  resulting seek and the cursor. A click count alone cannot establish either.
+- **“The app never showed its chrome” can mean that the Player is collapsed.**
+  The probe expects More actions. Verify the active Document and expand the
+  Player before touching the page. After a failed probe, verify the app is
+  still running and reopen the Document if needed.
+- **A long press opens a Drawer that receives later touches.** Drag the
+  grabber down and verify the Drawer has closed. Tapping the grabber can
+  expand the Drawer.
+- **A target can move into the chapter gap during playback.** Use
+  `OPENREADER_FAKE_TTS_SECONDS` with the local fake Kokoro server to keep a
+  sentence on screen through probe startup. Check that the server is
+  responding and that the selected word still lies under the test point.
+  Follow the [playback precautions](../README.md#silence-the-simulator-never-the-mac)
+  and pause immediately after measuring the seek.

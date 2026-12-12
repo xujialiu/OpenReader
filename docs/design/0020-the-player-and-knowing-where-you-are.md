@@ -23,9 +23,8 @@ place.
 So it is gone, and two things replace it, because a reader still has to know
 where they are and still has to be able to move.
 
-**Tapping a sentence reads from there.** Not a percentage — the actual words you
-are pointing at. It is more precise than any bar could be, because you are
-aiming at content rather than at a position.
+**Choosing a sentence tells the voice where to start.** The reader can point
+directly at the words they want to hear. One tap chooses a sentence by default.
 
 **The contents list opens at the chapter you are in, with it highlighted.** That
 one gesture answers both "where am I" and "where do I want to go". A list that
@@ -35,6 +34,43 @@ The cost is real and worth stating: **there is no longer anywhere to glance and
 see how far through the book you are.** For a long novel that is a small loss;
 for a short document it is a slightly larger one. It is accepted because the
 alternative was a control that lies on the one book this app was built around.
+
+## Protecting the reading from a stray tap
+
+_[Issue #555](https://github.com/xujialiu/OpenReader/issues/555)_
+
+A thumb brushing the page can interrupt a story or quietly change where the
+next Play starts. In Settings → General → Reading position, **Double-tap to
+choose a sentence** sits above **Save position while paused**. The explanation
+about the sentence and paragraph buttons belongs only to the save switch.
+
+With double tapping on, tap the same sentence twice within 0.35 seconds.
+The first tap gives no flash, vibration or prompt. The voice and highlight
+carry on as before, and the tap saves nothing. Waiting longer starts a new
+pair. A confirmation that lingered for several seconds would let a later
+stray touch move the reading.
+
+The two taps can land on different words or lines of the same sentence. If
+“Go.” appears twice in a row, tapping each copy once chooses neither. Tap the
+second copy again in time and that copy becomes the choice. This also protects
+the reader when the page moves under a finger between taps. Scrolling by
+hand, a long press or another action breaks the pair.
+
+While listening, the voice continues from the chosen sentence. While paused,
+the highlight moves there and speech waits for Play. [Save position while
+paused](0044-looking-at-another-chapter-keeps-your-place.md#keeping-a-paused-choice)
+still decides whether that choice becomes the saved place.
+
+The switch starts off. Each device remembers its own choice across launches
+for every Document. It applies to the touchscreen. Mouse and trackpad clicks
+keep their usual behaviour, including double-clicking a word to select it.
+The Mac hides the switch.
+
+The extra tap applies only to choosing a sentence on the page. Opening links,
+illustrations and Saved Highlights still takes one tap. Long presses and
+Player controls keep their usual gestures.
+[Tap Lock](0087-a-tap-on-the-page-can-be-locked.md) still blocks a change of
+sentence from the page, even with a double tap.
 
 ## Tapping blank space does nothing
 
@@ -228,9 +264,10 @@ contents was already designed never to do. The second leaves a book's own list
 of chapters and its notes unusable, when the book's own way of getting about is
 exactly what a reader reaches for.
 
-**With the player collapsed the page belongs to the reading**, and nothing can
-take it elsewhere. There a link is not followed, and the tap reads from its line
-as a tap on any other words does.
+**With the Player collapsed and Tap Lock off**, tapping a text link chooses
+its sentence like any other words. The same double-tap preference applies
+there. With [Tap Lock](0087-a-tap-on-the-page-can-be-locked.md) on, a link
+opens its destination even with the Player collapsed.
 
 ## The player says what it is doing, and hiding it hides that too
 

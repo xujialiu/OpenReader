@@ -742,10 +742,30 @@ it.each([[false, false], [false, true], [true, false], [true, true]])('a single 
   first.doc.selectionRect = { left: 20, top: 0, right: 100, bottom: 20, width: 80, height: 20 };
   page.send({ kind: 'savedHighlights', marks: [{ section: 6, id: 4, cfi, text: 'repeat', colour: 'green', hasNote }] });
   page.send({ kind: 'tapLock', on: locked });
+  page.send({ kind: 'doubleTap', on: true });
+  page.contact(first.section, link, 0, 55);
   page.click(first.section, link);
   expect(f.messages().map(readWebViewMessage)).toEqual([expect.objectContaining({
     tappedMark: hasNote ? 'note' : 'highlight', text: 'repeat', location: expect.objectContaining({ cfi, inside: 4 }),
   })]);
   expect(page.followed).toEqual([]);
+  expect(page.posted.some(m => m.type === 'openreader:tap')).toBe(false);
+});
+
+it('keeps a Saved Highlight out of sentence choices when a single click follows two touches (#555)', () => {
+  const f = fixture(false, true, '<p id="place">repeat twice</p>');
+  const { page, first } = f;
+  const text = first.doc.getElementById('place');
+  const range = first.doc.createRange();
+  range.setStart(text.firstChild, 0);
+  range.setEnd(text.firstChild, 6);
+  const cfi = page.rendition.getContents().find(c => c.document === first.doc)!.cfiFromRange(range);
+  first.doc.selectionRect = { left: 20, top: 0, right: 100, bottom: 20, width: 80, height: 20 };
+  page.send({ kind: 'savedHighlights', marks: [{ section: 6, id: 4, cfi, text: 'repeat', colour: 'green' }] });
+  page.send({ kind: 'doubleTap', on: true });
+  page.contact(first.section, text, 0, 66);
+  page.contact(first.section, text, 66, 116);
+  page.click(first.section, text);
+  expect(f.messages().map(readWebViewMessage)).toEqual([expect.objectContaining({ tappedMark: 'highlight', text: 'repeat' })]);
   expect(page.posted.some(m => m.type === 'openreader:tap')).toBe(false);
 });

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DEFAULT_SETTINGS, type AppSettings } from '../../../src/app/settings';
 import { useReading, type Reading } from '../../../src/app/use-reading';
+import { TAP_MESSAGE } from '../../../src/renderer/messages';
 
 /**
  * A Contents row pressed while the Reading plays (Browsing, #107), and the
@@ -341,14 +342,14 @@ function createPage(toApp: (message: unknown) => void, stalled: ReadonlySet<numb
   };
 }
 
-async function openDocument(at: number, stalled: ReadonlySet<number> = new Set(), cleanupFailures = new Set<number>()) {
+async function openDocument(at: number, stalled: ReadonlySet<number> = new Set(), cleanupFailures = new Set<number>(), settings = READY) {
   world.graph.handlers = null;
   world.graph.queue.length = 0;
   world.graph.serial = 0;
 
   let reading!: Reading;
   function Probe() {
-    reading = useReading(READY, { hasKey: false, writtenAt: 0 }, null, DOCUMENT);
+    reading = useReading(settings, { hasKey: false, writtenAt: 0 }, null, DOCUMENT);
     return null;
   }
   let tree!: ReactTestRenderer;
@@ -401,6 +402,9 @@ async function openDocument(at: number, stalled: ReadonlySet<number> = new Set()
     get reading() { return reading; },
     wait: (ms: number) => run(ms),
     play: () => run(500, () => reading.play()),
+    tap: (block: string, sequence: number) => run(50, () => reading.bridge.readerProps.onWebViewMessage({
+      type: TAP_MESSAGE, block, offset: 1, touch: { sequence, time: sequence * 100 },
+    })),
     /** A Contents row: `contents-sheet.tsx`'s `onGo`, which `reading-view.tsx` wires to `reading.goToSection`. */
     contentsRow: (section: number) => run(500, () => reading.goToSection(section)),
     /** Listen until `sentence` has been heard to its end, and a moment longer. */
@@ -424,6 +428,63 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.useRealTimers();
+});
+
+describe('choosing a sentence by touch (#555)', () => {
+  const protectedReading = { ...READY, doubleTapToChooseSentence: true };
+
+  it.each([false, true])('only a confirmed paused choice can be saved (save enabled: %s)', async savePositionWhilePaused => {
+    const book = await openDocument(0, undefined, undefined, { ...protectedReading, savePositionWhilePaused });
+    try {
+      await book.tap('0.1', 1);
+      expect(book.reading.readingPosition()).toBeNull();
+      expect(book.spoken).not.toContain(ends(0));
+      await book.tap('0.1', 2);
+      expect(book.reading.status.playing).toBe(false);
+      expect(book.reading.readingPosition()?.anchor.exact).toBe(savePositionWhilePaused ? ends(0) : undefined);
+      await book.play();
+      expect(book.reading.readingPosition()?.anchor.exact).toBe(ends(0));
+    } finally { await book.close(); }
+  });
+
+  it('leaves speech and Browsing alone until the second touch and then moves once', async () => {
+    const book = await openDocument(0, undefined, undefined, protectedReading);
+    try {
+      await book.play();
+      await book.contentsRow(4);
+      const before = world.graph.clears;
+      await book.tap('4.1', 1);
+      expect(book.reading.status.following).toBe(false);
+      expect(book.spoken).toEqual([begins(0)]);
+      expect(world.graph.clears).toBe(before);
+      await book.tap('4.1', 2);
+      expect(book.reading.status.playing).toBe(true);
+      expect(book.reading.status.following).toBe(true);
+      expect(book.spoken).toEqual([begins(0), ends(4)]);
+      expect(world.graph.clears).toBe(before + 1);
+    } finally { await book.close(); }
+  });
+
+  it('cancels an unfinished pair if the listener pauses between taps', async () => {
+    const book = await openDocument(0, undefined, undefined, protectedReading);
+    try {
+      await book.play();
+      await book.tap('0.1', 1);
+      await act(async () => book.reading.pause());
+      await book.tap('0.1', 2);
+      expect(book.spoken).toEqual([begins(0)]);
+    } finally { await book.close(); }
+  });
+
+  it('cancels an unfinished pair on Play', async () => {
+    const book = await openDocument(0, undefined, undefined, protectedReading);
+    try {
+      await book.tap('0.1', 1);
+      await book.play();
+      await book.tap('0.1', 2);
+      expect(book.spoken).toEqual([begins(0)]);
+    } finally { await book.close(); }
+  });
 });
 
 describe('the voice reads on while the page is Browsing', () => {
