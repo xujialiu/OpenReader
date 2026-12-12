@@ -1602,7 +1602,7 @@ export function useReading(
     if (generation !== engineGeneration.current) return null;
     const provider = offlineProvider(document, settings);
     const engine = createPlaybackEngine({
-      provider,
+      provider: { ...provider, cacheIdentity: engineIdentity(settings) },
       // Initial voice; successful live handovers retain this engine (ADR 0026).
       voice: settings.voice,
       clock,
@@ -1893,10 +1893,13 @@ export function useReading(
         }
         if (engine !== engineRef.current) return;
         const target = offlineProvider(document, next);
-        engine.switchVoice(target, voice, () => {
+        // A live handover retains the engine, including Clips prepared for
+        // an earlier choice before this Provider's settings changed (#526).
+        const cacheIdentity = engineIdentity(next);
+        engine.switchVoice({ ...target, cacheIdentity }, voice, () => {
           if (request !== switchRequest.current || engine !== engineRef.current) return;
           pendingChoice.current = null;
-          retainedIdentity.current = engineIdentity(next);
+          retainedIdentity.current = cacheIdentity;
           setStatus((was) => ({ ...was, pendingVoice: null, voiceError: null,
             reportsWordTimings: target.capabilities.wordTimestamps }));
           selected();
