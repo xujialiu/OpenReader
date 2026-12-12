@@ -1002,6 +1002,17 @@ describe('language hint', () => {
   const DAX_ENTRY = { id: `en/${ID_B}`, label: 'Dax', locale: 'en-US' };
   const stat = () => stream(event(MP3_A, [['100', 0, 0.4], ['exp', 0.4, 0.56]]));
 
+  it.each([
+    ['fr', 'Les 1\u202f000 mètres', '[Speak in French] '],
+    ['ar', '٣٫١٤ متر فقط', '[Speak in Arabic] '],
+    ['he', 'ו׳ארץ אחת כאן', '[Speak in Hebrew] '],
+    ['fr', 'Un total de 1\u202f000', ''],
+  ])('preserves the original %s spelling after the hint for %j (#522)', async (locale, text, hint) => {
+    const fetchImpl = vi.fn(async () => stream(event(MP3_A, null)));
+    await provider(fetchImpl).synthesize(text, { voice: `${locale}/${ID_A}`, signal: controller.signal });
+    expect(call(fetchImpl).body.text).toBe(hint + text);
+  });
+
   it('puts the voice’s language in front of a short stat, and aligns the words to the stat alone', async () => {
     const fetchImpl = vi.fn(async () => stat());
     const result = await provider(fetchImpl, {}, { cache: knowing(DAX_ENTRY) }).synthesize('100 exp', DAX);
