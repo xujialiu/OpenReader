@@ -14,5 +14,6 @@
  * 8: keep separate spine items apart even when their href repeats (#557).
  * 9: keep short bracket groups together at the length limit (#559).
  * 10: keep letters in a grapheme with leading whitespace (#564).
+ * 11: keep closing German single quotation marks with the quoted text (#475).
  */
-export const SEGMENTATION = 10;
+export const SEGMENTATION = 11;

@@ -272,12 +272,17 @@ it('ignores hidden breaks and keeps visible breaks in Reading and Download (#473
   expect((await page.prepare(3)).blocks.map((block: { text: string }) => block.text)).toEqual(['notebook', 'line\ntwo']);
 });
 
-it.each([['»', '«'], ['«', '»'], ['„', '“']])('keeps German %s dialogue and its closing mark together (#475)', async (left, right) => {
+it.each([
+  ['»', '«'], ['«', '»'], ['„', '“'],
+  ['›', '‹'], ['‹', '›'], ['‚', '‘'],
+])('keeps German %s dialogue and its closing mark together (#475)', async (left, right) => {
   const first = left + 'Ich komme.' + right;
   const { page, section } = open('<p>' + first + ' Er stand auf.</p>');
   const blocks = page.blocks(section);
   const sentences = segmentDocument(blocks, 'de-DE');
   expect(sentences.map(u => u.text)).toEqual([first, 'Er stand auf.']);
-  expect(utteranceAt(sentences, ['paragraph'], 'paragraph', first.length - 1)).toBe(0);
+  const id = blocks[0].id;
+  expect(utteranceAt(sentences, [id], id, first.length - 1)).toBe(0);
+  expect(utteranceAt(sentences, [id], id, first.length + 1)).toBe(1);
   expect(sectionChapters(3, (await page.prepare(3)).blocks, [], 'de-DE')[0].texts).toEqual([first, 'Er stand auf.']);
 });

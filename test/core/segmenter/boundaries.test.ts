@@ -87,6 +87,22 @@ const quotations: Example[] = [
   ['en', "She said 'go home. Now.' Then she left.", ["She said 'go home. Now.' Then she left."]],
   ['en', '"I was born in 1990" he said. Then he left.', ['"I was born in 1990" he said.', 'Then he left.']],
 ];
+// A closing single guillemet and the next opening one can also look like
+// the two ends of an outward quotation, hiding the sentence between them.
+const germanQuotations: Example[] = [
+  ['de', '›Los!‹', ['›Los!‹']],
+  ['de', '›Ich komme.‹ Er stand auf.', ['›Ich komme.‹', 'Er stand auf.']],
+  ['de', '›Ja.‹ Er kam. ›Nein.‹ Er ging.', ['›Ja.‹', 'Er kam.', '›Nein.‹', 'Er ging.']],
+  ['de', '›Los!‹, sagte er.', ['›Los!‹, sagte er.']],
+  ['de', '›Ja. Nein.‹ Er stand auf.', ['›Ja. Nein.‹', 'Er stand auf.']],
+  ['de', '‚Ja.‘ Er kam. ‚Nein.‘ Er ging.', ['‚Ja.‘', 'Er kam.', '‚Nein.‘', 'Er ging.']],
+  ['de', '‚Ich komme.‘ Er stand auf.', ['‚Ich komme.‘', 'Er stand auf.']],
+  ['de', '»Ich komme.« Er stand auf.', ['»Ich komme.«', 'Er stand auf.']],
+  ['de', '«Ich komme.» Er stand auf.', ['«Ich komme.»', 'Er stand auf.']],
+  ['de', '‹Los!› ‹Nein!›', ['‹Los!›', '‹Nein!›']],
+  ['de', '„Ich komme.“ Er stand auf.', ['„Ich komme.“', 'Er stand auf.']],
+  ['de', '»Sie rief ›Los!‹«, sagte er.', ['»Sie rief ›Los!‹«, sagte er.']],
+];
 const controls: Example[] = [
   ['zh', '甲。乙。', ['甲。', '乙。']],
   ['zh', '甲。Ａ。', ['甲。', 'Ａ。']],
@@ -117,7 +133,7 @@ for (const [name, split] of Object.entries({ Reading: reading, Download: downloa
   describe(name, () => {
     for (const [issue, examples] of [
       ['#240', cjk], ['#245', english], ['#241', ellipses], ['#183', bracketGroups], ['#244', openersOfTheirOwnKind],
-      ['#243', notQuotationMarks], ['#243 quotations', quotations], ['controls', controls],
+      ['#243', notQuotationMarks], ['#243 quotations', quotations], ['#475', germanQuotations], ['controls', controls],
     ] as const) {
       describe(issue, () => {
         it.each(examples)('%s: %s', (language, text, expected) => expect(split(language, text)).toEqual(expected));
@@ -137,6 +153,8 @@ describe('a paragraph ending inside a quotation or bracket group (#550)', () => 
   it.each([
     ['en', '<Go!>', 'go on.'],
     ['de', '»Ich komme.«', 'eine Stunde später'],
+    ['de', '›Ich komme.‹', 'eine Stunde später'],
+    ['de', '‚Ich komme.‘', 'eine Stunde später'],
     ['de', '„Ich komme.“', 'eine Stunde später'],
     ['fr', '«\u00a0Au revoir.\u202f»', 'au revoir'],
     ['fr', '[« Va ! »]', 'au revoir'],
