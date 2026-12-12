@@ -175,7 +175,7 @@ export interface WebDAVClient {
   list(): Promise<WebDAVFile[]>;
 }
 
-export function createWebDAVClient(cfg: WebDAVConfig, deps: { fetch: typeof fetch; timeoutMs?: number }): WebDAVClient {
+export function createWebDAVClient(cfg: WebDAVConfig, deps: { fetch: typeof fetch; timeoutMs?: number; signal?: AbortSignal }): WebDAVClient {
   const url = normalizeWebDAVURL(cfg.url);
   const timeoutMs = deps.timeoutMs ?? WEBDAV_TIMEOUT_MS;
   const auth: Record<string, string> = cfg.username ? { Authorization: basicAuthHeader(cfg.username, cfg.password) } : {};
@@ -186,7 +186,12 @@ export function createWebDAVClient(cfg: WebDAVConfig, deps: { fetch: typeof fetc
     consume: (response: Response) => T | Promise<T>,
     init: { headers?: Record<string, string>; body?: string } = {},
   ): Promise<T> {
+    // A PUT can be followed by MKCOL and another PUT. A server may still
+    // answer a cancelled request, so also guard the start of every next one.
+    if (deps.signal?.aborted) throw new WebDAVError('config', 'Sync stopped.');
     const controller = new AbortController();
+    const cancel = () => controller.abort();
+    deps.signal?.addEventListener('abort', cancel);
     try {
       return await withTimeout(
         (async () => {
@@ -213,6 +218,7 @@ export function createWebDAVClient(cfg: WebDAVConfig, deps: { fetch: typeof fetc
       if (e instanceof WebDAVError) throw e;
       throw new WebDAVError('network', `Cannot reach ${url}: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
+      deps.signal?.removeEventListener('abort', cancel);
       // Also release bodies the caller does not need (PUT/check/error status).
       controller.abort();
     }

@@ -53,11 +53,13 @@ export interface SyncClient {
 export interface PositionsTransportDeps {
   /** Whether the owner has sync on. Read per run, so a switch turned off stops the next run. */
   enabled(): boolean;
+  /** Expires on switch-off or a change of folder/account, even if re-enabled before the reply. */
+  signal?(): AbortSignal | undefined;
   /** A client for the settings as they are now; throws `WebDAVError('config')` for an unusable address. */
-  client(): Promise<SyncClient & {
+  client(signal?: AbortSignal): Promise<null | (SyncClient & {
     /** Present until this device finishes the filename merge for this client's folder. */
     completeLegacyMerge?: () => void;
-  }>;
+  })>;
   /** Every position this device holds, as items. Entries without a position contribute nothing. */
   local(): readonly PositionsItem[];
   /** Offer the merged usable items; the Library takes what is newer than its own and says which. */
@@ -173,6 +175,8 @@ export function createPositionsTransport(deps: PositionsTransportDeps): Position
   /** Never rejects. Null is a run that did not happen: sync is off, or an unforced one inside the retry window. */
   async function run(trigger: string, force: boolean): Promise<SyncOutcome | null> {
     if (!deps.enabled()) return null;
+    const signal = deps.signal?.();
+    if (signal?.aborted) return null;
     if (!force && deps.now() - lastFailureAt < SYNC_RETRY_MS) return null;
     const at = deps.now();
     const startGeneration = wakeGeneration;
@@ -181,7 +185,8 @@ export function createPositionsTransport(deps: PositionsTransportDeps): Position
     retryOnWake = false;
     runningSince = at;
     try {
-      const client = await deps.client();
+      const client = await deps.client(signal);
+      if (!client || signal?.aborted) return null;
       const names = client.completeLegacyMerge ? [POSITIONS_FILENAME, LEGACY_POSITIONS_FILENAME] : [POSITIONS_FILENAME];
       const copies: { name: string; text: string | null }[] = await Promise.all(names.map(async (name) => {
         try {
@@ -191,6 +196,7 @@ export function createPositionsTransport(deps: PositionsTransportDeps): Position
           throw error;
         }
       }));
+      if (signal?.aborted) return null;
       const entries: FileItem[] = [];
       for (const copy of copies) {
         if (copy.text === null) continue;
@@ -221,6 +227,7 @@ export function createPositionsTransport(deps: PositionsTransportDeps): Position
       const current = copies[0].text;
       if (current !== text && (current !== null || merged.length > 0)) {
         await client.upload(POSITIONS_FILENAME, text);
+        if (signal?.aborted) return null;
         progress.uploaded = true;
       }
       client.completeLegacyMerge?.();
@@ -232,6 +239,7 @@ export function createPositionsTransport(deps: PositionsTransportDeps): Position
       if (said) reportGated(said);
       return finish(outcome);
     } catch (problem) {
+      if (signal?.aborted) return null;
       const error = problem instanceof Error ? problem.message : String(problem);
       const outcome: SyncOutcome = { at, trigger, result: 'error', error, ...progress, warning };
       const networkFailure = problem instanceof WebDAVError && problem.kind === 'network';

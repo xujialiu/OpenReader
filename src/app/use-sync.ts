@@ -36,7 +36,7 @@
  * run completes. `SyncHandle` says why.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { sha256Hex } from '../core/document/sha256';
 import { withTimeout } from '../core/timeout';
@@ -94,7 +94,7 @@ export interface SyncHandle {
 
 /** What the platform supplies, replaceable by a test: the client for a folder, the clock, and the network. */
 export interface SyncDeps {
-  client(folder: SyncSettings, password: string): Pick<WebDAVClient, 'check' | 'download' | 'upload'>;
+  client(folder: SyncSettings, password: string, signal?: AbortSignal): Pick<WebDAVClient, 'check' | 'download' | 'upload'>;
   pendingLegacyMerge?(folder: SyncSettings): (() => void) | undefined;
   now(): number;
   /**
@@ -123,7 +123,7 @@ const PLATFORM: SyncDeps = {
     const storage = (require('expo-sqlite/kv-store') as typeof import('expo-sqlite/kv-store')).default;
     return pendingLegacyMerge(folder, storage);
   },
-  client: ({ url, username }, password) => createWebDAVClient({ url, username, password }, { fetch: (input, init) => fetch(input, init) }),
+  client: ({ url, username }, password, signal) => createWebDAVClient({ url, username, password }, { signal, fetch: (input, init) => fetch(input, init) }),
   now: () => Date.now(),
   // `NWPathMonitor`, which the Downloads already listen to (`open-reader-offline`).
   // It says whether a path exists, not whether the server answers: a phone on a
@@ -147,11 +147,20 @@ export function useSync(settings: AppSettings, library: Library, deps: SyncDeps 
   const settingsRef = useRef(settings);
   const libraryRef = useRef(library);
   const depsRef = useRef(deps);
-  useEffect(() => {
+  useLayoutEffect(() => {
     settingsRef.current = settings;
     libraryRef.current = library;
     depsRef.current = deps;
   }, [settings, library, deps]);
+
+  // Switching off and back on can point at the very same folder with a new
+  // password. A late response from the old activation still belongs to it.
+  const activation = useRef<AbortController | null>(null);
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    activation.current = controller;
+    return () => controller.abort();
+  }, [settings.sync.enabled, settings.sync.url, settings.sync.username]);
 
   /**
    * One transport for the app's life, made on the first poke rather than in
@@ -163,14 +172,16 @@ export function useSync(settings: AppSettings, library: Library, deps: SyncDeps 
     if (!transportRef.current) {
       transportRef.current = createPositionsTransport({
         enabled: () => settingsRef.current.sync.enabled,
-        client: async () => {
-          debugLog('sync', `run against ${cutAddress(settingsRef.current.sync.url)}`);
+        signal: () => activation.current?.signal,
+        client: async (signal) => {
+          const folder = settingsRef.current.sync;
+          debugLog('sync', `run against ${cutAddress(folder.url)}`);
           const lookup = await readSyncPassword();
+          if (signal?.aborted) return null;
           if (lookup.outcome === 'refused') passwordRefused(lookup.refusal.message);
           const password = lookup.outcome === 'found' ? lookup.secret : '';
-          const folder = settingsRef.current.sync;
           const platform = depsRef.current;
-          return { ...platform.client(folder, password), completeLegacyMerge: platform.pendingLegacyMerge?.(folder) };
+          return { ...platform.client(folder, password, signal), completeLegacyMerge: platform.pendingLegacyMerge?.(folder) };
         },
         local: () => libraryRef.current.positionsItems(),
         adopt: (items) => libraryRef.current.adopt(items),

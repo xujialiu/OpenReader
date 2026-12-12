@@ -2,7 +2,8 @@ import { createElement, useEffect } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { PositionsItem } from '../../src/core/sync/positions-file';
+import { readSyncPassword } from '../../src/keys/store';
+import { serializePositionsFile, type PositionsItem } from '../../src/core/sync/positions-file';
 import { createWebDAVClient, WebDAVError } from '../../src/core/sync/webdav';
 import { createDebugLog, setDebugLogWriter } from '../../src/debug/debug-log';
 import { DEFAULT_SETTINGS, type AppSettings } from '../../src/app/settings';
@@ -16,7 +17,7 @@ import { pendingLegacyMerge, useSync, type SyncDeps, type SyncHandle } from '../
  * about **when** a run happens, which nothing below the hook can see.
  */
 
-vi.mock('../../src/keys/store', () => ({ readSyncPassword: async () => ({ outcome: 'absent' }) }));
+vi.mock('../../src/keys/store', () => ({ readSyncPassword: vi.fn(async () => ({ outcome: 'absent' })) }));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 /** A folder with no file in it, counting every time a run reaches it. */
@@ -72,6 +73,111 @@ it('remembers the final merge across hook remounts for each normalized folder an
   expect(await open('https://dav.example/second', 'ann')).toEqual([current, legacy]);
   expect(await open('https://dav.example/reading', 'ann')).toEqual([current]);
   expect(markers.size).toBe(3);
+});
+
+describe('a Sync Folder disabled while a run is in flight (#485)', () => {
+  const position: PositionsItem = {
+    id: 'sha256:' + 'a'.repeat(64), format: 'epub', publicationId: null,
+    locator: 'epubcfi(/6/2!/4/2)', anchor: { exact: 'Local.', prefix: '', suffix: '' },
+    stamp: { at: 1, device: 'test' },
+  };
+
+  async function mount(deps: SyncDeps) {
+    const adopt = vi.fn(() => []);
+    const shelf = { positionsItems: () => [position], adopt } as unknown as Library;
+    let current!: ReturnType<typeof useSync>;
+    function Probe({ settings }: { settings: AppSettings }) {
+      current = useSync(settings, shelf, deps);
+      return null;
+    }
+    const render = (settings: AppSettings) => createElement(Probe, { settings });
+    let tree!: ReactTestRenderer;
+    await act(async () => { tree = create(render(settingsWith(true))); });
+    await act(async () => { current.sync.poke('launch'); });
+    return {
+      adopt,
+      last: () => current.last,
+      change: (settings: AppSettings) => act(async () => { tree.update(render(settings)); }),
+      close: () => act(async () => { tree.unmount(); }),
+    };
+  }
+
+  it.each(['unchanged', 'off', 're-enabled', 'other folder', 'late failure'])('discards superseded replies — %s', async action => {
+    const { promise, resolve, reject } = Promise.withResolvers<string>();
+    const uploads: string[] = [], completed: string[] = [];
+    let clients = 0;
+    const phone = await mount({
+      now: Date.now,
+      pendingLegacyMerge: ({ url }) => () => { completed.push(url); },
+      client({ url }) {
+        const first = ++clients === 1;
+        return {
+          check: async () => {},
+          download: async () => first ? promise : serializePositionsFile([]),
+          upload: async () => { uploads.push(url); },
+        };
+      },
+    });
+    try {
+      const settings = settingsWith(true);
+      if (action !== 'unchanged') await phone.change(settingsWith(false));
+      if (action === 'other folder') settings.sync.url += '2';
+      const reactivated = action === 're-enabled' || action === 'other folder';
+      if (reactivated || action === 'unchanged') await phone.change(settings);
+      await act(async () => {
+        if (action === 'late failure') reject(new WebDAVError('network', 'late'));
+        else resolve(serializePositionsFile([{ ...position, id: 'sha256:' + 'b'.repeat(64) }]));
+      });
+      const expected = reactivated || action === 'unchanged' ? [settings.sync.url] : [];
+      expect(uploads).toEqual(expected);
+      expect(completed).toEqual(expected);
+      expect(phone.adopt).toHaveBeenCalledTimes(expected.length);
+      if (reactivated) expect(phone.adopt).toHaveBeenCalledWith([position]);
+      expect(phone.last()?.trigger).toBe(reactivated ? 'switch-on' : action === 'unchanged' ? 'launch' : undefined);
+    } finally { await phone.close(); }
+  });
+
+  it('does not send a request when the password arrives after switch-off', async () => {
+    const lookup = Promise.withResolvers<{ outcome: 'absent' }>();
+    vi.mocked(readSyncPassword).mockReturnValueOnce(lookup.promise);
+    const { counts, deps } = folder();
+    const phone = await mount(deps);
+    try {
+      await phone.change(settingsWith(false));
+      await act(async () => { lookup.resolve({ outcome: 'absent' }); });
+      expect(counts.clients).toBe(0);
+      expect(phone.last()).toBeNull();
+    } finally { await phone.close(); }
+  });
+
+  it.each([['PUT', 409], ['PUT', 201], ['MKCOL', 201]] as const)(
+    'does not retry or finish an upload after switch-off during %s (HTTP %i)', async (step, status) => {
+      const reply = Promise.withResolvers<Response>();
+      const requests: string[] = [];
+      const completed = vi.fn();
+      const phone = await mount({
+        now: Date.now, pendingLegacyMerge: () => completed,
+        client: ({ url, username }, password, signal) => createWebDAVClient({ url, username, password }, {
+          signal,
+          fetch: async (_url, init) => {
+            const method = init!.method!;
+            requests.push(method);
+            if (method === step) return reply.promise;
+            return new Response(null, { status: method === 'GET' ? 404 : method === 'PUT' ? 409 : 201 });
+          },
+        }),
+      });
+      try {
+        expect(requests.at(-1)).toBe(step);
+        const sent = [...requests];
+        await phone.change(settingsWith(false));
+        await act(async () => { reply.resolve(new Response(null, { status })); });
+        expect(requests).toEqual(sent);
+        expect(completed).not.toHaveBeenCalled();
+        expect(phone.last()).toBeNull();
+      } finally { await phone.close(); }
+    },
+  );
 });
 
 describe('turning the switch on runs the first sync (defect 1)', () => {
