@@ -342,6 +342,37 @@ it('deletes every trace of a chapter half downloaded and paused, with requests s
   expect(runtime.downloadTasks('book')).toEqual([]);
 });
 
+it('reuses an interrupted write whose metadata was unreadable at startup without a Provider request (#505)', async () => {
+  const lookup = vi.spyOn(files, 'lookup');
+  const retry = Promise.withResolvers<void>();
+  try {
+    await open([{ id: 'one', texts: ['Saved.'] }], async (repository, catalog) => {
+      await catalog.saveTasks([{ id: 'active', document: 'book', voice, state: 'downloading',
+        chapters: ['one'], failed: [], error: null }]);
+      vi.spyOn(catalog, 'commitWrite').mockRejectedValueOnce(new Error('Stopped before commit'));
+      const clip = { audio: 'encoded' as const, bytes: Uint8Array.of(1, 2, 3), mediaType: 'audio/mp4' };
+      await expect(repository.saveClip('book', voice, 'Saved.', clip, () => true)).rejects.toThrow('Stopped before commit');
+      lookup.mockRejectedValueOnce(new Error('Metadata temporarily unavailable'));
+      const reopened = new OfflineRepository(catalog, files);
+      await reopened.recover();
+      await reopened.cleanup;
+      lookup.mockImplementationOnce(async (address) => {
+        await retry.promise;
+        return disk.get(at(address)) ?? null;
+      });
+      mock.repository = reopened;
+    });
+    const inventory = runtime.requestInventory('book', voice);
+    await vi.waitFor(() => expect(lookup).toHaveBeenCalledTimes(3));
+    retry.resolve();
+    await inventory;
+    await vi.waitFor(() => expect(runtime.downloadTasks('book')[0]?.state).toBe('done'));
+    expect(mock.asked).toEqual([]);
+    expect(await shown()).toMatchObject({ downloaded: ['one'], files: 1 });
+    expect(runtime.occupied('book', voice)).toBe(3);
+  } finally { retry.resolve(); lookup.mockRestore(); }
+});
+
 it('removes a pre-fix false Downloaded check without spending, and an explicit download repairs its missing audio (#313)', async () => {
   await open([{ id: 'one', texts: ['Hello.'] }], async (repository, catalog) => {
     await repository.saveClip('book', voice, 'Hello.', { audio: 'encoded', bytes: new Uint8Array([1, 2, 3]), mediaType: 'audio/mp4' }, () => true);
