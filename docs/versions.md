@@ -42,3 +42,6 @@
 | 1.0.12 | 52 | Formal | Trial and Unlock | Off | Internal `owner` (automatic), submitted for App Store review with manual release | VALID | `ca81148f` |
 | 1.0.12 | 53 | Free test | None | Off | Internal `owner` (automatic), external `public`, WAITING_FOR_BETA_REVIEW | VALID | `ca81148f` |
 | 1.0.12 | 54 | Debug | None | On | Internal `owner` (automatic) | VALID | `ca81148f` |
+| 1.1.0 | 55 | Formal | Trial and Unlock | Off | Internal `owner` (automatic), the App Store candidate for 1.1.0 | VALID | `d117fafb` |
+| 1.1.0 | 56 | Free test | None | Off | Internal `owner` (automatic), absent from `public`, READY_FOR_BETA_SUBMISSION | VALID | `d117fafb` |
+| 1.1.0 | 57 | Debug | None | On | Internal `owner` (automatic) | VALID | `d117fafb` |
