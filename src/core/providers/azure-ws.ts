@@ -116,10 +116,13 @@ export function parseWordBoundaries(body: string): TimedWord[] {
     if (typeof text !== 'string' || typeof offset !== 'number' || typeof duration !== 'number') {
       continue;
     }
+    // Keep zero durations for pinnedTail, but never emit a backwards interval.
+    const end = offset + duration;
+    if (duration < 0 || !Number.isFinite(end)) continue;
     words.push({
       text,
       start: offset / TICKS_PER_SECOND,
-      end: (offset + duration) / TICKS_PER_SECOND,
+      end: end / TICKS_PER_SECOND,
     });
   }
   return words;

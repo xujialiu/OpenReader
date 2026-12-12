@@ -128,6 +128,20 @@ describe('parseWordBoundaries', () => {
     expect(parseWordBoundaries('{}')).toEqual([]);
   });
 
+  it('skips backwards and non-finite intervals but keeps zero-duration boundaries (#536)', () => {
+    const boundary = (Text: string, Offset: number, Duration: number) => ({ Type: 'WordBoundary', Data: { text: { Text }, Offset, Duration } });
+    const body = JSON.stringify({ Metadata: [
+      boundary('backwards', 5000000, -2000000),
+      boundary('overflow', Number.MAX_VALUE, Number.MAX_VALUE),
+      boundary('valid', 10000000, 5000000),
+      boundary('zero', 15000000, 0),
+    ] });
+    expect(parseWordBoundaries(body)).toEqual([
+      { text: 'valid', start: 1, end: 1.5 },
+      { text: 'zero', start: 1.5, end: 1.5 },
+    ]);
+  });
+
   it('reads every boundary of a recorded reply, with the number and its unit as one', () => {
     const words = textFrames(andrew)
       .map((frame) => parseTextFrame(frame))
