@@ -141,19 +141,17 @@ export interface BlockRun {
 }
 
 /**
- * A sentence's end: a terminator, then any closing quotes or brackets, then
- * nothing. The plugin's regular expression with the CJK and fullwidth
- * terminators and closing marks added, since this one reads books rather than
- * papers — it changes no outcome today, because an uncased script is never
- * rejoined, and a predicate that is wrong for Chinese would be borrowed later
- * and be wrong somewhere it mattered.
+ * A sentence's end: a terminator followed only by closing quotes, brackets
+ * or whitespace. German quotes can close with « or “ and French guillemets
+ * can have a space inside. A bracket without a terminator still allows a
+ * continuation ("Use <Enter>" then "to continue.") (#550).
  *
  * Written out as characters rather than as `\p{Sentence_Terminal}`: only
  * `\p{L}` and `\p{Script=Han}` were measured on Hermes 250829098.0.17
  * (notes/NOTES_2026-09-19.md), and a property escape the engine does not know
  * is a `SyntaxError` at load.
  */
-const SENTENCE_END = /[.!?…。！？｡︒‼⁇⁈⁉][)\]}"'”’»」』】》）]*\s*$/u;
+const SENTENCE_END = /[.!?…。！？｡︒‼⁇⁈⁉][\s)\]}>"'”’“‘»«›‹」』】》）］｝〗〕〉]*$/u;
 
 /**
  * A continuation's start: a lowercase letter, or a short bracket group followed

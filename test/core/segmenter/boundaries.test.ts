@@ -133,6 +133,25 @@ for (const [name, split] of Object.entries({ Reading: reading, Download: downloa
   });
 }
 
+describe('a paragraph ending inside a quotation or bracket group (#550)', () => {
+  it.each([
+    ['en', '<Go!>', 'go on.'],
+    ['de', '»Ich komme.«', 'eine Stunde später'],
+    ['de', '„Ich komme.“', 'eine Stunde später'],
+    ['fr', '«\u00a0Au revoir.\u202f»', 'au revoir'],
+    ['fr', '[« Va ! »]', 'au revoir'],
+  ])('keeps %s: %s separate from the next paragraph', (language, first, next) => {
+    const blocks = [first, next].map((text) => ({ text, role: 'paragraph' as const, section: 'one.xhtml' }));
+    const reading = segmentDocument(blocks, language);
+    expect(reading.map((u) => u.text)).toEqual([first, next]);
+    expect(reading.map((u) => u.spans)).toEqual([
+      [{ block: 0, start: 0, end: first.length, textOffset: 0 }],
+      [{ block: 1, start: 0, end: next.length, textOffset: 0 }],
+    ]);
+    expect(sectionChapters(0, blocks, [], language).flatMap((c) => c.texts)).toEqual([first, next]);
+  });
+});
+
 describe('source coordinates survive changed sentence boundaries', () => {
   it.each([
     ['zh', '😀甲。2024年乙。', ['😀甲。', '2024年乙。']],
