@@ -82,7 +82,8 @@ let foreground = AppState.currentState === "active";
 let expired = false;
 /** A Reading is playing: its audio keeps the app running away from the screen, and a download with it (#75). */
 let readingPlays = false;
-let storeError: { message: string; inventoryDocument?: string } | null = null;
+type StoreRead = { kind: 'inventory' | 'progress'; key: string };
+let storeError: { message: string; read?: StoreRead } | null = null;
 const plans = new Map<string, NarrationPlan>();
 const retainedFallback = new Set<string>();
 const listeners = new Set<() => void>();
@@ -245,14 +246,17 @@ const registerVoice = (voice: Pick<OfflineVoice, "provider" | "voice" | "model">
 const progressKey = (document: string, voice: OfflineVoice) =>
   JSON.stringify([document, narrationIdentity(voice)]);
 /** Said once: a store that fails on every utterance would otherwise re-render the reader on every utterance. */
-const reportStore = (error: unknown, inventoryDocument?: string) => {
+const reportStore = (error: unknown, read?: StoreRead) => {
   const message = error instanceof Error ? error.message : String(error);
-  // An inventory retry can clear only its own error in the Download drawer.
-  if (inventoryDocument !== undefined && storeError && storeError.inventoryDocument === undefined) return;
-  if (storeError?.message === message && storeError.inventoryDocument === inventoryDocument) return;
-  storeError = { message, inventoryDocument };
+  // Retrying a drawer read must not mask a failed write or a different read.
+  if (read && storeError && (storeError.read?.kind !== read.kind || storeError.read.key !== read.key)) return;
+  if (storeError?.message === message && storeError.read?.kind === read?.kind && storeError.read?.key === read?.key) return;
+  storeError = { message, read };
   emit();
 };
+function recoveredRead(kind: StoreRead['kind'], key: string) {
+  if (storeError?.read?.kind === kind && storeError.read.key === key) storeError = null;
+}
 const fire = (promise: Promise<unknown>) => {
   void promise.catch(reportStore);
 };
@@ -277,7 +281,7 @@ async function loadInventory(
     inventories.set(document, inventory);
     savedVoiceSnapshots.set(document, saved);
     inventoryErrors.delete(document);
-    if (storeError?.inventoryDocument === document) storeError = null;
+    recoveredRead('inventory', document);
   })();
   inventoryJobs.set(document, job);
   try {
@@ -359,10 +363,11 @@ export function requestProgress(document: string, voice: OfflineVoice): void {
         (await repository.progress(document, voice)).map((p) => [p.id, p]),
       ),
     );
+    recoveredRead('progress', key);
     emit();
-  }, (error: unknown) => reportStore(error, document));
+  }, (error: unknown) => reportStore(error, { kind: 'inventory', key: document }));
   progressJobs.set(key, job);
-  void job.catch(reportStore).finally(() => {
+  void job.catch((error: unknown) => reportStore(error, { kind: 'progress', key })).finally(() => {
     progressJobs.delete(key);
     if (progressDirty.delete(key) && progressVoices.has(key))
       requestProgress(document, voice);
