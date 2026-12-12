@@ -100,11 +100,23 @@ export function parseTranslation(value: unknown, service: TranslationService): L
 // Expo can reject either the send or the body read with an ordinary Error.
 // Its json() also rejects with SyntaxError for a complete, invalid reply (#264).
 async function transfer<T>(read: () => Promise<T>, signal: AbortSignal): Promise<T> {
+  signal.throwIfAborted();
+  let onAbort!: () => void;
   try {
-    return await read();
+    // The native operation can stay pending after abort. End our wait at
+    // cancellation without starting another read on a late response (#568).
+    const result = await new Promise<T>((resolve, reject) => {
+      onAbort = () => reject(signal.reason);
+      signal.addEventListener('abort', onAbort);
+      read().then(resolve, reject);
+    });
+    signal.throwIfAborted();
+    return result;
   } catch (error) {
     if (signal.aborted || error instanceof SyntaxError) throw error;
     throw new Error('Could not reach the service. Check your connection and retry.');
+  } finally {
+    signal.removeEventListener('abort', onAbort);
   }
 }
 
@@ -120,8 +132,7 @@ export async function lookup(request: LookupRequest, deps: { fetch: typeof fetch
   const cancel = () => abort.abort();
   deps.signal?.addEventListener('abort', cancel);
   if (deps.signal?.aborted) cancel();
-  let timedOut = false;
-  const timer = setTimeout(() => { timedOut = true; cancel(); }, 15000);
+  const timer = setTimeout(() => abort.abort(new Error('The service took too long. Try again.')), 15000);
   try {
     let url: string, init: RequestInit = { signal: abort.signal };
     if (request.mode === 'dictionary') {
@@ -153,8 +164,7 @@ export async function lookup(request: LookupRequest, deps: { fetch: typeof fetch
     const data: unknown = await transfer(() => response.json(), abort.signal);
     return request.mode === 'dictionary' ? parseFreeDictionary(data) : parseTranslation(data, request.service);
   } catch (error) {
-    if (timedOut) throw new Error('The service took too long. Try again.');
-    if (abort.signal.aborted) throw error;
+    abort.signal.throwIfAborted();
     if (error instanceof SyntaxError) throw new Error('The service returned an unreadable reply.');
     throw error;
   } finally {
