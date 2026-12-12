@@ -7,10 +7,19 @@ const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 
+// Sent to the app as source. Metro excludes the purchase controller from
+// Debug, where the no-store adapter reports 'off' rather than 'unlocked'.
+function speechAccess(mod) {
+  const debug = mod('src/debug/mode.ts').DEBUG_MODE;
+  const { purchases } = mod(debug ? 'src/app/purchase-free.ts' : 'src/app/purchase.ts');
+  return { debug, access: purchases.access()?.kind, speechAllowed: purchases.allowsSpeech(), canStartSpeech: purchases.canStartSpeech() };
+}
+
 function assertPreflight(s, document) {
+  const access = (s.debug === true && s.access === 'off') || (s.debug === false && s.access === 'unlocked');
   assert(s.document === document && s.provider === 'compatible' && s.voice && s.endpoint && s.consent &&
-    s.access === 'unlocked' && !s.playing && s.enabled && !s.busyDownloads,
-  'BLOCKED: require the intended Document, local endpoint, selected Voice, actual Consent, Unlock and paused work');
+    access && s.speechAllowed === true && s.canStartSpeech === true && !s.playing && !s.buffering && s.enabled && !s.busyDownloads,
+  'BLOCKED: require the intended Document, local endpoint, selected Voice, actual Consent, speech access and paused work');
 }
 function assertControl(before, after, s) {
   assert(after > before && s.playing && !s.buffering, 'BLOCKED: normal playback did not send a fresh request and leave buffering');
@@ -25,7 +34,7 @@ function countSaved(inventory, key) {
   assert(typeof key === 'string' && Array.isArray(inventory) && inventory.every(row => typeof row.voice === 'string' && Number.isSafeInteger(row.count) && row.count >= 0), 'Unexpected repository inventory schema');
   return inventory.filter(row => row.voice === key).reduce((n,row) => n + row.count, 0);
 }
-module.exports = { assertPreflight, assertControl, assertRetries, countSaved };
+module.exports = { speechAccess, assertPreflight, assertControl, assertRetries, countSaved };
 
 async function main() {
   const args = process.argv.slice(2);
@@ -94,7 +103,7 @@ async function main() {
     b.pause=()=>{clearTimeout(b.timer);b.player().onPause();};
     b.snapshot=()=>{const p=b.player(),v=find('ReadingView'),key=mod('src/app/consent.ts').providerRecipient(p.settings,'compatible',false).key;return {
       document:v.document.identity.id,provider:p.settings.provider,voice:p.settings.voice,endpoint:p.settings.compatible.baseURL===expected.server,
-      consent:p.settings.consent.includes(key),access:mod('src/app/purchase.ts').purchases.access().kind,playing:p.playing,buffering:!!p.buffering,enabled:p.enabled,
+      consent:p.settings.consent.includes(key),...(${speechAccess.toString()})(mod),playing:p.playing,buffering:!!p.buffering,enabled:p.enabled,
       notes:(p.notes||[]).map(n=>typeof n==='string'?n:n.said).join(' | '),
       busyDownloads:[...b.r.downloadTasks(expected.readingId),...b.r.downloadTasks(expected.downloadId)].some(t=>b.r.goesOn(t))};};
     b.stopDownloads=()=>b.r.downloadTasks(expected.downloadId).filter(t=>b.voices.includes(t.voice.voice)&&b.r.goesOn(t)).forEach(t=>b.r.toggleTask(t));

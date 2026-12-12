@@ -95,7 +95,9 @@ python3 test/manual-test/kit/ios_guard.py run --timeout 180 -- \
 
 Add `--preflight-only` to check setup without starting the measurement. The
 probe refuses a missing Voice, ungranted Consent, wrong Document/endpoint,
-locked speech or running work. A normal request and unbuffered playback must
+locked speech or running work. It reads the installed Debug Mode flag. Debug
+needs the no-store adapter's `off` state and a formal control needs Unlock.
+Both must allow speech and a new Play. A normal request and unbuffered playback must
 succeed before fault cases. Every assertion stops the sequence; a line saying
 NOT-STARTED or zero requests is never followed by another fault scenario.
 
