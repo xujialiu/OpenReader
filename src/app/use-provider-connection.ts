@@ -15,6 +15,14 @@ function setChecking(id: ProviderId, busy: boolean) {
   for (const listener of listeners) listener();
 }
 
+// A recovered configuration can be a fresh object with the same field values (#558).
+function matchesCheck(checked: Record<string, unknown> | null, current: Record<string, unknown> | null) {
+  if (checked === current) return true;
+  if (!checked || !current) return false;
+  return Object.keys(checked).length === Object.keys(current).length
+    && Object.entries(checked).every(([field, value]) => current[field] === value);
+}
+
 export function useProviderConnection(id: ProviderId) {
   const { settings, setSettings } = useShell();
   const busy = useSyncExternalStore(subscribe, () => checking.has(id));
@@ -35,8 +43,10 @@ export function useProviderConnection(id: ProviderId) {
       await flushProviderEdits(id);
       const voices = await testProviderConnection(settings, id);
       rememberVoices(settings, id, voices);
-      if (enable) setSettings((previous) => ({ ...previous,
-        enabledProviders: [...new Set([...previous.enabledProviders, id])] }));
+      if (enable) setSettings((previous) => {
+        if (!matchesCheck(config, providerConfiguration(previous, id))) return previous;
+        return { ...previous, enabledProviders: [...new Set([...previous.enabledProviders, id])] };
+      });
       note = 'Connection successful';
     } catch (problem) {
       note = problem instanceof Error ? problem.message : 'Connection failed. Try again.';

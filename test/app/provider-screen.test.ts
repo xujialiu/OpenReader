@@ -145,3 +145,15 @@ it('keeps the selected Voice source on if it was already enabled in the recovere
   await act(async () => manual.props.onChange(true));
   expect(mock.settings).toEqual(recovered);
 });
+
+it('keeps Voice sources and manual IDs locked when an edit recovers an Enabled Provider (#558)', async () => {
+  mock.settings = { ...mock.settings, fish: { ...mock.settings.fish, includeManual: true, voices: 'saved' } };
+  await show();
+  const manual = view!.root.find((node) => String(node.type) === 'SwitchRow' && node.props.label === 'Manual voices');
+  const voices = view!.root.find((node) => String(node.type) === 'TextRow' && node.props.label === 'Voices');
+  const recovered = { ...mock.settings, enabledProviders: ['fish'] as const };
+  mock.settings = recovered;
+  await act(async () => manual.props.onChange(false));
+  await act(async () => voices.props.onChangeText('other'));
+  expect(mock.settings).toEqual(recovered);
+});
