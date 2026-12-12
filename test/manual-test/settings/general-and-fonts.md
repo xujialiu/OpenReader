@@ -67,3 +67,11 @@ bash test/manual-test/kit/run-probe.sh GeneralFontsProbe SIMULATOR_UDID /tmp/ope
 ```
 
 The probe drags the first card across the navigation edge twice and returns to the top. It compares the settled Drawer height row with the movement of Pause between sentences, checks the two menu regions and opens each menu by touch without changing a setting. Inspect the SCROLL563 frame records and the initial, up, returned and menu attachments. At the upper edge Theme must leave the screen with its own row, while Drawer height stays in the lower half of the card. A native accessibility frame alone cannot establish where the label was painted. The probe does not check scrolling in other menus, larger text or landscape.
+
+Run the pixel check on the log and matching attachments from each run. It uses Python 3 and Pillow. The supplied test log must contain all five SCROLL563 records, with a full-width portrait navigation bar and a standard 53 pt Drawer height row.
+
+```sh
+python3 test/manual-test/settings/check-menu-scroll.py OUTPUT/test-STAMP.log OUTPUT/attachments-STAMP
+```
+
+The script checks for visible label ink and a clear strip below the separator, in both light and dark appearance. All five observations must pass. It does not read the label text or prove that a tap opened the right menu. Use the native assertions and inspect the menu screenshots as well.

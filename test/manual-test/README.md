@@ -99,6 +99,9 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- **A native menu frame can shrink while the label still paints at full size (#563).** The first General row's accessible height fell from 53 pt to 12 pt after a short scroll. Its frame ended at the next row, so a frame-only test passed despite the overlapping text. Use the [General scroll probe and pixel check](settings/general-and-fonts.md#settled-menu-rows-after-a-short-scroll-563) together and inspect both settled screenshots.
+- **A Debug connection can report ready during the bundle download (#563).** Metro target registration timed out briefly while bundling. The initial readiness screenshot still showed the download and AXe timed out before input. A bounded second footer check on the same app PID and Metro confirmed the visible Settings version without a reboot. Preserve the first result and verify the UI separately.
+
 - **The probe must run in the right context.** The React hook for loaded Utterances is available through CDP in the app. The book and its highlight ranges are in the WebView and require an `hx.cjs --code-file` probe defining `function probe()`. An immediately invoked function alone leaves the harness call to `probe()` undefined. Check CDP output for exceptions even when the command exits successfully.
 - **A launchd Metro can lack npx in its PATH.** Include the installed Node tools directory in the job's PATH and verify the listener's cwd. For a source receipt, run `shasum -a 256 -c` from the authoritative checkout. With `node -`, the first script argument is `process.argv[2]`. Using the preceding argument as a filename wrote the ledger to a file called `-`. Check the intended file before relying on it.
 

@@ -21,7 +21,7 @@ in a `ChoiceMenu` too: one `Toggle` per Voice of a Language, which can be hundre
 supplies SwiftUI's `Menu`. `ChoiceMenu` in `src/app/controls.tsx` wraps a drawn
 row in it:
 
-- a `Host` with the row's explicit `height` and `alignSelf: 'stretch'`;
+- an absolute `Host` sized by a separate noninteractive React Native measurement of the row (#62). The enclosing screen or sheet owns its insets. The individual menu sets `ignoreSafeArea="all"` so it keeps the measured height as it crosses the navigation bar or keyboard (#563). In the original layout, a 53 pt Theme row shrank to a 12 pt native frame below the navigation bar while the full label painted over Drawer height. The outer screen still handles keyboard avoidance and horizontal safe areas.
 - the `Menu`'s `label` is the drawn row, through an `RNHostView` without
   `matchContents`, so the label takes the SwiftUI frame it is given and the row
   inside is `flex: 1`;
