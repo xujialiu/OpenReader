@@ -444,6 +444,13 @@ function retryAfterMs(response: Response): number {
 const OWN_WHAT = 'Fish Audio voice list';
 const OFFICIAL_WHAT = 'Fish Audio official voice list';
 
+/** A shared load can expire before a later caller's own deadline (#41). */
+class ListingTimeout extends SynthesisError {
+  constructor(message: string, readonly deadline: number) {
+    super('network', message);
+  }
+}
+
 export function createFishProvider(cfg: FishConfig, deps: FishDeps): TTSProvider {
   const apiKey = () => cfg.apiKey.trim();
   const model = () => cfg.model;
@@ -531,8 +538,9 @@ export function createFishProvider(cfg: FishConfig, deps: FishDeps): TTSProvider
     return new SynthesisError('network', `${what}: aborted`);
   }
 
-  function lateError(what: string): SynthesisError {
-    return new SynthesisError('network', `${what}: no reply within ${Math.round(listTimeoutMs / 1000)} s`);
+  function lateError(what: string, deadline?: number): SynthesisError {
+    const message = `${what}: no reply within ${Math.round(listTimeoutMs / 1000)} s`;
+    return deadline === undefined ? new SynthesisError('network', message) : new ListingTimeout(message, deadline);
   }
 
   /**
@@ -586,7 +594,8 @@ export function createFishProvider(cfg: FishConfig, deps: FishDeps): TTSProvider
     if (slot.inFlight) return slot.inFlight;
     const held = slot;
     const controller = new AbortController();
-    const promise = withTimeout(load(deadline, controller.signal), Math.max(0, deadline - Date.now()), () => lateError(what), () => controller.abort()).then(
+    const promise = withTimeout(load(deadline, controller.signal), Math.max(0, deadline - Date.now()),
+      () => lateError(what, deadline), () => controller.abort()).then(
       (value) => {
         held.value = value;
         held.inFlight = undefined;
@@ -664,7 +673,7 @@ export function createFishProvider(cfg: FishConfig, deps: FishDeps): TTSProvider
    * bounds network work, not already-resolved metadata: a slow official
    * refresh must not drop a manual voice that is already known.
    */
-  function sharedPastedRequest(id: string, deadline: number): Promise<VoiceInfo> {
+  function sharedPastedRequest(id: string, deadline: number | null): Promise<VoiceInfo> {
     const account = apiKey();
     const what = `Fish Audio voice ${id}`;
     let values = cache.pasted.get(account);
@@ -674,7 +683,7 @@ export function createFishProvider(cfg: FishConfig, deps: FishDeps): TTSProvider
     }
     const existing = values.get(id);
     if (existing) return Promise.resolve(existing);
-    const remaining = Math.max(0, deadline - Date.now());
+    const remaining = deadline === null ? 0 : Math.max(0, deadline - Date.now());
     if (remaining <= 0) return Promise.reject(lateError(what));
     let pending = cache.pastedInFlight.get(account);
     if (!pending) {
@@ -848,7 +857,11 @@ export function createFishProvider(cfg: FishConfig, deps: FishDeps): TTSProvider
       const ownList = own.value ?? [];
       const known = new Set([...officialList, ...ownList].map(modelId));
       const ids = includeManual ? fishVoiceIds(cfg.voices).filter((id) => !known.has(id)) : [];
-      const pastedResults = await Promise.all(ids.map((id) => attemptShared(sharedPastedRequest(id, deadline), signal, `Fish Audio voice ${id}`)));
+      // The timer may already have expired even when Date.now() reads one
+      // millisecond early. Keep known IDs, but do not start a fresh request.
+      const expired = failures.some(error => error instanceof ListingTimeout && error.deadline >= deadline);
+      const pastedResults = await Promise.all(ids.map((id) =>
+        attemptShared(sharedPastedRequest(id, expired ? null : deadline), signal, `Fish Audio voice ${id}`)));
       const pastedList: VoiceInfo[] = [];
       for (const result of pastedResults) {
         if (result.value) pastedList.push(result.value);

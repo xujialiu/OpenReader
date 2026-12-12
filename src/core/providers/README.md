@@ -58,6 +58,11 @@ retry — are not platform capabilities: each has a working default inside
 stubbing a global. A dependency is listed when a provider that needs it exists,
 not before.
 
+The shared Fish Voice list keeps the deadline that timed it out (#41).
+An early clock reading cannot reopen that budget for another pasted ID.
+Cached IDs are still available, and a later caller sharing that load can
+use the time remaining on its own listing.
+
 ### The language hint, which came across later
 
 The plugin's `src/core/fish-language-hint.ts` prefixes `[Speak in American

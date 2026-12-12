@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PCM_SAMPLE_RATE } from '../../../src/core/providers/audio';
 import {
   DEFAULT_VOICE,
@@ -613,83 +613,133 @@ describe('listVoices', () => {
     await expect(second).resolves.toEqual([DEFAULT_ENTRY]);
   });
 
-  it('aborts its own transport when the listing’s bound fires, and never because a caller gave up', async () => {
-    const fetchImpl = vi.fn(async (_url: string, _init?: RequestInit) => new Promise<Response>(() => {}));
-    const p = provider(fetchImpl, {}, { timeoutMs: 20 });
-    const caller = new AbortController();
-    const first = p.listVoices({ signal: caller.signal });
-    caller.abort();
-    await expect(first).rejects.toMatchObject({ kind: 'network' });
-    const started = fetchImpl.mock.calls.map(([, init]) => init!.signal!);
-    expect(started.length).toBeGreaterThan(0);
-    expect(started.every((signal) => signal !== caller.signal)).toBe(true);
-    expect(started.some((signal) => signal.aborted)).toBe(false);
-    // The shared load's own bound is what cancels the request, so a listing
-    // nobody is waiting for does not keep running (philosophy rule 1).
-    await expect(p.listVoices()).rejects.toMatchObject({ kind: 'network' });
-    expect(started.every((signal) => signal.aborted)).toBe(true);
-  });
+  describe('the shared voice-list deadline (#41)', () => {
+    beforeEach(() => { vi.useFakeTimers({ now: 1_000 }); });
+    afterEach(() => { vi.useRealTimers(); });
 
-  it('does not start a listing for a caller whose signal is already aborted', async () => {
-    const fetchImpl = vi.fn();
-    const aborted = new AbortController();
-    aborted.abort();
-    await expect(provider(fetchImpl).listVoices({ signal: aborted.signal })).rejects.toMatchObject({ kind: 'network' });
-    expect(fetchImpl).not.toHaveBeenCalled();
-  });
-
-  it('bounds the complete official and own listing operation and reports the time limit', async () => {
-    const fetchImpl = vi.fn(async () => new Promise<Response>(() => {}));
-    const p = provider(fetchImpl, {}, { timeoutMs: 20 });
-    const started = Date.now();
-    await expect(p.listVoices()).rejects.toMatchObject({ kind: 'network', message: expect.stringContaining('no reply within') });
-    expect(Date.now() - started).toBeLessThan(500);
-  });
-
-  it('drops a timed-out shared request so a later listing recovers without being asked twice', async () => {
-    let officialCalls = 0;
-    const fetchImpl = vi.fn(async (url: string) => {
-      if (url.includes('self=true')) return page([]);
-      officialCalls++;
-      if (officialCalls === 1) return new Promise<Response>(() => {});
-      return publicPage([model(ID_A, 'Recovered official')]);
+    it('aborts its own transport when the listing’s bound fires, and never because a caller gave up', async () => {
+      const fetchImpl = vi.fn(async (_url: string, _init?: RequestInit) => new Promise<Response>(() => {}));
+      const p = provider(fetchImpl, {}, { timeoutMs: 20 });
+      const caller = new AbortController();
+      const first = p.listVoices({ signal: caller.signal });
+      caller.abort();
+      await expect(first).rejects.toMatchObject({ kind: 'network' });
+      const started = fetchImpl.mock.calls.map(([, init]) => init!.signal!);
+      expect(started.length).toBeGreaterThan(0);
+      expect(started.every((signal) => signal !== caller.signal)).toBe(true);
+      expect(started.some((signal) => signal.aborted)).toBe(false);
+      // The shared load's own bound is what cancels the request, so a listing
+      // nobody is waiting for does not keep running (philosophy rule 1).
+      const expired = expect(p.listVoices()).rejects.toMatchObject({ kind: 'network' });
+      await vi.advanceTimersByTimeAsync(20);
+      await expired;
+      expect(started.every((signal) => signal.aborted)).toBe(true);
     });
-    const p = provider(fetchImpl, {}, { timeoutMs: 20 });
-    await expect(p.listVoices()).rejects.toMatchObject({ kind: 'network' });
-    await expect(p.listVoices()).resolves.toEqual([{ id: `en/${ID_A}`, label: 'Recovered official', locale: 'en' }, DEFAULT_ENTRY]);
-    expect(officialCalls).toBe(2);
-  });
 
-  it('expires a shared pasted lookup at the listing deadline so it cannot poison a later listing', async () => {
-    let manualCalls = 0;
-    const fetchImpl = vi.fn(async (url: string) => {
-      if (url.includes('self=true')) return page([]);
-      if (url.endsWith(`/model/${ID_C}`)) {
-        manualCalls++;
-        if (manualCalls === 1) return new Promise<Response>(() => {});
-        return Response.json(model(ID_C, 'Recovered manual'));
-      }
-      return publicPage([]);
+    it('does not start a listing for a caller whose signal is already aborted', async () => {
+      const fetchImpl = vi.fn();
+      const aborted = new AbortController();
+      aborted.abort();
+      await expect(provider(fetchImpl).listVoices({ signal: aborted.signal })).rejects.toMatchObject({ kind: 'network' });
+      expect(fetchImpl).not.toHaveBeenCalled();
     });
-    const p = provider(fetchImpl, { voices: ID_C }, { timeoutMs: 20 });
-    await expect(p.listVoices()).rejects.toMatchObject({ kind: 'network' });
-    await expect(p.listVoices()).resolves.toEqual([{ id: `en/${ID_C}`, label: 'Recovered manual', locale: 'en' }, DEFAULT_ENTRY]);
-    expect(manualCalls).toBe(2);
-  });
 
-  it('keeps a manual voice already resolved when a hanging official list consumes the deadline, and starts no new lookup', async () => {
-    const cache = new FishVoiceCache();
-    const fetchImpl = vi.fn(async (url: string) => {
-      if (url.includes('self=true')) return page([]);
-      if (url.includes('author_id=')) return new Promise<Response>(() => {});
-      if (url.endsWith(`/model/${ID_C}`)) return Response.json(model(ID_C, 'Saved manual'));
-      throw new Error(`Unexpected lookup: ${url}`);
+    it('bounds the complete official and own listing operation and reports the time limit', async () => {
+      const fetchImpl = vi.fn(async () => new Promise<Response>(() => {}));
+      const p = provider(fetchImpl, {}, { timeoutMs: 20 });
+      const stopped = vi.fn();
+      const expired = expect(p.listVoices().finally(stopped)).rejects.toMatchObject({
+        kind: 'network', message: expect.stringContaining('no reply within'),
+      });
+      await vi.advanceTimersByTimeAsync(19);
+      expect(stopped).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await expired;
+      expect(stopped).toHaveBeenCalledTimes(1);
     });
-    await provider(fetchImpl, { includeOfficial: false, includeOwn: false, voices: ID_C }, { cache, timeoutMs: 20 }).listVoices();
-    const later = provider(fetchImpl, { includeOwn: false, voices: `${ID_C} ${ID_B}` }, { cache, timeoutMs: 20 });
-    expect(await later.listVoices()).toEqual([{ id: `en/${ID_C}`, label: 'Saved manual', locale: 'en' }]);
-    expect(fetchImpl.mock.calls.filter(([url]) => url.endsWith(`/model/${ID_C}`))).toHaveLength(1);
-    expect(fetchImpl.mock.calls.some(([url]) => url.endsWith(`/model/${ID_B}`))).toBe(false);
+
+    it('drops a timed-out shared request so a later listing recovers without being asked twice', async () => {
+      let officialCalls = 0;
+      const fetchImpl = vi.fn(async (url: string) => {
+        if (url.includes('self=true')) return page([]);
+        officialCalls++;
+        if (officialCalls === 1) return new Promise<Response>(() => {});
+        return publicPage([model(ID_A, 'Recovered official')]);
+      });
+      const p = provider(fetchImpl, {}, { timeoutMs: 20 });
+      const expired = expect(p.listVoices()).rejects.toMatchObject({ kind: 'network' });
+      await vi.advanceTimersByTimeAsync(20);
+      await expired;
+      await expect(p.listVoices()).resolves.toEqual([{ id: `en/${ID_A}`, label: 'Recovered official', locale: 'en' }, DEFAULT_ENTRY]);
+      expect(officialCalls).toBe(2);
+    });
+
+    it('expires a shared pasted lookup at the listing deadline so it cannot poison a later listing', async () => {
+      let manualCalls = 0;
+      const fetchImpl = vi.fn(async (url: string) => {
+        if (url.includes('self=true')) return page([]);
+        if (url.endsWith(`/model/${ID_C}`)) {
+          manualCalls++;
+          if (manualCalls === 1) return new Promise<Response>(() => {});
+          return Response.json(model(ID_C, 'Recovered manual'));
+        }
+        return publicPage([]);
+      });
+      const p = provider(fetchImpl, { voices: ID_C }, { timeoutMs: 20 });
+      const expired = expect(p.listVoices()).rejects.toMatchObject({ kind: 'network' });
+      await vi.advanceTimersByTimeAsync(20);
+      await expired;
+      await expect(p.listVoices()).resolves.toEqual([{ id: `en/${ID_C}`, label: 'Recovered manual', locale: 'en' }, DEFAULT_ENTRY]);
+      expect(manualCalls).toBe(2);
+    });
+
+    it.each([0, -1, 1])('keeps a known manual Voice and starts no lookup after timeout with clock skew %i ms', async skew => {
+      const cache = new FishVoiceCache();
+      const fetchImpl = vi.fn(async (url: string) => {
+        if (url.includes('self=true')) return page([]);
+        if (url.includes('author_id=')) return new Promise<Response>(() => {});
+        if (url.endsWith(`/model/${ID_C}`)) return Response.json(model(ID_C, 'Saved manual'));
+        throw new Error(`Unexpected lookup: ${url}`);
+      });
+      await provider(fetchImpl, { includeOfficial: false, includeOwn: false, voices: ID_C }, { cache, timeoutMs: 20 }).listVoices();
+      const later = provider(fetchImpl, { includeOwn: false, voices: `${ID_C} ${ID_B}` }, { cache, timeoutMs: 20 });
+      const pending = later.listVoices();
+      await vi.advanceTimersByTimeAsync(19);
+      // A timer expiry and the wall-clock reading need not land on the same millisecond.
+      vi.setSystemTime(Date.now() + skew);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await pending).toEqual([{ id: `en/${ID_C}`, label: 'Saved manual', locale: 'en' }]);
+      expect(fetchImpl.mock.calls.filter(([url]) => url.endsWith(`/model/${ID_C}`))).toHaveLength(1);
+      expect(fetchImpl.mock.calls.some(([url]) => url.endsWith(`/model/${ID_B}`))).toBe(false);
+    });
+
+    it('a later caller sharing the timed-out list can use its remaining time', async () => {
+      const cache = new FishVoiceCache();
+      const fetchImpl = vi.fn(async (url: string) => {
+        if (url.includes('author_id=')) return new Promise<Response>(() => {});
+        return Response.json(model(ID_C, 'Manual'));
+      });
+      const cfg = { includeOwn: false, voices: ID_C };
+      const first = provider(fetchImpl, cfg, { cache, timeoutMs: 20 });
+      const second = provider(fetchImpl, cfg, { cache, timeoutMs: 20 });
+      const expired = expect(first.listVoices()).rejects.toMatchObject({ kind: 'network' });
+      await vi.advanceTimersByTimeAsync(10);
+      const pending = second.listVoices();
+      await vi.advanceTimersByTimeAsync(10);
+      await expired;
+      expect(await pending).toEqual([{ id: `en/${ID_C}`, label: 'Manual', locale: 'en' }]);
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+    });
+
+    it('tries a pasted Voice after a prompt network failure within budget', async () => {
+      const fetchImpl = vi.fn(async (url: string) => {
+        if (url.includes('author_id=')) throw new Error('Connection unavailable');
+        return Response.json(model(ID_C, 'Manual'));
+      });
+      const p = provider(fetchImpl, { includeOwn: false, voices: ID_C }, { timeoutMs: 20 });
+      expect(await p.listVoices()).toEqual([{ id: `en/${ID_C}`, label: 'Manual', locale: 'en' }]);
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+    });
   });
 
   it('reports a malformed model-list reply', async () => {
