@@ -73,6 +73,13 @@ function recordSegmentation(tx: SqlSession, segmentation: number) {
   );
 }
 
+function writeTasks(tx: SqlSession, snapshot: string) {
+  return tx.runAsync(
+    "INSERT INTO state VALUES('tasks',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
+    snapshot,
+  );
+}
+
 export class OfflineCatalog {
   private writes: Promise<unknown> = Promise.resolve();
   constructor(private readonly db: SqlDatabase) {}
@@ -289,13 +296,23 @@ export class OfflineCatalog {
       document, voice, document, voice, voice, document, JSON.stringify(owned));
     return row;
   }
+  /** A marked deletion must not outlive its change of ownership (#540).
+   * Capture the task snapshot before joining the catalogue write queue. */
+  private markRemoval(tasks: DownloadTask[] | undefined, mark: (tx: SqlSession) => Promise<void>) {
+    const snapshot = tasks && JSON.stringify(tasks);
+    return this.write(async (tx) => {
+      await mark(tx);
+      if (snapshot !== undefined) await writeTasks(tx, snapshot);
+    });
+  }
   async beginDelete(
     document: string,
     voice: string,
     selected: string[],
     keep: string[],
+    tasks?: DownloadTask[],
   ) {
-    await this.write(async (tx) => {
+    await this.markRemoval(tasks, async (tx) => {
       const filter = `WHERE document=? AND voice=?
       AND key IN(SELECT clip_key FROM memberships WHERE document=? AND chapter IN(SELECT value FROM json_each(?)))
       AND key NOT IN(SELECT clip_key FROM memberships WHERE document=? AND chapter IN(SELECT value FROM json_each(?)))`;
@@ -323,8 +340,8 @@ export class OfflineCatalog {
    * behind, which `beginDelete` cannot. The voice's own row goes too: nothing
    * of it is left to name, and a later save records it again.
    */
-  async beginVoiceRemoval(document: string, voice: string) {
-    await this.write(async (tx) => {
+  async beginVoiceRemoval(document: string, voice: string, tasks?: DownloadTask[]) {
+    await this.markRemoval(tasks, async (tx) => {
       await tx.runAsync(
         "UPDATE clips SET state='deleting' WHERE document=? AND voice=?",
         document,
@@ -422,12 +439,7 @@ export class OfflineCatalog {
   }
   async saveTasks(tasks: DownloadTask[]) {
     const snapshot = JSON.stringify(tasks);
-    await this.write((tx) =>
-      tx.runAsync(
-        "INSERT INTO state VALUES('tasks',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
-        snapshot,
-      ),
-    );
+    await this.write((tx) => writeTasks(tx, snapshot));
   }
   async saveSection(
     document: string,
@@ -607,8 +619,8 @@ export class OfflineCatalog {
       return true;
     });
   }
-  async removeDocument(document: string) {
-    await this.write(async (tx) => {
+  async removeDocument(document: string, tasks?: DownloadTask[]) {
+    await this.markRemoval(tasks, async (tx) => {
       await tx.runAsync(
         "UPDATE clips SET state='deleting' WHERE document=?",
         document,

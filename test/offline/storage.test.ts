@@ -1,6 +1,9 @@
+import { File } from 'expo-file-system';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { SynthesisResult } from '../../src/core/providers/types';
 import { audioFiles } from '../../src/offline/audio-files';
+import { OfflineRepository } from '../../src/offline/repository';
+import { testCatalog } from './sqlite';
 import { audioKey,documentKey,voiceKey } from '../../src/offline/catalog-keys';
 
 const fake = vi.hoisted(() => ({ files: new Map<string, Uint8Array>(), compress: vi.fn(), excluded: vi.fn(), hasNative: true }));
@@ -62,6 +65,116 @@ it('commits audio before metadata and does not delete the target when the move r
   expect([...fake.files.keys()].some((key) => key.includes('.pending'))).toBe(false);
   expect(fake.excluded).toHaveBeenCalled();
 });
+
+it.each(['readClip', 'hasClip'] as const)('a delayed %s reuses a replacement Clip without losing its record (#519)', async (operation) => {
+  const { catalog, close } = testCatalog();
+  const repository = new OfflineRepository(catalog, audioFiles);
+  const replacement = { audio: 'encoded' as const, bytes: Uint8Array.of(8, 9, 10, 11), mediaType: 'audio/mp4' };
+  const listed = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  try {
+    await catalog.initialize();
+    await repository.saveClip('book', voice, 'Hi', { ...replacement, bytes: Uint8Array.of(1, 2) }, () => true);
+    const getClip = catalog.getClip.bind(catalog);
+    vi.spyOn(catalog, 'getClip').mockImplementationOnce(async (...args) => {
+      const previous = await getClip(...args);
+      listed.resolve();
+      await release.promise;
+      return previous;
+    });
+    const pending = repository[operation]('book', voice, 'Hi');
+    await listed.promise;
+    await repository.removeVoice('book', voice);
+    expect(await repository.saveClip('book', voice, 'Hi', replacement, () => true)).toBe(true);
+    release.resolve();
+    const result = await pending;
+    if (operation === 'readClip') expect(result).toMatchObject({ clip: replacement, dropped: false });
+    else expect(result).toBe(true);
+    expect((await repository.inventory('book'))[0]?.bytes).toBe(4);
+    expect((await repository.readClip('book', voice, 'Hi')).clip).toMatchObject(replacement);
+  } finally { release.resolve(); close(); }
+});
+
+it('leaves a concurrent deletion to cleanup when a Clip appears missing (#519)', async () => {
+  const { catalog, close } = testCatalog();
+  const repository = new OfflineRepository(catalog, audioFiles);
+  const a = address();
+  const check = vi.spyOn(audioFiles, 'present').mockImplementationOnce(async () => {
+    await catalog.beginVoiceRemoval(a.document, a.voice);
+    return false;
+  });
+  try {
+    await catalog.initialize();
+    await repository.saveClip('book', voice, 'Hi', clip, () => true);
+    expect(await repository.hasClip('book', voice, 'Hi')).toBe(false);
+    expect(await catalog.pendingDeletes()).toHaveLength(1);
+    await repository.recover();
+    await repository.cleanup;
+    expect(fake.files.size).toBe(0);
+  } finally { check.mockRestore(); close(); }
+});
+
+async function pendingClip() {
+  const database = testCatalog();
+  await database.catalog.initialize();
+  const writer = new OfflineRepository(database.catalog, audioFiles);
+  const commit = vi.spyOn(database.catalog, 'commitWrite').mockRejectedValueOnce(new Error('Interrupted'));
+  await expect(writer.saveClip('book', voice, 'Hi', clip, () => true)).rejects.toThrow('Interrupted');
+  commit.mockRestore();
+  expect(await audioFiles.lookup(address())).toMatchObject({ size: 3 });
+  return { ...database, repository: new OfflineRepository(database.catalog, audioFiles) };
+}
+
+it('recovers a published Clip after one rejected metadata read (#505)', async () => {
+  const { repository, catalog, close } = await pendingClip();
+  const read = vi.spyOn(File.prototype, 'text').mockRejectedValueOnce(new Error('Read refused'));
+  try {
+    await repository.recover();
+    await repository.cleanup;
+    expect((await repository.readClip('book', voice, 'Hi')).clip).toMatchObject({ bytes: Uint8Array.of(7, 8, 9) });
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(await catalog.pendingWrites()).toEqual([]);
+  } finally { read.mockRestore(); close(); }
+});
+
+it.each(['read', 'download', 'cancel'] as const)('keeps an unreadable write pending until the next %s (#505)', async (action) => {
+  const { repository, catalog, close } = await pendingClip();
+  await repository.saveClip('other', voice, 'Hi', clip, () => true);
+  const read = vi.spyOn(File.prototype, 'text').mockRejectedValue(new Error('Read refused'));
+  try {
+    await repository.recover();
+    await repository.cleanup;
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(await catalog.pendingWrites()).toHaveLength(1);
+    expect(await repository.hasClip('other', voice, 'Hi')).toBe(true);
+    await expect(repository.hasClip('book', voice, 'Hi')).rejects.toThrow('Read refused');
+    expect(await catalog.pendingWrites()).toHaveLength(1);
+    if (action === 'cancel') await repository.removeVoice('book', voice);
+    read.mockRestore();
+    if (action === 'download') expect(await repository.hasClip('book', voice, 'Hi')).toBe(true);
+    const saved = await repository.readClip('book', voice, 'Hi');
+    if (action === 'cancel') {
+      expect(saved.clip).toBeNull();
+      expect(await audioFiles.lookup(address())).toBeNull();
+    } else {
+      expect(saved.clip).toMatchObject({ bytes: Uint8Array.of(7, 8, 9) });
+    }
+    expect(await catalog.pendingWrites()).toEqual([]);
+  } finally { read.mockRestore(); close(); }
+});
+
+it('discards a malformed recovery sidecar without failing the store (#13, #505)', async () => {
+  const { repository, catalog, close } = await pendingClip();
+  const metadata = [...fake.files.keys()].find((path) => path.endsWith('.json'))!;
+  fake.files.set(metadata, new TextEncoder().encode('{'));
+  try {
+    await repository.recover();
+    await repository.cleanup;
+    expect(await catalog.pendingWrites()).toEqual([]);
+    expect(fake.files.size).toBe(0);
+  } finally { close(); }
+});
+
 it('never publishes a clip after its selection was deleted during compression', async () => {
   let wanted = true;
   fake.compress.mockImplementation(async (_input: string, output: string) => { fake.files.set(output, new Uint8Array([7])); wanted = false; });

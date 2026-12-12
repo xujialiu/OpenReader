@@ -14,8 +14,11 @@ import {
 /** A sidecar that does not parse is audio that was not saved; it must not take the store down with it. */
 const json = async <T>(file: File): Promise<T | null> => {
   if (!file.exists) return null;
+  // An I/O failure is not proof of a malformed sidecar. Retry once, then
+  // leave the write recoverable instead of discarding paid audio (#505).
+  const text = await file.text().catch(() => file.text());
   try {
-    return JSON.parse(await file.text()) as T;
+    return JSON.parse(text) as T;
   } catch {
     return null;
   }

@@ -4,6 +4,7 @@ import type {
   OfflineCatalog,
   AudioAddress,
   StoredAudio,
+  PendingWrite,
   PreparedChapter,
 } from "./catalog";
 import type {
@@ -34,6 +35,7 @@ export interface AudioFiles {
 const FILE_BATCH = 64;
 const FILE_SLICE_MS = 8;
 const nextTurn = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+const writeKey = (a: AudioAddress) => `${a.document}/${a.voice}/${a.key}`;
 
 /** A synchronous native call cannot be preempted; yield after it spends the slice. */
 async function visitFiles<T>(items: readonly T[], visit: (item: T) => Promise<void>) {
@@ -61,9 +63,15 @@ export type SavedClipRead =
 
 const MISS: SavedClipRead = { clip: null, dropped: false };
 
+/** The runtime coordinates the mark with its task snapshot. Standalone
+ * repository callers have no live task list to publish. */
+export type CommitRemoval = (mark: (tasks?: DownloadTask[]) => Promise<void>) => Promise<void>;
+const markOnly: CommitRemoval = (mark) => mark();
+
 export class OfflineRepository {
   private fileJobs = new Map<string, Promise<unknown>>();
   private verifications = new Map<string, Promise<void>>();
+  private deferredWrites = new Map<string, AudioAddress>();
   /**
    * Settles once the deletions found by the last `recover()` have removed their
    * files and rows. Reads already leave a `deleting` row out, so nothing waits
@@ -94,14 +102,48 @@ export class OfflineRepository {
   async recover() {
     for (const job of await this.catalog.pendingWrites()) {
       await this.files.cleanTemporary(job);
-      const audio = await this.files.lookup(job);
-      if (job.cancelled || !audio) await this.files.remove(job);
-      else if (audio) await this.catalog.commitWrite(audio);
-      await this.catalog.finishWrite(job.document, job.voice, job.key);
+      await this.recoverWrite(job, true);
     }
     this.cleanup = this.cleanDeletions();
     // Seen by whoever awaits `cleanup`; not an unhandled rejection otherwise.
     void this.cleanup.catch(() => {});
+  }
+  /** A refused metadata read cannot prove that the Clip is missing. Keep the
+   * intent for this Clip without preventing the rest of the store opening. */
+  private async recoverWrite(job: PendingWrite, opening: boolean) {
+    let audio: StoredAudio | null = null;
+    if (!job.cancelled) {
+      try {
+        audio = await this.files.lookup(job);
+      } catch (error) {
+        if (!opening) throw error;
+        this.deferredWrites.set(writeKey(job), job);
+        return;
+      }
+    }
+    if (audio && await this.catalog.commitWrite(audio)) return;
+    await this.files.remove(job);
+    await this.catalog.finishWrite(job.document, job.voice, job.key);
+  }
+  /** Retry just the affected Clip before treating it as a miss. Re-read the
+   * intent inside the file queue in case deletion or a new save won (#505). */
+  private async retryWrite(address: AudioAddress) {
+    const key = writeKey(address);
+    if (!this.deferredWrites.has(key)) return;
+    await this.serialize(address.document, async () => {
+      if (!this.deferredWrites.has(key)) return;
+      const job = (await this.catalog.pendingWrites()).find((entry) => writeKey(entry) === key);
+      if (job) await this.recoverWrite(job, false);
+      this.deferredWrites.delete(key);
+    });
+  }
+  /** A drawer opened during a retry must count the resulting Clip too. */
+  private async retryWrites(document: string, voice?: string) {
+    for (const address of this.deferredWrites.values()) {
+      if (address.document === document && (voice === undefined || address.voice === voice)) {
+        await this.retryWrite(address);
+      }
+    }
   }
   /**
    * Files first, rows after, one statement per batch rather than one transaction
@@ -193,8 +235,21 @@ export class OfflineRepository {
   }
   async inventory(document: string) {
     const key = documentKey(document);
+    if (this.deferredWrites.size) await this.retryWrites(key);
     await this.verifyAudio(key);
     return this.catalog.voices(key);
+  }
+  /** A size mismatch may be an old lookup meeting a new payload (#519).
+   * Only the miss waits for the file queue. Re-read both sides there so the
+   * original caller can use a replacement and cleanup keeps its own rows. */
+  private recheckMissing<T>(address: AudioAddress, check: (audio: StoredAudio) => Promise<T>) {
+    return this.serialize(address.document, async () => {
+      const current = await this.catalog.getClip(address.document, address.voice, address.key);
+      if (!current) return { result: null, dropped: false };
+      const result = await check(current);
+      if (!result) await this.catalog.forgetMissing(address.document, [address]);
+      return { result, dropped: !result };
+    });
   }
   async readClip(
     document: string,
@@ -202,6 +257,7 @@ export class OfflineRepository {
     text: string,
   ): Promise<SavedClipRead> {
     const address = this.address(document, voice, text);
+    if (this.deferredWrites.size) await this.retryWrite(address);
     if (
       await this.catalog.isDeleting(
         address.document,
@@ -218,12 +274,8 @@ export class OfflineRepository {
     if (!audio) return MISS;
     const clip = await this.files.read(audio);
     if (!clip) {
-      await this.catalog.finishDelete(
-        address.document,
-        address.voice,
-        address.key,
-      );
-      return { clip: null, dropped: true };
+      const { result, dropped } = await this.recheckMissing(address, (current) => this.files.read(current));
+      return result ? { clip: result, dropped: false } : { clip: null, dropped };
     }
     return { clip, dropped: false };
   }
@@ -233,6 +285,7 @@ export class OfflineRepository {
     text: string,
   ): Promise<boolean> {
     const address = this.address(document, voice, text);
+    if (this.deferredWrites.size) await this.retryWrite(address);
     if (
       await this.catalog.isDeleting(
         address.document,
@@ -248,12 +301,8 @@ export class OfflineRepository {
     );
     if (!audio) return false;
     if (!(await this.files.present(audio))) {
-      await this.catalog.finishDelete(
-        address.document,
-        address.voice,
-        address.key,
-      );
-      return false;
+      const { result } = await this.recheckMissing(address, (current) => this.files.present(current));
+      return result ?? false;
     }
     return true;
   }
@@ -367,8 +416,10 @@ export class OfflineRepository {
   }
   async progress(document: string, voice: OfflineVoice) {
     const key = documentKey(document);
+    const selected = voiceKey(voice);
+    if (this.deferredWrites.size) await this.retryWrites(key, selected);
     await this.verifyAudio(key);
-    return this.catalog.progress(key, voiceKey(voice));
+    return this.catalog.progress(key, selected);
   }
   /**
    * The selected chapters' audio stops being offered in the marking transaction.
@@ -381,9 +432,10 @@ export class OfflineRepository {
     selected: string[],
     keep: string[],
     hidden?: () => Promise<void> | void,
+    commit: CommitRemoval = markOnly,
   ) {
     const key = documentKey(document);
-    await this.catalog.beginDelete(key, voiceKey(voice), selected, keep);
+    await commit((tasks) => this.catalog.beginDelete(key, voiceKey(voice), selected, keep, tasks));
     await hidden?.();
     await this.cleanDeletions(key);
   }
@@ -395,15 +447,17 @@ export class OfflineRepository {
     document: string,
     voice: OfflineVoice,
     hidden?: () => Promise<void> | void,
+    commit: CommitRemoval = markOnly,
   ) {
     const key = documentKey(document);
-    await this.catalog.beginVoiceRemoval(key, voiceKey(voice));
+    await commit((tasks) => this.catalog.beginVoiceRemoval(key, voiceKey(voice), tasks));
     await hidden?.();
     await this.cleanDeletions(key);
   }
-  async removeDocument(document: string) {
+  async removeDocument(document: string, hidden?: () => Promise<void> | void, commit: CommitRemoval = markOnly) {
     const key = documentKey(document);
-    await this.catalog.removeDocument(key);
+    await commit((tasks) => this.catalog.removeDocument(key, tasks));
+    await hidden?.();
     await this.cleanDeletions(key);
   }
 }

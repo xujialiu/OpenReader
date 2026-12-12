@@ -44,7 +44,7 @@ import {
 } from "./model";
 import { createScheduler, PreparationInterrupted } from "./scheduler";
 import { chaptersBySection, remapTask, sameSpine, sectionOnly } from './plan-upgrade';
-import type { OfflineRepository } from './repository';
+import type { CommitRemoval, OfflineRepository } from './repository';
 import * as pausing from "./pausing";
 import { finishSelection, selectionComplete } from './completion';
 import {
@@ -82,7 +82,8 @@ let foreground = AppState.currentState === "active";
 let expired = false;
 /** A Reading is playing: its audio keeps the app running away from the screen, and a download with it (#75). */
 let readingPlays = false;
-let storeError: { message: string; inventoryDocument?: string } | null = null;
+type StoreRead = { kind: 'inventory' | 'progress'; key: string };
+let storeError: { message: string; read?: StoreRead } | null = null;
 const plans = new Map<string, NarrationPlan>();
 const retainedFallback = new Set<string>();
 const listeners = new Set<() => void>();
@@ -245,14 +246,17 @@ const registerVoice = (voice: Pick<OfflineVoice, "provider" | "voice" | "model">
 const progressKey = (document: string, voice: OfflineVoice) =>
   JSON.stringify([document, narrationIdentity(voice)]);
 /** Said once: a store that fails on every utterance would otherwise re-render the reader on every utterance. */
-const reportStore = (error: unknown, inventoryDocument?: string) => {
+const reportStore = (error: unknown, read?: StoreRead) => {
   const message = error instanceof Error ? error.message : String(error);
-  // An inventory retry can clear only its own error in the Download drawer.
-  if (inventoryDocument !== undefined && storeError && storeError.inventoryDocument === undefined) return;
-  if (storeError?.message === message && storeError.inventoryDocument === inventoryDocument) return;
-  storeError = { message, inventoryDocument };
+  // Retrying a drawer read must not mask a failed write or a different read.
+  if (read && storeError && (storeError.read?.kind !== read.kind || storeError.read.key !== read.key)) return;
+  if (storeError?.message === message && storeError.read?.kind === read?.kind && storeError.read?.key === read?.key) return;
+  storeError = { message, read };
   emit();
 };
+function recoveredRead(kind: StoreRead['kind'], key: string) {
+  if (storeError?.read?.kind === kind && storeError.read.key === key) storeError = null;
+}
 const fire = (promise: Promise<unknown>) => {
   void promise.catch(reportStore);
 };
@@ -277,7 +281,7 @@ async function loadInventory(
     inventories.set(document, inventory);
     savedVoiceSnapshots.set(document, saved);
     inventoryErrors.delete(document);
-    if (storeError?.inventoryDocument === document) storeError = null;
+    recoveredRead('inventory', document);
   })();
   inventoryJobs.set(document, job);
   try {
@@ -359,10 +363,11 @@ export function requestProgress(document: string, voice: OfflineVoice): void {
         (await repository.progress(document, voice)).map((p) => [p.id, p]),
       ),
     );
+    recoveredRead('progress', key);
     emit();
-  }, (error: unknown) => reportStore(error, document));
+  }, (error: unknown) => reportStore(error, { kind: 'inventory', key: document }));
   progressJobs.set(key, job);
-  void job.catch(reportStore).finally(() => {
+  void job.catch((error: unknown) => reportStore(error, { kind: 'progress', key })).finally(() => {
     progressJobs.delete(key);
     if (progressDirty.delete(key) && progressVoices.has(key))
       requestProgress(document, voice);
@@ -1308,11 +1313,16 @@ export async function enqueue(
     await refreshRecheckHolds(document);
   }
   if (task) {
-    // Chapters the owner paused stay paused: adding others is not resuming them (#56).
+    // A paused Download holds every unfinished chapter (#56). A chapter
+    // complete when it paused may now need different Speech Text (#530).
+    if (task.state === 'paused') pausing.pauseAll(task);
     selectChapters(task, chapters);
     task.paused = task.paused?.filter((id) => !chapters.includes(id));
     task.failed = task.failed.filter((id) => !chapters.includes(id));
-    task.state = "queued";
+    // A writing pass will pick up additions. Requeueing it would discard a
+    // pending failure and start the same synthesis again (#492). Once its
+    // window is empty it may be in the final progress read, so queue then.
+    if (!task.writing?.length || !["preparing", "downloading"].includes(task.state)) task.state = "queued";
     task.error = null;
   } else
     tasks.push({
@@ -1447,50 +1457,77 @@ async function deleteSelectedChapters(document: string, voice: OfflineVoice, cha
       if (!selected.has(id) || active.has(id)) remaining.add(id);
     }
   }
-  await repository.deleteChapters(document, voice, chapters, [...remaining], async () => {
-    for (const task of tasks.filter(matches)) {
-      const reselected = new Set(task.chapters);
-      task.ownedChapters = ownedChapters(task).filter((id) => !selected.has(id) || reselected.has(id));
-    }
-    tasks = tasks.filter((task) => !matches(task) || ownedChapters(task).length > 0);
-    await persist();
-    await refresh(document);
-  });
+  await repository.deleteChapters(document, voice, chapters, [...remaining],
+    () => refresh(document), releaseOwnership(matches, selected));
   await reconcileStoppedDownloads(document);
+}
+
+/** Commit the new ownership with the deletion mark (#540), without holding
+ * the task queue through physical cleanup. Reapply only this change to live
+ * tasks so an addition or pause during the transaction survives. */
+function releaseOwnership(matches: (task: DownloadTask) => boolean, selected?: Set<string>): CommitRemoval {
+  function remaining(copy: boolean) {
+    return tasks.flatMap((current) => {
+      if (!matches(current)) return [current];
+      const task = copy ? { ...current } : current;
+      if (selected) {
+        const reselected = new Set(task.chapters);
+        task.ownedChapters = ownedChapters(task).filter((id) => !selected.has(id) || reselected.has(id));
+      } else {
+        // A new selection during whole-Voice or Document removal owns only itself.
+        task.ownedChapters = undefined;
+        task.recheckHeld = [];
+      }
+      return ownedChapters(task).length ? [task] : [];
+    });
+  }
+  return (mark) => withTaskState(async () => {
+    await mark(loaded ? remaining(true) : undefined);
+    tasks = remaining(false);
+    emit();
+    continued.follow();
+    rechecks.wake();
+  });
+}
+
+/** Retire the work immediately, but keep its saved chapters visible until
+ * SQLite accepts the removal (#486). Replacing the task also detaches late
+ * replies, even if the same chapter is selected again during removal. */
+async function retireDownloads(document: string, voice?: OfflineVoice) {
+  const retired = new Set<DownloadTask>();
+  tasks = tasks.map((task) => {
+    if (task.document !== document || (voice && !sameVoice(task.voice, voice))) return task;
+    const stopped: DownloadTask = { ...task, ownedChapters: ownedChapters(task), chapters: [], writing: [] };
+    finishSelection(stopped);
+    retired.add(stopped);
+    return stopped;
+  });
+  await persist();
+  return releaseOwnership((task) => retired.has(task));
 }
 /**
  * Everything saved for `document` in one Voice and, for Fish Audio, one Model,
  * and its Download of it ended: Manage downloads' Delete all current voice
  * audio (#306). Other Voices and Models, their Downloads and the plan stay.
- *
- * Dropping the task is what keeps an answer still out at the Provider from
- * being saved after the deletion: `fetch` keeps a result only while its task
- * is still in `tasks`.
  */
 export async function removeVoiceDownloads(
   document: string,
   voice: OfflineVoice,
 ): Promise<void> {
-  tasks = tasks.filter(
-    (task) => task.document !== document || !sameVoice(task.voice, voice),
-  );
-  await persist();
-  emit();
-  await (
-    await offlineRepository()
-  ).removeVoice(document, voice, () => refresh(document));
+  const commit = await retireDownloads(document, voice);
+  await (await offlineRepository()).removeVoice(document, voice, () => refresh(document), commit);
   kick();
 }
 export async function removeDownloads(document: string): Promise<void> {
-  tasks = tasks.filter((task) => task.document !== document);
-  await persist();
-  await (await offlineRepository()).removeDocument(document);
-  plans.delete(document);
-  inventories.delete(document);
-  savedVoiceSnapshots.delete(document);
-  retainedFallback.delete(document);
-  indexing.delete(document);
-  emit();
+  const commit = await retireDownloads(document);
+  await (await offlineRepository()).removeDocument(document, () => {
+    plans.delete(document);
+    inventories.delete(document);
+    savedVoiceSnapshots.delete(document);
+    retainedFallback.delete(document);
+    indexing.delete(document);
+    emit();
+  }, commit);
   kick();
 }
 function epubPlan(document: string): NarrationPlan {

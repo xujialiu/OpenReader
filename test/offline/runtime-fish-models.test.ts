@@ -195,6 +195,41 @@ it('clears the drawer error when reopening retries a failed inventory read (#464
   expect(mock.synthesize).toHaveBeenCalledTimes(2);
 });
 
+it('clears a progress error only when the same Document, Voice and Model recover (#499)', async () => {
+  const { runtime, repository } = await fixture();
+  await start(runtime);
+  const failure = new Error('Progress unavailable');
+  vi.spyOn(repository, 'progress').mockRejectedValueOnce(failure);
+  runtime.requestProgress('book', voice);
+  await vi.waitFor(() => expect(runtime.downloadError()).toBe(failure.message));
+  runtime.releaseProgress('book', voice);
+
+  for (const [document, choice] of [['other', voice], ['book', paid]] as const) {
+    runtime.requestProgress(document, choice);
+    await vi.waitFor(() => expect(runtime.chapterProgress(document, choice).size).toBe(1));
+    expect(runtime.downloadError()).toBe(failure.message);
+  }
+  runtime.requestProgress('book', voice);
+  await vi.waitFor(() => expect(runtime.chapterProgress('book', voice).size).toBe(1));
+  expect(runtime.downloadError()).toBeNull();
+  expect(mock.synthesize).not.toHaveBeenCalled();
+});
+
+it('does not hide a failed task write behind a progress retry (#499)', async () => {
+  const { runtime, repository, catalog } = await fixture();
+  await start(runtime);
+  vi.spyOn(catalog, 'saveTasks').mockRejectedValueOnce(new Error('Task write failed'));
+  runtime.configureDownloads(settings('drama-3'));
+  await vi.waitFor(() => expect(runtime.downloadError()).toContain('Task write failed'));
+  const progress = vi.spyOn(repository, 'progress').mockRejectedValueOnce(new Error('Progress unavailable'));
+  runtime.requestProgress('book', paid);
+  await vi.waitFor(() => expect(progress).toHaveBeenCalledOnce());
+  runtime.requestProgress('book', paid);
+  await vi.waitFor(() => expect(runtime.chapterProgress('book', paid).size).toBe(1));
+  expect(runtime.downloadError()).toContain('Task write failed');
+  expect(mock.synthesize).not.toHaveBeenCalled();
+});
+
 it('preserves a separate progress error when an inventory retry succeeds (#464)', async () => {
   const { runtime, catalog, repository } = await fixture();
   const failure = new Error('Catalogue temporarily unavailable');

@@ -214,11 +214,22 @@ export function createContinuedProcessing(deps: ContinuedDeps) {
     changed = false;
     covering = new Set();
     cover();
-    const first = batch();
+    let active = batch();
     submission = turn(async () => {
-      const shown = await deps.shown(first);
-      if (!deps.foreground()) return false;
-      return native.submitContinued(shown);
+      // A catalogue read can outlast the Download itself (#534). Count
+      // only work still active at submission. Additions and ordinary
+      // progress updates are picked up by follow() afterwards.
+      while (active.length) {
+        const shown = await deps.shown(active);
+        if (!deps.foreground() || state !== 'submitting') return false;
+        const current = new Set(deps.tasks().filter(goesOn));
+        if (active.every((task) => current.has(task))) {
+          covering = current;
+          return native.submitContinued(shown);
+        }
+        active = [...current];
+      }
+      return false;
     })
       .catch(() => false)
       .then((running) => {

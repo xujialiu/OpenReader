@@ -16,6 +16,7 @@ const mock = vi.hoisted(() => ({
   tasks: [] as DownloadTask[],
   progress: new Map<string, { count: number; complete: boolean }>(),
   toggleChapter: vi.fn((task: DownloadTask, id: string) => tapChapter(task, id, new Set())),
+  planAvailable: true, requestPlan: vi.fn(), removeDownloads: vi.fn(async () => {}),
   removeVoiceDownloads: vi.fn(async () => {}),
 }));
 const hosts = vi.hoisted(() => async (...names: string[]) => {
@@ -43,9 +44,9 @@ vi.mock('../../src/app/routes', () => ({ useShell: () => ({ settings: { fish: { 
 vi.mock('../../src/app/settings', () => ({ PROVIDER_LABELS: { fish: 'Fish Audio', azure: 'Azure' } }));
 vi.mock('../../src/offline/runtime', () => ({
   goesOn: () => true, toggleChapter: mock.toggleChapter,
-  useDownloads: () => {}, requestPlan: () => {}, downloadTasks: () => mock.tasks, indexingState: () => null,
+  useDownloads: () => {}, requestPlan: mock.requestPlan, downloadTasks: () => mock.tasks, indexingState: () => null,
   requestProgress: mock.requestProgress, releaseProgress: mock.releaseProgress,
-  planOf: () => ({ version: 2, chapters: mock.chapters }), chapterProgress: () => mock.progress,
+  planOf: () => mock.planAvailable ? { version: 2, chapters: mock.chapters } : null, chapterProgress: () => mock.progress,
   sameVoice: (a: OfflineVoice, b: OfflineVoice) => narrationIdentity(a) === narrationIdentity(b),
   savedVoices: () => mock.saved ?? [
     { provider: 'fish', voice: 'old', label: 'Hidden old-model Voice' },
@@ -53,7 +54,7 @@ vi.mock('../../src/offline/runtime', () => ({
     { provider: 'azure', voice: 'azure', label: 'Azure Voice' },
   ],
   occupied: (_document: string, voice?: OfflineVoice) => voice ? mock.voice : mock.document,
-  removeVoiceDownloads: mock.removeVoiceDownloads,
+  removeVoiceDownloads: mock.removeVoiceDownloads, removeDownloads: mock.removeDownloads,
   formatBytes: (n: number) => `${n} bytes`, downloadError: () => null, downloadsReady: () => true,
 }));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -64,6 +65,38 @@ const switchVoice = (view: ReactTestRenderer) => view.root.findAll((node) => Str
 /** The button whose words are `label`. */
 const pressable = (view: ReactTestRenderer, label: string) => view.root.findAll((node) => String(node.type) === 'Pressable')
   .find((node) => node.findAll((child) => String(child.type) === 'DrawerRowText' && child.props.children === label).length)!;
+
+it.each([false, true])('reopens Download after a deletion error only if the plan was removed, committed=%s (#486)', async (committed) => {
+  const onManage = vi.fn();
+  mock.removeDownloads.mockImplementationOnce(async () => {
+    mock.planAvailable = !committed;
+    throw new Error('Removal failed');
+  });
+  let view!: ReactTestRenderer;
+  await act(async () => {
+    view = create(createElement(DownloadContent, {
+      document: 'book', title: 'Book', voice: { provider: 'azure', voice: 'v', label: 'Voice' },
+      place: null, manage: true, onManage, onSelectAll: vi.fn(),
+    }));
+  });
+  try {
+    mock.requestPlan.mockClear();
+    await act(async () => pressable(view, 'Delete all audio').props.onPress());
+    const buttons = mock.alert.mock.lastCall?.[2] as { text: string; onPress?(): void }[];
+    await act(async () => buttons.find((button) => button.text === 'Delete')!.onPress!());
+    expect(mock.alert).toHaveBeenLastCalledWith('Could not delete audio', expect.stringContaining('Removal failed'));
+    if (committed) {
+      expect(mock.requestPlan).toHaveBeenCalledExactlyOnceWith('book', 'Book');
+      expect(onManage).toHaveBeenCalledExactlyOnceWith(false);
+    } else {
+      expect(mock.requestPlan).not.toHaveBeenCalled();
+      expect(onManage).not.toHaveBeenCalled();
+    }
+  } finally {
+    mock.planAvailable = true;
+    await act(async () => view.unmount());
+  }
+});
 
 it.each([false, true])('exposes chapter progress and independent volume controls with manage=%s', async (manage) => {
   const voice: OfflineVoice = { provider: 'azure', voice: 'v', label: 'Voice' };
