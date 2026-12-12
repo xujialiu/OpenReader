@@ -302,6 +302,17 @@ describe('createSpeechifyProvider', () => {
       ]);
     });
 
+    it('matches the visible words while preserving soft hyphens in Speech Text (#493)', async () => {
+      const text = 'co\u00adoperate co\u00adordinate';
+      const fetchImpl = vi.fn(async () => reply([['cooperate', 0, 9, 0, 200], ['coordinate', 10, 20, 200, 400]], pcm(12000)));
+      const result = await provider(fetchImpl).synthesize(text, GEORGE);
+      expect(call(fetchImpl).body.input).toBe(text);
+      expect(result.timestamps).toEqual([
+        { start: 0, end: 0.2, charStart: 0, charEnd: 10 },
+        { start: 0.2, end: 0.4, charStart: 11, charEnd: 22 },
+      ]);
+    });
+
     it('omits the timestamps, with a note, when the reply carries no chunks — the English model given another language', async () => {
       const fetchImpl = vi.fn(async () => reply([]));
       const result = await provider(fetchImpl).synthesize('文献', GEORGE);

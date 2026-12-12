@@ -71,6 +71,27 @@ describe('alignWordsToText', () => {
     expect(alignWordsToText(spoken(['ı']), 'I')).toEqual([]);
   });
 
+  it.each([
+    ['g\u00ado', 'go'],
+    ['می\u200cخواهم', 'میخواهم'],
+    ['क्\u200dष', 'क्ष'],
+    ['in\u2060side', 'inside'],
+    ['go', 'g\u00ado'],
+  ])('matches %s across an invisible control without moving its UTF-16 span (#493)', (text, word) => {
+    expect(alignWords(spoken([word]), text)).toEqual({
+      paired: 1, bridged: 0, dropped: 0,
+      timestamps: [{ start: 0, end: 0.1, charStart: 0, charEnd: text.length }],
+    });
+  });
+
+  it('retains separate timings and respects a real separator (#493)', () => {
+    const text = 'co\u00adoperate';
+    expect(slices(text, alignWordsToText(spoken(['co', 'operate']), text))).toEqual(['co', 'operate']);
+    for (const separator of ['-', '\u200b', ' ']) {
+      expect(alignWordsToText(spoken(['cooperate']), 'co' + separator + 'operate')).toEqual([]);
+    }
+  });
+
   it('bridges a word the source spells differently onto the text between its neighbors', () => {
     const out = alignWordsToText(
       [
