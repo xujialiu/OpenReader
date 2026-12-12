@@ -8,6 +8,11 @@ submit its formal copy for App Store review. This request is the explicit
 upload and submission decision; do not ask again which stage to reach. Keep
 manual App Store release. Each authorized upload includes adding its free test build to the existing external TestFlight group `public`.
 
+Version increments use the named component. For `发布版本+0.1.0`, increase
+the minor number by one and reset the patch number to zero. For example,
+1.0.12 becomes 1.1.0. A `+0.0.1` request increases only the patch number.
+Apply an unambiguous increment directly without asking for the number again.
+
 Proceed only for an explicit owner upload or submission request, after current
 source, Apple identities, signing and group routing pass the checks below. The
 three-role pipeline has local native/UI acceptance; that is not permission
