@@ -96,9 +96,11 @@ else: raise SystemExit(92)
                               env=self.env, text=True, capture_output=True, timeout=3)
 
     def record(self, label='checkpoint', seconds=0, extra=()):
+        # Two boot checks (three seconds each) surround the observation.
+        # Leave the host interpreter time to start and write the result.
         return subprocess.run([sys.executable, str(KIT / 'silence-observe.py'), DEVICE, str(self.home / label),
                                '--seconds', str(seconds), '--interval', '.25', '--label', label, *extra],
-                              env=self.env, text=True, capture_output=True, timeout=4)
+                              env=self.env, text=True, capture_output=True, timeout=seconds + 2 * 3 + 4)
 
     def result(self, label='checkpoint'):
         return json.loads((self.home / label / 'result.json').read_text())

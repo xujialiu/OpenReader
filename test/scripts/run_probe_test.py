@@ -62,12 +62,15 @@ elif name=='xcodebuild':
         self.temp.cleanup()
 
     def run_probe(self):
+        # This is the whole harness, including readiness, both guarded phases
+        # and result export. Its watchdog must outlive the phases it tests.
+        phases = sum(int(self.env[key]) for key in ('OPENREADER_PROBE_BUILD_SECONDS', 'OPENREADER_PROBE_TEST_SECONDS'))
         process = subprocess.Popen(['bash', str(RUNNER), 'SettingsVersionProbe', DEVICE, str(self.output)], env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
         try:
-            out, err = process.communicate(timeout=8)
+            out, err = process.communicate(timeout=phases + 8)
             return process.returncode, out, err
         except subprocess.TimeoutExpired:
-            self.fail('run-probe did not enforce its own deadline')
+            self.fail('host watchdog expired before run-probe returned')
         finally:
             try:
                 os.killpg(process.pid, signal.SIGKILL)
@@ -91,6 +94,9 @@ elif name=='xcodebuild':
         self.env['FAKE_HANG'] = '1'
         status, _, err = self.run_probe()
         self.assertEqual(status, 124, err)
+        record = json.loads(next(self.output.glob('test-*.json')).read_text())
+        self.assertEqual(record['outcome'], 'timeout')
+        self.assertEqual(record['exitCode'], 124)
         self.assertTrue(any(call[1:3]==['simctl','terminate'] for call in self.calls()))
         self.assertFalse(any(call[1:3]==['xcresulttool','export'] for call in self.calls()))
 
