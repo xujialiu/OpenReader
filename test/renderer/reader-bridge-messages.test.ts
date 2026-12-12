@@ -76,6 +76,7 @@ describe('a message with a known type is taken only whole', () => {
     ['a Blocks message with no blocks', { type: BLOCKS_MESSAGE, sectionIndex: 0 }],
     ['a Blocks message whose blocks are not Blocks', { type: BLOCKS_MESSAGE, sectionIndex: 0, section: 'a.xhtml', blocks: [{ text: 'x' }], sizes: null }],
     ['a Blocks message whose Block names its list item by anything but a count', { type: BLOCKS_MESSAGE, sectionIndex: 0, section: 'a.xhtml', blocks: [{ ...BLOCK, item: 'first' }], sizes: null }],
+    ['a drop cap past the end of the Block', { type: BLOCKS_MESSAGE, sectionIndex: 0, section: 'a.xhtml', blocks: [{ ...BLOCK, dropCapEnd: BLOCK.text.length + 1 }], sizes: null }],
     ['a Blocks message with no section index', { type: BLOCKS_MESSAGE, section: 'a.xhtml', blocks: [BLOCK], sizes: null }],
     ['a Blocks message with sizes that are not sizes', { type: BLOCKS_MESSAGE, sectionIndex: 0, section: 'a.xhtml', blocks: [BLOCK], sizes: 'many' }],
     ['a Blocks message whose anchors are an object', { type: BLOCKS_MESSAGE, sectionIndex: 0, section: 'a.xhtml', blocks: [BLOCK], sizes: null, anchors: { c1: 0 } }],

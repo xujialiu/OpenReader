@@ -110,6 +110,8 @@ export interface Block {
   role?: BlockRole;
   /** UTF-16 offsets of explicit line breaks in a rendered paragraph. */
   lineBreaks?: readonly number[];
+  /** UTF-16 offset just after a floated initial in the original paragraph. */
+  dropCapEnd?: number;
   /**
    * Which part of the document this Block belongs to — for EPUB, the spine
    * item. Two Blocks in different sections are never joined: the last sentence

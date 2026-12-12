@@ -9,5 +9,6 @@
  * 3: Reading and Download preparation cut oversized Utterances (#290).
  * 4: English–Chinese vocabulary entries and their examples are read separately (#380).
  * 5: German inward-facing guillemets keep the closing mark with the dialogue (#475).
+ * 6: skip formatting whitespace after a floated English initial (#484).
  */
-export const SEGMENTATION = 5;
+export const SEGMENTATION = 6;

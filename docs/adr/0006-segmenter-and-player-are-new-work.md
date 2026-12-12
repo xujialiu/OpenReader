@@ -142,3 +142,11 @@ An authored break and an XML source newline can produce identical Block text. Th
 ## Wrapped drop caps and positioned lines (#263, #269)
 
 Reading and Download use the in-flow text of the enclosing line to classify a floated or absolutely positioned box. Inline wrappers can carry the rest of a word outside the initial’s immediate parent. Positioned descendants cannot supply that evidence themselves. Independent positioned lines therefore keep separate Blocks. Each walk memoizes the result per container and discards it after that rendering. Block walk revision 4 lets already prepared chapters use the existing Recheck when a wrapped initial changes their Speech Text.
+
+## A space after a floated initial can fall inside the first word (#484)
+
+A floated capital and its continuation can share one Block and still reach the Provider as two words. In The Daily Stoic the January 13 paragraph has a line ending and a space between the floated T and the rest of “This”. With italic text inside another wrapper, two line endings can even end the first Utterance after the capital.
+
+The shared walk marks the UTF-16 offset after a floated paragraph initial. The English segmenter removes qualifying whitespace before sentence splitting. It preserves explicit line breaks, other languages and ordinary text. A, I and O can stand alone. For these initials only a limited set of common openings and I contractions qualifies. Even a dictionary match would be unsafe for “A sign” or “A long”. An unfamiliar name can therefore remain split.
+
+The Block keeps the original whitespace. The first word has a span on each side of the gap, so one Word Timing can mark both pieces and later words retain their source positions. The Reading Position quotes through both pieces in the same Block. Locating prepared text treats them as one fragment. Walk revision 7 and segmentation revision 6 use the existing Recheck for saved chapters.

@@ -99,6 +99,9 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- **The probe must run in the right context.** The React hook for loaded Utterances is available through CDP in the app. The book and its highlight ranges are in the WebView and require an `hx.cjs --code-file` probe defining `function probe()`. An immediately invoked function alone leaves the harness call to `probe()` undefined. Check CDP output for exceptions even when the command exits successfully.
+- **A launchd Metro can lack npx in its PATH.** Include the installed Node tools directory in the job's PATH and verify the listener's cwd. For a source receipt, run `shasum -a 256 -c` from the authoritative checkout. With `node -`, the first script argument is `process.argv[2]`. Using the preceding argument as a filename wrote the ledger to a file called `-`. Check the intended file before relying on it.
+
 - **A numeric Line Spacing in quotes silently selects the default.** Sending the string `"1.5"` left a 24px paragraph at 30px. Sending the JSON number `1.5` produced 36px. Merge the full Appearance object, check the patch types in the log, then read a fresh geometry result after restoration. An earlier probe may still be in flight.
 - **A touch on the Remove book indents label can miss the switch.** The row's StaticText took the touch while the CheckBox stayed at 0. Touch the CheckBox's own frame and read its value again. Back from Appearance can leave More actions over the passage. Dismiss both before comparing screenshots.
 - **A fixture on the host alone cannot be added.** Copy it into the assigned simulator's Documents/Inbox, then open it using the full `sha256:…` identifier. In a child workspace give `hx.cjs` an absolute probe path under the authoritative checkout. A shell helper using its second argument as an output path failed with an unset argument and also wrote a file named `--code-file`. Redirect output explicitly outside the command arguments.

@@ -736,7 +736,11 @@ export function useReading(
     // Assertion-stripped: the one spelling the Positions File allows, and the
     // one the renderer compares by (`canonicalCfi`). The Block keeps epub.js's
     // own spelling for its own `display`.
-    return readingPlaceAt(createLocator('epub', canonicalCfi(block.cfi)), block.text, span.start, span.end);
+    // A spaced drop cap uses two spans in this Block. Save the full passage
+    // in the Document's spelling, including the space skipped for speech.
+    const next = utterance.spans[1];
+    const end = next?.block === span.block ? next.end : span.end;
+    return readingPlaceAt(createLocator('epub', canonicalCfi(block.cfi)), block.text, span.start, end);
   }, []);
 
   /**

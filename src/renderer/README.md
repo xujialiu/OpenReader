@@ -332,8 +332,12 @@ catches a typo in a 300-line string before the app runs.
 A **Block**'s text is the concatenation of its text nodes exactly as the document
 spells them — the source file's newlines and indentation included. An offset into
 that text is turned back into a `Range` by walking the same nodes, so collapsing
-whitespace here would break the one mapping that must not drift. A Provider
-speaks the newlines without noticing.
+whitespace here would break the one mapping that must not drift.
+
+A floated initial can be followed by source whitespace inside a word.
+The walk reports the end of the initial in `dropCapEnd` for both Reading
+and Download. The segmenter can then skip the space for speech while
+keeping the original offsets on both sides of it (#484, ADR 0006).
 
 One character is not the document's: where a `<br>` has no white space directly
 on either side, the walk puts one newline in the text, held by no node (#192).

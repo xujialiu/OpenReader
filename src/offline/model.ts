@@ -83,8 +83,13 @@ export function sectionChapters(section: number, blocks: Block[], points: NavPoi
     if (locatePreparedText) {
       // Recover the fragment boundary even inside a sentence joined by the
       // current splitter. The catalogue owns the historical utterance cuts.
+      let start = 0;
       utterance.spans.forEach((span, i) => {
-        append(span.block, utterance.text.slice(span.textOffset, utterance.spans[i + 1]?.textOffset));
+        // Two pieces of one opening word still share one fragment (#484).
+        const next = utterance.spans[i + 1];
+        if (next?.block === span.block) return;
+        append(span.block, utterance.text.slice(start, next?.textOffset));
+        if (next) start = next.textOffset;
       });
     } else {
       append(utterance.spans[0].block, utterance.text);
