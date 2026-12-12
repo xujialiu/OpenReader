@@ -985,6 +985,9 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
       graph?.resume();
       const front = timeline.front();
       if (front) {
+        // Automatic resume has no Play handler to set the Reading's intent.
+        // Publish first so the queued Clip is heard as a playing cue (#514).
+        publish();
         cue(front);
         correct(last?.clip.bufferId === front.bufferId ? last :
           { clip: front, inClip: front.offset ?? 0, inGap: false, position: timeline.anchor() });
