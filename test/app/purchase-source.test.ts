@@ -9,12 +9,32 @@ const phone = vi.hoisted(() => ({
   refusedReads: 0,
   refusedWrites: 0,
   writes: 0,
+  failAfterOpen: false,
+  atomicWriter: true,
   hiddenRecord: false,
   environment: 'sandbox', account: 'internal', sourceKnown: true,
   owned: [] as { productId: string; purchaseDate: number }[],
   revoked: [] as string[],
   alerts: [] as string[], nativeReads: 0,
 }));
+
+function save(path: string, text: string, atomic: boolean) {
+  phone.writes++;
+  if (phone.refusedWrites > 0) {
+    phone.refusedWrites--;
+    throw new Error('purchase file write refused');
+  }
+  if (phone.failAfterOpen) {
+    if (!atomic) phone.files.set(path, '');
+    throw new Error('write failed after opening the file');
+  }
+  phone.files.set(path, text);
+}
+
+vi.mock('../../modules/open-reader-offline', () => ({
+  offlineNative: phone.atomicWriter ? { writeJson: (uri: string, text: string) => save(uri, text, true) } : null,
+}));
+
 vi.mock('expo-file-system', () => {
   class Directory {
     readonly path: string;
@@ -30,6 +50,7 @@ vi.mock('expo-file-system', () => {
   class File {
     readonly path: string;
     constructor(directory: { path: string }, name: string) { this.path = `${directory.path}/${name}`; }
+    get uri() { return this.path; }
     get exists() { return !phone.hiddenRecord && phone.files.has(this.path); }
     textSync() {
       if (phone.refusedReads > 0) {
@@ -38,14 +59,7 @@ vi.mock('expo-file-system', () => {
       }
       return phone.files.get(this.path)!;
     }
-    writeSync(text: string) {
-      phone.writes++;
-      if (phone.refusedWrites > 0) {
-        phone.refusedWrites--;
-        throw new Error('purchase file write refused');
-      }
-      phone.files.set(this.path, text);
-    }
+    writeSync(text: string) { save(this.path, text, false); }
   }
   return { Directory, File, Paths: { document: { parentDirectory: new Directory('Container') } } };
 });
@@ -95,6 +109,8 @@ beforeEach(() => {
   phone.refusedReads = 0;
   phone.refusedWrites = 0;
   phone.writes = 0;
+  phone.failAfterOpen = false;
+  phone.atomicWriter = true;
   phone.hiddenRecord = false;
   phone.sourceKnown = true;
   phone.nativeReads = 0;
@@ -236,6 +252,31 @@ it('does not use or erase a kept purchase when the current source is unavailable
   phone.sourceKnown = true;
   expect(await app.askForSpeech()).toBe(true);
   expect(app.access()).toEqual({ kind: 'unlocked' });
+});
+
+it('a failed first save does not leave an unreadable file blocking the next Trial offer (#549)', async () => {
+  phone.failAfterOpen = true;
+  expect((await launch('production')).access()?.kind).toBe('not-started');
+  phone.failAfterOpen = false;
+  const restarted = await launch('production');
+  expect(restarted.access()?.kind).toBe('not-started');
+  await restarted.askForSpeech();
+  expect(phone.alerts).toEqual(['Read Aloud Free for 30 Days']);
+});
+
+it.each(['refused', 'missing'])('preserves all purchase records when the atomic writer is %s (#549)', async failure => {
+  phone.owned = [{ productId: UNLOCK, purchaseDate: START }];
+  await launch('production');
+  const kept = phone.files.get(RECORD);
+  phone.atomicWriter = failure !== 'missing';
+  phone.failAfterOpen = true;
+  phone.owned = [{ productId: TRIAL, purchaseDate: START }];
+  expect((await launch('sandbox')).access()?.kind).toBe('trial');
+  expect(phone.files.get(RECORD)).toBe(kept);
+  phone.atomicWriter = true;
+  phone.failAfterOpen = false;
+  phone.owned = [];
+  expect((await launch('production')).access()?.kind).toBe('unlocked');
 });
 
 it.each(['first save', 'expired Trial'])('retries a refused Unlock save after storage recovers (%s, #543)', async prior => {
