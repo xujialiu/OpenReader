@@ -217,7 +217,11 @@ export function useNowPlaying({ title, chapter, cover, playing, isStarting, rate
     const subscription = lockScreen().addListener('remoteCommand', ({ command }: RemoteCommandEvent) => {
       const { playing: running, isStarting: pending, onIntent: act } = now.current;
       debugLog('playback', `remote command=${command} playing=${running}`);
-      act(intentOf(command, running || pending?.() === true));
+      const intent = intentOf(command, running || pending?.() === true);
+      // Pause takes effect synchronously. Another toggle can arrive before
+      // the paused render. Play has its own pending ticket and may be refused.
+      if (intent === 'pause') now.current.playing = false;
+      act(intent);
     });
     return () => subscription.remove();
   }, []);

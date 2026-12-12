@@ -266,6 +266,20 @@ afterEach(async () => {
 });
 
 describe('Play in Now Playing, with a Sync Folder that takes a moment to answer', () => {
+  it.each(['toggle', 'pause'] as const)('resumes when a toggle follows %s before the paused render (#520)', async (first) => {
+    await pausedWithSlowFolder();
+    await folderAnswers();
+    await press('play');
+    expect(reading()).toEqual(PLAYING);
+    await act(async () => {
+      world.nowPlaying.listener!({ command: first });
+      expect(world.sounding).toBe(false);
+      world.nowPlaying.listener!({ command: 'toggle' });
+    });
+    await settle();
+    expect(reading()).toEqual(PLAYING);
+  });
+
   it.each(['reply', 'timeout'])('applies the voice and speed chosen while waiting for a sync %s (#270)', async (outcome) => {
     await act(async () => { tree = create(createElement(ShellProbe)); });
     await settle();
