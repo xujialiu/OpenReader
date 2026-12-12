@@ -117,6 +117,27 @@ it('keeps the omitted newline out of a mark spanning a preformatted passage (#51
 });
 
 it.each([
+  ['p', '&#13;\n', 1, '\r\n'],
+  ['p', 'title&#13;&#10;A&#13;&#10;', 8, 'title\r\nA\r\n'],
+  ['p', 'title&#13;', 6, 'title\r'],
+  ['pre', '&#13;&#10;', 0, '\r\n'],
+])('maps a displayed selection after %s line breaks %j back to the original XML (#538)', async (tag, prefix, start, original) => {
+  const doc = await sharedChapter('<' + tag + '>' + prefix + 'Chapter</' + tag + '>', {
+    cfi: 'epubcfi(/6/2[c]!/4/2,/1:' + start + ',/1:' + (start + 7) + ')', text: 'Chapter',
+  });
+  expect(doc.getElementsByTagName('span')[0].textContent).toBe('Chapter');
+  expect(doc.getElementsByTagName(tag)[0].textContent).toBe(original + 'Chapter');
+});
+
+it('verifies a mark containing a displayed line break and retains both XML characters (#538)', async () => {
+  const doc = await sharedChapter('<p>one&#13;&#10;two three</p>', {
+    cfi: 'epubcfi(/6/2[c]!/4/2,/1:0,/1:7)', text: 'one two', rangeText: 'one\ntwo',
+  });
+  expect(doc.getElementsByTagName('span')[0].textContent).toBe('one\r\ntwo');
+  expect(doc.getElementsByTagName('p')[0].textContent).toBe('one\r\ntwo three');
+});
+
+it.each([
   ['<p id="x]">hope</p>', '4[x]]', 'x]'],
   ['<p id="x[1]">hope</p>', '4[x[1]]', 'x[1]'],
   ['<p id="x]y"><em id="item[1]">hope</em></p>', '4[x]y]/2[item[1]]', 'item[1]'],

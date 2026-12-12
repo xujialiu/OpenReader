@@ -9,17 +9,32 @@ function unresolved(): never { throw new Error('A saved highlight could not be l
 type TableGroup = { nodeType: 1; nodeName: 'tbody' | 'colgroup'; childNodes: Node[] };
 type PathNode = Node | TableGroup;
 
-// HTML srcdoc drops one LF immediately after <pre>. Keep it in the source
+// HTML srcdoc drops one line break immediately after <pre>. Keep it in the source
 // but omit it from both the displayed offsets and the verified excerpt (#516).
 function displayedStart(node: Text): number {
-  return !node.previousSibling && node.parentNode?.localName === 'pre' && node.data.startsWith('\n') ? 1 : 0;
+  if (node.previousSibling || node.parentNode?.localName !== 'pre') return 0;
+  return /^(?:\r\n?|\n)/.exec(node.data)?.[0].length ?? 0;
+}
+
+// A numeric CR reference survives XML parsing. HTML reads each CRLF pair
+// as one LF, so every pair before a displayed offset adds one source unit (#538).
+function sourceOffset(node: Text, displayed: number): number {
+  const start = displayedStart(node);
+  let offset = start + displayed;
+  for (let at = node.data.indexOf('\r\n', start); at >= 0 && at < offset; at = node.data.indexOf('\r\n', at + 2)) {
+    offset++;
+  }
+  return offset;
 }
 
 /** Show CFI traversal the groups created by the HTML reader, keeping every XML node in place. */
 function displayedChildren(node: PathNode): PathNode[] {
   const children = Array.from(node.childNodes);
   // A newline on its own leaves no text step before the first inline element.
-  if (node.nodeName === 'pre' && children[0]?.nodeType === 3 && children[0].nodeValue === '\n') return children.slice(1);
+  if (node.nodeName === 'pre' && children[0]?.nodeType === 3) {
+    const first = children[0] as Text;
+    if (displayedStart(first) === first.length) return children.slice(1);
+  }
   if (node.nodeName !== 'table') return children;
   const displayed: PathNode[] = [];
   let group: TableGroup | undefined;
@@ -58,7 +73,7 @@ function endpoint(root: Element, path: string) {
   }
   if (consumed !== terminal.index || node.nodeType !== 3) return unresolved();
   const text = node as Text;
-  const offset = Number(terminal[1]) + displayedStart(text);
+  const offset = sourceOffset(text, Number(terminal[1]));
   if (offset > text.length) return unresolved();
   return { node: text, offset };
 }
@@ -148,7 +163,7 @@ export function annotateChapter(source: string, marks: SavedHighlight[], fragmen
       const start = i === first ? from.offset : displayedStart(node);
       const end = i === last ? to.offset : node.length;
       if (end <= start) continue;
-      parts.push(node.data.slice(start, end));
+      parts.push(node.data.slice(start, end).replace(/\r\n?/g, '\n'));
       const list = slices.get(node) ?? [];
       list.push({ start, end, mark });
       slices.set(node, list);
@@ -227,5 +242,6 @@ export function annotateChapter(source: string, marks: SavedHighlight[], fragmen
     }
     parent.removeChild(node);
   }
-  return new XMLSerializer().serializeToString(doc);
+  // A literal CR would normalize to LF when the shared XML is read again.
+  return new XMLSerializer().serializeToString(doc).replace(/\r/g, '&#13;');
 }
