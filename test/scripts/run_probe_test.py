@@ -37,7 +37,8 @@ elif name=='xcrun':
  if a[:3]==['simctl','list','devices']:
   if '--json' in a: print(json.dumps({{'devices':{{'runtime':[{{'udid':{DEVICE!r},'name':'Fixture','state':'Booted','isAvailable':True}}]}}}}))
   else: print('Fixture ({DEVICE}) (Booted)')
- elif a[:2]==['simctl','bootstatus']: pass
+ elif a[:2]==['simctl','bootstatus']:
+  if os.environ.get('FAKE_NOT_READY')=='1': raise SystemExit(1)
  elif a[:2]==['simctl','io']: Path(a[-1]).write_bytes(b'\\x89PNG\\r\\n\\x1a\\nfixture')
  elif a[:2]==['simctl','terminate']: pass
  elif a[:3]==['xcresulttool','export','attachments']: pass
@@ -45,7 +46,10 @@ elif name=='xcrun':
   print(json.dumps({{'result':'Failed' if os.environ.get('FAKE_BAD_SUMMARY')=='1' else 'Passed','failedTests':1 if os.environ.get('FAKE_BAD_SUMMARY')=='1' else 0,'passedTests':1,'totalTestCount':2 if os.environ.get('FAKE_BAD_SUMMARY')=='1' else 1}}))
  else: raise SystemExit(2)
 elif name=='xcodebuild':
- if a[-1]=='build-for-testing': print('** BUILD SUCCEEDED **'); raise SystemExit(0)
+ if a[-1]=='build-for-testing':
+  if os.environ.get('FAKE_BUILD_ERROR')=='1': raise SystemExit(65)
+  print('** BUILD SUCCEEDED **'); raise SystemExit(0)
+ if os.environ.get('FAKE_TEST_ERROR')=='1': raise SystemExit(1)
  if os.environ.get('FAKE_HANG')=='1': time.sleep(60)
  result=Path(a[a.index('-resultBundlePath')+1]); result.mkdir()
  if os.environ.get('FAKE_PARTIAL')!='1': (result/'Info.plist').write_text('complete')
@@ -89,6 +93,30 @@ elif name=='xcodebuild':
         self.assertEqual([call[-1] for call in self.calls() if call[0]=='xcodebuild'], ['build-for-testing','test-without-building'])
         self.assertEqual(len(list(self.output.glob('build-*.json'))), 1)
         self.assertEqual(len(list(self.output.glob('test-*.json'))), 1)
+        self.assertFalse(self.stopped())
+
+    def stopped(self):
+        return any(call[1:3] == ['simctl', 'terminate'] for call in self.calls())
+
+    def test_readiness_refusal_keeps_staged_app(self):
+        self.env['FAKE_NOT_READY'] = '1'
+        status, _, err = self.run_probe()
+        self.assertEqual(status, 69, err)
+        self.assertFalse(any(call[0] == 'xcodebuild' for call in self.calls()))
+        self.assertFalse(self.stopped())
+
+    def test_build_failure_keeps_staged_app(self):
+        self.env['FAKE_BUILD_ERROR'] = '1'
+        status, _, err = self.run_probe()
+        self.assertEqual(status, 65, err)
+        self.assertEqual([call[-1] for call in self.calls() if call[0] == 'xcodebuild'], ['build-for-testing'])
+        self.assertFalse(self.stopped())
+
+    def test_small_nonzero_test_exit_also_stops_target(self):
+        self.env['FAKE_TEST_ERROR'] = '1'
+        status, _, err = self.run_probe()
+        self.assertEqual(status, 1, err)
+        self.assertTrue(self.stopped())
 
     def test_timeout_preserves_record_and_stops_target_app(self):
         self.env['FAKE_HANG'] = '1'
@@ -104,6 +132,7 @@ elif name=='xcodebuild':
         self.env['FAKE_BAD_SUMMARY'] = '1'
         status, _, _ = self.run_probe()
         self.assertEqual(status, 69)
+        self.assertTrue(self.stopped())
 
     def test_partial_result_is_not_a_pass_and_is_not_exported(self):
         self.env['FAKE_PARTIAL'] = '1'

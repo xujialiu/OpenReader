@@ -77,13 +77,13 @@ mkdir -p "$output"
 output=$(cd "$output" && pwd)
 # A failed/aborted probe must not leave its target playing. Only this explicitly
 # selected simulator and target are touched; cleanup has its own deadline.
+test_started=NO
 finish() {
   status=$?
   trap - EXIT INT TERM
-  # Terminate only when a test actually ran: a refusal before testing
-  # (readiness 69, silence 2, setup 2) killed the staged app and cost the next
-  # run its reader (2026-10-20, r2 of #303/#304). 65 and up are test outcomes.
-  if [[ $status -ne 0 && $status -ge 65 ]]; then
+  # A build can exit 65 and a test can exit 1. The phase decides whether
+  # the target may have started playback (#552).
+  if [[ $status -ne 0 && $test_started == YES ]]; then
     python3 "$kit/ios_guard.py" run --timeout 10 -- \
       xcrun simctl terminate "$simulator" "$bundle" > "$output/stop-target.log" 2>&1 || true
   fi
@@ -122,6 +122,7 @@ if [[ $status -ne 0 ]]; then
   echo "Build failed or timed out; artifacts: $output/build-$stamp.log" >&2
   exit "$status"
 fi
+test_started=YES
 python3 "$kit/ios_guard.py" run --timeout "$test_seconds" --record "$output/test-$stamp.json" -- \
   xcodebuild -project "$output/ManualTests.xcodeproj" -scheme LockScreenProbe \
   -destination "id=$simulator" -derivedDataPath "$output/build" \

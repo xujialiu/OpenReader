@@ -4,8 +4,8 @@ import { expect, it } from 'vitest';
 // Real locks, process groups and CLI entries; Apple tools are test doubles.
 // Each suite has its own HOME, so it never takes the real machine's iOS slot.
 for (const file of ['ios_guard_test.py', 'ios_ready_test.py', 'run_probe_test.py']) {
-  // One child runs a whole suite. run_probe has four 19 s host watchdogs.
-  const suiteTimeout = file === 'run_probe_test.py' ? 85_000 : 60_000;
+  // One child runs a whole suite. run_probe has seven 19 s host watchdogs.
+  const suiteTimeout = file === 'run_probe_test.py' ? 7 * 19_000 + 9_000 : 60_000;
   it(`host-only iOS guard: ${file}`, () => {
     const result = spawnSync('python3', [`test/scripts/${file}`], {
       encoding: 'utf8', timeout: suiteTimeout,

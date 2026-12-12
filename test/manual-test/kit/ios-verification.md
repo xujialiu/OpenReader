@@ -90,9 +90,10 @@ Each phase has a log and JSON exit record. A test directory alone is not a
 completed result: attachment export requires its `Info.plist` and a readable
 `xcresulttool` test summary. Success also requires a Passed summary with actual
 passed tests, zero failed tests, and matching zero-failure execution lines. Partial bundles/logs are kept.
-On failure the runner makes a bounded attempt to terminate only the selected
-target app, so a test cannot quietly leave it playing. Check the cleanup log;
-reopen/reverify the final app before delivery if this path ran.
+If the test phase starts and the run fails, the runner makes a bounded attempt
+to terminate only the selected target app so a test cannot leave it playing.
+Readiness, setup and build failures leave the staged app alone. Check the
+cleanup log and reopen the app if needed before verifying final delivery.
 
 Exit codes: 0 passed; 2 usage/setup; 69 readiness/incomplete result; 75 busy;
 124 deadline; 130/143 cancellation; other nonzero codes preserve the child
