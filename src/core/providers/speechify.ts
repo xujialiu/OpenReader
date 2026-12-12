@@ -1,3 +1,4 @@
+import { graphemeSegments } from 'unicode-segmenter/grapheme';
 import { alignWordsToText, type TimedWord } from '../align';
 import { PCM_SAMPLE_RATE, base64ToBytes, concatBytes, pcmSeconds } from './audio';
 import { SynthesisError } from './errors';
@@ -179,15 +180,22 @@ export function isSpeakable(text: string): boolean {
  * each begins in it.
  */
 export function splitForSpeechify(text: string, max = MAX_INPUT_CHARS): { text: string; offset: number }[] {
+  if (text.length <= max) return [{ text, offset: 0 }];
+  // Even a preferred break may fall before a combining mark or inside CRLF.
+  const boundary = new Uint8Array(text.length);
+  for (const { index } of graphemeSegments(text)) boundary[index] = 1;
   const pieces: { text: string; offset: number }[] = [];
   let offset = 0;
   while (text.length - offset > max) {
     const window = text.slice(offset, offset + max);
     let cut = 0;
-    for (const match of window.matchAll(/[。！？]|[.!?]\s/g)) cut = match.index + match[0].length;
+    for (const match of window.matchAll(/[。！？]|[.!?]\s/g)) {
+      const end = match.index + match[0].length;
+      if (boundary[offset + end]) cut = end;
+    }
     if (cut < 1) {
       for (let i = window.length - 1; i >= 0; i--) {
-        if (/\s/.test(window[i])) {
+        if (/\s/.test(window[i]) && boundary[offset + i + 1]) {
           cut = i + 1;
           break;
         }
@@ -195,7 +203,7 @@ export function splitForSpeechify(text: string, max = MAX_INPUT_CHARS): { text: 
     }
     if (cut < 1) {
       cut = window.length;
-      if (/[\uD800-\uDBFF]$/.test(window) && /[\uDC00-\uDFFF]/.test(text[offset + cut])) cut--;
+      while (cut && !boundary[offset + cut]) cut--;
       if (!cut) throw new RangeError('Speechify input limit cannot fit one character.');
     }
     pieces.push({ text: window.slice(0, cut), offset });

@@ -163,6 +163,22 @@ describe('what is sent', () => {
     expect(splitForSpeechify('short')).toEqual([{ text: 'short', offset: 0 }]);
     expect(splitForSpeechify('x'.repeat(2000))).toHaveLength(1);
   });
+
+  it.each([
+    ['e\u0301', 1], ['か\u3099', 1], ['한'.normalize('NFD'), 1], ['क्\u200dष', 2],
+    ['👩‍💻', 2], ['🇭🇰', 2], ['。\ufe0f', 1], ['\r\n', 1],
+  ] as const)('keeps %j whole across the Speechify limit (#521)', (character, inside) => {
+    const prefix = '甲'.repeat(MAX_INPUT_CHARS - inside);
+    expect(splitForSpeechify(prefix + character + '乙')).toEqual([
+      { text: prefix, offset: 0 },
+      { text: character + '乙', offset: prefix.length },
+    ]);
+  });
+
+  it('does not split even a preferred break inside a grapheme (#521)', () => {
+    expect(splitForSpeechify('a。\ufe0fb', 3).map(p => p.text)).toEqual(['a。\ufe0f', 'b']);
+    expect(() => splitForSpeechify('e\u0301', 1)).toThrow(/cannot fit one character/);
+  });
 });
 
 describe('createSpeechifyProvider', () => {
@@ -682,4 +698,13 @@ it('sends complete supplementary characters at the request limit (#440)', async 
   await provider(fetchImpl).synthesize(text, AKARI);
   expect([call(fetchImpl, 0).body.input, call(fetchImpl, 1).body.input]).toEqual([prefix, '𠮷乙。']);
   expect(splitForSpeechify(text)[1].offset).toBe(prefix.length);
+});
+
+it('sends the final accent with its letter and keeps both code units in the timing (#521)', async () => {
+  const prefix = '甲'.repeat(MAX_INPUT_CHARS - 1);
+  const fetch = vi.fn().mockResolvedValueOnce(reply([], pcm(24000)))
+    .mockResolvedValueOnce(reply([['é', 0, 1, 0, 100]], pcm(2400)));
+  const result = await provider(fetch).synthesize(prefix + 'e\u0301', AKARI);
+  expect(fetch.mock.calls.map((_, i) => call(fetch, i).body.input)).toEqual([prefix, 'e\u0301']);
+  expect(result.timestamps).toEqual([{ start: 1, end: 1.1, charStart: prefix.length, charEnd: prefix.length + 2 }]);
 });
