@@ -154,6 +154,19 @@ describe('a paragraph ending inside a quotation or bracket group (#550)', () => 
 
 describe('source coordinates survive changed sentence boundaries', () => {
   it.each([
+    ['th', '\u0e33'], // Thai sara am
+    ['lo', '\u0eb3'], // Lao am
+    ['ja', '\uff9e'], // Halfwidth voiced sound mark
+  ])('keeps a separately listed %s letter attached to its space (#564)', (language, letter) => {
+    const blocks = [{ text: ' ' + letter }];
+    const reading = segmentDocument(blocks, language);
+    expect(reading).toEqual([{
+      text: blocks[0].text, speakable: true, spans: [{ block: 0, start: 0, end: 2, textOffset: 0 }],
+    }]);
+    expect(sectionChapters(0, blocks, [], language).flatMap((c) => c.texts)).toEqual([blocks[0].text]);
+  });
+
+  it.each([
     ['zh', '😀甲。2024年乙。', ['😀甲。', '2024年乙。']],
     ['en', 'I was thinking... maybe e\u0301 is right. Then we left.', ['I was thinking... maybe e\u0301 is right.', 'Then we left.']],
     ['en', 'She said no. She said no.', ['She said no.', 'She said no.']],

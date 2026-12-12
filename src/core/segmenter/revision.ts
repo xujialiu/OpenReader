@@ -13,5 +13,6 @@
  * 7: keep paragraph boundaries after quoted or bracketed sentence ends (#550).
  * 8: keep separate spine items apart even when their href repeats (#557).
  * 9: keep short bracket groups together at the length limit (#559).
+ * 10: keep letters in a grapheme with leading whitespace (#564).
  */
-export const SEGMENTATION = 9;
+export const SEGMENTATION = 10;

@@ -102,7 +102,10 @@ function locate(text: string, pieces: readonly string[]): Span[] | null {
     const at = text.indexOf(piece, cursor);
     if (at < 0) return null;
     if (NON_SPACE.test(text.slice(cursor, at))) return null;
-    spans.push({ start: at, end: at + piece.length });
+    // Let trimToClusters remove the verified whitespace gap. Its last space
+    // can share a grapheme with the first letter (Thai sara am, #564), so
+    // snapping directly from the letter would skip the whole grapheme.
+    spans.push({ start: cursor, end: at + piece.length });
     cursor = at + piece.length;
   }
   return NON_SPACE.test(text.slice(cursor)) ? null : spans;

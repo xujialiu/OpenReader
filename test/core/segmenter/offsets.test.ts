@@ -114,6 +114,15 @@ describe('offsets into the Block', () => {
     checkSpans(utterances, [{ text }]);
   });
 
+  it('trims only whole whitespace clusters skipped between pieces (#564)', () => {
+    const text = 'จบ.   \u0e33 ก';
+    expect(splitWithSentencex('th', text)).toEqual(['จบ.', '\u0e33 ก']);
+    const utterances = segmentBlock(text, 'th', options);
+    expect(utterances.map((u) => u.text)).toEqual(['จบ.', ' \u0e33 ก']);
+    expect(offsets(utterances)).toEqual([[0, 3], [5, 9]]);
+    checkSpans(utterances, [{ text }]);
+  });
+
   it('keeps an astral character and a flag whole', () => {
     const text = 'Family \u{1F468}\u200D\u{1F469}\u200D\u{1F467}. Flag \u{1F1FA}\u{1F1F8}. Done.';
     const utterances = segmentBlock(text, 'en', options);
