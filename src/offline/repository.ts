@@ -133,7 +133,10 @@ export class OfflineRepository {
     await this.serialize(address.document, async () => {
       if (!this.deferredWrites.has(key)) return;
       const job = (await this.catalog.pendingWrites()).find((entry) => writeKey(entry) === key);
-      if (job) await this.recoverWrite(job, false);
+      if (job) {
+        await this.files.cleanTemporary(job);
+        await this.recoverWrite(job, false);
+      }
       this.deferredWrites.delete(key);
     });
   }
@@ -324,35 +327,26 @@ export class OfflineRepository {
         address.voice,
         address.key,
       );
-      if (!(await this.files.write(document, voice, text, clip, wanted))) {
-        await this.catalog.finishWrite(
-          address.document,
-          address.voice,
-          address.key,
-        );
-        return false;
+      try {
+        if (!(await this.files.write(document, voice, text, clip, wanted))) {
+          await this.catalog.finishWrite(address.document, address.voice, address.key);
+          return false;
+        }
+        if (wanted()) {
+          const audio = await this.files.lookup(address);
+          if (!audio) throw new Error("The saved audio could not be verified.");
+          if (await this.catalog.commitWrite(audio)) return true;
+        }
+      } catch (error) {
+        // Even write() can throw after publishing both files, e.g. during
+        // scratch cleanup. Retry the intent as on the next launch (#573).
+        this.deferredWrites.set(writeKey(address), address);
+        throw error;
       }
-      if (!wanted()) {
-        await this.files.remove(address);
-        await this.catalog.finishWrite(
-          address.document,
-          address.voice,
-          address.key,
-        );
-        return false;
-      }
-      const audio = await this.files.lookup(address);
-      if (!audio) throw new Error("The saved audio could not be verified.");
-      if (!(await this.catalog.commitWrite(audio))) {
-        await this.files.remove(address);
-        await this.catalog.finishWrite(
-          address.document,
-          address.voice,
-          address.key,
-        );
-        return false;
-      }
-      return true;
+      // Cancellation won the commit. Never offer this Clip again.
+      await this.files.remove(address);
+      await this.catalog.finishWrite(address.document, address.voice, address.key);
+      return false;
     });
   }
   async plan(document: string): Promise<NarrationPlan | null> {

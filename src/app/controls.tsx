@@ -242,7 +242,11 @@ export function SettingsPage({ children }: { children: ReactNode }) {
 }
 
 /** The width of the widest field name in one card, and how a field reports its own (`SettingsGroup`). */
-const LabelColumn = createContext<{ width: number; measure(width: number): void } | null>(null);
+const LabelColumn = createContext<{
+  width: number;
+  stacked: boolean;
+  measure(width: number, accessory: boolean): void;
+} | null>(null);
 
 /**
  * A group of settings, drawn the way iOS draws one: a small grey header, a card
@@ -265,24 +269,34 @@ const LabelColumn = createContext<{ width: number; measure(width: number): void 
  * Every `FieldRow` in the card starts its value where the widest field name
  * ends (`LabelColumn`), as on the phone's own account pages. The column is
  * measured rather than fixed because the app's text follows the phone's text
- * size, and a width that fits at the default clips at a larger one. It only
- * grows: a field a switch reveals can widen the column, and one that goes away
- * does not make the others jump.
+ * size. The column can grow within a text size. When a label and a usable
+ * input no longer fit together the whole card puts labels above the fields.
  */
 export function SettingsGroup({ title, footer, children }: {
   title?: string; footer?: ReactNode; children: ReactNode;
 }) {
   const rows = Children.toArray(children).filter(Boolean);
-  const [labelWidth, setLabelWidth] = useState(0);
+  const { fontScale } = useWindowDimensions();
+  const [cardWidth, setCardWidth] = useState(0);
+  const [label, setLabel] = useState({ scale: fontScale, width: 0, accessory: false });
+  if (label.scale !== fontScale) setLabel({ scale: fontScale, width: 0, accessory: false });
+  // Leave five em for editing. A reveal button uses the trailing 12 pt of
+  // padding for its gap, so only its own target width is additional.
+  const reserved = 2 * SETTINGS.inset + styles.fieldRow.gap + (label.accessory ? styles.headerTap.minWidth : 0);
+  const stacked = cardWidth > 0 && cardWidth - label.width - reserved < 5 * TEXT.body.fontSize! * fontScale;
   const column = useMemo(() => ({
-    width: labelWidth,
-    measure: (width: number) => setLabelWidth((widest) => Math.max(widest, Math.ceil(width))),
-  }), [labelWidth]);
+    width: label.width,
+    stacked,
+    measure: (width: number, accessory: boolean) => setLabel(was => {
+      if (was.scale !== fontScale || (width <= was.width && (!accessory || was.accessory))) return was;
+      return { scale: fontScale, width: Math.max(was.width, Math.ceil(width)), accessory: was.accessory || accessory };
+    }),
+  }), [fontScale, label.width, stacked]);
   return (
     <View>
       {title ? <Text style={styles.groupTitle}>{title}</Text> : null}
       <LabelColumn.Provider value={column}>
-        <View style={styles.groupCard}>
+        <View style={styles.groupCard} onLayout={event => setCardWidth(event.nativeEvent.layout.width)}>
           {rows.map((row, at) => (
             <View key={isValidElement(row) && row.key !== null ? row.key : at}>
               {row}
@@ -383,8 +397,8 @@ export function NavigationRow({ label, value, checked, tint, onPress, accessibil
 }
 
 /**
- * A field as a row of its card: its name on the left and what was typed to the
- * right, as on the phone's own page for adding a mail account (design 0041).
+ * A field and its name share a row when there is space. Narrow cards place
+ * the name above the input without replacing the editing control (design 0041).
  *
  * No box: the card is the box. A boxed field inside a card was the box inside a
  * box that made Sync the page the owner singled out (#48). The input is as tall
@@ -411,28 +425,32 @@ export function FieldRow({ label, value, onChangeText, placeholder, editable = t
   accessory?: ReactNode;
 }) {
   const column = useContext(LabelColumn);
+  const stacked = column?.stacked;
   return (
-    <View style={[styles.fieldRow, accessory ? styles.fieldRowWithAccessory : null]}>
-      <Text style={[styles.settingLabel, styles.fieldLabel, column ? { minWidth: column.width } : null]} numberOfLines={1}
-        onLayout={column ? (event) => column.measure(event.nativeEvent.layout.width) : undefined}>
+    <View style={[styles.fieldRow, stacked && styles.stackedField, accessory ? styles.fieldRowWithAccessory : null]}>
+      <Text style={[styles.settingLabel, styles.fieldLabel,
+        column && !stacked && { minWidth: column.width }, stacked && !!accessory && styles.stackedLabel]}
+        onLayout={column && !stacked ? (event) => column.measure(event.nativeEvent.layout.width, !!accessory) : undefined}>
         {label}
       </Text>
-      <TextInput
-        style={[styles.fieldInput, !editable && styles.locked]}
-        accessibilityLabel={label}
-        editable={editable}
-        value={value}
-        onChangeText={onChangeText}
-        placeholder={placeholder}
-        placeholderTextColor={INK.tertiary}
-        autoCapitalize="none"
-        autoCorrect={false}
-        spellCheck={false}
-        secureTextEntry={secure}
-        keyboardType={keyboard === 'url' ? 'url' : 'default'}
-        clearButtonMode="while-editing"
-      />
-      {accessory}
+      <View style={[styles.fieldControls, !stacked && styles.inlineControls]}>
+        <TextInput
+          style={[styles.fieldInput, !editable && styles.locked]}
+          accessibilityLabel={label}
+          editable={editable}
+          value={value}
+          onChangeText={onChangeText}
+          placeholder={placeholder}
+          placeholderTextColor={INK.tertiary}
+          autoCapitalize="none"
+          autoCorrect={false}
+          spellCheck={false}
+          secureTextEntry={secure}
+          keyboardType={keyboard === 'url' ? 'url' : 'default'}
+          clearButtonMode="while-editing"
+        />
+        {accessory}
+      </View>
     </View>
   );
 }
@@ -747,6 +765,10 @@ const styles = StyleSheet.create({
   fieldRow: { alignItems: 'center', flexDirection: 'row', gap: 12, minHeight: SETTINGS.rowHeight, paddingHorizontal: SETTINGS.inset },
   fieldRowWithAccessory: { paddingRight: 4 },
   fieldLabel: { flexShrink: 0 },
+  stackedField: { flexDirection: 'column', alignItems: 'stretch', gap: 0, paddingTop: 10 },
+  stackedLabel: { paddingRight: 12 },
+  fieldControls: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: SETTINGS.rowHeight },
+  inlineControls: { flex: 1, alignSelf: 'stretch' },
   // As tall as the row, so the whole of the row right of the name is the input.
   fieldInput: { ...TEXT.body, alignSelf: 'stretch', color: INK.text, flex: 1, minWidth: 0, paddingVertical: 12 },
   textRow: { ...TEXT.body, color: INK.text, minHeight: SETTINGS.rowHeight, paddingHorizontal: SETTINGS.inset, paddingVertical: 12 },

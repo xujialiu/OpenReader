@@ -86,10 +86,10 @@ page of the app's own listing everything the app is built from, each with the
 terms it came under (decision 0065). The version number sits under this last
 card, in the same grey as any card's explanation.
 
-## A field is one row
+## A field shares a row with its name when there is room
 
-On a provider's page and on Sync, each field is one row of its card: its name on
-the left and what was typed to the right, the values of one card starting at the
+On a provider's page, on Sync and in translation settings, the name usually
+sits on the left and what was typed on the right. Values in one card start at the
 same place, as on the phone's own page for adding a mail account. A long address
 shows its beginning and is cut short at the end until it is tapped. While a
 field is being edited it carries the phone's own small clear button, as the
@@ -100,10 +100,14 @@ in General and the list of Fish Audio voices the owner supplies are each
 revealed by a switch, so each is a full-width line under its switch with no name
 of its own. The switch above it already says what it is.
 
-Turned down: **the name above the value,** two lines to a field. It shows more of
-a long address, but these fields are typed once and rarely read again, the
-secret ones show only dots whatever their width, and the pages would be half as
-long again.
+When the window is narrow or the text is large enough to leave too little
+room for typing, the whole card puts each name above its field. The type
+stays at the chosen size. The button to show or hide a secret stays beside
+the input. Making room again brings the values back into line.
+
+Using two lines everywhere would lengthen pages for fields that are rarely
+edited. Keeping one line everywhere can hide the very button needed to check
+what was typed.
 
 ## Help is in the empty field
 

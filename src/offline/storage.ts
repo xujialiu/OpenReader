@@ -56,10 +56,14 @@ export async function saveClip(
       await offlineNative.compress(raw.uri, temp.uri, clip.sampleRate);
     } else temp.writeSync(clip.audio === "pcm" ? gzipSync(bytes) : bytes);
     if (!stillWanted()) return false;
+    // A transient zero from File.size must not make recovery discard a
+    // complete payload. Check before replacing any earlier file (#573).
+    const size = temp.size || temp.info().size;
+    if (!size) throw new Error("The saved audio could not be verified.");
     temp.moveSync(target, { overwrite: true });
     writeJson(metadataFile(address), {
       format,
-      size: target.size,
+      size,
       timestamps: clip.timestamps,
       ...(clip.audio === "pcm"
         ? { sampleRate: clip.sampleRate }
