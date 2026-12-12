@@ -232,6 +232,42 @@ it('submits once for downloads that go on, and afterwards only reports', async (
   await vi.waitFor(() => expect(calls).toEqual(['submit book · queued', 'update book · downloading']));
 });
 
+it.each(['paused', 'done', 'removed'] as const)('skips submission if the last Download is %s during the first read (#534)', async (state) => {
+  const tasks = [download()];
+  const read = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  const { continued, native } = harness(tasks, { read: () => { started.resolve(); return read.promise; } });
+  const pending = continued.start();
+  await started.promise;
+  if (state === 'removed') tasks.pop();
+  else tasks[0].state = state;
+  continued.follow();
+  read.resolve();
+  expect(await pending).toBe(false);
+  expect(native.submitContinued).not.toHaveBeenCalled();
+  expect(native.finishContinued).not.toHaveBeenCalled();
+  expect(continued.running()).toBe(false);
+  tasks.push(download({ document: 'next' }));
+  expect(await continued.start()).toBe(true);
+  expect(native.submitContinued).toHaveBeenCalledOnce();
+});
+
+it('submits the active Document when it changes during the first read (#534)', async () => {
+  const tasks = [download()];
+  const read = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  const { continued, native } = harness(tasks, { read: () => { started.resolve(); return read.promise; } });
+  const pending = continued.start();
+  await started.promise;
+  tasks[0].state = 'done';
+  tasks.push(download({ id: 'next', document: 'other' }));
+  continued.follow();
+  read.resolve();
+  expect(await pending).toBe(true);
+  expect(native.submitContinued).toHaveBeenCalledOnce();
+  expect(native.submitContinued).toHaveBeenCalledWith(expect.objectContaining({ documents: ['other'] }));
+});
+
 it('submits nothing when no download goes on by itself', async () => {
   const { continued, native } = harness([download({ state: 'paused' })]);
   expect(await continued.start()).toBe(false);
