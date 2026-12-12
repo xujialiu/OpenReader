@@ -3,7 +3,7 @@ import { PCM_SAMPLE_RATE, base64ToBytes, concatBytes, pcmSeconds } from './audio
 import { SynthesisError } from './errors';
 import { responseErrorText, responseJSON, throwIfAborted } from './response';
 import { mayRetryServerError, serverErrorNote, serverErrorPause } from './server-error';
-import { MULTILINGUAL, type ListVoicesOptions, type SynthesisOptions, type SynthesisResult, type TTSProvider, type VoiceInfo } from './types';
+import { MULTILINGUAL, type ListVoicesOptions, type SynthesisOptions, type SynthesisResult, type Timestamp, type TTSProvider, type VoiceInfo } from './types';
 
 /**
  * Speechify: the Simba models over `POST /v1/audio/speech`, behind one API key.
@@ -348,9 +348,19 @@ export function createSpeechifyProvider(cfg: SpeechifyConfig, deps: SpeechifyDep
     return { reply: await readReply<SpeechReply>(response, what, signal), note };
   }
 
-  /** The result with the timings only when some word aligned — never the key with nothing behind it — and the note either way. */
-  function finish(clip: SynthesisResult, words: TimedWord[], text: string, note: string): SynthesisResult {
+  /** A word can only belong to the request that timed it, even if another piece contains the same word. */
+  function pieceTimings(reply: SpeechReply, { text, offset }: { text: string; offset: number }, seconds: number): Timestamp[] {
+    const words = timedWords(reply);
     const timestamps = words.length ? alignWordsToText(words, text) : [];
+    if (!offset && !seconds) return timestamps;
+    return timestamps.map(t => ({
+      start: t.start + seconds, end: t.end + seconds,
+      charStart: t.charStart + offset, charEnd: t.charEnd + offset,
+    }));
+  }
+
+  /** The result with the timings only when some word aligned — never the key with nothing behind it — and the note either way. */
+  function finish(clip: SynthesisResult, timestamps: Timestamp[], note: string): SynthesisResult {
     return timestamps.length ? { ...clip, timestamps, note } : { ...clip, note: `${note}: no word timings in the reply` };
   }
 
@@ -373,7 +383,7 @@ export function createSpeechifyProvider(cfg: SpeechifyConfig, deps: SpeechifyDep
       // what was asked for, and anything else is handed on to be decoded.
       const clip: SynthesisResult =
         format === 'pcm' ? { audio: 'pcm', samples: bytes, sampleRate: PCM_SAMPLE_RATE } : { audio: 'encoded', bytes, mediaType: MIME[format] ?? 'audio/mpeg' };
-      return finish(clip, timedWords(reply), text, `${model}${note}`);
+      return finish(clip, pieceTimings(reply, pieces[0], 0), `${model}${note}`);
     }
 
     // Over the cap: the pieces in turn, their samples end to end, with the
@@ -383,7 +393,7 @@ export function createSpeechifyProvider(cfg: SpeechifyConfig, deps: SpeechifyDep
     // holds; a result that carries samples and a rate needs no container at
     // all, so `pcm16ToWav` is not called any more.
     const chunks: Uint8Array<ArrayBuffer>[] = [];
-    const words: TimedWord[] = [];
+    const timestamps: Timestamp[] = [];
     let seconds = 0;
     let notes = '';
     for (const piece of pieces) {
@@ -392,11 +402,11 @@ export function createSpeechifyProvider(cfg: SpeechifyConfig, deps: SpeechifyDep
       if (format !== 'pcm') throw new SynthesisError('unknown', `${what}: asked for PCM for a piece of a long utterance, got ${format || 'no format'}`);
       const bytes = audioBytes(reply, what);
       chunks.push(bytes);
-      for (const word of timedWords(reply)) words.push({ text: word.text, start: word.start + seconds, end: word.end + seconds });
+      timestamps.push(...pieceTimings(reply, piece, seconds));
       seconds += pcmSeconds(bytes.length, PCM_SAMPLE_RATE);
       notes += note;
     }
-    return finish({ audio: 'pcm', samples: concatBytes(chunks), sampleRate: PCM_SAMPLE_RATE }, words, text, `${model} in ${pieces.length} pieces${notes}`);
+    return finish({ audio: 'pcm', samples: concatBytes(chunks), sampleRate: PCM_SAMPLE_RATE }, timestamps, `${model} in ${pieces.length} pieces${notes}`);
   }
 
   const provider: TTSProvider = {

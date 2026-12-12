@@ -581,6 +581,26 @@ describe('createSpeechifyProvider', () => {
       }
     });
 
+    it('keeps a repeated word in the request that timed it when the first reply has no marks (#513)', async () => {
+      const first = 'Go ' + '文'.repeat(MAX_INPUT_CHARS - 4) + ' ';
+      const fetch = vi.fn().mockResolvedValueOnce(reply([], pcm(24000)))
+        .mockResolvedValueOnce(reply([['Go', 0, 2, 100, 400]], pcm(12000)));
+      const result = await provider(fetch).synthesize(first + 'Go.', GEORGE);
+      expect(call(fetch, 1).body.input).toBe('Go.');
+      expect(result.timestamps).toEqual([{ start: 1.1, end: 1.4, charStart: first.length, charEnd: first.length + 2 }]);
+    });
+
+    it('places both timed parts of a word split at the request limit (#513)', async () => {
+      const first = 'a'.repeat(MAX_INPUT_CHARS);
+      const fetch = vi.fn().mockResolvedValueOnce(reply([[first, 0, first.length, 0, 500]], pcm(24000)))
+        .mockResolvedValueOnce(reply([['b', 0, 1, 100, 400]], pcm(12000)));
+      const result = await provider(fetch).synthesize(first + 'b', GEORGE);
+      expect(result.timestamps).toEqual([
+        { start: 0, end: 0.5, charStart: 0, charEnd: first.length },
+        { start: 1.1, end: 1.4, charStart: first.length, charEnd: first.length + 1 },
+      ]);
+    });
+
     it('splits an utterance over the cap, asks for PCM piece by piece, joins the samples and shifts the later words', async () => {
       const piece1 = 'First sentence. '.repeat(125); // 2,000 characters, the cap exactly
       const piece2 = 'Second sentence here.';
