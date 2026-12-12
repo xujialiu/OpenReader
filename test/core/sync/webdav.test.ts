@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { basicAuthHeader, createWebDAVClient, normalizeWebDAVURL, parseMultistatus, WebDAVError } from '../../../src/core/sync/webdav';
+import { basicAuthHeader, collectionPath, createWebDAVClient, normalizeWebDAVURL, parseMultistatus, WebDAVError } from '../../../src/core/sync/webdav';
 
 const cfg = { url: 'https://dav.example.com/zotero-tts', username: 'ann', password: 'pw' };
 
@@ -53,6 +53,23 @@ describe('basicAuthHeader', () => {
 });
 
 describe('check', () => {
+  it.each([
+    ['%7EReader', '~Reader', true], ['~Reader', '%7eReader', true],
+    ['Shelf-1.0_A', '%53helf%2D%31%2E0%5f%41', true],
+    ['~Reader', '%7ereader', false], ['A/B', 'A%2FB', false],
+    ['A+B', 'A%2bB', false], ['~Reader', '%257EReader', false],
+  ] as const)('compares %s with %s using only unreserved characters (#541)', async (path, href, same) => {
+    const response = () => new Response(folderXml.replace('/zotero-tts/', `/dav/${href}/`), { status: 207 });
+    const url = `https://dav.example.com/dav/${path}/`;
+    const fetchImpl = vi.fn(response);
+    const check = client(fetchImpl, { url }).check();
+    if (same) await expect(check).resolves.toBeUndefined();
+    else await expect(check).rejects.toThrow('WebDAV folder');
+    expect(call(fetchImpl).url).toBe(url);
+    // Completion markers in existing installations include this path (#379).
+    expect(collectionPath(new URL(url))).toBe('/dav/' + path);
+  });
+
   it.each([
     ['/Caf%c3%a9/', true], ['/Caf%C3%a9/', true], ['/caf%c3%a9/', false],
     ['/Caf%c3%a9%2f/', false], ['/Other/', false],

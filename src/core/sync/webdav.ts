@@ -136,6 +136,15 @@ export function collectionPath(url: URL): string {
   return url.pathname.replace(/\/+$/, '').replace(/%[0-9a-f]{2}/gi, escape => escape.toUpperCase());
 }
 
+// RFC 3986 §6.2.2.2. Normalize only the comparison with the DAV href.
+// collectionPath itself is also part of previously stored migration keys.
+function comparablePath(url: URL): string {
+  return collectionPath(url).replace(/%[0-9A-F]{2}/g, escape => {
+    const character = String.fromCharCode(parseInt(escape.slice(1), 16));
+    return /[A-Za-z0-9._~-]/.test(character) ? character : escape;
+  });
+}
+
 function answersAsCollection(xml: string, url: string): boolean {
   const children = (element: Element, name: string) => Array.from(element.children)
     .filter(child => child.namespaceURI === 'DAV:' && child.localName === name);
@@ -149,7 +158,7 @@ function answersAsCollection(xml: string, url: string): boolean {
       const href = children(response, 'href')[0]?.textContent?.trim();
       if (!href) return false;
       const target = new URL(href, folder);
-      if (target.origin !== folder.origin || collectionPath(target) !== collectionPath(folder)) return false;
+      if (target.origin !== folder.origin || comparablePath(target) !== comparablePath(folder)) return false;
       return children(response, 'propstat').some(stat =>
         /^HTTP\/\S+\s+2\d\d\b/i.test(children(stat, 'status')[0]?.textContent?.trim() ?? '') &&
         children(stat, 'prop').some(prop => children(prop, 'resourcetype').some(type => children(type, 'collection').length > 0)));
