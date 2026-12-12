@@ -157,7 +157,9 @@ final class PositionChoiceProbe: XCTestCase {
       XCTAssertTrue(one.waitForExistence(timeout: 10), "No switch '\(label)'")
       let before = (one.value as? String) ?? "<none>"
       capture("toggle-before-\(label)", app)
-      one.tap()
+      // A brief synthesized contact can reach the control without a UIKit
+      // value change (#581). Use one stationary press and check the result.
+      one.press(forDuration: 0.2)
       print("POS-TOGGLE switch='\(label)' before=\(before)")
       Thread.sleep(forTimeInterval: settle)
       capture("toggle-after-\(label)", app)
