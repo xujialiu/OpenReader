@@ -313,6 +313,15 @@ describe('createSpeechifyProvider', () => {
       ]);
     });
 
+    it('places composed Hangul words on their decomposed original syllables (#497)', async () => {
+      const fetchImpl = async () => reply([['한글', 0, 2, 0, 200], ['문서', 3, 5, 200, 400]], pcm(12000));
+      const result = await provider(fetchImpl).synthesize('한글 문서'.normalize('NFD'), { ...GEORGE, voice: 'ko-KR/fixture' });
+      expect(result.timestamps).toEqual([
+        { start: 0, end: 0.2, charStart: 0, charEnd: 6 },
+        { start: 0.2, end: 0.4, charStart: 7, charEnd: 12 },
+      ]);
+    });
+
     it('omits the timestamps, with a note, when the reply carries no chunks — the English model given another language', async () => {
       const fetchImpl = vi.fn(async () => reply([]));
       const result = await provider(fetchImpl).synthesize('文献', GEORGE);

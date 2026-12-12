@@ -1,4 +1,5 @@
 import { caseFold } from 'unicode-case-folding';
+import { graphemeSegments } from 'unicode-segmenter/grapheme';
 import type { Timestamp } from './providers/types';
 
 export type TimedWord = {
@@ -108,10 +109,23 @@ function keyOf(token: string): string {
  * it whole or splits it.
  */
 export function tokenize(text: string): Token[] {
-  return tokensOf(text, false);
+  return tokensOf(Array.from(text), false);
 }
 
-function tokensOf(text: string, joinAcrossControls: boolean): Token[] {
+// A Hangul syllable or voiced kana can span several code points. Keep those
+// together for keyOf to normalize, measuring the span in the original text.
+const JAMO_OR_VOICING_MARK = /[\u1100-\u11ff\u3099\u309a\uff9e\uff9f]/u;
+function speechCharacters(text: string): string[] {
+  if (!JAMO_OR_VOICING_MARK.test(text)) return Array.from(text);
+  const chars: string[] = [];
+  for (const { segment } of graphemeSegments(text)) {
+    if (JAMO_OR_VOICING_MARK.test(segment) && SPACELESS.test(segment)) chars.push(segment);
+    else for (const ch of segment) chars.push(ch);
+  }
+  return chars;
+}
+
+function tokensOf(chars: string[], joinAcrossControls: boolean): Token[] {
   const tokens: Token[] = [];
   let i = 0;
   let runStart = -1;
@@ -121,7 +135,6 @@ function tokensOf(text: string, joinAcrossControls: boolean): Token[] {
     runStart = -1;
     runText = '';
   };
-  const chars = Array.from(text);
   let prev = '';
   for (let c = 0; c < chars.length; c++) {
     const ch = chars[c];
@@ -271,7 +284,7 @@ export function alignWords(words: TimedWord[], sourceText: string): AlignReport 
 }
 
 function alignTokens(words: TimedWord[], sourceText: string, joinAcrossControls: boolean): AlignReport {
-  const source = tokensOf(sourceText, joinAcrossControls);
+  const source = tokensOf(speechCharacters(sourceText), joinAcrossControls);
   // The server's side, in order: every token of every word, carrying its
   // word's time (a word's tokens share it), and every word with no token —
   // punctuation — as a marker. Kokoro glues a symbol to the number after
@@ -281,7 +294,7 @@ function alignTokens(words: TimedWord[], sourceText: string, joinAcrossControls:
   const items: Item[] = [];
   const wordsWithTokens = new Set<number>();
   words.forEach((word, w) => {
-    const keys = tokensOf(word.text, joinAcrossControls).map((t) => t.key);
+    const keys = tokensOf(speechCharacters(word.text), joinAcrossControls).map((t) => t.key);
     if (!keys.length) {
       items.push({ word: w, key: null, start: word.start, end: word.end });
       return;

@@ -123,6 +123,19 @@ describe('alignWordsToText', () => {
   });
 
   it.each([
+    ['가', '한글'], ['が', 'ぱ'], ['ガ', 'パ'],
+  ])('pairs composed and decomposed forms of %s at the original character boundaries (#497)', (first, second) => {
+    const pieces = [first, second];
+    const decomposed = pieces.map(part => part.normalize('NFD'));
+    for (const [source, reply] of [[pieces, decomposed], [decomposed, pieces]]) {
+      const text = source.join('');
+      const result = alignWords(spoken(reply), text);
+      expect(result).toMatchObject({ paired: 2, bridged: 0, dropped: 0 });
+      expect(slices(text, result.timestamps)).toEqual(source);
+    }
+  });
+
+  it.each([
     ['Thai', ['ฉัน', 'รัก', 'เธอ']],
     ['Lao', ['ສະບາຍດີ', 'ທຸກຄົນ']],
     ['Khmer', ['សួស្តី', 'អ្នក']],
