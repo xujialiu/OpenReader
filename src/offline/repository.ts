@@ -401,9 +401,10 @@ export class OfflineRepository {
     await hidden?.();
     await this.cleanDeletions(key);
   }
-  async removeDocument(document: string) {
+  async removeDocument(document: string, hidden?: () => Promise<void> | void) {
     const key = documentKey(document);
     await this.catalog.removeDocument(key);
+    await hidden?.();
     await this.cleanDeletions(key);
   }
 }

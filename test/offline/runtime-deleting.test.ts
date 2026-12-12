@@ -592,6 +592,60 @@ it('keeps no answer still out at the Provider for a Voice whose audio was all de
   expect(runtime.downloadTasks('book')).toEqual([]);
 });
 
+it.each(['voice', 'document'] as const)('retains ownership when SQLite refuses a whole %s deletion (#486)', async (scope) => {
+  await open([{ id: 'one', texts: ['Saved.'] }]);
+  await runtime.startDownload('book', voice, ['one']);
+  await vi.waitFor(() => expect(runtime.downloadTasks('book')[0]?.state).toBe('done'));
+  const remove = () => scope === 'voice' ? runtime.removeVoiceDownloads('book', voice) : runtime.removeDownloads('book');
+  db.exec(`CREATE TRIGGER refuse BEFORE UPDATE OF state ON clips WHEN NEW.state='deleting'
+    BEGIN SELECT RAISE(ABORT, 'Removal refused'); END`);
+  await expect(remove()).rejects.toThrow('Removal refused');
+  db.exec('DROP TRIGGER refuse');
+  expect((await shown()).manage).toEqual(['one']);
+  await launch(settings);
+  expect(await shown()).toMatchObject({ downloaded: ['one'], manage: ['one'], files: 1 });
+  await remove();
+  expect(runtime.downloadTasks('book')).toEqual([]);
+  expect(await (mock.repository as OfflineRepository).tasks()).toEqual([]);
+  expect(saved('Saved.')).toEqual({ file: false, rows: 0 });
+  expect(mock.asked).toEqual(['Saved.']);
+});
+
+it('keeps saved Clips and ignores late replies after a refused Voice deletion (#486)', async () => {
+  await open([{ id: 'one', texts: lines('One', 6) }]);
+  mock.hold = true;
+  await runtime.startDownload('book', voice, ['one']);
+  await answerUntil(async () => (await savedOf('one')) === 1);
+  const { catalog } = mock.repository as OfflineRepository;
+  vi.spyOn(catalog, 'beginVoiceRemoval').mockRejectedValueOnce(new Error('Removal refused'));
+  await expect(runtime.removeVoiceDownloads('book', voice)).rejects.toThrow('Removal refused');
+  const sent = [...mock.asked];
+  mock.hold = false;
+  answerAll();
+  expect((await shown()).counts).toEqual({ one: 1 });
+  await launch(settings);
+  expect(await shown()).toMatchObject({ counts: { one: 1 }, manage: ['one'], files: 1 });
+  expect(mock.asked).toEqual(sent);
+});
+
+it('drops ownership once deletion is marked even if removing the files fails (#486)', async () => {
+  await open([{ id: 'one', texts: ['Saved.'] }]);
+  await runtime.startDownload('book', voice, ['one']);
+  await vi.waitFor(() => expect(runtime.downloadTasks('book')[0]?.state).toBe('done'));
+  const removal = vi.spyOn(files, 'remove').mockRejectedValueOnce(new Error('Cleanup interrupted'));
+  try {
+    await expect(runtime.removeVoiceDownloads('book', voice)).rejects.toThrow('Cleanup interrupted');
+    expect(runtime.downloadTasks('book')).toEqual([]);
+    expect(await (mock.repository as OfflineRepository).tasks()).toEqual([]);
+    expect(await shown()).toMatchObject({ manage: [], files: 1 });
+    const reopened = new OfflineRepository((mock.repository as OfflineRepository).catalog, files);
+    await reopened.recover();
+    await reopened.cleanup;
+    expect(saved('Saved.')).toEqual({ file: false, rows: 0 });
+    expect(mock.asked).toEqual(['Saved.']);
+  } finally { removal.mockRestore(); }
+});
+
 it('keeps a refused chapter deletion manageable across relaunch, then deletes it on retry (#462)', async () => {
   await open([{ id: 'keep', texts: [SHARED] }, { id: 'remove', texts: [SHARED, 'Only here.'] }]);
   await runtime.startDownload('book', voice, ['keep', 'remove']);

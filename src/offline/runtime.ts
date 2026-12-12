@@ -1458,39 +1458,58 @@ async function deleteSelectedChapters(document: string, voice: OfflineVoice, cha
   });
   await reconcileStoppedDownloads(document);
 }
+
+/** Retire the work immediately, but keep its saved chapters visible until
+ * SQLite accepts the removal (#486). Replacing the task also detaches late
+ * replies, even if the same chapter is selected again during removal. */
+async function retireDownloads(document: string, voice?: OfflineVoice) {
+  const retired = new Set<DownloadTask>();
+  tasks = tasks.map((task) => {
+    if (task.document !== document || (voice && !sameVoice(task.voice, voice))) return task;
+    const stopped: DownloadTask = { ...task, ownedChapters: ownedChapters(task), chapters: [], writing: [] };
+    finishSelection(stopped);
+    retired.add(stopped);
+    return stopped;
+  });
+  await persist();
+  return async () => {
+    if (!retired.size) return;
+    tasks = tasks.filter((task) => {
+      if (!retired.has(task)) return true;
+      // A new selection made while marking owns only its own chapters.
+      task.ownedChapters = undefined;
+      task.recheckHeld = [];
+      return task.chapters.length > 0;
+    });
+    await persist();
+  };
+}
 /**
  * Everything saved for `document` in one Voice and, for Fish Audio, one Model,
  * and its Download of it ended: Manage downloads' Delete all current voice
  * audio (#306). Other Voices and Models, their Downloads and the plan stay.
- *
- * Dropping the task is what keeps an answer still out at the Provider from
- * being saved after the deletion: `fetch` keeps a result only while its task
- * is still in `tasks`.
  */
 export async function removeVoiceDownloads(
   document: string,
   voice: OfflineVoice,
 ): Promise<void> {
-  tasks = tasks.filter(
-    (task) => task.document !== document || !sameVoice(task.voice, voice),
-  );
-  await persist();
-  emit();
-  await (
-    await offlineRepository()
-  ).removeVoice(document, voice, () => refresh(document));
+  const forget = await retireDownloads(document, voice);
+  await (await offlineRepository()).removeVoice(document, voice, async () => {
+    await forget();
+    await refresh(document);
+  });
   kick();
 }
 export async function removeDownloads(document: string): Promise<void> {
-  tasks = tasks.filter((task) => task.document !== document);
-  await persist();
-  await (await offlineRepository()).removeDocument(document);
-  plans.delete(document);
-  inventories.delete(document);
-  savedVoiceSnapshots.delete(document);
-  retainedFallback.delete(document);
-  indexing.delete(document);
-  emit();
+  const forget = await retireDownloads(document);
+  await (await offlineRepository()).removeDocument(document, async () => {
+    plans.delete(document);
+    inventories.delete(document);
+    savedVoiceSnapshots.delete(document);
+    retainedFallback.delete(document);
+    indexing.delete(document);
+    await forget();
+  });
   kick();
 }
 function epubPlan(document: string): NarrationPlan {
