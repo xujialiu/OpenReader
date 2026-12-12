@@ -946,6 +946,22 @@ describe('synthesize', () => {
 });
 
 describe('the checks', () => {
+  it('does not send an already cancelled key check or accept a late success (#504)', async () => {
+    const controller = new AbortController();
+    const fetchImpl = vi.fn(async () => {
+      controller.abort();
+      return page([]);
+    });
+    const fish = provider(fetchImpl);
+    for (let i = 0; i < 2; i++) {
+      await expect(fish.checkConnection!({ signal: controller.signal })).rejects.toMatchObject({
+        retriable: false, message: expect.stringMatching(/aborted/),
+      });
+    }
+    expect(call(fetchImpl).init.signal).toBe(controller.signal);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
   it('proves the key with the own-voices list, one entry', async () => {
     const fetchImpl = vi.fn(async () => page([]));
     await provider(fetchImpl).checkConnection!();

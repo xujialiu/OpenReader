@@ -869,11 +869,13 @@ export function createFishProvider(cfg: FishConfig, deps: FishDeps): TTSProvider
     },
 
     /** The cheapest authenticated request there is: one entry of the own-voices list. */
-    async checkConnection(): Promise<void> {
+    async checkConnection({ signal } = {}): Promise<void> {
       requireKey();
       const what = 'Fish Audio key check';
-      const response = await request('/model?self=true&page_size=1', { headers: headers() }, what);
-      if (!response.ok) throw refusal(response, await responseErrorText(response, what), what);
+      throwIfAborted(signal, what);
+      const response = await request('/model?self=true&page_size=1', { headers: headers(), signal }, what);
+      throwIfAborted(signal, what);
+      if (!response.ok) throw refusal(response, await responseErrorText(response, what, signal), what);
     },
 
     /**
