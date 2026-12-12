@@ -55,13 +55,25 @@ function attachTargets(page: ReturnType<typeof sectionDom>, targets: Target[], d
   let byte = 0, character = 0, next = 0;
   const elements = page.elements.filter(el => !['html', 'head', 'body', 'guide', 'reference'].includes(el.name));
   const ids = new Set(elements.map(el => el.attribs.id).filter(Boolean));
+  const open: Element[] = [];
   for (const target of targets.sort((a, b) => a.offset - b.offset)) {
     character += decode(page.raw.slice(byte, target.offset)).length;
     byte = target.offset;
-    while (next < elements.length && elements[next].startIndex! < character) next++;
+    while (open.length && open[open.length - 1].endIndex! < character) open.pop();
+    while (next < elements.length && elements[next].startIndex! < character) {
+      const element = elements[next++];
+      if (element.endIndex! >= character) open.push(element);
+    }
+    const enclosing = open.at(-1);
     const previous = elements[next - 1];
-    const el = previous && (previous.endIndex ?? -1) >= character && elements[next]?.startIndex !== character
-      ? previous : elements[next] ?? previous;
+    let el = elements[next] ?? previous;
+    if (enclosing && elements[next]?.startIndex !== character) {
+      // After a closed inline child, note text still belongs to its parent (#518).
+      // Whitespace between two paragraphs should keep pointing at the next one.
+      let at = byte;
+      while (at < page.raw.length && /[ \t\r\n]/.test(page.raw[at])) at++;
+      if (enclosing === previous || page.raw[at] !== '<') el = enclosing;
+    }
     let href = part(target.section);
     if (el) {
       if (!el.attribs.id) {

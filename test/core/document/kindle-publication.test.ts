@@ -86,6 +86,21 @@ it.each(['<a filepos="2222222222"', 'Chapter One'])(
     expect(doc.getElementById(note)?.textContent).toBe('Note body.');
   });
 
+it.each([
+  ['<p><b>1.</b> ', 'Note body.</p>', '1. Note body.'],
+  ['<p><span><sup>一</sup></span>', 'Note body.</p>', '一Note body.'],
+  ['<p>Earlier.</p>', '\n  <p>Note body.</p>', 'Note body.'],
+  ['<p>Earlier.</p>', '<p>Note body.</p>', 'Note body.'],
+])('opens a MOBI note at the text following %s (#518)', async (lead, note, expected) => {
+  const before = '<html><body><p>海 <a filepos="0000000000">Read note</a></p><div>' + lead;
+  const html = before.replace('0000000000', String(Buffer.byteLength(before)).padStart(10, '0')) +
+    note + '<p>Next paragraph.</p></div></body></html>';
+  const bytes = await generateKindleEpub(plainMobi(html), 'Notes', 'id');
+  const doc = new DOMParser().parseFromString(strFromU8(unzipSync(bytes)['EPUB/part-1.xhtml']), 'application/xml');
+  const anchor = doc.getElementsByTagName('a')[0].getAttribute('href')!.split('#')[1];
+  expect(doc.getElementById(anchor)?.textContent).toBe(expected);
+});
+
 it('rejects DRM, fixed layout and unrelated content before producing a reading copy', async () => {
   const bytes = fixture('harbour.azw3');
   const view = new DataView(bytes.buffer);
