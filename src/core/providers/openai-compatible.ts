@@ -1,4 +1,4 @@
-import { base64ToBytes } from './audio';
+import { base64ToBytes, encodedClip } from './audio';
 import { providerAddress } from './base-url';
 import { SynthesisError } from './errors';
 import { responseAudio, responseErrorText, responseJSON, throwIfAborted } from './response';
@@ -277,7 +277,7 @@ export function createOpenAICompatibleProvider(cfg: OpenAICompatibleConfig, deps
     try {
       const bytes = base64ToBytes(data);
       if (!bytes.length) throw new SynthesisError('unknown', `${what}: the reply carried no audio`);
-      return { audio: 'encoded', bytes, mediaType: format === 'wav' ? 'audio/wav' : 'audio/mpeg', note: 'audio through /v1/chat/completions' };
+      return { ...encodedClip(bytes, format === 'wav' ? 'audio/wav' : 'audio/mpeg'), note: 'audio through /v1/chat/completions' };
     } catch (e) {
       if (e instanceof SynthesisError) throw e;
       throw new SynthesisError('unknown', `${what}: the audio was not valid base64 (${e})`);

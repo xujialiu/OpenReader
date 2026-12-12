@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { pcm16ToWav, wavDataLength } from '../../src/core/wav';
+import { hasEmptyWavData, pcm16ToWav, wavDataLength } from '../../src/core/wav';
 
 /** A RIFF/WAVE file from named chunks, the way both .NET's writer and macOS's say lay one out. */
 function wav(chunks: { name: string; size: number; declared?: number }[]): Uint8Array {
@@ -34,6 +34,12 @@ describe('wavDataLength', () => {
 
   it('answers 0 for a file with a data chunk and no samples, which is what say writes for empty text', () => {
     expect(wavDataLength(wav([{ name: 'fmt ', size: 16 }, { name: 'FLLR', size: 4044 }, { name: 'data', size: 0 }]))).toBe(0);
+  });
+
+  it('finds a data header with no payload after a filler, even with an overstated size (#527)', () => {
+    const header = wav([{ name: 'fmt ', size: 16 }, { name: 'FLLR', size: 4044 }, { name: 'data', size: 0, declared: 26 }]);
+    expect(wavDataLength(header)).toBe(0);
+    expect(hasEmptyWavData(header)).toBe(true);
   });
 
   it('caps a declared size at what the file holds, so a truncated file is not counted as longer', () => {

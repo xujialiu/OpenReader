@@ -1,3 +1,4 @@
+import { hasEmptyWavData } from '../wav';
 import { SynthesisError } from './errors';
 import type { SynthesisResult } from './types';
 
@@ -140,6 +141,14 @@ function pcmMono(bytes: Uint8Array<ArrayBuffer>, contentType: string | null | un
   return mono;
 }
 
+/** A WAV header is nonempty even when the server produced no samples. */
+export function encodedClip(bytes: Uint8Array<ArrayBuffer>, mediaType: string): Extract<SynthesisResult, { audio: 'encoded' }> {
+  if (mediaType === 'audio/wav' && hasEmptyWavData(bytes)) {
+    throw new SynthesisError('decode-failed', 'The WAV reply carried no audio.');
+  }
+  return { audio: 'encoded', bytes, mediaType };
+}
+
 /**
  * What a reply's bytes are. PCM is what every provider here asks its server
  * for, so PCM is the answer unless something says otherwise, in this order:
@@ -155,10 +164,8 @@ function pcmMono(bytes: Uint8Array<ArrayBuffer>, contentType: string | null | un
  * 5. otherwise the samples that were asked for.
  */
 export function readClip(bytes: Uint8Array<ArrayBuffer>, contentType?: string | null): SynthesisResult {
-  const encoded = (mediaType: string): SynthesisResult => ({ audio: 'encoded', bytes, mediaType });
-
   const container = sniffContainer(bytes);
-  if (container) return encoded(container);
+  if (container) return encodedClip(bytes, container);
 
   const essence = essenceOf(contentType);
   if (essence === 'audio/l16' || PCM_TYPES.has(essence)) {
@@ -166,8 +173,8 @@ export function readClip(bytes: Uint8Array<ArrayBuffer>, contentType?: string | 
     return { audio: 'pcm', samples, sampleRate: declaredRate(contentType) ?? PCM_SAMPLE_RATE };
   }
   // `application/octet-stream` is "some bytes", which is no declaration at all
-  if (essence.startsWith('audio/')) return encoded(essence);
+  if (essence.startsWith('audio/')) return encodedClip(bytes, essence);
 
-  if (looksLikeMp3Frame(bytes)) return encoded('audio/mpeg');
+  if (looksLikeMp3Frame(bytes)) return encodedClip(bytes, 'audio/mpeg');
   return { audio: 'pcm', samples: bytes, sampleRate: PCM_SAMPLE_RATE };
 }

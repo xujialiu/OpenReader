@@ -1,6 +1,6 @@
 import { graphemeSegments } from 'unicode-segmenter/grapheme';
 import { alignWordsToText, type TimedWord } from '../align';
-import { PCM_SAMPLE_RATE, base64ToBytes, concatBytes, pcmSeconds } from './audio';
+import { PCM_SAMPLE_RATE, base64ToBytes, concatBytes, encodedClip, pcmSeconds } from './audio';
 import { SynthesisError } from './errors';
 import { responseErrorText, responseJSON, throwIfAborted } from './response';
 import { mayRetryServerError, serverErrorNote, serverErrorPause } from './server-error';
@@ -396,7 +396,7 @@ export function createSpeechifyProvider(cfg: SpeechifyConfig, deps: SpeechifyDep
       // The reply names its own format, so there is nothing to sniff: PCM is
       // what was asked for, and anything else is handed on to be decoded.
       const clip: SynthesisResult =
-        format === 'pcm' ? { audio: 'pcm', samples: bytes, sampleRate: PCM_SAMPLE_RATE } : { audio: 'encoded', bytes, mediaType: MIME[format] ?? 'audio/mpeg' };
+        format === 'pcm' ? { audio: 'pcm', samples: bytes, sampleRate: PCM_SAMPLE_RATE } : encodedClip(bytes, MIME[format] ?? 'audio/mpeg');
       return finish(clip, pieceTimings(reply, pieces[0], 0), `${model}${note}`);
     }
 

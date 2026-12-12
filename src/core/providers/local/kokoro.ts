@@ -148,6 +148,7 @@ function createKokoroProvider(rawBaseURL: string, deps: LocalEngineDeps): TTSPro
         try {
           clip = readClip(base64ToBytes(body.audio));
         } catch (e) {
+          if (e instanceof SynthesisError) throw e;
           throw new SynthesisError('decode-failed', `Kokoro audio is not valid base64: ${e}`);
         }
         const words = toTimedWords(body.timestamps);
