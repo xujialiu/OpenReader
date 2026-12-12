@@ -355,20 +355,21 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
     return 'absent';
   }
 
-  function pump(newPosition = false): void {
+  /** A paused seek or reload can still reuse its first Clip. On a cache
+   * miss startFetch stops before Consent. Its completion returns to the
+   * ordinary pump, so it cannot repeat this lookup until another move. */
+  function reusePausedCursor(): void {
+    if (requestsPaused && !disposed && !waiting && cursor < queueLimit()) startFetch(cursor);
+  }
+
+  function pump(): void {
     if (disposed) return;
     if (waiting) {
       publish();
       return;
     }
-    if (!pending?.armed && (!requestsPaused || newPosition)) {
-      // A paused seek or reload can still reuse its first Clip. On a miss
-      // startFetch's demand check stops before Consent or synthesis, and
-      // its completion calls pump() without reopening this one-shot lookup.
-      const total = requestsPaused ? Math.min(cursor + 1, queueLimit()) : queueLimit();
-      for (const index of fetchWindow({ cursor, nextToEnqueue, total, inFlight: inFlight.size, stateOf })) {
-        startFetch(index);
-      }
+    for (const index of requestsPaused || pending?.armed ? [] : fetchWindow({ cursor, nextToEnqueue, total: queueLimit(), inFlight: inFlight.size, stateOf })) {
+      startFetch(index);
     }
     void drain();
     prepareSwitch();
@@ -943,7 +944,8 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
       restart(from);
       quiet = options.quiet === true && !playing;
       if (deps.stopLineAt) setStopLine(deps.stopLineAt(cursor));
-      pump(true);
+      reusePausedCursor();
+      pump();
     },
 
     extend(list) {
@@ -1028,7 +1030,8 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
       // No `resume()` here: `clearBuffers()` leaves the node in the playing
       // state and an empty queue renders silence until the next buffer arrives
       // (footgun 3). A stop to "reset" it is exactly what breaks resumption.
-      pump(true);
+      reusePausedCursor();
+      pump();
     },
 
     stopAfter(utterance) {
