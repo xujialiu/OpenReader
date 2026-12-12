@@ -114,3 +114,20 @@ it('keeps the omitted newline out of a mark spanning a preformatted passage (#51
   expect(Array.from(doc.getElementsByTagName('span'), span => span.textContent)).toEqual(['one', 'two', 'three']);
   expect(doc.getElementsByTagName('pre')[0].textContent).toBe('\ntwo');
 });
+
+it.each([
+  ['<p id="x]">hope</p>', '4[x]]', 'x]'],
+  ['<p id="x[1]">hope</p>', '4[x[1]]', 'x[1]'],
+  ['<p id="x]y"><em id="item[1]">hope</em></p>', '4[x]y]/2[item[1]]', 'item[1]'],
+])('keeps the complete ID in the displayed CFI for %s (#517)', async (body, path, id) => {
+  const doc = await sharedChapter('<p>hope</p>' + body, { cfi: 'epubcfi(/6/2[c]!/4/' + path + ',/1:0,/1:4)' });
+  const spans = doc.getElementsByTagName('span');
+  expect(spans.length).toBe(1);
+  expect(spans[0].parentNode).toBe(doc.getElementById(id));
+  expect(spans[0].textContent).toBe('hope');
+});
+
+it('still rejects a mismatched ID even when a bracket and the excerpt match (#517)', async () => {
+  await expect(sharedChapter('<p id="x[2]">hope</p>', { cfi: 'epubcfi(/6/2[c]!/4/2[x[1]],/1:0,/1:4)' }))
+    .rejects.toThrow(/located/);
+});

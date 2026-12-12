@@ -44,7 +44,8 @@ function endpoint(root: Element, path: string) {
   const terminal = /:(\d+)$/.exec(path);
   if (!terminal) return unresolved();
   let node: PathNode = root;
-  const steps = path.slice(0, terminal.index).matchAll(/\/(\d+)(?:\[([^\]]*)\])?/g);
+  // The bundled epub.js ends an ID assertion at the last ] within its step (#517).
+  const steps = path.slice(0, terminal.index).matchAll(/\/(\d+)(?:\[([^/]*)\])?(?=\/|$)/g);
   let consumed = 0;
   for (const step of steps) {
     if (consumed !== step.index) return unresolved();
