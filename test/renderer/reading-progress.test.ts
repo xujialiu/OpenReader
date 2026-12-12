@@ -38,6 +38,14 @@ it.each([
   ['overridden by inline display', '<style>.extra { display: none }</style>', 'style="display:block"', 90],
   ['important in the sheet', '<style>.extra { display: none !important }</style>', 'style="display:block"', 0],
   ['only hidden for print', '<style>@media print { .extra { display: none } }</style>', '', 90],
+  ['hidden outside print', '<style>@media not print { .extra { display: none } }</style>', '', 0],
+  ['hidden for only all', '<style media="only all">.extra { display: none }</style>', '', 0],
+  ['hidden by a non-print link', '<link rel="stylesheet" href="../css/book.css" media="NOT print"/>', '', 0],
+  ['hidden by a non-speech import', '<style>@import url("../css/book.css") not speech;</style>', '', 0],
+  ['not hidden on screen', '<style>@media not screen { .extra { display: none } }</style>', '', 90],
+  ['not hidden anywhere', '<style media="not all">.extra { display: none }</style>', '', 90],
+  ['dependent on viewport width', '<style media="not screen and (width: 400px)">.extra { display: none }</style>', '', 90],
+  ['in the second media query', '<style media="print, not print">.extra { display: none }</style>', '', 0],
 ] as const)('counts visible text consistently when display is %s (#390)', async (_, head, inline, expected) => {
   const book = bytesAsArchive(zip([
     { name: 'META-INF/container.xml', data: utf8('<container><rootfile full-path="book.opf"/></container>') },

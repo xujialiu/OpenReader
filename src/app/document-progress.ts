@@ -27,7 +27,7 @@ function workSlice() {
 
 const building = new Map<DocumentId, Promise<SectionLength[]>>();
 async function loadIndex(id: DocumentId) {
-  const directory = new Directory(Paths.cache, 'reading-lengths-v3');
+  const directory = new Directory(Paths.cache, 'reading-lengths-v4');
   const file = new File(directory, id + '.json');
   if (file.exists) {
     try {

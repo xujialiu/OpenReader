@@ -23,7 +23,14 @@ function displayDeclaration(nodes: List<CssNode>): Display | undefined {
 
 // The progress index is device-local and independent of window dimensions.
 function screenMedia(media: string): boolean {
-  return !media.trim() || media.split(',').some(query => /^(?:all|(?:only\s+)?screen)$/i.test(query.trim()));
+  return !media.trim() || media.split(',').some(query => {
+    // Negation applies to the entire query. Only evaluate queries with a
+    // media type alone, never the prefix of a viewport-dependent condition.
+    const type = /^(?:(not|only)\s+)?([a-z][\w-]*)$/.exec(query.trim().toLowerCase());
+    if (!type || ['and', 'or', 'not', 'only'].includes(type[2])) return false;
+    const matches = type[2] === 'all' || type[2] === 'screen';
+    return type[1] === 'not' ? !matches : matches;
+  });
 }
 
 function sheetRules(sheet: Sheet, read: ReadSheet, ancestors: Set<string>): Rule[] {
