@@ -7,6 +7,7 @@ import { DOCUMENT_ID_RULE, asDocumentId, createLocator, readingPositionAt, seria
 import { createFolderStore } from '../../src/core/folders';
 import { migrateDocumentIds, readLibrary, writeLibrary } from '../../src/app/library';
 import { useLibrary, type Library } from '../../src/app/use-library';
+import { libraryRows } from '../../src/app/library-search';
 
 const disk = vi.hoisted(() => ({
   files: new Map<string, string>(), readFailure: false, deviceFailure: false,
@@ -31,8 +32,8 @@ vi.mock('../../modules/open-reader-offline', () => ({ offlineNative: {
   writeJson: (uri: string, text: string) => { disk.files.set(uri, text); },
 } }));
 vi.mock('../../src/app/document', () => ({ indexImportContents: vi.fn(), identifyFile: disk.identify, keepFile: disk.keep }));
-vi.mock('../../src/app/display-names', () => ({
-  displayNames: () => ({ [`sha256:${'a'.repeat(64)}`]: 'Earlier name' }),
+vi.mock('../../src/app/display-names', async (original) => ({
+  ...await original<typeof import('../../src/app/display-names')>(),
   forgetDisplayName: disk.forgetName, saveDisplayName: disk.saveName,
 }));
 vi.mock('../../src/app/folder-storage', () => ({ openFolderStore: () => createFolderStore({
@@ -41,6 +42,7 @@ vi.mock('../../src/app/folder-storage', () => ({ openFolderStore: () => createFo
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const uri = 'file:///documents/library.json';
+const names = 'file:///documents/display-names.json';
 const rule = 'file:///documents/library-id-rule';
 const entry: LibraryEntry = {
   id: asDocumentId(`sha256:${'a'.repeat(64)}`)!, format: 'epub', publicationId: null, publicationIdSource: 'none',
@@ -64,10 +66,23 @@ beforeEach(() => {
   disk.files.clear(); disk.readFailure = false; disk.deviceFailure = false;
   disk.files.set('file:///documents/this-device', 'iPhone-test0001');
   disk.files.set(rule, DOCUMENT_ID_RULE);
+  disk.files.set(names, JSON.stringify({ version: 1, names: { [entry.id]: 'Earlier name' } }));
   disk.identify.mockReset(); disk.keep.mockReset().mockImplementation((_added, _source, _options, register) => register?.()); disk.forgetName.mockReset(); disk.saveName.mockReset(); disk.folderWrite.mockReset();
   disk.identify.mockResolvedValue({ filesId: entry.id, identity: entry, title: entry.title });
 });
 afterEach(async () => { await act(async () => { for (const tree of trees.splice(0)) tree.unmount(); }); });
+
+it('searches both the catalogue fallback and an intact explicit name after one damaged name (#508)', async () => {
+  const other = { ...entry, id: asDocumentId('sha256:' + 'b'.repeat(64))!, title: 'Original' };
+  disk.files.set(uri, serializeLibrary([entry, other]));
+  const before = JSON.stringify({ version: 1, names: { [entry.id]: 42, [other.id]: 'Saved title' } });
+  disk.files.set(names, before);
+  const { library } = await mount();
+  const search = (query: string) => libraryRows(library.folderSnapshot.tree, library.entries, null, query);
+  expect(search('Saved')).toMatchObject([{ entry: { id: other.id } }]);
+  expect(search('New Document')).toMatchObject([{ entry: { id: entry.id } }]);
+  expect(disk.files.get(names)).toBe(before);
+});
 
 describe('an unreadable Library is kept, not reinitialized (#233)', () => {
   it.each(cases)('%s: refuses every write without changing the original bytes', (kind, original) => {

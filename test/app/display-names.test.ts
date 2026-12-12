@@ -19,6 +19,17 @@ vi.mock('../../modules/open-reader-offline', () => ({ offlineNative: null }));
 beforeEach(() => { disk.files.clear(); });
 
 describe('display names', () => {
+  it('keeps unreadable rows through unrelated renames and removals until explicitly repaired (#508)', () => {
+    const damaged = { a: 42, b: { title: 'Wrong shape' }, c: ['Book'], d: '   ', e: null };
+    disk.files.set('display-names.json', JSON.stringify({ version: 1, names: { ...damaged, f: 'Saved' } }));
+    expect(displayNames()).toEqual({ f: 'Saved' });
+    saveDisplayName('g', 'Another');
+    forgetDisplayName('f');
+    expect(JSON.parse(disk.files.get('display-names.json')!).names).toEqual({ ...damaged, g: 'Another' });
+    saveDisplayName('a', 'Repaired');
+    expect(displayNames()).toEqual({ a: 'Repaired', g: 'Another' });
+  });
+
   it('forgetting one name keeps the others, in the same file format (#180)', () => {
     saveDisplayName('sha256:a', 'Emma');
     saveDisplayName('sha256:b', 'Persuasion');
