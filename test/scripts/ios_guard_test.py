@@ -18,6 +18,12 @@ def alive(pid):
     return result.returncode == 0 and result.stdout.strip() and not result.stdout.strip().startswith('Z')
 
 
+def publish_pid(path, expression):
+    # wait_file treats existence as readiness, including while the host is busy.
+    return (f'from pathlib import Path; pending=Path({str(path) + ".tmp"!r}); '
+            f'pending.write_text({expression}); pending.replace({str(path)!r})')
+
+
 class GuardTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -105,9 +111,9 @@ class GuardTests(unittest.TestCase):
         holder.terminate()
 
     def process_tree(self, timeout='2'):
-        pids = self.path / 'pids.json'
-        grandchild = 'import signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)'
-        code = f'import os,json,subprocess,sys,time; from pathlib import Path; p=subprocess.Popen([sys.executable,"-c",{grandchild!r}]); Path({str(pids)!r}).write_text(json.dumps([os.getpid(),p.pid])); time.sleep(60)'
+        ready = publish_pid(self.path / 'pids.json', 'json.dumps([os.getppid(), os.getpid()])')
+        grandchild = f'import json,os,signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); {ready}; time.sleep(60)'
+        code = f'import subprocess,sys,time; subprocess.Popen([sys.executable,"-c",{grandchild!r}]); time.sleep(60)'
         return self.spawn(self.command(code, '--timeout', timeout, '--record', str(self.path / 'result.json')))
 
     def test_timeout_stops_descendants_and_preserves_unrelated_process(self):
@@ -130,16 +136,16 @@ class GuardTests(unittest.TestCase):
         self.assertTrue(all(not alive(pid) for pid in pids))
 
     def test_normal_exit_also_reaps_leftover_background_children(self):
-        pid_file = self.path / 'background'
-        code = f'import subprocess,sys; from pathlib import Path; p=subprocess.Popen([sys.executable,"-c","import time; time.sleep(60)"]); Path({str(pid_file)!r}).write_text(str(p.pid))'
+        ready = publish_pid(self.path / 'background', 'str(p.pid)')
+        code = f'import subprocess,sys; p=subprocess.Popen([sys.executable,"-c","import time; time.sleep(60)"]); {ready}'
         job = self.spawn(self.command(code))
         pid = int(self.wait_file('background').read_text())
         self.assertEqual(job.wait(timeout=3), 0, job.stderr.read())
         self.assertFalse(alive(pid))
 
     def test_outer_timeout_also_stops_a_nested_guard_and_its_job(self):
-        pid_file = self.path / 'nested-pid'
-        inner_code = f'import os,time,signal; from pathlib import Path; signal.signal(signal.SIGTERM, signal.SIG_IGN); Path({str(pid_file)!r}).write_text(str(os.getpid())); time.sleep(60)'
+        ready = publish_pid(self.path / 'nested-pid', 'str(os.getpid())')
+        inner_code = f'import os,time,signal; signal.signal(signal.SIGTERM, signal.SIG_IGN); {ready}; time.sleep(60)'
         inner = self.command(inner_code, '--timeout', '30')
         job = self.spawn(self.command(f'import subprocess; raise SystemExit(subprocess.call({inner!r}))', '--timeout', '2'))
         pid = int(self.wait_file('nested-pid').read_text())
