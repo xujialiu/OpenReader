@@ -90,4 +90,4 @@ with verification, the fallback is that EPUB positions sync only between this
 app's own devices while settings continue to sync with the desktop. That is a
 retreat, not the starting design.
 
-The literal search scores matches for every distinct stored, composed and decomposed spelling together (#389). Each match keeps its span in the original paragraph so context can choose a later equivalent quotation and the renderer can mark those exact characters.
+The literal search ranks all canonically equivalent occurrences together (#389). Searching for the stored, fully composed and fully decomposed spellings missed a fourth case. In `One. Café déjà. Two. Cafe\u0301 déjà.` the last quotation combines two spellings, so only the earlier copy reached the context comparison. Search now compares the quotation and Block in NFC. If normalization changed the Block, one pass over its original grapheme clusters maps the winning offsets back to the text on the page. An endpoint inside a rewritten cluster with no reliable source coordinate leaves the search inconclusive.

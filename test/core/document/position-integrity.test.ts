@@ -8,6 +8,17 @@ import type { ReportedBlock } from '../../../src/renderer/messages';
 const locator = createLocator('epub', 'epubcfi(/6/2!/4/2)');
 const at = (text: string, n: number): Place => ({ text, locator: createLocator('epub', `epubcfi(/6/2!/4/${2 * n})`) });
 
+it('resumes the later sentence with both composed and decomposed accents (#389)', () => {
+  const text = 'One. Café déjà. Two. Cafe\u0301 déjà.';
+  const block: ReportedBlock = { id: '0.0', text, role: 'paragraph', section: 's.xhtml', sectionIndex: 0, cfi: 'epubcfi(/6/2!/4/2)' };
+  const utterances = segmentDocument([block], 'en');
+  expect(utterances).toHaveLength(4);
+  const span = utterances[3].spans[0];
+  const saved = readingPlaceAt(locator, text, span.start, span.end);
+  expect(resolveResume(saved, utterances, [block], { spine: 1, reported: new Set([0]) }))
+    .toMatchObject({ outcome: 'resumed', utterance: 3, agreement: 'exact' });
+});
+
 describe('a heading is not a substring of a longer word or number (#282)', () => {
   it.each([
     ['7', '1907'], ['Chapter 1', 'Chapter 10'], ['第1章', '第10章'],

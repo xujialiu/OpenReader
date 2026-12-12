@@ -106,6 +106,25 @@ describe('matchAnchor, when the text has moved', () => {
     expect(matchAnchor(anchor, text)).toMatchObject({ start, end: text.length, ambiguous: false });
   });
 
+  it.each(['ée\u0301.', '가나다.', 'Ångstro\u0308m.'])('maps mixed spelling %s to the original offsets (#389)', (phrase) => {
+    const before = `De\u0301but. ${phrase.normalize('NFC')} Two. `;
+    const text = before + phrase + ' More.';
+    const anchor = createTextAnchor(text, before.length, before.length + phrase.length);
+    expect(matchAnchor(anchor, text)).toMatchObject({
+      start: before.length, end: before.length + phrase.length, agreement: 'exact', ambiguous: false,
+    });
+    expect(matchAnchor({ ...anchor, prefix: '', suffix: '' }, text)?.ambiguous).toBe(true);
+  });
+
+  it('keeps a canonically equivalent word boundary and remaps aligned text as well (#389)', () => {
+    const text = '가네';
+    expect(matchAnchor(createTextAnchor(text, 2, 3), text)).toMatchObject({ start: 2, end: 3, agreement: 'exact' });
+    const target = 'Two  words.';
+    const prefix = 'Cafe\u0301. ';
+    expect(matchAnchor(createTextAnchor('Two words.', 0, 10), prefix + target))
+      .toMatchObject({ start: prefix.length, end: prefix.length + target.length - 1, agreement: 'aligned' });
+  });
+
   it('matches an NFD anchor against an NFC document', () => {
     const decomposed = 'Il a déjà vu la même chose. Rien de plus.';
     // An anchor built by hand rather than through createTextAnchor, which would

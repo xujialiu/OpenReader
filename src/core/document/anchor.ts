@@ -21,11 +21,10 @@
  * plugin has already been bitten once by an exact comparison against a document
  * that happened to be NFD, and the failure was silent.
  *
- * Matching is stricter than a single normal form, and deliberately so. The
- * character search tries the anchor in NFC **and** in NFD, which keeps every
- * offset a true offset into the text that was searched — normalising a copy of
- * the document would produce offsets into the copy, and the renderer builds its
- * `Range` from offsets into the real text. Below that, matching falls to the
+ * Matching searches NFC as well, so that even a mixture of composed and
+ * decomposed letters in one quotation takes part in context ranking. Only
+ * the winner needs its offsets mapped back into the renderer's original
+ * text. Below the character search, matching falls to the
  * token keys of `core/align.ts`, which are NFKC-folded: NFKC subsumes canonical
  * composition, so an NFD document and an NFC anchor fold to the same key
  * without either side being rewritten. NFC, NFD and NFKC are all measured
@@ -44,6 +43,7 @@
  * side. Nothing in this directory takes an Utterance index.
  */
 
+import { graphemeSegments } from 'unicode-segmenter/grapheme';
 import { alignedTokenSpans, tokenize } from '../align';
 import { boundedTokenSpans, occurrences } from './anchor-search';
 
@@ -168,6 +168,39 @@ export function matchAnchor(anchor: TextAnchor, text: string): AnchorMatch | nul
 /** Keeps inconclusive evidence distinct from absence when ranking other Blocks. */
 export function searchTextAnchor(anchor: TextAnchor, text: string): AnchorEvidence {
   if (!anchor.exact || !text) return null;
+  const normalized = normalizeAnchorText(text);
+  const match = searchNormalized({
+    exact: normalizeAnchorText(anchor.exact),
+    prefix: normalizeAnchorText(anchor.prefix),
+    suffix: normalizeAnchorText(anchor.suffix),
+  }, normalized);
+  if (!match || match === 'uncertain' || normalized === text) return match;
+  return originalSpan(text, match);
+}
+
+/** NFC preserves grapheme boundaries, but can change their UTF-16 offsets.
+ * Walk the original once up to the winner. Repeated hits need no offset map. */
+function originalSpan(text: string, match: AnchorMatch): AnchorEvidence {
+  let offset = 0;
+  let start: number | undefined;
+  for (const { segment, index } of graphemeSegments(text)) {
+    const normalized = normalizeAnchorText(segment);
+    const next = offset + normalized.length;
+    if (start === undefined && match.start < next) {
+      // A boundary inside a rewritten cluster has no safe source coordinate.
+      if (match.start !== offset && segment !== normalized) return 'uncertain';
+      start = index + match.start - offset;
+    }
+    if (start !== undefined && match.end <= next) {
+      if (match.end !== next && segment !== normalized) return 'uncertain';
+      return { ...match, start, end: index + segment.length - (next - match.end) };
+    }
+    offset = next;
+  }
+  return 'uncertain';
+}
+
+function searchNormalized(anchor: TextAnchor, text: string): AnchorEvidence {
   const tokens = tokenize(text);
 
   const prefixKeys = tokenize(anchor.prefix).map((token) => token.key);
@@ -241,30 +274,8 @@ interface Span {
   matched: number;
 }
 
-/**
- * Every place the quotation appears as characters: the anchor as stored, then
- * composed, then decomposed.
- *
- * Both normal forms are searched for rather than one of them being imposed on
- * the document, and that is the load-bearing choice. Normalising the text would
- * produce a *copy* of it, and every offset found would be an offset into the
- * copy — while the renderer builds its `Range` from offsets into the real text.
- * Searching for the other spelling instead keeps them true (ADR 0008).
- *
- * `createTextAnchor` writes NFC, so the second attempt only fires for an anchor
- * that came from somewhere else, and the third for an NFC anchor against a
- * document that happens to be NFD — the exact pair ADR 0008 records as having
- * failed silently once already.
- */
 function characterSpans(text: string, exact: string): Span[] {
-  const spans: Span[] = [];
-  const spellings = new Set([exact, exact.normalize('NFC'), exact.normalize('NFD')]);
-  for (const spelling of spellings) {
-    for (const start of occurrences(text, spelling)) {
-      spans.push({ start, end: start + spelling.length, matched: 1 });
-    }
-  }
-  return spans;
+  return Array.from(occurrences(text, exact), start => ({ start, end: start + exact.length, matched: 1 }));
 }
 
 const WORD_START = /^[\p{L}\p{M}\p{N}]/u;
