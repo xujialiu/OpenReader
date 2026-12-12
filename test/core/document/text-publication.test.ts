@@ -57,6 +57,16 @@ it('converts the explicitly chosen Big5 source without modifying its bytes', () 
   expect(bytes).toEqual(Uint8Array.of(0xa4, 0xa4, 0xa4, 0xe5));
 });
 
+it('lets the reader choose 山水 for an unmarked TXT that also decodes as UTF-8 (#489)', () => {
+  const bytes = Uint8Array.of(...strToU8('Chapter 1\n'), 0xc9, 0xbd, 0xcb, 0xae);
+  const original = bytes.slice();
+  const choice = textEncodingChoices(bytes).find(c => c.preview === 'Chapter 1\n山水');
+  expect(choice?.encoding).toBe('GB18030');
+  const files = unzipSync(generateTextEpub(bytes, 'txt', choice!.encoding, title, id));
+  expect(strFromU8(files['EPUB/part-1.xhtml'])).toContain('<p>山水</p>');
+  expect(bytes).toEqual(original);
+});
+
 it('keeps CommonMark structure, readable image alternatives and usable links across spine boundaries', () => {
   const source = [
     'My *book*', '=========', '', 'Jump [forward][target], [duplicate](#later-1), [中文](#%E4%B8%AD%E6%96%87).',

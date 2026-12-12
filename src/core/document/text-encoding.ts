@@ -44,25 +44,22 @@ function preview(text: string, at = 0): string {
   return (start ? '…' : '') + slice + (start + slice.length < text.length ? '…' : '');
 }
 
-/** A BOM or strict UTF-8 is decisive. Otherwise offer every readable legacy decoding. */
+/** A BOM is decisive. Unmarked Chinese text can also be valid UTF-8 (#489). */
 export function textEncodingChoices(bytes: Uint8Array): { encoding: string; preview: string }[] {
-  const bom = byteOrderMark(bytes);
-  if (bom) return [{ encoding: bom, preview: preview(readable(decode(bytes, bom))) }];
-  let utf8: string | undefined;
-  try { utf8 = decode(bytes, 'UTF-8'); } catch { /* Try the legacy encodings. */ }
-  if (utf8 !== undefined) return [{ encoding: 'UTF-8', preview: preview(readable(utf8)) }];
-
+  // All three unmarked encodings agree on ASCII, even for a whole novel.
+  const certain = byteOrderMark(bytes) ?? (bytes.every(byte => byte < 0x80) ? 'UTF-8' : undefined);
+  if (certain) return [{ encoding: certain, preview: preview(readable(decode(bytes, certain))) }];
   const choices: { encoding: Encoding; text: string }[] = [];
-  for (const encoding of legacy) {
-    try { choices.push({ encoding, text: readable(decode(bytes, encoding)) }); }
-    catch { /* Malformed bytes or non-text characters rule out this candidate. */ }
+  for (const encoding of ['UTF-8', ...legacy] as const) {
+    try {
+      const text = readable(decode(bytes, encoding));
+      if (!choices.some(choice => choice.text === text)) choices.push({ encoding, text });
+    } catch { /* Malformed bytes or non-text characters rule out this candidate. */ }
   }
   if (!choices.length) throw new Error('The file cannot be decoded as UTF-8, BOM-marked UTF-16, GB18030 or Big5.');
   let at = 0;
-  if (choices.length === 2) {
-    const [a, b] = choices;
-    if (a.text === b.text) return [{ encoding: a.encoding, preview: preview(a.text) }];
-    while (a.text[at] === b.text[at]) at++;
+  if (choices.length > 1) {
+    while (choices.every(choice => choice.text[at] === choices[0].text[at])) at++;
   }
   return choices.map(({ encoding, text }) => ({ encoding, preview: preview(text, at) }));
 }
