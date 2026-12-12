@@ -206,6 +206,32 @@ describe('createOpenAICompatibleProvider', () => {
     await provider(fetchImpl, { baseURL: 'http://localhost:8880/v1/' }).synthesize('Hi', opts);
     expect((fetchImpl as any).mock.calls[0][0]).toBe('http://localhost:8880/v1/audio/speech');
   });
+
+  it('puts discovery, speech and its fallback before the unchanged query (#500)', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(notFound())
+      .mockResolvedValueOnce(notFound())
+      .mockResolvedValueOnce(new Response(null, { status: 422 }))
+      .mockResolvedValueOnce(new Response(null, { status: 422 }))
+      .mockResolvedValueOnce(mp3())
+      .mockResolvedValueOnce(mp3())
+      .mockResolvedValueOnce(samples(0, 1));
+    const pcmRefusals = new Set<string>();
+    const at = (query: string) => createOpenAICompatibleProvider({
+      ...cfg, id: 'compatible', apiKey: '', keyRequired: false, baseURL: `https://fixture.invalid/api/V1/?${query}#note`,
+    }, { fetch, pcmRefusals });
+    const query = 'region=west%2Feast&mode=a+b&path=/v1';
+    await at(query).checkConnection!();
+    await at(query).synthesize('One', opts);
+    await at(query).synthesize('Two', opts);
+    await at('region=other').synthesize('Three', opts);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      ...['models', 'audio/voices', 'audio/speech', 'audio/speech', 'audio/speech', 'audio/speech']
+        .map(path => `https://fixture.invalid/api/v1/${path}?${query}`),
+      'https://fixture.invalid/api/v1/audio/speech?region=other',
+    ]);
+    expect([3, 4, 5, 6].map(i => formatOf(fetch, i))).toEqual(['pcm', 'mp3', 'mp3', 'pcm']);
+  });
 });
 
 // Many servers speak OpenAI's API with their own voices; the documented

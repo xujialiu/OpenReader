@@ -1,5 +1,5 @@
 import { base64ToBytes } from './audio';
-import { normalizeBaseURL } from './base-url';
+import { providerAddress } from './base-url';
 import { SynthesisError } from './errors';
 import { responseAudio, responseErrorText, responseJSON, throwIfAborted } from './response';
 import { askThroughServerErrors, ServerError } from './server-error';
@@ -173,7 +173,7 @@ export type OpenAICompatibleDeps = {
 
 export function createOpenAICompatibleProvider(cfg: OpenAICompatibleConfig, deps: OpenAICompatibleDeps): TTSProvider & Required<Pick<TTSProvider, 'listModels'>> {
   // Tolerates the SDK's `/v1` suffix and trailing slashes
-  const base = () => normalizeBaseURL(cfg.baseURL);
+  const { base, endpoint } = providerAddress(cfg.baseURL);
   const authHeaders = (): Record<string, string> => ({
     ...(cfg.headers ?? {}),
     ...(cfg.apiKey ? { Authorization: `Bearer ${cfg.apiKey}` } : {}),
@@ -190,20 +190,20 @@ export function createOpenAICompatibleProvider(cfg: OpenAICompatibleConfig, deps
    */
   const pcmRefusals = deps.pcmRefusals ?? sharedPcmRefusals;
   const pause = deps.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-  const server = () => `${cfg.id} ${base()} ${cfg.model}`;
+  const server = () => `${cfg.id} ${endpoint('')} ${cfg.model}`;
 
   async function get(path: string, signal?: AbortSignal): Promise<Response> {
     try {
-      return await deps.fetch(`${base()}${path}`, { headers: authHeaders(), signal });
+      return await deps.fetch(endpoint(path), { headers: authHeaders(), signal });
     } catch (e) {
       throwIfAborted(signal, cfg.label);
-      throw new SynthesisError('network', `Cannot reach ${base()}: ${e}`);
+      throw new SynthesisError('network', `Cannot reach ${base}: ${e}`);
     }
   }
 
   async function post(path: string, body: unknown, signal?: AbortSignal): Promise<Response> {
     try {
-      return await deps.fetch(`${base()}${path}`, {
+      return await deps.fetch(endpoint(path), {
         method: 'POST',
         headers: { ...authHeaders(), 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -212,7 +212,7 @@ export function createOpenAICompatibleProvider(cfg: OpenAICompatibleConfig, deps
     } catch (e) {
       throwIfAborted(signal, cfg.label);
       // Named as the Voice list names it, so the owner of a server of their own knows which to look at (#280)
-      throw new SynthesisError('network', `Cannot reach ${base()}: ${e}`);
+      throw new SynthesisError('network', `Cannot reach ${base}: ${e}`);
     }
   }
 
@@ -304,7 +304,7 @@ export function createOpenAICompatibleProvider(cfg: OpenAICompatibleConfig, deps
     if (response.ok) {
       let body: unknown = null;
       try {
-        body = await responseJSON(response, `${base()}/v1/audio/voices`, signal);
+        body = await responseJSON(response, `${base}/v1/audio/voices`, signal);
       } catch (error) {
         if (error instanceof SynthesisError) throw error;
         // Not JSON: the route exists but is something else; fall through
@@ -315,7 +315,7 @@ export function createOpenAICompatibleProvider(cfg: OpenAICompatibleConfig, deps
     if (response.status !== 404 && response.status !== 405) {
       // A missing listing route permits documented names. A gateway failure
       // does not: caching those names would prevent the next open retrying.
-      const what = `${base()}/v1/audio/voices`;
+      const what = `${base}/v1/audio/voices`;
       if (response.status >= 500) throw new SynthesisError('network', `${what}: HTTP ${response.status}`);
       throw statusError(response.status, what);
     }
@@ -328,7 +328,7 @@ export function createOpenAICompatibleProvider(cfg: OpenAICompatibleConfig, deps
    * JSON. A refused key is an error.
    */
   async function publishedModels(signal?: AbortSignal): Promise<string[] | null> {
-    const url = `${base()}/v1/models`;
+    const url = `${base}/v1/models`;
     const response = await get('/v1/models', signal);
     if (response.status === 404 || response.status === 405) return null;
     if (!response.ok) throw statusError(response.status, url);
@@ -352,10 +352,10 @@ export function createOpenAICompatibleProvider(cfg: OpenAICompatibleConfig, deps
   async function synthesisRouteAnswers(): Promise<void> {
     const route = cfg.route === 'chat' ? '/v1/chat/completions' : '/v1/audio/speech';
     const response = await post(route, {});
-    if (response.status === 401 || response.status === 403) throw statusError(response.status, `${base()}${route}`);
+    if (response.status === 401 || response.status === 403) throw statusError(response.status, `${base}${route}`);
     const page = response.ok && /text\/html/i.test(response.headers.get('Content-Type') ?? '');
     if (response.status === 404 || response.status === 405 || page) {
-      throw new SynthesisError('unknown', `${cfg.label}: nothing at ${base()} answers ${route} (HTTP ${response.status}${page ? ', a web page' : ''}). Check the Address.`);
+      throw new SynthesisError('unknown', `${cfg.label}: nothing at ${base} answers ${route} (HTTP ${response.status}${page ? ', a web page' : ''}). Check the Address.`);
     }
   }
 

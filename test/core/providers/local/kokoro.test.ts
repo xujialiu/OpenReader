@@ -78,6 +78,22 @@ describe('kokoroAdapter', () => {
     expect((fetchImpl as any).mock.calls[0][0]).toBe('http://localhost:8880/v1/audio/voices');
   });
 
+  it('preserves the query after the Voice, captioned and plain routes (#500)', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json({ voices: ['af_bella'] }))
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(pcmResponse(0, 1));
+    const base = 'https://fixture.invalid/proxy%20root';
+    const server = kokoroAdapter.create(base + '/v1/?region=west%2Feast#note', { fetch });
+    await server.listVoices();
+    await server.synthesize('One', opts);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      base + '/v1/audio/voices?region=west%2Feast',
+      base + '/dev/captioned_speech?region=west%2Feast',
+      base + '/v1/audio/speech?region=west%2Feast',
+    ]);
+  });
+
   it('posts to the captioned endpoint and decodes base64 audio', async () => {
     const fetchImpl = vi.fn(async () => Response.json({ audio: AUDIO_B64, timestamps: [] }));
     const result = await provider(fetchImpl).synthesize('Hello', opts);
