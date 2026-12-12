@@ -108,6 +108,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
   // Overlapping snapshots share a completion signal. Only the current revision
   // can release callers waiting for the purchase state.
   let checking: Promise<void> | null = null;
+  const awaitingSource: StoreTransaction[] = [];
   // A verified Unlock can release callers before the read returns its Trial.
   let updatesDuringRead: Map<string, StoreTransaction> | null = null;
   let finishChecking: (() => void) | null = null;
@@ -176,13 +177,22 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       // independent Trial from that same source can still add information.
       if (updatesDuringRead?.has(UNLOCK_PRODUCT) && !sameSource(source, nextSource)) return;
       const owned = answer.owned.filter((item) => PRODUCTS.some((id) => id === item.productId) && Number.isFinite(item.purchaseDate));
+      // An event that prompted this check predates the snapshot. Once its
+      // source matches, use it for omissions only (#546).
+      function reconcile(previous: PurchaseRecord): PurchaseRecord {
+        let known = previous;
+        for (const transaction of awaitingSource) {
+          if (sameSource(nextSource, transaction.source)) known = applyTransaction(known, transaction);
+        }
+        return mergeRecord(known, owned, answer.revoked);
+      }
       if (cached === undefined) {
         try {
           cached = deps.record.load();
         } catch (problem) {
           // A verified live entitlement can still authorize this session. The
           // full source record must be readable before any backup is replaced.
-          const live = mergeRecord(EMPTY_RECORD, owned, answer.revoked);
+          const live = reconcile(EMPTY_RECORD);
           if (!speaks(accessOf({ ...live, lockOn: true, now: deps.now() }))) throw problem;
           keep(live, null);
           return;
@@ -191,7 +201,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       // A verified live entitlement can authorize this run even if no app identity
       // is available. Nothing from such an unscoped read is persisted or inherited.
       if (!nextSource && !owned.length && (cached || record.unlocked || record.trialStartedAt !== null)) return unavailable();
-      let next = mergeRecord(prior(nextSource), owned, answer.revoked);
+      let next = reconcile(prior(nextSource));
       // Each intervening transaction supersedes only its own product (#460, #535).
       for (const update of updatesDuringRead?.values() ?? []) {
         if (sameSource(nextSource, update.source)) next = applyTransaction(next, update);
@@ -202,7 +212,10 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       log(`purchases could not be verified; the kept record is unchanged: ${String(problem)}`);
       return unavailable();
     } finally {
-      if (turn === revision) updatesDuringRead = null;
+      if (turn === revision) {
+        updatesDuringRead = null;
+        awaitingSource.length = 0;
+      }
     }
   }
 
@@ -239,7 +252,10 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
 
   function bought(transaction: StoreTransaction): void {
     const nextSource = parseSource(transaction.source);
-    if (!sameSource(source, nextSource)) updatesDuringRead = null;
+    if (!sameSource(source, nextSource)) {
+      updatesDuringRead = null;
+      awaitingSource.length = 0;
+    }
     const turn = updatesDuringRead ? revision : ++revision;
     try {
       updatesDuringRead?.set(transaction.productId, transaction);
@@ -398,8 +414,13 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       stopListening = store.listen((transaction) => {
         if (stopped || !PRODUCTS.some((id) => id === transaction.productId)) return;
         log(`transaction: ${transaction.productId} ${transaction.revoked ? 'revoked' : 'owned'}`);
-        if (verificationFailure !== 'unknown' && sameSource(source, parseSource(transaction.source))) bought(transaction);
-        else void refresh(); // An event from another source must not select that source by itself.
+        const incoming = parseSource(transaction.source);
+        if (verificationFailure !== 'unknown' && sameSource(source, incoming)) bought(transaction);
+        else {
+          // The event alone must never select a source, including at launch.
+          if (incoming) awaitingSource.push(transaction);
+          void refresh();
+        }
       });
       void refresh();
       void loadProducts();
@@ -462,6 +483,8 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       finishChecking?.();
       finishChecking = null;
       checking = null;
+      awaitingSource.length = 0;
+      updatesDuringRead = null;
       ++revision;
       stopListening?.();
       stopListening = null;

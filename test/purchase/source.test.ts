@@ -73,6 +73,44 @@ it('never authorizes a kept Unlock before the first source read finishes', async
   expect(controller.allowsSpeech()).toBe(true);
 });
 
+it.each([
+  { productId: UNLOCK_PRODUCT, revoked: false, purchaseDate: NOW, expected: 'unlocked' },
+  { productId: UNLOCK_PRODUCT, revoked: true, purchaseDate: NOW, expected: 'not-started' },
+  { productId: TRIAL_PRODUCT, revoked: false, purchaseDate: NOW, expected: 'trial' },
+  { productId: TRIAL_PRODUCT, revoked: false, purchaseDate: NOW - TRIAL_MS, expected: 'ended' },
+])('an early transaction leaves access $expected once an empty snapshot confirms its source (#546)', async ({
+  productId, revoked, purchaseDate, expected,
+}) => {
+  const cache = purchaseCache(SOURCE, { ...EMPTY_RECORD, unlocked: revoked });
+  const { controller, event, saved } = setup({ cache });
+  event({ productId, revoked, purchaseDate, source: SOURCE });
+  expect(controller.settled()).toBe(false);
+  expect(controller.allowsSpeech()).toBe(false);
+  expect(saved()).toBe(cache);
+  await controller.ready();
+  expect(controller.access().kind).toBe(expected);
+  expect(saved()?.record).toEqual({
+    unlocked: expected === 'unlocked',
+    trialStartedAt: productId === TRIAL_PRODUCT ? purchaseDate : null,
+  });
+});
+
+it('a later snapshot can revoke an early Unlock while preserving an early Trial (#546)', async () => {
+  const { controller, event } = setup({ snapshot: async () => ({ ...EMPTY, revoked: [UNLOCK_PRODUCT] }) });
+  event({ productId: TRIAL_PRODUCT, revoked: false, purchaseDate: NOW, source: SOURCE });
+  event({ productId: UNLOCK_PRODUCT, revoked: false, purchaseDate: NOW, source: SOURCE });
+  await controller.refresh();
+  expect(controller.access().kind).toBe('trial');
+});
+
+it('an early transaction cannot choose a source or unlock a different source (#546)', async () => {
+  const { controller, event, saved } = setup();
+  event({ productId: UNLOCK_PRODUCT, revoked: false, purchaseDate: NOW, source: FAKE_SOURCE });
+  await controller.ready();
+  expect(controller.access().kind).toBe('not-started');
+  expect(saved()).toEqual(purchaseCache(SOURCE, EMPTY_RECORD));
+});
+
 it('startup waits for the applicable snapshot when a foreground read supersedes it (#268)', async () => {
   const answers: ((value: StoreSnapshot) => void)[] = [];
   const { controller } = setup({ snapshot: () => new Promise(resolve => answers.push(resolve)) });
