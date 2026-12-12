@@ -557,6 +557,30 @@ describe('createSpeechifyProvider', () => {
     });
 
     // The route takes 2,000 characters at most (400 "Field input must not exceed 2000 characters", 2026-09-09)
+    it('sends no punctuation-only tail after a full request (#511)', async () => {
+      const first = '甲'.repeat(MAX_INPUT_CHARS);
+      const fetch = vi.fn(async (_url: string, init: RequestInit) => {
+        const input = JSON.parse(String(init.body)).input;
+        return input === first ? reply([]) : new Response(null, { status: 502 });
+      });
+      await expect(provider(fetch).synthesize(first + '。', AKARI)).resolves.toMatchObject({ audio: 'pcm', samples: pcm(4) });
+      expect(fetch).toHaveBeenCalledOnce();
+    });
+
+    it('keeps character offsets but adds no audio for a punctuation-only piece (#511)', async () => {
+      const separator = '_'.repeat(MAX_INPUT_CHARS);
+      const first = '甲'.repeat(MAX_INPUT_CHARS);
+      for (const prefix of ['', first]) {
+        const fetch = vi.fn(async (_url: string, init: RequestInit) =>
+          JSON.parse(String(init.body)).input === first ? reply([], pcm(24000)) : reply([['乙', 0, 1, 0, 100]], pcm(2400)));
+        const result = await provider(fetch).synthesize(prefix + separator + '乙', AKARI);
+        expect(fetch.mock.calls.map((_, i) => call(fetch, i).body.input)).toEqual(prefix ? [first, '乙'] : ['乙']);
+        const start = prefix ? 1 : 0;
+        const charStart = prefix.length + separator.length;
+        expect(result.timestamps).toEqual([{ start, end: start + 0.1, charStart, charEnd: charStart + 1 }]);
+      }
+    });
+
     it('splits an utterance over the cap, asks for PCM piece by piece, joins the samples and shifts the later words', async () => {
       const piece1 = 'First sentence. '.repeat(125); // 2,000 characters, the cap exactly
       const piece2 = 'Second sentence here.';

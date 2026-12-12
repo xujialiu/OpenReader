@@ -358,15 +358,15 @@ export function createSpeechifyProvider(cfg: SpeechifyConfig, deps: SpeechifyDep
     requireKey();
     const decoded = decodeSpeechifyVoice(voice);
     if (!decoded) throw new SynthesisError('unknown', `Unknown Speechify voice: ${voice}`);
-    // Nothing to say: no request, and no samples, which plays as a pause
-    if (!isSpeakable(text)) return { audio: 'pcm', samples: new Uint8Array(0), sampleRate: PCM_SAMPLE_RATE, note: 'no speakable text' };
+    // A hard cut can leave punctuation alone even when the Utterance is Speakable.
+    const pieces = splitForSpeechify(text).filter(piece => isSpeakable(piece.text));
+    if (!pieces.length) return { audio: 'pcm', samples: new Uint8Array(0), sampleRate: PCM_SAMPLE_RATE, note: 'no speakable text' };
     const model = modelForLocale(decoded.locale);
     const what = `Speechify ${model}`;
     const base = { voice_id: decoded.id, model, ...(decoded.locale === MULTILINGUAL ? {} : { language: decoded.locale }), audio_format: 'pcm', output_format: OUTPUT_FORMAT };
-    const pieces = splitForSpeechify(text);
 
     if (pieces.length === 1) {
-      const { reply, note } = await synthesizeOnce({ input: text, ...base }, what, signal);
+      const { reply, note } = await synthesizeOnce({ input: pieces[0].text, ...base }, what, signal);
       const bytes = audioBytes(reply, what);
       const format = str(reply.audio_format);
       // The reply names its own format, so there is nothing to sniff: PCM is
