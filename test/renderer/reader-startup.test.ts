@@ -7,6 +7,8 @@ import { strToU8, zipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 
 import { contentsOf, type NavigationEntry } from '../../src/core/document/contents';
+import { readDocumentNavigation } from '../../src/core/document/navigation';
+import { bytesAsArchive } from '../../src/core/document/zip';
 
 const require = createRequire(import.meta.url);
 const LIB = dirname(require.resolve('@epubjs-react-native/core/package.json'));
@@ -133,6 +135,33 @@ async function open(build: Build, file: string) {
 }
 
 for (const build of BUILDS) describe(`the installed ${build} Reader startup (#217)`, () => {
+  it('keeps the same image alternatives, chapter names and places as the archive in Contents (#503)', async () => {
+    const pack = opf('<itemref idref="c1"/>').replace('version="2.0"', 'version="3.0"')
+      .replace('</manifest>', '<item id="nav" href="toc.xhtml" properties="nav" media-type="application/xhtml+xml"/>' +
+        '<item id="art" href="art.svg" media-type="image/svg+xml"/></manifest>');
+    const nav = '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">' +
+      '<head><title>Guide</title></head><body><nav epub:type="toc"><ol>' +
+      '<li><span><img src="art.svg" alt="Volume One"/></span><ol>' +
+      '<li><a href="ch1.xhtml"><img src="art.svg" alt="Chapter 1"/></a></li>' +
+      '<li><a href="ch1.xhtml#two">Chapter <em><img src="art.svg" alt="2"/></em>' +
+      '<img src="art.svg" alt="" title="Rule"/>   &amp; more</a></li></ol></li>' +
+      '<li><a href="ch1.xhtml#three" title="Third"><img src="art.svg" alt=""/></a></li>' +
+      '<li><a href="ch1.xhtml#four" title="Tooltip">Fourth</a></li></ol></nav></body></html>';
+    const file = archive({
+      'META-INF/container.xml': CONTAINER, 'OEBPS/content.opf': pack, 'OEBPS/toc.xhtml': nav,
+      'OEBPS/art.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><title>Art</title></svg>',
+      'OEBPS/ch1.xhtml': CHAPTER.replace('<p>Hello.</p>', '<p>First</p><p id="two">Second</p><p id="three">Third</p><p id="four">Fourth</p>'),
+    });
+    const { book, posted } = await open(build, file);
+    expect(posted.some(event => event.type === 'onReady')).toBe(true);
+    const toc = posted.find(event => event.type === 'onNavigationLoaded')!.toc!;
+    const { rows } = contentsOf(toc, Array.from(book.spine.spineItems, item => item.href));
+    const { chapters } = readDocumentNavigation(bytesAsArchive(Buffer.from(file, 'base64')));
+    expect(chapters.map(c => c.title)).toEqual(['Volume One', 'Chapter 1', 'Chapter 2 & more', 'Third', 'Fourth']);
+    expect(rows.map(r => [r.label, r.depth, r.target, r.fragment]))
+      .toEqual(chapters.map(c => [c.title, c.depth, c.section, c.fragment]));
+  });
+
   it.each([
     ['caf%C3%A9.xhtml', 'caf%25C3%25A9.xhtml'],
     ['caf%25C3%25A9.xhtml', 'caf%C3%A9.xhtml'],
