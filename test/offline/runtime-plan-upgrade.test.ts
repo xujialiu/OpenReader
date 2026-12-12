@@ -400,3 +400,59 @@ it('retries an interrupted split on the next open without restarting the runtime
     store.close();
   }
 });
+
+it.each(['normal', 'read refusal', 'commit refusal'] as const)(
+  'refreshes image labels on an existing Download and preserves prepared audio — %s (#503)', async fault => {
+    const folder = mkdtempSync(join(process.cwd(), '.plan-upgrade-'));
+    const store = testCatalog();
+    const repo = new OfflineRepository(store.catalog, hostFiles(folder));
+    mock.repository = repo;
+    mock.open.mockClear();
+    mock.provider.mockClear();
+    const saved = { id: 'nav.0', title: 'Chapter', parent: null, depth: 0, section: 0, fragment: '' };
+    const task: DownloadTask = { id: 'paused', document, voice: full, chapters: [saved.id], state: 'paused', error: null, failed: [] };
+    const bytes = strToU8('Saved audio');
+    mock.epub = zipSync({
+      'META-INF/container.xml': strToU8('<container><rootfile full-path="package.opf"/></container>'),
+      'package.opf': strToU8('<package><manifest><item id="s" href="s.xhtml"/><item id="n" href="nav.xhtml" properties="nav"/></manifest><spine><itemref idref="s"/></spine></package>'),
+      'nav.xhtml': strToU8('<html xmlns:epub="http://www.idpf.org/2007/ops"><nav epub:type="toc"><ol><li><a href="s.xhtml">Chapter <img alt="One" src="one.png"/></a></li></ol></nav></html>'),
+      's.xhtml': strToU8('<html><body><p>First.</p></body></html>'),
+    });
+    async function open() {
+      vi.resetModules();
+      const rt = await import('../../src/offline/runtime');
+      rt.requestPlan(document, 'Book');
+      await vi.waitFor(() => expect(rt.indexingState(document)).toBeUndefined(), { interval: 1 });
+      expect(rt.preparationRequest()).toBeNull();
+      const title = rt.planOf(document)?.chapters[0].title;
+      expect((await repo.chapter(document, saved.id))?.title).toBe(title);
+      return title;
+    }
+    try {
+      await store.catalog.initialize();
+      await repo.savePlan(document, navigationPlan({ sections, chapters: [saved] }));
+      await repo.saveSection(document, 0, [{ ...saved, texts: ['First.'] }]);
+      await repo.saveClip(document, full, 'First.', { audio: 'encoded', bytes, mediaType: 'audio/mp4' }, () => true);
+      await store.catalog.saveTasks([task]);
+      const before = await repo.chapter(document, saved.id);
+      const members = () => store.connection.getAllAsync('SELECT * FROM memberships');
+      const keys = await members();
+      if (fault === 'read refusal') mock.open.mockImplementationOnce(() => { throw new Error('File unavailable'); });
+      if (fault === 'commit refusal') await store.connection.execAsync(`CREATE TRIGGER refuse_titles BEFORE INSERT ON state
+        WHEN NEW.name LIKE 'navigation-checked:%' BEGIN SELECT RAISE(ABORT,'Refused'); END`);
+      if (fault !== 'normal') expect(await open()).toBe('Chapter');
+      if (fault === 'commit refusal') await store.connection.execAsync('DROP TRIGGER refuse_titles');
+      expect(await open()).toBe('Chapter One');
+      expect(await open()).toBe('Chapter One');
+      expect(mock.open).toHaveBeenCalledTimes(fault === 'normal' ? 1 : 2);
+      expect(await repo.chapter(document, saved.id)).toEqual({ ...before, title: 'Chapter One' });
+      expect(await members()).toEqual(keys);
+      expect(await repo.tasks()).toEqual([task]);
+      expect((await repo.readClip(document, full, 'First.')).clip).toMatchObject({ bytes: Buffer.from(bytes) });
+      expect(mock.provider).not.toHaveBeenCalled();
+    } finally {
+      store.close();
+      rmSync(folder, { recursive: true, force: true });
+    }
+  },
+);

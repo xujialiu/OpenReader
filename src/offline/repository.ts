@@ -358,9 +358,9 @@ export class OfflineRepository {
   async plan(document: string): Promise<NarrationPlan | null> {
     return this.catalog.plan(documentKey(document));
   }
-  async savePlan(document: string, plan: NarrationPlan) {
+  async savePlan(document: string, plan: NarrationPlan, navigationChecked = false) {
     const key = documentKey(document);
-    await this.catalog.savePlan(key, plan);
+    await this.catalog.savePlan(key, plan, navigationChecked);
   }
   async chapter(document: string, id: string) {
     return this.catalog.chapter(documentKey(document), id);

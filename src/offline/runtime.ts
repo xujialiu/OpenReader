@@ -1552,6 +1552,24 @@ function epubPlan(document: string): NarrationPlan {
 
 async function upgradePlan(document: string, previous: NarrationPlan, repository: OfflineRepository) {
   const key = documentKey(document);
+  // Older named plans may be missing the words supplied by navigation
+  // images. Refresh labels once, without preparing or rekeying any audio.
+  if (!sectionOnly(previous)) {
+    if (!previous.sections || !previous.chapters.some(c => c.id.startsWith('nav.')) ||
+      await repository.catalog.navigationChecked(key)) return previous;
+    const fresh = epubPlan(document);
+    if (!sameSpine(previous.sections, fresh.sections)) return previous;
+    const byId = new Map(fresh.chapters.map(chapter => [chapter.id, chapter]));
+    const titles: Pick<Chapter, 'id' | 'title'>[] = [];
+    for (const old of previous.chapters) {
+      if (!old.id.startsWith('nav.')) continue;
+      const next = byId.get(old.id);
+      if (!next || next.section !== old.section || next.fragment !== old.fragment || next.parent !== old.parent) return previous;
+      if (next.title !== old.title) titles.push({ id: old.id, title: next.title });
+    }
+    await repository.catalog.recordNavigationChecked(key, titles);
+    return titles.length ? repository.plan(document) : previous;
+  }
   if (!await repository.catalog.uncheckedSectionPlan(key)) return previous;
   const recovered = epubPlan(document);
   if (sectionOnly(recovered)) {
@@ -1617,7 +1635,7 @@ async function loadPlan(
       if (retainedFallback.delete(document)) await chapterDeletion;
       const repository = await offlineRepository();
       let plan = await repository.plan(document);
-      if (plan && asDocumentId(document) && sectionOnly(plan)) {
+      if (plan && asDocumentId(document)) {
         try {
           plan = await upgradePlan(document, plan, repository);
         } catch (error) {
@@ -1629,8 +1647,7 @@ async function loadPlan(
         }
       } else if (!plan && title) {
         plan = epubPlan(document);
-        await repository.savePlan(document, plan);
-        if (sectionOnly(plan)) await repository.catalog.recordNavigationChecked(documentKey(document));
+        await repository.savePlan(document, plan, true);
         plan = await repository.plan(document);
       }
       if (plan) plans.set(document, plan);

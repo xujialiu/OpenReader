@@ -80,6 +80,11 @@ function writeTasks(tx: SqlSession, snapshot: string) {
   );
 }
 
+function markNavigationChecked(tx: SqlSession, document: string) {
+  return tx.runAsync(`INSERT OR REPLACE INTO state SELECT ?, '1'
+    WHERE EXISTS(SELECT 1 FROM plans WHERE document=?)`, `navigation-checked:${document}`, document);
+}
+
 export class OfflineCatalog {
   private writes: Promise<unknown> = Promise.resolve();
   constructor(private readonly db: SqlDatabase) {}
@@ -161,7 +166,7 @@ export class OfflineCatalog {
       document,
     );
   }
-  async savePlan(document: string, plan: NarrationPlan) {
+  async savePlan(document: string, plan: NarrationPlan, navigationChecked = false) {
     if (plan.chapters.some((chapter) => chapter.texts.length > 0))
       throw new Error(
         "Save prepared text and membership together through saveSection.",
@@ -197,6 +202,7 @@ export class OfflineCatalog {
         document,
         json,
       );
+      if (navigationChecked) await markNavigationChecked(tx, document);
     });
   }
   async plan(document: string): Promise<NarrationPlan | null> {
@@ -229,7 +235,11 @@ export class OfflineCatalog {
     };
   }
   replaceFallbackPlan(document: string, taskDocument: string, plan: NarrationPlan, rendered: ReadonlyMap<number, Chapter[]>) {
-    return this.write(tx => replaceFallback(tx, document, taskDocument, plan, rendered));
+    return this.write(async tx => {
+      const changes = await replaceFallback(tx, document, taskDocument, plan, rendered);
+      if (changes) await markNavigationChecked(tx, document);
+      return changes;
+    });
   }
   async uncheckedSectionPlan(document: string): Promise<boolean> {
     const rows = await this.db.getAllAsync(`SELECT 1 FROM plans WHERE document=?
@@ -238,8 +248,16 @@ export class OfflineCatalog {
       document, `navigation-checked:${document}`, document);
     return rows.length > 0;
   }
-  recordNavigationChecked(document: string) {
-    return this.write(tx => tx.runAsync("INSERT OR REPLACE INTO state VALUES(?, '1')", `navigation-checked:${document}`));
+  async navigationChecked(document: string): Promise<boolean> {
+    return (await this.db.getAllAsync('SELECT 1 FROM state WHERE name=?', `navigation-checked:${document}`)).length > 0;
+  }
+  recordNavigationChecked(document: string, titles: readonly Pick<Chapter, 'id' | 'title'>[] = []) {
+    return this.write(async tx => {
+      // Keep the old labels eligible for retry if either statement fails (#503).
+      if (titles.length) await tx.runAsync(`UPDATE chapters AS c SET title=j.value->>'title'
+        FROM json_each(?) AS j WHERE c.document=? AND c.id=j.value->>'id'`, JSON.stringify(titles), document);
+      await markNavigationChecked(tx, document);
+    });
   }
   async chapter(document: string, id: string): Promise<Chapter | null> {
     const [row] = await this.db.getAllAsync<
