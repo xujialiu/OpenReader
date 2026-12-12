@@ -111,10 +111,16 @@ export function moveHighlight(document: string, id: number, passage: Passage, ch
     { kind: 'move', mark, chapter, chapterKey });
 }
 
-export function removeHighlights(document: string, ids: readonly number[]): void {
+/** A chapter can join old passages while a removal alert is open. Even the
+ * same ID and range may now hold another passage's writing. */
+export function removeHighlights(document: string, marks: readonly SavedHighlight[]): void {
   const connection = db();
   connection.withTransactionSync(() => {
-    for (const id of ids) connection.runSync('DELETE FROM highlight WHERE document = ? AND id = ?', document, id);
+    for (const mark of marks) {
+      const result = connection.runSync('DELETE FROM highlight WHERE document = ? AND id = ? AND cfi = ? AND note IS ?',
+        document, mark.id, mark.cfi, mark.note);
+      if (!result.changes) throw new Error('The highlights changed. Select the passage again.');
+    }
   });
 }
 

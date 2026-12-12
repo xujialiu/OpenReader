@@ -40,11 +40,25 @@ function HighlightColours({ selected, choose, inline = false }: {
 
 function HighlightsList({ marks, close, browse, recolour, remove, undo, overlay }: {
   marks: readonly SavedHighlight[]; close(): void; browse(mark: SavedHighlight): void; recolour(id: number): void;
-  remove(ids: readonly number[], single: boolean): boolean; undo: ReactNode; overlay: ReactNode;
+  remove(rows: readonly SavedHighlight[], single: boolean): boolean; undo: ReactNode; overlay: ReactNode;
 }) {
   const borders = useBorders();
   const [selected, select] = useState<Set<string> | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const [previous, setPrevious] = useState(marks);
+  if (previous !== marks) {
+    setPrevious(marks);
+    // A joined passage can keep one of the checked IDs. It needs a fresh choice.
+    if (selected?.size) {
+      const current = new Map(marks.map(mark => [mark.id, mark]));
+      const kept = new Set(selected);
+      for (const mark of previous) {
+        const next = current.get(mark.id);
+        if (next?.cfi !== mark.cfi || next.note !== mark.note) kept.delete(String(mark.id));
+      }
+      select(kept);
+    }
+  }
   const ids = marks.map((mark) => String(mark.id));
   const sweep = useRowSweep<SavedHighlight>({
     ids, values: ids.map((id) => [id]), selected: selected ?? new Set(), enabled: !confirming,
@@ -57,7 +71,7 @@ function HighlightsList({ marks, close, browse, recolour, remove, undo, overlay 
   });
   const confirm = () => {
     if (!selected?.size) return;
-    const batch = Array.from(selected, Number);
+    const batch = marks.filter(mark => selected.has(String(mark.id)));
     setConfirming(true);
     Alert.alert(`Delete ${batch.length} highlight${batch.length === 1 ? '' : 's'}?`, undefined, [
       { text: 'Cancel', style: 'cancel', onPress: () => setConfirming(false) },
@@ -69,7 +83,7 @@ function HighlightsList({ marks, close, browse, recolour, remove, undo, overlay 
   };
   const menu = (mark: SavedHighlight) => Alert.alert('Highlight', mark.text, [
     { text: 'Recolour', onPress: () => recolour(mark.id) },
-    { text: 'Remove', style: 'destructive', onPress: () => remove([mark.id], true) },
+    { text: 'Remove', style: 'destructive', onPress: () => remove([mark], true) },
     { text: 'Cancel', style: 'cancel' },
   ]);
   const allSelected = selected?.size === marks.length;
@@ -214,15 +228,14 @@ export function SavedHighlights({ document, lookup, bridge, contents, anchors, l
     if (!edited) {
       writeSelection(location, undefined, colour);
     } else if (edited.colour === colour) {
-      change(() => { removeHighlights(document, [edited.id]); lookup.editHighlight(null); });
+      change(() => { removeHighlights(document, [edited]); lookup.editHighlight(null); });
     } else {
       change(() => colourHighlight(document, edited.id, colour));
     }
   };
-  const remove = (ids: readonly number[], single: boolean) => {
-    const one = single ? marks.find((mark) => mark.id === ids[0]) : null;
-    if (!change(() => removeHighlights(document, ids))) return false;
-    setRemoved(one ?? null);
+  const remove = (rows: readonly SavedHighlight[], single: boolean) => {
+    if (!change(() => removeHighlights(document, rows))) return false;
+    setRemoved(single ? rows[0] : null);
     return true;
   };
   const undo = removed ? <Action label="Undo remove" onPress={() => {
