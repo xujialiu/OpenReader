@@ -497,3 +497,24 @@ The record is `notes/NOTES_2026-11-02.md`, 19:09.
   viewport coordinates and compare it with the card in the same screenshot.
   Read the scroll extent again after the note appears.
 - **`ios_ready.py --metro` can miss a connected device when a renamed simulator keeps its pre-rename CDP `deviceName`.** During #478 installation (2026-12-06), `OpenReader3` (`4F054889-…`) was launched from its own UDID, its container plist held `RCT_jsLocation=127.0.0.1:8478`, its app fetched from 8478, and the same Metro listed the device as `OpenReader-416-417` while `xcrun simctl list` said `OpenReader3`. `ios_ready.py --metro` derives `OPENREADER_DEVICE` from `simctl`'s current name, so it answered `Expected one OpenReader debug target for OpenReader3; found 0 (connected: OpenReader-416-417)` even though the app was ready; the same CDP target answered `openreader-ios-ready` when selected by the stale CDP name. Fix: after a rename, correlate the explicit UDID launch, container plist, `simctl` listing, the actual Metro's `/json/list` name and the visible Settings version; use `OPENREADER_DEVICE=<advertised CDP name>` for CDP probes and record the mismatch instead of spending a recovery.
+- **XCUITest `doubleTap()` sends two touches but WebKit delivers one click (iOS 27.0, #555).** The page recorder saw
+  `touchstart`/`touchend` twice 66 ms apart followed by one `mousedown`/`mouseup`/`click`; the app therefore posts one
+  touch-tagged tap, not a pair, and with #555 ON the Reading does not move. Two separate deliberate taps spaced 200 ms
+  arrived 619 ms apart and produced two separate clicks, also not a pair. Verified 2026-12-12 on OpenReader2
+  (iPhone 17 Pro, iOS 27.0, 1.0.12 (57)-beta10-debug). Judge the pair from the page's posted taps (`openreader:tap`
+  with `touch.sequence/time`) and the Debug Log `[reading] seek to utterance N` instead of a native double-click made
+  by the test tool.
+- **Guard slot contention during long verification sessions (2026-12-12, #555).** Repeated probes hit exit 75
+  (`ios-slot BUSY`) from another checkout's lane many times. Use the supported bounded wait instead of retry loops:
+  `OPENREADER_IOS_WAIT_SECONDS=900 bash test/manual-test/kit/run-probe.sh …` (the runner takes the slot automatically),
+  or `python3 test/manual-test/kit/ios_guard.py run --wait 900 --timeout … -- bash /tmp/phase.sh`. Keep failed-attempt
+  logs; they are evidence of contention, not app failures.
+- **A failed probe run can leave the Reader closed, so the next reader tap fails with "The app never showed its
+  chrome" (2026-12-12, #555).** `run-probe.sh` terminates the target app on failure; `ReaderTouchProbe` then attaches
+  to a Library screen where `More actions` never exists. Fix: relaunch with `xcrun simctl launch SIMULATOR_UDID
+  top.xujialiu.openreader -RCT_jsLocation 127.0.0.1:8555`, reopen the Document through the harness `open`, then rerun
+  the probe. Keep the failed attempt and the relaunch in the same evidence folder.
+- **A lookup sheet opened by a long press stays up over the page and eats later taps (2026-12-12, #555).** The sheet's
+  own rows (Dictionary/Translate/Play US pronunciation) fill the tree; tapping `Sheet Grabber` only expands it.
+  Fix: drag the sheet closed with the bundled axe (`…/mobilebuildmcp/bundled/axe drag --udid UDID --start-x 200
+  --start-y 60 --end-x 200 --end-y 700`), then confirm the tree shows the Reader only before continuing taps.

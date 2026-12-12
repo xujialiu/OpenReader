@@ -16,8 +16,12 @@ import XCTest
 ///                          empty RCTMetroPort — pitfalls/metro.md)
 ///   OPENREADER_TOUCH_X / OPENREADER_TOUCH_Y  the point in app coordinates
 ///                          (points, the space ax.py tree prints), default 0/0
-///   OPENREADER_TOUCH_MODE  `tap` (default) or `press`
+///   OPENREADER_TOUCH_MODE  `tap` (default), `press`, or `double`
 ///   OPENREADER_PRESS_SECONDS  press duration for `press` (default 1.0)
+///
+/// `double` is the real XCUITest double tap (two contacts one gesture); #555
+/// verification found WebKit delivers one click for it, which the app treats
+/// as one touch-tagged tap, so a pair cannot be made this way on this input.
 ///
 /// The running app is brought to the foreground without a cold launch when it
 /// is already running (`activate()`), so `simctl launch`'s pinned
@@ -45,10 +49,13 @@ final class ReaderTouchProbe: XCTestCase {
     if mode == "press" {
       let seconds = Double(env["OPENREADER_PRESS_SECONDS"] ?? "1.0") ?? 1.0
       coordinate.press(forDuration: seconds)
+    } else if mode == "double" {
+      coordinate.doubleTap()
     } else {
       coordinate.tap()
     }
     print("READERTOUCH mode=\(mode) at=(\(x), \(y))")
+    print("READERTOUCH gesture done")
     Thread.sleep(forTimeInterval: 3) // let a started reading report itself
     let tree = XCTAttachment(string: app.debugDescription)
     tree.name = "tree-after-touch"
