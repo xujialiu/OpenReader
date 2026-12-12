@@ -3,9 +3,10 @@ import { describe, expect, it } from 'vitest';
 import { readDocumentCover } from '../../../src/core/document/cover';
 import { bytesAsArchive } from '../../../src/core/document/zip';
 
-function epub(packageXml: string, imageName = 'OPS/images/cover.png', packageName = 'OPS/package.opf', root = packageName) {
+function epub(packageXml: string, options: { imageName?: string; packageName?: string; root?: string; prologue?: string } = {}) {
+  const { imageName = 'OPS/images/cover.png', packageName = 'OPS/package.opf', root = packageName, prologue = '' } = options;
   return zipSync({
-    'META-INF/container.xml': strToU8('<container><rootfiles><rootfile full-path="' + root + '" media-type="application/oebps-package+xml"/></rootfiles></container>'),
+    'META-INF/container.xml': strToU8(prologue + '<container><rootfiles><rootfile full-path="' + root + '" media-type="application/oebps-package+xml"/></rootfiles></container>'),
     [packageName]: strToU8(packageXml),
     [imageName]: new Uint8Array([137, 80, 78, 71]),
     'OPS/large-chapter.xhtml': strToU8('not needed for the cover'.repeat(20000)),
@@ -24,16 +25,32 @@ describe('local EPUB covers', () => {
     expect(readDocumentCover(bytesAsArchive(bytes))).toEqual({ extension: 'png', bytes: new Uint8Array([137, 80, 78, 71]) });
   });
   it('resolves an EPUB 2 metadata reference and escaped relative paths', () => {
-    const bytes = epub('<package><metadata><meta name="cover" content="art"/></metadata><manifest><item id="art" href="../Pictures/my%20cover.png" media-type="image/png"/></manifest></package>', 'Pictures/my cover.png');
+    const bytes = epub('<package><metadata><meta name="cover" content="art"/></metadata><manifest><item id="art" href="../Pictures/my%20cover.png" media-type="image/png"/></manifest></package>', { imageName: 'Pictures/my cover.png' });
     expect(readDocumentCover(bytesAsArchive(bytes))?.extension).toBe('png');
   });
   it.each(['OPS/Edition 100%.opf', 'OPS/Edition%20100%25.opf'])('reads the Cover through package reference %s (#474)', root => {
     const bytes = epub('<package><manifest><item properties="cover-image" href="images/cover.png" media-type="image/png"/></manifest></package>',
-      'OPS/images/cover.png', 'OPS/Edition 100%.opf', root);
+      { packageName: 'OPS/Edition 100%.opf', root });
     expect(readDocumentCover(bytesAsArchive(bytes))).toEqual({ extension: 'png', bytes: new Uint8Array([137, 80, 78, 71]) });
   });
   it('returns no cover for documents without one', () => {
     expect(readDocumentCover(bytesAsArchive(epub('<package><manifest/></package>')))).toBeNull();
+  });
+  it.each([
+    ['<!DOCTYPE package>', ''],
+    ['', '<?xml version="1.0"?>\n<!DOCTYPE   container  >\n'],
+  ])('keeps a Cover with bare XML declarations %s %s (#510)', (pack, container) => {
+    const xml = '<package><manifest><item properties="cover-image" href="images/cover.png" media-type="image/png"/></manifest></package>';
+    const bytes = epub(pack + xml, { prologue: container });
+    expect(readDocumentCover(bytesAsArchive(bytes))).toEqual({ extension: 'png', bytes: new Uint8Array([137, 80, 78, 71]) });
+  });
+  it.each([
+    '<!DOCTYPE package SYSTEM "urn:example:external">',
+    '<!DOCTYPE package [<!ELEMENT package ANY>]>',
+    '<!DOCTYPE package [<!ENTITY cover "test">]>',
+  ])('still refuses Cover metadata with %s (#510)', declaration => {
+    const bytes = epub(declaration + '<package><manifest/></package>');
+    expect(() => readDocumentCover(bytesAsArchive(bytes))).toThrow('document type');
   });
   it('does not follow remote cover addresses', () => {
     expect(() => readDocumentCover(bytesAsArchive(epub('<package><manifest><item properties="cover-image" href="https://example.com/art.png" media-type="image/png"/></manifest></package>')))).toThrow('inside its document');

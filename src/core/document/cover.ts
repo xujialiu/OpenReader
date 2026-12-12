@@ -12,7 +12,8 @@ const elements = (doc: XmlDocument, local: string): XmlElement[] =>
 
 function xml(bytes: Uint8Array): XmlDocument {
   const text = decodeEpubText(bytes);
-  if (/<!DOCTYPE|<!ENTITY/i.test(text)) throw new Error('Cover metadata contains a document type.');
+  // A bare root name is valid EPUB XML. Keep external identifiers and internal subsets out (#510).
+  if (/<!DOCTYPE(?!\s+[\w.:-]+\s*>)|<!ENTITY/i.test(text)) throw new Error('Cover metadata contains a document type.');
   return new DOMParser({ onError: (level, message) => { if (level !== 'warning') throw new Error(message); } })
     .parseFromString(text, 'application/xml');
 }
