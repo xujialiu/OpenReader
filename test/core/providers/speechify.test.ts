@@ -293,6 +293,15 @@ describe('createSpeechifyProvider', () => {
       ]);
     });
 
+    it('places lowercase Greek words ending in final sigma on uppercase Speech Text (#490)', async () => {
+      const fetchImpl = async () => reply([['οδος', 0, 4, 0, 200], ['ας', 5, 7, 200, 400]], pcm(12000));
+      const result = await provider(fetchImpl).synthesize('ΟΔΟΣ ΑΣ', { ...GEORGE, voice: 'el-GR/fixture' });
+      expect(result.timestamps).toEqual([
+        { start: 0, end: 0.2, charStart: 0, charEnd: 4 },
+        { start: 0.2, end: 0.4, charStart: 5, charEnd: 7 },
+      ]);
+    });
+
     it('omits the timestamps, with a note, when the reply carries no chunks — the English model given another language', async () => {
       const fetchImpl = vi.fn(async () => reply([]));
       const result = await provider(fetchImpl).synthesize('文献', GEORGE);

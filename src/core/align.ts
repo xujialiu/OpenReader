@@ -1,3 +1,4 @@
+import { caseFold } from 'unicode-case-folding';
 import type { Timestamp } from './providers/types';
 
 export type TimedWord = {
@@ -269,9 +270,11 @@ export function alignWords(words: TimedWord[], sourceText: string): AlignReport 
     for (const key of keys) items.push({ word: w, key, start: word.start, end: word.end });
   });
   const tokenItems = items.filter((item) => item.key !== null);
+  // Lowercasing alone leaves ς/σ and ß/ss distinct. Fold the comparison
+  // keys only, since an expansion must never move the original UTF-16 spans.
   const pairs = pairTokens(
-    tokenItems.map((item) => item.key as string),
-    source.map((t) => t.key),
+    tokenItems.map((item) => caseFold(item.key as string)),
+    source.map((t) => caseFold(t.key)),
   );
 
   const report: AlignReport = { timestamps: [], paired: 0, bridged: 0, dropped: 0 };

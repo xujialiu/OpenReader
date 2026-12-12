@@ -54,6 +54,23 @@ describe('alignWordsToText', () => {
     expect(out[0]).toMatchObject({ charStart: 0, charEnd: 3 });
   });
 
+  it.each([
+    ['ΟΔΟΣ ΑΣ', 'οδος ας'],
+    ['Straße weiß', 'STRASSE WEISS'],
+    ['STRASSE WEISS', 'Straße weiß'],
+  ])('keeps the original spans and times when the Provider changes the case of %s (#490)', (text, reply) => {
+    const result = alignWords(spoken(reply.split(' ')), text);
+    expect(result).toMatchObject({ paired: 2, bridged: 0, dropped: 0 });
+    expect(result.timestamps).toEqual([
+      { start: 0, end: 0.1, charStart: 0, charEnd: text.indexOf(' ') },
+      { start: 0.1, end: 0.2, charStart: text.indexOf(' ') + 1, charEnd: text.length },
+    ]);
+  });
+
+  it('keeps a dotless i distinct from an ordinary i (#490)', () => {
+    expect(alignWordsToText(spoken(['ı']), 'I')).toEqual([]);
+  });
+
   it('bridges a word the source spells differently onto the text between its neighbors', () => {
     const out = alignWordsToText(
       [
