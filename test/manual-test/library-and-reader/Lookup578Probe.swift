@@ -140,7 +140,7 @@ final class Lookup578Probe: XCTestCase {
 
     // 3. The second word, with the first drawer already open. No dismissal in
     // between: the change happens on the open sheet.
-    press(first, name: "second while first open")
+    press(second, name: "second while first open")
     answerLookupConsent()
     let changed = waitFor({
       self.drawerOpen() && self.sheetWord() != firstWord && self.sheetWord() != nil
