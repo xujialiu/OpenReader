@@ -37,7 +37,7 @@ import { debugLog, shortId } from '../debug/debug-log';
 import { prioritizeRecheck, setReadingPlays } from '../offline/runtime';
 
 import { openDocument, type OpenDocument } from './document';
-import { ReadingView } from './reading-view';
+import { ReadingView, type SamplePage } from './reading-view';
 import { useShell } from './routes';
 import { selectSavedVoice, selectVoice } from './settings';
 import { samePlace } from './sync-items';
@@ -54,11 +54,10 @@ export interface HeldReading {
   buffering: boolean;
   /** Whether the player is shown in full, and the navigation bar with it (#67). */
   chrome: boolean;
-  /**
-   * Where the Reading's contents list marks, or null before the view has said:
-   * where the download drawer marks and opens (#88, #212).
-   */
+  /** The speech cursor, even when the page is being browsed elsewhere. */
   place: ReadingSpineItem | null;
+  /** Before speech, only the foreground page can locate the Download mark. */
+  samplePage?: SamplePage;
 }
 
 export interface ReadingHandle {
@@ -117,7 +116,7 @@ export function ReadingHost({ children }: { children: ReactNode }) {
    * just started has said nothing yet, and the one before it was unmounted with
    * its last word still here.
    */
-  const [live, setLive] = useState<{ id: DocumentId | null; playing: boolean; buffering: boolean; chrome: boolean; place: ReadingSpineItem | null }>(
+  const [live, setLive] = useState<Pick<HeldReading, 'playing' | 'buffering' | 'chrome' | 'place' | 'samplePage'> & { id: DocumentId | null }>(
     { id: null, playing: false, buffering: false, chrome: true, place: null },
   );
   const [barHeight, setBarHeight] = useState(0);
@@ -274,11 +273,11 @@ export function ReadingHost({ children }: { children: ReactNode }) {
     [openedId],
   );
   const onSection = useCallback(
-    (place: ReadingSpineItem | null) =>
+    (place: ReadingSpineItem | null, samplePage?: SamplePage) =>
       setLive((was) =>
         was.id === openedId
-          ? (was.place === place ? was : { ...was, place })
-          : { id: openedId, playing: false, buffering: false, chrome: true, place },
+          ? (was.place === place && was.samplePage === samplePage ? was : { ...was, place, samplePage })
+          : { id: openedId, playing: false, buffering: false, chrome: true, place, samplePage },
       ),
     [openedId],
   );
@@ -304,6 +303,7 @@ export function ReadingHost({ children }: { children: ReactNode }) {
             buffering: mine && live.buffering,
             chrome: mine ? live.chrome : true,
             place: mine ? live.place : null,
+            samplePage: mine && held.shown ? live.samplePage : undefined,
           }
         : null,
       show,

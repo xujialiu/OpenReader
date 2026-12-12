@@ -2,6 +2,7 @@ import { createElement, type ReactNode } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
 import { DownloadContent } from '../../src/app/download-sheet';
+import type { ReadingSpineItem } from '../../src/core/document/contents';
 import type { Chapter, DownloadTask, OfflineVoice } from '../../src/offline/model';
 import { tapChapter } from '../../src/offline/pausing';
 import { narrationIdentity } from '../../src/offline/narration-voice';
@@ -65,6 +66,43 @@ const switchVoice = (view: ReactTestRenderer) => view.root.findAll((node) => Str
 /** The button whose words are `label`. */
 const pressable = (view: ReactTestRenderer, label: string) => view.root.findAll((node) => String(node.type) === 'Pressable')
   .find((node) => node.findAll((child) => String(child.type) === 'DrawerRowText' && child.props.children === label).length)!;
+
+it('opens at the visible fragment on a late page reply and keeps the selection (#574)', async () => {
+  const voice: OfflineVoice = { provider: 'azure', voice: 'v', label: 'Voice' };
+  mock.chapters = ['First', 'Second', 'Third'].map((title, at) => ({
+    id: title, title, parent: null, depth: 0, texts: [title], section: at < 2 ? 0 : 1, fragment: title,
+  }));
+  let reply!: (place: ReadingSpineItem | null) => void;
+  const samplePage = vi.fn((receive: typeof reply) => { reply = receive; });
+  let tree!: ReactTestRenderer;
+  const render = (place: ReadingSpineItem | null) => createElement(DownloadContent, {
+    document: 'book', title: 'Book', voice, place, samplePage, manage: false, onManage: vi.fn(), onSelectAll: vi.fn(),
+  });
+  const list = () => tree.root.find(node => node.props.openAt !== undefined);
+  const row = (name: string) => tree.root.findByProps({ id: name }).findByProps({ accessibilityRole: 'checkbox' });
+  try {
+    await act(async () => { tree = create(render(null)); });
+    const before = list();
+    expect(before.props.openAt).toBeNull();
+    expect(samplePage).toHaveBeenCalledTimes(1);
+    await act(async () => { row('First').props.onPress(); });
+    await act(async () => { reply({
+      sectionIndex: 0, block: 4, anchorsBySection: new Map([[0, new Map([['First', 0], ['Second', 4]])]]),
+    }); });
+    expect(row('Second').props.accessibilityLabel).toContain('being read');
+    expect(row('First').props.accessibilityState.checked).toBe(true);
+    const measured = list();
+    expect(measured.props.openAt).toBe(1);
+    expect(measured).not.toBe(before);
+    await act(async () => tree.update(render({ sectionIndex: 1, block: 0 })));
+    expect(row('Third').props.accessibilityLabel).toContain('being read');
+    expect(list()).toBe(measured);
+    expect(samplePage).toHaveBeenCalledTimes(1);
+  } finally {
+    if (tree) await act(async () => tree.unmount());
+    mock.chapters = [];
+  }
+});
 
 it.each([false, true])('reopens Download after a deletion error only if the plan was removed, committed=%s (#486)', async (committed) => {
   const onManage = vi.fn();

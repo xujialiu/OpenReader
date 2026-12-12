@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { ReaderScreen } from '../../src/app/reader-screen';
 
-const held = vi.hoisted(() => ({ current: { id: 'book', chrome: true, opened: true }, show: vi.fn(), left: vi.fn(), setBarHeight: vi.fn() }));
+const held = vi.hoisted(() => ({ current: { id: 'book', chrome: true, opened: true, samplePage: vi.fn() }, show: vi.fn(), left: vi.fn(), setBarHeight: vi.fn() }));
 const theme = vi.hoisted(() => ({ colors: { background: '#111114' } }));
 vi.mock('@react-navigation/native', () => ({ useTheme: () => theme }));
 vi.mock('../../modules/open-reader-window', () => ({ WindowTraitsObserver: 'WindowTraitsObserver' }));
@@ -96,7 +96,7 @@ describe('More actions participates in the native bar arrangement (#362)', () =>
     }
   });
 
-  it('closes More actions when the same Reader route opens another Document (#421)', async () => {
+  it('drops More actions and its page measurement when opening another Document (#421, #574)', async () => {
     const navigation = { setOptions: vi.fn() };
     const screen = (id: string) => createElement(ReaderScreen, { route: { params: { id } }, navigation } as never);
     const more = () => Object.assign({}, ...navigation.setOptions.mock.calls.map(([options]) => options))
@@ -107,10 +107,12 @@ describe('More actions participates in the native bar arrangement (#362)', () =>
       await act(async () => more());
       await act(async () => view.update(screen('book')));
       expect(view.root.find(ofType('ReaderActions')).props.document).toBe('book');
+      expect(view.root.find(ofType('ReaderActions')).props.samplePage).toBe(held.current.samplePage);
       await act(async () => view.update(screen('other')));
       expect(view.root.findAll(ofType('ReaderActions'))).toHaveLength(0);
       await act(async () => more());
       expect(view.root.find(ofType('ReaderActions')).props.document).toBe('other');
+      expect(view.root.find(ofType('ReaderActions')).props.samplePage).toBeUndefined();
       await act(async () => view.update(screen('book')));
       expect(view.root.findAll(ofType('ReaderActions'))).toHaveLength(0);
     } finally { await act(async () => view.unmount()); }

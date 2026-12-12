@@ -101,6 +101,9 @@ const POSITION_INTERVAL_MS = 10_000;
 const PAGE_RESTARTS = 3;
 const PAGE_RESTART_WINDOW_MS = 60_000;
 
+/** A one-shot measurement, only needed if Download has no speech cursor (#574). */
+export type SamplePage = (receive: (place: ReadingSpineItem | null) => void) => void;
+
 export interface ReadingViewProps {
   highlightList?: boolean;
   closeHighlights?(): void;
@@ -187,7 +190,7 @@ export interface ReadingViewProps {
    * It changes when the reading enters another spine item or, in a file several
    * chapters share, another chapter, and not at every sentence.
    */
-  onSection(place: ReadingSpineItem | null): void;
+  onSection(place: ReadingSpineItem | null, samplePage?: SamplePage): void;
 }
 
 /**
@@ -557,23 +560,18 @@ export function ReadingView({
     };
   }, [sleepSlept]);
 
-  /**
-   * The place shared with Now Playing and Download: the section the **reading** is in, or the last
-   * one the renderer put on the page when nothing has been read yet. The second is
-   * coarser and is said to be — it is the page's answer, not the voice's — and it is
-   * better than opening the list at the top of a two-thousand-chapter book.
-   */
-  const at = status.section ?? status.rendered?.index ?? null;
+  // The last rendered section can be prefetched well below the viewport.
+  // In the absence of a speech cursor Download samples the page on open.
+  const at = status.section;
   /**
    * The same, with what tells apart the rows of a file that several share
    * (#212): where the page says each Contents fragment there starts, and the
    * Block the reading is in, moved back to the first Block of its chapter
    * (`anchoredStart`), which gives the same answer and changes only when the
-   * reading crosses into another chapter. No Block for the page's answer: a
-   * section on the page is not a sentence in it.
+   * reading crosses into another chapter.
    */
   const anchors = at === null ? null : status.anchors.get(at) ?? null;
-  const settled = anchors && status.section === at && status.block !== null ? anchoredStart(anchors, status.block) : null;
+  const settled = anchors && status.block !== null ? anchoredStart(anchors, status.block) : null;
   const readingPlace = useMemo<ReadingSpineItem | null>(
     () => (at === null ? null : { sectionIndex: at, block: settled, anchorsBySection: status.anchors }),
     [at, settled, status.anchors],
@@ -581,7 +579,13 @@ export function ReadingView({
   const contentsPlace = useMemo(() => visiblePlace
     ? { ...visiblePlace, anchorsBySection: status.anchors } : null,
   [visiblePlace, status.anchors]);
-  useEffect(() => { onSection(readingPlace); }, [readingPlace, onSection]);
+  const measurePage = reading.bridge.contentsPlace;
+  const samplePage = useCallback<SamplePage>(receive => {
+    measurePage(place => receive(place && { ...place, anchorsBySection: status.anchors }));
+  }, [measurePage, status.anchors]);
+  useEffect(() => {
+    onSection(readingPlace, shown && !readingPlace ? samplePage : undefined);
+  }, [readingPlace, shown, samplePage, onSection]);
 
   /**
    * The Contents rows that carry the Downloaded check (#134), counted in the

@@ -228,6 +228,47 @@ describe('a Drawer of the Reader, open when the Reader is left (#214)', () => {
   });
 });
 
+describe('the chapter used by Download before any speech (#574)', () => {
+  it('reports no speech cursor for a preloaded section and measures the visible passage on request', async () => {
+    world.visiblePlace = { sectionIndex: 0, block: 0 };
+    const sample = vi.fn(world.sample);
+    world.sample = sample;
+    let tree!: ReactTestRenderer;
+    await act(async () => { tree = create(createElement(ReadingHost, null, createElement(Reader))); });
+    try {
+      await settle();
+      await act(async () => { world.page!.onDocument!({ spine: 2, hrefs: ['s0.xhtml', 's1.xhtml'] }); });
+      await act(async () => { world.page!.onBlocks!(BLOCKS, { index: 0, href: 's0.xhtml', spine: 2 }); });
+      await act(async () => { world.page!.onAnchors!(0, new Map([['c0', 0], ['c1', 2]])); });
+      const next = BLOCKS.map((b, i) => ({ ...b, id: `1.${i}`, section: 's1.xhtml', sectionIndex: 1 }));
+      await act(async () => { world.page!.onBlocks!(next, { index: 1, href: 's1.xhtml', spine: 2 }); });
+      await settle();
+      expect(held()?.place).toBeNull();
+      expect(sample).not.toHaveBeenCalled();
+      const receive = vi.fn();
+      held()!.samplePage!(receive);
+      expect(receive).toHaveBeenLastCalledWith(expect.objectContaining({ sectionIndex: 0, block: 0 }));
+      expect(receive.mock.lastCall![0].anchorsBySection.get(0).get('c1')).toBe(2);
+      world.visiblePlace = { sectionIndex: 1, block: 2 };
+      held()!.samplePage!(receive);
+      expect(receive).toHaveBeenLastCalledWith(expect.objectContaining({ sectionIndex: 1, block: 2 }));
+      expect(held()?.place).toBeNull();
+      expect(held()?.playing).toBe(false);
+    } finally { await act(async () => tree.unmount()); }
+  });
+
+  it.each([true, false])('keeps the speech cursor while browsing with playing=%s', async running => {
+    const tree = await playing();
+    try {
+      if (!running) await act(async () => { world.player!.onPause(); });
+      world.visiblePlace = { sectionIndex: 1, block: 0 };
+      await act(async () => { world.page!.onFollowing!(false); });
+      expect(held()?.place?.sectionIndex).toBe(0);
+      expect(held()?.samplePage).toBeUndefined();
+    } finally { await act(async () => tree.unmount()); }
+  });
+});
+
 describe('the chapter marked when Contents opens (#383)', () => {
   it.each([{ sectionIndex: 0, block: 2 }, { sectionIndex: 1, block: 0 }])(
     'waits for the visible block and marks the chapter at $sectionIndex.$block', async (place) => {

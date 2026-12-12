@@ -6,6 +6,7 @@ import { chapterTextCount, descendants, NETWORK_WAIT_MESSAGE, speaks, type Chapt
 import * as downloads from '../offline/runtime';
 import { inFishModel, withFishModel } from '../offline/narration-voice';
 import { useShell } from './routes';
+import type { SamplePage } from './reading-view';
 import { PROVIDER_LABELS } from './settings';
 import { ChoiceMenu, INK, useAccent, useBorders } from './controls';
 import { DownloadRing } from './download-ring';
@@ -63,8 +64,9 @@ const stateLine = (task: DownloadTask) => task.state === 'done' ? chapterCount(t
  * there is none: the row it names is marked, and the list opens at it (#88,
  * #212).
  */
-export function DownloadContent({ document, title, voice, place, manage, onManage, onSelectAll, onVoice }: {
+export function DownloadContent({ document, title, voice, place, samplePage, manage, onManage, onSelectAll, onVoice }: {
   document: string; title: string; voice: OfflineVoice; place: ReadingSpineItem | null;
+  samplePage?: SamplePage;
   manage: boolean;
   /** Go to Manage (`true`), or back to Download. */
   onManage(open: boolean): void;
@@ -127,7 +129,14 @@ export function DownloadContent({ document, title, voice, place, manage, onManag
   const sweep = useSweep({ shown: visible, chapters, collapsed, choosable: eligibleIds, selected }, setSelected);
   // Found among Download's rows even in Manage, which marks it only if it
   // lists it: its nearest listed row would be another chapter.
-  const here = readingChapter(rows, place);
+  const [visiblePlace, setVisiblePlace] = useState<ReadingSpineItem | null>(null);
+  useEffect(() => {
+    if (place || visiblePlace || !samplePage) return;
+    let active = true;
+    samplePage(answer => { if (active && answer) setVisiblePlace(answer); });
+    return () => { active = false; };
+  }, [place, visiblePlace, samplePage]);
+  const here = readingChapter(rows, place ?? visiblePlace);
   const hereIndex = here === null ? -1 : visible.findIndex((c) => c.id === here);
 
   // The header's Select all, whose press always reads the rows as they are now.
@@ -318,7 +327,8 @@ export function DownloadContent({ document, title, voice, place, manage, onManag
       <Text style={styles.secondary}>{state?.error ?? 'Loading contents…'}</Text>
       {state?.state === 'failed' ? <Pressable onPress={() => downloads.requestPlan(document, title)}><Text style={link}>Try again</Text></Pressable> : null}
     </View> : <GestureDetector gesture={sweep.gesture}>
-      <DrawerList {...sweepList} listRef={sweepRef} data={visible} openAt={hereIndex > 0 ? hereIndex : null} style={styles.list}
+      {/* openAt is read on mount. Only the first page reply can reposition the list. */}
+      <DrawerList key={visiblePlace ? 'measured' : 'initial'} {...sweepList} listRef={sweepRef} data={visible} openAt={hereIndex > 0 ? hereIndex : null} style={styles.list}
         keyExtractor={(c) => c.id} renderItem={({ item }) => chapterRow(item)}
         ListEmptyComponent={!manage ? <Text style={[styles.secondary, styles.empty]}>No readable text in this document.</Text> : undefined} />
     </GestureDetector>}

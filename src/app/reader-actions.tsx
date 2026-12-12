@@ -13,6 +13,7 @@ import { Drawer, DrawerChevron, DrawerFooter, DrawerRow, DrawerRowText, DrawerSc
 import { DownloadContent } from './download-sheet';
 import { HighlightPage } from './highlight-section';
 import { useHeldReading } from './reading-host';
+import type { SamplePage } from './reading-view';
 import { RenameAlert } from './rename-alert';
 import { useMovePage } from './folder-actions';
 import { useShell } from './routes';
@@ -80,18 +81,18 @@ function chooseShareFormat(source: Exclude<DocumentFormat, 'epub'>): Promise<Doc
  * note written and the drawer open, with the failure under the rows, as a
  * failed Share is. Cancel writes nothing and leaves the menu as it was.
  */
-export function ReaderActions({ document, onClose, onDelete, onSelect, onHighlights, appearance = false, movable = false, debugNote = false }: { document: DocumentId; onClose(): void; onDelete?(): void; onSelect?(): void; onHighlights?(): void; appearance?: boolean; movable?: boolean; debugNote?: boolean }) {
+export function ReaderActions({ document, onClose, onDelete, onSelect, onHighlights, samplePage, appearance = false, movable = false, debugNote = false }: {
+  document: DocumentId; onClose(): void; onDelete?(): void; onSelect?(): void; onHighlights?(): void;
+  samplePage?: SamplePage; appearance?: boolean; movable?: boolean; debugNote?: boolean;
+}) {
   const { library, settings, setSettings } = useShell();
   const entry = library.entries.find((e) => e.id === document);
   const reading = useHeldReading();
   const held = reading.current;
-  /**
-   * Where Download marks and opens (#88): where this Document's Reading has its
-   * contents list mark, when there is one and it has said, so the two drawers
-   * agree (#212); otherwise the section of the place it was left at, which names
-   * a spine item and no finer.
-   */
-  const place = (held?.id === document ? held.place : null) ?? placeOf(entry?.position ?? null);
+  // Download follows speech. Before the first sentence the open Reader can
+  // measure its page. Library actions still use the stored position (#574).
+  const current = held?.id === document ? held : null;
+  const place = current?.place ?? (samplePage ? null : placeOf(entry?.position ?? null));
   const [page, setPage] = useState<Page>('menu');
   const [renaming, setRenaming] = useState(false);
   const [sharing, setSharing] = useState(false);
@@ -164,7 +165,7 @@ export function ReaderActions({ document, onClose, onDelete, onSelect, onHighlig
     {page === 'fonts' ? <FontList appearance={settings.appearance} onChange={onAppearance} /> : null}
     {page === 'highlight' ? <HighlightPage appearance={settings.appearance} onChange={onAppearance} /> : null}
     {/* One element for both pages, so the selection and the list's place survive going to Manage and back. */}
-    {page === 'download' || page === 'manage' ? <DownloadContent document={document} title={entry.title} voice={voice} place={place}
+    {page === 'download' || page === 'manage' ? <DownloadContent document={document} title={entry.title} voice={voice} place={place} samplePage={samplePage}
       manage={page === 'manage'} onManage={(open) => setPage(open ? 'manage' : 'download')} onSelectAll={setSelectAll}
       onVoice={(next) => reading.chooseVoice(next.provider, next.voice)} /> : null}
     {renaming ? <RenameAlert name={entry.title} onCancel={() => setRenaming(false)}
