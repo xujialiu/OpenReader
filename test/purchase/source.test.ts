@@ -4,7 +4,7 @@ import { createFakeStore, FAKE_PRODUCTS, FAKE_SOURCE, FAKE_UNLOCKED, fakeStateFo
 import { PRODUCTS, TRIAL_MS, TRIAL_PRODUCT, UNLOCK_PRODUCT } from '../../src/purchase/products';
 import { createPurchases, type Purchases } from '../../src/purchase/purchases';
 import { EMPTY_RECORD } from '../../src/purchase/record';
-import type { Store, StoreSnapshot, StoreTransaction } from '../../src/purchase/store';
+import type { Store, StorePurchase, StoreSnapshot, StoreTransaction } from '../../src/purchase/store';
 
 const SOURCE = { environment: 'production', appTransactionId: 'owner' } as const;
 const EMPTY: StoreSnapshot = { source: SOURCE, owned: [], revoked: [] };
@@ -278,6 +278,50 @@ it('a new verified purchase carries its signed date and source, without relying 
   expect(await controller.startTrial()).toBe(true);
   expect(saved()?.record.trialStartedAt).toBe(date);
   expect(saved()?.source).toEqual(SOURCE);
+});
+
+it.each(['rejected', 'unscoped'])('an older %s check cannot lock a newly purchased Trial (#545)', async result => {
+  const purchase = Promise.withResolvers<StorePurchase>();
+  const check = Promise.withResolvers<StoreSnapshot>();
+  let first = true;
+  const { controller } = setup({
+    snapshot: () => first ? Promise.resolve(EMPTY) : check.promise,
+    store: { purchase: () => purchase.promise },
+  });
+  await controller.ready();
+  first = false;
+  const press = controller.startTrial();
+  await new Promise(resolve => setImmediate(resolve));
+  const foreground = controller.refresh();
+  const date = NOW - 5000;
+  purchase.resolve({ outcome: 'purchased', transaction: {
+    productId: TRIAL_PRODUCT, purchaseDate: date, revoked: false, source: SOURCE,
+  } });
+  expect(await press).toBe(true);
+  if (result === 'rejected') check.reject(new Error('offline'));
+  else check.resolve({ ...EMPTY, source: null });
+  await foreground;
+  expect(controller.access()).toEqual({ kind: 'trial', endsAt: date + TRIAL_MS });
+  expect(controller.canStartSpeech()).toBe(true);
+  // A new check has no intervening proof. It cannot reuse the previous Trial.
+  await controller.refresh();
+  expect(controller.access().kind).toBe('unavailable');
+});
+
+it('a Trial update keeps speech available without claiming Restore verified the Unlock (#545)', async () => {
+  const check = Promise.withResolvers<StoreSnapshot>();
+  let first = true;
+  const { controller, event, asked } = setup({ snapshot: () => first ? Promise.resolve(EMPTY) : check.promise });
+  await controller.ready();
+  first = false;
+  const restore = controller.restore();
+  await new Promise(resolve => setImmediate(resolve));
+  event({ productId: TRIAL_PRODUCT, purchaseDate: NOW, revoked: false, source: SOURCE });
+  check.reject(new Error('offline'));
+  expect(await restore).toBe(false);
+  expect(asked).toEqual(['verification']);
+  expect(controller.canStartSpeech()).toBe(true);
+  expect(await controller.askForSpeech()).toBe(true);
 });
 
 it('an older asynchronous read cannot overwrite a newer verified purchase', async () => {

@@ -102,7 +102,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
   }
   let record: PurchaseRecord = EMPTY_RECORD;
   let source: PurchaseSource | null = null;
-  let verificationFailed = false;
+  let verificationFailure: 'unknown' | 'trial-only' | null = null;
   let revision = 0;
   let stopped = false;
   // Overlapping snapshots share a completion signal. Only the current revision
@@ -121,8 +121,12 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
   const listeners = new Set<() => void>();
   const notify = () => { for (const listener of [...listeners]) listener(); };
 
-  const access = (): Access => deps.lockOn && verificationFailed ? { kind: 'unavailable' }
-    : accessOf({ lockOn: deps.lockOn, unlocked: record.unlocked, trialStartedAt: record.trialStartedAt, now: deps.now() });
+  function access(): Access {
+    const current = accessOf({ lockOn: deps.lockOn, unlocked: !verificationFailure && record.unlocked,
+      trialStartedAt: record.trialStartedAt, now: deps.now() });
+    if (!verificationFailure || (verificationFailure === 'trial-only' && current.kind === 'trial')) return current;
+    return { kind: 'unavailable' };
+  }
 
   function prior(nextSource: PurchaseSource | null): PurchaseRecord {
     if (sameSource(source, nextSource)) return record;
@@ -131,10 +135,10 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
   }
 
   function keep(next: PurchaseRecord, nextSource: PurchaseSource | null): void {
-    const changed = verificationFailed || !sameRecord(next, record) || !sameSource(source, nextSource);
+    const changed = verificationFailure !== null || !sameRecord(next, record) || !sameSource(source, nextSource);
     record = next;
     source = nextSource;
-    verificationFailed = false;
+    verificationFailure = null;
     if (nextSource && (savePending || !cached || !sameSource(cached.source, nextSource) || !sameRecord(cached.record, next))) {
       cached = purchaseCache(nextSource, next);
       try {
@@ -155,7 +159,10 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
   }
 
   function unavailable(): void {
-    verificationFailed = true;
+    // An older failed check cannot invalidate a live Trial received during it.
+    // Restore still lacks an answer about the Unlock (#460, #545).
+    const trial = updatesDuringRead?.get(TRIAL_PRODUCT);
+    verificationFailure = trial && !trial.revoked && sameSource(source, trial.source) ? 'trial-only' : 'unknown';
     notify();
   }
 
@@ -225,7 +232,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
     notify();
     void readSnapshot(turn).then(() => settleVerification(turn));
     await waitForVerification();
-    return !stopped && !verificationFailed;
+    return !stopped && !verificationFailure;
   }
 
   const canStartSpeech = () => !deps.lockOn || read && checking === null && speaks(access());
@@ -331,7 +338,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       log('locked, and not asked away from the screen');
       return false;
     }
-    if (verificationFailed && !(await refresh())) {
+    if (verificationFailure && !(await refresh())) {
       if (!stopped && ask.canAsk()) await ask.unavailable('verification');
       return false;
     }
@@ -391,7 +398,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       stopListening = store.listen((transaction) => {
         if (stopped || !PRODUCTS.some((id) => id === transaction.productId)) return;
         log(`transaction: ${transaction.productId} ${transaction.revoked ? 'revoked' : 'owned'}`);
-        if (!verificationFailed && sameSource(source, parseSource(transaction.source))) bought(transaction);
+        if (verificationFailure !== 'unknown' && sameSource(source, parseSource(transaction.source))) bought(transaction);
         else void refresh(); // An event from another source must not select that source by itself.
       });
       void refresh();
@@ -408,7 +415,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
     allowsSpeech: () => speaks(access()),
     canStartSpeech,
     price: () => unlockPrice(products),
-    unavailable: () => failedProducts || verificationFailed,
+    unavailable: () => failedProducts || verificationFailure !== null,
     async askForSpeech() {
       if (!deps.lockOn) return true;
       // A remote press never waits for verification or for a foreground question.
@@ -434,7 +441,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
         if (stopped) return false;
         const state = access().kind;
         if (state === 'unlocked' || state === 'off') return true;
-        if (!read || cached === undefined || state === 'unavailable') {
+        if (!read || cached === undefined || verificationFailure || state === 'unavailable') {
           await ask.unavailable('verification');
           return false;
         }
