@@ -236,3 +236,16 @@ migration and default-16 observations belong to that earlier implementation.
 On a portrait iPhone, open Kanski Chapter 16 at Figure 16.1. Set Margins to 5% and record the available width, body padding, image width and caption width. In Appearance, toggle **Remove book indents** below Margins. The image and caption should extend to the text margins, the body padding should retain its previous value, and turning the switch off should restore both widths. Reopen the app with the switch on and check it in another Document.
 
 For list depth, use six numbered or bulleted lists nested inside one another. Relative to the outermost list, their content starts at 0, 8, 16, 24, 24 and 24 CSS pixels. Check that the markers keep their original types. Check a paragraph in a table cell and a preformatted code block for their original alignment, and a fixed-layout page for its original placement.
+
+### Paragraphs with the switch on (#483)
+
+With the Debug app and its Metro connected, generate the one-chapter EPUB and import it through the [walkthrough harness](../README.md#real-books). Open **The Last Ferry**, paused, with Font Size 24 and Line Spacing 1.25×. Run the probe before and after each native switch touch and read the matching HX PROBE answer in the Debug Log.
+
+```sh
+npx tsx test/manual-test/fixtures/paragraph-spacing-fixture.ts OUTPUT_DIRECTORY
+node test/manual-test/kit/hx.cjs SIMULATOR_UDID '{}' --code-file test/manual-test/settings/paragraph-spacing-probe.js
+```
+
+At a 30px line height, the four gaps in the prose should go from 0, 15, 30, 60 to 30, 30, 30, 60 CSS pixels. The two margins inside the quotation collapse to 12px with the switch off and the gap reaches 30px when on. Verse, list and caption gaps stay at zero. With the switch still on, change Line Spacing to 1.5× and then Original. Both give a 36px line in this fixture. Turn the switch off and check for the original gaps and first-line indent. Capture the same passage with the switch off and on.
+
+The probe measures the distance between consecutive content boxes. It cannot prove that a touch reached the switch, that every unmarked line of verse is identifiable, or that a highlight still paints.

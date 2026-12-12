@@ -296,7 +296,8 @@ _Avoid_: machine id, device id, host name
 
 **Appearance**:
 How the text of a document is set: which font it is shown in, its font size,
-its line spacing, its margins, its text alignment and its highlight colours. What a Word Lookup or Text Translation was
+its line spacing, its margins, whether it keeps its indents, its text
+alignment and its highlight colours. What a Word Lookup or Text Translation was
 asked about, and what it found, are set in the same font and font size, because
 they are read as part of the reading. The app's own words around them, its
 buttons, rows and notes, are not. It belongs to the owner rather than to a
@@ -323,9 +324,9 @@ internal indents, such as those on quotations and lists, come on top when Remove
 _Avoid_: padding, gutter, side space, inset, page margin
 
 **Remove book indents**:
-An Appearance choice that brings indented content out to the reader’s Margins.
-Nested lists keep a small step between levels. The choice applies to the
-Documents on this device.
+An Appearance choice for Documents on this device that brings indented
+content out to the reader’s Margins and uses space between paragraphs to
+mark where the next one begins. Nested lists keep a small step between levels.
 _Avoid_: zero margins, flatten pages
 
 **Text Alignment**:

@@ -19,6 +19,7 @@ npx tsx test/manual-test/fixtures/NAME.ts OUTPUT_DIRECTORY
 - `stat-line-fixture.ts`: short lines, for the Fish language hint and brackets
   (#23, #25).
 - `alignment-fixture.ts`: every alignment a book uses (#32).
+- `paragraph-spacing-fixture.ts`: The Last Ferry, with known gaps, a quotation and protected content ([recipe](../settings/margins.md#paragraphs-with-the-switch-on-483)).
 - `sized-fixtures.ts`: two books that set their own text sizes (#17).
 - `scroll-fixture.ts`: a long contents page and tall chapters, for fast
   scrolling (#34).

@@ -86,7 +86,8 @@
  * because a `::highlight()` rule has to live in the document it styles, and one
  * attribute on each element the Document itself centres or sets to the right,
  * so that the owner's Text Alignment can pass over it (ADR 0034). Line Spacing
- * also preserves book leading on the roots of excluded content. None changes any text — an
+ * also preserves book leading on the roots of excluded content. Remove book
+ * indents fills short gaps between prose paragraphs. None changes any text — an
  * Appearance change rewrites the element's contents and renumbers nothing, so
  * no Block's text, offset, span or CFI moves.
  *
@@ -104,7 +105,7 @@ import { BROWSING_SOURCE } from './browsing';
 import { EPUB_GUARDS_SOURCE } from './epub-guards';
 import { BAKED_LINE_POSITION, BAKED_SCROLLING, GLIDE_SOURCE } from './glide';
 import { DEFAULT_HIGHLIGHT_COLOURS, type HighlightColours, readHighlightColours, rgba } from './highlight-colours';
-import { REMOVE_BOOK_INDENTS_CSS } from './book-indents';
+import { PARAGRAPH_SPACING_SOURCE, REMOVE_BOOK_INDENTS_CSS } from './book-indents';
 import { DEFAULT_MARGIN, type MarginSetting, marginCssValue } from './margins';
 import type { HighlightMessage } from './messages';
 import { BLOCKS_MESSAGE, DOCUMENT_MESSAGE, FOLLOWING_STATE_MESSAGE, PROBLEM_MESSAGE, RENDERER_MESSAGE, SELECTION_MESSAGE, TAP_MESSAGE } from './messages';
@@ -346,8 +347,8 @@ const HEADING_ALIGNMENT_CSS = ['start', 'left', '-webkit-left', 'justify']
  * on each section's `body` as inline styles, and an inline style without
  * `!important` loses to this one, so the owner's padding replaces the twelfth.
  * The body's side margins go to 0 as well, so a Document that declares its own
- * with `!important` still does not add to the owner's. Nothing inside the body
- * is touched: a Document's indents for quotations and lists come on top.
+ * with `!important` still does not add to the owner's. Remove book indents
+ * separately controls the indents and paragraph gaps inside the body.
  *
  * Line Spacing adds a unitless line-height on prose. Original omits the rule.
  * The font is looked up in
@@ -1831,6 +1832,7 @@ ${constants}
     }
   }
 
+${PARAGRAPH_SPACING_SOURCE}
   function ensureStyle(doc) {
     /* One element per document: the ::highlight() rules and the owner's
        Appearance are the same stylesheet because they have to live in the
@@ -1854,6 +1856,7 @@ ${constants}
     if (style.textContent !== wanted) {
       style.textContent = wanted;
       preserveBookLeading(doc, style.sheet);
+      spaceParagraphs(doc, maps.get(doc));
     }
   }
 
@@ -2304,6 +2307,7 @@ ${constants}
       });
     }
     maps.set(contents.document, map);
+    spaceParagraphs(contents.document, map);
     if (savedMarks.length) drawSaved(contents);
     bySection.set(index, ids);
     var anchors = anchorsOf(contents.document, found);
