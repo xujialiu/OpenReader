@@ -525,7 +525,9 @@ verified ownership, preserving the FB22556883 protection.
 
 A failed local purchase-file read is retried during verification. While the backup remains unreadable, a verified live entitlement can sustain speech for the session. An empty store reply leaves verification unavailable. The controller keeps explicit purchases and refunds by verified source and product until it can read the backup and reconcile the other records (#459, #548). The native atomic JSON writer preserves the last complete record on a failed save. The next verification retries that save even if the entitlement is unchanged (#543, #549).
 
-A transaction received before source verification contributes only after the source matches. The snapshot takes precedence for products it reports (#546). During a same-source snapshot each newer transaction updates its own product. An Unlock refund still allows the pending check to supply a valid Trial. A verified Trial can remain active if the older check fails, while Restore still lacks an answer about an Unlock (#460, #535, #545).
+A transaction received before source verification contributes only after the source matches. If verification fails, times out or cannot identify the source, the controller keeps the last pending transaction per product and source in memory. An empty response without a source leaves access unavailable while those transactions are pending. The next verified snapshot discards unmatched events and takes precedence for products it reports (#546).
+
+During a same-source snapshot each newer transaction updates its own product. An Unlock refund still allows the pending check to supply a valid Trial. A verified Trial can remain active if the older check fails, while Restore still lacks an answer about an Unlock (#460, #535, #545).
 
 A Settings Unlock press waits for verification even when the product price has already loaded (#461). Before starting a transaction, the controller checks that the offer in the alert still applies. An Unlock confirmed while the Trial alert is open can satisfy the original press without a new purchase (#542).
 

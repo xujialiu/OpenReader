@@ -111,6 +111,84 @@ it('an early transaction cannot choose a source or unlock a different source (#5
   expect(saved()).toEqual(purchaseCache(SOURCE, EMPTY_RECORD));
 });
 
+it.each([
+  { productId: UNLOCK_PRODUCT, revoked: false, expected: 'unlocked' },
+  { productId: UNLOCK_PRODUCT, revoked: true, expected: 'not-started' },
+  { productId: TRIAL_PRODUCT, revoked: false, expected: 'trial' },
+])('keeps an early transaction through a failed verification until its source confirms $expected (#546)', async ({
+  productId, revoked, expected,
+}) => {
+  let offline = true;
+  const cache = revoked ? purchaseCache(SOURCE, { ...EMPTY_RECORD, unlocked: true }) : undefined;
+  const { controller, event, saved } = setup({ cache, snapshot: async () => {
+    if (offline) throw new Error('offline');
+    return EMPTY;
+  } });
+  event({ productId, revoked, purchaseDate: NOW, source: SOURCE });
+  await controller.ready();
+  expect(controller.access().kind).toBe('unavailable');
+  expect(saved()).toBe(cache ?? null);
+  offline = false;
+  await controller.refresh();
+  expect(controller.access().kind).toBe(expected);
+  expect(saved()?.record).toEqual({ unlocked: expected === 'unlocked', trialStartedAt: expected === 'trial' ? NOW : null });
+});
+
+it('waits for the source after a timeout and a missing identity without offering another purchase (#546)', async () => {
+  vi.useFakeTimers();
+  const held = Promise.withResolvers<StoreSnapshot>();
+  let answer = held.promise;
+  const { controller, event, asked, saved } = setup({ snapshot: () => answer });
+  event({ productId: UNLOCK_PRODUCT, revoked: false, purchaseDate: NOW, source: SOURCE });
+  await vi.advanceTimersByTimeAsync(100);
+  await controller.ready();
+  held.resolve({ ...EMPTY, revoked: [UNLOCK_PRODUCT] });
+  answer = Promise.resolve({ ...EMPTY, source: null });
+  await controller.refresh();
+  expect(controller.access().kind).toBe('unavailable');
+  expect(await controller.askForSpeech()).toBe(false);
+  expect(asked).toEqual(['verification']);
+  expect(saved()).toBeNull();
+  answer = Promise.resolve(EMPTY);
+  expect(await controller.askForSpeech()).toBe(true);
+  expect(asked).toEqual(['verification']);
+  expect(controller.access().kind).toBe('unlocked');
+});
+
+it.each([true, false])('keeps each pending product up to the retry, with Trial revocation %s (#546)', async revoked => {
+  let answer: StoreSnapshot = { ...EMPTY, source: null };
+  const { controller, event, saved } = setup({ snapshot: async () => answer });
+  const unlock = { productId: UNLOCK_PRODUCT, revoked: false, purchaseDate: NOW, source: SOURCE };
+  event(unlock);
+  await controller.ready();
+  event({ ...unlock, revoked: true });
+  event({ ...unlock, productId: TRIAL_PRODUCT });
+  await controller.ready();
+  answer = { ...EMPTY, revoked: revoked ? [TRIAL_PRODUCT] : [] };
+  await controller.refresh();
+  expect(saved()).toEqual(purchaseCache(SOURCE, { unlocked: false, trialStartedAt: revoked ? null : NOW }));
+  event(unlock);
+  answer = EMPTY;
+  await controller.refresh();
+  expect(controller.access().kind).toBe('unlocked');
+});
+
+it('retires an unmatched event when a different source is verified after a failed read (#546)', async () => {
+  let answer: StoreSnapshot | undefined;
+  const { controller, event } = setup({ snapshot: async () => {
+    if (!answer) throw new Error('offline');
+    return answer;
+  } });
+  event({ productId: UNLOCK_PRODUCT, revoked: false, purchaseDate: NOW, source: SOURCE });
+  await controller.ready();
+  answer = { ...EMPTY, source: FAKE_SOURCE };
+  await controller.refresh();
+  expect(controller.allowsSpeech()).toBe(false);
+  answer = EMPTY;
+  await controller.refresh();
+  expect(controller.allowsSpeech()).toBe(false);
+});
+
 it('startup waits for the applicable snapshot when a foreground read supersedes it (#268)', async () => {
   const answers: ((value: StoreSnapshot) => void)[] = [];
   const { controller } = setup({ snapshot: () => new Promise(resolve => answers.push(resolve)) });
