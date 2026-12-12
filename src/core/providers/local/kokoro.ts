@@ -1,7 +1,7 @@
 import { alignWords, describeAlignment } from '../../align';
 import type { TimedWord } from '../../align';
 import { base64ToBytes, readClip } from '../audio';
-import { normalizeBaseURL } from '../base-url';
+import { providerAddress } from '../base-url';
 import { SynthesisError } from '../errors';
 import { responseAudio, responseJSON, throwIfAborted } from '../response';
 import { askThroughServerErrors, ServerError } from '../server-error';
@@ -70,7 +70,7 @@ export type LocalEngineDeps = {
 function createKokoroProvider(rawBaseURL: string, deps: LocalEngineDeps): TTSProvider {
   // "http://localhost:8880/v1/" is what the OpenAI SDK docs teach; the paths
   // below already start with /v1 or /dev
-  const baseURL = normalizeBaseURL(rawBaseURL);
+  const { base: baseURL, endpoint } = providerAddress(rawBaseURL);
   // A gateway answers 401/403 when the credentials are missing or wrong;
   // that is a different problem from the server being down, and the owner is
   // told so ("rejected the credentials") instead of being sent to Docker.
@@ -85,7 +85,7 @@ function createKokoroProvider(rawBaseURL: string, deps: LocalEngineDeps): TTSPro
   const call = async (path: string, init: RequestInit): Promise<Response> => {
     const headers = { ...(deps.headers ?? {}), ...((init.headers as Record<string, string> | undefined) ?? {}) };
     try {
-      return await deps.fetch(baseURL + path, { ...init, headers });
+      return await deps.fetch(endpoint(path), { ...init, headers });
     } catch (e) {
       throwIfAborted(init.signal, 'Kokoro');
       // fetch throws outright when the local server isn't up. This must be
@@ -148,6 +148,7 @@ function createKokoroProvider(rawBaseURL: string, deps: LocalEngineDeps): TTSPro
         try {
           clip = readClip(base64ToBytes(body.audio));
         } catch (e) {
+          if (e instanceof SynthesisError) throw e;
           throw new SynthesisError('decode-failed', `Kokoro audio is not valid base64: ${e}`);
         }
         const words = toTimedWords(body.timestamps);

@@ -94,12 +94,12 @@ its whole `Settings` type, which reaches `createZoteroPrefs()`: type-only, so it
 erased, but one change to a value import would have pulled XPCOM in here without
 the lint boundary noticing.
 
-`core/wav.ts` comes across too, though nothing in the app calls it: a WAV a
-Provider returns is recognised by its `RIFF`/`WAVE` header and handed to the
-decoder whole (`readClip` in `audio.ts`). The tests and the manual-test kit use
-it to write `.wav` files. `wavDataLength()` walks RIFF chunks instead of
-assuming data starts at offset 44, because macOS's `say` inserts a 4044-byte
-`FLLR` pad (#208).
+`encodedClip` in `audio.ts` rejects a WAV ending at the `data` header with no
+sample bytes (#527). A placeholder size alone cannot establish that the audio
+is empty. The decoder still receives the whole WAV unchanged. The check shares
+the RIFF chunk walk in `core/wav.ts` with `wavDataLength()`, since macOS's `say`
+inserts a 4044-byte `FLLR` pad before the samples (#208). Tests and the
+manual-test kit also use the module to write `.wav` files.
 
 ## The contract changes: PCM, not a blob
 

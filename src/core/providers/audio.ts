@@ -1,3 +1,4 @@
+import { hasEmptyWavData } from '../wav';
 import { SynthesisError } from './errors';
 import type { SynthesisResult } from './types';
 
@@ -59,7 +60,7 @@ const essenceOf = (contentType: string | null | undefined): string => (contentTy
 /** The media types that name raw samples rather than a container. `audio/L16` is the registered one (RFC 2586); the rest are what servers write in practice. */
 const PCM_TYPES = new Set(['audio/pcm', 'audio/x-pcm', 'audio/raw']);
 
-/** `audio/L16;rate=16000` — the one parameter that changes how the samples must be played. */
+/** Sample frames per second, independent of the channel count. */
 function declaredRate(contentType: string | null | undefined): number | null {
   const rate = /;\s*rate\s*=\s*"?(\d+)/i.exec(contentType ?? '');
   const hz = rate ? Number(rate[1]) : NaN;
@@ -118,24 +119,34 @@ export function sniffContainer(bytes: Uint8Array): string | null {
   return null;
 }
 
-/** RFC 2586 samples are interleaved and big endian. Playback stores little-endian mono. */
-function l16Mono(bytes: Uint8Array<ArrayBuffer>, contentType: string | null | undefined): Uint8Array<ArrayBuffer> {
+/** Mix one interleaved frame at a time. Only RFC 2586 L16 arrives in network byte order. */
+function pcmMono(bytes: Uint8Array<ArrayBuffer>, contentType: string | null | undefined, littleEndian: boolean): Uint8Array<ArrayBuffer> {
   const parameter = /;\s*channels\s*=\s*([^;]*)/i.exec(contentType ?? '');
   const value = parameter?.[1].trim();
   const count = value?.replace(/^"(.*)"$/, '$1') ?? '1';
-  if (!/^0*[12]$/.test(count)) throw new SynthesisError('decode-failed', 'Unsupported L16 channel count.');
+  const format = littleEndian ? 'PCM' : 'L16';
+  if (!/^0*[12]$/.test(count)) throw new SynthesisError('decode-failed', `Unsupported ${format} channel count.`);
   const channels = Number(count);
+  if (littleEndian && channels === 1) return bytes;
   const frameBytes = channels * 2;
-  if (bytes.length % frameBytes) throw new SynthesisError('decode-failed', 'Incomplete L16 audio frame.');
+  if (bytes.length % frameBytes) throw new SynthesisError('decode-failed', `Incomplete ${format} audio frame.`);
   const source = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const mono = new Uint8Array(bytes.length / channels);
   const output = new DataView(mono.buffer);
   for (let i = 0; i < bytes.length; i += frameBytes) {
-    const left = source.getInt16(i);
-    const sample = channels === 1 ? left : Math.round((left + source.getInt16(i + 2)) / 2);
+    const left = source.getInt16(i, littleEndian);
+    const sample = channels === 1 ? left : Math.round((left + source.getInt16(i + 2, littleEndian)) / 2);
     output.setInt16(i / channels, sample, true);
   }
   return mono;
+}
+
+/** A WAV header is nonempty even when the server produced no samples. */
+export function encodedClip(bytes: Uint8Array<ArrayBuffer>, mediaType: string): Extract<SynthesisResult, { audio: 'encoded' }> {
+  if (mediaType === 'audio/wav' && hasEmptyWavData(bytes)) {
+    throw new SynthesisError('decode-failed', 'The WAV reply carried no audio.');
+  }
+  return { audio: 'encoded', bytes, mediaType };
 }
 
 /**
@@ -153,18 +164,17 @@ function l16Mono(bytes: Uint8Array<ArrayBuffer>, contentType: string | null | un
  * 5. otherwise the samples that were asked for.
  */
 export function readClip(bytes: Uint8Array<ArrayBuffer>, contentType?: string | null): SynthesisResult {
-  const pcm = (sampleRate: number): SynthesisResult => ({ audio: 'pcm', samples: bytes, sampleRate });
-  const encoded = (mediaType: string): SynthesisResult => ({ audio: 'encoded', bytes, mediaType });
-
   const container = sniffContainer(bytes);
-  if (container) return encoded(container);
+  if (container) return encodedClip(bytes, container);
 
   const essence = essenceOf(contentType);
-  if (essence === 'audio/l16') return { audio: 'pcm', samples: l16Mono(bytes, contentType), sampleRate: declaredRate(contentType) ?? PCM_SAMPLE_RATE };
-  if (PCM_TYPES.has(essence)) return pcm(declaredRate(contentType) ?? PCM_SAMPLE_RATE);
+  if (essence === 'audio/l16' || PCM_TYPES.has(essence)) {
+    const samples = pcmMono(bytes, contentType, essence !== 'audio/l16');
+    return { audio: 'pcm', samples, sampleRate: declaredRate(contentType) ?? PCM_SAMPLE_RATE };
+  }
   // `application/octet-stream` is "some bytes", which is no declaration at all
-  if (essence.startsWith('audio/')) return encoded(essence);
+  if (essence.startsWith('audio/')) return encodedClip(bytes, essence);
 
-  if (looksLikeMp3Frame(bytes)) return encoded('audio/mpeg');
-  return pcm(PCM_SAMPLE_RATE);
+  if (looksLikeMp3Frame(bytes)) return encodedClip(bytes, 'audio/mpeg');
+  return { audio: 'pcm', samples: bytes, sampleRate: PCM_SAMPLE_RATE };
 }

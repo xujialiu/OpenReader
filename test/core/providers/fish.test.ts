@@ -946,6 +946,22 @@ describe('synthesize', () => {
 });
 
 describe('the checks', () => {
+  it('does not send an already cancelled key check or accept a late success (#504)', async () => {
+    const controller = new AbortController();
+    const fetchImpl = vi.fn(async () => {
+      controller.abort();
+      return page([]);
+    });
+    const fish = provider(fetchImpl);
+    for (let i = 0; i < 2; i++) {
+      await expect(fish.checkConnection!({ signal: controller.signal })).rejects.toMatchObject({
+        retriable: false, message: expect.stringMatching(/aborted/),
+      });
+    }
+    expect(call(fetchImpl).init.signal).toBe(controller.signal);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
   it('proves the key with the own-voices list, one entry', async () => {
     const fetchImpl = vi.fn(async () => page([]));
     await provider(fetchImpl).checkConnection!();
@@ -985,6 +1001,17 @@ describe('language hint', () => {
   const DAX = { voice: `en/${ID_B}`, signal: controller.signal };
   const DAX_ENTRY = { id: `en/${ID_B}`, label: 'Dax', locale: 'en-US' };
   const stat = () => stream(event(MP3_A, [['100', 0, 0.4], ['exp', 0.4, 0.56]]));
+
+  it.each([
+    ['fr', 'Les 1\u202f000 mètres', '[Speak in French] '],
+    ['ar', '٣٫١٤ متر فقط', '[Speak in Arabic] '],
+    ['he', 'ו׳ארץ אחת כאן', '[Speak in Hebrew] '],
+    ['fr', 'Un total de 1\u202f000', ''],
+  ])('preserves the original %s spelling after the hint for %j (#522)', async (locale, text, hint) => {
+    const fetchImpl = vi.fn(async () => stream(event(MP3_A, null)));
+    await provider(fetchImpl).synthesize(text, { voice: `${locale}/${ID_A}`, signal: controller.signal });
+    expect(call(fetchImpl).body.text).toBe(hint + text);
+  });
 
   it('puts the voice’s language in front of a short stat, and aligns the words to the stat alone', async () => {
     const fetchImpl = vi.fn(async () => stat());

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeBaseURL } from '../../../src/core/providers/base-url';
+import { normalizeBaseURL, providerAddress } from '../../../src/core/providers/base-url';
 
 describe('normalizeBaseURL', () => {
   it('leaves a plain origin alone', () => {
@@ -23,4 +23,11 @@ describe('normalizeBaseURL', () => {
   it('keeps a path that merely ends in v1 as part of a longer word', () => {
     expect(normalizeBaseURL('https://example.com/apiv1')).toBe('https://example.com/apiv1');
   });
+});
+
+it('normalizes just the path and keeps query values off the displayed base (#500)', () => {
+  const address = providerAddress(' https://fixture.invalid/proxy/v1/?a=1&a=%23+?&path=/v1#skip ');
+  expect(address.base).toBe('https://fixture.invalid/proxy');
+  expect(address.endpoint('/v1/models')).toBe('https://fixture.invalid/proxy/v1/models?a=1&a=%23+?&path=/v1');
+  expect(providerAddress('https://fixture.invalid#note?x=1').endpoint('/v1/models')).toBe('https://fixture.invalid/v1/models');
 });

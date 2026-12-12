@@ -139,3 +139,13 @@ it('downmixes stereo L16 in network byte order to little-endian mono frames (#43
   });
   expect(() => readClip(frames.subarray(0, 6), 'audio/L16;channels=2')).toThrow(/frame/i);
 });
+
+it.each(['audio/pcm', 'audio/x-pcm', 'audio/raw'])('mixes declared %s channels in little-endian order (#487)', type => {
+  const frames = Uint8Array.of(99, 0, 64, 0, 0, 0, 192, 0, 0).subarray(1);
+  expect(readClip(frames, `${type}; channels="2"; rate=16000`)).toEqual({
+    audio: 'pcm', sampleRate: 16000, samples: Uint8Array.of(0, 32, 0, 224),
+  });
+  expect(() => readClip(frames.subarray(0, 6), `${type};channels=2`)).toThrow(/frame/i);
+  expect(() => readClip(frames, `${type};channels=4`)).toThrow(/channel/i);
+  expect(readClip(frames, `${type};channels=1`)).toMatchObject({ samples: frames });
+});

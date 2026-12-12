@@ -1,15 +1,12 @@
 /**
- * The one thing read out of a WAV: how many bytes of samples it holds. macOS
- * `say` writes a header whose `data` chunk is zero bytes long for text it
- * cannot voice — an empty or whitespace-only string, measured 2026-09-06 — and
- * a decoder handed that file fails, which is heard as a silent stop rather than
- * as an error. So the length is checked first and such a clip becomes silence,
- * which plays as a short pause and reading continues.
+ * Find the sample payload independently of its declared size. macOS `say`
+ * writes just a header with a zero-length `data` chunk for empty or
+ * whitespace-only text (measured 2026-09-06).
  *
  * Chunks are walked, not assumed to start at offset 44: `say` puts a 4044-byte
  * `FLLR` filler between `fmt ` and `data` to align the samples to 4096.
  */
-export function wavDataLength(bytes: Uint8Array): number | null {
+function wavDataChunk(bytes: Uint8Array): { start: number; size: number } | null {
   if (bytes.length < 12) return null;
   const tag = (at: number) => String.fromCharCode(bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]);
   if (tag(0) !== 'RIFF' || tag(8) !== 'WAVE') return null;
@@ -19,12 +16,22 @@ export function wavDataLength(bytes: Uint8Array): number | null {
     const name = tag(at);
     const size = view.getUint32(at + 4, true);
     const start = at + 8;
-    // A declared size past the end of the file counts only what is there
-    if (name === 'data') return Math.min(size, bytes.length - start);
+    if (name === 'data') return { start, size };
     // Chunks are word-aligned: an odd size carries one pad byte
     at = start + size + (size & 1);
   }
   return null;
+}
+
+/** A declared size past the end of the file counts only what is there. */
+export function wavDataLength(bytes: Uint8Array): number | null {
+  const data = wavDataChunk(bytes);
+  return data && Math.min(data.size, bytes.length - data.start);
+}
+
+/** Streaming encoders may leave a placeholder size even with samples present. */
+export function hasEmptyWavData(bytes: Uint8Array): boolean {
+  return wavDataChunk(bytes)?.start === bytes.length;
 }
 
 /**

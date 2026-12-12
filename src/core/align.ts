@@ -1,3 +1,5 @@
+import { caseFold } from 'unicode-case-folding';
+import { graphemeSegments } from 'unicode-segmenter/grapheme';
 import type { Timestamp } from './providers/types';
 
 export type TimedWord = {
@@ -78,6 +80,7 @@ const SPACELESS = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Scrip
 const SOUTHEAST_ASIAN_SCRIPT = /[\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
 const LETTER_OR_MARK = /[\p{L}\p{M}]/u;
 const APOSTROPHE = /['’‘ʼ′]/u;
+const WORD_CONTROL = /[\u00ad\u200c\u200d\u2060\ufeff]/u;
 
 /**
  * Lowercase per code point (not the whole string: 'ΑΣ' would fold to 'ας'
@@ -106,6 +109,23 @@ function keyOf(token: string): string {
  * it whole or splits it.
  */
 export function tokenize(text: string): Token[] {
+  return tokensOf(Array.from(text), false);
+}
+
+// A Hangul syllable or voiced kana can span several code points. Keep those
+// together for keyOf to normalize, measuring the span in the original text.
+const JAMO_OR_VOICING_MARK = /[\u1100-\u11ff\u3099\u309a\uff9e\uff9f]/u;
+function speechCharacters(text: string): string[] {
+  if (!JAMO_OR_VOICING_MARK.test(text)) return Array.from(text);
+  const chars: string[] = [];
+  for (const { segment } of graphemeSegments(text)) {
+    if (JAMO_OR_VOICING_MARK.test(segment) && SPACELESS.test(segment)) chars.push(segment);
+    else for (const ch of segment) chars.push(ch);
+  }
+  return chars;
+}
+
+function tokensOf(chars: string[], joinAcrossControls: boolean): Token[] {
   const tokens: Token[] = [];
   let i = 0;
   let runStart = -1;
@@ -115,11 +135,15 @@ export function tokenize(text: string): Token[] {
     runStart = -1;
     runText = '';
   };
-  const chars = Array.from(text);
   let prev = '';
   for (let c = 0; c < chars.length; c++) {
     const ch = chars[c];
     const next = chars[c + 1] ?? '';
+    if (joinAcrossControls && runStart >= 0 && WORD_CONTROL.test(ch) && (WORD_CHAR.test(next) || WORD_CONTROL.test(next))) {
+      // Advance the original offset but omit the control from the comparison key.
+      i += ch.length;
+      continue;
+    }
     if (SPACELESS.test(ch) || (SOUTHEAST_ASIAN_SCRIPT.test(ch) && LETTER_OR_MARK.test(ch))) {
       flush();
       tokens.push({ key: keyOf(ch), start: i, end: i + ch.length });
@@ -250,7 +274,17 @@ function pairTokens(server: string[], source: string[]): Map<number, number> {
 }
 
 export function alignWords(words: TimedWord[], sourceText: string): AlignReport {
-  const source = tokenize(sourceText);
+  const original = alignTokens(words, sourceText, false);
+  if (!original.dropped && !original.bridged) return original;
+  if (!WORD_CONTROL.test(sourceText) && !words.some(word => WORD_CONTROL.test(word.text))) return original;
+  // Providers can time the two sides of a soft hyphen separately or return
+  // the whole visible word. Prefer the original split on a tie.
+  const joined = alignTokens(words, sourceText, true);
+  return joined.paired > original.paired ? joined : original;
+}
+
+function alignTokens(words: TimedWord[], sourceText: string, joinAcrossControls: boolean): AlignReport {
+  const source = tokensOf(speechCharacters(sourceText), joinAcrossControls);
   // The server's side, in order: every token of every word, carrying its
   // word's time (a word's tokens share it), and every word with no token —
   // punctuation — as a marker. Kokoro glues a symbol to the number after
@@ -260,7 +294,7 @@ export function alignWords(words: TimedWord[], sourceText: string): AlignReport 
   const items: Item[] = [];
   const wordsWithTokens = new Set<number>();
   words.forEach((word, w) => {
-    const keys = tokenize(word.text).map((t) => t.key);
+    const keys = tokensOf(speechCharacters(word.text), joinAcrossControls).map((t) => t.key);
     if (!keys.length) {
       items.push({ word: w, key: null, start: word.start, end: word.end });
       return;
@@ -269,9 +303,11 @@ export function alignWords(words: TimedWord[], sourceText: string): AlignReport 
     for (const key of keys) items.push({ word: w, key, start: word.start, end: word.end });
   });
   const tokenItems = items.filter((item) => item.key !== null);
+  // Lowercasing alone leaves ς/σ and ß/ss distinct. Fold the comparison
+  // keys only, since an expansion must never move the original UTF-16 spans.
   const pairs = pairTokens(
-    tokenItems.map((item) => item.key as string),
-    source.map((t) => t.key),
+    tokenItems.map((item) => caseFold(item.key as string)),
+    source.map((t) => caseFold(t.key)),
   );
 
   const report: AlignReport = { timestamps: [], paired: 0, bridged: 0, dropped: 0 };

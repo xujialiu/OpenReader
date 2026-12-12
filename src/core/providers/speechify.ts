@@ -1,9 +1,10 @@
+import { graphemeSegments } from 'unicode-segmenter/grapheme';
 import { alignWordsToText, type TimedWord } from '../align';
-import { PCM_SAMPLE_RATE, base64ToBytes, concatBytes, pcmSeconds } from './audio';
+import { PCM_SAMPLE_RATE, base64ToBytes, concatBytes, encodedClip, pcmSeconds } from './audio';
 import { SynthesisError } from './errors';
 import { responseErrorText, responseJSON, throwIfAborted } from './response';
 import { mayRetryServerError, serverErrorNote, serverErrorPause } from './server-error';
-import { MULTILINGUAL, type ListVoicesOptions, type SynthesisOptions, type SynthesisResult, type TTSProvider, type VoiceInfo } from './types';
+import { MULTILINGUAL, type ListVoicesOptions, type SynthesisOptions, type SynthesisResult, type Timestamp, type TTSProvider, type VoiceInfo } from './types';
 
 /**
  * Speechify: the Simba models over `POST /v1/audio/speech`, behind one API key.
@@ -179,15 +180,22 @@ export function isSpeakable(text: string): boolean {
  * each begins in it.
  */
 export function splitForSpeechify(text: string, max = MAX_INPUT_CHARS): { text: string; offset: number }[] {
+  if (text.length <= max) return [{ text, offset: 0 }];
+  // Even a preferred break may fall before a combining mark or inside CRLF.
+  const boundary = new Uint8Array(text.length);
+  for (const { index } of graphemeSegments(text)) boundary[index] = 1;
   const pieces: { text: string; offset: number }[] = [];
   let offset = 0;
   while (text.length - offset > max) {
     const window = text.slice(offset, offset + max);
     let cut = 0;
-    for (const match of window.matchAll(/[。！？]|[.!?]\s/g)) cut = match.index + match[0].length;
+    for (const match of window.matchAll(/[。！？]|[.!?]\s/g)) {
+      const end = match.index + match[0].length;
+      if (boundary[offset + end]) cut = end;
+    }
     if (cut < 1) {
       for (let i = window.length - 1; i >= 0; i--) {
-        if (/\s/.test(window[i])) {
+        if (/\s/.test(window[i]) && boundary[offset + i + 1]) {
           cut = i + 1;
           break;
         }
@@ -195,7 +203,7 @@ export function splitForSpeechify(text: string, max = MAX_INPUT_CHARS): { text: 
     }
     if (cut < 1) {
       cut = window.length;
-      if (/[\uD800-\uDBFF]$/.test(window) && /[\uDC00-\uDFFF]/.test(text[offset + cut])) cut--;
+      while (cut && !boundary[offset + cut]) cut--;
       if (!cut) throw new RangeError('Speechify input limit cannot fit one character.');
     }
     pieces.push({ text: window.slice(0, cut), offset });
@@ -302,6 +310,7 @@ export function createSpeechifyProvider(cfg: SpeechifyConfig, deps: SpeechifyDep
       let waits = 0;
       const retried: number[] = [];
       for (;;) {
+        throwIfAborted(signal, what);
         const response = await request(path, init, what);
         if (response.ok) {
           const waited = waits ? ` after ${waits} rate-limit wait${waits === 1 ? '' : 's'}` : '';
@@ -333,13 +342,19 @@ export function createSpeechifyProvider(cfg: SpeechifyConfig, deps: SpeechifyDep
   }
 
   function audioBytes(reply: SpeechReply, what: string): Uint8Array<ArrayBuffer> {
-    const data = reply.audio_data;
-    if (typeof data !== 'string' || !data) throw new SynthesisError('unknown', `${what}: the reply carried no audio`);
+    const data = reply?.audio_data;
+    if (typeof data !== 'string' || !data.trim()) throw new SynthesisError('unknown', `${what}: the reply carried no audio`);
+    let bytes: Uint8Array<ArrayBuffer>;
     try {
-      return base64ToBytes(data);
+      bytes = base64ToBytes(data);
     } catch (e) {
       throw new SynthesisError('unknown', `${what}: the audio was not valid base64 (${e})`);
     }
+    // A dangling byte would shift every sample in the next piece.
+    if (str(reply.audio_format) === 'pcm' && bytes.length % 2) {
+      throw new SynthesisError('decode-failed', `${what}: incomplete PCM audio frame`);
+    }
+    return bytes;
   }
 
   async function synthesizeOnce(body: Record<string, unknown>, what: string, signal?: AbortSignal): Promise<{ reply: SpeechReply; note: string }> {
@@ -348,9 +363,19 @@ export function createSpeechifyProvider(cfg: SpeechifyConfig, deps: SpeechifyDep
     return { reply: await readReply<SpeechReply>(response, what, signal), note };
   }
 
-  /** The result with the timings only when some word aligned — never the key with nothing behind it — and the note either way. */
-  function finish(clip: SynthesisResult, words: TimedWord[], text: string, note: string): SynthesisResult {
+  /** A word can only belong to the request that timed it, even if another piece contains the same word. */
+  function pieceTimings(reply: SpeechReply, { text, offset }: { text: string; offset: number }, seconds: number): Timestamp[] {
+    const words = timedWords(reply);
     const timestamps = words.length ? alignWordsToText(words, text) : [];
+    if (!offset && !seconds) return timestamps;
+    return timestamps.map(t => ({
+      start: t.start + seconds, end: t.end + seconds,
+      charStart: t.charStart + offset, charEnd: t.charEnd + offset,
+    }));
+  }
+
+  /** The result with the timings only when some word aligned — never the key with nothing behind it — and the note either way. */
+  function finish(clip: SynthesisResult, timestamps: Timestamp[], note: string): SynthesisResult {
     return timestamps.length ? { ...clip, timestamps, note } : { ...clip, note: `${note}: no word timings in the reply` };
   }
 
@@ -358,22 +383,22 @@ export function createSpeechifyProvider(cfg: SpeechifyConfig, deps: SpeechifyDep
     requireKey();
     const decoded = decodeSpeechifyVoice(voice);
     if (!decoded) throw new SynthesisError('unknown', `Unknown Speechify voice: ${voice}`);
-    // Nothing to say: no request, and no samples, which plays as a pause
-    if (!isSpeakable(text)) return { audio: 'pcm', samples: new Uint8Array(0), sampleRate: PCM_SAMPLE_RATE, note: 'no speakable text' };
+    // A hard cut can leave punctuation alone even when the Utterance is Speakable.
+    const pieces = splitForSpeechify(text).filter(piece => isSpeakable(piece.text));
+    if (!pieces.length) return { audio: 'pcm', samples: new Uint8Array(0), sampleRate: PCM_SAMPLE_RATE, note: 'no speakable text' };
     const model = modelForLocale(decoded.locale);
     const what = `Speechify ${model}`;
     const base = { voice_id: decoded.id, model, ...(decoded.locale === MULTILINGUAL ? {} : { language: decoded.locale }), audio_format: 'pcm', output_format: OUTPUT_FORMAT };
-    const pieces = splitForSpeechify(text);
 
     if (pieces.length === 1) {
-      const { reply, note } = await synthesizeOnce({ input: text, ...base }, what, signal);
+      const { reply, note } = await synthesizeOnce({ input: pieces[0].text, ...base }, what, signal);
       const bytes = audioBytes(reply, what);
       const format = str(reply.audio_format);
       // The reply names its own format, so there is nothing to sniff: PCM is
       // what was asked for, and anything else is handed on to be decoded.
       const clip: SynthesisResult =
-        format === 'pcm' ? { audio: 'pcm', samples: bytes, sampleRate: PCM_SAMPLE_RATE } : { audio: 'encoded', bytes, mediaType: MIME[format] ?? 'audio/mpeg' };
-      return finish(clip, timedWords(reply), text, `${model}${note}`);
+        format === 'pcm' ? { audio: 'pcm', samples: bytes, sampleRate: PCM_SAMPLE_RATE } : encodedClip(bytes, MIME[format] ?? 'audio/mpeg');
+      return finish(clip, pieceTimings(reply, pieces[0], 0), `${model}${note}`);
     }
 
     // Over the cap: the pieces in turn, their samples end to end, with the
@@ -383,7 +408,7 @@ export function createSpeechifyProvider(cfg: SpeechifyConfig, deps: SpeechifyDep
     // holds; a result that carries samples and a rate needs no container at
     // all, so `pcm16ToWav` is not called any more.
     const chunks: Uint8Array<ArrayBuffer>[] = [];
-    const words: TimedWord[] = [];
+    const timestamps: Timestamp[] = [];
     let seconds = 0;
     let notes = '';
     for (const piece of pieces) {
@@ -392,11 +417,11 @@ export function createSpeechifyProvider(cfg: SpeechifyConfig, deps: SpeechifyDep
       if (format !== 'pcm') throw new SynthesisError('unknown', `${what}: asked for PCM for a piece of a long utterance, got ${format || 'no format'}`);
       const bytes = audioBytes(reply, what);
       chunks.push(bytes);
-      for (const word of timedWords(reply)) words.push({ text: word.text, start: word.start + seconds, end: word.end + seconds });
+      timestamps.push(...pieceTimings(reply, piece, seconds));
       seconds += pcmSeconds(bytes.length, PCM_SAMPLE_RATE);
       notes += note;
     }
-    return finish({ audio: 'pcm', samples: concatBytes(chunks), sampleRate: PCM_SAMPLE_RATE }, words, text, `${model} in ${pieces.length} pieces${notes}`);
+    return finish({ audio: 'pcm', samples: concatBytes(chunks), sampleRate: PCM_SAMPLE_RATE }, timestamps, `${model} in ${pieces.length} pieces${notes}`);
   }
 
   const provider: TTSProvider = {

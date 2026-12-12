@@ -206,6 +206,32 @@ describe('createOpenAICompatibleProvider', () => {
     await provider(fetchImpl, { baseURL: 'http://localhost:8880/v1/' }).synthesize('Hi', opts);
     expect((fetchImpl as any).mock.calls[0][0]).toBe('http://localhost:8880/v1/audio/speech');
   });
+
+  it('puts discovery, speech and its fallback before the unchanged query (#500)', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(notFound())
+      .mockResolvedValueOnce(notFound())
+      .mockResolvedValueOnce(new Response(null, { status: 422 }))
+      .mockResolvedValueOnce(new Response(null, { status: 422 }))
+      .mockResolvedValueOnce(mp3())
+      .mockResolvedValueOnce(mp3())
+      .mockResolvedValueOnce(samples(0, 1));
+    const pcmRefusals = new Set<string>();
+    const at = (query: string) => createOpenAICompatibleProvider({
+      ...cfg, id: 'compatible', apiKey: '', keyRequired: false, baseURL: `https://fixture.invalid/api/V1/?${query}#note`,
+    }, { fetch, pcmRefusals });
+    const query = 'region=west%2Feast&mode=a+b&path=/v1';
+    await at(query).checkConnection!();
+    await at(query).synthesize('One', opts);
+    await at(query).synthesize('Two', opts);
+    await at('region=other').synthesize('Three', opts);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      ...['models', 'audio/voices', 'audio/speech', 'audio/speech', 'audio/speech', 'audio/speech']
+        .map(path => `https://fixture.invalid/api/v1/${path}?${query}`),
+      'https://fixture.invalid/api/v1/audio/speech?region=other',
+    ]);
+    expect([3, 4, 5, 6].map(i => formatOf(fetch, i))).toEqual(['pcm', 'mp3', 'mp3', 'pcm']);
+  });
 });
 
 // Many servers speak OpenAI's API with their own voices; the documented
@@ -337,6 +363,21 @@ describe('checkConnection on a server that publishes neither list (#209)', () =>
     return { fetchImpl, asked };
   };
   const compatible = (fetchImpl: unknown, baseURL = 'https://my-blog.example.com') => provider(fetchImpl, { id: 'compatible', label: 'OpenAI Compatible', apiKey: '', keyRequired: false, baseURL });
+
+  it.each([0, 1, 2, 3])('stops discovery when cancelled at request %i (#504)', async cancelAt => {
+    const controller = new AbortController();
+    if (!cancelAt) controller.abort();
+    const signals: (AbortSignal | null | undefined)[] = [];
+    const fetch = async (_url: string, init: RequestInit) => {
+      signals.push(init.signal);
+      if (signals.length === cancelAt) controller.abort();
+      return signals.length < 3 ? notFound() : new Response(null, { status: 422 });
+    };
+    await expect(compatible(fetch).checkConnection!({ signal: controller.signal }))
+      .rejects.toMatchObject({ retriable: false, message: expect.stringMatching(/aborted/) });
+    expect(signals).toHaveLength(cancelAt);
+    for (const signal of signals) expect(signal).toBe(controller.signal);
+  });
 
   it('fails at an Address with no speech API under it, naming the Address', async () => {
     const { fetchImpl, asked } = server(() => new Response('<h1>Not Found</h1>', { status: 404 }));

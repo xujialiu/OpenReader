@@ -43,6 +43,15 @@ describe('countWords', () => {
     expect(countWords('one two three four five six', HINT_WORDS)).toBe(HINT_WORDS);
     expect(countWords('第一二三四五六七八', HINT_WORDS)).toBe(HINT_WORDS);
   });
+
+  it.each([
+    'Les 1\u202f000 mètres', '1\u202f234\u202f567,89 € par jour', 'la 2\u202f500e fois',
+    '٣٫١٤ متر فقط', 'و׳ארץ אחת כאן', 'Les 1 000 mètres', 'Les 1\u00a0000 mètres',
+    'Les 1\u200b000 mètres', 'A \u202f B', 'Un total de 1\u202f000',
+  ])('counts %j with the same separators as Intl.Segmenter (#522)', text => {
+    expect(countWords(text)).toBe(icuWords(text));
+    expect(countWords(text, HINT_WORDS)).toBe(Math.min(icuWords(text), HINT_WORDS));
+  });
 });
 
 describe('fishLanguageHint', () => {

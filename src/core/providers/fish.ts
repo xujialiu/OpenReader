@@ -477,6 +477,7 @@ export function createFishProvider(cfg: FishConfig, deps: FishDeps): TTSProvider
     const retried: number[] = [];
     for (;;) {
       if (Date.now() >= deadline) throw new SynthesisError('network', `${what}: no reply within the listing time limit`);
+      throwIfAborted(init.signal, what);
       const response = await request(path, init, what);
       if (response.ok) {
         const waited = waits ? ` after ${waits} rate-limit wait${waits === 1 ? '' : 's'}` : '';
@@ -869,11 +870,13 @@ export function createFishProvider(cfg: FishConfig, deps: FishDeps): TTSProvider
     },
 
     /** The cheapest authenticated request there is: one entry of the own-voices list. */
-    async checkConnection(): Promise<void> {
+    async checkConnection({ signal } = {}): Promise<void> {
       requireKey();
       const what = 'Fish Audio key check';
-      const response = await request('/model?self=true&page_size=1', { headers: headers() }, what);
-      if (!response.ok) throw refusal(response, await responseErrorText(response, what), what);
+      throwIfAborted(signal, what);
+      const response = await request('/model?self=true&page_size=1', { headers: headers(), signal }, what);
+      throwIfAborted(signal, what);
+      if (!response.ok) throw refusal(response, await responseErrorText(response, what, signal), what);
     },
 
     /**

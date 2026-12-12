@@ -163,6 +163,22 @@ describe('what is sent', () => {
     expect(splitForSpeechify('short')).toEqual([{ text: 'short', offset: 0 }]);
     expect(splitForSpeechify('x'.repeat(2000))).toHaveLength(1);
   });
+
+  it.each([
+    ['e\u0301', 1], ['か\u3099', 1], ['한'.normalize('NFD'), 1], ['क्\u200dष', 2],
+    ['👩‍💻', 2], ['🇭🇰', 2], ['。\ufe0f', 1], ['\r\n', 1],
+  ] as const)('keeps %j whole across the Speechify limit (#521)', (character, inside) => {
+    const prefix = '甲'.repeat(MAX_INPUT_CHARS - inside);
+    expect(splitForSpeechify(prefix + character + '乙')).toEqual([
+      { text: prefix, offset: 0 },
+      { text: character + '乙', offset: prefix.length },
+    ]);
+  });
+
+  it('does not split even a preferred break inside a grapheme (#521)', () => {
+    expect(splitForSpeechify('a。\ufe0fb', 3).map(p => p.text)).toEqual(['a。\ufe0f', 'b']);
+    expect(() => splitForSpeechify('e\u0301', 1)).toThrow(/cannot fit one character/);
+  });
 });
 
 describe('createSpeechifyProvider', () => {
@@ -290,6 +306,35 @@ describe('createSpeechifyProvider', () => {
         { start: 1.195, end: 1.877, charStart: 6, charEnd: 9 },
         { start: 1.877, end: 2.048, charStart: 10, charEnd: 11 },
         { start: 2.048, end: 2.56, charStart: 11, charEnd: 13 },
+      ]);
+    });
+
+    it('places lowercase Greek words ending in final sigma on uppercase Speech Text (#490)', async () => {
+      const fetchImpl = async () => reply([['οδος', 0, 4, 0, 200], ['ας', 5, 7, 200, 400]], pcm(12000));
+      const result = await provider(fetchImpl).synthesize('ΟΔΟΣ ΑΣ', { ...GEORGE, voice: 'el-GR/fixture' });
+      expect(result.timestamps).toEqual([
+        { start: 0, end: 0.2, charStart: 0, charEnd: 4 },
+        { start: 0.2, end: 0.4, charStart: 5, charEnd: 7 },
+      ]);
+    });
+
+    it('matches the visible words while preserving soft hyphens in Speech Text (#493)', async () => {
+      const text = 'co\u00adoperate co\u00adordinate';
+      const fetchImpl = vi.fn(async () => reply([['cooperate', 0, 9, 0, 200], ['coordinate', 10, 20, 200, 400]], pcm(12000)));
+      const result = await provider(fetchImpl).synthesize(text, GEORGE);
+      expect(call(fetchImpl).body.input).toBe(text);
+      expect(result.timestamps).toEqual([
+        { start: 0, end: 0.2, charStart: 0, charEnd: 10 },
+        { start: 0.2, end: 0.4, charStart: 11, charEnd: 22 },
+      ]);
+    });
+
+    it('places composed Hangul words on their decomposed original syllables (#497)', async () => {
+      const fetchImpl = async () => reply([['한글', 0, 2, 0, 200], ['문서', 3, 5, 200, 400]], pcm(12000));
+      const result = await provider(fetchImpl).synthesize('한글 문서'.normalize('NFD'), { ...GEORGE, voice: 'ko-KR/fixture' });
+      expect(result.timestamps).toEqual([
+        { start: 0, end: 0.2, charStart: 0, charEnd: 6 },
+        { start: 0.2, end: 0.4, charStart: 7, charEnd: 12 },
       ]);
     });
 
@@ -528,6 +573,77 @@ describe('createSpeechifyProvider', () => {
     });
 
     // The route takes 2,000 characters at most (400 "Field input must not exceed 2000 characters", 2026-09-09)
+    it.each([
+      [['AQ=='], 1],
+      [['AQID'], 1],
+      [['   ', 'AEA='], 1],
+      [['AQ==', 'AEA='], 1],
+      [['AQ==', 'Ag=='], 1],
+      [['IAA=', 'AQ=='], 2],
+    ] as const)('rejects incomplete PCM before joining %j (#515)', async (responses, requests) => {
+      let index = 0;
+      const fetch = vi.fn(async () => Response.json({ audio_format: 'pcm', audio_data: responses[index++] }));
+      const text = responses.length === 1 ? 'a' : 'a'.repeat(MAX_INPUT_CHARS + 1);
+      await expect(provider(fetch).synthesize(text, GEORGE)).rejects.toMatchObject({
+        name: 'SynthesisError', retriable: false, message: expect.stringMatching(/no audio|incomplete PCM/i),
+      });
+      expect(fetch).toHaveBeenCalledTimes(requests);
+    });
+
+    it('accepts complete PCM frames and odd-length encoded bytes (#515)', async () => {
+      const fetch = vi.fn().mockResolvedValueOnce(reply([], Uint8Array.of(32, 0)))
+        .mockResolvedValueOnce(reply([], Uint8Array.of(0, 64)));
+      const result = await provider(fetch).synthesize('a'.repeat(MAX_INPUT_CHARS + 1), GEORGE);
+      expect(result).toMatchObject({ audio: 'pcm', samples: Uint8Array.of(32, 0, 0, 64) });
+      const bytes = Uint8Array.of(0x49, 0x44, 0x33, 4, 0);
+      await expect(provider(async () => reply([], bytes, 'mp3')).synthesize('Hi', GEORGE))
+        .resolves.toMatchObject({ audio: 'encoded', bytes });
+    });
+
+    it('sends no punctuation-only tail after a full request (#511)', async () => {
+      const first = '甲'.repeat(MAX_INPUT_CHARS);
+      const fetch = vi.fn(async (_url: string, init: RequestInit) => {
+        const input = JSON.parse(String(init.body)).input;
+        return input === first ? reply([]) : new Response(null, { status: 502 });
+      });
+      await expect(provider(fetch).synthesize(first + '。', AKARI)).resolves.toMatchObject({ audio: 'pcm', samples: pcm(4) });
+      expect(fetch).toHaveBeenCalledOnce();
+    });
+
+    it('keeps character offsets but adds no audio for a punctuation-only piece (#511)', async () => {
+      const separator = '_'.repeat(MAX_INPUT_CHARS);
+      const first = '甲'.repeat(MAX_INPUT_CHARS);
+      for (const prefix of ['', first]) {
+        const fetch = vi.fn(async (_url: string, init: RequestInit) =>
+          JSON.parse(String(init.body)).input === first ? reply([], pcm(24000)) : reply([['乙', 0, 1, 0, 100]], pcm(2400)));
+        const result = await provider(fetch).synthesize(prefix + separator + '乙', AKARI);
+        expect(fetch.mock.calls.map((_, i) => call(fetch, i).body.input)).toEqual(prefix ? [first, '乙'] : ['乙']);
+        const start = prefix ? 1 : 0;
+        const charStart = prefix.length + separator.length;
+        expect(result.timestamps).toEqual([{ start, end: start + 0.1, charStart, charEnd: charStart + 1 }]);
+      }
+    });
+
+    it('keeps a repeated word in the request that timed it when the first reply has no marks (#513)', async () => {
+      const first = 'Go ' + '文'.repeat(MAX_INPUT_CHARS - 4) + ' ';
+      const fetch = vi.fn().mockResolvedValueOnce(reply([], pcm(24000)))
+        .mockResolvedValueOnce(reply([['Go', 0, 2, 100, 400]], pcm(12000)));
+      const result = await provider(fetch).synthesize(first + 'Go.', GEORGE);
+      expect(call(fetch, 1).body.input).toBe('Go.');
+      expect(result.timestamps).toEqual([{ start: 1.1, end: 1.4, charStart: first.length, charEnd: first.length + 2 }]);
+    });
+
+    it('places both timed parts of a word split at the request limit (#513)', async () => {
+      const first = 'a'.repeat(MAX_INPUT_CHARS);
+      const fetch = vi.fn().mockResolvedValueOnce(reply([[first, 0, first.length, 0, 500]], pcm(24000)))
+        .mockResolvedValueOnce(reply([['b', 0, 1, 100, 400]], pcm(12000)));
+      const result = await provider(fetch).synthesize(first + 'b', GEORGE);
+      expect(result.timestamps).toEqual([
+        { start: 0, end: 0.5, charStart: 0, charEnd: first.length },
+        { start: 1.1, end: 1.4, charStart: first.length, charEnd: first.length + 1 },
+      ]);
+    });
+
     it('splits an utterance over the cap, asks for PCM piece by piece, joins the samples and shifts the later words', async () => {
       const piece1 = 'First sentence. '.repeat(125); // 2,000 characters, the cap exactly
       const piece2 = 'Second sentence here.';
@@ -582,4 +698,13 @@ it('sends complete supplementary characters at the request limit (#440)', async 
   await provider(fetchImpl).synthesize(text, AKARI);
   expect([call(fetchImpl, 0).body.input, call(fetchImpl, 1).body.input]).toEqual([prefix, '𠮷乙。']);
   expect(splitForSpeechify(text)[1].offset).toBe(prefix.length);
+});
+
+it('sends the final accent with its letter and keeps both code units in the timing (#521)', async () => {
+  const prefix = '甲'.repeat(MAX_INPUT_CHARS - 1);
+  const fetch = vi.fn().mockResolvedValueOnce(reply([], pcm(24000)))
+    .mockResolvedValueOnce(reply([['é', 0, 1, 0, 100]], pcm(2400)));
+  const result = await provider(fetch).synthesize(prefix + 'e\u0301', AKARI);
+  expect(fetch.mock.calls.map((_, i) => call(fetch, i).body.input)).toEqual([prefix, 'e\u0301']);
+  expect(result.timestamps).toEqual([{ start: 1, end: 1.1, charStart: prefix.length, charEnd: prefix.length + 2 }]);
 });

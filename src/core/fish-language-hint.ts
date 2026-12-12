@@ -99,6 +99,9 @@ export function countWords(text: string, limit = Number.POSITIVE_INFINITY): numb
       continue;
     }
     if (inWord) {
+      // A narrow no-break space (1 000), Arabic decimal separator (٣٫١٤)
+      // or Hebrew geresh keeps a run together without starting a new word.
+      if (ch === '\u202f' || ch === '\u066b' || ch === '\u05f3') continue;
       // Hebrew_Letter × Double_Quote × Hebrew_Letter (UAX #29 WB7b/c).
       if (ch === '"') {
         let left = i - 1;

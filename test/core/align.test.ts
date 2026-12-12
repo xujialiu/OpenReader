@@ -54,6 +54,44 @@ describe('alignWordsToText', () => {
     expect(out[0]).toMatchObject({ charStart: 0, charEnd: 3 });
   });
 
+  it.each([
+    ['ΟΔΟΣ ΑΣ', 'οδος ας'],
+    ['Straße weiß', 'STRASSE WEISS'],
+    ['STRASSE WEISS', 'Straße weiß'],
+  ])('keeps the original spans and times when the Provider changes the case of %s (#490)', (text, reply) => {
+    const result = alignWords(spoken(reply.split(' ')), text);
+    expect(result).toMatchObject({ paired: 2, bridged: 0, dropped: 0 });
+    expect(result.timestamps).toEqual([
+      { start: 0, end: 0.1, charStart: 0, charEnd: text.indexOf(' ') },
+      { start: 0.1, end: 0.2, charStart: text.indexOf(' ') + 1, charEnd: text.length },
+    ]);
+  });
+
+  it('keeps a dotless i distinct from an ordinary i (#490)', () => {
+    expect(alignWordsToText(spoken(['ı']), 'I')).toEqual([]);
+  });
+
+  it.each([
+    ['g\u00ado', 'go'],
+    ['می\u200cخواهم', 'میخواهم'],
+    ['क्\u200dष', 'क्ष'],
+    ['in\u2060side', 'inside'],
+    ['go', 'g\u00ado'],
+  ])('matches %s across an invisible control without moving its UTF-16 span (#493)', (text, word) => {
+    expect(alignWords(spoken([word]), text)).toEqual({
+      paired: 1, bridged: 0, dropped: 0,
+      timestamps: [{ start: 0, end: 0.1, charStart: 0, charEnd: text.length }],
+    });
+  });
+
+  it('retains separate timings and respects a real separator (#493)', () => {
+    const text = 'co\u00adoperate';
+    expect(slices(text, alignWordsToText(spoken(['co', 'operate']), text))).toEqual(['co', 'operate']);
+    for (const separator of ['-', '\u200b', ' ']) {
+      expect(alignWordsToText(spoken(['cooperate']), 'co' + separator + 'operate')).toEqual([]);
+    }
+  });
+
   it('bridges a word the source spells differently onto the text between its neighbors', () => {
     const out = alignWordsToText(
       [
@@ -82,6 +120,19 @@ describe('alignWordsToText', () => {
       { start: 0, end: 0.4, charStart: 0, charEnd: 2 },
       { start: 0.4, end: 0.8, charStart: 2, charEnd: 4 },
     ]);
+  });
+
+  it.each([
+    ['가', '한글'], ['が', 'ぱ'], ['ガ', 'パ'],
+  ])('pairs composed and decomposed forms of %s at the original character boundaries (#497)', (first, second) => {
+    const pieces = [first, second];
+    const decomposed = pieces.map(part => part.normalize('NFD'));
+    for (const [source, reply] of [[pieces, decomposed], [decomposed, pieces]]) {
+      const text = source.join('');
+      const result = alignWords(spoken(reply), text);
+      expect(result).toMatchObject({ paired: 2, bridged: 0, dropped: 0 });
+      expect(slices(text, result.timestamps)).toEqual(source);
+    }
   });
 
   it.each([

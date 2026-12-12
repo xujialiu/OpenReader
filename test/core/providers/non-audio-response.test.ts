@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { createOpenAICompatibleProvider } from '../../../src/core/providers/openai-compatible';
 import { kokoroAdapter } from '../../../src/core/providers/local/kokoro';
+import { createMimoProvider } from '../../../src/core/providers/mimo';
+import { createSpeechifyProvider } from '../../../src/core/providers/speechify';
+import { pcm16ToWav } from '../../../src/core/wav';
 import type { TTSProvider } from '../../../src/core/providers/types';
 
 const JSON_ERROR = '{"error":{"message":"Insufficient balance"}}';
@@ -28,6 +31,15 @@ for (const fixture of providers) describe(fixture.name, () => {
     const result = await speak(() => new Response(new Uint8Array([0, 1, 0, 2]), { headers: type ? { 'Content-Type': type } : {} }));
     expect(result).toMatchObject({ audio: 'pcm', sampleRate: 24000, samples: new Uint8Array([0, 1, 0, 2]) });
   });
+  it('keeps one second of stereo PCM at one second in the mono Clip (#487)', async () => {
+    const stereo = new Uint8Array(16000 * 4);
+    stereo.set([0, 64, 0, 0]);
+    const result = await speak(() => new Response(stereo, { headers: { 'Content-Type': 'audio/pcm;rate=16000;channels=2' } }));
+    expect(result.audio).toBe('pcm');
+    if (result.audio !== 'pcm') return;
+    expect(result.samples.length / 2 / result.sampleRate).toBe(1);
+    expect(result.samples.slice(0, 2)).toEqual(Uint8Array.of(0, 32));
+  });
   // ADR 0027 and 0037: speakable text that comes back with no audio is an error, not silence (#235)
   it.each([
     ['a 200 with no body and no type', () => new Response(new Uint8Array(0), { status: 200 })],
@@ -40,4 +52,27 @@ for (const fixture of providers) describe(fixture.name, () => {
     const result = await speak(() => new Response(new Uint8Array([0x49, 0x44, 0x33, 4]), { headers: { 'Content-Type': 'audio/pcm' } }));
     expect(result).toMatchObject({ audio: 'encoded', mediaType: 'audio/mpeg' });
   });
+  it.each(['audio/wav', 'audio/pcm', null])('rejects a header-only WAV under %s (#527)', async type => {
+    const wav = pcm16ToWav(new Uint8Array(0), 24000);
+    await expect(speak(() => new Response(wav, { headers: type ? { 'Content-Type': type } : {} })))
+      .rejects.toMatchObject({ kind: 'decode-failed', retriable: false, message: expect.stringMatching(/no audio/) });
+  });
+  it.each([0, 2, 0xffffffff])('preserves WAV samples even with a declared data length of %i (#527)', async size => {
+    const wav = pcm16ToWav(Uint8Array.of(0, 64), 24000);
+    new DataView(wav.buffer).setUint32(40, size, true);
+    await expect(speak(() => new Response(wav))).resolves.toMatchObject({ audio: 'encoded', mediaType: 'audio/wav', bytes: wav });
+  });
+});
+
+it('rejects a header-only WAV in a Base64 reply without blaming the encoding (#527)', async () => {
+  const data = btoa(String.fromCharCode(...pcm16ToWav(new Uint8Array(0), 24000)));
+  const cases: [TTSProvider, string][] = [
+    [kokoroAdapter.create('https://fixture.invalid', { fetch: async () => Response.json({ audio: data }) }), 'af_bella'],
+    [createMimoProvider('fixture', { fetch: async () => Response.json({ choices: [{ message: { audio: { data } } }] }) }), 'Mia'],
+    [createSpeechifyProvider({ apiKey: 'fixture' }, { fetch: async () => Response.json({ audio_format: 'wav', audio_data: data }) }), 'en-US/george'],
+  ];
+  for (const [provider, voice] of cases) {
+    await expect(provider.synthesize('One.', { voice, signal: new AbortController().signal }), provider.id)
+      .rejects.toMatchObject({ kind: 'decode-failed', retriable: false, message: expect.stringMatching(/no audio/) });
+  }
 });

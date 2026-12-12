@@ -228,6 +228,16 @@ describe('createAzureProvider', () => {
     ]);
   });
 
+  it('keeps the PCM without a Word Timing when its only boundary runs backwards (#536)', async () => {
+    const pending = provider().synthesize('Go', opts);
+    await opened();
+    FakeSocket.last.respond([boundary('Go', 5_000_000, -2_000_000)], [1, 2, 3, 4]);
+    const result = pcm(await pending);
+    expect(result.samples).toEqual(Uint8Array.of(1, 2, 3, 4));
+    expect(result).not.toHaveProperty('timestamps');
+    expect(result.note).toContain('no word boundaries');
+  });
+
   it('keeps Thai word boundaries when the source has no spaces', async () => {
     const pending = provider().synthesize('ฉันรักเธอ', { ...opts, voice: 'th-TH-PremwadeeNeural' });
     await opened();
