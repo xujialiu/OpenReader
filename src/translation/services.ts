@@ -97,6 +97,17 @@ export function parseTranslation(value: unknown, service: TranslationService): L
   return { source: SERVICE_NAMES[service], text, pronunciations: [] };
 }
 
+// Expo can reject either the send or the body read with an ordinary Error.
+// Its json() also rejects with SyntaxError for a complete, invalid reply (#264).
+async function transfer<T>(read: () => Promise<T>, signal: AbortSignal): Promise<T> {
+  try {
+    return await read();
+  } catch (error) {
+    if (signal.aborted || error instanceof SyntaxError) throw error;
+    throw new Error('Could not reach the service. Check your connection and retry.');
+  }
+}
+
 /** One explicitly chosen service per request. No fallback, persistent cache, or document context. */
 export async function lookup(request: LookupRequest, deps: { fetch: typeof fetch; signal?: AbortSignal }): Promise<LookupResult> {
   const text = request.text.trim();
@@ -129,18 +140,21 @@ export async function lookup(request: LookupRequest, deps: { fetch: typeof fetch
       init = { ...init, method: 'POST', headers: { 'Content-Type': 'application/json', 'Ocp-Apim-Subscription-Key': request.microsoftKey.trim(),
         ...(request.microsoftRegion.trim() ? { 'Ocp-Apim-Subscription-Region': request.microsoftRegion.trim() } : {}) }, body: JSON.stringify([{ Text: text }]) };
     }
-    const response = await deps.fetch(url, init);
+    const response = await transfer(() => deps.fetch(url, init), abort.signal);
     if (!response.ok) {
       if (response.status === 429) throw new Error('Too many requests. Wait a moment and retry.');
       if (response.status === 404 && request.mode === 'dictionary') throw new Error('No dictionary entry found.');
       throw new Error(`The service refused the request (${response.status}).`);
     }
-    if (request.mode === 'dictionary' && request.direction !== 'en-en') return parseYoudaoDictionary(await response.text(), text, request.direction);
-    const data: unknown = await response.json();
+    if (request.mode === 'dictionary' && request.direction !== 'en-en') {
+      const body = await transfer(() => response.text(), abort.signal);
+      return parseYoudaoDictionary(body, text, request.direction);
+    }
+    const data: unknown = await transfer(() => response.json(), abort.signal);
     return request.mode === 'dictionary' ? parseFreeDictionary(data) : parseTranslation(data, request.service);
   } catch (error) {
     if (timedOut) throw new Error('The service took too long. Try again.');
-    if (error instanceof TypeError) throw new Error('Could not reach the service. Check your connection and retry.');
+    if (abort.signal.aborted) throw error;
     if (error instanceof SyntaxError) throw new Error('The service returned an unreadable reply.');
     throw error;
   } finally {
