@@ -1312,7 +1312,10 @@ export async function enqueue(
     selectChapters(task, chapters);
     task.paused = task.paused?.filter((id) => !chapters.includes(id));
     task.failed = task.failed.filter((id) => !chapters.includes(id));
-    task.state = "queued";
+    // A writing pass will pick up additions. Requeueing it would discard a
+    // pending failure and start the same synthesis again (#492). Once its
+    // window is empty it may be in the final progress read, so queue then.
+    if (!task.writing?.length || !["preparing", "downloading"].includes(task.state)) task.state = "queued";
     task.error = null;
   } else
     tasks.push({
