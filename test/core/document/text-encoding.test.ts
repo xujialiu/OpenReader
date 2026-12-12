@@ -26,6 +26,22 @@ describe('text import encodings', () => {
     expect(textEncodingChoices(bytes(0x94, 0x39, 0xfc, 0x36))).toEqual([{ encoding: 'GB18030', preview: '😀' }]);
   });
 
+  it('offers each distinct reading when GB18030 and Big5 bytes also form strict UTF-8 (#489)', () => {
+    expect(textEncodingChoices(bytes(0xc9, 0xbd))).toEqual([
+      { encoding: 'UTF-8', preview: 'ɽ' },
+      { encoding: 'GB18030', preview: '山' },
+      { encoding: 'Big5', preview: '刓' },
+    ]);
+    const long = bytes(...utf8('Title '.repeat(50)), 0xc9, 0xbd);
+    expect(textEncodingChoices(long).map(c => c.preview.at(-1))).toEqual(['ɽ', '山', '刓']);
+    expect(textEncodingChoices(bytes(0xef, 0xbb, 0xbf, 0xc9, 0xbd))).toEqual([{ encoding: 'UTF-8', preview: 'ɽ' }]);
+    expect(textEncodingChoices(utf8('Chapter 1'))).toEqual([{ encoding: 'UTF-8', preview: 'Chapter 1' }]);
+  });
+
+  it('keeps a readable GB18030 option when the UTF-8 result is only a non-breaking space (#489)', () => {
+    expect(textEncodingChoices(bytes(0xc2, 0xa0))).toEqual([{ encoding: 'GB18030', preview: '聽' }]);
+  });
+
   it('exposes both interpretations of an ambiguous file, even after a long ASCII prefix', () => {
     const source = bytes(...utf8('Title '.repeat(50)), 0xa4, 0xa4, 0xa4, 0xe5);
     const choices = textEncodingChoices(source);

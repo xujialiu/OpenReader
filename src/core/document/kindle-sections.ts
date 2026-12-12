@@ -33,10 +33,14 @@ function fixedLayout() {
 }
 
 function mobiSections(raw: string): KindleSections {
-  const starts = [0];
-  for (const match of raw.matchAll(/<\s*(?:mbp:)?pagebreak\b[^>]*>/gi)) starts.push(match.index + match[0].length);
+  const starts = [0], ends: number[] = [];
+  for (const match of raw.matchAll(/<\s*(?:mbp:)?pagebreak\b[^>]*>/gi)) {
+    ends.push(match.index);
+    starts.push(match.index + match[0].length);
+  }
+  ends.push(raw.length);
   return {
-    markup: starts.map((start, i) => raw.slice(start, starts[i + 1])),
+    markup: starts.map((start, i) => raw.slice(start, ends[i])),
     destination(href) {
       const pos = /^filepos:(\d+)$/i.exec(href);
       if (!pos) return;
@@ -48,6 +52,9 @@ function mobiSections(raw: string): KindleSections {
         if (starts[mid] <= offset) lo = mid;
         else hi = mid;
       }
+      // A filepos can address the page break itself. Its target belongs on
+      // the next page, since the separator has no element in the EPUB (#507).
+      if (offset >= ends[lo]) return { section: lo + 1, offset: 0 };
       return { section: lo, offset: offset - starts[lo] };
     },
     flow() { throw invalid(); },

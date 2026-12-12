@@ -12,8 +12,17 @@ const part = (index: number) => `part-${index + 1}.xhtml`;
 const byName = (el: Element, name: string) => el.name.toLowerCase() === name;
 
 function sectionDom(raw: string, decode: (s: string) => string) {
-  const doc = parseDocument(decode(raw), { withStartIndices: true, withEndIndices: true, recognizeSelfClosing: true });
+  const html = decode(raw);
+  const doc = parseDocument(html, { withStartIndices: true, withEndIndices: true, recognizeSelfClosing: true });
   const all = DomUtils.findAll(() => true, doc.children);
+  // Calibre writes <br></br> in MOBI. HTML parsing makes the closing tag a second
+  // break. Remove only that node, leaving the source indices for filepos intact.
+  for (const el of all) {
+    if (el.name !== 'br' || !html.startsWith('</', el.startIndex!)) continue;
+    const prev = el.prev;
+    if (prev && 'name' in prev && prev.name === 'br' && !html.startsWith('</', prev.startIndex!) &&
+      html[prev.endIndex! - 1] !== '/') DomUtils.removeElement(el);
+  }
   const body = all.find(el => byName(el, 'body'));
   const head = all.find(el => byName(el, 'head'));
   // MOBI6 splits at pagebreaks, so only the first section may have a body tag.
@@ -24,6 +33,16 @@ function sectionDom(raw: string, decode: (s: string) => string) {
 
 function sourceLink(el: Element): string {
   return el.attribs.filepos !== undefined ? 'filepos:' + Number(el.attribs.filepos) : el.attribs.href ?? '';
+}
+
+// A trailing MOBI separator can leave only whitespace and empty anchors (#524).
+// Keep the page in the spine, but do not invent a chapter for it.
+function hasFallbackContent(page: ReturnType<typeof sectionDom>) {
+  return page.nodes.some(node => {
+    if (node.type === 'text') return !!node.data.trim();
+    if (node.type !== 'tag') return false;
+    return node.name !== 'a' || node.children.length > 0 || Object.keys(node.attribs).length > 0;
+  });
 }
 
 function navigation(items: Contents[], resolve: (key: string) => string | undefined): string {
@@ -46,13 +65,25 @@ function attachTargets(page: ReturnType<typeof sectionDom>, targets: Target[], d
   let byte = 0, character = 0, next = 0;
   const elements = page.elements.filter(el => !['html', 'head', 'body', 'guide', 'reference'].includes(el.name));
   const ids = new Set(elements.map(el => el.attribs.id).filter(Boolean));
+  const open: Element[] = [];
   for (const target of targets.sort((a, b) => a.offset - b.offset)) {
     character += decode(page.raw.slice(byte, target.offset)).length;
     byte = target.offset;
-    while (next < elements.length && elements[next].startIndex! < character) next++;
+    while (open.length && open[open.length - 1].endIndex! < character) open.pop();
+    while (next < elements.length && elements[next].startIndex! < character) {
+      const element = elements[next++];
+      if (element.endIndex! >= character) open.push(element);
+    }
+    const enclosing = open.at(-1);
     const previous = elements[next - 1];
-    const el = previous && (previous.endIndex ?? -1) >= character && elements[next]?.startIndex !== character
-      ? previous : elements[next] ?? previous;
+    let el = elements[next] ?? previous;
+    if (enclosing && elements[next]?.startIndex !== character) {
+      // After a closed inline child, note text still belongs to its parent (#518).
+      // Whitespace between two paragraphs should keep pointing at the next one.
+      let at = byte;
+      while (at < page.raw.length && /[ \t\r\n]/.test(page.raw[at])) at++;
+      if (enclosing === previous || page.raw[at] !== '<') el = enclosing;
+    }
     let href = part(target.section);
     if (el) {
       if (!el.attribs.id) {
@@ -112,8 +143,13 @@ export async function generateKindleEpub(bytes: Uint8Array, fallbackTitle: strin
   if (!contents.length) {
     const guide = pages[0].guide;
     const location = guide && source.destination(sourceLink(guide));
-    if (location) contents = pages[location.section].elements.filter(el => el.name === 'a' && el.attribs.filepos)
-      .map(el => ({ title: DomUtils.textContent(el).trim(), href: sourceLink(el) })).filter(item => item.title);
+    if (location) {
+      const page = pages[location.section];
+      // A guide may start inside the first link, after unrelated links on the same page (#512).
+      const start = decode(page.raw.slice(0, location.offset)).length;
+      contents = page.elements.filter(el => el.name === 'a' && el.attribs.filepos && el.endIndex! >= start)
+        .map(el => ({ title: DomUtils.textContent(el).trim(), href: sourceLink(el) })).filter(item => item.title);
+    }
   }
   const targets = pages.map((): Target[] => []);
   const keys = new Set<string>();
@@ -147,7 +183,7 @@ export async function generateKindleEpub(bytes: Uint8Array, fallbackTitle: strin
   if (exth?.coverOffset !== undefined && exth.coverOffset < 0xffffffff)
     (await resources.save('embed', exth.coverOffset + 1)).properties = 'cover-image';
   const toc = contents.length ? navigation(contents, resolve)
-    : navigation(sections.map(s => ({ title: s.title, href: s.href })), href => href);
+    : navigation(sections.filter((_, i) => hasFallbackContent(pages[i])), href => href);
   return writeReadingCopy({ id, title, language: exth?.language?.[0] || mobi.language || 'und',
     authors: exth?.creator, contents: toc, sections, resources: resources.all });
 }

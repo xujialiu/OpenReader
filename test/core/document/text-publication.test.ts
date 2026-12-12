@@ -57,6 +57,16 @@ it('converts the explicitly chosen Big5 source without modifying its bytes', () 
   expect(bytes).toEqual(Uint8Array.of(0xa4, 0xa4, 0xa4, 0xe5));
 });
 
+it('lets the reader choose 山水 for an unmarked TXT that also decodes as UTF-8 (#489)', () => {
+  const bytes = Uint8Array.of(...strToU8('Chapter 1\n'), 0xc9, 0xbd, 0xcb, 0xae);
+  const original = bytes.slice();
+  const choice = textEncodingChoices(bytes).find(c => c.preview === 'Chapter 1\n山水');
+  expect(choice?.encoding).toBe('GB18030');
+  const files = unzipSync(generateTextEpub(bytes, 'txt', choice!.encoding, title, id));
+  expect(strFromU8(files['EPUB/part-1.xhtml'])).toContain('<p>山水</p>');
+  expect(bytes).toEqual(original);
+});
+
 it('keeps CommonMark structure, readable image alternatives and usable links across spine boundaries', () => {
   const source = [
     'My *book*', '=========', '', 'Jump [forward][target], [duplicate](#later-1), [中文](#%E4%B8%AD%E6%96%87).',
@@ -131,6 +141,27 @@ it('preserves every scalar and ordered-list ordinal across forced breaks inside 
   }
   expect(ordinal).toBe(4010);
   expect(bodies.flatMap(b => Array.from(b.getElementsByTagName('code')).map(c => c.textContent)).join('')).toBe(long + '\n');
+});
+
+it.each(['txt', 'md'] as const)('keeps a whole grapheme on one side of a %s section break (#495)', format => {
+  const budget = 48 * 1024;
+  for (const [cluster, before] of [['e\u0301', 1], ['🇭🇰', 2], ['👨‍👩‍👧‍👦', 4], ['क्‍ष', 1], ['葛\u{e0100}', 1], ['。\ufe00', 1]] as const) {
+    const source = '甲'.repeat(budget - before) + cluster + '乙';
+    const parts = readCopy(source, format).bodies.map(body => body.textContent);
+    expect(parts).toHaveLength(2);
+    expect(parts.join('')).toBe(source);
+    expect(parts.some(part => part?.includes(cluster)), cluster).toBe(true);
+  }
+});
+
+it('keeps a marked sentence ending and advances past a grapheme longer than the section budget (#495)', () => {
+  const budget = 48 * 1024;
+  const sentence = '甲'.repeat(budget - 5) + '。\ufe00';
+  const cluster = 'e' + '\u0301'.repeat(budget);
+  const source = sentence + '乙乙乙乙' + cluster + '丙';
+  const parts = readCopy(source, 'txt').bodies.map(body => body.textContent);
+  expect(parts.map(part => part?.length)).toEqual([sentence.length, 4, cluster.length, 1]);
+  expect(parts.join('')).toBe(source);
 });
 
 it('resolves a saved sentence through the existing progress reader after independent conversion', async () => {
