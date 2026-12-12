@@ -35,6 +35,16 @@ function sourceLink(el: Element): string {
   return el.attribs.filepos !== undefined ? 'filepos:' + Number(el.attribs.filepos) : el.attribs.href ?? '';
 }
 
+// A trailing MOBI separator can leave only whitespace and empty anchors (#524).
+// Keep the page in the spine, but do not invent a chapter for it.
+function hasFallbackContent(page: ReturnType<typeof sectionDom>) {
+  return page.nodes.some(node => {
+    if (node.type === 'text') return !!node.data.trim();
+    if (node.type !== 'tag') return false;
+    return node.name !== 'a' || node.children.length > 0 || Object.keys(node.attribs).length > 0;
+  });
+}
+
 function navigation(items: Contents[], resolve: (key: string) => string | undefined): string {
   return '<ol>' + items.map(item => {
     const href = resolve(item.href);
@@ -173,7 +183,7 @@ export async function generateKindleEpub(bytes: Uint8Array, fallbackTitle: strin
   if (exth?.coverOffset !== undefined && exth.coverOffset < 0xffffffff)
     (await resources.save('embed', exth.coverOffset + 1)).properties = 'cover-image';
   const toc = contents.length ? navigation(contents, resolve)
-    : navigation(sections.map(s => ({ title: s.title, href: s.href })), href => href);
+    : navigation(sections.filter((_, i) => hasFallbackContent(pages[i])), href => href);
   return writeReadingCopy({ id, title, language: exth?.language?.[0] || mobi.language || 'und',
     authors: exth?.creator, contents: toc, sections, resources: resources.all });
 }

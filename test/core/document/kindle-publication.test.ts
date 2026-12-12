@@ -101,6 +101,26 @@ it.each([
   expect(doc.getElementById(anchor)?.textContent).toBe(expected);
 });
 
+it.each(['', '<a ></a> <a ></a> <a ></a>'])(
+  'keeps a MOBI separator and its empty tail %s out of synthesized Contents (#524)', async tail => {
+    const html = '<html><body><p>Start</p><mbp:pagebreak/><svg width="12" height="12"><circle cx="6" cy="6" r="5"/></svg>' +
+      '<mbp:pagebreak/>' + tail + '</body></html>';
+    const bytes = await generateKindleEpub(plainMobi(html), 'Short', 'id');
+    const nav = readDocumentNavigation(bytesAsArchive(bytes));
+    expect(nav.sections).toHaveLength(3);
+    expect(nav.chapters.map(ch => ch.section)).toEqual([0, 1]);
+  });
+
+it('retains an authored MOBI Contents target on an otherwise empty page (#524)', async () => {
+  const head = '<html><head><guide><reference type="toc" filepos="0000000000"/></guide></head><body>';
+  const link = '<a filepos="1111111111">End</a><mbp:pagebreak/>';
+  const html = head.replace('0000000000', String(head.length).padStart(10, '0')) +
+    link.replace('1111111111', String(head.length + link.length).padStart(10, '0')) + '<a></a></body></html>';
+  const bytes = await generateKindleEpub(plainMobi(html), 'Short', 'id');
+  const nav = readDocumentNavigation(bytesAsArchive(bytes));
+  expect(nav.chapters).toMatchObject([{ title: 'End', section: 1 }]);
+});
+
 it('rejects DRM, fixed layout and unrelated content before producing a reading copy', async () => {
   const bytes = fixture('harbour.azw3');
   const view = new DataView(bytes.buffer);
