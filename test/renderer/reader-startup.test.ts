@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import vm from 'node:vm';
-import { DOMParser } from '@xmldom/xmldom';
+import { DOMParser, type Element as XmlElement } from '@xmldom/xmldom';
 import { strToU8, zipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 
@@ -71,8 +71,12 @@ async function open(build: Build, file: string) {
     on(name: string, listener: Listener): void;
     renderTo: () => unknown;
     load: (url: string) => Promise<unknown>;
-    spine: { get(): { load(request: unknown): Promise<unknown> } | undefined };
+    spine: {
+      spineItems: { href: string }[];
+      get(target?: string | number): { index: number; load(request: unknown): Promise<XmlElement> } | null;
+    };
   };
+  let book!: ReturnType<typeof make>;
   let finished!: () => void;
   const done = new Promise<void>((resolve) => { finished = resolve; });
   const posted: Posted[] = [];
@@ -81,7 +85,7 @@ async function open(build: Build, file: string) {
   const onUnhandled = (error: unknown) => { unhandled.push(error); finished(); };
   process.on('unhandledRejection', onUnhandled);
   const ePub = Object.assign((input: string, options: unknown) => {
-    const book = make(input, options);
+    book = make(input, options);
     book.on('openFailed', () => { failures.push('openFailed'); finished(); });
     const events = signals();
     book.renderTo = () => ({
@@ -124,11 +128,45 @@ async function open(build: Build, file: string) {
     });
     await done;
     await immediate();
-    return { posted, failures, unhandled };
+    return { posted, failures, unhandled, book };
   } finally { process.off('unhandledRejection', onUnhandled); }
 }
 
 for (const build of BUILDS) describe(`the installed ${build} Reader startup (#217)`, () => {
+  it.each([
+    ['caf%C3%A9.xhtml', 'caf%25C3%25A9.xhtml'],
+    ['caf%25C3%25A9.xhtml', 'caf%C3%A9.xhtml'],
+  ])('opens each heading when the exact hrefs %s and %s overlap encoding aliases (#529)', async (first, second) => {
+    const pack = opf('<itemref idref="c1"/><itemref idref="c2"/>')
+      .replace('version="2.0"', 'version="3.0"').replace('ch1.xhtml', first)
+      .replace('</manifest>', `<item id="c2" href="${second}" media-type="application/xhtml+xml"/>` +
+        '<item id="nav" href="toc.xhtml" properties="nav" media-type="application/xhtml+xml"/></manifest>');
+    const nav = '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">' +
+      '<head><title>Guide</title></head><body><nav epub:type="toc"><ol>' +
+      `<li><a href="${first}#a">First</a></li><li><a href="${second}#a">Second</a></li>` +
+      '</ol></nav></body></html>';
+    const { book, posted } = await open(build, archive({
+      'META-INF/container.xml': CONTAINER, 'OEBPS/content.opf': pack, 'OEBPS/toc.xhtml': nav,
+      ['OEBPS/' + decodeURIComponent(first)]: CHAPTER.replace('<p>Hello.</p>', '<h1 id="a">First</h1>'),
+      ['OEBPS/' + decodeURIComponent(second)]: CHAPTER.replace('<p>Hello.</p>', '<h1 id="a">Second</h1>'),
+    }));
+    expect(posted.some(event => event.type === 'onReady')).toBe(true);
+    const toc = posted.find(event => event.type === 'onNavigationLoaded')!.toc!;
+    const spine = Array.from(book.spine.spineItems, item => item.href);
+    const { rows } = contentsOf(toc, spine);
+    expect(rows.map(row => row.target)).toEqual([0, 1]);
+    // The bridge sends the manifest href plus the decoded fragment (#307).
+    const destinations = [];
+    for (const row of rows) {
+      const section = book.spine.get(spine[row.target!] + '#' + row.fragment)!;
+      const chapter = await section.load(book.load.bind(book));
+      destinations.push([section.index, chapter.ownerDocument!.getElementById(row.fragment)?.textContent]);
+    }
+    expect(destinations).toEqual([[0, 'First'], [1, 'Second']]);
+    expect(book.spine.get('café.xhtml#a')?.index).toBe(spine.indexOf('caf%C3%A9.xhtml'));
+    expect(book.spine.get('caf%2525C3%2525A9.xhtml#a')?.index).toBe(spine.indexOf('caf%25C3%25A9.xhtml'));
+    expect(book.spine.get('missing.xhtml#a')).toBeNull();
+  });
   it.each(['', '<item id="gap" media-type="application/xhtml+xml"/>'])('can start Download preparation when the first spine slot has no file (#234): %j', async (manifestItem) => {
     const pack = opf('<itemref idref="gap"/><itemref idref="c1"/>').replace('</manifest>', manifestItem + '</manifest>');
     const result = await open(build, archive({

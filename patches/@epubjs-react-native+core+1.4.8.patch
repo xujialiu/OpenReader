@@ -262,7 +262,7 @@ index 86d814d..40c38c3 100644
    const goPrevious = (0, _react.useCallback)(options => {
      webViewInjectFunctions.injectJavaScript(book, `
 diff --git a/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js b/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js
-index 89aee23..5ff26c8 100644
+index 89aee23..3c8350a 100644
 --- a/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js
 +++ b/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js
 @@ -1077,7 +1077,16 @@ var _default = exports.default = `
@@ -329,7 +329,32 @@ index 89aee23..5ff26c8 100644
                    "yes" === t.linear
                      ? ((t.prev = function () {
                          let e = t.index;
-@@ -9992,7 +10000,8 @@ var _default = exports.default = `
+@@ -9304,17 +9312,20 @@ var _default = exports.default = `
+                   ? (e = this.spineById[t.substring(1)])
+                   : "string" == typeof t &&
+                     ((t = t.split("#")[0]),
+-                    (e =
+-                      this.spineByHref[t] || this.spineByHref[encodeURI(t)]));
++                    (e = this.spineByHref[t]),
++                    e === void 0 && (e = this.spineByHref[encodeURI(t)]));
+             return this.spineItems[e] || null;
+           }
+           append(t) {
+             var e = this.spineItems.length;
++            // OpenReader (#529): an encoding alias must not replace a manifest href.
++            for (const alias of [decodeURI(t.href), encodeURI(t.href)]) {
++              const existing = this.spineItems[this.spineByHref[alias]];
++              if (!existing || existing.href !== alias) this.spineByHref[alias] = e;
++            }
+             return (
+               (t.index = e),
+               this.spineItems.push(t),
+-              (this.spineByHref[decodeURI(t.href)] = e),
+-              (this.spineByHref[encodeURI(t.href)] = e),
+               (this.spineByHref[t.href] = e),
+               (this.spineById[t.idref] = e),
+               e
+@@ -9992,7 +10003,8 @@ var _default = exports.default = `
                  Object(s.filterChildren)(t, "span", !0);
              if (!n) return;
              const r = n.getAttribute("href") || "";
@@ -339,7 +364,7 @@ index 89aee23..5ff26c8 100644
              i || (i = o);
              let a = n.textContent || "",
                h = [],
-@@ -10028,17 +10037,22 @@ var _default = exports.default = `
+@@ -10028,17 +10040,22 @@ var _default = exports.default = `
              };
            }
            parseNcx(t) {
@@ -373,7 +398,7 @@ index 89aee23..5ff26c8 100644
            }
            ncxItem(t) {
              var e,
-@@ -10962,6 +10976,8 @@ var _default = exports.default = `
+@@ -10962,6 +10979,8 @@ var _default = exports.default = `
              t &&
                this.open(t, this.settings.openAs).catch((e) => {
                  var i = new Error("Cannot load book at " + t);
@@ -805,7 +830,7 @@ index 1d2825a..735a0b2 100644
    const goPrevious = useCallback(options => {
      webViewInjectFunctions.injectJavaScript(book, `
 diff --git a/node_modules/@epubjs-react-native/core/lib/module/epubjs.js b/node_modules/@epubjs-react-native/core/lib/module/epubjs.js
-index f6b746d..ccbe9af 100644
+index f6b746d..52ca20f 100644
 --- a/node_modules/@epubjs-react-native/core/lib/module/epubjs.js
 +++ b/node_modules/@epubjs-react-native/core/lib/module/epubjs.js
 @@ -1071,7 +1071,16 @@ export default `
@@ -872,7 +897,32 @@ index f6b746d..ccbe9af 100644
                    "yes" === t.linear
                      ? ((t.prev = function () {
                          let e = t.index;
-@@ -9986,7 +9994,8 @@ export default `
+@@ -9298,17 +9306,20 @@ export default `
+                   ? (e = this.spineById[t.substring(1)])
+                   : "string" == typeof t &&
+                     ((t = t.split("#")[0]),
+-                    (e =
+-                      this.spineByHref[t] || this.spineByHref[encodeURI(t)]));
++                    (e = this.spineByHref[t]),
++                    e === void 0 && (e = this.spineByHref[encodeURI(t)]));
+             return this.spineItems[e] || null;
+           }
+           append(t) {
+             var e = this.spineItems.length;
++            // OpenReader (#529): an encoding alias must not replace a manifest href.
++            for (const alias of [decodeURI(t.href), encodeURI(t.href)]) {
++              const existing = this.spineItems[this.spineByHref[alias]];
++              if (!existing || existing.href !== alias) this.spineByHref[alias] = e;
++            }
+             return (
+               (t.index = e),
+               this.spineItems.push(t),
+-              (this.spineByHref[decodeURI(t.href)] = e),
+-              (this.spineByHref[encodeURI(t.href)] = e),
+               (this.spineByHref[t.href] = e),
+               (this.spineById[t.idref] = e),
+               e
+@@ -9986,7 +9997,8 @@ export default `
                  Object(s.filterChildren)(t, "span", !0);
              if (!n) return;
              const r = n.getAttribute("href") || "";
@@ -882,7 +932,7 @@ index f6b746d..ccbe9af 100644
              i || (i = o);
              let a = n.textContent || "",
                h = [],
-@@ -10022,17 +10031,22 @@ export default `
+@@ -10022,17 +10034,22 @@ export default `
              };
            }
            parseNcx(t) {
@@ -916,7 +966,7 @@ index f6b746d..ccbe9af 100644
            }
            ncxItem(t) {
              var e,
-@@ -10956,6 +10970,8 @@ export default `
+@@ -10956,6 +10973,8 @@ export default `
              t &&
                this.open(t, this.settings.openAs).catch((e) => {
                  var i = new Error("Cannot load book at " + t);
