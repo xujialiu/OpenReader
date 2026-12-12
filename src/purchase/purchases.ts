@@ -93,6 +93,9 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
   // where another refusal can settle as unavailable without replacing the file.
   let cached: PurchaseCache | null | undefined;
   let savePending = false;
+  // Facts verified while the full backup is unreadable. An omitted product
+  // must not replace the other half of an as-yet unread record (#548).
+  const pendingFacts: { source: PurchaseSource; unlocked?: boolean; trialStartedAt?: number | null }[] = [];
   if (deps.lockOn) {
     try {
       cached = deps.record.load();
@@ -129,10 +132,28 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
     return { kind: 'unavailable' };
   }
 
+  function rememberForRecovery(nextSource: PurchaseSource, live: PurchaseRecord, reported: string[]): void {
+    if (!reported.length) return;
+    let facts = pendingFacts.find(entry => sameSource(entry.source, nextSource));
+    if (!facts) {
+      facts = { source: nextSource };
+      pendingFacts.push(facts);
+    }
+    if (reported.includes(UNLOCK_PRODUCT)) facts.unlocked = live.unlocked;
+    if (reported.includes(TRIAL_PRODUCT)) facts.trialStartedAt = live.trialStartedAt;
+  }
+
   function prior(nextSource: PurchaseSource | null): PurchaseRecord {
     if (sameSource(source, nextSource)) return record;
     const kept = nextSource ? deps.record.load(nextSource) : null;
-    return kept && sameSource(kept.source, nextSource) ? kept.record : EMPTY_RECORD;
+    const previous = kept && sameSource(kept.source, nextSource) ? kept.record : EMPTY_RECORD;
+    const index = pendingFacts.findIndex(entry => sameSource(entry.source, nextSource));
+    if (index < 0) return previous;
+    const [facts] = pendingFacts.splice(index, 1);
+    return {
+      unlocked: facts.unlocked ?? previous.unlocked,
+      trialStartedAt: facts.trialStartedAt === undefined ? previous.trialStartedAt : facts.trialStartedAt,
+    };
   }
 
   function keep(next: PurchaseRecord, nextSource: PurchaseSource | null): void {
@@ -179,11 +200,10 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       const owned = answer.owned.filter((item) => PRODUCTS.some((id) => id === item.productId) && Number.isFinite(item.purchaseDate));
       // An event that prompted this check predates the snapshot. Once its
       // source matches, use it for omissions only (#546).
+      const earlier = awaitingSource.filter(transaction => sameSource(nextSource, transaction.source));
       function reconcile(previous: PurchaseRecord): PurchaseRecord {
         let known = previous;
-        for (const transaction of awaitingSource) {
-          if (sameSource(nextSource, transaction.source)) known = applyTransaction(known, transaction);
-        }
+        for (const transaction of earlier) known = applyTransaction(known, transaction);
         return mergeRecord(known, owned, answer.revoked);
       }
       if (cached === undefined) {
@@ -193,6 +213,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
           // A verified live entitlement can still authorize this session. The
           // full source record must be readable before any backup is replaced.
           const live = reconcile(EMPTY_RECORD);
+          if (nextSource) rememberForRecovery(nextSource, live, [...owned, ...earlier].map(item => item.productId).concat(answer.revoked));
           if (!speaks(accessOf({ ...live, lockOn: true, now: deps.now() }))) throw problem;
           keep(live, null);
           return;

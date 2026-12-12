@@ -328,6 +328,53 @@ it('applies the verified refund on recovery without discarding the Trial or anot
   expect((await launch('production', 'other')).access()?.kind).toBe('unlocked');
 });
 
+it.each(['purchase', 'refund'])('keeps a verified %s through an empty read at file recovery (#548)', async change => {
+  const unlock = { productId: UNLOCK, purchaseDate: START };
+  const trial = { productId: TRIAL, purchaseDate: START - 40 * 86400000 };
+  phone.owned = [unlock];
+  await launch('production', 'other');
+  phone.owned = change === 'purchase' ? [trial] : [trial, unlock];
+  await launch('production');
+  const before = phone.files.get(RECORD);
+
+  phone.refusedReads = Infinity;
+  phone.owned = change === 'purchase' ? [unlock] : [];
+  phone.revoked = change === 'refund' ? [UNLOCK] : [];
+  const app = await launch('production');
+  expect(app.access()?.kind).toBe(change === 'purchase' ? 'unlocked' : 'unavailable');
+  phone.owned = [];
+  phone.revoked = [];
+  expect(await app.restore()).toBe(false);
+  expect(phone.files.get(RECORD)).toBe(before);
+
+  phone.refusedReads = 0;
+  await app.restore();
+  const expected = change === 'purchase' ? 'unlocked' : 'ended';
+  expect(app.access()?.kind).toBe(expected);
+  expect((await launch('production')).access()?.kind).toBe(expected);
+  expect((await launch('production', 'other')).access()?.kind).toBe('unlocked');
+  phone.revoked = [UNLOCK];
+  expect((await launch('production')).access()?.kind).toBe('ended');
+});
+
+it('limits a purchase seen during a read outage to its source and honors a newer refund (#548)', async () => {
+  phone.owned = [{ productId: TRIAL, purchaseDate: START }];
+  await launch('production');
+  phone.refusedReads = Infinity;
+  phone.owned = [{ productId: UNLOCK, purchaseDate: START }];
+  const app = await launch('production');
+  expect(app.access()?.kind).toBe('unlocked');
+  phone.owned = [];
+  phone.refusedReads = 0;
+  phone.account = 'other';
+  await app.restore();
+  expect(app.access()?.kind).toBe('not-started');
+  phone.account = 'internal';
+  phone.revoked = [UNLOCK];
+  await app.restore();
+  expect(app.access()?.kind).toBe('trial');
+});
+
 it('uses a recovered Unlock only for its verified source (#459)', async () => {
   phone.owned = [{ productId: UNLOCK, purchaseDate: START }];
   await launch('production');
