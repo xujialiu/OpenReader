@@ -5,14 +5,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Drawer } from '../../src/app/drawer';
 import { drawerDetentHeight } from '../../src/app/drawer-height';
 import { LookupDrawer } from '../../src/app/lookup-drawer';
-import type { LookupHandle } from '../../src/app/use-lookup';
+import { useLookup, type LookupHandle } from '../../src/app/use-lookup';
 import type { SavedHighlight } from '../../src/core/document/saved-highlight';
+import { SavedHighlights } from '../../src/app/saved-highlights';
+import { readHighlights, saveHighlight, saveHighlightNote } from '../../src/app/saved-highlight-store';
+import { EMPTY_CONTENTS } from '../../src/core/document/contents';
+import { SELECTION_MESSAGE, type SelectionMessage } from '../../src/renderer/messages';
+import type { ReaderBridge } from '../../src/renderer/reader-bridge';
+import { DEFAULT_LOOKUP } from '../../src/translation/settings';
 
 const screen = vi.hoisted(() => ({ width: 820, height: 1180, fontScale: 1, scale: 2 }));
 const platform = vi.hoisted(() => ({ OS: 'ios', isPad: true, isMacCatalyst: false, constants: { interfaceIdiom: 'pad' } }));
 const safeArea = vi.hoisted(() => ({ top: 24, bottom: 20, left: 0, right: 0 }));
 const settings = vi.hoisted(() => ({ drawerHeight: 50 }));
+const app = vi.hoisted(() => ({ change: (_state: string) => {}, alert: vi.fn() }));
 vi.mock('react-native', () => ({
+  AppState: { addEventListener: (_type: string, callback: typeof app.change) => { app.change = callback; return { remove() {} }; } },
+  Alert: { alert: app.alert },
   Platform: platform,
   StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1 },
   FlatList: 'FlatList', Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', TextInput: 'TextInput', View: 'View',
@@ -37,6 +46,13 @@ vi.mock('../../src/app/icon', () => ({ Icon: 'Icon' }));
 vi.mock('expo-clipboard', () => ({}));
 vi.mock('../../src/app/translation-screen', () => ({ TRANSLATION_SERVICES: [] }));
 vi.mock('../../src/app/routes', () => ({ useShell: () => ({ settings }) }));
+vi.mock('react-native-gesture-handler', () => ({ GestureDetector: 'GestureDetector' }));
+vi.mock('../../src/app/use-sweep', () => ({}));
+vi.mock('../../src/debug/debug-log', () => ({ debugLog() {} }));
+vi.mock('../../src/debug/requests', () => ({ loggedFetch: vi.fn() }));
+vi.mock('../../src/keys/store', () => ({ readTranslationKey: vi.fn() }));
+vi.mock('../../src/translation/services', () => ({ lookup: vi.fn() }));
+vi.mock('../../src/translation/pronunciation-audio', () => ({ playPronunciation: vi.fn() }));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 let mounted: ReactTestRenderer | undefined;
 function view() {
@@ -58,6 +74,10 @@ it.each(['Add note', 'Edit note'] as const)('saves from %s and returns to its de
     chapter: 'One', chapterKey: '1', colour: 'yellow', note: action === 'Add note' ? null : 'Earlier thought', noteCreatedAt: null };
   const lookup: LookupHandle = {
     selection: { text: mark.text, mode: 'dictionary', selecting: false, attempt: 0, highlight: { id: mark.id } },
+    writingNote: null, setWritingNote: next => {
+      lookup.writingNote = typeof next === 'function' ? next(lookup.writingNote) : next;
+      view().update(render());
+    },
     highlightOnly: true, result: null, error: null, audioError: null, loading: false, pronouncing: false,
     close: vi.fn(), mode: vi.fn(), editHighlight: vi.fn(), retry: vi.fn(), pronounce: vi.fn(), stopPronunciation: vi.fn(),
   };
@@ -67,6 +87,7 @@ it.each(['Add note', 'Edit note'] as const)('saves from %s and returns to its de
   });
   lookup.close = vi.fn(() => {
     lookup.selection = null;
+    lookup.writingNote = null;
     view().update(render());
   });
   await act(async () => { mounted = create(render()); });
@@ -105,6 +126,44 @@ it.each(['Add note', 'Edit note'] as const)('saves from %s and returns to its de
     expect(detents()).toEqual(originalDetents);
     expect(sheet.findAll(node => node === footer)).toHaveLength(1);
   }
+});
+
+it('returns to the same Highlight after an interrupted Edit note (#553)', async () => {
+  const document = 'interrupted';
+  const passage = { section: 0, cfi: 'first', text: 'cloud', block: 0, offset: 0, endBlock: 0 };
+  const id = saveHighlight(document, passage, 'One', '1', 'green');
+  saveHighlightNote(document, id, 'Earlier thought', 1);
+  let select: (event: SelectionMessage) => void;
+  const bridge = { setLookupEnabled() {}, setSavedHighlights() {}, closeLookup: vi.fn(),
+    onSelection(callback: typeof select) { select = callback; return () => {}; } } as unknown as ReaderBridge;
+  const reading = { bridge, pause() {}, play() {}, carryOn() {}, status: { playing: false } };
+  function Reader() {
+    const lookup = useLookup({ ...DEFAULT_LOOKUP, enabled: false }, reading, true, reading.pause, vi.fn());
+    return createElement(SavedHighlights, { document, lookup, bridge, contents: EMPTY_CONTENTS, anchors: new Map(), listOpen: false,
+      renderLookup: tab => createElement(LookupDrawer, { ...tab, lookup, service: 'youdao', onService: vi.fn() }) });
+  }
+  await act(async () => { mounted = create(createElement(Reader)); });
+  await act(async () => select({ type: SELECTION_MESSAGE, session: 1, text: passage.text, multipleWords: false, selecting: false,
+    location: { ...passage, inside: id, top: 0, bottom: 20 } }));
+  const press = (label: string) => act(async () => {
+    view().root.findByProps({ accessibilityLabel: label }).props.onPress();
+  });
+  await press('Edit note');
+  const editor = view().root.findAll(node => String(node.type) === 'BottomSheet')[1];
+  await act(async () => view().root.findByProps({ accessibilityLabel: 'Note text' }).props.onChangeText('New thought'));
+  const interrupt = () => act(async () => { app.change('inactive'); app.change('background'); app.change('active'); });
+  await interrupt();
+  expect(bridge.closeLookup).not.toHaveBeenCalled();
+  expect(readHighlights(document)[0].note).toBe('Earlier thought');
+  await press('Done');
+  await act(async () => editor.props.onDismiss());
+  expect(readHighlights(document)[0]).toMatchObject({ id, note: 'New thought' });
+  expect(view().root.findAll(node => String(node.type) === 'BottomSheet' && node.props.isPresented)).toHaveLength(1);
+  expect(view().root.findByProps({ accessibilityLabel: 'Edit note' }).props.disabled).toBe(false);
+  expect(view().root.findByProps({ children: 'New thought' }).props.selectable).toBe(true);
+  await interrupt();
+  expect(bridge.closeLookup).toHaveBeenCalledWith(false);
+  expect(view().root.findAll(node => String(node.type) === 'BottomSheet' && node.props.isPresented)).toHaveLength(0);
 });
 
 async function drawer(extra = {}) {

@@ -49,11 +49,10 @@ export interface HighlightTab {
 export function LookupDrawer({ lookup, service, onService, onHighlight, highlightContent, noteTarget, onSaveNote }: HighlightTab & {
   lookup: LookupHandle; service: TranslationService; onService(service: TranslationService): void;
 }) {
-  const [writing, setWriting] = useState<SavedHighlight | null>(null);
-  const selection = lookup.selection;
+  const { selection, writingNote: writing, setWritingNote: setWriting } = lookup;
   const tab = lookup.highlightOnly || selection?.highlight ? 'highlight' : selection?.mode ?? 'dictionary';
   const title = lookup.highlightOnly ? 'Highlight' : 'Lookup';
-  const close = () => { setWriting(null); lookup.close(); };
+  const close = () => lookup.close();
   if (selection?.directNote && noteTarget) return <NoteEditor key={noteTarget.id} mark={noteTarget}
     onSave={(text, createdAt) => onSaveNote(noteTarget.id, text, createdAt)} onDismiss={close} />;
   return <Drawer visible={!!selection || !!writing} title={title} selectionFooter onClose={close}
