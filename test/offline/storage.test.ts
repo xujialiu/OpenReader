@@ -173,6 +173,34 @@ it('retains the intent until the sidecar is readable and joins concurrent retrie
   } finally { read.mockRestore(); close(); }
 });
 
+it('retries failed temporary file cleanup and keeps the published Clip in this session (#573)', async () => {
+  const { catalog, close } = testCatalog();
+  const repository = new OfflineRepository(catalog, audioFiles);
+  const erase = vi.spyOn(File.prototype, 'delete').mockImplementationOnce(() => { throw new Error('Cleanup refused'); });
+  try {
+    await catalog.initialize();
+    await expect(repository.saveClip('book', voice, 'Hi', clip, () => true)).rejects.toThrow('Cleanup refused');
+    expect(await catalog.pendingWrites()).toHaveLength(1);
+    expect((await repository.readClip('book', voice, 'Hi')).clip).toMatchObject({ bytes: Uint8Array.of(7, 8, 9) });
+    expect([...fake.files.keys()].some(path => path.includes('.pending'))).toBe(false);
+    expect(await catalog.pendingWrites()).toEqual([]);
+  } finally { erase.mockRestore(); close(); }
+});
+
+it('confirms a zero size before writing recovery metadata (#573)', async () => {
+  const measure = vi.spyOn(File.prototype, 'size', 'get').mockReturnValueOnce(0);
+  try {
+    expect(await audioFiles.write('book', voice, 'Hi', clip, () => true)).toBe(true);
+    expect(await audioFiles.lookup(address())).toMatchObject({ size: 3 });
+    // A genuinely empty replacement must leave the earlier Clip intact.
+    fake.compress.mockImplementationOnce(async (_input: string, output: string) => {
+      fake.files.set(output, new Uint8Array());
+    });
+    await expect(audioFiles.write('book', voice, 'Hi', clip, () => true)).rejects.toThrow();
+    expect(await audioFiles.lookup(address())).toMatchObject({ size: 3 });
+  } finally { measure.mockRestore(); }
+});
+
 it('recovers a published Clip after one rejected metadata read (#505)', async () => {
   const { repository, catalog, close } = await pendingClip();
   const read = vi.spyOn(File.prototype, 'text').mockRejectedValueOnce(new Error('Read refused'));
