@@ -313,6 +313,14 @@ export function ReadingView({
   const pauseForLookup = useCallback(() => pauseRef.current(), []);
   const lookup = useLookup(settings.lookup, reading, shown, pauseForLookup,
     (preferredMode) => setSettings((was) => ({ ...was, lookup: { ...was.lookup, preferredMode } })));
+  const [lookupOnScreen, setLookupOnScreen] = useState(false);
+  // A request can succeed even if the sheet never appears (#578). Keep the
+  // Player available until the native content takes its place.
+  const hidePlayer = !!lookup.selection && lookupOnScreen;
+  const lookupSurface = !lookup.selection ? 'closed' : lookup.selection.directNote ? 'note' : lookupOnScreen ? 'shown' : 'unconfirmed';
+  useEffect(() => {
+    if (DEBUG_MODE) debugLog('lookup', `drawer=${lookupSurface} playerMounted=${!hidePlayer}`);
+  }, [lookupSurface, hidePlayer]);
   useDownloads();
   useEffect(()=>{void requestInventory(document.identity.id,withFishModel({provider:settings.provider,voice:settings.voice}, settings.fish.model)).catch(()=>{});},[document.identity.id,settings.provider,settings.voice,settings.fish.model]);
   const savedVoice = hasSavedVoice(document.identity.id, settings.provider, settings.voice, settings.fish.model);
@@ -962,7 +970,7 @@ export function ReadingView({
         setIllustration(null);
         if (status.playing || status.buffering) reading.returnToReading();
       }} /> : null}
-      {!lookup.selection ? <Player
+      {!hidePlayer ? <Player
         settings={settings}
         playing={status.playing || awaitingSync}
         buffering={status.buffering || awaitingSync}
@@ -993,7 +1001,7 @@ export function ReadingView({
       <SavedHighlights key={document.identity.id} document={document.identity.id} bridge={reading.bridge} lookup={lookup} contents={contents}
         anchors={status.anchors} listOpen={!!highlightList} closeList={closeHighlights}
         renderLookup={(highlight) => <LookupDrawer {...highlight}
-          lookup={lookup} service={settings.lookup.service}
+          lookup={lookup} service={settings.lookup.service} onScreenChange={setLookupOnScreen}
           onService={(service) => setSettings((was) => ({ ...was, lookup: { ...was.lookup, service } }))} />} />
 
       <ContentsSheet

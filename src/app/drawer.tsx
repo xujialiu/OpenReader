@@ -79,7 +79,7 @@
 
 import { BottomSheet, Group, Host, RNHostView } from '@expo/ui/swift-ui';
 import {
-  environment, frame, ignoreSafeArea, interactiveDismissDisabled, type PresentationDetent,
+  environment, frame, ignoreSafeArea, interactiveDismissDisabled, onAppear, onDisappear, type PresentationDetent,
   presentationBackground, presentationBackgroundInteraction, presentationDetents, presentationDragIndicator, presentationSizing,
 } from '@expo/ui/swift-ui/modifiers';
 import {
@@ -274,7 +274,7 @@ type DrawerHeader =
   | { titleLeft?: false; onBack?(): void; backLabel?: string; leadingAction?: DrawerAction; action?: DrawerAction }
   | { titleLeft: true; action: DrawerAction; onBack?: never; backLabel?: never; leadingAction?: never };
 
-export function Drawer({ visible, title, heading, onClose, onDismiss, onBack, backLabel, leadingAction, action, titleLeft, selectionFooter, children }: {
+export function Drawer({ visible, title, heading, onClose, onDismiss, onScreenChange, onBack, backLabel, leadingAction, action, titleLeft, selectionFooter, children }: {
   visible: boolean;
   /** Highlights, Download and Manage anchor their selection buttons at the same height. */
   selectionFooter?: boolean;
@@ -286,6 +286,8 @@ export function Drawer({ visible, title, heading, onClose, onDismiss, onBack, ba
   onClose(): void;
   /** Native dismissal finished: a system picker can now be presented without racing this sheet. */
   onDismiss?(): void;
+  /** The sheet's content appeared or disappeared. A grant alone cannot establish either. */
+  onScreenChange?(shown: boolean): void;
   children: ReactNode;
 } & DrawerHeader) {
   const { settings } = useShell();
@@ -308,6 +310,7 @@ export function Drawer({ visible, title, heading, onClose, onDismiss, onBack, ba
       <BottomSheet isPresented={turn.presented} onDismiss={() => { setExpanded(false); turn.dismissed(); onDismiss?.(); }}
         onIsPresentedChange={(presented) => { if (!presented) onClose(); }}>
         <Group modifiers={[
+          ...(onScreenChange ? [onAppear(() => onScreenChange(true)), onDisappear(() => onScreenChange(false))] : []),
           ...(tablet ? [frame({
             idealWidth: Math.min(LAYOUT_WIDTH.drawer, Math.max(1, window.width - insets.left - insets.right)),
             idealHeight: window.height,

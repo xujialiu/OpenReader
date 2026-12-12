@@ -21,6 +21,7 @@ vi.mock('react-native', () => ({
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => safeArea }));
 vi.mock('@expo/ui/swift-ui', () => ({ BottomSheet: 'BottomSheet', Group: 'Group', Host: 'Host', RNHostView: 'RNHostView' }));
 vi.mock('@expo/ui/swift-ui/modifiers', () => ({
+  onAppear: (appear: () => void) => ({ appear }), onDisappear: (disappear: () => void) => ({ disappear }),
   environment: () => ({}), ignoreSafeArea: (safeArea: unknown) => ({ safeArea }), presentationBackground: () => ({}), presentationDragIndicator: () => ({}),
   frame: (value: unknown) => ({ frame: value }),
   presentationSizing: (sizing: unknown, options: unknown) => ({ sizing, options }),
@@ -51,6 +52,112 @@ beforeEach(() => {
   settings.drawerHeight = 50;
 });
 
+// The SwiftUI boundary is explicit: granting the turn and mounting the
+// BottomSheet do not simulate an appearance. A failed presentation has none.
+async function lookupSheet() {
+  Object.assign(platform, { isPad: false, constants: { interfaceIdiom: 'phone' } });
+  const onScreenChange = vi.fn();
+  const word = { text: 'word', mode: 'dictionary' as const, session: 1, selecting: false, attempt: 0 };
+  const lookup: LookupHandle = {
+    selection: word, highlightOnly: true, result: null, error: null, audioError: null, loading: false, pronouncing: false,
+    close: vi.fn(), mode: vi.fn(), editHighlight: vi.fn(), retry: vi.fn(), pronounce: vi.fn(), stopPronunciation: vi.fn(),
+  };
+  const render = () => createElement(LookupDrawer, {
+    lookup, service: 'youdao' as const, onService: vi.fn(), onHighlight: vi.fn(), highlightContent: null, onSaveNote: vi.fn(), onScreenChange,
+  });
+  lookup.close = vi.fn(() => { lookup.selection = null; view().update(render()); });
+  await act(async () => { mounted = create(render()); });
+  const select = async (session: number, selecting: boolean) => {
+    lookup.selection = { ...word, session, selecting };
+    await act(async () => { view().update(render()); });
+  };
+  const sheet = () => view().root.findAll(node => String(node.type) === 'BottomSheet')[0];
+  const callbacks = () => {
+    const native = sheet();
+    const modifiers = native.findAll(node => String(node.type) === 'Group')[0].props.modifiers;
+    return {
+      appear: () => modifiers.find((m: { appear?: unknown }) => m.appear)?.appear(),
+      disappear: () => modifiers.find((m: { disappear?: unknown }) => m.disappear)?.disappear(),
+      close: native.props.onIsPresentedChange,
+      dismissed: native.props.onDismiss,
+    };
+  };
+  return { sheet, select, callbacks, lookup, onScreenChange };
+}
+
+describe('the lookup Drawer on the phone (#578)', () => {
+  it.each([1, 2])('retries only an unseen presentation, including the same word (session %i)', async session => {
+    const h = await lookupSheet();
+    const failed = h.sheet();
+    const late = h.callbacks();
+    expect(failed.props.isPresented).toBe(true);
+    expect(h.onScreenChange).not.toHaveBeenCalledWith(true);
+    await h.select(session, true);
+    const second = h.sheet();
+    expect(second).not.toBe(failed);
+    expect(second.props.isPresented).toBe(true);
+    await h.select(session, false);
+    expect(h.sheet()).toBe(second);
+    const active = h.callbacks();
+    await act(async () => active.appear());
+    expect(h.onScreenChange).toHaveBeenLastCalledWith(true);
+    await act(async () => { late.appear(); late.disappear(); late.close(false); late.dismissed(); });
+    expect(h.lookup.close).not.toHaveBeenCalled();
+    expect(h.onScreenChange).toHaveBeenLastCalledWith(true);
+    await h.select(3, true);
+    await h.select(3, false);
+    expect(h.sheet()).toBe(second);
+    await act(async () => active.disappear());
+    expect(h.onScreenChange).toHaveBeenLastCalledWith(false);
+    await act(async () => active.dismissed());
+    expect(h.lookup.close).toHaveBeenCalledOnce();
+    await h.select(4, true);
+    expect(h.sheet().props.isPresented).toBe(true);
+  });
+
+  it('lets a new lookup wait for the previous dismissal without closing the new request', async () => {
+    const h = await lookupSheet();
+    const first = h.callbacks();
+    await act(async () => first.appear());
+    await act(async () => first.close(false));
+    await h.select(2, true);
+    expect(h.sheet().props.isPresented).toBe(false);
+    await act(async () => first.dismissed());
+    expect(h.lookup.close).toHaveBeenCalledOnce();
+    expect(h.sheet().props.isPresented).toBe(true);
+    await act(async () => h.callbacks().appear());
+    await act(async () => { first.dismissed(); first.close(false); });
+    expect(h.lookup.close).toHaveBeenCalledOnce();
+    expect(h.onScreenChange).toHaveBeenLastCalledWith(true);
+  });
+
+  it('allows reselection when the previous content vanished without a dismissal callback', async () => {
+    const h = await lookupSheet();
+    const native = h.callbacks();
+    const old = h.sheet();
+    await act(async () => native.appear());
+    await act(async () => native.disappear());
+    expect(h.lookup.close).not.toHaveBeenCalled();
+    await h.select(2, true);
+    expect(h.sheet() === old).toBe(false);
+    expect(h.sheet().props.isPresented).toBe(true);
+    await act(async () => h.callbacks().appear());
+    await act(async () => native.dismissed());
+    expect(h.lookup.close).not.toHaveBeenCalled();
+    expect(h.onScreenChange).toHaveBeenLastCalledWith(true);
+  });
+
+  it('reports an external close before the native sheet finishes going away', async () => {
+    const h = await lookupSheet();
+    const native = h.callbacks();
+    await act(async () => native.appear());
+    await act(async () => h.lookup.close(false));
+    expect(h.onScreenChange).toHaveBeenLastCalledWith(false);
+    await act(async () => native.dismissed());
+    expect(h.lookup.close).toHaveBeenCalledOnce();
+  });
+});
+
 it.each(['Add note', 'Edit note'] as const)('saves from %s and returns to its destination', async action => {
   Object.assign(platform, { isPad: false, constants: { interfaceIdiom: 'phone' } });
   Object.assign(screen, { width: 402, height: 874 });
@@ -71,6 +178,9 @@ it.each(['Add note', 'Edit note'] as const)('saves from %s and returns to its de
   });
   await act(async () => { mounted = create(render()); });
   const sheet = view().root.findAll(node => String(node.type) === 'BottomSheet' && node.props.isPresented)[0];
+  // The user can tap Add/Edit only once the sheet's content has appeared.
+  const group = sheet.findAll(node => String(node.type) === 'Group')[0];
+  await act(async () => group.props.modifiers.find((m: { appear?: unknown }) => m.appear).appear());
   const detents = () => sheet.findAll(node => String(node.type) === 'Group')[0].props.modifiers
     .find((modifier: { detents?: unknown }) => modifier.detents);
   const press = (label: string) => act(async () => {

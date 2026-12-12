@@ -3,8 +3,9 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { segmentDocument } from '../../src/app/segment';
-import { BLOCKS_MESSAGE, DOCUMENT_MESSAGE, FOLLOWING_STATE_MESSAGE, type ReportedBlock } from '../../src/renderer/messages';
+import { BLOCKS_MESSAGE, DOCUMENT_MESSAGE, FOLLOWING_STATE_MESSAGE, SELECTION_MESSAGE, type ReportedBlock } from '../../src/renderer/messages';
 import { useReaderBridge, type ReaderBridge } from '../../src/renderer/reader-bridge';
+import { standInPage } from './stand-in-page';
 
 /**
  * The page's web content process ended and a new page is mounted in its place
@@ -103,6 +104,52 @@ afterEach(() => {
   renderer = null;
   page.sent.length = 0;
   page.displayed.length = 0;
+});
+
+describe('selection delivery across a close, a hidden Reader or a replacement page (#578)', () => {
+  it.each(['close', 'hide', 'restart'])('discards old messages and accepts the same word immediately after %s', (boundary) => {
+    mount();
+    const selected = vi.fn();
+    bridge.onSelection(selected);
+    bridge.setLookupEnabled(true);
+    function book() {
+      const web = standInPage();
+      const section = web.addSection(0, '<p>A word.</p>');
+      web.sweep();
+      return () => {
+        for (const message of page.sent.splice(0)) if (message.kind === 'lookup') web.send(message);
+        const start = web.posted.length;
+        web.select(section, 'word');
+        const messages = web.posted.slice(start).filter(m => m.type === SELECTION_MESSAGE);
+        expect(messages.map(m => m.selecting)).toEqual([true, false]);
+        return messages;
+      };
+    }
+    let choose = book();
+    const deliver = bridge.readerProps.onWebViewMessage;
+    const [start, release] = choose();
+    deliver(start);
+    expect(selected).toHaveBeenCalledOnce();
+    selected.mockClear();
+    if (boundary === 'restart') {
+      bridge.restart();
+      choose = book();
+      deliver({ type: DOCUMENT_MESSAGE, spine: 1, hrefs: ['s0.xhtml'] });
+    } else if (boundary === 'hide') {
+      bridge.setLookupEnabled(false);
+      bridge.setLookupEnabled(true);
+    } else {
+      bridge.closeLookup(false);
+    }
+    deliver(release);
+    deliver(start);
+    expect.soft(selected).not.toHaveBeenCalled();
+    const [again, settled] = choose();
+    deliver(again);
+    deliver(release);
+    deliver(settled);
+    expect(selected.mock.calls.map(([m]) => m)).toEqual([again, settled]);
+  });
 });
 
 describe('a new page after the web content process ended (#120)', () => {

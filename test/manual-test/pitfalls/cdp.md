@@ -1,5 +1,7 @@
 # Evaluating in the app through `cdp.cjs`
 
+- **A held-response control cannot test a late selection message.** The pending-lookup fold helper fetches from the real service. A cancelled or missed request can leave no held response, and an aborted coordinator can leave its wrapper installed. Check the old wrapper's restoration before installing another. The [#578 replay](../library-and-reader/README.md#player-visibility-and-a-missing-lookup-drawer-578) uses a local response, captures the page message itself and verifies the same generation does no work after dismissal.
+
 ## Evaluating in the app through `cdp.cjs`
 
 - **`OPENREADER_METRO=http://localhost:PORT` closes with 1006 before any

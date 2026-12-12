@@ -715,6 +715,8 @@ export const SELECTION_MESSAGE = 'openreader:selection';
 /** A native selection, never a Reading Position. Selecting invalidates an in-flight result. */
 export interface SelectionMessage {
   type: typeof SELECTION_MESSAGE;
+  /** Echo of the last lookup boundary the page received. Initially zero. */
+  generation?: number;
   tappedMark?: 'highlight' | 'note';
   /** Stable while a handle moves, including expansion to a saved passage. */
   session?: number;
@@ -726,6 +728,8 @@ export interface SelectionMessage {
 }
 export interface LookupControlMessage {
   kind: 'lookup';
+  /** Set on close and when enabling the page, independent of selection handles. */
+  generation?: number;
   expand?: { from: string; to: string };
   enabled?: boolean;
   close?: boolean;
@@ -787,6 +791,7 @@ export function readWebViewMessage(event: unknown): WebViewMessage | null {
       return typeof event.block === 'string' && isIndex(event.offset) ? (event as unknown as TapMessage) : null;
     }
     case SELECTION_MESSAGE: {
+      if (event.generation !== undefined && !isIndex(event.generation)) return null;
       if (event.session !== undefined && !isIndex(event.session)) return null;
       const p = event.location;
       if (p !== undefined && (!p || typeof p !== 'object' || !('cfi' in p) || typeof p.cfi !== 'string' ||

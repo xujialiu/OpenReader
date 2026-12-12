@@ -99,6 +99,10 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- **Two correct lookup results can come from two different Drawers.** In #578 an earlier XCTest helper dismissed the first sheet before long-pressing the second word. Its assertion passed despite an intervening `drawer=closed`. The [lookup Player check](library-and-reader/README.md#player-visibility-and-a-missing-lookup-drawer-578) asserts the Drawer is open before the second press, matches both local answers and checks the sheet keys and visibility log. A covered Player and a stale pre-scroll word coordinate are both unreliable controls.
+
+- **A connected LLDB session can lose a live physical Reader before returning any view data.** See [physical iPhone logs](pitfalls/physical-iphone.md#physical-iphone-logs-and-the-lock-screens-state-66). Capture the screenshot, Debug Log and read-only page and Reading probes first. For a missing Player, check the lookup Drawer transitions in the Debug Log.
+
 - **One WebKit click can represent a native double tap.** Use the [sentence tap recipe](library-and-reader/README.md#double-tap-to-choose-a-sentence-555) and compare the cursor and seek log. See [touch timing and moving targets](pitfalls/simulators.md#double-taps-on-the-reading-page-555). When a probe returns exit 75 because another checkout holds the simulator guard, use a bounded admission wait with `OPENREADER_IOS_WAIT_SECONDS`.
 
 - **The probe must run in the right context.** The React hook for loaded Utterances is available through CDP in the app. The book and its highlight ranges are in the WebView and require an `hx.cjs --code-file` probe defining `function probe()`. An immediately invoked function alone leaves the harness call to `probe()` undefined. Check CDP output for exceptions even when the command exits successfully.

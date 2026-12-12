@@ -24,6 +24,8 @@ An explicit mode choice takes precedence for the current selection while its tex
 
 Results appear in a drawer rising from the bottom of the screen, initially leaving part of the document visible. The owner can expand it for longer definitions or translations. Word lookup and text translation share that surface. A small floating bubble beside the word was turned down in favor of space for longer results.
 
+The Player stays available until the lookup Drawer appears. If no Drawer appears, selecting the word again gives it a fresh chance to open. While the Drawer is on screen, changing the selection updates the same Drawer. Closing it gives the Player back immediately. Hiding the Player as soon as a word was selected could leave the page without either set of controls.
+
 _Revised in [decision 0066](0066-every-drawer-rises-to-the-drawer-height.md): the result drawer is the phone's own, like every other drawer, and rests at the owner's Drawer Height or nearly full rather than at its own two heights._
 
 The drawer follows the phone's own look wherever possible and uses the app's existing light and dark colors. It earns its space with definitions and translations, rather than explanatory captions or repeated notices. This is the same native-first rule as the rest of the app, not a separate visual style for translation.

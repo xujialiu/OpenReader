@@ -5,12 +5,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DocumentId, LibraryEntry } from '../../src/core/document';
 import { createFolderStore } from '../../src/core/folders';
 import { WebDAVError } from '../../src/core/sync/webdav';
-import type { ReportedBlock } from '../../src/renderer/messages';
+import { SELECTION_MESSAGE, type ReportedBlock } from '../../src/renderer/messages';
+import type { ReaderBridge, ReaderBridgeOptions } from '../../src/renderer/reader-bridge';
+import { configureConsent } from '../../src/app/consent';
+import { Player } from '../../src/app/player';
+import type { LookupHandle } from '../../src/app/use-lookup';
 import { ReadingHost, useHeldReading } from '../../src/app/reading-host';
 import { ShellContext, type Shell } from '../../src/app/routes';
 import { DEFAULT_SETTINGS, type AppSettings } from '../../src/app/settings';
 import { useLibrary } from '../../src/app/use-library';
 import { useSync, type SyncDeps } from '../../src/app/use-sync';
+import { standInPage, type StandInPage } from '../renderer/stand-in-page';
 
 /**
  * A Reading paused by a Word Lookup, against one paused from Now Playing, with
@@ -20,15 +25,19 @@ import { useSync, type SyncDeps } from '../../src/app/use-sync';
  * and the navigation bar (design 0020), and like every stop it writes the place
  * and starts a sync (#155).
  *
- * Real: ReadingHost, ReadingView, useReading, useLookup, the playback engine,
- * useSync and its Positions File transport, useLibrary. Doubled: the page (the
- * WebView bridge, which keeps the selection callback useLookup gives it), the
+ * Real: ReadingHost, ReadingView, useReading, useLookup, the reader bridge,
+ * the playback engine, useSync and its Positions File transport, useLibrary.
+ * Doubled: the WebView (the close tests run the real selection program), the
  * native audio graph, the Provider, the Library's disk, the WebDAV folder, the
  * Keychain, the Now Playing module and the view's child controls (the Player
  * and the lookup Drawer record their props). The clock is pinned.
  */
 const world = vi.hoisted(() => ({
-  page: null as null | { onBlocks?(blocks: readonly unknown[], section: { index: number; href: string; spine: number }): void },
+  page: null as ReaderBridgeOptions | null,
+  bridge: null as ReaderBridge | null,
+  web: null as StandInPage | null,
+  appState: new Set<(state: string) => void>(),
+  lookup: vi.fn(async () => ({ text: 'definition', source: 'fixture', pronunciations: [] })),
   audio: {
     handlers: null as null | { onPosition(p: number): void; onBufferEnded(id: string): void; onOutputLost(): void; onError(e: unknown): void },
     queue: [] as { id: string; utterance: number }[],
@@ -41,35 +50,39 @@ const world = vi.hoisted(() => ({
   bar: null as null | boolean,
   disk: { entries: [] as unknown[], folders: null as string | null },
   folder: { file: null as string | null, runs: [] as string[] },
-  drawer: null as null | { close(resume?: boolean): void },
-  select: null as null | ((m: unknown) => void), closed: 0,
+  drawer: null as LookupHandle | null,
+  onScreenChange: undefined as undefined | ((shown: boolean) => void),
 }));
 
 vi.mock('react-native', () => ({
-  AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) }, Platform: { OS: 'ios' }, StyleSheet: { create: <T,>(styles: T) => styles },
+  AppState: { currentState: 'active', addEventListener: (_event: string, callback: (state: string) => void) => {
+    world.appState.add(callback);
+    return { remove() { world.appState.delete(callback); } };
+  } },
+  Platform: { OS: 'ios' }, StyleSheet: { create: <T,>(styles: T) => styles },
   Text: 'Text', View: 'View', useColorScheme: () => 'light',
 }));
 vi.mock('@react-navigation/native', () => ({ createNavigationContainerRef: () => ({}) }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 62, bottom: 34, left: 0, right: 0 }) }));
 vi.mock('react-native-teleport', () => ({ Portal: ({ children }: { children: unknown }) => children, PortalHost: () => null }));
-vi.mock('@epubjs-react-native/core', () => ({
-  Reader: () => null,
-  useReader: () => ({ getMeta: () => ({}), toc: [], injectJavascript() {}, currentLocation: null }),
-}));
-// The page: the WebView bridge. The test reports a section's Blocks as the page would.
-vi.mock('../../src/renderer', async () => {
-  const cursor = await vi.importActual<typeof import('../../src/renderer/cursor')>('../../src/renderer/cursor');
+vi.mock('@epubjs-react-native/core', () => {
+  function injectJavascript(code: string) {
+    const payload = /\((\{.*\})\); true;$/.exec(code);
+    if (world.web && payload) {
+      const message = JSON.parse(payload[1]);
+      if (message.kind === 'lookup') world.web.send(message);
+    }
+  }
+  return { Reader: () => null, useReader: () => ({ getMeta: () => ({}), toc: [], injectJavascript, changeTheme() {}, currentLocation: null }) };
+});
+vi.mock('../../src/renderer', async (original) => {
+  const renderer = await original<typeof import('../../src/renderer')>();
   return {
-    ...cursor,
-    useReaderBridge: (options: typeof world.page) => {
+    ...renderer,
+    useReaderBridge(options: ReaderBridgeOptions) {
       world.page = options;
-      const nothing = () => {};
-      return {
-        goTo: nothing, goToSection: nothing, prepareSection: nothing, browse: nothing, show: nothing, clock: { onClip: nothing, onPosition: nothing },
-        setUtterances: nothing, setInset: nothing, setOpenPlayer: nothing, setLinePosition: nothing, setScrolling: nothing, setBar: nothing,
-        setAppearance: nothing, setTheme: nothing, resumeFollowing: nothing, snapshot: nothing, hold: nothing, clear: nothing,
-        returnToReading: nothing, setFollowOnly: nothing, setTapLock: nothing, releaseSelection: nothing, setLookupEnabled: nothing, closeLookup: () => { world.closed += 1; }, onSelection: (cb: (m: unknown) => void) => { world.select = cb; return () => {}; }, restart: () => null, readerProps: {},
-      };
+      world.bridge = renderer.useReaderBridge(options);
+      return world.bridge;
     },
   };
 });
@@ -130,7 +143,14 @@ vi.mock('../../src/app/use-provider-secrets', () => ({ useProviderKey: () => ({ 
 // The view's own children, which draw and decide nothing here.
 vi.mock('../../src/app/body-text-sizes', () => ({ readBodyTextSize: () => null, writeBodyTextSize: () => {} }));
 vi.mock('../../src/app/saved-highlights', () => ({ SavedHighlights: ({ renderLookup }: { renderLookup(): unknown }) => renderLookup() }));
-vi.mock('../../src/app/lookup-drawer', () => ({ LookupDrawer: (props: { lookup: { close(resume?: boolean): void } }) => { world.drawer = props.lookup; return null; } }));
+vi.mock('../../src/app/lookup-drawer', () => ({
+  LookupDrawer: ({ lookup, onScreenChange }: { lookup: LookupHandle; onScreenChange?(shown: boolean): void }) => {
+    world.drawer = lookup;
+    world.onScreenChange = onScreenChange;
+    return null;
+  },
+}));
+vi.mock('../../src/translation/services', () => ({ lookup: world.lookup }));
 vi.mock('../../src/translation/pronunciation-audio', () => ({ playPronunciation: async () => {} }));
 vi.mock('../../src/app/contents-sheet', () => ({ ContentsSheet: () => null }));
 vi.mock('../../src/app/voice-sheet', () => ({ VoiceSheet: () => null }));
@@ -232,12 +252,13 @@ async function reading(options: { sentences?: readonly string[]; heard: number }
   };
   for (let i = 0; i < options.heard; i++) await hear();
   world.folder.runs.length = 0;
-  return { hear, down: async () => { await act(async () => { tree.unmount(); }); } };
+  return { hear, playerMounted: () => tree.root.findAllByType(Player).length === 1, down: async () => { await act(async () => { tree.unmount(); }); } };
 }
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(2026, 9, 11, 9, 0, 0) });
-  world.select = null; world.closed = 0; world.page = null; world.remote = null; world.player = null; world.bar = null;
+  world.web = null; world.bridge = null; world.drawer = null; world.lookup.mockClear();
+  world.page = null; world.remote = null; world.player = null; world.bar = null;
   world.audio.handlers = null; world.audio.queue = []; world.audio.serial = 0;
   world.provider.refuse = null;
   world.disk.folders = null;
@@ -276,7 +297,7 @@ describe('a Word Lookup pauses a Reading while the Player is collapsed', () => {
   it('a long-pressed word pauses the Reading and the Drawer is closed', async () => {
     const r = await collapsed();
     // The page's first message for a long-pressed word, as the bridge hands it to useLookup.
-    await act(async () => { world.select!({ text: 'word', multipleWords: false, selecting: true }); });
+    await act(async () => { world.bridge!.readerProps.onWebViewMessage({ type: SELECTION_MESSAGE, text: 'word', multipleWords: false, selecting: true }); });
     await settle();
     // The owner swipes the Drawer away.
     await act(async () => { world.drawer!.close(); });
@@ -293,5 +314,73 @@ describe('a Word Lookup pauses a Reading while the Player is collapsed', () => {
     console.log('then the phone is locked ->', state());
     expect.soft(inTheFolder()).toBe('Sentence six.');
     await r.down();
+  });
+});
+
+describe('a release already posted when Word Lookup closes (#578)', () => {
+  it.each(['before close', 'with close', 'after close', 'after suspension'] as const)('restores the Player with the release delivered %s', async (order) => {
+    configureConsent({ kept: () => true, keep() {}, ask: async () => true });
+    const web = standInPage();
+    world.web = web;
+    const chapter = web.addSection(0, '<p>Sentence one.</p>');
+    web.sweep();
+    const r = await reading({ heard: 0 });
+    try {
+      await act(async () => { world.player!.onPause(); });
+      const place = onDisk();
+      const bridge = world.bridge!;
+      const deliver = bridge.readerProps.onWebViewMessage;
+      const choose = async () => {
+        const start = web.posted.length;
+        web.select(chapter, 'Sentence');
+        const messages = web.posted.slice(start).filter(m => m.type === SELECTION_MESSAGE);
+        expect(messages.map(m => m.selecting)).toEqual([true, false]);
+        for (const message of messages) await act(async () => deliver(message));
+        return messages[1];
+      };
+      expect(r.playerMounted()).toBe(true);
+      const released = await choose();
+      // A completed dictionary request does not prove the sheet is on screen.
+      expect(world.drawer!.result?.text).toBe('definition');
+      expect(r.playerMounted()).toBe(true);
+      await act(async () => world.onScreenChange!(true));
+      expect(r.playerMounted()).toBe(false);
+      expect(world.lookup).toHaveBeenCalledOnce();
+      // Replay the same settled message already on its way from the page.
+      // Cancelling the page's release timer cannot recall it.
+      if (order === 'after suspension') {
+        world.web = null; // The page was suspended during the close.
+        await act(async () => { world.appState.forEach(listener => listener('inactive')); });
+        world.web = web;
+        await act(async () => { world.appState.forEach(listener => listener('active')); });
+        await act(async () => deliver(released));
+      } else {
+        if (order === 'before close') await act(async () => deliver(released));
+        await act(async () => {
+          world.drawer!.close();
+          if (order === 'with close') deliver(released);
+        });
+        if (order === 'after close') await act(async () => deliver(released));
+      }
+      expect(chapter.selected).toBe('');
+      expect(world.bar).toBe(true);
+      expect.soft(r.playerMounted()).toBe(true);
+      expect.soft(world.drawer!.selection).toBeNull();
+      expect.soft(world.lookup).toHaveBeenCalledOnce();
+      expect(world.player!.playing).toBe(false);
+      expect(onDisk()).toBe(place);
+      await act(async () => world.onScreenChange!(false));
+      await choose();
+      expect(world.lookup).toHaveBeenCalledTimes(2);
+      expect(r.playerMounted()).toBe(true);
+      await act(async () => world.onScreenChange!(true));
+      expect(r.playerMounted()).toBe(false);
+      await act(async () => world.onScreenChange!(false));
+      expect(r.playerMounted()).toBe(true);
+      await act(async () => world.drawer!.close());
+      expect(r.playerMounted()).toBe(true);
+    } finally {
+      await r.down();
+    }
   });
 });
