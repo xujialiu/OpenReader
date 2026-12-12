@@ -46,7 +46,8 @@ function statusLine(last: SyncOutcome | null, refused: string | null, folderMiss
 }
 
 export function SyncScreen() {
-  const { settings, setSettings, sync, syncLast } = useShell();
+  const { settings, setSettings, retrySettingsRead, sync, syncLast } = useShell();
+  useEffect(() => { retrySettingsRead?.(); }, [retrySettingsRead]);
   const [password, setPassword] = useState('');
   const [passwordState, setPasswordState] = useState<'loading' | 'saving' | 'ready' | 'refused'>('loading');
   const passwordEdit = useRef(0);
@@ -83,9 +84,10 @@ export function SyncScreen() {
     };
   }, []);
 
-  const locked = settings.sync.enabled || checking;
+  const locked = settings.sync.enabled || checking || !!retrySettingsRead;
 
   const changePassword = (next: string) => {
+    if (locked || passwordState === 'loading') return;
     // A sync reads the Keychain, even when the check used a typed draft.
     // Only the last edit can establish that the two agree (#539).
     const edit = ++passwordEdit.current;
@@ -105,7 +107,7 @@ export function SyncScreen() {
    * and the values stay where they are.
    */
   const toggle = async (on: boolean) => {
-    if (on && passwordState !== 'ready') return;
+    if (on && (retrySettingsRead || passwordState !== 'ready')) return;
     const attempt = Symbol();
     activeCheck.current = on ? attempt : null;
     setRefused(null);
@@ -139,7 +141,7 @@ export function SyncScreen() {
     <SettingsPage>
       <SettingsGroup footer={line
         ? <Footnote attention={!!refused || !!syncLast?.warning || syncLast?.result === 'error' || syncLast?.result === 'frozen'}>{line}</Footnote> : undefined}>
-        <SwitchRow label="Keep my place across devices" value={settings.sync.enabled} disabled={checking || (passwordState !== 'ready' && !settings.sync.enabled)}
+        <SwitchRow label="Keep my place across devices" value={settings.sync.enabled} disabled={checking || !!retrySettingsRead || (passwordState !== 'ready' && !settings.sync.enabled)}
           onChange={(on) => void toggle(on)}
           note={checking ? 'Checking the folder…' : settings.sync.enabled ? 'Turn off to edit.' : undefined} />
       </SettingsGroup>

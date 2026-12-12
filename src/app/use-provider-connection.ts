@@ -24,7 +24,7 @@ function matchesCheck(checked: Record<string, unknown> | null, current: Record<s
 }
 
 export function useProviderConnection(id: ProviderId) {
-  const { settings, setSettings } = useShell();
+  const { settings, setSettings, retrySettingsRead } = useShell();
   const busy = useSyncExternalStore(subscribe, () => checking.has(id));
   const config = providerConfiguration(settings, id);
   const [result, setResult] = useState<{ id: ProviderId; config: typeof config; note: string | null } | null>(null);
@@ -33,7 +33,7 @@ export function useProviderConnection(id: ProviderId) {
   const enabled = settings.enabledProviders.includes(id);
 
   const run = async (enable: boolean) => {
-    if (checking.has(id)) return;
+    if (retrySettingsRead || checking.has(id)) return;
     // A later visit still sees the running check. Only this visit owns its note.
     const pending = { id, config, note: null };
     setResult(pending);
