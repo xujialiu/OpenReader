@@ -53,6 +53,26 @@ describe('full-screen illustration actions', () => {
     expect(native.permission).not.toHaveBeenCalled();
   });
 
+  const strip = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4AWP4z8Dwn4Hh/38AD/kD/dtv74kAAAAASUVORK5CYII=';
+  it.each([
+    ['percent escapes', encodeURIComponent(strip)],
+    ['omitted padding', strip.slice(0, -1)],
+    ['ASCII whitespace', strip.slice(0, 76) + '%0D%0A ' + strip.slice(76)],
+    ['a fragment', strip + '#picture'],
+  ])('passes the original PNG to every action for a data URL with %s (#565)', async (_, payload) => {
+    const uri = 'data:image/png;base64,' + payload;
+    await actOnIllustration('copy', uri, png, open);
+    expect(native.copy).toHaveBeenCalledExactlyOnceWith(strip);
+    await actOnIllustration('save', uri, png, open);
+    await actOnIllustration('share', uri, png, open);
+    expect(native.write).toHaveBeenCalledTimes(2);
+    expect(native.write).toHaveBeenNthCalledWith(1, strip, { encoding: 'base64' });
+    expect(native.write).toHaveBeenNthCalledWith(2, strip, { encoding: 'base64' });
+    expect(native.create).toHaveBeenCalledWith(expect.stringMatching(/\.png$/));
+    expect(native.share).toHaveBeenCalledWith(expect.stringMatching(/\.png$/), expect.objectContaining({ mimeType: 'image/png' }));
+    expect(png).not.toHaveBeenCalled();
+  });
+
   it('saves the rendered full vector to Photos with add-only access', async () => {
     await actOnIllustration('save', svg, png, open);
     expect(png).toHaveBeenCalledWith(svg);

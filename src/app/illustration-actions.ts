@@ -33,7 +33,11 @@ export async function actOnIllustration(
     mime = 'image/png';
     file = null;
   } else if (!source) {
-    bytes = src.slice(header.length + 1);
+    // The viewer decodes a data URL. Native Copy and file writes take padded
+    // base64, without URL escapes, line wrapping or the URL fragment (#565).
+    const encoded = src.slice(header.length + 1).split('#', 1)[0];
+    const base64 = decodeURIComponent(encoded).replace(/[\t\n\f\r ]/g, '');
+    bytes = base64.padEnd(Math.ceil(base64.length / 4) * 4, '=');
   }
   if (!stillOpen()) return;
 
