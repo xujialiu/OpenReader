@@ -11,6 +11,21 @@ const extensions: Record<string, string> = {
   'image/gif': 'gif',
 };
 
+function removeCopy(file: File): void {
+  try { if (file.exists) file.delete(); }
+  catch { /* A later cleanup can retry. Photos may already have saved the picture. */ }
+}
+
+function removeExpiredCopies(outbox: Directory, now: number): void {
+  try {
+    for (const previous of outbox.list()) {
+      if (!(previous instanceof File)) continue;
+      const modified = previous.modificationTime;
+      if (modified && modified < now - 86400000) removeCopy(previous);
+    }
+  } catch { /* Listing the cache can fail even when a new copy can be written. */ }
+}
+
 /** Use the publication's JPEG, PNG or GIF directly. For other formats, let the
  * viewer decode an embedded image and render the complete picture to PNG. */
 export async function actOnIllustration(
@@ -60,19 +75,19 @@ export async function actOnIllustration(
     const outbox = new Directory(Paths.cache, 'illustration-' + action);
     outbox.create({ idempotent: true, intermediates: true });
     const now = Date.now();
-    if (action === 'share') {
-      for (const previous of outbox.list()) {
-        if (previous instanceof File && previous.modificationTime && previous.modificationTime < now - 86400000) previous.delete();
-      }
-    }
+    removeExpiredCopies(outbox, now);
     file = new File(outbox, 'Illustration-' + now + '.' + extensions[mime]);
-    await file.write(bytes, { encoding: 'base64' });
   }
+  let handedToSheet = false;
   try {
+    if (staged) await file.write(bytes, { encoding: 'base64' });
     if (!stillOpen()) return;
     if (action === 'save') await Asset.create(file.uri);
-    else await Sharing.shareAsync(file.uri, { mimeType: mime, anchor });
+    else {
+      handedToSheet = true;
+      await Sharing.shareAsync(file.uri, { mimeType: mime, anchor });
+    }
   } finally {
-    if (staged && action === 'save' && file.exists) file.delete();
+    if (staged && !handedToSheet) removeCopy(file);
   }
 }

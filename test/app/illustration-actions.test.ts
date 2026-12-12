@@ -1,9 +1,10 @@
+import { File } from 'expo-file-system';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { actOnIllustration } from '../../src/app/illustration-actions';
 
 const native = vi.hoisted(() => ({
   copy: vi.fn(), share: vi.fn(), create: vi.fn(), permission: vi.fn(),
-  write: vi.fn(), remove: vi.fn(), read: vi.fn(),
+  write: vi.fn(), remove: vi.fn(), read: vi.fn(), list: vi.fn(),
 }));
 vi.mock('expo-sharing', () => ({ shareAsync: native.share }));
 vi.mock('expo-clipboard', () => ({ setImageAsync: native.copy }));
@@ -24,7 +25,7 @@ vi.mock('expo-file-system', () => ({
     uri: string;
     constructor(parent: string, name: string) { this.uri = parent + '/' + name; }
     create() {}
-    list() { return []; }
+    list = native.list;
   },
   Paths: { cache: 'file:///cache' },
 }));
@@ -36,6 +37,7 @@ describe('full-screen illustration actions', () => {
   const png = vi.fn();
   beforeEach(() => {
     vi.clearAllMocks();
+    native.list.mockReturnValue([]);
     png.mockResolvedValue('cG5n');
     native.permission.mockResolvedValue({ granted: true });
   });
@@ -86,6 +88,60 @@ describe('full-screen illustration actions', () => {
     native.permission.mockResolvedValue({ granted: false });
     await expect(actOnIllustration('save', source, png, open)).rejects.toThrow(/Settings/);
     expect(native.create).not.toHaveBeenCalled();
+  });
+
+  it('keeps the Photos result when its temporary copy cannot be removed (#566)', async () => {
+    native.remove.mockImplementationOnce(() => { throw new Error('cleanup refused'); });
+    await expect(actOnIllustration('save', svg, png, open)).resolves.toBeUndefined();
+    expect(native.create).toHaveBeenCalledOnce();
+    expect(native.remove).toHaveBeenCalledOnce();
+
+    native.create.mockRejectedValueOnce(new Error('Photos refused'));
+    native.remove.mockImplementationOnce(() => { throw new Error('cleanup refused'); });
+    await expect(actOnIllustration('save', svg, png, open)).rejects.toThrow('Photos refused');
+    expect(native.remove).toHaveBeenCalledTimes(2);
+  });
+
+  it('never removes a saved publication file (#566)', async () => {
+    await actOnIllustration('save', source, png, open);
+    expect(native.create).toHaveBeenCalledExactlyOnceWith(source);
+    expect(native.remove).not.toHaveBeenCalled();
+  });
+
+  it('shares the new picture even if the old copies cannot be listed (#566)', async () => {
+    native.list.mockImplementationOnce(() => { throw new Error('list refused'); });
+    await actOnIllustration('share', svg, png, open);
+    expect(native.share).toHaveBeenCalledOnce();
+    expect(native.remove).not.toHaveBeenCalled();
+  });
+
+  it('retries expired copies independently and keeps recent Share files (#566)', async () => {
+    const cached = (time: number) => Object.assign(new File('file:///cache/old.png'), { modificationTime: time, delete: vi.fn() });
+    const stuck = cached(1), old = cached(2), recent = cached(Date.now());
+    stuck.delete.mockImplementationOnce(() => { throw new Error('cleanup refused'); });
+    native.list.mockReturnValueOnce([stuck, old, recent]);
+    await actOnIllustration('share', svg, png, open);
+    expect(stuck.delete).toHaveBeenCalledOnce();
+    expect(old.delete).toHaveBeenCalledOnce();
+    expect(recent.delete).not.toHaveBeenCalled();
+    expect(native.share).toHaveBeenCalledOnce();
+    expect(native.remove).not.toHaveBeenCalled();
+  });
+
+  it.each(['save', 'share'] as const)('cleans up an interrupted %s write and reports its failure (#566)', async action => {
+    native.write.mockRejectedValueOnce(new Error('write refused'));
+    await expect(actOnIllustration(action, svg, png, open)).rejects.toThrow('write refused');
+    expect(native.remove).toHaveBeenCalledOnce();
+    expect(native.create).not.toHaveBeenCalled();
+    expect(native.share).not.toHaveBeenCalled();
+  });
+
+  it('drops a staged copy if the viewer closes during the write before Share (#566)', async () => {
+    let visible = true;
+    native.write.mockImplementationOnce(() => { visible = false; });
+    await actOnIllustration('share', svg, png, () => visible);
+    expect(native.remove).toHaveBeenCalledOnce();
+    expect(native.share).not.toHaveBeenCalled();
   });
 
   it('drops a prepared image when the viewer has closed during rendering', async () => {
