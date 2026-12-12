@@ -672,41 +672,28 @@ export function useReading(
   /** The Sleep Timer's request (`stopAt`, #326), until it is reached or replaced. */
   const stopRef = useRef<StopRequest>(null);
   const chapterStopRef = useRef<(ReturnType<typeof chapterBoundary> & { rows: readonly ContentsRow[] }) | null>(null);
-  /**
-   * Hand the engine its stop line again, from the Sleep Timer's request and
-   * where the reading is now (#326).
-   *
-   * The line is an Utterance index, and a seek or a renumbering load clears
-   * it in the engine, so it is stated again after each of them and at every
-   * cue: the cue is where a chapter's end moves on, and where a seek's
-   * sentence becomes the one being spoken. The engine ignores a line it
-   * already holds.
-   */
-  const restateStop = useCallback(() => {
-    const engine = engineRef.current;
-    if (!engine) return;
+  // Load, extend and seek start read-ahead synchronously. Resolve the line
+  // from the engine's new cursor before that happens, even before a first cue.
+  const stopLineAt = useCallback((from: number): number | null => {
     const request = stopRef.current;
-    const from = atRef.current;
-    if (!request || from === null) {
-      engine.stopAfter(null);
-      return;
-    }
-    if (request.kind === 'sentence') {
-      engine.stopAfter(from);
-      return;
-    }
+    if (!request) return null;
+    if (request.kind === 'sentence') return from;
     const known = chapterStopRef.current;
-    if (known?.rows === request.rows && from >= known.from && from < known.through) {
-      engine.stopAfter(known.line);
-      return;
-    }
+    if (known?.rows === request.rows && from >= known.from && from < known.through) return known.line;
     const extent = readingExtent(loadedRef.current, loadedBlocksRef.current, from, reportedSectionsRef.current, renderedRef.current?.spine ?? 0);
     const boundary = chapterBoundary({
       from, through: extent.end, ended: extent.next === null, placeOf, anchors: anchorsRef.current, rows: request.rows,
     });
     chapterStopRef.current = { ...boundary, rows: request.rows };
-    engine.stopAfter(boundary.line);
+    return boundary.line;
   }, [placeOf]);
+  const restateStop = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    // When Play has passed a completed line the engine can be waiting for
+    // the next sentence before its cue moves the Reading's highlight.
+    engine.stopAfter(stopRef.current ? stopLineAt(Math.max(atRef.current ?? 0, engine.snapshot().utterance)) : null);
+  }, [stopLineAt]);
   const stopAt = useCallback((request: StopRequest) => {
     debugLog('reading', `sleep timer: stop after ${request ? request.kind : 'nothing'}`);
     stopRef.current = request;
@@ -719,8 +706,7 @@ export function useReading(
     if (!pendingSkipRef.current) return;
     pendingSkipRef.current = null;
     engineRef.current?.seek(atRef.current ?? 0);
-    restateStop();
-  }, [restateStop]);
+  }, []);
 
   /**
    * The sentence at an Utterance, written as a place (ADR 0008): the Block's
@@ -868,8 +854,6 @@ export function useReading(
     // may renumber that unused tail, but must not restart the audible sentence.
     if (samePrefix(held, incoming, heldEnd)) {
       engine?.extend(next);
-      // More text may reach the end of the chapter the Sleep Timer waits for.
-      restateStop();
       return;
     }
 
@@ -916,10 +900,9 @@ export function useReading(
     engine?.load(next, at ?? 0, { quiet: !playIntent.current });
     // The reload retired the queued audio. Prepare the same choice at the new indices.
     if (engine && !pointed) pendingChoice.current?.prepare();
-    restateStop();
     if (at === null) return;
     setStatus((was) => ({ ...was, utterance: at, ...placeOf(at) }));
-  }, [placeOf, restateStop, cancelPendingSkip]);
+  }, [placeOf, cancelPendingSkip]);
 
   /**
    * One spine item on, or the end of the document.
@@ -1008,8 +991,7 @@ export function useReading(
     // without having pressed Play, `atRef` holds it, and the engine that gets
     // built will be loaded there.
     engineRef.current?.seek(at);
-    restateStop();
-  }, [placeOf, abandonResume, restateStop, cancelVoiceChoice]);
+  }, [placeOf, abandonResume, cancelVoiceChoice]);
 
   /**
    * A tapped word or a skip: the owner pointing the reading at a sentence.
@@ -1648,10 +1630,16 @@ export function useReading(
         }));
       },
       onOutOfText: ranOutOfText,
+      stopLineAt,
       onStopLine: (utterance) => {
         if (generation !== engineGeneration.current) return;
         debugLog('reading', `the Sleep Timer paused the reading after utterance ${utterance}`);
         stopRef.current = null;
+        // A late section can confirm the stop while the queue is empty.
+        // No playable Clip will arrive to retire the waiting note (#271).
+        const wait = waitingForText.current;
+        waitingForText.current = null;
+        if (wait) setStatus((was) => was.note === wait.sentence ? { ...was, note: wait.afterResume ?? null } : was);
         onSleptRef.current?.();
       },
       sectionOf,
@@ -1672,10 +1660,9 @@ export function useReading(
     // fallback a Voice change fell through.
     if (pendingSkipRef.current) engine.silence();
     engine.load(loadedRef.current, atRef.current ?? 0);
-    restateStop();
     setStatus((was) => ({ ...was, reportsWordTimings: provider.capabilities.wordTimestamps, note: null }));
     return engine;
-  }, [settings, hasKey, clock, report, ranOutOfText, document, sectionOf, restateStop, cancelPendingSkip]);
+  }, [settings, hasKey, clock, report, ranOutOfText, document, sectionOf, stopLineAt, cancelPendingSkip]);
 
   /**
    * What a press of Play starts, once `play` below has let it through, and what

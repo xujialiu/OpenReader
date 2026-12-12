@@ -1,6 +1,6 @@
 import { createElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { contentsOf } from '../../../src/core/document/contents';
 import type { ReportedBlock } from '../../../src/renderer/messages';
@@ -28,6 +28,7 @@ interface FakeNode {
 const world = vi.hoisted(() => ({
   nodes: [] as FakeNode[],
   nextBuffer: 0,
+  synthesize: vi.fn(async (_text: string) => ({ audio: 'pcm', samples: new Uint8Array(4800), sampleRate: 24000 })),
   onAnchors: null as null | ((section: number, anchors: ReadonlyMap<string, number>) => void),
   onBlocks: null as null | ((blocks: readonly unknown[], section: { index: number; href: string; spine: number }) => void),
   /** The audio thread finishing every queued buffer, front first. */
@@ -106,7 +107,7 @@ vi.mock('../../../src/offline/runtime', () => ({
     id: 'local',
     capabilities: { wordTimestamps: false },
     listVoices: async () => [],
-    synthesize: async () => ({ audio: 'pcm', samples: new Uint8Array(4800), sampleRate: 24000 }),
+    synthesize: world.synthesize,
   }),
 }));
 vi.mock('../../../src/now-playing', () => ({ lockScreenPosition: () => {}, restateNowPlaying: () => {} }));
@@ -131,6 +132,7 @@ function blocks(section: number, texts: readonly string[]): ReportedBlock[] {
 
 /** Three chapters of two sentences each, reported in order. */
 async function open(sections = SPINE) {
+  world.synthesize.mockClear();
   let reading!: Reading;
   const slept: number[] = [];
   function Probe() {
@@ -140,7 +142,7 @@ async function open(sections = SPINE) {
   let tree!: ReactTestRenderer;
   await act(async () => { tree = create(createElement(Probe)); });
   const settle = async (ms = 0) => {
-    if (ms > 0) await new Promise((resolve) => setTimeout(resolve, ms));
+    if (ms > 0) await vi.advanceTimersByTimeAsync(ms);
     for (let i = 0; i < 10; i++) await new Promise((resolve) => setImmediate(resolve));
   };
   const all = [
@@ -154,7 +156,8 @@ async function open(sections = SPINE) {
   return {
     slept,
     report,
-    play: () => act(async () => { reading.play(); await settle(150); }),
+    seek: (at: number) => act(async () => { reading.seekTo(at); await settle(); }),
+    play: (ms = 150) => act(async () => { reading.play(); await settle(ms); }),
     stopAt: (request: Parameters<Reading['stopAt']>[0]) => act(async () => { reading.stopAt(request); await settle(); }),
     /** The front buffer is heard to its end, and the 100 ms the engine adds between chapters passes. */
     async hearOne() {
@@ -169,6 +172,101 @@ async function open(sections = SPINE) {
     close: () => act(async () => { tree.unmount(); }),
   };
 }
+
+beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); });
+afterEach(() => { vi.useRealTimers(); });
+
+describe('the chapter Sleep Timer limits synthesis before a cue (#494)', () => {
+  it.each(['before Play', 'during speech', 'after speech'] as const)('the next chapter reports %s', async (when) => {
+    const book = await open(0);
+    try {
+      const here = blocks(0, ['Last.']);
+      const next = [...here, ...blocks(1, ['Next.'])];
+      await book.report(0, here);
+      if (when === 'before Play') await book.report(1, next);
+      await book.stopAt({ kind: 'chapter', rows: ROWS });
+      await book.play();
+      if (when === 'during speech') await book.report(1, next);
+      await book.hearOne();
+      if (when === 'after speech') {
+        expect(book.status.note).toContain('waiting for more');
+        await book.report(1, next);
+      }
+      expect(world.synthesize.mock.calls.map(([text]) => text)).toEqual(['Last.']);
+      expect(book.status).toEqual({ playing: false, utterance: 0, note: null });
+      expect(book.slept).toHaveLength(1);
+      await book.play();
+      expect(book.status).toEqual({ playing: true, utterance: 1, note: null });
+      expect(world.synthesize.mock.calls.map(([text]) => text)).toEqual(['Last.', 'Next.']);
+    } finally { await book.close(); }
+  });
+
+  it.each([false, true])('re-arms after a chapter stop (third chapter reports during restart: %s)', async (late) => {
+    const book = await open(0);
+    try {
+      const first = blocks(0, ['First.']);
+      const second = [...first, ...blocks(1, ['Second.'])];
+      await book.report(0, first);
+      await book.report(1, second);
+      const third = [...second, ...blocks(2, ['Third.'])];
+      if (!late) await book.report(2, third);
+      for (let chapter = 0; chapter < 2; chapter++) {
+        await book.stopAt({ kind: 'chapter', rows: ROWS });
+        if (late && chapter === 1) {
+          // Report before the engine's 100 ms section pause finishes.
+          await book.play(0);
+          await book.report(2, third);
+          expect(book.status.playing).toBe(true);
+          await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+        } else await book.play();
+        expect(book.status).toMatchObject({ playing: true, utterance: chapter });
+        await book.hearOne();
+        expect(book.status).toEqual({ playing: false, utterance: chapter, note: null });
+        expect(book.slept).toHaveLength(chapter + 1);
+        expect(world.synthesize).toHaveBeenCalledTimes(chapter + 1);
+      }
+      expect(world.synthesize.mock.calls.map(([text]) => text)).toEqual(['First.', 'Second.']);
+    } finally { await book.close(); }
+  });
+
+  it('consumes the request when an empty last section confirms the end', async () => {
+    const book = await open(0);
+    try {
+      const here = blocks(1, ['Last.']);
+      await book.report(1, here);
+      await book.stopAt({ kind: 'chapter', rows: ROWS });
+      await book.play();
+      await book.hearOne();
+      expect(book.status.note).toContain('waiting for more');
+      await book.report(2, here);
+      expect(book.slept).toHaveLength(1);
+      expect(book.status).toEqual({ playing: false, utterance: 0, note: null });
+      await book.play();
+      expect(book.status.note).toContain('end of the book');
+      expect(book.slept).toHaveLength(1);
+    } finally { await book.close(); }
+  });
+
+  it('honours the line at a seek, including when an earlier section renumbers it', async () => {
+    const book = await open(0);
+    try {
+      const here = blocks(1, ['First.', 'Continuing.', 'Still here.', 'More.', 'Last.']);
+      const next = [...here, ...blocks(2, ['Next.'])];
+      await book.report(1, here);
+      await book.report(2, next);
+      await book.stopAt({ kind: 'chapter', rows: ROWS });
+      await book.play();
+      await book.seek(4);
+      expect(world.synthesize.mock.calls.map(([text]) => text)).toContain('Last.');
+      expect(world.synthesize.mock.calls.map(([text]) => text)).not.toContain('Next.');
+      await book.report(0, [...blocks(0, ['Earlier.']), ...next]);
+      expect(world.synthesize.mock.calls.map(([text]) => text)).not.toContain('Next.');
+      await book.hearOne();
+      expect(book.status).toEqual({ playing: false, utterance: 5, note: null });
+      expect(book.slept).toHaveLength(1);
+    } finally { await book.close(); }
+  });
+});
 
 describe('the Sleep Timer stops the Reading by itself', () => {
   it('at the end of the sentence being spoken, and Play reads on from the next', async () => {

@@ -64,7 +64,7 @@ describe('a tap, a skip or a Contents row stops the sound at the press (#86)', (
     const reading = code('use-reading.ts');
     const seekTo = within(reading, 'const seekTo = useCallback(', '}, [placeOf');
     // Besides the destination itself, the other seeks release a silenced wait
-    // for a Contents row or a manual Next.
+    // for a Contents row or a manual Skip.
     expect(reading.match(/\.seek\(/g)).toHaveLength(4);
     pin(seekTo, 'engineRef.current?.seek(at);', 'use-reading.ts seekTo');
     expect(seekTo).not.toContain('setTimeout(');
@@ -211,7 +211,7 @@ describe('a section that arrives mid-reading reaches the engine at once (notes/N
   const reading = code('use-reading.ts');
 
   it('hands a longer list over through extend, not load', () => {
-    const adopt = within(reading, 'const adopt = useCallback(', '}, [placeOf, restateStop');
+    const adopt = within(reading, 'const adopt = useCallback(', '}, [placeOf, cancelPendingSkip');
     // A list that continues the one the engine holds goes over whole, and returns
     // before any `load` is reached.
     const continued = within(adopt, 'if (samePrefix(held, incoming, heldEnd)) {', 'return;');
@@ -283,7 +283,7 @@ describe('changing the Voice keeps the place (ADR 0025, notes/NOTES_2026-09-20.m
     // sentence again, because that sentence's own section changed (#46): every
     // other renumbering carries the cursor across (`carryUtterance`).
     expect(reading.match(/atRef\.current = null;/g)).toHaveLength(1);
-    pin(within(reading, 'const adopt = useCallback(', '}, [placeOf, restateStop'), 'atRef.current = null;', 'use-reading.ts, adopt');
+    pin(within(reading, 'const adopt = useCallback(', '}, [placeOf, cancelPendingSkip'), 'atRef.current = null;', 'use-reading.ts, adopt');
   });
 
   it('leaves the highlight on the sentence the cursor names, rather than clearing it', () => {

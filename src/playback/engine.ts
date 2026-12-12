@@ -116,6 +116,8 @@ export interface PlaybackEngineDeps {
    * said the pause; this says why.
    */
   onStopLine?(utterance: number): void;
+  /** Recompute the Sleep Timer's line before read-ahead on a new list or seek. */
+  stopLineAt?(utterance: number): number | null;
   /** Memory only (ADR 0002). Left out, the engine makes its own. */
   cache?: ClipCache;
   /** The owner's reading speed. Applied here and nowhere else (ADR 0009); a Provider is never asked for it. */
@@ -213,8 +215,8 @@ export interface PlaybackEngine {
    * on a paused Reading that has already finished the line's sentence drops
    * it: the next sentence is somewhere new.
    *
-   * While a Voice switch has its replacement queued (`pending.armed`) nothing
-   * is taken off, and the line is reached once what is queued has played.
+   * A caller that supplies `stopLineAt` also sets the line on load, extend
+   * and seek, before those operations can start a new synthesis request.
    */
   stopAfter(utterance: number | null): void;
   /**
@@ -372,6 +374,16 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
     if (pausedAtLine) return nextToEnqueue;
     const through = availableThrough();
     return stopLine === null ? through : Math.min(through, stopLine + 1);
+  }
+
+  /** Change the line without starting work. The caller pumps once the list and line agree. */
+  function setStopLine(utterance: number | null): boolean {
+    const line = utterance === null ? null : Math.max(utterance, cursor);
+    if (line === stopLine) return false;
+    trace(`stop-line.${line ?? 'none'}`);
+    stopLine = line;
+    if (line !== null) cutAtLine(line);
+    return true;
   }
 
   /**
@@ -904,6 +916,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
       // Not the end of a `silence`: only a seek names the sentence it waits for.
       restart(from);
       quiet = options.quiet === true && !playing;
+      if (deps.stopLineAt) setStopLine(deps.stopLineAt(cursor));
       pump();
     },
 
@@ -915,6 +928,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
       // knowledge of the extent, so exhaustion must be reconsidered as well.
       announced = false;
       utterances = list;
+      if (deps.stopLineAt) setStopLine(deps.stopLineAt(cursor));
       // No `restart`, no `generation++`: nothing the queue, the timeline or the
       // in-flight fetches are holding has been renumbered, so the read-ahead
       // simply picks up where it stopped.
@@ -943,7 +957,16 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
       pausedAtLine = false;
       // A line whose sentence was already finished when the Reading paused is
       // behind it: this press reads on from the sentence after it (#326).
-      if (stopLine !== null && timeline.pending() === 0 && nextToEnqueue > stopLine) stopLine = null;
+      if (stopLine !== null && timeline.pending() === 0 && nextToEnqueue > stopLine) {
+        // The Reading still shows the last heard sentence until the next cue.
+        // Read-ahead and any intervening section report must instead use the
+        // sentence this Play is waiting for (#494).
+        stopLine = null;
+        if (deps.stopLineAt && nextToEnqueue < availableThrough()) {
+          cursor = nextToEnqueue;
+          setStopLine(deps.stopLineAt(cursor));
+        }
+      }
       playing = true;
       // A known end can be answered synchronously by the Reading. Ask before
       // resuming an empty graph: even a same-turn suspend can leave iOS's
@@ -970,6 +993,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
       if (disposed) return;
       restart(utterance);
       waiting = false;
+      if (deps.stopLineAt) setStopLine(deps.stopLineAt(cursor));
       // No `resume()` here: `clearBuffers()` leaves the node in the playing
       // state and an empty queue renders silence until the next buffer arrives
       // (footgun 3). A stop to "reset" it is exactly what breaks resumption.
@@ -977,13 +1001,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
     },
 
     stopAfter(utterance) {
-      if (disposed) return;
-      const line = utterance === null ? null : Math.max(utterance, cursor);
-      if (line === stopLine) return;
-      trace(`stop-line.${line ?? 'none'}`);
-      stopLine = line;
-      if (line !== null) cutAtLine(line);
-      pump();
+      if (!disposed && setStopLine(utterance)) pump();
     },
 
     silence() {
