@@ -64,11 +64,15 @@ type HarnessTarget = 'shell' | 'screen' | 'reader' | 'illustration';
 // staged for a reader that has yet to mount. A new runtime starts fresh.
 const seenByTarget = new Map<HarnessTarget, number>();
 
-export function useHarnessCommands(run: (command: HarnessCommand) => void, target: HarnessTarget): void {
-  const runRef = useRef(run);
+export function useHarnessCommands(
+  run: (command: HarnessCommand) => void,
+  target: HarnessTarget,
+  ready?: (command: HarnessCommand) => boolean,
+): void {
+  const handler = useRef({ run, ready });
   // Keep the poll below calling the latest handler, not the first render's.
   useEffect(() => {
-    runRef.current = run;
+    handler.current = { run, ready };
   });
   useEffect(() => {
     if (!DEBUG_MODE) return;
@@ -80,6 +84,10 @@ export function useHarnessCommands(run: (command: HarnessCommand) => void, targe
         const body = JSON.parse(file.textSync()) as HarnessCommand & { seq?: number };
         const seq = Number(body.seq ?? -1);
         if (!Number.isFinite(seq) || seq === -1 || seq === seenByTarget.get(target)) return;
+        // Leave a staged measurement on disk until its web bridge is ready.
+        // The next poll reads the latest command, so Pause is never queued
+        // behind a probe for a page that may not finish loading.
+        if (body.do !== 'lookupgate' && handler.current.ready?.(body) === false) return;
         seenByTarget.set(target, seq);
         if (body.do === 'lookupgate') {
           // Shell, ReaderScreen and ReadingView poll the same file. This app-
@@ -90,7 +98,7 @@ export function useHarnessCommands(run: (command: HarnessCommand) => void, targe
           }
           return;
         }
-        runRef.current(body);
+        handler.current.run(body);
       } catch (problem) {
         hlog(`harness threw: ${String(problem)}`);
       }

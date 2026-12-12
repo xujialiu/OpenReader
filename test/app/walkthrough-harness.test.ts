@@ -11,6 +11,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
  * looks for the file.
  */
 const disk = vi.hoisted(() => ({ opened: [] as string[], body: '{"seq":1,"do":"go","route":"Library"}' }));
+vi.mock('react-native', () => ({
+  StyleSheet: { create: (styles: unknown) => styles }, Modal: 'Modal', View: 'View', Pressable: 'Pressable',
+}));
+vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 0, right: 0 }) }));
+vi.mock('../../src/app/icon', () => ({ Icon: 'Icon' }));
 vi.mock('expo-file-system', () => ({
   Paths: { document: 'Documents' },
   File: class {
@@ -98,6 +103,71 @@ it.each([
     expect(shell).toHaveBeenCalledTimes(2);
   } finally { await act(async () => tree.unmount()); }
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it('delivers a new illustration measurement after ready and does not replay it in the next viewer (#575)', async () => {
+  vi.resetModules();
+  vi.doMock('../../src/debug/mode', () => ({ DEBUG_MODE: true }));
+  const { IllustrationView } = await import('../../src/app/illustration-view');
+  const injectJavaScript = vi.fn();
+  const viewer = (key: string) => createElement(IllustrationView, {
+    key, image: { page: 'file:///test.html', root: 'file:///', src: 'file:///ink.svg', background: '#ffffff' },
+    onClose() {},
+  });
+  const tick = () => act(async () => { vi.advanceTimersByTime(750); });
+  const ready = () => act(async () => {
+    tree.root.find(node => String(node.type) === 'WebView').props.onMessage({ nativeEvent: { data: 'ready' } });
+  });
+  disk.body = '{"seq":17,"do":"illustrationstate"}';
+  let tree!: ReturnType<typeof create>;
+  await act(async () => {
+    tree = create(viewer('first'), { createNodeMock: () => ({ injectJavaScript }) });
+  });
+  try {
+    await tick();
+    expect(injectJavaScript).not.toHaveBeenCalled();
+    await ready();
+    await tick();
+    expect(injectJavaScript).toHaveBeenCalledTimes(1);
+    expect(injectJavaScript.mock.calls[0][0]).toContain('window.visualViewport');
+    await act(async () => tree.update(viewer('next')));
+    await tick();
+    await ready();
+    await tick();
+    expect(injectJavaScript).toHaveBeenCalledTimes(1);
+    disk.body = '{"seq":18,"do":"illustrationstate"}';
+    await tick();
+    expect(injectJavaScript).toHaveBeenCalledTimes(2);
+  } finally { await act(async () => tree.unmount()); }
+});
+
+it('a newer command supersedes a pending page probe without waiting for the page (#575)', async () => {
+  vi.resetModules();
+  vi.doMock('../../src/debug/mode', () => ({ DEBUG_MODE: true }));
+  const { useHarnessCommands } = await import('../../src/app/walkthrough-harness');
+  const run = vi.fn();
+  let ready = false;
+  function Handler() {
+    useHarnessCommands(run, 'reader', command => command.do !== 'js' || ready);
+    return null;
+  }
+  const tick = () => act(async () => { vi.advanceTimersByTime(500); });
+  let tree!: ReturnType<typeof create>;
+  disk.body = '{"seq":1,"do":"js"}';
+  await act(async () => { tree = create(createElement(Handler)); });
+  try {
+    await tick();
+    expect(run).not.toHaveBeenCalled();
+    disk.body = '{"seq":2,"do":"pause"}';
+    await tick();
+    expect(run).toHaveBeenCalledExactlyOnceWith({ seq: 2, do: 'pause' });
+    disk.body = '{"seq":3,"do":"js"}';
+    await tick();
+    expect(run).toHaveBeenCalledTimes(1);
+    ready = true;
+    await tick();
+    expect(run.mock.calls).toEqual([[{ seq: 2, do: 'pause' }], [{ seq: 3, do: 'js' }]]);
+  } finally { await act(async () => tree.unmount()); }
 });
 
 /**
