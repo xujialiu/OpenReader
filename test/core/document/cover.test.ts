@@ -16,6 +16,13 @@ describe('local EPUB covers', () => {
     const bytes = epub('<package><manifest><item id="art" properties="nav cover-image" href="images/cover.png" media-type="image/png"/></manifest></package>');
     expect(readDocumentCover(bytesAsArchive(bytes))).toEqual({ extension: 'png', bytes: new Uint8Array([137, 80, 78, 71]) });
   });
+  it.each([
+    ['<manifest><item properties="cover-image" href="images/cover.png" media-type="image/PNG"/></manifest>'],
+    ['<metadata><meta name="cover" content="art"/></metadata><manifest><item id="art" href="images/cover.png" media-type="IMAGE/png"/></manifest>'],
+  ])('recognises the declared Cover media type regardless of case in %s (#509)', manifest => {
+    const bytes = epub('<package>' + manifest + '</package>');
+    expect(readDocumentCover(bytesAsArchive(bytes))).toEqual({ extension: 'png', bytes: new Uint8Array([137, 80, 78, 71]) });
+  });
   it('resolves an EPUB 2 metadata reference and escaped relative paths', () => {
     const bytes = epub('<package><metadata><meta name="cover" content="art"/></metadata><manifest><item id="art" href="../Pictures/my%20cover.png" media-type="image/png"/></manifest></package>', 'Pictures/my cover.png');
     expect(readDocumentCover(bytesAsArchive(bytes))?.extension).toBe('png');
