@@ -66,3 +66,31 @@ it('changes Fish selectable sources without losing a remembered voice caption', 
   expect(catalog.catalogVoices(catalog.voiceCatalogSnapshot(), changed, 'fish')).toBeNull();
   expect(catalog.knownVoice(changed)?.label).toBe('My voice');
 });
+
+it('keeps the checked Voices when a startup listing finishes later at the same Address (#551)', async () => {
+  const catalog = await import('../../src/app/voice-catalog');
+  const { voiceLists } = await import('../../src/app/use-voices');
+  const settings = { ...DEFAULT_SETTINGS, enabledProviders: ['compatible'] as const, provider: 'compatible' as const,
+    voice: 'shared', compatible: { baseURL: 'https://checked.invalid', model: 'm' } };
+  const other = { ...settings, compatible: { ...settings.compatible, baseURL: 'https://other.invalid' } };
+  const old = [{ id: 'shared', label: 'Previous', locale: 'en' }, { id: 'old-only', label: 'Gone', locale: 'en' }];
+  const checked = [{ id: 'shared', label: 'New', locale: 'en' }];
+  const reply = Promise.withResolvers<typeof old>();
+  const started = Promise.withResolvers<void>();
+  listed.mockImplementationOnce(() => { started.resolve(); return reply.promise; });
+  voiceLists.prefetch(settings);
+  const joined = voiceLists.load(settings, 'compatible');
+  await started.promise;
+  listed.mockReturnValueOnce(reply.promise);
+  const independent = voiceLists.load(other, 'compatible');
+
+  // Enable has just listed the new account while startup still awaits the previous account.
+  catalog.rememberVoices(settings, 'compatible', checked);
+  reply.resolve(old);
+  await Promise.all([joined, independent]);
+  expect(catalog.catalogVoices(catalog.voiceCatalogSnapshot(), other, 'compatible')).toEqual(old);
+  expect(catalog.catalogVoices(catalog.voiceCatalogSnapshot(), settings, 'compatible')).toEqual(checked);
+  expect(await joined).toEqual(checked);
+  vi.resetModules();
+  expect((await import('../../src/app/voice-catalog')).knownVoice(settings)?.label).toBe('New');
+});

@@ -54,6 +54,7 @@ export const voiceLists = createVoiceLists({
     return built.listVoices({ signal });
   },
   remember: rememberVoices,
+  current: (key) => voiceCatalogSnapshot()[key],
   scope,
 });
 

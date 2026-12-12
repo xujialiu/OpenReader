@@ -28,6 +28,7 @@ function harness() {
       return answer.promise;
     },
     remember: (_settings, provider, voices) => void remembered.push([provider, voices]),
+    current: (provider) => remembered.findLast(([id]) => id === provider)?.[1],
     scope: (_settings, provider) => provider,
   };
   return { lists: createVoiceLists(deps), calls, remembered };
