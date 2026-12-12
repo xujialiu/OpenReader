@@ -785,8 +785,17 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
     const discarded = timeline.truncateAfter(cut);
     graph.remove(discarded.map((clip) => clip.bufferId));
     for (const clip of discarded) audioByBuffer.delete(clip.bufferId);
-    for (const item of removed) queueAudio(item.audio, item.clip.gap, item.clip.offset ?? 0,
-      (item.clip.offset ?? 0) + item.clip.speech, item.clip.voiceGeneration);
+    for (const { clip, audio } of removed) {
+      // A Sleep Timer set after arming may allow the replacement but only
+      // part of the original queue. Keep the rest off the graph until Play.
+      if (stopLine !== null && clip.utterance > stopLine) {
+        prepared.set(clip.utterance, audio.clip);
+        nextToEnqueue = Math.min(nextToEnqueue, clip.utterance);
+        continue;
+      }
+      const offset = clip.offset ?? 0;
+      queueAudio(audio, clip.gap, offset, offset + clip.speech, clip.voiceGeneration);
+    }
     return true;
   }
 

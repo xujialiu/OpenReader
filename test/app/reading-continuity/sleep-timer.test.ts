@@ -157,6 +157,7 @@ async function open(sections = SPINE) {
     slept,
     report,
     seek: (at: number) => act(async () => { reading.seekTo(at); await settle(); }),
+    voice: (voice: string, selected: () => void) => act(async () => { reading.chooseVoice('local', voice, selected); await settle(); }),
     play: (ms = 150) => act(async () => { reading.play(); await settle(ms); }),
     stopAt: (request: Parameters<Reading['stopAt']>[0]) => act(async () => { reading.stopAt(request); await settle(); }),
     /** The front buffer is heard to its end, and the 100 ms the engine adds between chapters passes. */
@@ -269,6 +270,36 @@ describe('the chapter Sleep Timer limits synthesis before a cue (#494)', () => {
 });
 
 describe('the Sleep Timer stops the Reading by itself', () => {
+  it('keeps the chapter stop when a pending Voice choice is cancelled (#506)', async () => {
+    const book = await open(0);
+    try {
+      const rows = contentsOf(
+        ['a', 'b'].map((id) => ({ id, href: `s0.xhtml#${id}`, label: id })),
+        ['s0.xhtml', 's1.xhtml', 's2.xhtml'],
+      ).rows;
+      await act(async () => { world.onAnchors!(0, new Map([['a', 0], ['b', 2]])); });
+      await book.report(0, blocks(0, ['First.', 'Last.', 'Next.', 'More.', 'Later.', 'Additional.']));
+      await book.play();
+      expect(world.nodes.at(-1)?.queue).toHaveLength(4);
+      const selected = vi.fn();
+      await book.voice('replacement', selected);
+      expect(world.nodes.at(-1)?.queue).toHaveLength(2);
+      await book.stopAt({ kind: 'chapter', rows });
+      const asked = world.synthesize.mock.calls.length;
+      await book.voice(READY.voice, selected);
+      expect(world.nodes.at(-1)?.queue).toHaveLength(2);
+      await book.hearOne();
+      await book.hearOne();
+      expect(book.status).toEqual({ playing: false, utterance: 1, note: null });
+      expect(book.slept).toHaveLength(1);
+      expect(world.synthesize).toHaveBeenCalledTimes(asked);
+      await book.play();
+      expect(book.status).toMatchObject({ playing: true, utterance: 2 });
+      expect(world.synthesize.mock.calls.filter(([text]) => text === 'Next.')).toHaveLength(1);
+      expect(selected).not.toHaveBeenCalled();
+    } finally { await book.close(); }
+  });
+
   it('at the end of the sentence being spoken, and Play reads on from the next', async () => {
     const book = await open();
     await book.play();
