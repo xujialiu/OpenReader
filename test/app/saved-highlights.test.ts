@@ -54,12 +54,15 @@ async function legacyChapter(document: string, nested = false) {
   const list = await highlightsList(document);
   await list.press('cloud soil, has note');
   expect(list.bridge.browse).toHaveBeenCalledWith(4, '', right.cfi);
-  const load = () => act(async () => {
-    const [paint, upgrade] = list.publish.mock.lastCall!;
+  const measure = () => {
+    const [paint] = list.publish.mock.lastCall!;
     const members = paint.filter(mark => mark.section === passage.section).map(({ id, cfi }) => ({ id, cfi }));
-    if (members.length > 1) upgrade!([{ passage, members }]);
-  });
-  return { ...list, load };
+    return () => act(async () => {
+      if (members.length > 1) list.publish.mock.lastCall![1]!([{ passage, members }]);
+    });
+  };
+  const load = () => measure()();
+  return { ...list, load, measure };
 }
 
 it.each(['white cloud', 'cloud soil'])('keeps both Notes when rows join under an open Remove menu for %s (#556)', async text => {
@@ -142,19 +145,39 @@ it.each([true, false])('keeps a chapter join reversible before Undo remove expir
   expect(readHighlights(document)[0].colour).toBe('green');
 });
 
-it('keeps the restored Note in excerpt order inside a longer chapter join (#556)', async () => {
-  const document = 'middle';
+it.each([false, true])('keeps the restored Note in excerpt order inside a longer chapter join (late=%s) (#556)', async late => {
+  const document = 'middle' + late;
   const middle = { section: 4, cfi: 'middle', text: 'e cloud', block: 1, offset: 4, endBlock: 1 };
   const original = saveHighlight(document, middle, 'One', 'one', 'pink');
   saveHighlightNote(document, original, 'Middle note', 50);
-  const { press, load, choose, notes } = await legacyChapter(document);
+  const { press, load, choose, notes, measure } = await legacyChapter(document);
   await press('Actions for e cloud');
   await choose('Remove');
-  await load();
+  const pending = measure();
+  if (!late) await pending();
   const undo = tree.root.findByProps({ children: 'Undo remove' });
   await act(async () => undo.parent!.props.onPress());
+  if (late) await pending();
+  expect(notes()).toEqual(['First note', 'Middle note', 'Second note']);
   await load();
   expect(notes()).toEqual(['First note\n\nMiddle note\n\nSecond note']);
+});
+
+it('ignores the chapter report for a range that Undo has already restored (#556)', async () => {
+  const document = 'late-exact';
+  const whole = { section: 4, cfi: 'union', text: 'white cloud soil', block: 1, offset: 0, endBlock: 1 };
+  const id = saveHighlight(document, whole, 'One', 'one', 'pink');
+  saveHighlightNote(document, id, 'Whole note', 50);
+  const { press, measure, load, choose, notes } = await legacyChapter(document);
+  await press('Actions for white cloud soil');
+  await choose('Remove');
+  const pending = measure();
+  const undo = tree.root.findByProps({ children: 'Undo remove' });
+  await act(async () => undo.parent!.props.onPress());
+  await pending();
+  expect(alert).toHaveBeenCalledTimes(1);
+  await load();
+  expect(notes()).toEqual(['Whole note\n\nFirst note\n\nSecond note']);
 });
 
 it('still joins a different Block while Undo is available (#556)', async () => {

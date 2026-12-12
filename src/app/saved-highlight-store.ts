@@ -75,6 +75,14 @@ export function joinHighlights(document: string, group: HighlightGroup, action: 
     if (action.kind === 'upgrade' && ids.size < 2) return;
     if (action.kind === 'move') ids.add(action.mark.id);
     const affected = rows.filter(row => ids.has(row.id));
+    if (action.kind === 'upgrade') {
+      // Undo may have restored a passage after the chapter measured this
+      // group. Never fold two Notes around a missing contribution or take
+      // another row's range. A fresh report can include the restored row.
+      const first = rows.indexOf(affected[0]);
+      const last = rows.indexOf(affected[affected.length - 1]);
+      if (last - first + 1 !== affected.length || rows.some(row => row.cfi === cfi && !ids.has(row.id))) return;
+    }
     const newest = affected.reduce<SavedHighlight | undefined>((last, row) => !last || row.id > last.id ? row : last, undefined);
     const target = action.kind === 'move' ? current.get(action.mark.id) : newest;
     const chapter = action.kind === 'upgrade' ? target!.chapter : action.chapter;
