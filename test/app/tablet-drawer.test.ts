@@ -79,6 +79,7 @@ async function lookupSheet() {
   const word = { text: 'word', mode: 'dictionary' as const, session: 1, selecting: false, attempt: 0 };
   const lookup: LookupHandle = {
     selection: word, highlightOnly: true, result: null, error: null, audioError: null, loading: false, pronouncing: false,
+    writingNote: null, setWritingNote: vi.fn(),
     close: vi.fn(), mode: vi.fn(), editHighlight: vi.fn(), retry: vi.fn(), pronounce: vi.fn(), stopPronunciation: vi.fn(),
   };
   const render = () => createElement(LookupDrawer, {
