@@ -477,6 +477,7 @@ export function createFishProvider(cfg: FishConfig, deps: FishDeps): TTSProvider
     const retried: number[] = [];
     for (;;) {
       if (Date.now() >= deadline) throw new SynthesisError('network', `${what}: no reply within the listing time limit`);
+      throwIfAborted(init.signal, what);
       const response = await request(path, init, what);
       if (response.ok) {
         const waited = waits ? ` after ${waits} rate-limit wait${waits === 1 ? '' : 's'}` : '';

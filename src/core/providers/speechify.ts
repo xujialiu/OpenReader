@@ -310,6 +310,7 @@ export function createSpeechifyProvider(cfg: SpeechifyConfig, deps: SpeechifyDep
       let waits = 0;
       const retried: number[] = [];
       for (;;) {
+        throwIfAborted(signal, what);
         const response = await request(path, init, what);
         if (response.ok) {
           const waited = waits ? ` after ${waits} rate-limit wait${waits === 1 ? '' : 's'}` : '';
