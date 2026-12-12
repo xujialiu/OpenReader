@@ -32,13 +32,20 @@ them.
   a string (drawn as a `Footnote`) or nodes. Its separators are 1 pt views laid
   absolutely over the bottom of every row but the last, inset `SETTINGS.inset`
   at both ends, so that rows are as wide as their card and pad themselves. It
-  provides `LabelColumn`: each `FieldRow` reports its label's width with
-  `onLayout`, the group keeps the widest (it only grows), and every label takes
-  that as its `minWidth`.
+  provides `LabelColumn`. Each inline `FieldRow` reports its label width with
+  `onLayout`. The group keeps the widest within one font scale and resets its
+  measurement on a scale change.
+  At 402 pt and maximum accessibility text, the old single-line label
+  truncated Extra headers and both reveal buttons fell outside the card
+  (#572). The measured card now reserves five scaled body em for editing,
+  the insets and gap, and a 44 pt target when a field has an accessory.
+  If those and the widest label cannot fit, labels wrap above the controls.
+  Stacked labels do not report their stretched widths back to the column.
+  Resizing changes the layout without replacing the input or its accessory.
 - The rows: `NavigationRow` (a value or an amber check, and a chevron), `ValueRow`
   (the `ChoiceMenu` of ADR 0035), `SwitchRow` (an optional second line, `note`,
   and an `accessibilityLabel` for the switch separate from its visible label),
-  `FieldRow` (an inline name and a borderless `TextInput` stretched to the row's
+  `FieldRow` (a name and a borderless `TextInput` stretched to the controls'
   height, with `clearButtonMode="while-editing"` and an optional accessory),
   `TextRow` (a full-width input) and `ActionRow` (a row in `INK.reading`).
   `Footnote` is a card's footer line.
