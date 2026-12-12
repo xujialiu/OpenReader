@@ -523,9 +523,11 @@ A Reading already playing is not stopped by a verification failure. An unknown
 result never erases the cached record. Same-source empty reads still retain
 verified ownership, preserving the FB22556883 protection.
 
-A failed local purchase-file read is retried during verification. While the backup remains unreadable, a verified live entitlement can sustain speech for the session. An empty store reply leaves verification unavailable. The backup remains intact for a later retry, which applies the store's current ownership and refunds (#459).
+A failed local purchase-file read is retried during verification. While the backup remains unreadable, a verified live entitlement can sustain speech for the session. An empty store reply leaves verification unavailable. The controller keeps explicit purchases and refunds by verified source and product until it can read the backup and reconcile the other records (#459, #548). The native atomic JSON writer preserves the last complete record on a failed save. The next verification retries that save even if the entitlement is unchanged (#543, #549).
 
-A same-source Trial transaction updates the Trial immediately. If it arrives during a snapshot, the controller keeps the transaction until the full result supplies the Unlock. The newer Trial decision applies only to its matching source. A Settings Unlock press waits for verification even when the product price has already loaded (#460, #461).
+A transaction received before source verification contributes only after the source matches. The snapshot takes precedence for products it reports (#546). During a same-source snapshot each newer transaction updates its own product. An Unlock refund still allows the pending check to supply a valid Trial. A verified Trial can remain active if the older check fails, while Restore still lacks an answer about an Unlock (#460, #535, #545).
+
+A Settings Unlock press waits for verification even when the product price has already loaded (#461). Before starting a transaction, the controller checks that the offer in the alert still applies. An Unlock confirmed while the Trial alert is open can satisfy the original press without a new purchase (#542).
 
 `test/app/purchase-source.test.ts` runs the actual startup, adapter, controller
 and cache across fresh JS runtimes with native StoreKit and files doubled.
