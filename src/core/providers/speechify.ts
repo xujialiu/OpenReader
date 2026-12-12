@@ -333,13 +333,19 @@ export function createSpeechifyProvider(cfg: SpeechifyConfig, deps: SpeechifyDep
   }
 
   function audioBytes(reply: SpeechReply, what: string): Uint8Array<ArrayBuffer> {
-    const data = reply.audio_data;
-    if (typeof data !== 'string' || !data) throw new SynthesisError('unknown', `${what}: the reply carried no audio`);
+    const data = reply?.audio_data;
+    if (typeof data !== 'string' || !data.trim()) throw new SynthesisError('unknown', `${what}: the reply carried no audio`);
+    let bytes: Uint8Array<ArrayBuffer>;
     try {
-      return base64ToBytes(data);
+      bytes = base64ToBytes(data);
     } catch (e) {
       throw new SynthesisError('unknown', `${what}: the audio was not valid base64 (${e})`);
     }
+    // A dangling byte would shift every sample in the next piece.
+    if (str(reply.audio_format) === 'pcm' && bytes.length % 2) {
+      throw new SynthesisError('decode-failed', `${what}: incomplete PCM audio frame`);
+    }
+    return bytes;
   }
 
   async function synthesizeOnce(body: Record<string, unknown>, what: string, signal?: AbortSignal): Promise<{ reply: SpeechReply; note: string }> {

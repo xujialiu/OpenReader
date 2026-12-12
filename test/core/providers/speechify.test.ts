@@ -557,6 +557,33 @@ describe('createSpeechifyProvider', () => {
     });
 
     // The route takes 2,000 characters at most (400 "Field input must not exceed 2000 characters", 2026-09-09)
+    it.each([
+      [['AQ=='], 1],
+      [['AQID'], 1],
+      [['   ', 'AEA='], 1],
+      [['AQ==', 'AEA='], 1],
+      [['AQ==', 'Ag=='], 1],
+      [['IAA=', 'AQ=='], 2],
+    ] as const)('rejects incomplete PCM before joining %j (#515)', async (responses, requests) => {
+      let index = 0;
+      const fetch = vi.fn(async () => Response.json({ audio_format: 'pcm', audio_data: responses[index++] }));
+      const text = responses.length === 1 ? 'a' : 'a'.repeat(MAX_INPUT_CHARS + 1);
+      await expect(provider(fetch).synthesize(text, GEORGE)).rejects.toMatchObject({
+        name: 'SynthesisError', retriable: false, message: expect.stringMatching(/no audio|incomplete PCM/i),
+      });
+      expect(fetch).toHaveBeenCalledTimes(requests);
+    });
+
+    it('accepts complete PCM frames and odd-length encoded bytes (#515)', async () => {
+      const fetch = vi.fn().mockResolvedValueOnce(reply([], Uint8Array.of(32, 0)))
+        .mockResolvedValueOnce(reply([], Uint8Array.of(0, 64)));
+      const result = await provider(fetch).synthesize('a'.repeat(MAX_INPUT_CHARS + 1), GEORGE);
+      expect(result).toMatchObject({ audio: 'pcm', samples: Uint8Array.of(32, 0, 0, 64) });
+      const bytes = Uint8Array.of(0x49, 0x44, 0x33, 4, 0);
+      await expect(provider(async () => reply([], bytes, 'mp3')).synthesize('Hi', GEORGE))
+        .resolves.toMatchObject({ audio: 'encoded', bytes });
+    });
+
     it('sends no punctuation-only tail after a full request (#511)', async () => {
       const first = '甲'.repeat(MAX_INPUT_CHARS);
       const fetch = vi.fn(async (_url: string, init: RequestInit) => {
