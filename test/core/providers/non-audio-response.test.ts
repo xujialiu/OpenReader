@@ -28,6 +28,15 @@ for (const fixture of providers) describe(fixture.name, () => {
     const result = await speak(() => new Response(new Uint8Array([0, 1, 0, 2]), { headers: type ? { 'Content-Type': type } : {} }));
     expect(result).toMatchObject({ audio: 'pcm', sampleRate: 24000, samples: new Uint8Array([0, 1, 0, 2]) });
   });
+  it('keeps one second of stereo PCM at one second in the mono Clip (#487)', async () => {
+    const stereo = new Uint8Array(16000 * 4);
+    stereo.set([0, 64, 0, 0]);
+    const result = await speak(() => new Response(stereo, { headers: { 'Content-Type': 'audio/pcm;rate=16000;channels=2' } }));
+    expect(result.audio).toBe('pcm');
+    if (result.audio !== 'pcm') return;
+    expect(result.samples.length / 2 / result.sampleRate).toBe(1);
+    expect(result.samples.slice(0, 2)).toEqual(Uint8Array.of(0, 32));
+  });
   // ADR 0027 and 0037: speakable text that comes back with no audio is an error, not silence (#235)
   it.each([
     ['a 200 with no body and no type', () => new Response(new Uint8Array(0), { status: 200 })],
