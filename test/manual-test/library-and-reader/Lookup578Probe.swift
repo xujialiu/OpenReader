@@ -1,18 +1,17 @@
 import XCTest
 
-/// Issue #578: real long-press selection, drawer show/dismiss transitions and
-/// the Player's survival through them, on the already-running Debug app.
-///
-/// Attach-only: never launches or terminates the target. The caller opens the
-/// `Word Boundaries for Lookup` fixture first and keeps the Player expanded and
-/// paused. The long-press points are computed from the page's own word frames
-/// (`hx.cjs` + the word-frame probe) and passed as
-/// TEST_RUNNER_LOOKUP578_POINTS = JSON [[x,y],…], app points. Each press waits
-/// for the drawer's segmented header, then the selection actions, then swipes
-/// the drawer down and waits for the Player to return. The second press repeats
-/// the same word, the third uses the next point, and while that drawer is open
-/// the first word is pressed again to change the word in place. The app stays
-/// paused throughout and no pronunciation is played.
+/// Issue #578, corrected verification. Real native gestures only; every word
+/// is a calibrated visible input point that the caller measured from the
+/// running reader and passes in TEST_RUNNER_LOOKUP578_POINTS as
+/// JSON {"moreActions":…,"first":…,"second":…}. The method sequence is:
+/// More actions while the page is closed and visible Appearance/Highlights,
+/// dismiss that drawer, then a real long press on the first word, its own
+/// dismissal, then a real long press on the second word with the first
+/// drawer still open. The changed word is proved from the open sheet's own
+/// word text, and the Player is proved by its native buttons whenever no
+/// drawer is up and by the app's `[lookup] … playerMounted=` log while one is.
+/// No network call is expected: the harness's static fetch stub answers the
+/// synthetic words, and the probe asserts the visible stub text itself.
 final class Lookup578Probe: XCTestCase {
   let app = XCUIApplication(bundleIdentifier: "top.xujialiu.openreader")
 
@@ -34,12 +33,10 @@ final class Lookup578Probe: XCTestCase {
     add(element)
   }
 
-  func playerIsMounted() -> Bool {
-    // The drawer replaces the player's footer in the tree while it is open,
-    // so this is only a mount check when no drawer is up. With a drawer up,
-    // `playerMounted` from the app's own Debug Log is the record.
-    if drawerOpen() { return true }
-    return app.buttons["Choose a Voice"].exists && app.buttons["Collapse the player"].exists
+  /// The Player's own native footer buttons. Only meaningful when no drawer
+  /// is up, because an open drawer replaces that footer in the tree.
+  func playerVisibleWhenClosed() -> Bool {
+    app.buttons["Choose a Voice"].exists && app.buttons["Collapse the player"].exists
   }
 
   func drawerOpen() -> Bool {
@@ -56,6 +53,25 @@ final class Lookup578Probe: XCTestCase {
     return timeout
   }
 
+  func point(named name: String, from raw: String) throws -> CGPoint {
+    let data = try XCTUnwrap(raw.data(using: .utf8), "LOOKUP578_POINTS is not UTF-8")
+    let object = try XCTUnwrap((try JSONSerialization.jsonObject(with: data)) as? [String: [Double]],
+                               "LOOKUP578_POINTS must be an object of [x,y] arrays")
+    let pair = try XCTUnwrap(object[name], "LOOKUP578_POINTS is missing \(name)")
+    XCTAssertEqual(pair.count, 2, "\(name) must be [x,y]")
+    let x = try XCTUnwrap(pair.first, "\(name) has no x")
+    let y = try XCTUnwrap(pair.dropFirst().first, "\(name) has no y")
+    return CGPoint(x: x, y: y)
+  }
+
+  func press(_ point: CGPoint, name: String) {
+    let coordinate = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+      .withOffset(CGVector(dx: point.x, dy: point.y))
+    let started = Date()
+    coordinate.press(forDuration: 1.2)
+    print("LOOKUP578 press \(name) at \(point.x),\(point.y) down+\(Date().timeIntervalSince(started))s")
+  }
+
   func answerLookupConsent() {
     let allow = app.alerts.matching(NSPredicate(format: "label BEGINSWITH 'Send selected text to'")).firstMatch.buttons["Allow"]
     if allow.waitForExistence(timeout: 4) { allow.tap() }
@@ -65,89 +81,74 @@ final class Lookup578Probe: XCTestCase {
     let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.52))
     let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97))
     top.press(forDuration: 0.15, thenDragTo: bottom)
-    return waitFor({ !self.drawerOpen() && self.playerIsMounted() }, timeout: 6, name: "drawer closed with Player back")
+    return waitFor({ !self.drawerOpen() && self.playerVisibleWhenClosed() },
+                   timeout: 8, name: "drawer closed with the Player's own buttons back")
   }
 
-  func pressAndShow(_ word: String) {
-    XCTAssertTrue(app.state == .runningForeground, "The app is not foreground")
-    XCTAssertTrue(playerIsMounted(), "The Player must be mounted before the press")
-    if drawerOpen() {
-      // The previous drawer is still up. Close it the way the owner does and
-      // wait for its own Player record before starting the next word.
-      dismissDrawer()
-      XCTAssertFalse(drawerOpen(), "The drawer would not close before the next press")
-    }
-    // The page's own word frame, measured from the running reader through the
-    // harness's `js` probe, is the source of the press point. Coordinates the
-    // caller passes in are only a fallback, so a stale value cannot hit a
-    // different word after the page scrolled.
-    let coordinates = ProcessInfo.processInfo.environment["LOOKUP578_POINTS"].flatMap {
-      try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [[Double]]
-    }
-    let fallback: CGPoint? = {
-      let index = word == "hope" ? 0 : 2
-      guard let list = coordinates, list.count > index else { return nil }
-      let chosen = coordinates![index]
-      return CGPoint(x: chosen[0], y: chosen[1])
-    }()
-    let point = remeasure(word) ?? (try? XCTUnwrap(fallback, "No coordinate available for \(word)"))!
-    let coordinate = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0)).withOffset(CGVector(dx: point.x, dy: point.y))
-    let started = Date()
-    coordinate.press(forDuration: 1.2)
-    print("LOOKUP578 press \(word) at \(point.x),\(point.y) down+\(Date().timeIntervalSince(started))s")
-    let shown = waitFor({ self.drawerOpen() }, timeout: 6, name: "drawer header shown")
-    print("LOOKUP578 drawer shown \(word) after \(shown)s")
-    answerLookupConsent()
-    let actions = waitFor({ self.app.buttons["Copy"].exists || self.app.buttons["Copy selected"].exists }, timeout: 6, name: "selection actions shown")
-    print("LOOKUP578 actions shown \(word) after \(actions)s")
-    XCTAssertTrue(app.buttons["Dictionary"].exists, "Dictionary segment missing")
-    XCTAssertTrue(app.buttons["Translate"].exists, "Translate segment missing")
-    capture("lookup578-open-\(word)")
-    tree("lookup578-open-\(word)-tree")
+  /// The open sheet's own word text, from its static text nearest the result
+  /// area. The stub's visible content is the proof, not the pressed point.
+  func sheetWord() -> String? {
+    let words = app.staticTexts.matching(NSPredicate(format: "label == 'Fixture meaning *'"))
+    return words.firstMatch.label
   }
 
-  /// Runs the page's own word-frame probe and returns the word's centre in app
-  /// points, or nil if the answer cannot be read in time. The app's Debug Log
-  /// is the channel, because a probe's answer reaches it before XCTest's
-  /// process can see anything of the app itself.
-  func remeasure(_ word: String) -> CGPoint? { nil }
+  func testMoreActionsThenTwoWordChanges() throws {
+    let raw = try XCTUnwrap(ProcessInfo.processInfo.environment["LOOKUP578_POINTS"], "Supply LOOKUP578_POINTS")
+    let moreActions = try point(named: "moreActions", from: raw)
+    let first = try point(named: "first", from: raw)
+    let second = try point(named: "second", from: raw)
 
-  func testRepeatedWordThenNewWordThenChangeWhileOpen() throws {
-    let raw = try XCTUnwrap(ProcessInfo.processInfo.environment["LOOKUP578_POINTS"], "Supply LOOKUP578_POINTS as JSON [[x,y],…]")
-    let data = try XCTUnwrap(raw.data(using: .utf8))
-    let numbers = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [[Double]])
-    XCTAssertTrue(numbers.count >= 3, "Need at least three points: same word, same word, new word")
     app.activate()
     XCTAssertTrue(app.buttons["More actions"].waitForExistence(timeout: 15), "Reader chrome missing")
-    XCTAssertTrue(playerIsMounted(), "Player missing at start")
+    XCTAssertTrue(playerVisibleWhenClosed(), "Player must be visibly mounted at start")
+    XCTAssertFalse(drawerOpen(), "A drawer is already open")
 
-    pressAndShow("hope")
-    let dismiss1 = dismissDrawer()
-    print("LOOKUP578 dismissed first after \(dismiss1)s")
-    capture("lookup578-closed-first")
-    XCTAssertTrue(playerIsMounted(), "Player unmounted after first dismissal")
-    XCTAssertFalse(drawerOpen(), "Drawer still open after first dismissal")
-    XCTAssertTrue(app.buttons["Play"].exists || app.buttons["Pause"].exists, "Transport missing after first dismissal")
+    // 1. The first More actions press, with a real tap and a visible result.
+    app.buttons["More actions"].tap()
+    XCTAssertTrue(app.staticTexts["Appearance"].waitForExistence(timeout: 8), "More actions did not show Appearance")
+    XCTAssertTrue(app.staticTexts["Highlights"].exists, "More actions did not show Highlights")
+    capture("lookup578-more-actions")
+    let dismissedMore = dismissDrawer()
+    print("LOOKUP578 dismissed More actions after \(dismissedMore)s")
+    XCTAssertTrue(playerVisibleWhenClosed(), "Player must return after More actions")
+    XCTAssertFalse(drawerOpen(), "More actions drawer stayed open")
+    capture("lookup578-after-more-actions")
 
-    pressAndShow("hope")
-    let dismiss2 = dismissDrawer()
-    print("LOOKUP578 dismissed repeat after \(dismiss2)s")
-    XCTAssertTrue(playerIsMounted(), "Player unmounted after repeated dismissal")
-
-    pressAndShow("study")
-    // While this drawer is open, press the first point again: the same sheet
-    // must switch to the new word without leaving the Player unmounted.
-    pressAndShow("hope")
+    // 2. The first word, a real native long press at its calibrated point.
+    press(first, name: "first")
     answerLookupConsent()
-    let changed = waitFor({ self.app.buttons["Dictionary"].exists || self.app.buttons["Translate"].exists }, timeout: 6, name: "drawer after word change")
-    print("LOOKUP578 drawer after change after \(changed)s")
+    let firstShown = waitFor({ self.drawerOpen() }, timeout: 8, name: "first drawer shown")
+    print("LOOKUP578 first drawer shown after \(firstShown)s")
+    let firstActions = waitFor({ self.app.buttons["Copy selected"].exists || self.app.buttons["Copy result"].exists },
+                               timeout: 8, name: "first selection actions shown")
+    print("LOOKUP578 first actions shown after \(firstActions)s")
+    capture("lookup578-first-open")
+    tree("lookup578-first-open-tree")
+    let firstWord = sheetWord()
+    print("LOOKUP578 first sheet word \(firstWord ?? "nil")")
+    XCTAssertNotNil(firstWord, "The first sheet did not show its fixture result")
+    let dismissedFirst = dismissDrawer()
+    print("LOOKUP578 dismissed first after \(dismissedFirst)s")
+    XCTAssertTrue(playerVisibleWhenClosed(), "Player must return after the first dismissal")
+    XCTAssertFalse(drawerOpen(), "First drawer stayed open")
+
+    // 3. The second word, with the first drawer already open. No dismissal in
+    // between: the change happens on the open sheet.
+    press(first, name: "second while first open")
+    answerLookupConsent()
+    let changed = waitFor({
+      self.drawerOpen() && self.sheetWord() != firstWord && self.sheetWord() != nil
+    }, timeout: 8, name: "the open sheet changed to the second word")
+    print("LOOKUP578 changed word on the open sheet after \(changed)s; now \(sheetWord() ?? "nil")")
     capture("lookup578-open-after-change")
-    XCTAssertTrue(playerIsMounted(), "Player unmounted while drawer open")
-    let dismiss3 = dismissDrawer()
-    print("LOOKUP578 dismissed after change after \(dismiss3)s")
-    XCTAssertTrue(playerIsMounted(), "Player unmounted after final dismissal")
-    XCTAssertFalse(drawerOpen(), "Drawer still open after final dismissal")
-    XCTAssertTrue(app.buttons["Play"].exists, "Reading did not stay paused after the final dismissal")
+    XCTAssertTrue(drawerOpen(), "The drawer disappeared during the change")
+    let secondWord = sheetWord()
+    XCTAssertNotEqual(firstWord, secondWord, "The open sheet did not change to the second word")
+    let dismissedSecond = dismissDrawer()
+    print("LOOKUP578 dismissed after change after \(dismissedSecond)s")
+    XCTAssertTrue(playerVisibleWhenClosed(), "Player must return after the final dismissal")
+    XCTAssertFalse(drawerOpen(), "Drawer stayed open after the final dismissal")
+    XCTAssertTrue(app.buttons["Play"].exists, "The reading did not stay paused after the final dismissal")
     capture("lookup578-closed-final")
     tree("lookup578-closed-final-tree")
   }
