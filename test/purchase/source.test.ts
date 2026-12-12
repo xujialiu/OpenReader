@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { purchaseCache, purchaseCacheStore, parseCache, type PurchaseCache } from '../../src/purchase/cache';
-import { createFakeStore, FAKE_SOURCE, FAKE_UNLOCKED, fakeStateFor } from '../../src/purchase/fake-store';
+import { createFakeStore, FAKE_PRODUCTS, FAKE_SOURCE, FAKE_UNLOCKED, fakeStateFor } from '../../src/purchase/fake-store';
 import { PRODUCTS, TRIAL_MS, TRIAL_PRODUCT, UNLOCK_PRODUCT } from '../../src/purchase/products';
 import { createPurchases, type Purchases } from '../../src/purchase/purchases';
 import { EMPTY_RECORD } from '../../src/purchase/record';
@@ -26,7 +26,7 @@ function setup(options: { cache?: PurchaseCache; snapshot?: () => Promise<StoreS
     lockOn: true, store, record: { load: () => saved, save: (next) => { saved = next; } },
     now: () => NOW, log: () => {}, verificationTimeoutMs: 100,
     ask: {
-      canAsk: () => true, trial: async () => 'start', ended: async () => 'not-now',
+      canAsk: () => true, trial: async () => { asked.push('trial'); return 'start'; }, ended: async () => 'not-now',
       unavailable: async (reason) => { asked.push(reason ?? 'products'); }, nothingToRestore: async () => { asked.push('nothing'); },
     },
   });
@@ -178,6 +178,29 @@ it('a Settings Unlock pressed during launch waits for ownership and skips a veri
   expect(purchase).not.toHaveBeenCalled();
   answer({ ...EMPTY, owned: [{ productId: UNLOCK_PRODUCT, purchaseDate: NOW }] });
   expect(await press).toBe(true);
+  expect(purchase).not.toHaveBeenCalled();
+});
+
+it('a foreground check starting during product loading keeps a buyer out of the Trial alert (#542)', async () => {
+  const products = Promise.withResolvers<void>();
+  const check = Promise.withResolvers<StoreSnapshot>();
+  const purchase = vi.fn(async () => ({ outcome: 'cancelled' as const }));
+  let initial = true;
+  const { controller, asked } = setup({
+    snapshot: () => initial ? Promise.resolve(EMPTY) : check.promise,
+    store: { purchase, products: async () => { await products.promise; return [...FAKE_PRODUCTS]; } },
+  });
+  await controller.ready();
+  initial = false;
+  const play = controller.askForSpeech();
+  await new Promise(resolve => setImmediate(resolve));
+  const refresh = controller.refresh();
+  products.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  check.resolve({ ...EMPTY, owned: [{ productId: UNLOCK_PRODUCT, purchaseDate: NOW }] });
+  await refresh;
+  expect(asked).toEqual([]);
+  expect(await play).toBe(true);
   expect(purchase).not.toHaveBeenCalled();
 });
 

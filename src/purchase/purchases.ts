@@ -328,6 +328,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
     }
     if (speaks(access())) return true;
     const price = unlockPrice(await loadProducts());
+    await waitForVerification();
     if (stopped) return false;
     const now = access();
     if (speaks(now)) return true;
@@ -342,12 +343,25 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
     }
     if (now.kind === 'not-started') {
       if ((await ask.trial(price)) !== 'start') return false;
-      return buy(TRIAL_PRODUCT);
+    } else {
+      const choice = await ask.ended(price);
+      if (choice === 'restore') return !stopped && restoring();
+      if (choice !== 'unlock') return false;
     }
-    const choice = await ask.ended(price);
-    if (choice === 'unlock') return buy(UNLOCK_PRODUCT);
-    if (choice === 'restore') return restoring();
-    return false;
+
+    // The alert can outlive an approval or a foreground recheck (#542).
+    // Its answer applies only to the product the person was offered.
+    await waitForVerification();
+    if (stopped) return false;
+    const latest = access();
+    if (speaks(latest)) return true;
+    if (!ask.canAsk()) return false;
+    if (latest.kind === 'unavailable' || cached === undefined) {
+      await ask.unavailable('verification');
+      return false;
+    }
+    if (latest.kind !== now.kind) return false;
+    return buy(now.kind === 'not-started' ? TRIAL_PRODUCT : UNLOCK_PRODUCT);
   }
 
   /** One question at a time, shared by every caller while it is open. */
