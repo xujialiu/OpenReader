@@ -10,7 +10,7 @@ import { playPronunciation } from '../translation/pronunciation-audio';
 import type { LookupMode, LookupSettings } from '../translation/settings';
 import { consent, lookupRecipient } from './consent';
 
-import type { SelectionLocation } from '../core/document/saved-highlight';
+import type { SavedHighlight, SelectionLocation } from '../core/document/saved-highlight';
 
 export interface LookupSelection {
   directNote?: boolean;
@@ -29,6 +29,7 @@ export function useLookup(settings: LookupSettings, reading: {
   bridge: ReaderBridge; pause(): void; play(): void; carryOn(): void; status: { playing: boolean };
 }, focused: boolean, pause: () => void = reading.pause, rememberMode: (mode: LookupMode) => void) {
   const [selection, setSelection] = useState<LookupSelection | null>(null);
+  const [writingNote, setWritingNote] = useState<SavedHighlight | null>(null);
   const [result, setResult] = useState<LookupResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [audioError, setAudioError] = useState<string | null>(null);
@@ -60,6 +61,7 @@ export function useLookup(settings: LookupSettings, reading: {
     pronunciation.stop(resumeAudio);
     opened.current = false;
     editingSession.current = undefined;
+    setWritingNote(null);
     setSelection(null); setResult(null); setError(null); setAudioError(null);
     latest.current.reading.bridge.closeLookup(resumeAudio && latest.current.reading.status.playing);
   }, [pronunciation]);
@@ -101,8 +103,8 @@ export function useLookup(settings: LookupSettings, reading: {
   }, [settings.enabled, focused, reading.bridge, close, pronunciation]);
 
   const leaveActive = useEffectEvent(() => {
-    // The direct Note editor holds the unsaved text. Keep it mounted until Done.
-    if (selection?.directNote) pronunciation.stop(false);
+    // Both Note entry points need their selection until the editor finishes.
+    if (selection?.directNote || writingNote) pronunciation.stop(false);
     else close(false);
   });
   useEffect(() => {
@@ -172,6 +174,7 @@ export function useLookup(settings: LookupSettings, reading: {
   }, [from, session, reading.bridge]);
   const retry = () => setSelection((was) => was ? { ...was, selecting: false, attempt: was.attempt + 1 } : null);
   const pronounce = (url: string) => { setAudioError(null); void pronunciation.play(url); };
-  return { selection, highlightOnly: !settings.enabled, result, error, audioError, loading, pronouncing, close, mode, editHighlight, retry, pronounce, stopPronunciation: pronunciation.stop };
+  return { selection, writingNote, setWritingNote, highlightOnly: !settings.enabled, result, error, audioError, loading,
+    pronouncing, close, mode, editHighlight, retry, pronounce, stopPronunciation: pronunciation.stop };
 }
 export type LookupHandle = ReturnType<typeof useLookup>;

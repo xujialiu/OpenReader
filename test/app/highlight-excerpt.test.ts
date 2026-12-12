@@ -46,6 +46,7 @@ it.each(['Highlight tab', 'colour swatch'])('keeps the selected excerpt through 
     offset: 0, inside: null, top: 0, bottom: 40 };
   const selection: LookupSelection = { text: location.text, location, mode: 'translation', attempt: 0, selecting: false };
   const lookup: LookupHandle = { selection, highlightOnly: entry === 'colour swatch', result: null, error: null,
+    writingNote: null, setWritingNote: vi.fn(),
     audioError: null, loading: false, pronouncing: false, close: vi.fn(), mode: vi.fn(), editHighlight: vi.fn(),
     retry: vi.fn(), pronounce: vi.fn(), stopPronunciation: vi.fn() };
   const publish = vi.fn();
@@ -91,6 +92,7 @@ it.each([true, false])('opens and removes the visible Note before a legacy merge
   const render = (editing: boolean) => {
     const location = { ...(editing ? passage : word), inside: visible, top: 0, bottom: 12 };
     const lookup: LookupHandle = { highlightOnly, editHighlight, result: null, error: null, audioError: null,
+      writingNote: null, setWritingNote: vi.fn(),
       loading: false, pronouncing: false, close: vi.fn(), mode: vi.fn(), retry: vi.fn(), pronounce: vi.fn(), stopPronunciation: vi.fn(),
       selection: { mode: 'dictionary', attempt: 0, location, text: location.text, selecting: false,
         highlight: editing ? { id: visible } : undefined } };

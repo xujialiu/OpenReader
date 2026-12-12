@@ -1,0 +1,223 @@
+import { cloneElement, createElement, type ReactElement } from 'react';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { afterEach, expect, it, vi } from 'vitest';
+import { readHighlights, saveHighlight, saveHighlightNote } from '../../src/app/saved-highlight-store';
+import * as store from '../../src/app/saved-highlight-store';
+import { SavedHighlights } from '../../src/app/saved-highlights';
+import type { LookupHandle } from '../../src/app/use-lookup';
+import { EMPTY_CONTENTS } from '../../src/core/document/contents';
+import type { SavedHighlight } from '../../src/core/document/saved-highlight';
+import type { ReaderBridge } from '../../src/renderer/reader-bridge';
+
+const alert = vi.hoisted(() => vi.fn());
+vi.mock('react-native', () => ({ Alert: { alert }, Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', View: 'View',
+  StyleSheet: { create: (styles: unknown) => styles } }));
+vi.mock('react-native-gesture-handler', () => ({ GestureDetector: 'GestureDetector' }));
+vi.mock('../../src/app/use-sweep', () => ({ useRowSweep: () => ({ list: {}, guard: (press: () => void) => press }) }));
+vi.mock('../../src/app/icon', () => ({ Icon: 'Icon' }));
+vi.mock('../../src/app/controls', () => ({ INK: {}, useBorders: () => ({}) }));
+vi.mock('../../src/app/drawer', () => ({
+  Drawer: 'Drawer', DrawerFooter: 'DrawerFooter', useDrawerColours: () => ({}),
+  DrawerList: ({ data, renderItem }: { data: SavedHighlight[]; renderItem(row: { item: SavedHighlight; index: number }): ReactElement }) =>
+    data.map((item, index) => cloneElement(renderItem({ item, index }), { key: item.id })),
+}));
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+let tree: ReactTestRenderer;
+afterEach(async () => { await act(async () => tree.unmount()); alert.mockClear(); vi.useRealTimers(); });
+
+async function highlightsList(document: string) {
+  const publish = vi.fn<ReaderBridge['setSavedHighlights']>();
+  const bridge = { browse: vi.fn(), setSavedHighlights: publish } as unknown as ReaderBridge;
+  const lookup = { selection: null } as LookupHandle;
+  await act(async () => { tree = create(createElement(SavedHighlights, {
+    document, lookup, bridge, contents: EMPTY_CONTENTS, anchors: new Map(), listOpen: true, renderLookup: () => null,
+  })); });
+  const press = (label: string) => act(async () => { tree.root.findByProps({ accessibilityLabel: label }).props.onPress(); });
+  const choose = (label: string) => {
+    const button = alert.mock.lastCall![2].find((one: { text: string }) => one.text === label);
+    return act(async () => button.onPress());
+  };
+  const select = () => act(async () => tree.root.findByProps({ title: 'Highlights' }).props.action.onPress());
+  return { press, choose, select, publish, bridge, notes: () => readHighlights(document).map(mark => mark.note) };
+}
+
+// Browsing from Highlights leaves the list open. The chapter can finish
+// loading and report its old overlaps while a native alert is still up.
+async function legacyChapter(document: string, nested = false) {
+  const left = { section: 4, cfi: 'left', text: nested ? 'cloud' : 'white cloud', block: 1, offset: nested ? 6 : 0, endBlock: 1 };
+  const right = { ...left, cfi: 'right', text: 'cloud soil', offset: 6 };
+  const earlier = saveHighlight(document, left, 'One', 'one', 'yellow');
+  const later = saveHighlight(document, right, 'One', 'one', 'green');
+  saveHighlightNote(document, earlier, 'First note', 100);
+  saveHighlightNote(document, later, 'Second note', 200);
+  const passage = nested ? right : { ...left, cfi: 'union', text: 'white cloud soil' };
+  const list = await highlightsList(document);
+  await list.press('cloud soil, has note');
+  expect(list.bridge.browse).toHaveBeenCalledWith(4, '', right.cfi);
+  const measure = () => {
+    const [paint] = list.publish.mock.lastCall!;
+    const members = paint.filter(mark => mark.section === passage.section).map(({ id, cfi }) => ({ id, cfi }));
+    return () => act(async () => {
+      if (members.length > 1) list.publish.mock.lastCall![1]!([{ passage, members }]);
+    });
+  };
+  const load = () => measure()();
+  return { ...list, load, measure };
+}
+
+it.each(['white cloud', 'cloud soil'])('keeps both Notes when rows join under an open Remove menu for %s (#556)', async text => {
+  const { press, load, notes, choose } = await legacyChapter('remove-' + text);
+  await press('Actions for ' + text);
+  await load();
+  expect(notes()).toEqual(['First note\n\nSecond note']);
+  await choose('Remove');
+  expect(notes()).toEqual(['First note\n\nSecond note']);
+  expect(tree.root.findAllByProps({ children: 'Undo remove' })).toHaveLength(0);
+  expect(alert).toHaveBeenLastCalledWith('Could not change highlights', expect.stringContaining('changed'));
+
+  await press('Actions for white cloud soil');
+  await choose('Remove');
+  expect(notes()).toEqual([]);
+  const undo = tree.root.findByProps({ children: 'Undo remove' });
+  await act(async () => undo.parent!.props.onPress());
+  expect(notes()).toEqual(['First note\n\nSecond note']);
+});
+
+it.each(['white cloud', 'cloud soil'])('does not carry the old %s selection over to a joined passage', async text => {
+  const { press, load, select } = await legacyChapter('selection-' + text);
+  await select();
+  await press(text + ', has note');
+  await load();
+  expect(tree.root.findAllByProps({ accessibilityLabel: 'Delete selected (0)' })).toHaveLength(1);
+});
+
+it('keeps the unselected Note when the chapter joins two rows during Delete selected confirmation (#556)', async () => {
+  const { press, load, notes, choose, select } = await legacyChapter('pending');
+  await select();
+  await press('cloud soil, has note');
+  await press('Delete selected (1)');
+  await load();
+  await choose('Delete');
+  expect(notes()).toEqual(['First note\n\nSecond note']);
+});
+
+it('refuses the whole pending batch when a nested Note joins the selected range (#556)', async () => {
+  const other = saveHighlight('delete', { section: 0, cfi: 'other', text: 'river', block: 0, offset: 0, endBlock: 0 }, 'Intro', 'intro');
+  saveHighlightNote('delete', other, 'Other note', 50);
+  const { press, load, notes, choose, select } = await legacyChapter('delete', true);
+  await select();
+  await press('river, has note');
+  await press('cloud soil, has note');
+  await press('Delete selected (2)');
+  await load();
+  await choose('Delete');
+  expect(notes()).toEqual(['Other note', 'First note\n\nSecond note']);
+  expect(tree.root.findByProps({ accessibilityLabel: 'river, has note' }).props.accessibilityState.checked).toBe(true);
+  expect(tree.root.findByProps({ accessibilityLabel: 'cloud soil, has note' }).props.accessibilityState.checked).toBe(false);
+  await press('Delete selected (1)');
+  await choose('Delete');
+  expect(notes()).toEqual(['First note\n\nSecond note']);
+});
+
+it.each([true, false])('keeps a chapter join reversible before Undo remove expires (undo=%s) (#556)', async undo => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const document = 'undo overlap' + undo;
+  const whole = { section: 4, cfi: 'union', text: 'white cloud soil', block: 1, offset: 0, endBlock: 1 };
+  const original = saveHighlight(document, whole, 'One', 'one', 'pink');
+  saveHighlightNote(document, original, 'Whole note', 50);
+  const { press, load, choose, notes, publish } = await legacyChapter(document);
+  await press('Actions for ' + whole.text);
+  await choose('Remove');
+  expect(notes()).toEqual(['First note', 'Second note']);
+  await load();
+  const reports = publish.mock.calls.length;
+  if (undo) {
+    const button = tree.root.findByProps({ children: 'Undo remove' });
+    await act(async () => button.parent!.props.onPress());
+    expect(notes().join('\n\n')).toContain('Whole note');
+  } else {
+    await act(async () => { vi.advanceTimersByTime(6000); });
+  }
+  expect(tree.root.findAllByProps({ children: 'Undo remove' })).toHaveLength(0);
+  expect(publish.mock.calls.length).toBeGreaterThan(reports);
+  await load();
+  expect(notes()).toEqual([undo ? 'Whole note\n\nFirst note\n\nSecond note' : 'First note\n\nSecond note']);
+  expect(readHighlights(document)[0].colour).toBe('green');
+});
+
+it.each([false, true])('keeps the restored Note in excerpt order inside a longer chapter join (late=%s) (#556)', async late => {
+  const document = 'middle' + late;
+  const middle = { section: 4, cfi: 'middle', text: 'e cloud', block: 1, offset: 4, endBlock: 1 };
+  const original = saveHighlight(document, middle, 'One', 'one', 'pink');
+  saveHighlightNote(document, original, 'Middle note', 50);
+  const { press, load, choose, notes, measure } = await legacyChapter(document);
+  await press('Actions for e cloud');
+  await choose('Remove');
+  const pending = measure();
+  if (!late) await pending();
+  const undo = tree.root.findByProps({ children: 'Undo remove' });
+  await act(async () => undo.parent!.props.onPress());
+  if (late) await pending();
+  expect(notes()).toEqual(['First note', 'Middle note', 'Second note']);
+  await load();
+  expect(notes()).toEqual(['First note\n\nMiddle note\n\nSecond note']);
+});
+
+it('ignores the chapter report for a range that Undo has already restored (#556)', async () => {
+  const document = 'late-exact';
+  const whole = { section: 4, cfi: 'union', text: 'white cloud soil', block: 1, offset: 0, endBlock: 1 };
+  const id = saveHighlight(document, whole, 'One', 'one', 'pink');
+  saveHighlightNote(document, id, 'Whole note', 50);
+  const { press, measure, load, choose, notes } = await legacyChapter(document);
+  await press('Actions for white cloud soil');
+  await choose('Remove');
+  const pending = measure();
+  const undo = tree.root.findByProps({ children: 'Undo remove' });
+  await act(async () => undo.parent!.props.onPress());
+  await pending();
+  expect(alert).toHaveBeenCalledTimes(1);
+  await load();
+  expect(notes()).toEqual(['Whole note\n\nFirst note\n\nSecond note']);
+});
+
+it('still joins a different Block while Undo is available (#556)', async () => {
+  const document = 'separate';
+  const river = { section: 4, cfi: 'river', text: 'river', block: 3, offset: 0, endBlock: 3 };
+  const id = saveHighlight(document, river, 'One', 'one', 'blue');
+  saveHighlightNote(document, id, 'River note', 50);
+  const { press, load, choose, notes } = await legacyChapter(document);
+  await press('Actions for river');
+  await choose('Remove');
+  await load();
+  expect(notes()).toEqual(['First note\n\nSecond note']);
+  const undo = tree.root.findByProps({ children: 'Undo remove' });
+  await act(async () => undo.parent!.props.onPress());
+  expect(notes()).toEqual(['First note\n\nSecond note', 'River note']);
+});
+
+it.each(['read', 'write'] as const)('shows the committed removal and Undo state when the next list %s fails (#567)', async failure => {
+  const document = 'failure-' + failure;
+  const id = saveHighlight(document, { section: 0, cfi: 'one', text: 'cloud', block: 0, offset: 0, endBlock: 0 }, 'One', 'one');
+  saveHighlightNote(document, id, 'Thought', 100);
+  const { press, choose, notes } = await highlightsList(document);
+  await press('Actions for cloud');
+  const refuse = () => { throw new Error('disk I/O error'); };
+  const fault = failure === 'read' ? vi.spyOn(store, 'readHighlights').mockImplementationOnce(refuse)
+    : vi.spyOn(store, 'removeHighlights').mockImplementationOnce(refuse);
+  try { await choose('Remove'); } finally { fault.mockRestore(); }
+  const undo = tree.root.findAllByProps({ children: 'Undo remove' });
+  const rows = () => tree.root.findAllByProps({ accessibilityLabel: 'cloud, has note' });
+  if (failure === 'write') {
+    expect(notes()).toEqual(['Thought']);
+    expect(rows()).toHaveLength(1);
+    expect(undo).toHaveLength(0);
+    expect(alert).toHaveBeenLastCalledWith('Could not change highlights', expect.stringContaining('disk I/O error'));
+    return;
+  }
+  expect(notes()).toEqual([]);
+  expect(undo).toHaveLength(1);
+  expect(rows()).toHaveLength(0);
+  await act(async () => undo[0].parent!.props.onPress());
+  expect(notes()).toEqual(['Thought']);
+  expect(rows()).toHaveLength(1);
+});

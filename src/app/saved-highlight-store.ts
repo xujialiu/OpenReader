@@ -75,6 +75,14 @@ export function joinHighlights(document: string, group: HighlightGroup, action: 
     if (action.kind === 'upgrade' && ids.size < 2) return;
     if (action.kind === 'move') ids.add(action.mark.id);
     const affected = rows.filter(row => ids.has(row.id));
+    if (action.kind === 'upgrade') {
+      // Undo may have restored a passage after the chapter measured this
+      // group. Never fold two Notes around a missing contribution or take
+      // another row's range. A fresh report can include the restored row.
+      const first = rows.indexOf(affected[0]);
+      const last = rows.indexOf(affected[affected.length - 1]);
+      if (last - first + 1 !== affected.length || rows.some(row => row.cfi === cfi && !ids.has(row.id))) return;
+    }
     const newest = affected.reduce<SavedHighlight | undefined>((last, row) => !last || row.id > last.id ? row : last, undefined);
     const target = action.kind === 'move' ? current.get(action.mark.id) : newest;
     const chapter = action.kind === 'upgrade' ? target!.chapter : action.chapter;
@@ -111,18 +119,25 @@ export function moveHighlight(document: string, id: number, passage: Passage, ch
     { kind: 'move', mark, chapter, chapterKey });
 }
 
-export function removeHighlights(document: string, ids: readonly number[]): void {
+/** A chapter can join old passages while a removal alert is open. Even the
+ * same ID and range may now hold another passage's writing. */
+export function removeHighlights(document: string, marks: readonly SavedHighlight[]): void {
   const connection = db();
   connection.withTransactionSync(() => {
-    for (const id of ids) connection.runSync('DELETE FROM highlight WHERE document = ? AND id = ?', document, id);
+    for (const mark of marks) {
+      const result = connection.runSync('DELETE FROM highlight WHERE document = ? AND id = ? AND cfi = ? AND note IS ?',
+        document, mark.id, mark.cfi, mark.note);
+      if (!result.changes) throw new Error('The highlights changed. Select the passage again.');
+    }
   });
 }
 
 export function restoreHighlight(document: string, mark: SavedHighlight): void {
-  db().runSync(`INSERT INTO highlight (id, document, section, cfi, text, rangeText, block, offset, endBlock, chapter, chapterKey, colour, note, noteCreatedAt)
+  const result = db().runSync(`INSERT INTO highlight (id, document, section, cfi, text, rangeText, block, offset, endBlock, chapter, chapterKey, colour, note, noteCreatedAt)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(document, cfi) DO NOTHING`,
   mark.id, document, mark.section, mark.cfi, mark.text, mark.rangeText ?? null, mark.block, mark.offset, mark.endBlock, mark.chapter, mark.chapterKey, mark.colour,
   mark.note, mark.noteCreatedAt);
+  if (!result.changes) throw new Error('The highlights changed. Could not restore this passage.');
 }
 
 export function clearDocumentHighlights(document: string): void {

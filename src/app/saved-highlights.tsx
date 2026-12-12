@@ -40,11 +40,25 @@ function HighlightColours({ selected, choose, inline = false }: {
 
 function HighlightsList({ marks, close, browse, recolour, remove, undo, overlay }: {
   marks: readonly SavedHighlight[]; close(): void; browse(mark: SavedHighlight): void; recolour(id: number): void;
-  remove(ids: readonly number[], single: boolean): boolean; undo: ReactNode; overlay: ReactNode;
+  remove(rows: readonly SavedHighlight[], single: boolean): boolean; undo: ReactNode; overlay: ReactNode;
 }) {
   const borders = useBorders();
   const [selected, select] = useState<Set<string> | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const [previous, setPrevious] = useState(marks);
+  if (previous !== marks) {
+    setPrevious(marks);
+    // A joined passage can keep one of the checked IDs. It needs a fresh choice.
+    if (selected?.size) {
+      const current = new Map(marks.map(mark => [mark.id, mark]));
+      const kept = new Set(selected);
+      for (const mark of previous) {
+        const next = current.get(mark.id);
+        if (next?.cfi !== mark.cfi || next.note !== mark.note) kept.delete(String(mark.id));
+      }
+      select(kept);
+    }
+  }
   const ids = marks.map((mark) => String(mark.id));
   const sweep = useRowSweep<SavedHighlight>({
     ids, values: ids.map((id) => [id]), selected: selected ?? new Set(), enabled: !confirming,
@@ -57,7 +71,7 @@ function HighlightsList({ marks, close, browse, recolour, remove, undo, overlay 
   });
   const confirm = () => {
     if (!selected?.size) return;
-    const batch = Array.from(selected, Number);
+    const batch = marks.filter(mark => selected.has(String(mark.id)));
     setConfirming(true);
     Alert.alert(`Delete ${batch.length} highlight${batch.length === 1 ? '' : 's'}?`, undefined, [
       { text: 'Cancel', style: 'cancel', onPress: () => setConfirming(false) },
@@ -69,7 +83,7 @@ function HighlightsList({ marks, close, browse, recolour, remove, undo, overlay 
   };
   const menu = (mark: SavedHighlight) => Alert.alert('Highlight', mark.text, [
     { text: 'Recolour', onPress: () => recolour(mark.id) },
-    { text: 'Remove', style: 'destructive', onPress: () => remove([mark.id], true) },
+    { text: 'Remove', style: 'destructive', onPress: () => remove([mark], true) },
     { text: 'Cancel', style: 'cancel' },
   ]);
   const allSelected = selected?.size === marks.length;
@@ -104,6 +118,10 @@ function HighlightsList({ marks, close, browse, recolour, remove, undo, overlay 
   </Drawer>;
 }
 
+function sharesBlock(a: Passage, b: Passage) {
+  return a.section === b.section && a.block <= b.endBlock && b.block <= a.endBlock;
+}
+
 export function SavedHighlights({ document, lookup, bridge, contents, anchors, listOpen, closeList, renderLookup }: {
   document: string; lookup: LookupHandle; bridge: ReaderBridge; contents: Contents;
   anchors: ReadonlyMap<number, ReadonlyMap<string, number>>; listOpen: boolean; closeList?(): void;
@@ -120,10 +138,19 @@ export function SavedHighlights({ document, lookup, bridge, contents, anchors, l
     try { refresh(); } catch (error) { Alert.alert('Could not read highlights', String(error)); }
   }, [refresh]);
   const publish = bridge.setSavedHighlights;
+  const writing = lookup.selection?.directNote ? lookup.selection.highlight?.id : lookup.writingNote?.id;
+  const deferredJoin = useRef(false);
   const upgrade = useEffectEvent((groups: HighlightGroup[]) => {
     try {
       let changed = false;
       for (const group of groups) {
+        // Keep the original excerpts separate until Undo can put its Note
+        // back in order and any open editor has saved its own contribution.
+        if ((removed && (removed.cfi === group.passage.cfi || sharesBlock(removed, group.passage))) ||
+          (writing != null && group.members.some(member => member.id === writing))) {
+          deferredJoin.current = true;
+          continue;
+        }
         const id = joinHighlights(document, group, { kind: 'upgrade' });
         if (id === null) continue;
         changed = true;
@@ -135,9 +162,15 @@ export function SavedHighlights({ document, lookup, bridge, contents, anchors, l
       if (changed) refresh();
     } catch (error) { Alert.alert('Could not change highlights', String(error)); }
   });
-  useEffect(() => {
+  const paint = useEffectEvent(() => {
+    deferredJoin.current = false;
     publish(marks.map(highlightPaintMark), groups => upgrade(groups));
-  }, [marks, publish]);
+  });
+  useEffect(() => { paint(); }, [marks, publish]);
+  useEffect(() => {
+    // Ask for the current members instead of replaying the old measurement.
+    if (deferredJoin.current) paint();
+  }, [removed, writing]);
   useEffect(() => {
     if (!removed) return;
     const timer = setTimeout(() => setRemoved(null), 6000);
@@ -183,7 +216,7 @@ export function SavedHighlights({ document, lookup, bridge, contents, anchors, l
           refresh();
         } catch (error) { Alert.alert('Could not change highlights', String(error)); }
       };
-      if (others.some(row => row.block <= passage.endBlock && passage.block <= row.endBlock)) {
+      if (others.some(row => sharesBlock(row, passage))) {
         pendingWrite.current = measure(passage, others.map(highlightPaintMark), finish);
       } else finish({ passage, members: [] });
     } catch (error) { Alert.alert('Could not change highlights', String(error)); }
@@ -193,10 +226,16 @@ export function SavedHighlights({ document, lookup, bridge, contents, anchors, l
     writeSelection(location, edited);
     return () => pendingWrite.current?.();
   }, [edited, edit?.expandingTo, selecting, location, crossesChapter, writeSelection]);
-  const change = (write: () => void) => {
-    try { write(); refresh(); return true; }
+  const change = (write: () => void, update = refresh) => {
+    try { write(); update(); return true; }
     catch (error) { Alert.alert('Could not change highlights', String(error)); return false; }
   };
+  const deleteRows = (rows: readonly SavedHighlight[]) => change(() => removeHighlights(document, rows), () => {
+    // The transaction removed exactly these rows. A second read could fail
+    // after commit, leaving the deleted passage on screen without Undo.
+    const ids = new Set(rows.map(row => row.id));
+    setMarks(current => current.filter(mark => !ids.has(mark.id)));
+  });
   const finishPalette = () => setPalette(null);
   const openHighlight = () => {
     if (selecting) return;
@@ -214,15 +253,14 @@ export function SavedHighlights({ document, lookup, bridge, contents, anchors, l
     if (!edited) {
       writeSelection(location, undefined, colour);
     } else if (edited.colour === colour) {
-      change(() => { removeHighlights(document, [edited.id]); lookup.editHighlight(null); });
+      if (deleteRows([edited])) lookup.editHighlight(null);
     } else {
       change(() => colourHighlight(document, edited.id, colour));
     }
   };
-  const remove = (ids: readonly number[], single: boolean) => {
-    const one = single ? marks.find((mark) => mark.id === ids[0]) : null;
-    if (!change(() => removeHighlights(document, ids))) return false;
-    setRemoved(one ?? null);
+  const remove = (rows: readonly SavedHighlight[], single: boolean) => {
+    if (!deleteRows(rows)) return false;
+    setRemoved(single ? rows[0] : null);
     return true;
   };
   const undo = removed ? <Action label="Undo remove" onPress={() => {

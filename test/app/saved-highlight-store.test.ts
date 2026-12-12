@@ -16,10 +16,10 @@ it('preserves exact excerpts, reading order and overlap identity across undo, re
   expect(both.map((one) => [one.id, one.colour])).toEqual([[earlier, 'green'], [later, 'green']]);
   saveHighlight('another', cloud, 'Clouds', 'chapter-1');
   expect(highlightDeletionNotice(['book', 'another'])).toContain('3 saved highlights');
-  removeHighlights('book', [earlier]);
+  removeHighlights('book', [both[0]]);
   restoreHighlight('book', both[0]);
   expect(readHighlights('book')).toEqual(both);
-  removeHighlights('book', [earlier, later]);
+  removeHighlights('book', both);
   expect(readHighlights('book')).toEqual([]);
   clearDocumentHighlights('another');
   expect(readHighlights('another')).toEqual([]);
@@ -37,12 +37,12 @@ it('moves the edited mark, merging an exact collision with its own colour and id
   expect(readHighlights('move')).toEqual([{ ...b, id, document: 'move', chapter: 'One', chapterKey: 'one', colour: 'pink',
     note: 'First line.\n\nSecond line.', noteCreatedAt: 100 }]);
   const [moved] = readHighlights('move');
-  removeHighlights('move', [id]);
+  removeHighlights('move', [moved]);
   restoreHighlight('move', moved);
   expect(readHighlights('move')).toEqual([moved]);
   expect(highlightPaintMark(moved)).toMatchObject({ id, text: 'cloudsoil', hasNote: true });
   expect(readHighlights('other')[0]).toMatchObject({ id: elsewhere, colour: 'green' });
-  removeHighlights('move', [id]);
+  removeHighlights('move', [moved]);
   saveHighlight('move', b, 'One', 'one', 'purple');
   expect(readHighlights('move')[0].colour).toBe('purple');
 });
@@ -57,7 +57,7 @@ it('saves and clears only the Note on its original mark and never recreates a de
   saveHighlightNote('notes', id, '  \n', 300);
   expect(readHighlights('notes')[0]).toMatchObject({ id, colour: 'pink', note: null, noteCreatedAt: null });
   saveHighlightNote('notes', id, 'again', 400);
-  removeHighlights('notes', [id]);
+  removeHighlights('notes', readHighlights('notes'));
   expect(() => saveHighlightNote('notes', id, 'stale edit', 500)).toThrow();
   expect(readHighlights('notes')).toEqual([]);
 });
