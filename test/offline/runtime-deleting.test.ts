@@ -376,6 +376,42 @@ it('deletes every trace of a chapter half downloaded and paused, with requests s
   expect(runtime.downloadTasks('book')).toEqual([]);
 });
 
+it.each(['lookup', 'commit'] as const)(
+  'does not synthesize a saved sentence again after a refused %s and memory eviction (#573)', async failure => {
+    // A three-byte response cannot stay in this cache. Exercise a disk miss
+    // without making the test synthesize 96 MiB of unrelated speech.
+    vi.doMock('../../src/core/memory-cache', async (original) => {
+      const { createMemoryCache } = await original<typeof import('../../src/core/memory-cache')>();
+      return { createMemoryCache: () => createMemoryCache({ maxBytes: 2 }) };
+    });
+    const clip = { audio: 'encoded' as const, bytes: Uint8Array.of(1, 2, 3), mediaType: 'audio/mp4' };
+    const read = vi.spyOn(files, 'read').mockImplementation(async audio => disk.has(at(audio)) ? clip : null);
+    const lookup = vi.spyOn(files, 'lookup');
+    try {
+      await open([{ id: 'one', texts: ['Saved.'] }]);
+      const repository = mock.repository as OfflineRepository;
+      const problem = new Error('Temporary storage failure');
+      if (failure === 'lookup') lookup.mockRejectedValueOnce(problem);
+      else vi.spyOn(repository.catalog, 'commitWrite').mockRejectedValueOnce(problem);
+      await runtime.startDownload('book', voice, ['one']);
+      await vi.waitFor(() => expect(runtime.downloadTasks('book')[0]?.state).toBe('blocked'));
+      expect(mock.asked).toEqual(['Saved.']);
+      expect(disk.size).toBe(1);
+      const answer = await runtime.offlineProvider('book', settings).synthesize('Saved.', {
+        voice: voice.voice, signal: new AbortController().signal,
+      });
+      expect(answer).toEqual(clip);
+      expect(mock.asked).toEqual(['Saved.']);
+      expect(await repository.catalog.pendingWrites()).toEqual([]);
+      expect(await savedOf('one')).toBe(1);
+    } finally {
+      lookup.mockRestore();
+      read.mockRestore();
+      vi.doUnmock('../../src/core/memory-cache');
+    }
+  },
+);
+
 it('reuses an interrupted write whose metadata was unreadable at startup without a Provider request (#505)', async () => {
   const lookup = vi.spyOn(files, 'lookup');
   const retry = Promise.withResolvers<void>();

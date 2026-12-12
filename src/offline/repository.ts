@@ -341,18 +341,20 @@ export class OfflineRepository {
         );
         return false;
       }
-      const audio = await this.files.lookup(address);
-      if (!audio) throw new Error("The saved audio could not be verified.");
-      if (!(await this.catalog.commitWrite(audio))) {
-        await this.files.remove(address);
-        await this.catalog.finishWrite(
-          address.document,
-          address.voice,
-          address.key,
-        );
-        return false;
+      try {
+        const audio = await this.files.lookup(address);
+        if (!audio) throw new Error("The saved audio could not be verified.");
+        if (await this.catalog.commitWrite(audio)) return true;
+      } catch (error) {
+        // Both files were published. Give the next reader the same recovery
+        // opportunity as a restart, even if the memory Clip is gone (#573).
+        this.deferredWrites.set(writeKey(address), address);
+        throw error;
       }
-      return true;
+      // Cancellation won the commit. Never offer this Clip again.
+      await this.files.remove(address);
+      await this.catalog.finishWrite(address.document, address.voice, address.key);
+      return false;
     });
   }
   async plan(document: string): Promise<NarrationPlan | null> {
