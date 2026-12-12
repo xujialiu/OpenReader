@@ -69,6 +69,23 @@ it.each(['<mbp:pagebreak/>', '<mbp:pagebreak></mbp:pagebreak>', '<pagebreak/>'])
     }
   });
 
+it.each(['<a filepos="2222222222"', 'Chapter One'])(
+  'excludes earlier note links when the MOBI guide points at %s in Contents (#512)', async start => {
+    const html = '<html><head><guide><reference type="toc" filepos="0000000000"/></guide></head><body>' +
+      '<p>海港的灯亮了。📚 <a filepos="1111111111">Note</a></p><p>Note body.</p>' +
+      '<p><a filepos="2222222222">Chapter One</a></p><p><a filepos="3333333333">Chapter Two</a></p>' +
+      '<mbp:pagebreak/><h1>One</h1><mbp:pagebreak/><h1>Two</h1></body></html>';
+    const at = (target: string) => String(Buffer.byteLength(html.slice(0, html.indexOf(target)))).padStart(10, '0');
+    const source = plainMobi(html.replace('0000000000', at(start)).replace('1111111111', at('<p>Note body.'))
+      .replace('2222222222', at('<h1>One')).replace('3333333333', at('<h1>Two')));
+    const bytes = await generateKindleEpub(source, 'Guide', 'id');
+    expect(readDocumentNavigation(bytesAsArchive(bytes)).chapters.map(c => [c.title, c.section]))
+      .toEqual([['Chapter One', 1], ['Chapter Two', 2]]);
+    const doc = new DOMParser().parseFromString(strFromU8(unzipSync(bytes)['EPUB/part-1.xhtml']), 'application/xml');
+    const note = doc.getElementsByTagName('a')[0].getAttribute('href')!.split('#')[1];
+    expect(doc.getElementById(note)?.textContent).toBe('Note body.');
+  });
+
 it('rejects DRM, fixed layout and unrelated content before producing a reading copy', async () => {
   const bytes = fixture('harbour.azw3');
   const view = new DataView(bytes.buffer);

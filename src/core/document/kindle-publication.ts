@@ -121,8 +121,13 @@ export async function generateKindleEpub(bytes: Uint8Array, fallbackTitle: strin
   if (!contents.length) {
     const guide = pages[0].guide;
     const location = guide && source.destination(sourceLink(guide));
-    if (location) contents = pages[location.section].elements.filter(el => el.name === 'a' && el.attribs.filepos)
-      .map(el => ({ title: DomUtils.textContent(el).trim(), href: sourceLink(el) })).filter(item => item.title);
+    if (location) {
+      const page = pages[location.section];
+      // A guide may start inside the first link, after unrelated links on the same page (#512).
+      const start = decode(page.raw.slice(0, location.offset)).length;
+      contents = page.elements.filter(el => el.name === 'a' && el.attribs.filepos && el.endIndex! >= start)
+        .map(el => ({ title: DomUtils.textContent(el).trim(), href: sourceLink(el) })).filter(item => item.title);
+    }
   }
   const targets = pages.map((): Target[] => []);
   const keys = new Set<string>();
