@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { purchaseCache, purchaseCacheStore, parseCache, type PurchaseCache } from '../../src/purchase/cache';
 import { createFakeStore, FAKE_SOURCE, FAKE_UNLOCKED, fakeStateFor } from '../../src/purchase/fake-store';
-import { PRODUCTS, TRIAL_PRODUCT, UNLOCK_PRODUCT } from '../../src/purchase/products';
+import { PRODUCTS, TRIAL_MS, TRIAL_PRODUCT, UNLOCK_PRODUCT } from '../../src/purchase/products';
 import { createPurchases, type Purchases } from '../../src/purchase/purchases';
 import { EMPTY_RECORD } from '../../src/purchase/record';
 import type { Store, StoreSnapshot, StoreTransaction } from '../../src/purchase/store';
@@ -123,6 +123,49 @@ it('Restore waits for the Unlock result when a Trial update arrives during its r
   expect(await restore).toBe(true);
   expect(asked).toEqual([]);
   event({ productId: UNLOCK_PRODUCT, purchaseDate: NOW, revoked: true, source: SOURCE });
+  expect(controller.access().kind).toBe('trial');
+});
+
+it.each([
+  { started: NOW - 1000, expected: 'trial' },
+  { started: NOW - TRIAL_MS, expected: 'ended' },
+])('an Unlock refund during verification leaves the Trial in state $expected (#535)', async ({ started, expected }) => {
+  let answer!: (value: StoreSnapshot) => void;
+  const { controller, event, saved } = setup({ snapshot: () => new Promise(resolve => { answer = resolve; }) });
+  const unlock = { productId: UNLOCK_PRODUCT, purchaseDate: NOW };
+  answer({ ...EMPTY, owned: [unlock] });
+  await controller.ready();
+  const locked: string[] = [];
+  controller.subscribe(() => {
+    if (controller.settled() && !controller.allowsSpeech()) locked.push(controller.access().kind);
+  });
+  const check = controller.refresh();
+  event({ ...unlock, revoked: true, source: SOURCE });
+  expect(controller.canStartSpeech()).toBe(false);
+  answer({ ...EMPTY, owned: [unlock, { productId: TRIAL_PRODUCT, purchaseDate: started }] });
+  await check;
+  expect(controller.access().kind).toBe(expected);
+  expect(controller.canStartSpeech()).toBe(expected === 'trial');
+  expect(locked).not.toContain('not-started');
+  expect(locked.includes('ended')).toBe(expected === 'ended');
+  expect(saved()?.record).toEqual({ unlocked: false, trialStartedAt: started });
+});
+
+it('a Trial found by Restore survives a concurrent Unlock approval and later refund (#535)', async () => {
+  let answer!: (value: StoreSnapshot) => void;
+  const { controller, event, asked } = setup({ snapshot: () => new Promise(resolve => { answer = resolve; }) });
+  answer(EMPTY);
+  await controller.ready();
+  const restore = controller.restore();
+  await new Promise(resolve => setImmediate(resolve));
+  const unlock = { productId: UNLOCK_PRODUCT, purchaseDate: NOW, source: SOURCE };
+  event({ ...unlock, revoked: false });
+  expect(await restore).toBe(true);
+  expect(asked).toEqual([]);
+  answer({ ...EMPTY, owned: [{ productId: TRIAL_PRODUCT, purchaseDate: NOW }], revoked: [UNLOCK_PRODUCT] });
+  await new Promise(resolve => setImmediate(resolve));
+  expect(controller.access().kind).toBe('unlocked');
+  event({ ...unlock, revoked: true });
   expect(controller.access().kind).toBe('trial');
 });
 

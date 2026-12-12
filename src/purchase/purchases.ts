@@ -65,7 +65,7 @@ export interface Purchases {
   ready(): Promise<void>;
   /** Recheck on foreground entry or an explicit retry; no purchase or sign-in is initiated. */
   refresh(): Promise<void>;
-  /** Whether that first read has settled, so that a lock is known and not merely not yet disproved. */
+  /** Whether a lock is conclusive, including the Trial check after an Unlock refund. */
   settled(): boolean;
   /** How long the running Trial has left, by this controller's clock; null outside a Trial. */
   trialLeft(): number | null;
@@ -107,7 +107,8 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
   // Overlapping snapshots share a completion signal. Only the current revision
   // can release callers waiting for the purchase state.
   let checking: Promise<void> | null = null;
-  let trialDuringRead: StoreTransaction | null = null;
+  // A verified Unlock can release callers before the read returns its Trial.
+  let updatesDuringRead: Map<string, StoreTransaction> | null = null;
   let finishChecking: (() => void) | null = null;
   let products: StoreProduct[] | null = null;
   let failedProducts = false;
@@ -155,6 +156,9 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
         () => new Error('Purchase verification did not respond.'));
       if (stopped || turn !== revision) return;
       const nextSource = parseSource(answer.source);
+      // A newer Unlock decision already identified the source. Only the
+      // independent Trial from that same source can still add information.
+      if (updatesDuringRead?.has(UNLOCK_PRODUCT) && !sameSource(source, nextSource)) return;
       const owned = answer.owned.filter((item) => PRODUCTS.some((id) => id === item.productId) && Number.isFinite(item.purchaseDate));
       if (cached === undefined) {
         try {
@@ -171,15 +175,18 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       // A verified live entitlement can authorize this run even if no app identity
       // is available. Nothing from such an unscoped read is persisted or inherited.
       if (!nextSource && !owned.length && (cached || record.unlocked || record.trialStartedAt !== null)) return unavailable();
-      const snapshot = mergeRecord(prior(nextSource), owned, answer.revoked);
-      // An intervening Trial update is newer for its own product only (#460).
-      const next = trialDuringRead && sameSource(nextSource, trialDuringRead.source)
-        ? applyTransaction(snapshot, trialDuringRead) : snapshot;
+      let next = mergeRecord(prior(nextSource), owned, answer.revoked);
+      // Each intervening transaction supersedes only its own product (#460, #535).
+      for (const update of updatesDuringRead?.values() ?? []) {
+        if (sameSource(nextSource, update.source)) next = applyTransaction(next, update);
+      }
       keep(next, nextSource);
     } catch (problem) {
-      if (stopped || turn !== revision) return;
+      if (stopped || turn !== revision || updatesDuringRead?.has(UNLOCK_PRODUCT)) return;
       log(`purchases could not be verified; the kept record is unchanged: ${String(problem)}`);
       return unavailable();
+    } finally {
+      if (turn === revision) updatesDuringRead = null;
     }
   }
 
@@ -196,12 +203,16 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
     while (checking) await checking;
   }
 
+  function beginChecking(): void {
+    checking ??= new Promise<void>(resolve => { finishChecking = resolve; });
+  }
+
   async function refresh(): Promise<boolean> {
     if (stopped) return false;
     if (!deps.lockOn) return true;
-    checking ??= new Promise<void>(resolve => { finishChecking = resolve; });
+    beginChecking();
     const turn = ++revision;
-    trialDuringRead = null;
+    updatesDuringRead = new Map();
     notify();
     void readSnapshot(turn).then(() => settleVerification(turn));
     await waitForVerification();
@@ -212,17 +223,23 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
 
   function bought(transaction: StoreTransaction): void {
     const nextSource = parseSource(transaction.source);
-    const partial = checking && transaction.productId === TRIAL_PRODUCT && sameSource(source, nextSource);
-    // A same-source Trial update leaves the snapshot pending for the Unlock.
-    const turn = partial ? revision : ++revision;
+    if (!sameSource(source, nextSource)) updatesDuringRead = null;
+    const turn = updatesDuringRead ? revision : ++revision;
     try {
-      if (partial) trialDuringRead = transaction;
+      updatesDuringRead?.set(transaction.productId, transaction);
+      if (updatesDuringRead && transaction.productId === UNLOCK_PRODUCT && transaction.revoked) {
+        // Gate new presses immediately, but don't pause Downloads on a partial
+        // lock. The pending snapshot can still supply an active Trial.
+        beginChecking();
+        read = false;
+      }
       keep(applyTransaction(prior(nextSource), transaction), nextSource);
     } catch (problem) {
       log(`transaction could not be reconciled with the kept record: ${String(problem)}`);
       unavailable();
     }
-    if (partial) return;
+    // After a refund we still need the Trial to decide whether speech can start.
+    if (updatesDuringRead && (transaction.productId === TRIAL_PRODUCT || transaction.revoked)) return;
     settleVerification(turn);
   }
 
