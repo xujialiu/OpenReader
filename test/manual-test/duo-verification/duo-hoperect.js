@@ -1,7 +1,7 @@
 // #350 red-loop: DOM-derived press point for the quoted fixture word, read at
 // the CURRENT layout (never historic coordinates). Read-only: creates one
 // throwaway DOM Range to measure the word box, mutates nothing.
-/* global rendition, __r */
+/* global rendition */
 function probe() { // eslint-disable-line no-unused-vars
   for (const view of rendition.manager.views._views) {
     if (!view.displayed || !view.contents?.document?.defaultView) continue;
