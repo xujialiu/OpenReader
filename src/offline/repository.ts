@@ -63,6 +63,11 @@ export type SavedClipRead =
 
 const MISS: SavedClipRead = { clip: null, dropped: false };
 
+/** The runtime coordinates the mark with its task snapshot. Standalone
+ * repository callers have no live task list to publish. */
+export type CommitRemoval = (mark: (tasks?: DownloadTask[]) => Promise<void>) => Promise<void>;
+const markOnly: CommitRemoval = (mark) => mark();
+
 export class OfflineRepository {
   private fileJobs = new Map<string, Promise<unknown>>();
   private verifications = new Map<string, Promise<void>>();
@@ -427,9 +432,10 @@ export class OfflineRepository {
     selected: string[],
     keep: string[],
     hidden?: () => Promise<void> | void,
+    commit: CommitRemoval = markOnly,
   ) {
     const key = documentKey(document);
-    await this.catalog.beginDelete(key, voiceKey(voice), selected, keep);
+    await commit((tasks) => this.catalog.beginDelete(key, voiceKey(voice), selected, keep, tasks));
     await hidden?.();
     await this.cleanDeletions(key);
   }
@@ -441,15 +447,16 @@ export class OfflineRepository {
     document: string,
     voice: OfflineVoice,
     hidden?: () => Promise<void> | void,
+    commit: CommitRemoval = markOnly,
   ) {
     const key = documentKey(document);
-    await this.catalog.beginVoiceRemoval(key, voiceKey(voice));
+    await commit((tasks) => this.catalog.beginVoiceRemoval(key, voiceKey(voice), tasks));
     await hidden?.();
     await this.cleanDeletions(key);
   }
-  async removeDocument(document: string, hidden?: () => Promise<void> | void) {
+  async removeDocument(document: string, hidden?: () => Promise<void> | void, commit: CommitRemoval = markOnly) {
     const key = documentKey(document);
-    await this.catalog.removeDocument(key);
+    await commit((tasks) => this.catalog.removeDocument(key, tasks));
     await hidden?.();
     await this.cleanDeletions(key);
   }

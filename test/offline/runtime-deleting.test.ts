@@ -747,6 +747,84 @@ it('drops ownership once deletion is marked even if removing the files fails (#4
   } finally { removal.mockRestore(); }
 });
 
+it.each(['chapter', 'voice', 'document'] as const)('commits ownership with a %s deletion even if the app stops before cleanup (#540)', async (scope) => {
+  await open([{ id: 'a', texts: [SHARED] }, { id: 'b', texts: [SHARED] }]);
+  await runtime.startDownload('book', voice, ['a']);
+  await vi.waitFor(() => expect(runtime.downloadTasks('book')[0]?.state).toBe('done'));
+  const { catalog } = mock.repository as OfflineRepository;
+  // Lose the reply to the committed marking transaction. Nothing that would
+  // have been written by the runtime afterwards reaches the next launch.
+  const interrupt = async (marked: Promise<void>) => {
+    await marked;
+    throw new Error('Stopped after mark');
+  };
+  const chapter = catalog.beginDelete.bind(catalog);
+  const person = catalog.beginVoiceRemoval.bind(catalog);
+  const document = catalog.removeDocument.bind(catalog);
+  vi.spyOn(catalog, 'beginDelete').mockImplementationOnce((...args) => interrupt(chapter(...args)));
+  vi.spyOn(catalog, 'beginVoiceRemoval').mockImplementationOnce((...args) => interrupt(person(...args)));
+  vi.spyOn(catalog, 'removeDocument').mockImplementationOnce((...args) => interrupt(document(...args)));
+  const removal = scope === 'chapter' ? runtime.deleteDownloaded('book', voice, ['a'])
+    : scope === 'voice' ? runtime.removeVoiceDownloads('book', voice) : runtime.removeDownloads('book');
+  await expect(removal).rejects.toThrow('Stopped after mark');
+  const repository = new OfflineRepository(catalog, files);
+  mock.repository = repository;
+  await repository.recover();
+  await repository.cleanup;
+  expect(saved(SHARED)).toEqual({ file: false, rows: 0 });
+  expect(await repository.tasks()).toEqual([]);
+  if (scope === 'document') return; // The whole plan was removed as well.
+  await launch(settings);
+  await runtime.startDownload('book', voice, ['b']);
+  await vi.waitFor(() => expect(runtime.downloadTasks('book')[0]?.state).toBe('done'));
+  expect(await shown()).toMatchObject({ downloaded: ['b'], manage: ['b'], files: 1 });
+});
+
+it('rolls deletion back with a refused ownership change and keeps the shared Clip manageable (#540)', async () => {
+  await open([{ id: 'a', texts: [SHARED, 'Only A.'] }, { id: 'b', texts: [SHARED] }]);
+  await runtime.startDownload('book', voice, ['a', 'b']);
+  await vi.waitFor(() => expect(runtime.downloadTasks('book')[0]?.state).toBe('done'));
+  db.exec(`CREATE TRIGGER refuse BEFORE UPDATE ON state WHEN NEW.name='tasks' AND
+    NOT EXISTS (SELECT 1 FROM json_each(NEW.value, '$[0].ownedChapters') WHERE value='a')
+    BEGIN SELECT RAISE(ABORT, 'Ownership refused'); END`);
+  await expect(runtime.deleteDownloaded('book', voice, ['a'])).rejects.toThrow('Ownership refused');
+  db.exec('DROP TRIGGER refuse');
+  const repository = new OfflineRepository((mock.repository as OfflineRepository).catalog, files);
+  mock.repository = repository;
+  await repository.recover();
+  await repository.cleanup;
+  await launch(settings);
+  expect(await shown()).toMatchObject({ downloaded: ['a', 'b'], manage: ['a', 'b'], files: 2 });
+  await runtime.deleteDownloaded('book', voice, ['a']);
+  expect(await shown()).toMatchObject({ downloaded: ['b'], manage: ['b'], files: 1 });
+  expect(saved(SHARED)).toEqual({ file: true, rows: 1 });
+});
+
+it('keeps a new chapter chosen while the earlier ownership removal commits (#540)', async () => {
+  await open([{ id: 'a', texts: ['First.'] }, { id: 'b', texts: ['New.'] }]);
+  await runtime.startDownload('book', voice, ['a']);
+  await vi.waitFor(() => expect(runtime.downloadTasks('book')[0]?.state).toBe('done'));
+  const { catalog } = mock.repository as OfflineRepository;
+  const mark = catalog.beginDelete.bind(catalog);
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  vi.spyOn(catalog, 'beginDelete').mockImplementationOnce(async (...args) => {
+    started.resolve();
+    await release.promise;
+    return mark(...args);
+  });
+  const removing = runtime.deleteDownloaded('book', voice, ['a']);
+  try {
+    await started.promise;
+    await runtime.startDownload('book', voice, ['b']);
+  } finally { release.resolve(); }
+  await removing;
+  await vi.waitFor(() => expect(runtime.downloadTasks('book')[0]?.state).toBe('done'));
+  await launch(settings);
+  expect(await shown()).toMatchObject({ downloaded: ['b'], manage: ['b'], files: 1 });
+  expect(mock.asked).toEqual(['First.', 'New.']);
+});
+
 it('keeps a refused chapter deletion manageable across relaunch, then deletes it on retry (#462)', async () => {
   await open([{ id: 'keep', texts: [SHARED] }, { id: 'remove', texts: [SHARED, 'Only here.'] }]);
   await runtime.startDownload('book', voice, ['keep', 'remove']);

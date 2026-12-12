@@ -44,7 +44,7 @@ import {
 } from "./model";
 import { createScheduler, PreparationInterrupted } from "./scheduler";
 import { chaptersBySection, remapTask, sameSpine, sectionOnly } from './plan-upgrade';
-import type { OfflineRepository } from './repository';
+import type { CommitRemoval, OfflineRepository } from './repository';
 import * as pausing from "./pausing";
 import { finishSelection, selectionComplete } from './completion';
 import {
@@ -1457,16 +1457,37 @@ async function deleteSelectedChapters(document: string, voice: OfflineVoice, cha
       if (!selected.has(id) || active.has(id)) remaining.add(id);
     }
   }
-  await repository.deleteChapters(document, voice, chapters, [...remaining], async () => {
-    for (const task of tasks.filter(matches)) {
-      const reselected = new Set(task.chapters);
-      task.ownedChapters = ownedChapters(task).filter((id) => !selected.has(id) || reselected.has(id));
-    }
-    tasks = tasks.filter((task) => !matches(task) || ownedChapters(task).length > 0);
-    await persist();
-    await refresh(document);
-  });
+  await repository.deleteChapters(document, voice, chapters, [...remaining],
+    () => refresh(document), releaseOwnership(matches, selected));
   await reconcileStoppedDownloads(document);
+}
+
+/** Commit the new ownership with the deletion mark (#540), without holding
+ * the task queue through physical cleanup. Reapply only this change to live
+ * tasks so an addition or pause during the transaction survives. */
+function releaseOwnership(matches: (task: DownloadTask) => boolean, selected?: Set<string>): CommitRemoval {
+  function remaining(copy: boolean) {
+    return tasks.flatMap((current) => {
+      if (!matches(current)) return [current];
+      const task = copy ? { ...current } : current;
+      if (selected) {
+        const reselected = new Set(task.chapters);
+        task.ownedChapters = ownedChapters(task).filter((id) => !selected.has(id) || reselected.has(id));
+      } else {
+        // A new selection during whole-Voice or Document removal owns only itself.
+        task.ownedChapters = undefined;
+        task.recheckHeld = [];
+      }
+      return ownedChapters(task).length ? [task] : [];
+    });
+  }
+  return (mark) => withTaskState(async () => {
+    await mark(loaded ? remaining(true) : undefined);
+    tasks = remaining(false);
+    emit();
+    continued.follow();
+    rechecks.wake();
+  });
 }
 
 /** Retire the work immediately, but keep its saved chapters visible until
@@ -1482,17 +1503,7 @@ async function retireDownloads(document: string, voice?: OfflineVoice) {
     return stopped;
   });
   await persist();
-  return async () => {
-    if (!retired.size) return;
-    tasks = tasks.filter((task) => {
-      if (!retired.has(task)) return true;
-      // A new selection made while marking owns only its own chapters.
-      task.ownedChapters = undefined;
-      task.recheckHeld = [];
-      return task.chapters.length > 0;
-    });
-    await persist();
-  };
+  return releaseOwnership((task) => retired.has(task));
 }
 /**
  * Everything saved for `document` in one Voice and, for Fish Audio, one Model,
@@ -1503,23 +1514,20 @@ export async function removeVoiceDownloads(
   document: string,
   voice: OfflineVoice,
 ): Promise<void> {
-  const forget = await retireDownloads(document, voice);
-  await (await offlineRepository()).removeVoice(document, voice, async () => {
-    await forget();
-    await refresh(document);
-  });
+  const commit = await retireDownloads(document, voice);
+  await (await offlineRepository()).removeVoice(document, voice, () => refresh(document), commit);
   kick();
 }
 export async function removeDownloads(document: string): Promise<void> {
-  const forget = await retireDownloads(document);
-  await (await offlineRepository()).removeDocument(document, async () => {
+  const commit = await retireDownloads(document);
+  await (await offlineRepository()).removeDocument(document, () => {
     plans.delete(document);
     inventories.delete(document);
     savedVoiceSnapshots.delete(document);
     retainedFallback.delete(document);
     indexing.delete(document);
-    await forget();
-  });
+    emit();
+  }, commit);
   kick();
 }
 function epubPlan(document: string): NarrationPlan {
