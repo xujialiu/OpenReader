@@ -294,7 +294,7 @@ export function ReadingView({
   const onSlept = useCallback(() => sleptRef.current(), []);
   const [illustration, setIllustration] = useState<OpenIllustration | null>(null);
   const [illustrationError, setIllustrationError] = useState(false);
-  const showIllustration = useCallback((source: string) => {
+  const showIllustration = useCallback((source: string, background: string) => {
     const root = fileSystem.publicationRoot;
     if (!shown || !root || !fileSystem.documentDirectory) return;
     const src = illustrationSource(source, root);
@@ -302,7 +302,7 @@ export function ReadingView({
       if (!src) throw new Error('Unavailable image');
       const page = prepareIllustrationPage(fileSystem.documentDirectory);
       setIllustrationError(false);
-      setIllustration({ page, root, src });
+      setIllustration({ page, root, src, background });
     } catch {
       setIllustrationError(true);
     }

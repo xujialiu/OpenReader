@@ -12,11 +12,12 @@ export interface OpenIllustration {
   page: string;
   root: string;
   src: string;
+  background: string;
 }
 
 export function IllustrationView({ image, onClose }: { image: OpenIllustration; onClose(): void }) {
   const source = useMemo(() => ({ uri: image.page }), [image.page]);
-  const script = useMemo(() => illustrationScript(image.src), [image.src]);
+  const script = useMemo(() => illustrationScript(image.src, image.background), [image.src, image.background]);
   const view = useRef<WebView<unknown>>(null);
   const insets = useSafeAreaInsets();
   const [ready, setReady] = useState(false);

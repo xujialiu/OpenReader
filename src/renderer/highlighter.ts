@@ -2045,6 +2045,36 @@ ${PARAGRAPH_SPACING_SOURCE}
      link: stopping it there keeps that handler from running, and cancelling
      it keeps the link's own navigation from the section's frame. Stopped, it
      no longer reaches tapped() as it bubbles back, so it is handed there. */
+  // Composite only solid colours, never an image or a CSS resource from the
+  // chapter. The reader's own page shows through transparent sections (ADR 0043).
+  function illustrationBackground(picture) {
+    var page = THEME ? '${DARK_PAGE}' : '#ffffff';
+    if (!window.OffscreenCanvas) return page;
+    try {
+      var pixel = new window.OffscreenCanvas(1, 1).getContext('2d');
+      if (!pixel) return page;
+      pixel.globalCompositeOperation = 'destination-over';
+      for (var at = picture; at; at = at.parentElement) {
+        var style = at.ownerDocument.defaultView.getComputedStyle(at);
+        pixel.fillStyle = style.backgroundColor;
+        pixel.fillRect(0, 0, 1, 1);
+        // An ancestor's opacity applies to the entire group inside it.
+        if (Number(style.opacity) < 1) {
+          pixel.globalCompositeOperation = 'destination-in';
+          pixel.fillStyle = 'rgba(0,0,0,' + style.opacity + ')';
+          pixel.fillRect(0, 0, 1, 1);
+          pixel.globalCompositeOperation = 'destination-over';
+        }
+      }
+      pixel.fillStyle = page;
+      pixel.fillRect(0, 0, 1, 1);
+      var rgb = pixel.getImageData(0, 0, 1, 1).data.subarray(0, 3);
+      return '#' + Array.from(rgb, function (value) { return value.toString(16).padStart(2, '0'); }).join('');
+    } catch {
+      return page;
+    }
+  }
+
   function openIllustration(event) {
     var node = event.target;
     if (!node || !node.closest || lookupHeld || Date.now() < suppressTapUntil) return;
@@ -2072,12 +2102,17 @@ ${PARAGRAPH_SPACING_SOURCE}
           var href = part.href.baseVal;
           return href.startsWith('#') || href.toLowerCase().startsWith('data:image/');
         });
-        if (selfContained) src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(picture));
+        if (selfContained) {
+          src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(picture));
+          // An inline SVG background is already painted by the serialized image.
+          var inline = picture.style;
+          if (inline && inline.backgroundColor) picture = picture.parentElement;
+        }
       }
     }
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (src) post({ type: 'openreader:illustration', src: src });
+    if (src) post({ type: 'openreader:illustration', src: src, background: illustrationBackground(picture) });
   }
   // Capture a tap on a painted text fragment before the book's link handler.
   // A caret alone snaps to nearby words, even across the edge of a short line.

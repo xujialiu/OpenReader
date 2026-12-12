@@ -161,7 +161,7 @@ export interface ReaderBridgeOptions {
    * "nothing" is the absence of this call rather than a null passed to it.
    */
   onTap?(utterance: number): void;
-  onIllustration?(src: string): void;
+  onIllustration?(src: string, background: string): void;
   /** A highlight the WebView could not draw. Rare, and never a guess: see `ProblemMessage`. */
   onProblem?(problem: ProblemMessage): void;
   /** Text preparation failed; unlike a highlight failure this can stop speech. */
@@ -1002,7 +1002,7 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
       const message = asMessage(event);
       if (!message) return;
       if (message.type === ILLUSTRATION_MESSAGE) {
-        latest.current.onIllustration?.(message.src);
+        latest.current.onIllustration?.(message.src, message.background);
         return;
       }
       if (message.type === HIGHLIGHT_GROUPS_MESSAGE) {

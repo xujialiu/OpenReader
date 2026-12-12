@@ -23,7 +23,10 @@ import type { ReportedBlock } from '../../src/renderer/messages';
 const world = vi.hoisted(() => ({
   shell: null as unknown,
   handle: null as unknown,
-  page: null as null | { onBlocks?(blocks: readonly unknown[], section: { index: number; href: string; spine: number }): void },
+  page: null as null | {
+    onBlocks?(blocks: readonly unknown[], section: { index: number; href: string; spine: number }): void;
+    onIllustration?(src: string, background: string): void;
+  },
   player: null as null | { onPlay(): void; onPause(): void; tapLock: boolean; onTapLock(on: boolean): void },
   /** What the page was told about the lock, in order. */
   told: [] as boolean[],
@@ -35,6 +38,7 @@ const world = vi.hoisted(() => ({
 const insets = vi.hoisted(() => ({ top: 62, bottom: 34, left: 0, right: 0 }));
 
 vi.mock('react-native', () => ({
+  Modal: 'Modal', Pressable: 'Pressable',
   AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) }, Platform: { OS: 'ios' },
   StyleSheet: { create: <T,>(styles: T) => styles }, Text: 'Text', View: 'View', useColorScheme: () => 'light',
 }));
@@ -110,7 +114,10 @@ vi.mock('../../src/debug/debug-log', async () => ({
   debugLog: (category: string, message: string) => { world.log.push(`[${category}] ${message}`); },
 }));
 vi.mock('../../src/app/document-cover', () => ({ useDocumentCover: () => null }));
-vi.mock('../../src/app/reader-file-system', () => ({ useReaderFileSystem: () => ({}) }));
+vi.mock('../../src/app/reader-file-system', () => ({
+  useReaderFileSystem: () => ({ publicationRoot: 'file:///book', documentDirectory: 'file:///book/visible' }),
+  prepareIllustrationPage: () => 'file:///book/visible/illustration.html',
+}));
 vi.mock('../../src/app/use-voices', () => ({ useVoiceLists: () => ({ voicesOf: () => null, ask() {}, asking: () => false, noteOf: () => null }) }));
 vi.mock('../../src/app/voice-catalog', () => ({ knownVoice: () => null }));
 vi.mock('../../src/app/controls', () => ({ INK: { page: '#fff', quiet: '#888' } }));
@@ -268,6 +275,25 @@ describe('the Tap Lock, for one visit to the reader (#336)', () => {
     expect(lockLines()).toEqual(['[reading] tap lock on', '[reading] tap lock off: left the reader']);
     await act(async () => { tree.unmount(); });
   });
+});
+
+it('passes the reading background to the isolated illustration view under Tap Lock (#571)', async () => {
+  const tree = await open();
+  try {
+    await press(true);
+    const views = () => tree.root.findAll(node => String(node.type) === 'WebView');
+    await act(async () => world.page!.onIllustration!('file:///other/publication/chart.svg', '#f9e8dc'));
+    expect(views()).toHaveLength(0);
+    const src = 'file:///book/publication/chart.svg#blue';
+    await act(async () => world.page!.onIllustration!(src, '#f9e8dc'));
+    const { props } = views()[0];
+    expect(props.allowingReadAccessToURL).toBe('file:///book');
+    expect(props.injectedJavaScript).toContain(src);
+    expect(props.injectedJavaScript).toContain('#f9e8dc');
+    await act(async () => props.onMessage({ nativeEvent: { data: 'close' } }));
+    expect(views()).toHaveLength(0);
+    expect(world.player!.tapLock).toBe(true);
+  } finally { await act(async () => tree.unmount()); }
 });
 
 describe('the measured reading viewport (#344)', () => {
