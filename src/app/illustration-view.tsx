@@ -87,7 +87,7 @@ export function IllustrationView({ image, onClose }: { image: OpenIllustration; 
         imageWidth: img?.naturalWidth, imageHeight: img?.naturalHeight
       }));
     })(); true;`);
-  }, 'illustration');
+  }, 'illustration', () => ready);
   return (
     <Modal visible animationType="fade" presentationStyle="fullScreen" onRequestClose={onClose}
       supportedOrientations={['portrait', 'portrait-upside-down', 'landscape-left', 'landscape-right']}>

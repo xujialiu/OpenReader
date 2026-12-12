@@ -406,10 +406,12 @@ export function ReadingView({
    * new page has reported it.
    */
   const [page, setPage] = useState<{ generation: number; at: string | null }>({ generation: 0, at: null });
+  const probeReady = useRef(false);
   const restarts = useRef<number[]>([]);
   const restartBridge = reading.bridge.restart;
   const shownAt = currentLocation?.start?.cfi || null;
   const onPageGone = useCallback(() => {
+    probeReady.current = false;
     const now = Date.now();
     restarts.current = [...restarts.current.filter((at) => now - at < PAGE_RESTART_WINDOW_MS), now];
     if (restarts.current.length > PAGE_RESTARTS) {
@@ -431,6 +433,7 @@ export function ReadingView({
    * was added from (#226, ADR 0059).
    */
   const onReady = useCallback(() => {
+    probeReady.current = true;
     setDisplayError(null);
     reading.opened(getMeta().language);
   }, [getMeta, reading]);
@@ -890,7 +893,7 @@ export function ReadingView({
       injectJavascript(probeScript(String(command.code)));
       return;
     }
-  }, 'reader');
+  }, 'reader', command => command.do !== 'js' || probeReady.current);
   const watched = useRef({ line: '', ticks: 0 });
   useEffect(() => {
     const timer = setInterval(() => {

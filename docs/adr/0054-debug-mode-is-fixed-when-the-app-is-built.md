@@ -423,6 +423,12 @@ WebView bridge existed. A single shared sequence would let the shell swallow
 a command meant for a later Reader. The lookup gate keeps its own global
 sequence. The file is untouched and a cold launch can consume a staged command.
 
+A fresh measurement staged before opening a page can also beat the bridge
+on its first poll. An illustration waits for its ready message and a Reader
+`js` probe waits for that page's `onReady`. A deferred probe leaves the
+sequence unconsumed. Each poll rereads the file, so a newer command such as
+Pause can supersede the probe without waiting for a render.
+
 Settings' version line and its accessibility label are
 `shownVersion(APP_VERSION)`: `0.0.2-beta51-debug` in Debug Mode, `0.0.2-beta51`
 without, and the rows above it the same either way
