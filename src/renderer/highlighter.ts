@@ -1022,6 +1022,7 @@ ${constants}
     });
   }
   var lookupEnabled = false;
+  var lookupGeneration = 0;
   var lookupHeld = false;
   var lookupKeepBrowsing = false;
   var beforeLookupBrowsing = false;
@@ -1043,6 +1044,7 @@ ${constants}
   var restoredSelection = null;
   var selectionTimer = null;
   var selectionTouching = false;
+  var selectionPending = false;
   var suppressTapUntil = 0;
   var lookupWords = null;
 
@@ -1168,8 +1170,9 @@ ${constants}
     }
   }
   function postSelection(text, multipleWords, selecting, tappedMark) {
+    selectionPending = selecting;
     suppressTapUntil = Date.now() + 700;
-    post({ type: SELECTION, text: text, multipleWords: multipleWords, selecting: selecting,
+    post({ type: SELECTION, generation: lookupGeneration, text: text, multipleWords: multipleWords, selecting: selecting,
       session: selectionSession, tappedMark: tappedMark, location: lookupSelection ? lookupSelection.location : undefined });
   }
   function emitSelection(doc, selecting) {
@@ -1340,15 +1343,21 @@ ${constants}
     noteLookupPress(event.currentTarget, event.touches && event.touches[0]);
   }
   function selectionEnded(event) {
-    selectionTouching = false;
     if (sentenceTouch) finishSentenceTouch(event);
-    if (!lookupEnabled) return;
-    var doc = event.currentTarget;
+    releaseSelection();
+  }
+  // The DOM and the native wrapper can both report the release. Later touches
+  // on the page or Drawer do not start another lookup for a settled range.
+  function releaseSelection() {
+    selectionTouching = false;
+    if (!lookupEnabled || !selectionPending) return;
     clearTimeout(selectionTimer);
-    if (selected(doc) || lookupSelection) selectionTimer = setTimeout(finishSelection, 180);
+    selectionTimer = setTimeout(finishSelection, 180);
   }
   function closeLookup(resumeFollow) {
     clearTimeout(selectionTimer);
+    selectionPending = false;
+    selectionTouching = false;
     lookupSelection = null;
     selectionEnds = null;
     pressedAwayFromHandles = null;
@@ -4305,14 +4314,16 @@ ${EPUB_GUARDS_SOURCE}
       return;
     }
     if (message.kind === 'lookup') {
+      if (message.generation !== undefined) {
+        if (message.generation < lookupGeneration) return;
+        // An activation can be the first delivery after a suspended close.
+        if (message.enabled && message.generation > lookupGeneration) closeLookup(false);
+        lookupGeneration = message.generation;
+      }
       if (message.expand && lookupEnabled) expandLookupSelection(message.expand.from, message.expand.to);
       /* UIKit's selection handles can consume the DOM touchend. The enclosing
          native reader observes the release even when the iframe does not. */
-      if (message.selectionReleased && lookupEnabled) {
-        selectionTouching = false;
-        clearTimeout(selectionTimer);
-        if (selectionDoc) selectionTimer = setTimeout(finishSelection, 180);
-      }
+      if (message.selectionReleased) releaseSelection();
       if (message.releaseBrowsing && !lookupHeld) lookupKeepBrowsing = false;
       if (typeof message.enabled === 'boolean') lookupEnabled = message.enabled;
       if (message.close || !lookupEnabled) closeLookup(message.resumeFollow === true);

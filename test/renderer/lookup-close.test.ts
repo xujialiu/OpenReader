@@ -38,6 +38,30 @@ function run(destroyed: boolean) {
 }
 
 describe('closing a lookup', () => {
+  it('settles a changed selection once, including when only the native wrapper sees the release (#578)', () => {
+    const page = standInPage();
+    const chapter = page.addSection(0, '<p>Some selectable words here.</p>');
+    page.sweep();
+    page.send({ kind: 'lookup', enabled: true });
+    const releases = () => page.posted.filter(m => m.type === SELECTION_MESSAGE && !m.selecting).map(m => m.text);
+    page.select(chapter, 'selectable');
+    expect(releases()).toEqual(['selectable']);
+    page.touch(chapter, 'touchend');
+    page.flushTimers();
+    page.send({ kind: 'lookup', selectionReleased: true });
+    page.flushTimers();
+    expect.soft(releases()).toEqual(['selectable']);
+
+    // A selection handle can consume the DOM touchend. Native release must
+    // still settle the new range, even after the original word was settled.
+    page.touch(chapter, 'touchstart', [1, 40]);
+    page.select(chapter, 'selectable words');
+    expect.soft(releases()).toEqual(['selectable']);
+    page.send({ kind: 'lookup', selectionReleased: true });
+    page.flushTimers();
+    expect(releases()).toEqual(['selectable', 'selectable words']);
+  });
+
   it('while the word’s section is still on the page reports nothing and brings nothing back', () => {
     expect(run(false)).toEqual({ problems: [], displayed: [], next: [false, false] });
   });

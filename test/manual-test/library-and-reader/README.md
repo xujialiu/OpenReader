@@ -186,6 +186,28 @@ not an automated script:
   app terminated), it does not re-test Consent's wording (allowed keys
   suppress the alert), and it never plays pronunciation audio.
 
+## Player visibility and a missing lookup Drawer (#578)
+
+Use the assigned portrait iPhone simulator with the Debug app connected to its own Metro. Open the first page of [Word Boundaries for Lookup](../fixtures/lookup-words-fixture.ts) with the title and first paragraph visible. Use Dictionary, English → English, the Free Dictionary API permission already resolved, a half-height Drawer and the expanded, paused Player. Clear any previous selection. Use a new output directory for each run.
+
+```sh
+mkdir -p "$OUT"
+for mode in normal missing; do
+  python3 test/manual-test/kit/ios_guard.py run --wait 900 --timeout 480 \
+    --record "$OUT/guard-$mode.json" -- bash -euc '
+      python3 test/manual-test/kit/ios_ready.py "$1" "$2" --metro "$3"
+      node test/manual-test/library-and-reader/lookup-player.cjs "$1" "$4" "$3" "$5" "$6"
+    ' phase "$SIMULATOR_UDID" "$READINESS" "http://127.0.0.1:$PORT" "$DEVICE_NAME" "$OUT/$mode" "$mode" || exit $?
+done
+```
+
+Use the installer's `READINESS` directory. The driver measures both words through the WebView, checks a local dictionary response in Hermes and calls `Lookup578Probe.swift` for the touches. It blocks external requests while installed. Run the driver instead of invoking XCTest alone. After a failed run, check whether the test runner stopped the app, restore the same fixture and verify the transport before retrying. A successful run records both restorations, the native attachments and `events.log`.
+
+- `normal` long-presses Examples and then Even in the same open Drawer. Both fixture results must be visible in sequence, with the same sheet key and no intervening close. It then dismisses, selects Even again, dismisses and checks the first More actions tap.
+- `missing` withholds the first presentation at Expo's native sheet boundary. The selection must have an answer with the Player still on screen. Long-pressing Even must get another sheet key and show its result. This controlled failure cannot identify the native callback order on a physical phone.
+
+Both checks replay the last settled WebView message with its original generation after dismissal. Require identical `before-replay.json` and `after-replay.json`, a paused Player, no active selection and no additional request. No audio is played.
+
 ## A long press that starts no selection, on the phone (#74, `long-press-watch.py`)
 
 ```sh

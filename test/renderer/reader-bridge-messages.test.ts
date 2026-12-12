@@ -363,4 +363,17 @@ describe('a message with a known type is taken only whole', () => {
     arrive(bridge, { type: SELECTION_MESSAGE, text: 'word', multipleWords: false, selecting: false });
     expect(selected).toHaveBeenCalledWith(expect.objectContaining({ text: 'word' }));
   });
+
+  it('only accepts a release from the current lookup generation (#578)', () => {
+    const bridge = mount({});
+    const selected = vi.fn();
+    bridge.setLookupEnabled(true);
+    bridge.onSelection(selected);
+    const release = { type: SELECTION_MESSAGE, text: 'word', multipleWords: false, selecting: false };
+    bridge.closeLookup(false);
+    for (const generation of [undefined, null, -1, 0, 0.5, '1', 2]) arrive(bridge, { ...release, generation });
+    expect(selected).not.toHaveBeenCalled();
+    arrive(bridge, { ...release, generation: 1 });
+    expect(selected).toHaveBeenCalledOnce();
+  });
 });

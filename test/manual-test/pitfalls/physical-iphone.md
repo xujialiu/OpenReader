@@ -27,6 +27,8 @@ that measured each. Add a new one there, and its run to that day's `notes/`.
 
 ## Physical iPhone logs and the lock screen's state (#66)
 
+- **A physical LLDB connection is not a stopped, inspectable process** (#578). A batch device attach reported only connected. Every expression was refused, detach reported “Process must be launched”, and the previously verified app PID disappeared. No native hierarchy or cause of exit was established. Keep the live app out of this batch path. Capture the screenshot, Debug Log, `say` and a page probe first. Read `[lookup] drawer=… playerMounted=…` for a missing lookup sheet. Use an owned simulator for debugger experiments. Any future physical attach needs explicit permission for the interruption and a proven stop and detach procedure.
+
 - **The simulator cannot show whether the lock screen says playing.**
   Symptom: after Pause, the owner's iPhone kept the Now Playing card on the
   two-bar Pause icon, while the iOS 27.0 simulator's `mediaremoted` logged

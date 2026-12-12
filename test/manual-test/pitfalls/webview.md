@@ -1,5 +1,7 @@
 # Measuring inside the reader's WebView
 
+- **A range rectangle can put a long press one line too high.** The first #578 probe supplied viewport coordinates as app points. On the measured phone the page began 62 points below the screen top. Measure the word through its iframe, include the WebView origin and require the sheet's actual local definition. A matching query for the previous word cannot establish a change. The portrait fixture driver in [the lookup recipe](../library-and-reader/README.md#player-visibility-and-a-missing-lookup-drawer-578) also checks that the second point is above the grabber.
+
 ## Standalone WKWebView size replays (#363)
 
 - **A browser bundle of renderer code can throw before its replay starts.** The renderer imports build-variant code that reads `process.env`; a standalone WebView has no `process`. External file scripts reported only `Script error.`, while native `evaluateJavaScript` exposed `ReferenceError: Can't find variable: process`. Define the non-secret build environment in the diagnostic bundle, and require two successful Document results before asserting sizes. This is harness setup, not an app failure.

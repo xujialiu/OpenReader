@@ -608,6 +608,10 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
    */
   const inset = useRef(0);
   const lookupEnabled = useRef(false);
+  // A release can already be on its way out of WebKit when the Drawer closes.
+  // Invalidate it synchronously, before React can batch it with the close (#578).
+  // The page's selection session alone can repeat after a restart or a missing CFI.
+  const lookupGeneration = useRef(0);
   const selectionCallback = useRef<((selection: SelectionMessage) => void) | null>(null);
   /** The open player's own height, sent beside the inset and re-sent with it; see `setOpenPlayer`. */
   const openPlayer = useRef(0);
@@ -656,8 +660,9 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
   );
 
   const setLookupEnabled = useCallback((enabled: boolean) => {
+    if (!enabled && lookupEnabled.current) lookupGeneration.current++;
     lookupEnabled.current = enabled;
-    send({ kind: 'lookup', enabled });
+    send({ kind: 'lookup', enabled, generation: lookupGeneration.current });
   }, [send]);
   const doubleTap = useRef(false);
   useEffect(() => {
@@ -693,7 +698,10 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
     following.current = true;
     send({ kind: 'lookup', releaseBrowsing: true });
   }, [send]);
-  const closeLookup = useCallback((resumeFollow: boolean) => send({ kind: 'lookup', close: true, resumeFollow }), [send]);
+  const closeLookup = useCallback((resumeFollow: boolean) => {
+    lookupGeneration.current++;
+    send({ kind: 'lookup', close: true, resumeFollow, generation: lookupGeneration.current });
+  }, [send]);
 
   /**
    * Retained Blocks describe the Document, not what this page has loaded (#195).
@@ -1005,6 +1013,7 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
 
   const restart = useCallback((): string | null => {
     firstTap.current = null;
+    lookupGeneration.current++;
     const measurement = pendingHighlight.current;
     pendingHighlight.current = null;
     measurement?.receive(null);
@@ -1057,6 +1066,7 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
         return;
       }
       if (message.type === SELECTION_MESSAGE) {
+        if ((message.generation ?? 0) !== lookupGeneration.current) return;
         firstTap.current = null;
         if (lookupEnabled.current) {
           selectionCallback.current?.(message);
@@ -1074,7 +1084,7 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
         spine.current = message.spine;
         if (saved.current.length) send({ kind: 'savedHighlights', marks: saved.current });
         hrefs.current = message.hrefs;
-        send({ kind: 'lookup', enabled: lookupEnabled.current });
+        send({ kind: 'lookup', enabled: lookupEnabled.current, generation: lookupGeneration.current });
         // The program has installed, so the two things it may have missed go again.
         if (inset.current > 0 || openPlayer.current > 0) send({ kind: 'inset', bottomPx: inset.current, openPx: openPlayer.current });
         if (linePosition.current !== BAKED_LINE_POSITION || scrolling.current !== BAKED_SCROLLING) {

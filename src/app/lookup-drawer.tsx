@@ -1,5 +1,5 @@
 import * as Clipboard from 'expo-clipboard';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Host, Picker, Text as SwiftText } from '@expo/ui/swift-ui';
 import { pickerStyle, tag } from '@expo/ui/swift-ui/modifiers';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -46,16 +46,33 @@ export interface HighlightTab {
  * centred where a title goes (the owner's Q51), in place of the switch the
  * app drew under a title. "Lookup" is what VoiceOver calls the control.
  */
-export function LookupDrawer({ lookup, service, onService, onHighlight, highlightContent, noteTarget, onSaveNote }: HighlightTab & {
+export function LookupDrawer({ lookup, service, onService, onHighlight, highlightContent, noteTarget, onSaveNote, onScreenChange }: HighlightTab & {
   lookup: LookupHandle; service: TranslationService; onService(service: TranslationService): void;
+  onScreenChange?(shown: boolean): void;
 }) {
   const { selection, writingNote: writing, setWritingNote: setWriting } = lookup;
+  // An unconfirmed request can have isPresented=true with no sheet. Give the
+  // next gesture a fresh native anchor. Once shown, keep the same sheet through
+  // handle adjustments, new words, results, and its entire dismissal (#578).
+  const [sheet, setSheet] = useState({ key: 0, selection, appeared: false, shown: false });
+  if (selection !== sheet.selection) {
+    const previous = sheet.selection;
+    const retry = !sheet.shown && !writing && previous && selection &&
+      (previous.session !== selection.session || (selection.selecting && !previous.selecting));
+    setSheet(retry ? { key: sheet.key + 1, selection, appeared: false, shown: false }
+      : { ...sheet, selection, shown: sheet.shown && !!selection });
+  }
+  const shown = sheet.shown && !!selection && !(selection.directNote && noteTarget);
+  useLayoutEffect(() => { onScreenChange?.(shown); }, [onScreenChange, shown]);
   const tab = lookup.highlightOnly || selection?.highlight ? 'highlight' : selection?.mode ?? 'dictionary';
   const title = lookup.highlightOnly ? 'Highlight' : 'Lookup';
   const close = () => lookup.close();
   if (selection?.directNote && noteTarget) return <NoteEditor key={noteTarget.id} mark={noteTarget}
     onSave={(text, createdAt) => onSaveNote(noteTarget.id, text, createdAt)} onDismiss={close} />;
-  return <Drawer visible={!!selection || !!writing} title={title} selectionFooter onClose={close}
+  if (!selection && !writing && !sheet.appeared) return null;
+  return <LookupSheet key={sheet.key} visible={!!selection || !!writing} title={title} onClose={close}
+    onScreenChange={up => setSheet(was => ({ ...was, appeared: was.appeared || up, shown: up }))}
+    onGone={() => setSheet(was => ({ ...was, key: was.key + 1, appeared: false, shown: false }))}
     heading={lookup.highlightOnly ? undefined : <LookupModes mode={tab} onMode={(next) => next === 'highlight' ? onHighlight() : lookup.mode(next)} />}>
     {tab === 'highlight' ? highlightContent : selection ? <LookupResult lookup={lookup} service={service} onService={onService} /> : null}
     {selection ? <CopySelection key={JSON.stringify([selection.session, selection.location?.cfi ?? selection.text])}
@@ -67,7 +84,37 @@ export function LookupDrawer({ lookup, service, onService, onHighlight, highligh
       return saved;
     }}
       onDismiss={() => setWriting(null)} /> : null}
-  </Drawer>;
+  </LookupSheet>;
+}
+
+/** Native events belong to one anchor. In particular, a late or repeated
+ * dismissal must never close a lookup waiting behind this one (#213). */
+function LookupSheet({ visible, onClose, onGone, onScreenChange, ...content }: {
+  visible: boolean; title: string; heading?: ReactNode; children: ReactNode;
+  onClose(): void; onGone(): void; onScreenChange(shown: boolean): void;
+}) {
+  const phase = useRef<'open' | 'closing' | 'gone'>('open');
+  useLayoutEffect(() => {
+    phase.current = 'open';
+    return () => { phase.current = 'gone'; };
+  }, []);
+  useLayoutEffect(() => {
+    if (!visible) phase.current = 'closing';
+  }, [visible]);
+  const close = () => {
+    if (phase.current !== 'open') return;
+    phase.current = 'closing';
+    onClose();
+  };
+  return <Drawer {...content} selectionFooter visible={visible}
+    onScreenChange={shown => { if (phase.current === 'open') onScreenChange(shown); }}
+    onClose={close}
+    onDismiss={() => {
+      if (phase.current === 'gone') return;
+      close();
+      phase.current = 'gone';
+      onGone();
+    }} />;
 }
 
 function CopySelection({ text, disabled, showNote, noteTarget, onNote }: {

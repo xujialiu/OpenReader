@@ -102,13 +102,19 @@ export function useLookup(settings: LookupSettings, reading: {
     return unsubscribe;
   }, [settings.enabled, focused, reading.bridge, close, pronunciation]);
 
-  const leaveActive = useEffectEvent(() => {
+  const activityChanged = useEffectEvent((active: boolean) => {
+    // A suspended page may have missed the close. Re-send the current
+    // generation before the next selection, preserving any live Note.
+    if (active) {
+      reading.bridge.setLookupEnabled(focused);
+      return;
+    }
     // Both Note entry points need their selection until the editor finishes.
     if (selection?.directNote || writingNote) pronunciation.stop(false);
     else close(false);
   });
   useEffect(() => {
-    const subscription = AppState.addEventListener('change', (state) => { if (state !== 'active') leaveActive(); });
+    const subscription = AppState.addEventListener('change', (state) => activityChanged(state === 'active'));
     return () => { subscription.remove(); pronunciation.stop(false); };
   }, [pronunciation]);
 
