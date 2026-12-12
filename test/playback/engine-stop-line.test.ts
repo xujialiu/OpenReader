@@ -216,6 +216,22 @@ describe('Reading requests waiting for Consent (#576)', () => {
     expect(r.onError).not.toHaveBeenCalled();
   });
 
+  it('a cache miss at a new paused position waits for Play without repeating Consent', async () => {
+    const r = gated();
+    await settle();
+    r.engine.pause();
+    r.engine.seek(5);
+    r.answer.resolve();
+    await settle();
+    expect(r.sent).toEqual([]);
+    expect(r.ensureConsent).toHaveBeenCalledTimes(2);
+    expect(r.engine.snapshot()).toMatchObject({ playing: false, utterance: 5, fetching: 0 });
+    r.engine.play();
+    await settle();
+    expect(r.sent).toEqual([LINES[5]]);
+    expect(r.onError).not.toHaveBeenCalled();
+  });
+
   it('does not dispatch a pending replacement Voice after cancellation', async () => {
     const r = gated();
     r.answer.resolve();

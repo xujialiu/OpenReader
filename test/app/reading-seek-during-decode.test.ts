@@ -272,9 +272,9 @@ describe('the engine alone: one sentence, sought again while its queueing waits 
     }
   });
 
-  it('keeps a quiet reload quiet until Play, even after the old decode returns', async () => {
+  it('requeues a cached quiet reload without a second request while paused (#576)', async () => {
     world.holdDecode = true;
-    const { engine, cues } = playing(encoded);
+    const { engine, cues, synthesize } = playing(encoded);
     await settle();
     engine.pause();
     engine.load(ONE, 0, { quiet: true });
@@ -282,6 +282,7 @@ describe('the engine alone: one sentence, sought again while its queueing waits 
     // A paused native source emits no position event. Only the decode returns.
     await nativeAnswersAndTimePasses(false);
     expect(node().queue).toHaveLength(1);
+    expect(synthesize).toHaveBeenCalledTimes(1);
     expect(cues).toEqual([]);
     engine.setRate(2);
     expect(cues).toEqual([]);
