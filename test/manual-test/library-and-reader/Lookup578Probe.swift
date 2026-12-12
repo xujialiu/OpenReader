@@ -88,8 +88,9 @@ final class Lookup578Probe: XCTestCase {
   /// The open sheet's own word text, from its static text nearest the result
   /// area. The stub's visible content is the proof, not the pressed point.
   func sheetWord() -> String? {
-    let words = app.staticTexts.matching(NSPredicate(format: "label == 'Fixture meaning *'"))
-    return words.firstMatch.label
+    let words = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Fixture meaning '"))
+    if words.firstMatch.exists { return words.firstMatch.label }
+    return nil
   }
 
   func testMoreActionsThenTwoWordChanges() throws {
