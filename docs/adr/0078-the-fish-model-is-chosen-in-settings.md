@@ -79,7 +79,9 @@ settings page.
 Labels say free or paid because the compat response omits the billing unit.
 For a known Model, a valid discovered prompt price overrides the built-in
 label in place (#547). Zero means free and a positive value means paid.
-Missing or invalid pricing falls back to the built-in status, if any. A
+Repeated IDs retain their first position and the last valid price in that
+response. An unpriced duplicate used to erase an earlier positive price.
+If none is valid, the built-in status applies where available. A
 saved unlisted Model remains selectable by its identifier alone. The existing
 native settings menu gains disabled support; it follows the Provider page's
 existing disable-edit-enable convention. The phone's connection test remains

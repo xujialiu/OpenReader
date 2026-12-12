@@ -24,7 +24,9 @@ export function parseFishModels(value: unknown): FishSpeechModel[] {
     if (!match) continue;
     const price = object(row.pricing).prompt;
     const known = (typeof price === 'number' || typeof price === 'string' && price.trim() !== '') && Number.isFinite(Number(price)) && Number(price) >= 0;
-    models.set(match[1], { id: match[1], ...(known ? { free: Number(price) === 0 } : {}) });
+    const id = match[1];
+    if (known) models.set(id, { id, free: Number(price) === 0 });
+    else if (!models.has(id)) models.set(id, { id });
   }
   return [...models.values()];
 }

@@ -31,6 +31,18 @@ it('uses valid discovered pricing for known Models and falls back without changi
   expect(fishModels(parseFishModels({ data: [entry('fish-audio/s2.1-pro-free', -1)] }))[0].free).toBe(true);
   expect(fishModels([])[3].free).toBe(false);
 });
+it('keeps the last valid price per ID within a single response (#547)', () => {
+  const known = 'fish-audio/s2.1-pro-free';
+  const fresh = 'fish-audio/new';
+  const missing = { id: known, architecture: { modality: 'text->speech' } };
+  const found = parseFishModels({ data: [
+    entry(known, 0), entry(fresh, 5), entry('fish-audio/other', null),
+    entry(known, '0.01'), missing, entry(fresh, 0), entry(fresh, 'bad'),
+  ] });
+  expect(found.map(fishModelLabel)).toEqual(['s2.1-pro-free — paid', 'new — free', 'other']);
+  expect(fishModelLabel(fishModels(found)[0])).toBe('s2.1-pro-free — paid');
+  expect(fishModelLabel(fishModels(parseFishModels({ data: [missing] }))[0])).toBe('s2.1-pro-free — free');
+});
 it('shares a keyless request, caches it for 30 minutes, then asks again', async () => {
   let now = 0;
   const list = new FishModelList(() => now);
