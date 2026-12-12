@@ -66,6 +66,54 @@ it('commits audio before metadata and does not delete the target when the move r
   expect(fake.excluded).toHaveBeenCalled();
 });
 
+it.each(['readClip', 'hasClip'] as const)('a delayed %s reuses a replacement Clip without losing its record (#519)', async (operation) => {
+  const { catalog, close } = testCatalog();
+  const repository = new OfflineRepository(catalog, audioFiles);
+  const replacement = { audio: 'encoded' as const, bytes: Uint8Array.of(8, 9, 10, 11), mediaType: 'audio/mp4' };
+  const listed = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  try {
+    await catalog.initialize();
+    await repository.saveClip('book', voice, 'Hi', { ...replacement, bytes: Uint8Array.of(1, 2) }, () => true);
+    const getClip = catalog.getClip.bind(catalog);
+    vi.spyOn(catalog, 'getClip').mockImplementationOnce(async (...args) => {
+      const previous = await getClip(...args);
+      listed.resolve();
+      await release.promise;
+      return previous;
+    });
+    const pending = repository[operation]('book', voice, 'Hi');
+    await listed.promise;
+    await repository.removeVoice('book', voice);
+    expect(await repository.saveClip('book', voice, 'Hi', replacement, () => true)).toBe(true);
+    release.resolve();
+    const result = await pending;
+    if (operation === 'readClip') expect(result).toMatchObject({ clip: replacement, dropped: false });
+    else expect(result).toBe(true);
+    expect((await repository.inventory('book'))[0]?.bytes).toBe(4);
+    expect((await repository.readClip('book', voice, 'Hi')).clip).toMatchObject(replacement);
+  } finally { release.resolve(); close(); }
+});
+
+it('leaves a concurrent deletion to cleanup when a Clip appears missing (#519)', async () => {
+  const { catalog, close } = testCatalog();
+  const repository = new OfflineRepository(catalog, audioFiles);
+  const a = address();
+  const check = vi.spyOn(audioFiles, 'present').mockImplementationOnce(async () => {
+    await catalog.beginVoiceRemoval(a.document, a.voice);
+    return false;
+  });
+  try {
+    await catalog.initialize();
+    await repository.saveClip('book', voice, 'Hi', clip, () => true);
+    expect(await repository.hasClip('book', voice, 'Hi')).toBe(false);
+    expect(await catalog.pendingDeletes()).toHaveLength(1);
+    await repository.recover();
+    await repository.cleanup;
+    expect(fake.files.size).toBe(0);
+  } finally { check.mockRestore(); close(); }
+});
+
 async function pendingClip() {
   const database = testCatalog();
   await database.catalog.initialize();

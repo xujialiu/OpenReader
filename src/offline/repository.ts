@@ -234,6 +234,18 @@ export class OfflineRepository {
     await this.verifyAudio(key);
     return this.catalog.voices(key);
   }
+  /** A size mismatch may be an old lookup meeting a new payload (#519).
+   * Only the miss waits for the file queue. Re-read both sides there so the
+   * original caller can use a replacement and cleanup keeps its own rows. */
+  private recheckMissing<T>(address: AudioAddress, check: (audio: StoredAudio) => Promise<T>) {
+    return this.serialize(address.document, async () => {
+      const current = await this.catalog.getClip(address.document, address.voice, address.key);
+      if (!current) return { result: null, dropped: false };
+      const result = await check(current);
+      if (!result) await this.catalog.forgetMissing(address.document, [address]);
+      return { result, dropped: !result };
+    });
+  }
   async readClip(
     document: string,
     voice: OfflineVoice,
@@ -257,12 +269,8 @@ export class OfflineRepository {
     if (!audio) return MISS;
     const clip = await this.files.read(audio);
     if (!clip) {
-      await this.catalog.finishDelete(
-        address.document,
-        address.voice,
-        address.key,
-      );
-      return { clip: null, dropped: true };
+      const { result, dropped } = await this.recheckMissing(address, (current) => this.files.read(current));
+      return { clip: result, dropped };
     }
     return { clip, dropped: false };
   }
@@ -288,12 +296,8 @@ export class OfflineRepository {
     );
     if (!audio) return false;
     if (!(await this.files.present(audio))) {
-      await this.catalog.finishDelete(
-        address.document,
-        address.voice,
-        address.key,
-      );
-      return false;
+      const { result } = await this.recheckMissing(address, (current) => this.files.present(current));
+      return result ?? false;
     }
     return true;
   }
