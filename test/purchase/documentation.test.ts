@@ -31,15 +31,14 @@ describe('support and release text disclose the Trial and Unlock (#223)', () => 
     expect(site).toMatch(/App Store[\s\S]*30 days[\s\S]*one-time/i);
   });
 
-  it('the listing draft states the free download, Trial and one-time purchase', () => {
+  it('the store description states the free download, Trial and one-time purchase', () => {
     expect(read('docs/release-to-app-store.md')).toContain('app-store-connect.md#metadata-and-review');
     const guide = read('docs/app-store-connect.md');
-    const start = guide.indexOf('### Store listing (draft');
-    expect(start).toBeGreaterThan(-1);
-    const draft = guide.slice(start);
-    expect(draft).not.toMatch(/OpenReader is free and open source/);
-    expect(draft).toContain('Free to download. Reading aloud is free for 30 days');
-    expect(draft).toContain('one-time in-app purchase');
+    const description = guide.match(/#### Description\s+```text\n([\s\S]*?)\n```/)?.[1];
+    expect(description).toBeDefined();
+    expect(description).not.toMatch(/OpenReader is free and open source/);
+    expect(description).toContain('OpenReader is free to download. Reading aloud is free for 30 days');
+    expect(description).toContain('one-time in-app purchase');
   });
 
   it('the first Play in the review template starts the Trial before Consent', () => {
@@ -50,3 +49,15 @@ describe('support and release text disclose the Trial and Unlock (#223)', () => 
     expect(step).toMatch(/Start Free Trial[\s\S]*Allow/);
   });
 });
+
+it.each(['README.md', 'site/index.html', 'site/privacy.html', 'docs/app-store-connect.md'])(
+  'lists supported formats and Kindle limits in %s (#580)', path => {
+    const text = read(path);
+    const intro = path === 'docs/app-store-connect.md' ? text.split('#### Description')[1] : text;
+    for (const term of ['EPUB', '.txt', 'Markdown', '.md', 'MOBI', 'AZW', 'AZW3', 'DRM-free', 'reflowable']) {
+      expect(intro).toContain(term);
+    }
+    expect(intro).toMatch(/\bAZW\b/);
+    if (path === 'docs/app-store-connect.md') expect(text).toContain('Books in the voice you choose');
+  },
+);
