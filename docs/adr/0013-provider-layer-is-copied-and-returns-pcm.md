@@ -64,12 +64,7 @@ that catches the rest.
 
 ## Consequences
 
-`core/wav.ts` comes across, though nothing in the app calls it. A WAV a
-Provider returns is recognised by its `RIFF`/`WAVE` header and handed to the
-decoder whole, as `encoded` bytes; the tests and the manual-test kit use the
-module to write `.wav` files. `wavDataLength()` walks RIFF chunks instead of
-assuming the data starts at offset 44 — it was written that way because macOS's
-`say` inserts a 4044-byte `FLLR` pad (#208).
+The Provider layer checks WAV replies with `hasEmptyWavData()` in `core/wav.ts` (#527). A file ending immediately after the `data` header has no samples. A zero size with bytes still following can be a streaming placeholder, so the decoder receives that WAV whole as `encoded` bytes. The check shares its RIFF chunk walk with `wavDataLength()`. The sample offset can differ from 44 because macOS's `say` inserts a 4044-byte `FLLR` pad (#208). The tests and the manual-test kit also use the module to write `.wav` files.
 
 ## Amendment (2026-09-25, #65): a 422 is a refusal of the format too
 
