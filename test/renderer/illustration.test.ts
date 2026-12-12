@@ -53,6 +53,27 @@ describe('opening an illustration', () => {
     expect(tapSvg('<g><image id="left" href="images/fig%201.jpg"/></g>')).toEqual([{ type: ILLUSTRATION_MESSAGE, src }]);
   });
 
+  // Red on the left, blue on the right. Rotating around the centre swaps them.
+  const strip = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4AWP4z8Dwn4Hh/38AD/kD/dtv74kAAAAASUVORK5CYII=';
+  const raster = '<image id="left" width="2" height="1" href="' + strip + '"/>';
+
+  it('keeps an ordinary embedded raster in its original format', () => {
+    expect(tapSvg(raster)).toEqual([{ type: ILLUSTRATION_MESSAGE, src: strip }]);
+  });
+
+  it.each([
+    ['image', raster.replace('<image ', '<image transform="rotate(180 1 0.5)" '), 'rotate(180 1 0.5)'],
+    ['group', '<g id="group" transform="rotate(180 1 0.5)">' + raster + '</g>', 'rotate(180 1 0.5)'],
+    ['style', raster.replace('<image ', '<image style="transform:rotate(180deg); transform-origin:center" '), 'rotate(180deg)'],
+  ])('preserves the %s rotation of a single embedded raster in the full-screen source (#562)', (_, picture, rotation) => {
+    const messages = tapSvg(picture);
+    expect(messages).toHaveLength(1);
+    expect(messages[0].type).toBe(ILLUSTRATION_MESSAGE);
+    const source = decodeURIComponent(messages[0].src);
+    expect(source).toContain(rotation);
+    expect(source).toContain(strip);
+  });
+
   it('opens the whole figure when both grouped panels are embedded', () => {
     const messages = tapSvg('<g><image id="left" href="data:image/png;base64,AA=="/></g><g><image id="right" href="data:image/png;base64,AQ=="/></g>');
     expect(messages).toHaveLength(1);

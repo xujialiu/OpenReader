@@ -2058,8 +2058,15 @@ ${PARAGRAPH_SPACING_SOURCE}
       while (picture.ownerSVGElement) picture = picture.ownerSVGElement;
       var images = picture.querySelectorAll('image');
       if (images.length === 1 && !picture.querySelector('path, text, rect, circle, ellipse, polygon, polyline, line, use')) {
-        src = new URL(images[0].href.baseVal, picture.baseURI).href;
-      } else {
+        var raster = images[0].href.baseVal;
+        // Unwrapping a rotated or mirrored image loses the orientation of the
+        // figure. An embedded raster can travel with its SVG transforms (#562).
+        var keepTransform = raster.toLowerCase().startsWith('data:image/') &&
+          (picture.hasAttribute('transform') || /transform/i.test(picture.getAttribute('style') || '') ||
+           picture.querySelector('[transform], [style*="transform" i]'));
+        if (!keepTransform) src = new URL(raster, picture.baseURI).href;
+      }
+      if (!src) {
         // A serialized SVG has no access to other files in the publication.
         var selfContained = Array.from(picture.querySelectorAll('image, use, feImage')).every(function (part) {
           var href = part.href.baseVal;
