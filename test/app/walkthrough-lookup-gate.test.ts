@@ -72,9 +72,9 @@ async function mount(variant: BuildVariant = 'debug', kept = true) {
       if (command.do === 'unbreakfetch') harness.unbreakFetch();
       if (command.do === 'watchfetch') harness.watchFetch(String(command.host));
       if (command.do === 'breakfetch') harness.breakFetch(String(command.host), Number(command.from));
-    });
-    harness.useHarnessCommands(() => {});
-    harness.useHarnessCommands(() => {});
+    }, 'shell');
+    harness.useHarnessCommands(() => {}, 'screen');
+    harness.useHarnessCommands(() => {}, 'reader');
     handle = useLookup(settings, reading, true, reading.pause, () => {});
     return null;
   };

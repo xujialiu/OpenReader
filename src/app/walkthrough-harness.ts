@@ -58,13 +58,18 @@ export function probeScript(code: string): string {
   );
 }
 
-export function useHarnessCommands(run: (command: HarnessCommand) => void): void {
+type HarnessTarget = 'shell' | 'screen' | 'reader' | 'illustration';
+// A new page must not replay the last command from the one it replaced.
+// Keep the sequence per target so a shell poll cannot consume a command
+// staged for a reader that has yet to mount. A new runtime starts fresh.
+const seenByTarget = new Map<HarnessTarget, number>();
+
+export function useHarnessCommands(run: (command: HarnessCommand) => void, target: HarnessTarget): void {
   const runRef = useRef(run);
   // Keep the poll below calling the latest handler, not the first render's.
   useEffect(() => {
     runRef.current = run;
   });
-  const seenRef = useRef(-1);
   useEffect(() => {
     if (!DEBUG_MODE) return;
     harnessPollers += 1;
@@ -74,8 +79,8 @@ export function useHarnessCommands(run: (command: HarnessCommand) => void): void
         if (!file.exists) return;
         const body = JSON.parse(file.textSync()) as HarnessCommand & { seq?: number };
         const seq = Number(body.seq ?? -1);
-        if (seq === seenRef.current) return;
-        seenRef.current = seq;
+        if (!Number.isFinite(seq) || seq === -1 || seq === seenByTarget.get(target)) return;
+        seenByTarget.set(target, seq);
         if (body.do === 'lookupgate') {
           // Shell, ReaderScreen and ReadingView poll the same file. This app-
           // runtime command is consumed once, not once per mounted reader.
@@ -95,7 +100,7 @@ export function useHarnessCommands(run: (command: HarnessCommand) => void): void
       harnessPollers -= 1;
       if (harnessPollers === 0) lookupGate?.restore('unmounted');
     };
-  }, []);
+  }, [target]);
 }
 
 let harnessPollers = 0;
