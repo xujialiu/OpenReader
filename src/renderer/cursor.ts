@@ -364,7 +364,9 @@ export function reportedPlaces(blocks: readonly ReportedBlock[]): PlaceReader<Pl
  * finished (ADR 0077).
  */
 export function canonicalCfi(cfi: string): string {
-  return cfi.replace(/\[[^\]]*\]/g, '');
+  // epub.js writes IDs such as x[1] verbatim. Only the bracket at the
+  // end of a step closes the assertion, including before the spine break.
+  return cfi.replace(/\[.*?\](?=\/|!|:|,|\)$|$)/g, '');
 }
 
 /**

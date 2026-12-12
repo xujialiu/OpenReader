@@ -148,3 +148,9 @@ describe('positions in generated reading copies', () => {
     expect(position.anchor).toEqual(source.position!.anchor);
   });
 });
+
+it('removes the entire ID assertion on each element step before upload (#531)', () => {
+  const position = readingPositionAt(createLocator('epub', 'epubcfi(/6/2[c0]!/4/2[x[1]]/6[y]z]/4[last])'),
+    'The passage.', 0, 12, { at: 1, device: 'phone' });
+  expect(itemsOf([entry(A, { position })], 'phone')[0].locator).toBe('epubcfi(/6/2!/4/2/6/4)');
+});

@@ -95,3 +95,11 @@ describe('every occurrence can be the stored one (#283)', () => {
     expect(resolveResume(stored, segmentDocument([block], 'en'), [block], { spine: 1, reported: new Set([0]) })).toMatchObject({ outcome: 'lost', why: 'ambiguous' });
   });
 });
+
+it.each(['x]', 'x[1]', 'x]a', 'x^]a'])('resolves a peer locator at a repeated paragraph with element ID %s (#531)', id => {
+  const blocks = ['epubcfi(/6/2[c0]!/4/2)', `epubcfi(/6/2[c0]!/4/4[${id}])`].map((cfi, index): ReportedBlock =>
+    ({ cfi, text: 'A repeated word.', id: '0.' + index, role: 'paragraph', section: 's.xhtml', sectionIndex: 0 }));
+  const saved = readingPlaceAt(createLocator('epub', 'epubcfi(/6/2!/4/4)'), blocks[1].text, 0, blocks[1].text.length);
+  expect(resolveResume(saved, segmentDocument(blocks, 'en'), blocks, { spine: 1, reported: new Set([0]) }))
+    .toMatchObject({ outcome: 'resumed', utterance: 1, agreement: 'exact' });
+});
