@@ -579,7 +579,10 @@ export function ChoiceMenu<T extends string | number>({ label, choices, chosen, 
           as its visible label, including wrapped text and live size changes. */}
       <View style={{ opacity: 0 }} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
         onLayout={(event) => setHeight(event.nativeEvent.layout.height)}>{children}</View>
-      <Host style={[StyleSheet.absoluteFill, { height }]}>
+      {/* The scroll container handles the screen and keyboard insets. If
+          SwiftUI applies them again inside each measured row, its label
+          stays at the navigation edge while the row scrolls away (#563). */}
+      <Host ignoreSafeArea="all" style={[StyleSheet.absoluteFill, { height }]}>
       <Menu
         label={<RNHostView><View style={styles.menuRow} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">{children}</View></RNHostView>}
         modifiers={[nativeDisabled(disabled), menuOrder('fixed'), accessibilityElement('ignore'), accessibilityLabel(current ? `${label}, ${current}` : label), accessibilityAddTraits(['isButton'])]}

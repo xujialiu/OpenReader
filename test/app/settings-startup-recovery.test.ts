@@ -2,7 +2,10 @@ import { createElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import type { Shell } from '../../src/app/routes';
+import { ProviderScreen } from '../../src/app/provider-screen';
+import { SyncScreen } from '../../src/app/sync-screen';
+import { flushProviderEdits } from '../../src/app/provider-edits';
+import type { ScreenProps, Shell } from '../../src/app/routes';
 import { DEFAULT_SETTINGS, type AppSettings } from '../../src/app/settings';
 import { readSettings, writeSettings } from '../../src/app/settings-storage';
 import { OpenReader } from '../../src/app/shell';
@@ -35,8 +38,19 @@ vi.mock('../../modules/open-reader-offline', () => ({
 }));
 
 let shell: Shell;
+let detail: 'provider' | 'sync' | undefined;
+const writeCredential = vi.hoisted(() => vi.fn(async () => ({ outcome: 'done' })));
+const credentials = vi.hoisted(() => ({ read: async () => ({ outcome: 'found', secret: 'synthetic' }) }));
 vi.mock('../../src/app/routes', () => ({
-  ShellContext: { Provider: ({ value }: { value: Shell }) => { shell = value; return null; } },
+  useShell: () => shell,
+  ShellContext: { Provider: ({ value }: { value: Shell }) => {
+    shell = value;
+    if (detail === 'sync') return createElement(SyncScreen);
+    if (detail === 'provider') return createElement(ProviderScreen, {
+      route: { params: { id: 'compatible' } }, navigation: { setOptions: vi.fn() },
+    } as unknown as ScreenProps<'Provider'>);
+    return null;
+  } },
   navigationRef: {},
 }));
 const alert = vi.hoisted(() => vi.fn());
@@ -44,13 +58,15 @@ vi.mock('react-native', () => ({
   Alert: { alert }, Appearance: { setColorScheme() {} }, AppState: { addEventListener: () => ({ remove() {} }) },
   useColorScheme: () => 'light', useWindowDimensions: () => ({ fontScale: 1 }),
 }));
-vi.mock('@react-navigation/native', () => ({ DarkTheme: { colors: {} }, DefaultTheme: { colors: {} }, NavigationContainer: 'Navigation' }));
+vi.mock('@react-navigation/native', () => ({ useFocusEffect: () => {}, DarkTheme: { colors: {} }, DefaultTheme: { colors: {} }, NavigationContainer: 'Navigation' }));
 vi.mock('@react-navigation/native-stack', () => ({ createNativeStackNavigator: () => ({ Navigator: 'Stack', Screen: 'Screen' }) }));
 vi.mock('@epubjs-react-native/core', () => ({ ReaderProvider: 'ReaderProvider' }));
 vi.mock('expo-status-bar', () => ({ StatusBar: 'StatusBar' }));
 vi.mock('react-native-safe-area-context', () => ({ SafeAreaProvider: 'SafeAreaProvider' }));
 vi.mock('react-native-teleport', () => ({ PortalProvider: 'PortalProvider' }));
 vi.mock('../../src/app/controls', () => ({
+  ActionRow: 'ActionRow', FieldRow: 'FieldRow', SettingsGroup: 'SettingsGroup', SettingsPage: 'SettingsPage',
+  Footnote: 'Footnote', SwitchRow: 'SwitchRow', HeaderButton: 'HeaderButton', ValueRow: 'ValueRow',
   AccentContext: { Provider: 'Accent' }, SchemeContext: { Provider: 'Scheme' },
   PALETTE: { dark: {}, light: {} }, SETTINGS_SURFACE: { dark: {}, light: {} },
 }));
@@ -64,7 +80,11 @@ vi.mock('../../src/app/consent-alert', () => ({ askWithAlert: vi.fn() }));
 vi.mock('../../src/app/opened-document', () => ({ useHandedOverDocuments() {} }));
 vi.mock('../../src/app/import-document', () => ({ importDocument: vi.fn() }));
 vi.mock('../../src/app/walkthrough-harness', () => ({ useHarnessCommands() {} }));
-vi.mock('../../src/keys/store', () => ({ readProviderKey: vi.fn(), saveProviderKey: vi.fn() }));
+vi.mock('../../src/keys/store', () => ({
+  readProviderKey: credentials.read, saveProviderKey: writeCredential, forgetProviderKey: writeCredential,
+  readGatewayHeaders: credentials.read, saveGatewayHeaders: writeCredential, forgetGatewayHeaders: writeCredential,
+  readSyncPassword: credentials.read, saveSyncPassword: writeCredential, forgetSyncPassword: writeCredential,
+}));
 vi.mock('../../src/app/purchase-setup', () => ({ startPurchases() {} }));
 vi.mock('../../src/app/purchase-ui', () => ({ purchaseScreen: () => null }));
 vi.mock('../../src/offline/runtime', () => ({ configureDownloads() {}, nameDocuments() {}, startDownloads() {} }));
@@ -75,8 +95,6 @@ vi.mock('../../src/app/library-screen', () => ({ LibraryScreen: 'Library' }));
 vi.mock('../../src/app/settings-screen', () => ({ SettingsScreen: 'Settings' }));
 vi.mock('../../src/app/general-screen', () => ({ GeneralScreen: 'General' }));
 vi.mock('../../src/app/translation-screen', () => ({ TranslationScreen: 'Translation' }));
-vi.mock('../../src/app/sync-screen', () => ({ SyncScreen: 'Sync' }));
-vi.mock('../../src/app/provider-screen', () => ({ ProviderScreen: 'Provider' }));
 vi.mock('../../src/app/providers-screen', () => ({ ProvidersScreen: 'Providers' }));
 vi.mock('../../src/app/acknowledgements-screen', () => ({
   AcknowledgementScreen: 'Acknowledgement', AcknowledgementsScreen: 'Acknowledgements',
@@ -96,6 +114,8 @@ async function launch() {
   await act(async () => { tree = create(createElement(OpenReader)); });
 }
 beforeEach(() => {
+  detail = undefined;
+  writeCredential.mockClear();
   alert.mockClear();
   disk.unreadable = true;
   disk.hidden = false;
@@ -180,4 +200,44 @@ it('allows the first settings change when the file is absent', async () => {
   disk.unreadable = false;
   await act(async () => shell.setSettings({ ...shell.settings, theme: 'light' }));
   expect(readSettings()).toEqual({ ...DEFAULT_SETTINGS, theme: 'light' });
+});
+
+it.each(['provider', 'sync'] as const)('protects locked %s credentials during a refused settings read and on recovery (#558)', async page => {
+  disk.unreadable = false;
+  writeSettings({ ...saved, enabledProviders: ['compatible'] });
+  const original = disk.text;
+  disk.unreadable = true;
+  await launch();
+  async function visit(target?: typeof page) {
+    detail = target;
+    await act(async () => { tree!.update(createElement(OpenReader)); });
+  }
+  const fields = () => tree!.root.findAll(node => String(node.type) === 'FieldRow'
+    && ['API key', 'Extra headers', 'Password'].includes(node.props.label));
+  async function tryClear() {
+    expect(fields()).toHaveLength(page === 'provider' ? 2 : 1);
+    await act(async () => {
+      for (const field of fields()) if (field.props.editable) field.props.onChangeText('');
+      await flushProviderEdits('compatible');
+    });
+  }
+  await visit(page);
+  await tryClear();
+  expect(writeCredential).not.toHaveBeenCalled();
+  expect(tree!.root.find(node => String(node.type) === 'SwitchRow').props.disabled).toBe(true);
+
+  await visit();
+  disk.unreadable = false;
+  await visit(page);
+  expect(shell.settings.enabledProviders).toEqual(['compatible']);
+  expect(shell.settings.sync.enabled).toBe(true);
+  expect(disk.text).toBe(original);
+  await tryClear();
+  expect(writeCredential).not.toHaveBeenCalled();
+
+  await act(async () => shell.setSettings(previous => ({
+    ...previous, enabledProviders: [], sync: { ...previous.sync, enabled: false },
+  })));
+  await tryClear();
+  expect(writeCredential).toHaveBeenCalledTimes(fields().length);
 });

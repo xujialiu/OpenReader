@@ -50,11 +50,13 @@ function SecretField({ id, label, secret, locked, placeholder, onEdit, onError }
 
 export function ProviderScreen({ route, navigation }: ScreenProps<'Provider'>) {
   const { id } = route.params;
-  const { settings, setSettings } = useShell();
+  const { settings, setSettings, retrySettingsRead } = useShell();
+  useEffect(() => { retrySettingsRead?.(); }, [retrySettingsRead]);
   const connection = useProviderConnection(id);
   useFocusEffect(useCallback(() => connection.clearNote, [connection.clearNote]));
   const key = useProviderKey(id), headers = useGatewayHeaders(id);
-  const locked = connection.enabled || connection.busy;
+  const checkingUnavailable = connection.busy || !!retrySettingsRead;
+  const locked = connection.enabled || checkingUnavailable;
   // The first edit can recover settings that were unreadable at startup (#558).
   const editConfiguration = (edit: (previous: AppSettings) => AppSettings) =>
     setSettings((previous) => previous.enabledProviders.includes(id) ? previous : edit(previous));
@@ -89,9 +91,9 @@ export function ProviderScreen({ route, navigation }: ScreenProps<'Provider'>) {
     <SettingsGroup footer={connection.note
       ? <Footnote attention={connection.note !== 'Connection successful'}>{connection.note}</Footnote> : undefined}>
       <SwitchRow label="Enabled" accessibilityLabel={`Enable ${PROVIDER_LABELS[id]}`} value={connection.enabled}
-        disabled={connection.busy} onChange={connection.toggle}
+        disabled={checkingUnavailable} onChange={connection.toggle}
         note={connection.busy ? 'Testing…' : connection.enabled ? 'Turn off to edit.' : undefined} />
-      <ActionRow label="Test connection" disabled={connection.busy} onPress={() => void connection.test()} />
+      <ActionRow label="Test connection" disabled={checkingUnavailable} onPress={() => void connection.test()} />
     </SettingsGroup>
     <SettingsGroup footer={<>
       {failures.map((line) => <Footnote key={line} attention>{line}</Footnote>)}

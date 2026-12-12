@@ -84,6 +84,8 @@ export const navigationRef = createNavigationContainerRef<RootStackParamList>();
  */
 export interface Shell {
   settings: AppSettings;
+  /** Present while settings are fallback values and saved credential locks are unknown. */
+  retrySettingsRead?: () => void;
   setSettings(next: AppSettings | ((previous: AppSettings) => AppSettings)): void;
   library: Library;
   /**

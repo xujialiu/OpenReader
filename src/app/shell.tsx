@@ -92,15 +92,28 @@ function rebaseSettingsEdit<T>(shown: T, edited: T, saved: T): T {
   return edited;
 }
 
+function loadSettings(): AppSettings | null {
+  try { return readSettings(); } catch {
+    Alert.alert('Settings could not be loaded', 'The settings file could not be read. Check device storage before editing settings.');
+    return null;
+  }
+}
+
 export function OpenReader() {
-  const [loaded, updateSettings] = useState<AppSettings | null>(() => {
-    try { return readSettings(); } catch {
-      Alert.alert('Settings could not be loaded', 'The settings file could not be read. Check device storage before editing settings.');
-      return null;
-    }
-  });
+  const [loaded, updateSettings] = useState(loadSettings);
   const settings = loaded ?? DEFAULT_SETTINGS;
   const settingsRef = useRef(loaded);
+  // A Keychain edit does not go through setSettings. Recover the real lock
+  // first, without writing back any of the defaults displayed at startup.
+  const retryRead = useCallback(() => {
+    if (settingsRef.current !== null) return;
+    const restored = loadSettings();
+    if (restored !== null) {
+      settingsRef.current = restored;
+      updateSettings(restored);
+    }
+  }, []);
+  const retrySettingsRead = loaded === null ? retryRead : undefined;
   const setSettings = useCallback<Shell['setSettings']>((next) => {
     let value: AppSettings;
     try {
@@ -180,8 +193,8 @@ export function OpenReader() {
     if (provider) setSecretRevisions((was) => ({ ...was, [provider]: (was[provider] ?? 0) + 1 }));
   }, []);
   const shell = useMemo<Shell>(
-    () => ({ settings, setSettings, library, secretsWritten, secretRevisions, noteSecretWritten, sync, syncLast }),
-    [settings, setSettings, library, secretsWritten, secretRevisions, noteSecretWritten, sync, syncLast],
+    () => ({ settings, setSettings, retrySettingsRead, library, secretsWritten, secretRevisions, noteSecretWritten, sync, syncLast }),
+    [settings, setSettings, retrySettingsRead, library, secretsWritten, secretRevisions, noteSecretWritten, sync, syncLast],
   );
 
   // WALKTHROUGH-HARNESS
