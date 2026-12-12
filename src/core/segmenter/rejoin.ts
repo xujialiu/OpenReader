@@ -120,6 +120,8 @@ export interface Block {
    * of trouble that this layer is not the place to fix.
    */
   section?: string;
+  /** The position in reading order. Several spine items may share the same href (#557). */
+  sectionIndex?: number;
   /**
    * Which list item, definition-list entry or table cell of its section the
    * Block sits in, numbered by the page; absent outside one. Two Blocks whose
@@ -260,7 +262,7 @@ const HAS_LETTER = /\p{L}/u;
 
 function joins(a: Block, b: Block): boolean {
   if ((a.role ?? 'paragraph') !== 'paragraph' || (b.role ?? 'paragraph') !== 'paragraph') return false;
-  if (a.section !== b.section) return false;
+  if (a.section !== b.section || a.sectionIndex !== b.sectionIndex) return false;
   if ((a.item ?? null) !== (b.item ?? null)) return false;
   // A Block with no letter in it is not the first half of a sentence. It is a
   // page number, a figure number, a bullet — and it has no terminator either, so

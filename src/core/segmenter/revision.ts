@@ -11,5 +11,6 @@
  * 5: German inward-facing guillemets keep the closing mark with the dialogue (#475).
  * 6: skip formatting whitespace after a floated English initial (#484).
  * 7: keep paragraph boundaries after quoted or bracketed sentence ends (#550).
+ * 8: keep separate spine items apart even when their href repeats (#557).
  */
-export const SEGMENTATION = 7;
+export const SEGMENTATION = 8;
