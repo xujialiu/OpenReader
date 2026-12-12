@@ -98,8 +98,8 @@ function VoicePicker({ settings, lists, onChoose, pending, error }: Omit<VoiceSh
   const voiceChoices = useMemo(() => shown.map((voice) => ({ value: voice.id, label: voice.label })), [shown]);
 
   /**
-   * Opening the sheet asks the Provider in use for its Voices, if its list is not
-   * already held.
+   * Opening the sheet asks the Provider in use for its Voices if no choices
+   * are held. A silent startup answer with no Voices needs a retry too (#554).
    *
    * Usually it is: every enabled Provider is asked when the app starts (#24),
    * because waiting on the first tap of every fresh start was the price of the
@@ -113,7 +113,7 @@ function VoicePicker({ settings, lists, onChoose, pending, error }: Omit<VoiceSh
     askRef.current = lists;
   }, [lists]);
   useEffect(() => {
-    if (askRef.current.enabled?.includes(looking) && !askRef.current.voicesOf(looking)) askRef.current.ask(looking);
+    if (askRef.current.enabled?.includes(looking) && !askRef.current.voicesOf(looking)?.length) askRef.current.ask(looking);
     // On mount, which is on opening, and on choosing another Provider. Through a
     // ref because `lists` is a fresh object every render and depending on it
     // would ask again on every one of them.
@@ -134,8 +134,8 @@ function VoicePicker({ settings, lists, onChoose, pending, error }: Omit<VoiceSh
             onChoose={(provider) => {
               setLooking(provider);
               setLocale(null);
-              // Choosing the Provider already shown asks again when its list failed.
-              if (!lists.voicesOf(provider)) lists.ask(provider);
+              // Only reselecting the same Provider skips the effect above.
+              if (provider === looking && !lists.voicesOf(provider)?.length) lists.ask(provider);
             }}
           />
           {levels.length > 0 && open !== null ? (
