@@ -831,6 +831,7 @@ function isReportedBlock(value: unknown): value is ReportedBlock {
     typeof value.text === 'string' &&
     (value.role === 'paragraph' || value.role === 'heading' || value.role === 'other') &&
     (value.item === undefined || isIndex(value.item)) &&
+    (value.dropCapEnd === undefined || (isIndex(value.dropCapEnd) && value.dropCapEnd > 0 && value.dropCapEnd <= value.text.length)) &&
     (value.lineBreaks === undefined || validLineBreaks(value.lineBreaks, value.text.length)) &&
     typeof value.section === 'string' &&
     isIndex(value.sectionIndex) &&

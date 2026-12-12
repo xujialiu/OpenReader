@@ -60,8 +60,8 @@ export interface Utterance {
   text: string;
   /**
    * Where the text came from. One span for almost every utterance; more than
-   * one only where the repair layer put back a sentence the document's markup
-   * had cut (see rejoin.ts), in which case the highlight is drawn as one
+   * one where the repair layer put back a sentence or a word the document's
+   * markup had cut, in which case the highlight is drawn as one
    * highlight over several `Range`s — which is what the CSS Custom Highlight
    * API takes.
    *
@@ -117,12 +117,59 @@ export function segmentBlocks(blocks: readonly Block[], language: string, option
     const split = lines
       ? () => [lines[0], ...lines.slice(1).flatMap((line) => splitSentences(language, line))]
       : splitSentences;
-    for (const span of sentenceSpans(run.text, language, split, { maxLength })) {
-      const text = run.text.slice(span.start, span.end);
-      utterances.push({ text, spans: spansIn(run, blocks, span), speakable: isSpeakable(text) });
+    // Repair before splitting. Two source newlines between the initial
+    // and an italic continuation can otherwise end the sentence at one letter.
+    const gap = !lines && dropCapGap(blocks[run.blocks[0]], language);
+    const spoken = gap ? run.text.slice(0, gap.start) + run.text.slice(gap.end) : run.text;
+    for (const span of sentenceSpans(spoken, language, split, { maxLength })) {
+      const text = spoken.slice(span.start, span.end);
+      const spans = gap ? spansAroundGap(run, blocks, span, gap) : spansIn(run, blocks, span);
+      utterances.push({ text, spans, speakable: isSpeakable(text) });
     }
   }
   return utterances;
+}
+
+// A, I and the vocative O can stand alone in English. In particular a
+// plausible combined word is insufficient evidence ("A sign", "A long").
+// Accept only familiar continuations with no ordinary standalone reading.
+const CLEAR_OPENINGS = new Set([
+  'An', 'And', 'As', 'At', 'All', 'Also', 'After', 'According', 'Against',
+  'Already', 'Although', 'Always', 'Another', 'Any', 'Anyone', 'Anything', 'Ask',
+  'If', 'In', 'Is', 'It', 'Imagine', 'Instead', 'Inside', 'Indeed', 'Into', 'Inherent', 'Instinctively',
+  'Of', 'On', 'One', 'Only', 'Other', 'Or', 'Our', 'Out', 'Over', 'Opinions', 'Obstacles',
+]);
+
+/** Only the opening Block can start with a capital in a rejoined run. */
+function dropCapGap(block: Block, language: string): Span | undefined {
+  const start = block.dropCapEnd;
+  if (!start || !/^(?:en|eng)(?:$|[-_])/i.test(language.trim())) return;
+  const initial = block.text[start - 1];
+  if (!/^[A-Z]$/.test(initial)) return;
+  const match = /^([ \t\r\n]+)([a-z]+|['’](?:ll|ve|d|m))\b/.exec(block.text.slice(start));
+  if (!match) return;
+  const [, space, rest] = match;
+  const end = start + space.length;
+  if (block.lineBreaks?.some(at => at >= start && at <= end)) return;
+  if (/^['’]/.test(rest)) {
+    if (initial !== 'I') return;
+  } else if (/^[AIO]$/.test(initial) && !CLEAR_OPENINGS.has(initial + rest)) return;
+  return { start, end };
+}
+
+/** The original Block, including the space, still owns every DOM offset.
+ * Map each side of the skipped space separately. A later sentence shifts
+ * by the space's length but still starts at offset zero in its own text. */
+function spansAroundGap(run: BlockRun, blocks: readonly Block[], span: Span, gap: Span): UtteranceSpan[] {
+  if (span.end <= gap.start) return spansIn(run, blocks, span);
+  const skipped = gap.end - gap.start;
+  const after = spansIn(run, blocks, {
+    start: Math.max(span.start, gap.start) + skipped,
+    end: span.end + skipped,
+  });
+  if (span.start >= gap.start) return after;
+  for (const part of after) part.textOffset += gap.start - span.start;
+  return [...spansIn(run, blocks, { start: span.start, end: gap.start }), ...after];
 }
 
 /**

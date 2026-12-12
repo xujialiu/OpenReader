@@ -76,6 +76,15 @@ describe('withSection', () => {
     expect(withSection(cells, report('table-cell'))).toBe(cells);
   });
 
+  it('refreshes identical text when reflow changes a floated initial (#484)', () => {
+    const first = withSection(EMPTY_BLOCKS, message(0, ['T his.']));
+    const floated = message(0, ['T his.']);
+    floated.blocks[0].dropCapEnd = 1;
+    const updated = withSection(first, floated);
+    expect(segmentDocument(updated.blocks, 'en')[0].text).toBe('This.');
+    expect(withSection(updated, floated)).toBe(updated);
+  });
+
   it('refreshes identical text when the explicit breaks move', () => {
     const first = message(0, ['a b c']);
     first.blocks[0].lineBreaks = [1, 3];

@@ -135,8 +135,9 @@ export const HIGHLIGHTER = '__openReaderHighlighter';
  * 4 keeps a wrapped drop cap inside its word (#263).
  * 5 recognizes Blocks and Contents anchors inside headings (#262, #275).
  * 6 omits hidden line breaks from the text (#473).
+ * 7 reports the end of a floated paragraph initial (#484).
  */
-export const BLOCK_WALK = 6;
+export const BLOCK_WALK = 7;
 
 /**
  * The fonts **Appearance** offers, as the owner reads them and as CSS names
@@ -1543,7 +1544,15 @@ ${constants}
         }
         /* A float or an atomic inline box lays out its own contents. */
         var innerLine = positioned || display.indexOf('inline-') === 0 ? node : line;
+        // A floated capital can be followed by source indentation inside its
+        // word (#484). Report the boundary without changing any DOM offsets.
+        var initial = positioned && style.cssFloat && style.cssFloat !== 'none' &&
+          (!open || /^\\s*["'“‘(]?$/.test(open.text)) &&
+          /^(P|DIV|BLOCKQUOTE)$/.test(owner.tagName.toUpperCase()) && !headingOf(owner);
         for (i = 0; i < children.length; i++) visit(children[i], owner, item, innerLine);
+        if (initial && open && open.element === owner && /^\\s*["'“‘(]?[A-Z]$/.test(open.text)) {
+          open.dropCapEnd = open.text.length;
+        }
         return;
       }
       close();
@@ -1765,7 +1774,7 @@ ${constants}
       });
       post({type:'openreader:offline-section', token:token, index:index, total:book.spine.length,
         language:String(book.package.metadata.language || '').trim() || 'en', points:points,
-        blocks:found.map(function(b) { return {text:b.text, role:roleOf(b.element), section:section.href, item:itemOf(b), lineBreaks:b.lineBreaks}; })});
+        blocks:found.map(function(b) { return {text:b.text, role:roleOf(b.element), section:section.href, item:itemOf(b), lineBreaks:b.lineBreaks, dropCapEnd:b.dropCapEnd}; })});
     } catch (error) { post({type:'openreader:offline-error', token:token, detail:String(error)}); }
   };
 
@@ -2301,6 +2310,7 @@ ${PARAGRAPH_SPACING_SOURCE}
         item: itemOf(found[i]),
         images: found[i].images,
         lineBreaks: found[i].lineBreaks,
+        dropCapEnd: found[i].dropCapEnd,
         section: href,
         sectionIndex: index,
         cfi: cfi

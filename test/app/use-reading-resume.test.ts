@@ -520,6 +520,25 @@ describe('a section reported above the reading (#46)', () => {
   const READY: AppSettings = { ...DEFAULT_SETTINGS, provider: 'local', enabledProviders: ['local'], voice: 'af_bella' };
   const RENUMBERED = /renumbered/;
 
+  it('saves the whole source quotation when a drop cap splits the word into two spans (#484)', async () => {
+    const m = mount({ settings: READY, spine: CHAPTERS });
+    await m.up();
+    try {
+      const opening = 'T\n his is important.';
+      const selected = blocks(5, [opening + ' Again.']);
+      selected[0].dropCapEnd = 1;
+      await m.report(selected, 5);
+      await m.press(reading => reading.seekTo(0));
+      await m.press(reading => reading.play());
+      const engine = engines.built[0];
+      await m.press(() => engine.deps.clock.onClip({ utterance: 0, words: null, duration: 1, rate: 1 }));
+      expect(m.reading.readingPosition()).toEqual(
+        readingPlaceAt(createLocator('epub', 'epubcfi(/6/12!/4/2)'), selected[0].text, 0, opening.length));
+    } finally {
+      await m.down();
+    }
+  });
+
   it.each(['Interlude.', 'Another heading.'])('keeps the selected locator when an earlier chapter reports “%s” (#454)', async (heading) => {
     const m = mount({ settings: READY, spine: CHAPTERS });
     await m.up();
