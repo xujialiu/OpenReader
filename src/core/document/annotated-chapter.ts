@@ -53,7 +53,39 @@ function endpoint(root: Element, path: string) {
 }
 
 type Slice = { start: number; end: number; mark: SavedHighlight };
-type Note = { id: string; reference: string; number: number; before: Element | null };
+type Note = { id: string; reference: string; number: number; parent: Element; before: Node | null };
+
+const noteContainers = new Set(['body', 'section', 'article', 'main', 'aside', 'blockquote', 'div', 'li', 'dd', 'td', 'th']);
+
+/** Keep block Notes out of phrasing content, list children and table structure (#496). */
+function notePosition(body: Element, boundary: Element | undefined, last: number, order: Map<Node, number>) {
+  let before = boundary;
+  while (before?.parentElement && before !== body) {
+    const parent = before.parentElement;
+    // An empty anchor at the start of the next heading belongs with that heading.
+    if (parent !== body && order.get(parent) === order.get(before)) {
+      before = parent;
+      continue;
+    }
+    const termGroup = parent.localName === 'div' && parent.parentElement?.localName === 'dl';
+    if (noteContainers.has(parent.localName ?? '') && !termGroup) {
+      // Two passages can share a paragraph. Never put the Note ahead of its reference.
+      return { parent, before: order.get(before)! > last ? before : before.nextSibling };
+    }
+    // A boundary between items, cells or rows ends the preceding item's content.
+    let previous: Node | null = before.previousSibling;
+    while (previous) {
+      if (previous.nodeType !== 1) previous = previous.previousSibling;
+      else if (['tr', 'thead', 'tbody', 'tfoot'].includes(previous.localName ?? '')) previous = previous.lastChild;
+      else break;
+    }
+    if (previous && ['li', 'dd', 'td', 'th'].includes(previous.localName ?? '')) {
+      return { parent: previous as Element, before: null };
+    }
+    before = parent;
+  }
+  return { parent: body, before: null };
+}
 
 /** Resolve every CFI on the unmodified DOM before adding any inline elements. */
 export function annotateChapter(source: string, marks: SavedHighlight[], fragments: string[], epub3: boolean): string {
@@ -104,8 +136,9 @@ export function annotateChapter(source: string, marks: SavedHighlight[], fragmen
     }
     if (!lastPart || parts.join('').trim() !== (mark.rangeText ?? mark.text)) return unresolved();
     if (mark.note) {
+      const boundary = boundaries.find(el => order.get(el)! > last);
       const note = { id: allocate('openreader-note-' + mark.id), reference: allocate('openreader-ref-' + mark.id),
-        number: notes.size + 1, before: boundaries.find(el => order.get(el)! > last) ?? null };
+        number: notes.size + 1, ...notePosition(body, boundary, last, order) };
       notes.set(mark.id, note);
       const positions = endings.get(lastPart.node) ?? new Map<number, Note[]>();
       positions.set(lastPart.end, [...(positions.get(lastPart.end) ?? []), note]);
@@ -113,6 +146,23 @@ export function annotateChapter(source: string, marks: SavedHighlight[], fragmen
     }
   }
   function element(name: string) { return doc.createElementNS(body.namespaceURI ?? XHTML, name); }
+  // A Note's insertion point can itself be a text node replaced by an inline mark.
+  for (const mark of marks) {
+    const note = notes.get(mark.id);
+    if (!note) continue;
+    const aside = element(epub3 ? 'aside' : 'div');
+    aside.setAttribute('id', note.id);
+    if (epub3) aside.setAttributeNS(EPUB, 'epub:type', 'footnote');
+    const back = element('a');
+    back.setAttribute('href', '#' + note.reference);
+    back.textContent = note.number + ' ↩';
+    aside.appendChild(back);
+    const writing = element('p');
+    writing.setAttribute('style', 'white-space:pre-wrap');
+    writing.textContent = mark.note!;
+    aside.appendChild(writing);
+    note.parent.insertBefore(aside, note.before);
+  }
   for (const [node, segments] of slices) {
     const parent = node.parentNode!;
     const cuts = [...new Set([0, node.length, ...segments.flatMap(s => [s.start, s.end])])].sort((a, b) => a - b);
@@ -143,30 +193,6 @@ export function annotateChapter(source: string, marks: SavedHighlight[], fragmen
       }
     }
     parent.removeChild(node);
-  }
-  for (const mark of marks) {
-    const note = notes.get(mark.id);
-    if (!note) continue;
-    const aside = element(epub3 ? 'aside' : 'div');
-    aside.setAttribute('id', note.id);
-    if (epub3) aside.setAttributeNS(EPUB, 'epub:type', 'footnote');
-    const back = element('a');
-    back.setAttribute('href', '#' + note.reference);
-    back.textContent = note.number + ' ↩';
-    aside.appendChild(back);
-    const writing = element('p');
-    writing.setAttribute('style', 'white-space:pre-wrap');
-    writing.textContent = mark.note!;
-    aside.appendChild(writing);
-    // A Contents target can be an empty anchor inside the next chapter heading.
-    let before: Node | null = note.before;
-    while (before?.parentNode && before.parentNode !== body &&
-      order.get(before.parentNode) === order.get(before)) before = before.parentNode;
-    if (before) {
-      while (before.parentNode && ['p', 'a', 'span', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'].includes(before.parentNode.localName ?? ''))
-        before = before.parentNode;
-      before.parentNode!.insertBefore(aside, before);
-    } else body.appendChild(aside);
   }
   return new XMLSerializer().serializeToString(doc);
 }
