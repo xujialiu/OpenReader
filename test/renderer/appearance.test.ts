@@ -134,16 +134,19 @@ describe('Appearance as a stylesheet', () => {
     const fonts = [null, ...READING_FONTS.map((font) => font.id)];
     const alignments = new Set([aligned('start'), aligned('justify')].flatMap(rule => rule.trimEnd().split('\n')));
     const marginRules = new Set(MARGINS.map((points) => margined(points).trimEnd()));
+    const checked = new Set<string>();
     for (const font of fonts) {
       for (const size of FONT_SIZES) {
         for (const margins of MARGINS) {
           for (const textAlignment of TEXT_ALIGNMENTS) {
             for (const bodyTextSize of [16, 12, 10, 20, 32, 4, 100, Number.NaN]) {
               const css = appearanceCss({ ...DEFAULT_APPEARANCE, font, size, margins, lineSpacing: 'original', removeBookIndents: false, textAlignment, highlight: DEFAULT_HIGHLIGHT_COLOURS }, bodyTextSize);
-              expect(css).not.toMatch(/user-select|touch-callout|::highlight/);
-              // And only the properties there are, each in a rule of its own, the
-              // alignment exactly one of its two rules and the Margins one of theirs.
-              for (const declaration of css.split('\n').filter(Boolean)) {
+              // Generate every combination, but run the same assertions only
+              // once per distinct line. No forbidden token spans lines (#544).
+              for (const declaration of css.split('\n')) {
+                if (!declaration || checked.has(declaration)) continue;
+                checked.add(declaration);
+                expect(declaration).not.toMatch(/user-select|touch-callout|::highlight/);
                 if (declaration.includes('text-align:')) {
                   expect(alignments.has(declaration)).toBe(true);
                   continue;
