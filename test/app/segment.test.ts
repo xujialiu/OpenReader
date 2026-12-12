@@ -7,10 +7,12 @@ import {
   documentLanguage,
   firstUtteranceOfSection,
   outOfTextSentence,
+  readingExtent,
   readingFromRow,
   samePrefix,
   segmentDocument,
 } from '../../src/app/segment';
+import { sectionChapters } from '../../src/offline/model';
 
 /**
  * The splitter is bound here and nowhere else (ADR 0006), and the app segments
@@ -303,6 +305,22 @@ describe('firstUtteranceOfSection', () => {
     // read; the owner's book has thirteen of them. The page still moves there.
     expect(firstUtteranceOfSection(utterances, sectioned, 1)).toBeNull();
     expect(firstUtteranceOfSection([], sectioned, 3)).toBeNull();
+  });
+
+  it.each([1, 2])('keeps a repeated href at spine index %i separate from index zero (#557)', (later) => {
+    // A repeated verse can appear again before the intervening section reports.
+    const verse = (index: number) => section(index, 'over the hill').map((block) => ({ ...block, section: 'verse.xhtml' }));
+    const blocks = [...verse(0), ...verse(later)];
+    const read = segmentDocument(blocks, 'en');
+    const downloaded = blocks.flatMap((block) =>
+      sectionChapters(block.sectionIndex, [block], [], 'en').flatMap((chapter) => chapter.texts),
+    );
+    expect(downloaded).toEqual(['over the hill', 'over the hill']);
+    expect(read.map((u) => u.text)).toEqual(downloaded);
+    expect(read.map((u) => u.spans.map((span) => span.block))).toEqual([[0], [1]]);
+    expect(firstUtteranceOfSection(read, blocks, later)).toBe(1);
+    const extent = readingExtent(read, blocks, 0, new Set([0, later]), later + 1);
+    expect(extent).toEqual(later === 2 ? { end: 1, next: 1 } : { end: 2, next: null });
   });
 
   /**

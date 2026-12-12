@@ -114,6 +114,15 @@ describe('offsets into the Block', () => {
     checkSpans(utterances, [{ text }]);
   });
 
+  it('trims only whole whitespace clusters skipped between pieces (#564)', () => {
+    const text = 'จบ.   \u0e33 ก';
+    expect(splitWithSentencex('th', text)).toEqual(['จบ.', '\u0e33 ก']);
+    const utterances = segmentBlock(text, 'th', options);
+    expect(utterances.map((u) => u.text)).toEqual(['จบ.', ' \u0e33 ก']);
+    expect(offsets(utterances)).toEqual([[0, 3], [5, 9]]);
+    checkSpans(utterances, [{ text }]);
+  });
+
   it('keeps an astral character and a flag whole', () => {
     const text = 'Family \u{1F468}\u200D\u{1F469}\u200D\u{1F467}. Flag \u{1F1FA}\u{1F1F8}. Done.';
     const utterances = segmentBlock(text, 'en', options);
@@ -278,6 +287,25 @@ describe('the cap of last resort', () => {
     const utterances = segmentBlock(text, 'en', { ...options, maxLength: 20 });
     expect(utterances.map((u) => u.text)).toEqual(['alpha bravo charlie', 'delta echo foxtrot', 'golf hotel']);
     for (const [start, end] of offsets(utterances)) expect(end - start).toBeLessThanOrEqual(20);
+    checkSpans(utterances, [{ text }]);
+  });
+
+  it.each([
+    ['Start [one two]', 12, ['Start', '[one two]']],
+    ['Start [a [b] c]', 12, ['Start', '[a [b] c]']],
+    ['甲👩‍🔬【好呀】', 8, ['甲👩‍🔬', '【好呀】']],
+    ['Start <a < b>', 11, ['Start', '<a < b>']],
+    // Comparisons, unpaired marks on a line and groups too long for one request
+    // keep the ordinary whitespace cut.
+    ['a < b > c', 6, ['a < b', '> c']],
+    ['Start [one two', 12, ['Start [one', 'two']],
+    ['Start [one\ntwo]', 12, ['Start [one', 'two]']],
+    ['Start [one two three]', 12, ['Start [one', 'two three]']],
+    // Together these two crossing pairs cannot fit in six code units.
+    ['[a (b] c)', 6, ['[a (b]', 'c)']],
+  ] as const)('preserves short bracket groups and source spans in %j (#559)', (text, maxLength, expected) => {
+    const utterances = segmentBlock(text, 'en', { ...options, maxLength });
+    expect(utterances.map((u) => u.text)).toEqual(expected);
     checkSpans(utterances, [{ text }]);
   });
 

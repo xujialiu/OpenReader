@@ -137,9 +137,16 @@ describe('what starts a continuation', () => {
   });
 
   it('takes a closing quote or bracket after the terminator as still the end of a sentence', () => {
-    for (const text of ['He said "Stop!"', 'the answer (see above).', '“Nothing.”', 'a list of names [1].']) {
+    for (const text of [
+      'He said "Stop!"', 'the answer (see above).', '“Nothing.”', 'a list of names [1].',
+      '‹Stop!›', '›Halt!‹', '‚Halt!‘', '〔走！〕', '〈走！〉', '〖走！〗', '［走！］', '｛走！｝',
+    ]) {
       expect(endsMidSentence(text)).toBe(false);
     }
+  });
+
+  it('still joins after a closing bracket without a sentence end (#550)', () => {
+    expect(spoken([{ text: 'Use <Enter>' }, { text: 'to continue.' }])).toEqual(['Use <Enter> to continue.']);
   });
 
   it('counts an ideographic full stop as the end of a sentence', () => {

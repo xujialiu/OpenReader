@@ -1,3 +1,4 @@
+import { matchedBrackets } from '../speech-text';
 import { clustersOf, lastSafeCut, snapForward, trimToClusters, type Clusters } from './graphemes';
 
 /**
@@ -75,7 +76,7 @@ export function sentenceSpans(text: string, language: string, split: SplitSenten
   const clusters = clustersOf(text);
   const located = locate(text, split(language, text));
   const spans = located ? tidy(clusters, located) : tidy(clusters, [{ start: 0, end: text.length }]);
-  return options.maxLength && options.maxLength > 0 ? capped(clusters, spans, options.maxLength) : spans;
+  return options.maxLength && options.maxLength > 0 ? capped(text, clusters, spans, options.maxLength) : spans;
 }
 
 const NON_SPACE = /\S/u;
@@ -101,7 +102,10 @@ function locate(text: string, pieces: readonly string[]): Span[] | null {
     const at = text.indexOf(piece, cursor);
     if (at < 0) return null;
     if (NON_SPACE.test(text.slice(cursor, at))) return null;
-    spans.push({ start: at, end: at + piece.length });
+    // Let trimToClusters remove the verified whitespace gap. Its last space
+    // can share a grapheme with the first letter (Thai sara am, #564), so
+    // snapping directly from the letter would skip the whole grapheme.
+    spans.push({ start: cursor, end: at + piece.length });
     cursor = at + piece.length;
   }
   return NON_SPACE.test(text.slice(cursor)) ? null : spans;
@@ -121,13 +125,36 @@ function tidy(clusters: Clusters, spans: readonly Span[]): Span[] {
   return out;
 }
 
-/** Spans longer than the cap cut at the last whitespace before it; a single cluster over the cap is left whole, because there is nothing safe to do with it. */
-function capped(clusters: Clusters, spans: readonly Span[], max: number): Span[] {
+// The same fixed, single-line pairs as the sentence rules (#183). A change
+// to the owner's bracket settings must never move an Utterance boundary.
+const BRACKETS = '<> [] () （） ［］ {} ｛｝ 【】 〖〗 〔〕 〈〉';
+
+/** The cut before each opening mark and the first safe cut after its partner (#559). */
+function shortGroups(text: string, span: Span, max: number): Map<number, number> {
+  const groups = new Map<number, number>();
+  for (const line of text.slice(span.start, span.end).matchAll(/[^\n\r\u2028\u2029]+/gu)) {
+    if (!/[<[(（［{｛【〖〔〈]/u.test(line[0])) continue;
+    const base = span.start + line.index;
+    for (const [open, close] of matchedBrackets(line[0], BRACKETS)) {
+      // Each mark in the fixed list occupies one UTF-16 unit.
+      if (close - open + 1 <= max) groups.set(base + open, base + close + 1);
+    }
+  }
+  return groups;
+}
+
+/** Preserve a short bracket group even when the last available space falls inside it. */
+function capped(text: string, clusters: Clusters, spans: readonly Span[], max: number): Span[] {
   const out: Span[] = [];
   for (const span of spans) {
+    if (span.end - span.start <= max) {
+      out.push(span);
+      continue;
+    }
+    const groups = shortGroups(text, span, max);
     let start = span.start;
     while (span.end - start > max) {
-      const cut = lastSafeCut(clusters, start, start + max);
+      const cut = lastSafeCut(clusters, start, start + max, groups);
       if (cut <= start) break;
       const piece = trimToClusters(clusters, start, cut);
       if (piece.end > piece.start) out.push(piece);

@@ -87,6 +87,22 @@ const quotations: Example[] = [
   ['en', "She said 'go home. Now.' Then she left.", ["She said 'go home. Now.' Then she left."]],
   ['en', '"I was born in 1990" he said. Then he left.', ['"I was born in 1990" he said.', 'Then he left.']],
 ];
+// A closing single guillemet and the next opening one can also look like
+// the two ends of an outward quotation, hiding the sentence between them.
+const germanQuotations: Example[] = [
+  ['de', '›Los!‹', ['›Los!‹']],
+  ['de', '›Ich komme.‹ Er stand auf.', ['›Ich komme.‹', 'Er stand auf.']],
+  ['de', '›Ja.‹ Er kam. ›Nein.‹ Er ging.', ['›Ja.‹', 'Er kam.', '›Nein.‹', 'Er ging.']],
+  ['de', '›Los!‹, sagte er.', ['›Los!‹, sagte er.']],
+  ['de', '›Ja. Nein.‹ Er stand auf.', ['›Ja. Nein.‹', 'Er stand auf.']],
+  ['de', '‚Ja.‘ Er kam. ‚Nein.‘ Er ging.', ['‚Ja.‘', 'Er kam.', '‚Nein.‘', 'Er ging.']],
+  ['de', '‚Ich komme.‘ Er stand auf.', ['‚Ich komme.‘', 'Er stand auf.']],
+  ['de', '»Ich komme.« Er stand auf.', ['»Ich komme.«', 'Er stand auf.']],
+  ['de', '«Ich komme.» Er stand auf.', ['«Ich komme.»', 'Er stand auf.']],
+  ['de', '‹Los!› ‹Nein!›', ['‹Los!›', '‹Nein!›']],
+  ['de', '„Ich komme.“ Er stand auf.', ['„Ich komme.“', 'Er stand auf.']],
+  ['de', '»Sie rief ›Los!‹«, sagte er.', ['»Sie rief ›Los!‹«, sagte er.']],
+];
 const controls: Example[] = [
   ['zh', '甲。乙。', ['甲。', '乙。']],
   ['zh', '甲。Ａ。', ['甲。', 'Ａ。']],
@@ -117,7 +133,7 @@ for (const [name, split] of Object.entries({ Reading: reading, Download: downloa
   describe(name, () => {
     for (const [issue, examples] of [
       ['#240', cjk], ['#245', english], ['#241', ellipses], ['#183', bracketGroups], ['#244', openersOfTheirOwnKind],
-      ['#243', notQuotationMarks], ['#243 quotations', quotations], ['controls', controls],
+      ['#243', notQuotationMarks], ['#243 quotations', quotations], ['#475', germanQuotations], ['controls', controls],
     ] as const) {
       describe(issue, () => {
         it.each(examples)('%s: %s', (language, text, expected) => expect(split(language, text)).toEqual(expected));
@@ -133,7 +149,41 @@ for (const [name, split] of Object.entries({ Reading: reading, Download: downloa
   });
 }
 
+describe('a paragraph ending inside a quotation or bracket group (#550)', () => {
+  it.each([
+    ['en', '<Go!>', 'go on.'],
+    ['de', '»Ich komme.«', 'eine Stunde später'],
+    ['de', '›Ich komme.‹', 'eine Stunde später'],
+    ['de', '‚Ich komme.‘', 'eine Stunde später'],
+    ['de', '„Ich komme.“', 'eine Stunde später'],
+    ['fr', '«\u00a0Au revoir.\u202f»', 'au revoir'],
+    ['fr', '[« Va ! »]', 'au revoir'],
+  ])('keeps %s: %s separate from the next paragraph', (language, first, next) => {
+    const blocks = [first, next].map((text) => ({ text, role: 'paragraph' as const, section: 'one.xhtml' }));
+    const reading = segmentDocument(blocks, language);
+    expect(reading.map((u) => u.text)).toEqual([first, next]);
+    expect(reading.map((u) => u.spans)).toEqual([
+      [{ block: 0, start: 0, end: first.length, textOffset: 0 }],
+      [{ block: 1, start: 0, end: next.length, textOffset: 0 }],
+    ]);
+    expect(sectionChapters(0, blocks, [], language).flatMap((c) => c.texts)).toEqual([first, next]);
+  });
+});
+
 describe('source coordinates survive changed sentence boundaries', () => {
+  it.each([
+    ['th', '\u0e33'], // Thai sara am
+    ['lo', '\u0eb3'], // Lao am
+    ['ja', '\uff9e'], // Halfwidth voiced sound mark
+  ])('keeps a separately listed %s letter attached to its space (#564)', (language, letter) => {
+    const blocks = [{ text: ' ' + letter }];
+    const reading = segmentDocument(blocks, language);
+    expect(reading).toEqual([{
+      text: blocks[0].text, speakable: true, spans: [{ block: 0, start: 0, end: 2, textOffset: 0 }],
+    }]);
+    expect(sectionChapters(0, blocks, [], language).flatMap((c) => c.texts)).toEqual([blocks[0].text]);
+  });
+
   it.each([
     ['zh', '😀甲。2024年乙。', ['😀甲。', '2024年乙。']],
     ['en', 'I was thinking... maybe e\u0301 is right. Then we left.', ['I was thinking... maybe e\u0301 is right.', 'Then we left.']],

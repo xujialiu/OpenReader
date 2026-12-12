@@ -10,5 +10,10 @@
  * 4: English–Chinese vocabulary entries and their examples are read separately (#380).
  * 5: German inward-facing guillemets keep the closing mark with the dialogue (#475).
  * 6: skip formatting whitespace after a floated English initial (#484).
+ * 7: keep paragraph boundaries after quoted or bracketed sentence ends (#550).
+ * 8: keep separate spine items apart even when their href repeats (#557).
+ * 9: keep short bracket groups together at the length limit (#559).
+ * 10: keep letters in a grapheme with leading whitespace (#564).
+ * 11: keep closing German single quotation marks with the quoted text (#475).
  */
-export const SEGMENTATION = 6;
+export const SEGMENTATION = 11;

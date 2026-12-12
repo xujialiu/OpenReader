@@ -120,8 +120,9 @@ function indexOfCut(cuts: readonly number[], offset: number): number {
 }
 
 /**
- * The last cluster boundary at or before `limit` that a cut may use: after a
- * whitespace cluster where there is one, else the boundary itself.
+ * Prefer whitespace outside short bracket groups, then any cluster boundary
+ * outside them. Crossing pairs can together span more than the cap even if
+ * each fits. In that case the last whole grapheme still respects the cap.
  *
  * This is the cut of last resort — what a block with no sentence terminator in
  * it gets (see `maxLength` in index.ts). Whitespace first because a cut
@@ -129,10 +130,12 @@ function indexOfCut(cuts: readonly number[], offset: number): number {
  * boundary is for the scripts that write without spaces, where no word
  * segmenter is available to do better.
  */
-export function lastSafeCut(clusters: Clusters, from: number, limit: number): number {
+export function lastSafeCut(clusters: Clusters, from: number, limit: number, groups: ReadonlyMap<number, number>): number {
   const { cuts, blank } = clusters;
-  let best = -1;
-  let fallback = -1;
+  let lastSpace = -1;
+  let lastOutsideGroup = -1;
+  let lastGrapheme = -1;
+  let protectedUntil = from;
   // From `from`'s own cluster rather than from the start of the text: a chapter
   // a converter emitted as one Block is cut a capful at a time, and a scan from
   // zero each time would make that quadratic in the length of the chapter.
@@ -140,8 +143,13 @@ export function lastSafeCut(clusters: Clusters, from: number, limit: number): nu
     const after = cuts[i + 1];
     if (after <= from) continue;
     if (after > limit) break;
-    fallback = after;
-    if (blank[i]) best = after;
+    lastGrapheme = after;
+    const end = groups.get(cuts[i]);
+    if (end !== undefined) protectedUntil = Math.max(protectedUntil, end);
+    if (after < protectedUntil) continue;
+    lastOutsideGroup = after;
+    if (blank[i]) lastSpace = after;
   }
-  return best > from ? best : fallback;
+  if (lastSpace > from) return lastSpace;
+  return lastOutsideGroup > from ? lastOutsideGroup : lastGrapheme;
 }
