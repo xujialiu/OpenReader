@@ -1313,7 +1313,9 @@ export async function enqueue(
     await refreshRecheckHolds(document);
   }
   if (task) {
-    // Chapters the owner paused stay paused: adding others is not resuming them (#56).
+    // A paused Download holds every unfinished chapter (#56). A chapter
+    // complete when it paused may now need different Speech Text (#530).
+    if (task.state === 'paused') pausing.pauseAll(task);
     selectChapters(task, chapters);
     task.paused = task.paused?.filter((id) => !chapters.includes(id));
     task.failed = task.failed.filter((id) => !chapters.includes(id));

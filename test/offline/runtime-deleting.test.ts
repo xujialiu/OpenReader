@@ -229,6 +229,40 @@ it('downloads only the new selection after a bracket change and keeps earlier au
   expect((await shown()).downloaded).toEqual(['one']);
 });
 
+it('adding C preserves the halted ring on A after a bracket change in a paused Download (#530)', async () => {
+  await open([
+    { id: 'a', texts: ['A [bird] sings.'] }, { id: 'b', texts: ['Paused.'] }, { id: 'c', texts: ['Chosen.'] },
+  ]);
+  const single = { ...settings, sentencesAtOnce: { ...settings.sentencesAtOnce, speechify: 1 } };
+  runtime.configureDownloads(single);
+  mock.hold = true;
+  await runtime.startDownload('book', voice, ['a', 'b']);
+  await vi.waitFor(() => expect(mock.held.has('A bird sings.')).toBe(true));
+  const task = () => runtime.downloadTasks('book')[0];
+  runtime.toggleChapter(task(), 'b');
+  mock.hold = false;
+  answerAll();
+  await vi.waitFor(() => expect(task().state).toBe('paused'));
+  expect((await shown()).downloaded).toEqual(['a']);
+
+  const bracketsOff = { ...single, stripBrackets: false };
+  runtime.configureDownloads(bracketsOff);
+  await vi.waitFor(() => expect(runtime.chapterProgress('book', voice).get('a')?.complete).toBe(false));
+  const first = runtime.planOf('book')!.chapters[0];
+  expect(marker(first, runtime.chapterProgress('book', voice).get('a'), task(), false)).toMatchObject({ kind: 'ring', halted: true });
+  await runtime.startDownload('book', voice, ['c']);
+  await vi.waitFor(() => expect(task().state).toBe('paused'));
+  expect(mock.asked).toEqual(['A bird sings.', 'Chosen.']);
+  await launch(bracketsOff);
+  expect((await shown()).downloaded).toEqual(['c']);
+  expect(task().state).toBe('paused');
+  runtime.toggleChapter(task(), 'a');
+  await vi.waitFor(() => expect(task().state).toBe('paused'));
+  expect(mock.asked).toEqual(['A bird sings.', 'Chosen.', 'A [bird] sings.']);
+  expect((await shown()).downloaded).toEqual(['a', 'c']);
+  expect(saved('A bird sings.')).toEqual({ file: true, rows: 1 });
+});
+
 it('adds chapters to an unfinished selection and resumes only its work after relaunch (#402)', async () => {
   await open([
     { id: 'old', texts: ['Old [line].'] },
