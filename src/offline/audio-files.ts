@@ -11,9 +11,19 @@ import {
   payloadFile as payload,
   audioFile,
 } from "./audio-paths";
+
+/** SDK 58 can return false or zero on a permission failure. On a possible
+ * miss, info() checks read permission and reports a refused size lookup.
+ * Do not scan a Voice directory or drop a saved Clip on that failure. */
+function complete(file: File, size: number): boolean {
+  if (file.exists && file.size === size) return true;
+  const info = file.info();
+  return info.exists && info.size === size;
+}
+
 /** A sidecar that does not parse is audio that was not saved; it must not take the store down with it. */
 const json = async <T>(file: File): Promise<T | null> => {
-  if (!file.exists) return null;
+  if (!file.exists && !file.info().exists) return null;
   // An I/O failure is not proof of a malformed sidecar. Retry once, then
   // leave the write recoverable instead of discarding paid audio (#505).
   const text = await file.text().catch(() => file.text());
@@ -35,7 +45,7 @@ async function lookup(address: AudioAddress): Promise<StoredAudio | null> {
     return null;
   const format = record.format!;
   const file = payload(address, format);
-  if (!file.exists || file.size !== record.size) return null;
+  if (!complete(file, record.size!)) return null;
   return {
     ...address,
     path: `${address.key}.${extension(format)}`,
@@ -66,11 +76,11 @@ export const audioFiles: AudioFiles = {
   lookup,
   async present(audio) {
     const file = payload(audio, audio.format);
-    return file.exists && file.size === audio.size;
+    return complete(file, audio.size);
   },
   async read(audio): Promise<SynthesisResult | null> {
     const file = payload(audio, audio.format);
-    if (!file.exists || file.size !== audio.size) return null;
+    if (!complete(file, audio.size)) return null;
     const bytes = await file.bytes();
     if (audio.format === "gzip-pcm")
       return {

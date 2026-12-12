@@ -6,14 +6,19 @@ import { OfflineRepository } from '../../src/offline/repository';
 import { testCatalog } from './sqlite';
 import { audioKey,documentKey,voiceKey } from '../../src/offline/catalog-keys';
 
-const fake = vi.hoisted(() => ({ files: new Map<string, Uint8Array>(), compress: vi.fn(), excluded: vi.fn(), hasNative: true }));
+const fake = vi.hoisted(() => ({ files: new Map<string, Uint8Array>(), compress: vi.fn(), excluded: vi.fn(), hasNative: true,
+  hidden: '', sizeRefused: '' }));
 vi.mock('expo-file-system', () => {
   const uriOf = (parts: ({ uri: string } | string)[]) => parts.map((p) => typeof p === 'string' ? p : p.uri).join('/');
   class File {
     uri: string;
     constructor(...parts: ({ uri: string } | string)[]) { this.uri = uriOf(parts); }
-    get exists() { return fake.files.has(this.uri); }
-    get size() { return fake.files.get(this.uri)?.length ?? 0; }
+    get exists() { return this.uri !== fake.hidden && fake.files.has(this.uri); }
+    get size() { return this.uri === fake.sizeRefused ? 0 : fake.files.get(this.uri)?.length ?? 0; }
+    info() {
+      if (this.uri === fake.hidden || this.uri === fake.sizeRefused) throw new Error('Access refused');
+      return { exists: this.exists, size: this.size };
+    }
     writeSync(value: string | Uint8Array) { fake.files.set(this.uri, typeof value === 'string' ? new TextEncoder().encode(value) : value); }
     textSync() { return new TextDecoder().decode(fake.files.get(this.uri)); }
     async text() {return this.textSync();}
@@ -50,6 +55,7 @@ const clip: SynthesisResult = { audio: 'pcm', samples: new Uint8Array([0, 1, 0, 
   timestamps: [{ start: 0, end: 0.2, charStart: 0, charEnd: 2 }] };
 beforeEach(() => {
   fake.files.clear();
+  fake.hidden = ''; fake.sizeRefused = '';
   fake.hasNative = true;
   fake.compress.mockReset().mockImplementation(async (input: string, output: string) => {
     // SDK 58 write() is async: compression must never see a pending PCM write.
@@ -135,6 +141,38 @@ it('recovers a published Clip after one rejected metadata read (#505)', async ()
     expect(read).toHaveBeenCalledTimes(2);
     expect(await catalog.pendingWrites()).toEqual([]);
   } finally { read.mockRestore(); close(); }
+});
+
+it.each(['sidecar', 'payload', 'size'] as const)('defers recovery while the %s is inaccessible (#505)', async fault => {
+  const { repository, catalog, close } = await pendingClip();
+  try {
+    const suffix = fault === 'sidecar' ? '.json' : '.m4a';
+    const path = [...fake.files.keys()].find(file => file.endsWith(suffix))!;
+    if (fault === 'size') fake.sizeRefused = path;
+    else fake.hidden = path;
+    await repository.recover();
+    await repository.cleanup;
+    expect(fake.files.size).toBe(2);
+    expect(await catalog.pendingWrites()).toHaveLength(1);
+    fake.hidden = ''; fake.sizeRefused = '';
+    expect((await repository.readClip('book', voice, 'Hi')).clip).toMatchObject({ bytes: Uint8Array.of(7, 8, 9) });
+    expect(await catalog.pendingWrites()).toEqual([]);
+  } finally { close(); }
+});
+
+it('keeps a ready Clip when presence is unknown, removing it only on a confirmed miss (#505)', async () => {
+  const { repository, close } = await pendingClip();
+  try {
+    await repository.recover();
+    const audio = [...fake.files.keys()].find(file => file.endsWith('.m4a'))!;
+    fake.hidden = audio;
+    await expect(repository.hasClip('book', voice, 'Hi')).rejects.toThrow('Access refused');
+    await expect(repository.readClip('book', voice, 'Hi')).rejects.toThrow('Access refused');
+    fake.hidden = '';
+    expect(await repository.hasClip('book', voice, 'Hi')).toBe(true);
+    fake.files.delete(audio);
+    expect(await repository.readClip('book', voice, 'Hi')).toEqual({ clip: null, dropped: true });
+  } finally { close(); }
 });
 
 it.each(['read', 'download', 'cancel'] as const)('keeps an unreadable write pending until the next %s (#505)', async (action) => {
