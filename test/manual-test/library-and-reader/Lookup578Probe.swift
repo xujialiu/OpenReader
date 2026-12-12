@@ -75,7 +75,7 @@ final class Lookup578Probe: XCTestCase {
     let coordinates = ProcessInfo.processInfo.environment["LOOKUP578_POINTS"].flatMap {
       try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [[Double]]
     }
-    let fallback = coordinates?[word == "hope" ? 0 : 2].map { CGPoint(x: $0[0], y: $0[1]) }
+    let fallback = coordinates?[word == "hope" ? 0..<1 : 2..<3].first?.map { CGPoint(x: $0[0], y: $0[1]) }
     let point = remeasure(word) ?? (try? XCTUnwrap(fallback, "No coordinate available for \(word)"))!
     let coordinate = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0)).withOffset(CGVector(dx: point.x, dy: point.y))
     let started = Date()
