@@ -39,15 +39,15 @@ export interface StoredClip {
 export type ClipCache = AudioCache<StoredClip>;
 
 /**
- * The cache key: provider, voice, text.
+ * The cache key includes the Provider's configuration when the same engine
+ * can prepare multiple Voices across Model and Address changes (#526).
  *
  * `JSON.stringify` of an array rather than a joined string, so that no delimiter
  * has to be chosen and no voice id or sentence can be written in a way that
- * collides with a different triple. The plugin does the same thing for the same
- * reason.
+ * collides with a different key.
  */
-export function clipCacheKey(provider: ProviderId, voice: string, text: string): string {
-  return JSON.stringify([provider, voice, text]);
+export function clipCacheKey(provider: ProviderId, voice: string, text: string, configuration: string | null = null): string {
+  return JSON.stringify([provider, voice, text, configuration]);
 }
 
 /** A Provider's reply as the cache stores it, with the bytes found in whichever arm of the union they arrived in. */

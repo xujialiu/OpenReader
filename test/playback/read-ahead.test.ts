@@ -112,7 +112,7 @@ describe('fetchWindow', () => {
  */
 describe('retryOnPlay', () => {
   it('asks again for every refused Utterance when the reading stopped on one of them', () => {
-    const retry = retryOnPlay({ cursor: 279, nextToEnqueue: 279, failed: new Set([279, 280, 281]) });
+    const retry = retryOnPlay({ cursor: 279, nextToEnqueue: 279, failed: new Map([[279, 'a'], [280, 'b'], [281, 'c']]) });
     expect([...retry.failed]).toEqual([]);
     expect(retry.nextToEnqueue).toBe(279);
     // The window then reaches every one of them in turn, two at a time.
@@ -122,21 +122,21 @@ describe('retryOnPlay', () => {
 
   it('leaves the queue where it was when only later Utterances were refused, so nothing already queued is queued twice', () => {
     // A pause at 277 with 277 and 278 on the queue and 279 refused ahead of them.
-    const retry = retryOnPlay({ cursor: 277, nextToEnqueue: 279, failed: new Set([279, 280]) });
+    const retry = retryOnPlay({ cursor: 277, nextToEnqueue: 279, failed: new Map([[279, 'a'], [280, 'b']]) });
     expect([...retry.failed]).toEqual([]);
     expect(retry.nextToEnqueue).toBe(279);
   });
 
   it('changes nothing when nothing was refused', () => {
-    const retry = retryOnPlay({ cursor: 12, nextToEnqueue: 15, failed: new Set() });
+    const retry = retryOnPlay({ cursor: 12, nextToEnqueue: 15, failed: new Map() });
     expect([...retry.failed]).toEqual([]);
     expect(retry.nextToEnqueue).toBe(15);
   });
 
-  it('does not change the set it was given', () => {
-    const failed = new Set([3, 4]);
+  it('does not change the failures it was given', () => {
+    const failed = new Map([[3, 'a'], [4, 'b']]);
     retryOnPlay({ cursor: 3, nextToEnqueue: 3, failed });
-    expect([...failed]).toEqual([3, 4]);
+    expect([...failed]).toEqual([[3, 'a'], [4, 'b']]);
   });
 });
 
@@ -160,7 +160,7 @@ describe('fetchWindow, from the first sentence not yet queued (#49)', () => {
   });
 
   it('asks again for the cursor’s sentence when a retry has moved the queue back to it', () => {
-    const retry = retryOnPlay({ cursor: 279, nextToEnqueue: 281, failed: new Set([279]) });
+    const retry = retryOnPlay({ cursor: 279, nextToEnqueue: 281, failed: new Map([[279, 'a']]) });
     expect(retry.nextToEnqueue).toBe(279);
     expect(fetchWindow({ cursor: 279, nextToEnqueue: retry.nextToEnqueue, total: 400, inFlight: 0, stateOf: nothing() })).toEqual([279, 280]);
   });

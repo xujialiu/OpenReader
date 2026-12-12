@@ -17,6 +17,7 @@ const page = vi.hoisted(() => ({
 }));
 const audio = vi.hoisted(() => ({
   source: null as BufferSource | null,
+  frames: new Map<string, number>(),
   requests: [] as { voice: string; text: string }[],
 }));
 
@@ -33,7 +34,12 @@ vi.mock('react-native-audio-api', () => ({
       const source = {
         queue: [] as string[],
         playbackRate: { value: 1 },
-        enqueueBuffer() { const id = String(++next); this.queue.push(id); return id; },
+        enqueueBuffer(buffer: { length: number }) {
+          const id = String(++next);
+          audio.frames.set(id, buffer.length);
+          this.queue.push(id);
+          return id;
+        },
         dequeueBuffer(id: string) { this.queue = this.queue.filter((item) => item !== id); },
         stop() { this.queue = []; },
         node: { start() {} }, connect() {}, disconnect() {}, pause() {},
@@ -41,7 +47,7 @@ vi.mock('react-native-audio-api', () => ({
       audio.source = source;
       return source;
     }
-    createBuffer() { return { copyToChannel() {} }; }
+    createBuffer(_channels: number, length: number) { return { length, copyToChannel() {} }; }
     async resume() {}
     async suspend() {}
     async close() {}
@@ -62,11 +68,13 @@ vi.mock('../../src/renderer', async () => ({
 vi.mock('../../src/offline/runtime', () => ({
   inventoryReady: () => true,
   hasSavedVoice: () => false,
-  offlineProvider: () => ({
-    id: 'local', capabilities: { wordTimestamps: false },
+  offlineProvider: (_document: string, current: AppSettings) => ({
+    id: current.provider, capabilities: { wordTimestamps: false },
     synthesize: async (text: string, { voice }: { voice: string }) => {
       audio.requests.push({ voice, text });
-      return { audio: 'pcm', samples: new Uint8Array(4800), sampleRate: 24_000 };
+      const changed = current.provider === 'compatible' &&
+        (current.compatible.model === 'second' || current.compatible.baseURL === 'https://second.invalid');
+      return { audio: 'pcm', samples: new Uint8Array(changed ? 9600 : 4800), sampleRate: 24_000 };
     },
   }),
 }));
@@ -82,6 +90,49 @@ const sections = ['First chapter.', 'Middle chapter.', 'Last chapter.'].map((tex
   id: `${index}.0`, text, role: 'paragraph', section: `s${index}.xhtml`, sectionIndex: index,
   cfi: `epubcfi(/6/${2 * (index + 1)}[s${index}]!/4/2)`,
 }));
+
+it.each(['Model', 'Address', 'neither'] as const)('a cancelled Voice is chosen again after changing %s (#526)', async (change) => {
+  audio.requests.length = 0;
+  const initial: AppSettings = {
+    ...settings, enabledProviders: ['local', 'compatible'],
+    compatible: { baseURL: 'https://first.invalid', model: 'first' },
+  };
+  let reading!: Reading;
+  function Reader({ current }: { current: AppSettings }) {
+    reading = useReading(current, { hasKey: false, writtenAt: 0 }, null, 'sha256:' + 'b'.repeat(64));
+    return null;
+  }
+  let tree!: ReactTestRenderer;
+  await act(async () => { tree = create(createElement(Reader, { current: initial })); });
+  try {
+    await act(async () => {
+      page.report!([{ ...sections[0]!, text: 'Opening. Ending.' }], { index: 0, href: 's0.xhtml', spine: 1 });
+    });
+    await act(async () => { reading.play(); });
+    const source = audio.source!;
+    const cancelled = vi.fn();
+    await act(async () => { reading.chooseVoice('compatible', 'nova', cancelled); });
+    expect(audio.requests.filter(({ voice }) => voice === 'nova')).toHaveLength(2);
+    await act(async () => { reading.chooseVoice('local', initial.voice, cancelled); });
+
+    await act(async () => { tree.update(createElement(Reader, { current: { ...initial, enabledProviders: ['local'] } })); });
+    const updated = { ...initial, compatible: {
+      baseURL: change === 'Address' ? 'https://second.invalid' : initial.compatible.baseURL,
+      model: change === 'Model' ? 'second' : initial.compatible.model,
+    } };
+    await act(async () => { tree.update(createElement(Reader, { current: updated })); });
+    expect(reading.status.playing).toBe(true);
+    expect(audio.source).toBe(source);
+    audio.requests.length = 0;
+    const selected = vi.fn();
+    await act(async () => { reading.chooseVoice('compatible', 'nova', selected); });
+    await act(async () => { source.onBufferEnded!({ bufferId: source.queue.shift()!, isLastBufferInQueue: false }); });
+    expect(cancelled).not.toHaveBeenCalled();
+    expect(selected).toHaveBeenCalledOnce();
+    expect(audio.frames.get(source.queue[0]!)).toBe(change === 'neither' ? 2400 : 4800);
+    expect(audio.requests.map(({ text }) => text)).toEqual(change === 'neither' ? [] : ['Opening.', 'Ending.']);
+  } finally { await act(async () => { tree.unmount(); }); }
+});
 
 it.each([true, false])('Voice handover reads contiguous chapters in order (middle chapter reported late: %s) (#431)', async (late) => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });

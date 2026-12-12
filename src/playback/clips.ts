@@ -90,6 +90,8 @@ export function silence(utterance: number, ms: number = UNSPEAKABLE_MS): Prepare
  * that reaches `synthesize` without a yes.
  */
 export interface ClipProvider extends TTSProvider {
+  /** Non-secret configuration for the engine's shared in-memory cache. */
+  cacheIdentity?: string;
   /**
    * Resolves once `text` may be sent: at once when nothing has to be asked,
    * and after the owner's answer when something does. Rejects with the
@@ -218,7 +220,7 @@ export function createClipFetcher(deps: ClipFetcherDeps): ClipFetcher {
        * means two Utterances differing only in their brackets are paid for
        * once.
        */
-      const key = clipCacheKey(deps.provider.id, deps.voice, speech);
+      const key = clipCacheKey(deps.provider.id, deps.voice, speech, deps.provider.cacheIdentity);
       let job = inFlight.get(key);
       if (!job) {
         let clear!: () => void;

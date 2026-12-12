@@ -34,6 +34,7 @@ const world = vi.hoisted(() => ({
   },
   provider: { refuse: null as string | null, hold: null as string | null, answer: null as (() => void) | null },
   shown: [] as number[],
+  clock: [] as string[],
   remote: null as null | ((intent: 'play' | 'pause') => void),
   player: null as null | { playing: boolean; onPlay(): void; onSkip(target: 'next-sentence' | 'previous-sentence' | 'next-paragraph' | 'previous-paragraph'): void },
   disk: { entries: [] as unknown[] },
@@ -64,9 +65,13 @@ vi.mock('../../src/renderer', async () => {
       world.page = options;
       const nothing = () => {};
       return {
-        goTo: nothing, goToSection: nothing, prepareSection: nothing, browse: nothing, show: (at: number) => world.shown.push(at), clock: { onClip: nothing, onPosition: nothing },
+        goTo: nothing, goToSection: nothing, prepareSection: nothing, browse: nothing, show: (at: number) => world.shown.push(at),
+        clock: {
+          onClip: ({ utterance }: { utterance: number }) => world.clock.push(`cue ${utterance}`),
+          onPosition: ({ utterance }: { utterance: number }) => world.clock.push(`position ${utterance}`),
+        },
         setUtterances: nothing, setInset: nothing, setOpenPlayer: nothing, setLinePosition: nothing, setScrolling: nothing, setBar: nothing,
-        setAppearance: nothing, setTheme: nothing, resumeFollowing: nothing, snapshot: nothing, hold: nothing, clear: nothing,
+        setAppearance: nothing, setTheme: nothing, resumeFollowing: nothing, snapshot: nothing, hold: () => world.clock.push('hold'), clear: nothing,
         returnToReading: nothing, setFollowOnly: nothing, setTapLock: nothing, releaseSelection: nothing, restart: () => null, readerProps: {},
       };
     },
@@ -227,6 +232,7 @@ beforeEach(() => {
   world.audio.handlers = null; world.audio.queue = [];
   world.provider.refuse = null; world.provider.hold = null; world.provider.answer = null;
   world.shown = [];
+  world.clock = [];
   world.disk.entries = [{
     id: DOCUMENT, format: 'epub', publicationId: null, publicationIdSource: 'none', title: 'A novel', position: null,
     stamp: { at: 1, device: 'iPhone-test0001' },
@@ -266,10 +272,35 @@ describe('a Reading that stops on its second sentence: the place is written to t
     expect(world.player!.playing).toBe(false);
     expect(held()).toEqual(STOPPED);
     // iOS gives the audio back saying the Reading may resume, as after a call: the Player shows it playing again.
+    world.clock = [];
     await act(async () => { world.audio.handlers!.onInterruptionEnded(true); });
     await settle();
     expect(world.player!.playing).toBe(true);
+    expect(world.clock).toEqual(['cue 1', 'position 1']);
     await reading.down();
+  });
+
+  it.each([true, false])('a Clip received during an interruption is saved only if resumed (shouldResume: %s) (#514)', async (resume) => {
+    world.provider.hold = TWO[1]!;
+    const reading = await playing();
+    try {
+      await reading.hear();
+      await act(async () => { world.audio.handlers!.onInterrupted(); });
+      await settle();
+      await act(async () => { world.provider.answer!(); });
+      await settle();
+      expect(world.audio.queue).toHaveLength(1);
+      expect(world.player!.playing).toBe(false);
+      const first = { library: TWO[0], folder: TWO[0] };
+      expect(held()).toEqual(first);
+      world.clock = [];
+      await act(async () => { world.audio.handlers!.onInterruptionEnded(resume); });
+      await settle();
+      expect(world.player!.playing).toBe(resume);
+      if (resume) await reading.hear(300);
+      expect(held()).toEqual(resume ? STOPPED : first);
+      if (!resume) expect(world.clock).toEqual([]);
+    } finally { await reading.down(); }
   });
 
   it('the last sentence of the Document is spoken', async () => {

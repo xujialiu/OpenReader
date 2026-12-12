@@ -96,14 +96,14 @@ export interface RetryInput {
   cursor: number;
   /** The next Utterance the queue would take. */
   nextToEnqueue: number;
-  /** The Utterances whose synthesis was refused, or whose Clip would not decode. */
-  failed: ReadonlySet<number>;
+  /** The problem that blocked each refused or undecodable Utterance. */
+  failed: ReadonlyMap<number, unknown>;
 }
 
 /** Where the engine stands once the press has been taken as a retry. */
 export interface Retry {
   /** Empty: every refusal is asked for again as the window reaches it. */
-  failed: ReadonlySet<number>;
+  failed: Map<number, unknown>;
   nextToEnqueue: number;
 }
 
@@ -125,7 +125,7 @@ export interface Retry {
  */
 export function retryOnPlay(input: RetryInput): Retry {
   return {
-    failed: new Set<number>(),
+    failed: new Map<number, unknown>(),
     nextToEnqueue: input.failed.has(input.cursor) ? input.cursor : input.nextToEnqueue,
   };
 }

@@ -169,6 +169,30 @@ async function open(spine = 2, settings = READY) {
   };
 }
 
+describe('the refusal shown at a stop (#532)', () => {
+  it.each([0, 1])('keeps the first missing sentence’s failure when request %i answers first', async (first) => {
+    const book = await open(1);
+    try {
+      const reject: ((error: Error) => void)[] = [];
+      for (let i = 0; i < 2; i++) {
+        world.synthesize.mockImplementationOnce(() => new Promise((_resolve, fail) => { reject.push(fail); }));
+      }
+      await book.report(book.text(), 0);
+      await book.play();
+      expect(world.synthesize.mock.calls.map(([text]) => text)).toEqual(['First paragraph.', 'Second paragraph.']);
+      await book.press(() => reject[first]!(new Error(`Failure ${first}`)));
+      const stopped = { playing: false, utterance: 0, note: 'Failure 0' };
+      if (first === 0) expect(book.status).toMatchObject(stopped);
+      await book.press(() => reject[1 - first]!(new Error(`Failure ${1 - first}`)));
+      expect(book.status).toMatchObject(stopped);
+
+      await book.play();
+      expect(book.status).toMatchObject({ playing: true, utterance: 0, note: null });
+      expect(world.synthesize.mock.calls.slice(2).map(([text]) => text)).toEqual(['First paragraph.', 'Second paragraph.']);
+    } finally { await book.close(); }
+  });
+});
+
 describe('the last spine item holds no text', () => {
   it('reporting after the last sentence was spoken: the Reading stops at the end of the book', async () => {
     const book = await open();
@@ -220,6 +244,90 @@ describe('the last spine item holds no text', () => {
     expect(book.status).toMatchObject({ playing: false, buffering: false });
     expect(book.status.note).toContain(ENDED);
     await book.close();
+  });
+});
+
+describe('manual Previous at a section boundary (#488)', () => {
+  it.each([
+    ['previous-sentence', 'Ending.'],
+    ['previous-paragraph', 'Opening.'],
+  ] as const)('%s waits for the adjacent text before saving the paused choice', async (target, expected) => {
+    const book = await open(4, { ...READY, savePositionWhilePaused: true });
+    try {
+      const far = blocks(0, ['Earlier.']);
+      const here = blocks(3, ['Current.']);
+      await book.report(far, 0);
+      await book.report([...far, ...here], 3);
+      await book.press((r) => r.seekTo(1));
+      await book.press((r) => r.skip(target));
+      expect(book.reading.status).toMatchObject({ section: 3, playing: false });
+      expect(book.reading.readingPosition()?.anchor.exact).toBe('Current.');
+      expect(world.prepareSection.mock.calls).toEqual([[2]]);
+      await book.report([...far, ...here], 2); // Empty.
+      expect(world.prepareSection.mock.calls).toEqual([[2], [1]]);
+      await book.report([...far, ...blocks(1, ['Opening. Ending.']), ...here], 1);
+      expect(book.reading.status).toMatchObject({ section: 1, playing: false });
+      expect(book.reading.readingPosition()?.anchor.exact).toBe(expected);
+      expect(world.synthesize).not.toHaveBeenCalled();
+      await book.play();
+      expect(world.synthesize.mock.calls[0]?.[0]).toBe(expected);
+    } finally { await book.close(); }
+  });
+
+  it.each(['previous-sentence', 'previous-paragraph'] as const)('%s interrupts speech while waiting and resumes at the adjacent section', async (target) => {
+    const book = await open(3);
+    try {
+      const far = blocks(0, ['Earlier.']);
+      const here = blocks(2, ['Current.']);
+      await book.report(far, 0);
+      await book.report([...far, ...here], 2);
+      await book.press((r) => r.seekTo(1));
+      await book.play();
+      world.synthesize.mockClear();
+      await book.press((r) => r.skip(target));
+      expect(book.reading.status).toMatchObject({ section: 2, playing: true, buffering: true });
+      expect(world.synthesize).not.toHaveBeenCalled();
+      await book.report([...far, ...blocks(1, ['Adjacent.']), ...here], 1);
+      expect(book.reading.status).toMatchObject({ section: 1, playing: true, buffering: false });
+      expect(book.reading.readingPosition()?.anchor.exact).toBe('Adjacent.');
+    } finally { await book.close(); }
+  });
+
+  it('restarts the current paragraph locally and clamps only at the known start', async () => {
+    const book = await open(2);
+    try {
+      const here = blocks(1, ['Opening. Ending.']);
+      await book.report(here, 1);
+      await book.press((r) => r.seekTo(1));
+      await book.press((r) => r.skip('previous-paragraph'));
+      expect(book.reading.status.utterance).toBe(0);
+      expect(world.prepareSection).not.toHaveBeenCalled();
+      await book.press((r) => r.skip('previous-sentence'));
+      expect(world.prepareSection.mock.calls).toEqual([[0]]);
+      await book.report(here, 0); // Empty cover.
+      await book.press((r) => r.skip('previous-paragraph'));
+      expect(world.prepareSection.mock.calls).toEqual([[0]]);
+      await book.play();
+      expect(book.reading.readingPosition()?.anchor.exact).toBe('Opening.');
+    } finally { await book.close(); }
+  });
+
+  it('can retry a failed Previous and cancel it with Next before the section arrives', async () => {
+    const book = await open(2);
+    try {
+      const here = blocks(1, ['Opening. Ending.']);
+      await book.report(here, 1);
+      await book.press((r) => r.seekTo(0));
+      await book.press((r) => r.skip('previous-sentence'));
+      await book.press(() => world.onTextError!(0, 'timeout'));
+      expect(book.reading.status.note).toContain('previous section');
+      await book.press((r) => r.skip('previous-sentence'));
+      expect(world.prepareSection.mock.calls).toEqual([[0], [0]]);
+      await book.press((r) => r.skip('next-sentence'));
+      await book.report([...blocks(0, ['Previous.']), ...here], 0);
+      await book.play();
+      expect(book.reading.readingPosition()?.anchor.exact).toBe('Ending.');
+    } finally { await book.close(); }
   });
 });
 
