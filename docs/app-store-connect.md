@@ -197,35 +197,38 @@ dictionary or translation service.
 The notes saved in App Store Connect are the longer Guideline 2.1 answer,
 close to the field's 4,000-character limit.
 
-### Store listing (draft, for the owner to approve)
+### English store listing
 
-- **Subtitle** (30 max): `EPUBs in the voice you choose`
-- **Promotional text** (170 max): `Listen to your EPUB books in natural voices from the speech service you choose, with every word highlighted as it is spoken.`
-- **Keywords** (100 max; no other companies' names):
-  `text to speech,tts,epub,ebook,audiobook,read along,listen,voice,highlight,offline,kokoro,narrator`
-- **Description:**
+The 1.1.0 English (U.S.) localization uses these fields. Promotional Text is empty.
 
-  ```text
-  OpenReader reads your EPUB books aloud and highlights each word as it is spoken,
-  so you can listen, read along, or both.
+- **Subtitle** `Books in the voice you choose`
+- **Keywords** `text to speech,tts,epub,ebook,audiobook,read along,listen,voice,highlight,offline,kokoro,narrator`
+- **Marketing URL** `https://github.com/xujialiu/OpenReader`
 
-  OpenReader uses your own account with a speech service. You need an API key
-  from one of these: OpenAI, Fish Audio, Microsoft Azure Speech, Speechify, or a
-  server you run yourself (OpenAI-compatible or Kokoro-FastAPI).
+#### Description
 
-  • Word by word: the page follows the voice and marks each word as it is spoken.
-  • Keeps reading with the screen locked, with controls on the Lock Screen.
-  • Download chapters to listen without a connection.
-  • Look up a word or translate a passage without leaving the page.
-  • Pick up where you left off on another device, through WebDAV storage you own.
-  • Your way: font, text size, margins, alignment, pauses between sentences and
-    paragraphs, light and dark.
+```text
+Listen to EPUB books, plain text (.txt), and Markdown (.md) on your iPhone or iPad. OpenReader also reads DRM-free Kindle books in MOBI, AZW, and AZW3 formats with reflowable text.
 
-  No account, no subscription, no server of its own. Your documents stay on your
-  iPhone, and text goes only to the service you choose, after you allow it.
-  Free to download. Reading aloud is free for 30 days, then a one-time in-app purchase
-  unlocks it for good. Reading, look-up and sync stay free.
-  OpenReader is open source: github.com/xujialiu/OpenReader
-  ```
+Open a file from Files or import it into your Library. For text, Markdown, and Kindle files, OpenReader keeps the original and prepares an EPUB reading copy on your device. You can share either one.
 
-- **Marketing URL:** `https://github.com/xujialiu/OpenReader`.
+Read along or listen with the screen locked
+• Follow the current sentence on the page. Voices that provide word timing can highlight each word as you hear it.
+• Tap a sentence to start there, or turn on double-tap to avoid accidental jumps.
+• Save chapters for offline listening and control playback from the Lock Screen.
+• Adjust the font, text size, margins, line spacing, and pauses between sentences and paragraphs.
+
+Keep your place
+• Look up a word, translate a passage, or add a highlight and a note.
+• Open illustrations full screen to zoom, save, copy, or share them.
+• Sync your reading position through your own WebDAV folder.
+
+Choose your speech service
+Use your own account with OpenAI, Fish Audio, Microsoft Azure Speech, Speechify, Xiaomi MiMo, or Cloudflare Workers AI. You can also connect to an OpenAI-compatible server or a Kokoro-FastAPI server. Your speech service may charge for usage.
+
+OpenReader is free to download. Reading aloud is free for 30 days, then a one-time in-app purchase unlocks it for good. Reading, word lookup, translation, and sync stay free.
+
+OpenReader requires no account or subscription of its own. Your documents stay on your device. OpenReader asks before sending text to the service you choose.
+
+OpenReader is open source at github.com/xujialiu/OpenReader.
+```
