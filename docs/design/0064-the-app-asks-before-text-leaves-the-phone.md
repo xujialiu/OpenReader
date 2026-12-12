@@ -31,6 +31,14 @@ said only when a key actually goes with the text.
 The alert is laid out like the phone's own permission prompts: Don't Allow on the
 left, and Allow on the right in bold.
 
+## Allow after Pause
+
+If the reader presses Pause while the question is open, Allow remembers
+the answer. The next Play can send the waiting sentences. Closing the book
+or choosing a different passage retires the earlier request. Audio already
+requested stays available for reuse. A separately chosen download continues
+even if it needs the same words as the paused Reading.
+
 ## What Don't Allow does
 
 Nothing is sent, and nothing more is said. The owner has just answered, so

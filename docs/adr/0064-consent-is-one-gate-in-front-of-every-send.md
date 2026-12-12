@@ -91,6 +91,22 @@ it, which is how a device test starts with a recipient already allowed.
 Voice lists are not asked about. `listVoices` and the connection check send the
 key and no text, and the warm-up GET carries nothing at all (ADR 0040).
 
+## The Reading can stop waiting before the answer (#576)
+
+Two pending Utterances became four requests on the simulator after Pause
+and then Allow. The consent gate had a valid answer, but the Reading that
+asked the question had stopped. Checking only at the point where audio was
+queued was too late to prevent a charge.
+
+Each shared Clip request keeps a check for each caller. The fetcher checks
+before and after Consent. The offline adapter checks again after the store
+and credential waits, up to dispatch. A new occurrence of the same text or
+a separate Download can still use the shared request. When no caller needs
+it, the engine releases the slot without reporting a Provider refusal.
+An explicit Pause also stops the engine from refilling open slots until Play.
+Requests already dispatched finish into the cache. The consent decision
+is independent of these checks and remains saved.
+
 ## The answer comes before every clock
 
 **Measured** on the simulator on 2026-09-30 (iPhone 17, iOS 27.0,

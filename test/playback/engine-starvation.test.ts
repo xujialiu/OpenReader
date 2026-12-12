@@ -246,16 +246,22 @@ describe('a Reading whose Clips each arrive after the one before has ended', () 
     expect(reading.notes).toEqual(['out of text']);
   });
 
-  it('resumes after a pause in the middle of starved playback', async () => {
+  it('keeps dispatched replies but waits for Play before filling the next slot (#576)', async () => {
     const reading = await read({ rate: 3, latency: everyFourTenths });
     await reading.run(1);
     reading.engine.pause();
     const pausedAt = reading.engine.snapshot().utterance;
+    expect(reading.sent).toEqual(all.slice(0, 4));
     await reading.run(1);
-    expect(reading.engine.snapshot()).toMatchObject({ playing: false, utterance: pausedAt });
+    expect(reading.engine.snapshot()).toMatchObject({ playing: false, utterance: pausedAt, queued: 3, fetching: 0 });
+    expect(reading.sent).toEqual(all.slice(0, 4));
     reading.engine.play();
+    // Resume and the deferred fetch are asynchronous. Let both reach this
+    // fake clock before advancing it, just as the initial Play does.
+    await settle();
     await reading.run(10);
     expect(reading.sent).toEqual(all);
+    expect(reading.cues.at(-1)).toBe(4);
     expect(reading.notes).toEqual(['out of text']);
   });
 

@@ -147,6 +147,96 @@ const settle = async () => { for (let i = 0; i < 12; i++) await new Promise((res
 
 const LINES = Array.from({ length: 12 }, (_, i) => `Sentence number ${i} is here.`);
 
+describe('Reading requests waiting for Consent (#576)', () => {
+  function gated(texts = LINES.slice(0, 6)) {
+    const answer = Promise.withResolvers<void>();
+    const sent: string[] = [];
+    const ensureConsent = vi.fn(() => answer.promise);
+    const onError = vi.fn();
+    const onClip = vi.fn();
+    const provider: ClipProvider = {
+      id: 'compatible', capabilities: { wordTimestamps: false }, listVoices: async () => [],
+      ensureConsent,
+      async synthesize(text) {
+        sent.push(text);
+        return { audio: 'pcm', samples: new Uint8Array(24_000), sampleRate: 24_000 };
+      },
+    };
+    const engine = createPlaybackEngine({ provider, voice: 'fixture', clock: { onClip, onPosition() {} }, onError });
+    engines.push(engine);
+    engine.load(segmentDocument(texts.map(text => ({ text, role: 'paragraph' as const })), 'en'));
+    engine.play();
+    return { engine, answer, sent, ensureConsent, onError, onClip };
+  }
+
+  it('waits for another Play after the answer arrives while paused', async () => {
+    const r = gated();
+    await settle();
+    expect(r.ensureConsent).toHaveBeenCalledTimes(2);
+    r.engine.pause();
+    r.answer.resolve();
+    await settle();
+    expect(r.sent).toEqual([]);
+    expect(r.engine.snapshot()).toMatchObject({ playing: false, fetching: 0 });
+    expect(r.onClip).not.toHaveBeenCalled();
+    expect(r.onError).not.toHaveBeenCalled();
+    r.engine.play();
+    await settle();
+    expect(r.sent).toEqual(LINES.slice(0, 4));
+    expect(r.onClip).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['dispose', 'seek', 'silence', 'stop', 'resume'] as const)(
+    'rechecks the active location and limit after %s', async action => {
+      const r = gated();
+      await settle();
+      expect(r.sent).toEqual([]);
+      if (action === 'dispose') await r.engine.dispose();
+      if (action === 'seek') r.engine.seek(5);
+      if (action === 'silence') r.engine.silence();
+      if (action === 'stop') r.engine.stopAfter(0);
+      if (action === 'resume') { r.engine.pause(); r.engine.play(); }
+      r.answer.resolve();
+      await settle();
+      const expected = action === 'resume' ? LINES.slice(0, 4)
+        : action === 'seek' ? [LINES[5]] : action === 'stop' ? [LINES[0]] : [];
+      expect(r.sent).toEqual(expected);
+      expect(r.onError).not.toHaveBeenCalled();
+    },
+  );
+
+  it('serves the new occurrence when the former caller is stale and the words are the same', async () => {
+    const r = gated([LINES[0], LINES[1], LINES[0]]);
+    await settle();
+    r.engine.seek(2);
+    r.answer.resolve();
+    await settle();
+    expect(r.sent).toEqual([LINES[0]]);
+    expect(r.onClip).toHaveBeenCalledWith(expect.objectContaining({ utterance: 2 }));
+    expect(r.onError).not.toHaveBeenCalled();
+  });
+
+  it('does not dispatch a pending replacement Voice after cancellation', async () => {
+    const r = gated();
+    r.answer.resolve();
+    await settle();
+    const permitted = Promise.withResolvers<void>();
+    const ensureConsent = vi.fn(() => permitted.promise);
+    const synthesize = vi.fn<ClipProvider['synthesize']>();
+    const failed = vi.fn();
+    r.engine.switchVoice({ id: 'compatible', capabilities: { wordTimestamps: false }, listVoices: async () => [],
+      ensureConsent, synthesize }, 'next', vi.fn(), failed);
+    await settle();
+    expect(ensureConsent).toHaveBeenCalled();
+    r.engine.cancelVoiceSwitch();
+    permitted.resolve();
+    await settle();
+    expect(synthesize).not.toHaveBeenCalled();
+    expect(failed).not.toHaveBeenCalled();
+    expect(r.engine.snapshot().playing).toBe(true);
+  });
+});
+
 /** A Reading of `LINES` from the first sentence, already playing, with every Provider answer immediate. */
 function reading(encodedAt?: number) {
   Object.assign(audio.world, { hz: 0, source: null, suspended: false, frames: 0, ids: 0 });

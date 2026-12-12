@@ -60,6 +60,68 @@ async function fixture(fish = false) {
   return { runtime, voice, settings, saveClip };
 }
 
+it.each(['key', 'storage', 'consent'] as const)('rechecks demand after a delayed %s before sending speech (#576)', async wait => {
+  const { runtime, voice, settings } = await fixture();
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => pcm());
+  vi.stubGlobal('fetch', fetch);
+  const gate = Promise.withResolvers<void>();
+  const keys = await import('../../src/keys/store');
+  const read = vi.spyOn(keys, 'readProviderKey');
+  const storage = await h.open() as { readClip(): Promise<{ clip: null; dropped: false }> };
+  let asked = false;
+  if (wait === 'key') read.mockImplementationOnce(async () => {
+    asked = true; await gate.promise; return { outcome: 'found', secret: 'fixture' };
+  });
+  if (wait === 'storage') storage.readClip = async () => {
+    asked = true; await gate.promise; return { clip: null, dropped: false };
+  };
+  if (wait === 'consent') (await import('../../src/app/consent')).configureConsent({
+    kept: () => false, keep: () => {}, ask: async () => { asked = true; await gate.promise; return true; },
+  });
+  try {
+    let wanted = true;
+    const provider = runtime.offlineProvider('book', settings);
+    const pending = provider.synthesize(sentence, {
+      voice: voice.voice, signal: new AbortController().signal, wanted: () => wanted,
+    });
+    await vi.advanceTimersByTimeAsync(5);
+    expect(asked).toBe(true);
+    expect(fetch).not.toHaveBeenCalled();
+    wanted = false;
+    gate.resolve();
+    await expect(pending).rejects.toMatchObject({ name: 'SupersededClip' });
+    expect(fetch).not.toHaveBeenCalled();
+  } finally { gate.resolve(); read.mockRestore(); }
+});
+
+it('a paused Reading cannot cancel a Download sharing the same pending request (#576)', async () => {
+  const { runtime, voice, settings, saveClip } = await fixture();
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => pcm());
+  vi.stubGlobal('fetch', fetch);
+  const keys = await import('../../src/keys/store');
+  const gate = Promise.withResolvers<void>();
+  const read = vi.spyOn(keys, 'readProviderKey').mockImplementationOnce(async () => {
+    await gate.promise; return { outcome: 'found', secret: 'fixture' };
+  });
+  try {
+    let wanted = true;
+    const pending = runtime.offlineProvider('book', settings).synthesize(sentence, {
+      voice: voice.voice, signal: new AbortController().signal, wanted: () => wanted,
+    });
+    await vi.advanceTimersByTimeAsync(5);
+    expect(read).toHaveBeenCalledTimes(1);
+    await runtime.startDownload('book', voice, ['a']);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(fetch).not.toHaveBeenCalled();
+    wanted = false;
+    gate.resolve();
+    await vi.advanceTimersByTimeAsync(20);
+    await expect(pending).resolves.toMatchObject({ audio: 'pcm' });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(saveClip).toHaveBeenCalledTimes(1);
+  } finally { gate.resolve(); read.mockRestore(); }
+});
+
 it('the Reading reports a Fish body failure immediately rather than at its 60-second deadline', async () => {
   const { runtime, voice, settings } = await fixture(true);
   vi.stubGlobal('fetch', vi.fn(async () => broken()));

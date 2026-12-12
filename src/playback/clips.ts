@@ -11,11 +11,12 @@
 import { createMemoryCache } from '../core/memory-cache';
 import { prepareSpeechText, restoreSpeechOffsets } from '../core/speech-text';
 import { SynthesisError } from '../core/providers/errors';
-import type { SynthesisResult, Timestamp, TTSProvider } from '../core/providers/types';
+import type { SynthesisOptions, SynthesisResult, Timestamp, TTSProvider } from '../core/providers/types';
 import { withTimeout } from '../core/timeout';
 import { clipCacheKey, toStored, type ClipCache, type StoredClip } from './clip-cache';
 import { UNSPEAKABLE_MS } from './gap';
 import { pcm16ToFloat32 } from './pcm';
+import { SynthesisDemand } from './synthesis-demand';
 
 /**
  * A Clip ready to be put on the queue. Three arms, one per thing that can come
@@ -90,6 +91,9 @@ export function silence(utterance: number, ms: number = UNSPEAKABLE_MS): Prepare
  * that reaches `synthesize` without a yes.
  */
 export interface ClipProvider extends TTSProvider {
+  /** The offline adapter can still be awaiting storage and credentials
+   * before the actual Provider is asked. */
+  synthesize(text: string, options: SynthesisOptions & { wanted?: () => boolean }): Promise<SynthesisResult>;
   /** Non-secret configuration for the engine's shared in-memory cache. */
   cacheIdentity?: string;
   /**
@@ -97,7 +101,7 @@ export interface ClipProvider extends TTSProvider {
    * and after the owner's answer when something does. Rejects with the
    * refusal. It is not timed.
    */
-  ensureConsent?(text: string, options: { voice: string }): Promise<void>;
+  ensureConsent?(text: string, options: { voice: string; wanted?: () => boolean }): Promise<void>;
 }
 
 export interface ClipFetcherDeps {
@@ -131,7 +135,7 @@ export interface ClipFetcher {
    * Provider's `ensureConsent` otherwise. It is never called when that step
    * refuses. A voice switch starts its deadline from it (`engine.ts`).
    */
-  fetch(utterance: number, text: string, speakable: boolean, cleared?: () => void): Promise<PreparedClip>;
+  fetch(utterance: number, text: string, speakable: boolean, cleared?: () => void, wanted?: () => boolean): Promise<PreparedClip>;
 }
 
 /** The plugin's number, and for its reason: a Provider that has not answered in a minute is not going to. */
@@ -164,13 +168,13 @@ export function createClipFetcher(deps: ClipFetcherDeps): ClipFetcher {
    * Everyone who wants the text waits on one question, and `cleared` is when
    * that wait is over, for each of them.
    */
-  const inFlight = new Map<string, { cleared: Promise<void>; result: Promise<SynthesisResult> }>();
+  const inFlight = new Map<string, { cleared: Promise<void>; result: Promise<SynthesisResult>; demand: SynthesisDemand }>();
 
-  async function synthesize(key: string, text: string): Promise<SynthesisResult> {
+  async function synthesize(key: string, text: string, wanted?: () => boolean): Promise<SynthesisResult> {
     const controller = deps.newAbortController?.() ?? new AbortController();
     // The abort stops the request itself; the rejection is what the caller sees.
     const result = await withTimeout(
-      deps.provider.synthesize(text, { voice: deps.voice, signal: controller.signal }),
+      deps.provider.synthesize(text, { voice: deps.voice, signal: controller.signal, ...(wanted && { wanted }) }),
       timeoutMs,
       () => new SynthesisError('network', `${deps.provider.id}: no audio within ${Math.round(timeoutMs / 1000)}s`),
       () => controller.abort(),
@@ -188,7 +192,7 @@ export function createClipFetcher(deps: ClipFetcherDeps): ClipFetcher {
   }
 
   return {
-    fetch(utterance, text, speakable, cleared) {
+    fetch(utterance, text, speakable, cleared, wanted) {
       // Never sent to a Provider, so never cached and never keyed: there is no
       // reply to remember (CONTEXT.md, **Speakable**). Nothing to ask, either.
       if (!speakable) {
@@ -222,7 +226,9 @@ export function createClipFetcher(deps: ClipFetcherDeps): ClipFetcher {
        */
       const key = clipCacheKey(deps.provider.id, deps.voice, speech, deps.provider.cacheIdentity);
       let job = inFlight.get(key);
-      if (!job) {
+      if (job) job.demand.add(wanted);
+      else {
+        const demand = new SynthesisDemand(wanted);
         let clear!: () => void;
         const through = new Promise<void>((resolve) => { clear = resolve; });
         const result = (async () => {
@@ -241,11 +247,14 @@ export function createClipFetcher(deps: ClipFetcherDeps): ClipFetcher {
            * 2026-09-30. From the answer on, the clock bounds the Provider as it
            * always has.
            */
-          await deps.provider.ensureConsent?.(speech, { voice: deps.voice });
+          demand.check();
+          const current = wanted && demand.wanted;
+          await deps.provider.ensureConsent?.(speech, { voice: deps.voice, ...(current && { wanted: current }) });
+          demand.check();
           clear();
-          return synthesize(key, speech);
+          return synthesize(key, speech, current);
         })();
-        job = { cleared: through, result };
+        job = { cleared: through, result, demand };
         inFlight.set(key, job);
         // Cleared on settle, so a failure is asked again rather than remembered
         // as one. The `catch` is for this side chain only; the caller below still

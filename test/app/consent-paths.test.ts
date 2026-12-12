@@ -101,14 +101,14 @@ describe('a selection reaches a lookup service only through the gate', () => {
 describe('the owner\'s answer is taken before any clock starts (#109)', () => {
   it('asks in the clip fetcher before its timed synthesis, inside the job every Utterance wanting the text shares', () => {
     const clips = read('src/playback/clips.ts');
-    const job = between(clips, 'const result = (async () => {', 'job = { cleared: through, result };', 'src/playback/clips.ts');
-    const ask = 'await deps.provider.ensureConsent?.(speech, { voice: deps.voice });';
+    const job = between(clips, 'const result = (async () => {', 'job = { cleared: through, result, demand };', 'src/playback/clips.ts');
+    const ask = 'await deps.provider.ensureConsent?.(speech, { voice: deps.voice,';
     pin(job, ask, 'the job in src/playback/clips.ts');
-    pin(job, 'return synthesize(key, speech);', 'the job in src/playback/clips.ts');
-    expect(job.indexOf(ask)).toBeLessThan(job.indexOf('return synthesize(key, speech);'));
+    const afterConsent = between(job, ask, 'return synthesize(key, speech, current);', 'the job in src/playback/clips.ts');
+    pin(afterConsent, 'demand.check();', 'the last check before timed synthesis (#576)');
     // The one clock is inside `synthesize`, which the job reaches only after the answer.
     pin(clips, 'withTimeout(', 'src/playback/clips.ts');
-    const timed = between(clips, 'async function synthesize(key: string, text: string)', '  return {\n    fetch(', 'src/playback/clips.ts');
+    const timed = between(clips, 'async function synthesize(key: string, text: string,', '  return {\n    fetch(', 'src/playback/clips.ts');
     pin(timed, 'withTimeout(', 'synthesize() in src/playback/clips.ts');
   });
 

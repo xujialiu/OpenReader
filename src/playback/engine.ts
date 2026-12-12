@@ -35,6 +35,7 @@ import type { Utterance } from '../core/segmenter';
 import { createMemoryCache } from '../core/memory-cache';
 import { createAudioGraph, type AudioGraph, type DecodedClip } from './audio-graph';
 import { createClipFetcher, DEFAULT_CACHE_BYTES, type ClipProvider, type PreparedClip } from './clips';
+import { SupersededClip } from './synthesis-demand';
 import type { ClipCache, StoredClip } from './clip-cache';
 import { DEFAULT_GAP, gapContentSeconds, startsNewBlock, type GapSettings } from './gap';
 import { atTheEar, clampRate, heardSeconds, NATURAL_PACE, scaleTimings } from './rate';
@@ -264,6 +265,9 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
   let utterances: readonly Utterance[] = [];
   let rate = clampRate(deps.rate ?? NATURAL_PACE);
   let playing = false;
+  // A manual Pause can arrive while Consent is on screen. Let responses
+  // already on their way populate the cache, without filling new slots.
+  let requestsPaused = false;
   let disposed = false;
   /**
    * iOS's interruption paused a playing Reading, and no Play, Pause or output
@@ -357,7 +361,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
       publish();
       return;
     }
-    for (const index of pending?.armed ? [] : fetchWindow({ cursor, nextToEnqueue, total: queueLimit(), inFlight: inFlight.size, stateOf })) {
+    for (const index of requestsPaused || pending?.armed ? [] : fetchWindow({ cursor, nextToEnqueue, total: queueLimit(), inFlight: inFlight.size, stateOf })) {
       startFetch(index);
     }
     void drain();
@@ -470,7 +474,8 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
     if (!utterance) return;
     const mine = generation;
     inFlight.add(index);
-    fetcher.fetch(index, utterance.text, utterance.speakable).then(
+    const wanted = () => !disposed && !requestsPaused && mine === generation && index < queueLimit();
+    fetcher.fetch(index, utterance.text, utterance.speakable, undefined, wanted).then(
       (clip) => {
         // A Clip for a document that is no longer open, one a seek has left
         // behind, or one whose sentence is already on the queue is dropped rather
@@ -481,7 +486,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
         if (mine === generation && index >= nextToEnqueue && index <= enqueueCeiling(cursor)) prepared.set(index, clip);
       },
       (error) => {
-        if (mine === generation && !disposed) recordFailure(index, error);
+        if (mine === generation && !disposed && !(error instanceof SupersededClip)) recordFailure(index, error);
       },
     ).finally(() => {
       if (mine === generation) inFlight.delete(index);
@@ -873,7 +878,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
   function prepareSwitch() {
     const target = pending;
     // Waiting, the front of an empty queue is the sentence the owner has just left.
-    if (!target || target.armed || !graph || disposed || waiting) return;
+    if (!target || target.armed || !graph || disposed || waiting || requestsPaused) return;
     const queue = timeline.clips();
     const front = queue[0];
     const index = front?.utterance ?? nextToEnqueue;
@@ -904,7 +909,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
       void target.fetcher.fetch(at, text.text, text.speakable, () => {
         target.uncleared.delete(at);
         if (target.uncleared.size === 0) startDeadline(target);
-      }).then((clip) => {
+      }, () => pending === target && !target.armed && !disposed && !requestsPaused && at >= cursor && at < queueLimit()).then((clip) => {
         if (pending !== target || disposed) return null;
         return built.prepare(clip);
       }).then((audio) => {
@@ -914,6 +919,10 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
         prepareSwitch();
       }).catch((error: unknown) => {
         if (pending !== target || disposed) return;
+        if (error instanceof SupersededClip) {
+          target.uncleared.delete(at);
+          return;
+        }
         abandonSwitch();
         target.failed(error);
       }).finally(() => target.fetching.delete(at));
@@ -948,6 +957,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
 
     play() {
       if (disposed) return;
+      requestsPaused = false;
       // A Play, the owner's or the end of an interruption's, settles the interruption (#303).
       interrupted = false;
       trace('play.request');
@@ -1000,6 +1010,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
     pause: () => {
       // The owner's Pause outlasts the interruption: its end must not undo it (#303).
       interrupted = false;
+      requestsPaused = true;
       pauseNow('request');
     },
 

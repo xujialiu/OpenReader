@@ -22,6 +22,7 @@ import {
   type StoredClip,
 } from "../playback/clip-cache";
 import type { ClipProvider } from "../playback/clips";
+import { SynthesisDemand, SupersededClip } from "../playback/synthesis-demand";
 import {
   headersAreOffered,
   keepWarm,
@@ -102,7 +103,7 @@ const progressDirty = new Set<string>();
 const planJobs = new Map<string, Promise<NarrationPlan | null>>();
 const deletionEpochs = new Map<string, number>();
 let starting: Promise<void> | null = null;
-const flights = new Map<string, Promise<SynthesisResult>>();
+const flights = new Map<string, { result: Promise<SynthesisResult>; demand: SynthesisDemand }>();
 const memory = createMemoryCache<StoredClip>({ maxBytes: 96 * 1024 * 1024 });
 const indexing = new Map<
   string,
@@ -499,17 +500,20 @@ async function ensureConsent(
   voice: OfflineVoice,
   text: string,
   current: AppSettings,
+  wanted?: () => boolean,
 ): Promise<void> {
   const configured = { ...current, provider: voice.provider, voice: voice.voice };
   if (consent.allows(providerRecipient(configured, voice.provider, false).key)) return;
   if (await memory.match(requestKey(document, voice, text, current))) return;
   if (await savedClip(document, voice, text)) return;
+  if (wanted && !wanted()) throw new SupersededClip();
   let recipient: Recipient;
   try {
     ({ recipient } = await sendable(voice, current));
   } catch {
     return;
   }
+  if (wanted && !wanted()) throw new SupersededClip();
   if (!(await consent.ensure(recipient)))
     throw new SynthesisError("declined", declinedSentence(recipient));
 }
@@ -532,6 +536,7 @@ async function synthesize(
   current: AppSettings,
   /** A Download's own Sentences at once; absent for a Reading. */
   download?: { atOnce: number },
+  wanted?: () => boolean,
 ): Promise<SynthesisResult> {
   // The request owns its Model, even if Settings changes while it is out.
   if (voice.provider === 'fish') current = { ...current, fish: { ...current.fish, model: fishModelOf(voice) ?? DEFAULT_FISH_MODEL } };
@@ -542,10 +547,13 @@ async function synthesize(
   }
   const key = requestKey(document, voice, text, current);
   let flight = flights.get(key);
-  if (!flight) {
-    flight = (async () => {
+  if (flight) flight.demand.add(wanted);
+  else {
+    const demand = new SynthesisDemand(wanted);
+    const result = (async () => {
       const cached = await memory.match(key);
       if (cached) return cached.clip;
+      demand.check();
       const { configured, credentials, recipient } = await sendable(voice, current);
       // Asked here, once the request could go out and before anything is built
       // or sent (#109, ADR 0064). A Reading and a download both send from here,
@@ -554,8 +562,10 @@ async function synthesize(
       // and a download stops for it (`scheduler.ts`). A Reading's question has
       // usually been asked already, by `ensureConsent`, before the engine's clock
       // started, and then this answers at once.
+      demand.check();
       if (!(await consent.ensure(recipient)))
         throw new SynthesisError("declined", declinedSentence(recipient));
+      demand.check();
       const configuration = providerSettings(configured, credentials);
       // Speechify queues its own requests, so a download's number has to
       // reach its queue as well as the scheduler (#64), and so does whose
@@ -599,10 +609,11 @@ async function synthesize(
       await memory.put(key, toStored(result));
       return result;
     })();
+    flight = { result, demand };
     flights.set(key, flight);
-    void flight.catch(() => {}).finally(() => flights.delete(key));
+    void result.catch(() => {}).finally(() => flights.delete(key));
   }
-  return flight;
+  return flight.result;
 }
 /** What a Debug Log line says of a Provider's reply: how much audio, and whether it came with Word Timings. */
 function clipFacts(result: SynthesisResult): string {
@@ -628,9 +639,10 @@ export function offlineProvider(
     listVoices: async () => [],
     // Before the clip fetcher's clock (#109): the owner's answer is not timed.
     ensureConsent: (text, options) =>
-      ensureConsent(document, voiceOf(options.voice), text, current),
+      ensureConsent(document, voiceOf(options.voice), text, current, options.wanted),
     synthesize: (text, options) =>
-      synthesize(document, voiceOf(options.voice), text, current),
+      synthesize(document, voiceOf(options.voice), text, current, undefined,
+        () => !options.signal.aborted && (options.wanted?.() ?? true)),
   };
 }
 
