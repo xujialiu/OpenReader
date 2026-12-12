@@ -36,6 +36,16 @@ const item = (id: DocumentId, at: number, over: Partial<PositionsItem> = {}): Po
 });
 
 describe('itemsOf', () => {
+  it('writes complete Unicode characters at both outer edges of the saved context (#528)', async () => {
+    const { serializePositionsFile } = await import('../../src/core/sync/positions-file');
+    const prefix = 'a'.repeat(30) + ' ', suffix = ' ' + 'b'.repeat(30);
+    const text = '𠮷' + prefix + 'Stop.' + suffix + '🌊';
+    const start = text.indexOf('Stop.');
+    const position = readingPositionAt(createLocator('epub', 'epubcfi(/6/2!/4/2)'), text, start, start + 5, { at: 1, device: 'phone' });
+    const wire = serializePositionsFile(itemsOf([entry(A, { position })], 'phone'));
+    expect(JSON.parse(wire).items[0].anchor).toEqual({ exact: 'Stop.', prefix, suffix });
+  });
+
   it('writes one item per entry with a position, assertion-stripped, publicationId null, the position stamp and not the entry stamp', () => {
     const items = itemsOf([entry(A), entry(B, { position: null })], 'iPhone-bbbbbbbb');
     expect(items).toEqual([

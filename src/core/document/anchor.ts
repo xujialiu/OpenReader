@@ -96,8 +96,10 @@ export function createTextAnchor(text: string, start: number, end: number, conte
   const to = Math.max(from, Math.min(end, text.length));
   return {
     exact: normalizeAnchorText(text.slice(from, to)),
-    prefix: normalizeAnchorText(text.slice(Math.max(0, from - context), from)),
-    suffix: normalizeAnchorText(text.slice(to, Math.min(text.length, to + context))),
+    // The context budget counts UTF-16 units. Drop a half-pair at an outer
+    // cut without moving the quotation or extending the stored context.
+    prefix: normalizeAnchorText(text.slice(Math.max(0, from - context), from).replace(/^[\uDC00-\uDFFF]/, '')),
+    suffix: normalizeAnchorText(text.slice(to, Math.min(text.length, to + context)).replace(/[\uD800-\uDBFF]$/, '')),
   };
 }
 

@@ -31,6 +31,12 @@ describe('createTextAnchor', () => {
     expect(anchor.suffix).toBe('b'.repeat(ANCHOR_CONTEXT));
   });
 
+  it.each(['𠮷', '🌊'])('keeps a whole %s in the context only when it fits (#528)', char => {
+    const text = char + 'A' + char;
+    expect(createTextAnchor(text, 2, 3, 1)).toEqual({ exact: 'A', prefix: '', suffix: '' });
+    expect(createTextAnchor(text, 2, 3, 2)).toEqual({ exact: 'A', prefix: char, suffix: char });
+  });
+
   it('has no context to keep at the ends of the text, and says so with empty strings', () => {
     const anchor = createTextAnchor('Only this.', 0, 10);
     expect(anchor).toEqual({ exact: 'Only this.', prefix: '', suffix: '' });
