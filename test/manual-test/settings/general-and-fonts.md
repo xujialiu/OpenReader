@@ -56,3 +56,14 @@ backed-up `settings.json` and relaunch afterward; this mode does not restore
 it for you, since it is meant to be run against a deliberately prepared file.
 
 None of these modes ever presses Play.
+
+## Settled menu rows after a short scroll (#563)
+
+With OpenReader paused in the foreground on a portrait iPhone at standard text size, start in the Library, Settings, or at the top of General. Use a fresh output directory with the assigned simulator already silenced.
+
+```sh
+bash test/manual-test/kit/run-probe.sh GeneralFontsProbe SIMULATOR_UDID /tmp/openreader-general-rows \
+  -only-testing:testMenuRowsAfterScroll
+```
+
+The probe drags the first card across the navigation edge twice and returns to the top. It compares the settled Drawer height row with the movement of Pause between sentences, checks the two menu regions and opens each menu by touch without changing a setting. Inspect the SCROLL563 frame records and the initial, up, returned and menu attachments. At the upper edge Theme must leave the screen with its own row, while Drawer height stays in the lower half of the card. A native accessibility frame alone cannot establish where the label was painted. The probe does not check scrolling in other menus, larger text or landscape.

@@ -24,6 +24,79 @@ final class GeneralFontsProbe: XCTestCase {
     field.typeText(text)
   }
 
+
+  /// #563. Run against the foreground app at Library, Settings, or the top
+  /// of General on a portrait iPhone. The measured controls are never edited.
+  func testMenuRowsAfterScroll() {
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "top.xujialiu.openreader")
+    XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+    let bar = app.navigationBars["General"]
+    func row(_ label: String) -> XCUIElement {
+      app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", label + ",")).firstMatch
+    }
+    if !bar.exists {
+      if app.buttons["Settings"].exists && app.buttons["Settings"].isHittable { app.buttons["Settings"].tap() }
+      let general = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'General'")).firstMatch
+      XCTAssertTrue(general.waitForExistence(timeout: 5))
+      general.tap()
+    }
+    let theme = row("Theme")
+    let height = row("Drawer height")
+    let control = row("Pause between sentences")
+    XCTAssertTrue(bar.waitForExistence(timeout: 5))
+    XCTAssertTrue(theme.waitForExistence(timeout: 5))
+    XCTAssertTrue(height.exists && control.exists)
+    let labels = [theme.label, height.label]
+    func trace(_ name: String) {
+      let first = theme.exists ? theme.frame : .null
+      print("SCROLL563 \(name) bar=\(bar.frame) theme=\(first) height=\(height.frame) control=\(control.frame)")
+      capture("general-scroll-" + name, app)
+    }
+    func drag(_ dy: CGFloat) {
+      let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.56))
+      start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: dy)),
+                  withVelocity: XCUIGestureVelocity(200), thenHoldForDuration: 0.35)
+      Thread.sleep(forTimeInterval: 0.65)
+    }
+    func verifyMenu(_ element: XCUIElement, _ option: String, _ name: String) {
+      element.tap()
+      let item = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", option)).firstMatch
+      XCTAssertTrue(item.waitForExistence(timeout: 3), "Wrong menu for " + name)
+      capture("general-scroll-menu-" + name, app)
+      app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.88)).tap()
+      XCTAssertTrue(item.waitForNonExistence(timeout: 3))
+    }
+    Thread.sleep(forTimeInterval: 0.5)
+    trace("initial")
+    let initialTheme = theme.frame
+    let initialHeight = height.frame
+    let start = control.frame.midY
+    let distance = initialTheme.maxY - bar.frame.maxY
+    XCTAssertGreaterThan(distance, 40, "Start at the top of General")
+    for pass in 1...2 {
+      // UIKit starts scrolling after its pan threshold. Aim for the last
+      // few points of Theme still visible above the Drawer height row.
+      drag(-distance)
+      let moved = start - control.frame.midY
+      trace("up-\(pass)")
+      XCTAssertGreaterThan(moved, initialTheme.midY - bar.frame.maxY, "Theme did not cross the navigation edge")
+      Thread.sleep(forTimeInterval: 0.5)
+      XCTAssertEqual(control.frame.midY, start - moved, accuracy: 1)
+      XCTAssertEqual(height.frame.midY, initialHeight.midY - moved, accuracy: 2)
+      if theme.exists && !theme.frame.isEmpty {
+        XCTAssertLessThanOrEqual(theme.frame.maxY, height.frame.minY + 1, "Settled menu regions overlap")
+      }
+      if pass == 1 { verifyMenu(height, "80%", "height") }
+      drag(distance + 55)
+      trace("returned-\(pass)")
+      XCTAssertEqual(theme.frame.midY, initialTheme.midY, accuracy: 1)
+      XCTAssertEqual(height.frame.midY, initialHeight.midY, accuracy: 1)
+      XCTAssertEqual([theme.label, height.label], labels)
+    }
+    verifyMenu(theme, "Dark", "theme")
+    XCTAssertEqual([theme.label, height.label], labels)
+  }
   /// Whether UIKit resolves a `fontFamily` the way React Native does: as an
   /// exact PostScript name, or as a family with at least one member. Neither
   /// resolving is the silent-fallback failure mode `READING_FONTS.preview`
