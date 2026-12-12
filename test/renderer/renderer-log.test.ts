@@ -559,6 +559,15 @@ describe('the stall watchdog', () => {
 });
 
 describe('the snapshot when the reading runs out of text', () => {
+  it('reports the same lookahead as the continuous reader (#482)', () => {
+    const world = page();
+    Object.assign(world.manager.settings, { axis: 'vertical' });
+    Object.assign(world.manager, { openreaderReach: () => 1624 });
+    world.manager.container.scrollHeight = 12000;
+    world.renderer.snapshot('reading');
+    expect(world.lines.at(-1)).toContain('offset 1624 (check() would append)');
+  });
+
   it('says what epub.js held, in one line under the Debug Log’s limit', async () => {
     const world = page();
     for (let i = 0; i < 49; i++) void world.rendition.q.enqueue(world.rendition._display, `epubcfi(/6/68!/4/2/${i}/1:0)`);

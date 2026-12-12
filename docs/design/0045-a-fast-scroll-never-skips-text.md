@@ -5,9 +5,9 @@ _The engineering half of this decision is
 
 Flicking quickly through a document, the text slides the whole way. It never
 jumps ahead or back by a chapter, and the page is never empty where there is
-text to show. The one thing that waits: flicking backwards through several
-chapters without a pause, the page stops at the top of each chapter until the
-chapter before it is ready.
+text to show. The reader keeps about two screens ready in each direction. A long
+backward flick can still reach the beginning of the prepared text. The page
+then has to settle before earlier text can be added above it.
 
 ## What it replaced
 
@@ -33,17 +33,16 @@ Nothing above the text you are looking at is added or removed while the page is
 moving. It waits until the page has been still for a fifth of a second, and then
 the correction is kept, so you see nothing happen.
 
-Going forward, that costs nothing. The chapters you have flicked past stay, as
-empty space of the right length, until the page stops, and are removed then.
-The next chapter is added below as before, which needs no correction at all.
+The reader prepares nearby text even while the page moves. This matters
+especially in a book of short daily entries. If you turn back after skimming
+several days, the earlier entries should already be readable when they come
+back on screen. The reader keeps their place while it sets the text again.
 
-Going back, the chapter before is added only once the page has stopped. A flick
-that reaches the top of the text prepared so far bounces there, the way it does
-at the top of a document, and about a quarter of a second after the page is
-still, the chapter before is there and the next flick goes on into it. With a
-second or so between flicks, the page goes back about as far as the same flicks
-carry it forward; flicking back without a pause, it waits at the top of each
-chapter.
+When the page settles, the reader also prepares earlier entries if fewer than
+two screens remain above you. This takes more memory than keeping just the
+current day and its immediate neighbours. It lets a backward flick cross a
+short entry without first having to stop at its heading. A flick that outruns
+all the prepared text can still bounce at that boundary.
 
 ## What was turned down
 

@@ -84,13 +84,13 @@ Eight properties of the following, and each is a rule rather than an accident.
   it was told to ignore renders nothing new and the reading would run off the end
   of the rendered text.
 - **And the scroll alone is not enough, so the reading asks** (ADR 0023). The
-  manager appends the next spine item only when the scroll comes within 500 px of
-  the bottom of everything it holds, and the only thing that scrolls while a book
+  manager looks ahead by two screens (originally 500 px) near the bottom of
+  everything it holds, and the only thing that scrolls while a book
   is read aloud is that following, which stops at the line being spoken. A
   section whose text ends far above its own bottom therefore runs the reading out
   of Utterances with the rest of the book unrendered — measured at 3,072 px of
   section holding one line of text, the scroll at 0 and 758 px of viewport, so
-  758 + 500 never reaches the bottom. `renderAhead` asks for the section after the
+  even 758 + 2 × 758 falls short. `renderAhead` asks for the section after the
   one being spoken, on the same Clip cue and so with nothing added to the bridge,
   through the manager's own queue — which is what stops the appended view being
   taken apart by an `update()` before its iframe has loaded — and sweeps when its
@@ -187,8 +187,10 @@ parks `trim()`, and the prepend in `check()`, while the page moves, and runs the
 through the manager's own queue once the scroll position has held for 200 ms
 over four frames. Movement is read from the scroll position, never from
 touches: a finger that lands on a moving page seldom reaches the page at all.
-Going forward nothing is held up; a fling back stops at the top of the
-laid-out text until the page is still (design 0045). **The program's own scroll
+`browsing.ts` keeps two screens ready on either side and restores emptied
+sections during the fling. Each restored view keeps its height until the
+reader stylesheet has been applied. A fling back can still stop at the top
+of all laid-out text until the page is still (design 0045). **The program's own scroll
 is not movement** (#71, ADR 0050): `nudge` remembers the position it left the
 page at (`ownTop`), and a scroll event or a frame that finds the page there does
 not close the gate. What drops epub.js's correction is iOS moving the page, and
@@ -206,8 +208,8 @@ reading had moved six sections on still reported `isConnected === true` while it
 replaced by a new one. That is the 16:08 finding happening under this layout
 rather than under the one it was found in.
 
-The cost itself came back small. On the 2,077-spine-item book the manager holds
-**three views** and trims the rest, and the WebView process moved 259 → 269 MB
+Before #482, on the 2,077-spine-item book the manager held
+**three views** and trimmed the rest, and the WebView process moved 259 → 269 MB
 across 250 Utterances of reading while the React Native process moved 322 →
 344 MB. ADR 0011 has the figures and what they mean for the decision.
 

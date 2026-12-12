@@ -507,6 +507,7 @@ function installRendererLog(env) {
     var container = manager && manager.container;
     if (!container) return 'no scroll container';
     var offset = manager.settings && manager.settings.offset || 0;
+    if (manager.openreaderReach && manager.settings.axis === 'vertical') offset = manager.openreaderReach();
     var bounds = manager._bounds && manager._bounds.height;
     var top = manager.scrollTop;
     return 'scroll top ' + Math.round(container.scrollTop) + ' + client ' + container.clientHeight + ' of ' + container.scrollHeight +

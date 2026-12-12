@@ -100,6 +100,7 @@
 
 import { HIGHLIGHT_PALETTE, NOTE_FOLD } from '../core/document/saved-highlight';
 import { isPixelSize, PLAIN_BODY_TEXT_SIZE } from './body-text';
+import { BROWSING_SOURCE } from './browsing';
 import { EPUB_GUARDS_SOURCE } from './epub-guards';
 import { BAKED_LINE_POSITION, BAKED_SCROLLING, GLIDE_SOURCE } from './glide';
 import { DEFAULT_HIGHLIGHT_COLOURS, type HighlightColours, readHighlightColours, rgba } from './highlight-colours';
@@ -3372,8 +3373,8 @@ ${constants}
 
      This is the chain that closed on itself (notes/NOTES_2026-09-20.md, 04:43).
      More text needs epub.js to render the next spine item. The continuous
-     manager appends one from its own onScroll, and only when the scroll has come
-     within \`settings.offset\` — 500 px — of the bottom of everything it holds.
+     manager appends near the end of its laid-out text. Its original 500 px
+     threshold now extends to two screens for short sections (#482).
      The only thing that scrolls while a book is being read aloud is the page
      following the voice, and it stops at the line being spoken. So a section whose text
      ends far above its own bottom runs the reading out of Utterances with the
@@ -3401,14 +3402,14 @@ ${constants}
      - **Once per section, ever.** \`bySection\` is what the Blocks were reported
        under, so a section already reported is never rendered for this again.
        That guard is load-bearing rather than tidy: the manager trims the view
-       again within a second or two (ADR 0011 keeps three alive), and without it
+       again once it leaves the nearby text, and without it
        the same chapter would be fetched and parsed once per Utterance.
 
      Nothing here keeps the section alive, and that is deliberate. The Block
      records survive the view being destroyed — that is what blocks.ts is for —
      and when the voice arrives there, follow() displays it exactly as it already
-     does for text that is not on the page. So the manager goes on holding three
-     visible views. Offscreen preparation adds at most one temporary view. */
+     does for text that is not on the page. Offscreen preparation adds at most
+     one temporary view to the nearby sections. */
   function renderAhead(section) {
     if (section === null) return;
     var manager = rendition.manager;
@@ -3796,6 +3797,7 @@ ${constants}
     };
   }
 
+${BROWSING_SOURCE}
   /* ---- the bar over the top (#67, ADR 0048) ---- */
 
   /* Space as tall as the navigation bar above the document's first line.
@@ -4086,6 +4088,7 @@ ${EPUB_GUARDS_SOURCE}
      manager whose trims and prepends wait for it to stop (#58). */
   if (stage) stage.addEventListener('scroll', noteScroll, { passive: true });
   holdStill(rendition.manager);
+  keepNearbySections(rendition.manager);
   keepFingerOnText(rendition.manager);
   landBelowBar(rendition.manager);
   locateInWholeView(rendition.manager);

@@ -7,6 +7,40 @@ status: accepted
 _The product argument is
 [design 0045](../design/0045-a-fast-scroll-never-skips-text.md). Issue #58._
 
+## Browsing short sections (#482)
+
+The original rest gate below still protects the positions of the sections.
+A separate problem occurs inside those positions. ContinuousViewManager
+destroys an iframe but keeps its element and height. It waits for a 30 ms
+gap between scroll events before checking again. During a fling the reader
+can spend nearly a second looking at empty elements. Extending the range to
+two viewport heights alone left 43–44 fully empty frames on a five-section
+reverse replay, down from 51–53.
+
+`keepNearbySections` in `src/renderer/browsing.ts` wraps the continuous
+manager after `holdStill`. Both check and update use at least two viewport
+heights. The rest gate also sees that distance, so a previous section can be
+ready before the reader reaches the first laid-out line. The Download
+indexer uses the default manager and skips this adapter.
+
+During motion, at most one refresh waits on the manager queue. It reads the
+live bounds, restores empty views in range and can append the next contiguous
+section below. It leaves one more screen of slack before releasing distant
+iframes. This keeps the slots intact and avoids queuing a destroy for every
+empty view on every scroll event. Only a normal check can prepend. A reversal
+can still reach the top of all the existing slots before the page settles.
+
+Restoring a view measured at 1,463 px first produced 728 px and then 1,463 px
+again after the content hook. A previously prepended view calls counter for
+both changes, including during a fling. The unstyled reframe now uses the
+previous height of the same reflowable view at the same width. The content
+hook after sweep calls expand with the actual styled text. This second
+measurement matters even on a first display. Reusing an early height of
+670 px for a 1,305 px section produced a 635 px correction in the replay.
+The stored height belongs to the view and disappears with it on resize.
+
+## Original findings and rest gate (#58)
+
 **This corrects two explanations.** ADR 0043 put the empty frames left in a long
 fling down to epub.js outrunning itself, and `test/manual-test/README.md` put a
 swipe that moved the page from section 23 to section 6 down to uneven chapter
