@@ -50,6 +50,25 @@ it('counts each paired MOBI line break once without moving later footnote target
   expect(dom.getElementById(anchor)?.textContent).toBe('Note body.');
 });
 
+it.each(['<mbp:pagebreak/>', '<mbp:pagebreak></mbp:pagebreak>', '<pagebreak/>'])(
+  'resolves links and Contents at %s to the following MOBI section (#507)', async marker => {
+    const before = '<html><head><guide><reference type="toc" filepos="0000000000"/></guide></head><body><p>海📚</p>';
+    const link = '<p><a filepos="0000000000">Note</a></p>';
+    for (const offset of [0, marker.length]) {
+      const position = Buffer.byteLength(before + link) + offset;
+      const html = before.replace('0000000000', String(Buffer.byteLength(before)).padStart(10, '0')) +
+        link.replace('0000000000', String(position).padStart(10, '0')) + marker + '<p>Note body.</p></body></html>';
+      const bytes = await generateKindleEpub(plainMobi(html), 'Notes', 'id');
+      const files = unzipSync(bytes);
+      const { chapters } = readDocumentNavigation(bytesAsArchive(bytes));
+      expect(chapters).toMatchObject([{ title: 'Note', section: 1 }]);
+      const parse = (path: string) => new DOMParser().parseFromString(strFromU8(files[path]), 'application/xml');
+      const href = parse('EPUB/part-1.xhtml').getElementsByTagName('a')[0].getAttribute('href');
+      expect(href).toBe('part-2.xhtml#' + chapters[0].fragment);
+      expect(parse('EPUB/part-2.xhtml').getElementById(chapters[0].fragment)?.textContent).toBe('Note body.');
+    }
+  });
+
 it('rejects DRM, fixed layout and unrelated content before producing a reading copy', async () => {
   const bytes = fixture('harbour.azw3');
   const view = new DataView(bytes.buffer);
