@@ -62,6 +62,56 @@ describe('lookup adapters', () => {
     await expect(lookup({ ...request, service: 'google' }, { fetch: fetcher })).rejects.toThrow('Too many requests');
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
+  it.each([
+    ['dictionary', 404, 'No dictionary entry found.'],
+    ['translation', 404, 'The service refused the request (404).'],
+    ['translation', 429, 'Too many requests. Wait a moment and retry.'],
+    ['dictionary', 503, 'The service refused the request (503).'],
+  ] as const)('stops receiving the unused %s HTTP %i body without losing the refusal (#570)', async (mode, status, message) => {
+    const response = new Response(new ReadableStream(), { status });
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response);
+    await expect(lookup({ ...request, mode }, { fetch: fetcher })).rejects.toThrow(message);
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(response.bodyUsed).toBe(false);
+    expect(fetcher.mock.calls[0][1]?.signal?.aborted).toBe(true);
+  });
+  it('reads a successful reply without cancelling it', async () => {
+    const response = Response.json({ errorCode: '0', translation: ['ok'] });
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response);
+    await expect(lookup(request, { fetch: fetcher })).resolves.toMatchObject({ text: 'ok' });
+    expect(response.bodyUsed).toBe(true);
+    expect(fetcher.mock.calls[0][1]?.signal?.aborted).toBe(false);
+  });
+  it.each([
+    { ...request, mode: 'dictionary', direction: 'en-en' },
+    { ...request, mode: 'dictionary', direction: 'en-zh' },
+    request,
+  ] satisfies LookupRequest[])('reports a lost connection on send or body read for $mode $direction (#264)', async (query) => {
+    const message = 'Could not reach the service. Check your connection and retry.';
+    const offline = async () => { throw new Error('fetch failed: The Internet connection appears to be offline.'); };
+    const interrupted = async () => new Response(new ReadableStream({
+      start(controller) { controller.error(new Error('The network connection was lost.')); },
+    }));
+    await expect.soft(lookup(query, { fetch: offline })).rejects.toThrow(message);
+    await expect.soft(lookup(query, { fetch: interrupted })).rejects.toThrow(message);
+  });
+  it('distinguishes a complete unreadable reply from a lost connection', async () => {
+    await expect(lookup(request, { fetch: async () => new Response('{') }))
+      .rejects.toThrow('The service returned an unreadable reply.');
+  });
+  it('keeps the timeout message when Expo rejects an aborted request', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetcher: typeof fetch = (_url, init) => new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new Error('fetch failed: The operation was aborted.')));
+      });
+      const check = expect(lookup(request, { fetch: fetcher })).rejects.toThrow('The service took too long. Try again.');
+      await vi.advanceTimersByTimeAsync(15000);
+      await check;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it('cancels in-flight requests when the selection is replaced', async () => {
     const controller = new AbortController();
     const fetcher = vi.fn<typeof fetch>().mockImplementation((_url, init) => new Promise((_resolve, reject) => {

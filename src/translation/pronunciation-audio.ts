@@ -10,11 +10,12 @@ import { createNativeAudioContext } from '../playback/audio-graph';
  * itself; an interrupted Pronunciation ends here instead of running to its deadline.
  */
 export async function playPronunciation(url: string, signal: AbortSignal, onAudioLost: () => void): Promise<void> {
-  let context: AudioContext | null = null;
-  let source: AudioBufferSourceNode | null = null;
+  let context: AudioContext | undefined;
+  let source: AudioBufferSourceNode | undefined;
   const abort = new AbortController();
   let end: (() => void) | null = null;
   const stop = () => {
+    if (abort.signal.aborted) return;
     abort.abort();
     if (source) { source.onEnded = null; try { source.stop(); } catch { /* May still be decoding. */ } }
     end?.();
@@ -31,39 +32,48 @@ export async function playPronunciation(url: string, signal: AbortSignal, onAudi
   const timeout = setTimeout(() => {
     if (!abort.signal.aborted) { timedOut = true; stop(); }
   }, 15000);
-  // Fetch can reject on abort, but a native decode or resume can still resolve.
-  const stopped = () => {
-    if (timedOut) throw new Error('Pronunciation timed out.');
-    return abort.signal.aborted;
-  };
-  try {
-    if (signal.aborted) return;
+  // Native setup cannot be aborted. A late completion must not start the
+  // source or revive a graph already closed by stop (#458).
+  const start = async (finished: () => void) => {
     const response = await fetch(url, { signal: abort.signal });
-    if (stopped()) return;
-    if (!response.ok) throw new Error('Pronunciation unavailable.');
+    if (abort.signal.aborted) return;
+    if (!response.ok) {
+      abort.abort(); // Stop the unused error body without cancelling the controller's failure report.
+      throw new Error('Pronunciation unavailable.');
+    }
     const bytes = await response.arrayBuffer();
-    if (stopped()) return;
+    if (abort.signal.aborted) return;
     AudioManager.setAudioSessionOptions({ iosCategory: 'playback', iosMode: 'spokenAudio' });
     await AudioManager.setAudioSessionActivity(true);
-    if (stopped()) return;
+    if (abort.signal.aborted) return;
     context = createNativeAudioContext();
     const buffer = await context.decodeAudioData(bytes);
-    if (stopped()) return;
+    if (abort.signal.aborted) return;
     source = context.createBufferSource();
     source.buffer = buffer;
     source.connect(context.destination);
-    const ended = new Promise<void>((resolve) => { end = resolve; source!.onEnded = () => resolve(); });
+    source.onEnded = finished;
     await context.resume();
-    if (stopped()) return;
+    if (abort.signal.aborted) return;
     source.start();
-    await ended;
-    stopped();
+  };
+  try {
+    if (signal.aborted) return;
+    // Stop must finish the wait even while start is still pending.
+    await new Promise<void>((resolve, reject) => {
+      end = resolve;
+      void start(resolve).catch(reject);
+    });
+    if (timedOut) throw new Error('Pronunciation timed out.');
   } finally {
     clearTimeout(timeout);
     signal.removeEventListener('abort', stop);
     route?.remove();
     interruption?.remove();
     if (source) source.onEnded = null;
-    await context?.close();
+    const closing = context?.close();
+    // A queued close must not extend the deadline or replace cancellation.
+    if (abort.signal.aborted) void closing?.catch(() => {});
+    else await closing;
   }
 }

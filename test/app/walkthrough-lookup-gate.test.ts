@@ -128,6 +128,32 @@ it('HOST: holds an already received original Response across a pending layout re
   expect(vi.getTimerCount()).toBe(0);
 });
 
+it('HOST: Word Lookup offers Retry at 15 seconds even if fetch never acknowledges abort', async () => {
+  // No walkthrough hold here. Exercise the app's own deadline with the real hook and adapter.
+  const first = deferred<Response>();
+  const network = vi.fn<typeof fetch>().mockReturnValueOnce(first.promise).mockResolvedValueOnce(definition('Recovered.'));
+  globalThis.fetch = network;
+  await mount();
+  await selected('hope');
+  await act(async () => { await vi.advanceTimersByTimeAsync(14999); });
+  expect(handle.loading).toBe(true);
+  expect(network).toHaveBeenCalledOnce();
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(network.mock.calls[0][1]?.signal?.aborted).toBe(true);
+  expect({ loading: handle.loading, error: handle.error }).toEqual({
+    loading: false, error: 'The service took too long. Try again.',
+  });
+  expect(network).toHaveBeenCalledOnce();
+  await act(async () => handle.retry());
+  expect(handle.result?.text).toContain('Recovered.');
+  expect(handle.error).toBeNull();
+  expect(network).toHaveBeenCalledTimes(2);
+  const late = definition('Late.');
+  await act(async () => { first.resolve(late); });
+  expect(late.bodyUsed).toBe(false);
+  expect(handle.result?.text).toContain('Recovered.');
+});
+
 it('counts same-URL duplicates and a different word independently, releasing the identical unread Responses', async () => {
   const responses = [definition(), definition(), definition()];
   let index = 0;
