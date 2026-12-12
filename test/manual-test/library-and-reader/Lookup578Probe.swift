@@ -71,7 +71,12 @@ final class Lookup578Probe: XCTestCase {
   func pressAndShow(_ word: String) {
     XCTAssertTrue(app.state == .runningForeground, "The app is not foreground")
     XCTAssertTrue(playerIsMounted(), "The Player must be mounted before the press")
-    XCTAssertFalse(drawerOpen(), "A drawer is already open")
+    if drawerOpen() {
+      // The previous drawer is still up. Close it the way the owner does and
+      // wait for its own Player record before starting the next word.
+      dismissDrawer()
+      XCTAssertFalse(drawerOpen(), "The drawer would not close before the next press")
+    }
     // The page's own word frame, measured from the running reader through the
     // harness's `js` probe, is the source of the press point. Coordinates the
     // caller passes in are only a fallback, so a stale value cannot hit a
