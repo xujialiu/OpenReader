@@ -198,9 +198,11 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       // independent Trial from that same source can still add information.
       if (updatesDuringRead?.has(UNLOCK_PRODUCT) && !sameSource(source, nextSource)) return;
       const owned = answer.owned.filter((item) => PRODUCTS.some((id) => id === item.productId) && Number.isFinite(item.purchaseDate));
-      // An event that prompted this check predates the snapshot. Once its
-      // source matches, use it for omissions only (#546).
-      const earlier = awaitingSource.filter(transaction => sameSource(nextSource, transaction.source));
+      // Only a verified source resolves pending events. A failed or unscoped
+      // check must leave them available for the next retry (#546).
+      const earlier = nextSource
+        ? awaitingSource.splice(0).filter(transaction => sameSource(nextSource, transaction.source))
+        : [];
       function reconcile(previous: PurchaseRecord): PurchaseRecord {
         let known = previous;
         for (const transaction of earlier) known = applyTransaction(known, transaction);
@@ -221,7 +223,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       }
       // A verified live entitlement can authorize this run even if no app identity
       // is available. Nothing from such an unscoped read is persisted or inherited.
-      if (!nextSource && !owned.length && (cached || record.unlocked || record.trialStartedAt !== null)) return unavailable();
+      if (!nextSource && !owned.length && (awaitingSource.length || cached || record.unlocked || record.trialStartedAt !== null)) return unavailable();
       let next = reconcile(prior(nextSource));
       // Each intervening transaction supersedes only its own product (#460, #535).
       for (const update of updatesDuringRead?.values() ?? []) {
@@ -233,10 +235,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       log(`purchases could not be verified; the kept record is unchanged: ${String(problem)}`);
       return unavailable();
     } finally {
-      if (turn === revision) {
-        updatesDuringRead = null;
-        awaitingSource.length = 0;
-      }
+      if (turn === revision) updatesDuringRead = null;
     }
   }
 
@@ -439,7 +438,11 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
         if (verificationFailure !== 'unknown' && sameSource(source, incoming)) bought(transaction);
         else {
           // The event alone must never select a source, including at launch.
-          if (incoming) awaitingSource.push(transaction);
+          if (incoming) {
+            const index = awaitingSource.findIndex(item => item.productId === transaction.productId && sameSource(item.source, incoming));
+            if (index < 0) awaitingSource.push(transaction);
+            else awaitingSource[index] = transaction;
+          }
           void refresh();
         }
       });
