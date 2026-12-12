@@ -105,8 +105,8 @@ final class Lookup578Probe: XCTestCase {
 
     // 1. The first More actions press, with a real tap and a visible result.
     app.buttons["More actions"].tap()
-    XCTAssertTrue(app.staticTexts["Appearance"].waitForExistence(timeout: 8), "More actions did not show Appearance")
-    XCTAssertTrue(app.staticTexts["Highlights"].exists, "More actions did not show Highlights")
+    XCTAssertTrue(app.buttons["Appearance"].waitForExistence(timeout: 8), "More actions did not show Appearance")
+    XCTAssertTrue(app.buttons["Highlights"].exists, "More actions did not show Highlights")
     capture("lookup578-more-actions")
     let dismissedMore = dismissDrawer()
     print("LOOKUP578 dismissed More actions after \(dismissedMore)s")
