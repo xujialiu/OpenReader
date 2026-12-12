@@ -44,7 +44,7 @@ import type { Utterance } from '../core/segmenter';
 import { debugLog } from '../debug/debug-log';
 import { consent, isDeclined } from './consent';
 import { purchases } from './purchase';
-import { lockScreenPosition, restateNowPlaying } from '../now-playing';
+import { lockScreenPosition, markPlayPending, restateNowPlaying } from '../now-playing';
 import {
   createPlaybackEngine,
   nextParagraph,
@@ -1782,6 +1782,14 @@ export function useReading(
     startRef.current = start;
   }, [start]);
 
+  // Verification can outlive the press that asked for it. Retire only this
+  // Reading's start, leaving the shared purchase check running (#537).
+  const waitingForPermission = useRef<(() => void) | null>(null);
+  const retirePlay = useCallback(() => {
+    waitingForPermission.current?.();
+    waitingForPermission.current = null;
+  }, []);
+
   /**
    * A press of Play: the Player's button, the Lock Screen, the headphones.
    *
@@ -1797,19 +1805,24 @@ export function useReading(
    */
   const play = useCallback(() => {
     if (isSpeaking()) return;
+    retirePlay();
     if (endedRef.current || purchases.canStartSpeech()) {
       startRef.current();
       return;
     }
     debugLog('reading', 'play while read-aloud is locked: asking (#148)');
+    const request = markPlayPending();
+    waitingForPermission.current = request;
     void purchases.askForSpeech().then((yes) => {
+      if (waitingForPermission.current !== request) return;
+      retirePlay();
       debugLog('reading', yes ? 'read-aloud allowed: the press goes on' : 'read-aloud still locked: nothing plays');
       if (yes) startRef.current();
       // The system turned the Lock Screen's button to Pause at the tap; the
       // refusal changed nothing it shows, so it is told again (#148).
       else restateNowPlaying();
     });
-  }, [isSpeaking]);
+  }, [isSpeaking, retirePlay]);
 
   /**
    * The section Play was looking for has arrived with text in it, so the reading
@@ -1844,6 +1857,7 @@ export function useReading(
 
   const pause = useCallback(() => {
     debugLog('reading', `pause at utterance ${atRef.current ?? 'none'}`);
+    retirePlay();
     playIntent.current = false;
     revealCue.current = false;
     seekingRef.current = false;
@@ -1857,7 +1871,7 @@ export function useReading(
     // ahead of silence (`reader-bridge.ts`). And the page stops with the voice (#71).
     bridgeRef.current?.hold({ stop: true });
     setStatus((was) => ({ ...was, playing: false, buffering: false, seeking: false }));
-  }, [cancelPendingSkip]);
+  }, [cancelPendingSkip, retirePlay]);
 
   const chooseVoice = useCallback((provider: ProviderId, voice: string, selected: () => void) => {
     if (playIntent.current && pendingChoice.current?.provider === provider && pendingChoice.current.voice === voice) return;
@@ -2103,10 +2117,11 @@ export function useReading(
     endedRef.current = false;
     return () => {
       endedRef.current = true;
+      retirePlay();
       takeLatePlace();
       disposeEngine();
     };
-  }, [disposeEngine, takeLatePlace]);
+  }, [disposeEngine, takeLatePlace, retirePlay]);
 
   /**
    * The Utterance being spoken, written down as a place in the document.

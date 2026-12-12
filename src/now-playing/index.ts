@@ -71,6 +71,15 @@ let pushed = 0;
  */
 let last: Omit<NowPlayingReading, 'position'> | null = null;
 
+// A Play can still be waiting for permission after Sync has handed it to
+// the Reading. A toggle takes that press back without advertising speech.
+let pendingPlay: symbol | null = null;
+export function markPlayPending(): () => void {
+  const request = Symbol('play');
+  pendingPlay = request;
+  return () => { if (pendingPlay === request) pendingPlay = null; };
+}
+
 /**
  * The native module, required at the moment it is needed rather than at import.
  *
@@ -217,7 +226,7 @@ export function useNowPlaying({ title, chapter, cover, playing, isStarting, rate
     const subscription = lockScreen().addListener('remoteCommand', ({ command }: RemoteCommandEvent) => {
       const { playing: running, isStarting: pending, onIntent: act } = now.current;
       debugLog('playback', `remote command=${command} playing=${running}`);
-      const intent = intentOf(command, running || pending?.() === true);
+      const intent = intentOf(command, running || pendingPlay !== null || pending?.() === true);
       // Pause takes effect synchronously. Another toggle can arrive before
       // the paused render. Play has its own pending ticket and may be refused.
       if (intent === 'pause') now.current.playing = false;

@@ -13,6 +13,10 @@ import { ShellContext, type Shell } from '../../src/app/routes';
 import { DEFAULT_SETTINGS, type AppSettings } from '../../src/app/settings';
 import { useLibrary } from '../../src/app/use-library';
 import { useSync, WAIT_MS, type SyncDeps } from '../../src/app/use-sync';
+import { configurePurchases } from '../../src/app/purchase';
+import { alertAsker } from '../../src/app/purchase-alert';
+import { createFakeStore, FAKE_UNLOCKED } from '../../src/purchase/fake-store';
+import { createPurchases } from '../../src/purchase/purchases';
 
 /**
  * Play in Now Playing, then Pause before Play's sync has answered: does the
@@ -263,6 +267,34 @@ afterEach(async () => {
   await act(async () => { tree?.unmount(); });
   tree = null;
   vi.useRealTimers();
+});
+
+describe('remote commands while the existing Unlock is being verified (#537)', () => {
+  it.each(['pause', 'toggle', 'continue', 'play again'] as const)('honours the latest intent: %s', async (action) => {
+    const store = createFakeStore(FAKE_UNLOCKED, { now: Date.now });
+    const controller = createPurchases({
+      lockOn: true, store, record: { load: () => null, save() {} }, ask: alertAsker, now: Date.now, log() {},
+    });
+    configurePurchases(controller);
+    try {
+      await controller.ready();
+      await pausedWithSlowFolder();
+      await folderAnswers();
+      const snapshot = store.snapshot;
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      store.snapshot = async (ids) => { await held; return snapshot(ids); };
+      const checked = controller.refresh();
+      await press('play');
+      expect(reading()).toEqual(PAUSED);
+      if (action !== 'continue') await press(action === 'toggle' ? 'toggle' : 'pause');
+      if (action === 'play again') await press('play');
+      await act(async () => { release(); await checked; });
+      await settle();
+      expect(reading()).toEqual(action === 'continue' || action === 'play again' ? PLAYING : PAUSED);
+      expect(store.calls.purchase).toBe(0);
+    } finally { configurePurchases(null); }
+  });
 });
 
 describe('Play in Now Playing, with a Sync Folder that takes a moment to answer', () => {
