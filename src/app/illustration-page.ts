@@ -6,13 +6,13 @@ export const ILLUSTRATION_HTML = `<!doctype html>
 <style>
   html, body, button { margin: 0; width: 100%; height: 100%; background: black; }
   body { overflow: hidden; }
-  button { display: block; padding: 0; border: 0; color: white; font: 1rem system-ui; touch-action: manipulation; }
-  img { display: block; width: 100%; height: 100%; object-fit: contain; user-select: none; -webkit-touch-callout: none; }
+  button { display: flex; align-items: center; justify-content: center; padding: 0; border: 0; color: white; font: 1rem system-ui; touch-action: manipulation; }
+  img { display: block; flex: none; width: 100%; user-select: none; -webkit-touch-callout: none; }
 </style>
 <button aria-label="Close illustration"><img alt="" draggable="false"></button>`;
 
-/** Installed by the app after its own page loads. The book supplies only img.src. */
-export function illustrationScript(src: string): string {
+/** The reader supplies an isolated image source and a single opaque colour for the preview. */
+export function illustrationScript(src: string, background = '#ffffff'): string {
   return `(function () {
     const button = document.querySelector('button');
     const image = button.querySelector('img');
@@ -49,7 +49,22 @@ export function illustrationScript(src: string): string {
       if (Math.max(dx, Math.abs(dy)) > 10) suppressClickUntil = Date.now() + 350;
       start = null;
     }, { passive: true });
-    image.onload = () => window.ReactNativeWebView.postMessage('ready');
+    // Let the browser size one side from the other. For a viewBox-only SVG,
+    // naturalWidth and naturalHeight round the ratio to whole pixels.
+    function fit() {
+      image.style.width = '100%';
+      image.style.height = 'auto';
+      if (image.getBoundingClientRect().height > button.clientHeight) {
+        image.style.width = 'auto';
+        image.style.height = '100%';
+      }
+    }
+    image.onload = () => {
+      fit();
+      new ResizeObserver(fit).observe(button);
+      image.style.backgroundColor = ${JSON.stringify(background)};
+      window.ReactNativeWebView.postMessage('ready');
+    };
     image.onerror = () => { button.textContent = 'This illustration could not be opened.'; };
     image.src = ${JSON.stringify(src)};
   })(); true;`;

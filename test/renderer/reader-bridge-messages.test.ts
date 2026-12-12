@@ -6,6 +6,7 @@ import {
   BLOCKS_MESSAGE,
   DOCUMENT_MESSAGE,
   FOLLOWING_STATE_MESSAGE,
+  ILLUSTRATION_MESSAGE,
   PROBLEM_MESSAGE,
   SELECTION_MESSAGE,
   TAP_MESSAGE,
@@ -90,6 +91,18 @@ describe('a message with a known type is taken only whole', () => {
     const bridge = mount(seen);
     expect(() => arrive(bridge, message)).not.toThrow();
     for (const callback of Object.values(seen)) expect(callback).not.toHaveBeenCalled();
+  });
+
+  it('accepts only an opaque RGB colour beside the illustration source (#571)', () => {
+    const onIllustration = vi.fn();
+    const bridge = mount({ onIllustration });
+    const src = 'file:///book/publication/chart.svg#left';
+    for (const background of [undefined, null, 0, '#12345678', 'transparent', 'url(file:///other.png)', '#abc123; color:red']) {
+      arrive(bridge, { type: ILLUSTRATION_MESSAGE, src, background });
+    }
+    expect(onIllustration).not.toHaveBeenCalled();
+    arrive(bridge, { type: ILLUSTRATION_MESSAGE, src, background: '#fee6ba' });
+    expect(onIllustration).toHaveBeenCalledExactlyOnceWith(src, '#fee6ba');
   });
 
   it('hands on where each Contents fragment starts, whether or not the Blocks changed (#212)', () => {

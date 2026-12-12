@@ -396,7 +396,7 @@ export function useReading(
   onReached?: (place: ReadingPlace | null) => void,
   onSlept?: () => void,
   onPointed?: (place: ReadingPlace) => void,
-  onIllustration?: (src: string) => void,
+  onIllustration?: (src: string, background: string) => void,
 ): Reading {
   const { hasKey, writtenAt } = credentials;
   const onStoppedRef = useRef(onStopped);

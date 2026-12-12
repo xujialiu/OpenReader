@@ -302,7 +302,7 @@ export type WebViewMessage =
   | ProblemMessage
   | TextErrorMessage
   | TapMessage
-  | { type: typeof ILLUSTRATION_MESSAGE; src: string }
+  | { type: typeof ILLUSTRATION_MESSAGE; src: string; background: string }
   | SelectionMessage
   | RendererMessage
   | ProbeMessage;
@@ -777,7 +777,9 @@ export function readWebViewMessage(event: unknown): WebViewMessage | null {
     case PROBLEM_MESSAGE:
       return typeof event.utterance === 'number' && typeof event.detail === 'string' ? (event as unknown as ProblemMessage) : null;
     case ILLUSTRATION_MESSAGE:
-      return typeof event.src === 'string' && event.src.length > 0 ? { type: ILLUSTRATION_MESSAGE, src: event.src } : null;
+      return typeof event.src === 'string' && event.src.length > 0 &&
+        typeof event.background === 'string' && /^#[0-9a-f]{6}$/i.test(event.background)
+        ? { type: ILLUSTRATION_MESSAGE, src: event.src, background: event.background } : null;
     case TAP_MESSAGE:
       return typeof event.block === 'string' && isIndex(event.offset) ? (event as unknown as TapMessage) : null;
     case SELECTION_MESSAGE: {

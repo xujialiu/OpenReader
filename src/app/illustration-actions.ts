@@ -11,6 +11,21 @@ const extensions: Record<string, string> = {
   'image/gif': 'gif',
 };
 
+function removeCopy(file: File): void {
+  try { if (file.exists) file.delete(); }
+  catch { /* A later cleanup can retry. Photos may already have saved the picture. */ }
+}
+
+function removeExpiredCopies(outbox: Directory, now: number): void {
+  try {
+    for (const previous of outbox.list()) {
+      if (!(previous instanceof File)) continue;
+      const modified = previous.modificationTime;
+      if (modified && modified < now - 86400000) removeCopy(previous);
+    }
+  } catch { /* Listing the cache can fail even when a new copy can be written. */ }
+}
+
 /** Use the publication's JPEG, PNG or GIF directly. For other formats, let the
  * viewer decode an embedded image and render the complete picture to PNG. */
 export async function actOnIllustration(
@@ -27,13 +42,18 @@ export async function actOnIllustration(
   let bytes = '';
 
   if (!extensions[mime] || (!source && !/;base64$/i.test(header))) {
-    const uri = source ? `data:${mime || 'image/png'};base64,${await source.base64()}` : src;
+    // The file contains the whole SVG. Its URL fragment selects the view (#569).
+    const uri = source ? `data:${mime || 'image/png'};base64,${await source.base64()}${new URL(src).hash}` : src;
     if (!stillOpen()) return;
     bytes = await renderPng(uri);
     mime = 'image/png';
     file = null;
   } else if (!source) {
-    bytes = src.slice(header.length + 1);
+    // The viewer decodes a data URL. Native Copy and file writes take padded
+    // base64, without URL escapes, line wrapping or the URL fragment (#565).
+    const encoded = src.slice(header.length + 1).split('#', 1)[0];
+    const base64 = decodeURIComponent(encoded).replace(/[\t\n\f\r ]/g, '');
+    bytes = base64.padEnd(Math.ceil(base64.length / 4) * 4, '=');
   }
   if (!stillOpen()) return;
 
@@ -56,19 +76,19 @@ export async function actOnIllustration(
     const outbox = new Directory(Paths.cache, 'illustration-' + action);
     outbox.create({ idempotent: true, intermediates: true });
     const now = Date.now();
-    if (action === 'share') {
-      for (const previous of outbox.list()) {
-        if (previous instanceof File && previous.modificationTime && previous.modificationTime < now - 86400000) previous.delete();
-      }
-    }
+    removeExpiredCopies(outbox, now);
     file = new File(outbox, 'Illustration-' + now + '.' + extensions[mime]);
-    await file.write(bytes, { encoding: 'base64' });
   }
+  let handedToSheet = false;
   try {
+    if (staged) await file.write(bytes, { encoding: 'base64' });
     if (!stillOpen()) return;
     if (action === 'save') await Asset.create(file.uri);
-    else await Sharing.shareAsync(file.uri, { mimeType: mime, anchor });
+    else {
+      handedToSheet = true;
+      await Sharing.shareAsync(file.uri, { mimeType: mime, anchor });
+    }
   } finally {
-    if (staged && action === 'save' && file.exists) file.delete();
+    if (staged && !handedToSheet) removeCopy(file);
   }
 }

@@ -11,6 +11,13 @@ the picture enlarge with it. When the book uses a picture as a link, tapping
 the picture opens it full screen. Text links still take the reader to their
 destination.
 
+Where the picture is transparent, the colour behind it on the reading page
+follows it into the full-screen view. Black lines stay visible on light paper
+and white lettering stays visible on a dark panel. A single background for
+every picture would hide one or the other. The colour ends at the picture’s
+edges and moves with it as the reader zooms. The space outside stays black.
+A patterned page contributes its base colour alone.
+
 A pinch enlarges the picture. While it is enlarged, dragging in any direction
 moves around its details. Pinching back to the whole picture makes a downward
 drag dismiss it. A single tap on the picture closes it at any size.
@@ -36,8 +43,9 @@ whole illustration to Photos, asking for permission when first needed. Copy
 puts the whole illustration on the clipboard so the reader can paste it as a
 picture. This lets someone inspect a small label and still send the diagram
 that gives it context. Only the picture travels, including any labels printed
-in it. After a successful Save or Copy, the button briefly shows a check and
-the reader stays at the same magnification and place.
+in it. Transparent areas stay transparent in the copy. After a successful
+Save or Copy, the button briefly shows a check and the reader stays at the
+same magnification and place.
 
 For a vector diagram, all three actions produce a high-resolution PNG so the
 reader can send the diagram to a chat or paste it into a note. Fine lines can

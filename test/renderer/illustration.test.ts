@@ -2,6 +2,7 @@ import { selectAll } from 'css-select';
 import { DomUtils, parseDocument } from 'htmlparser2';
 import { describe, expect, it } from 'vitest';
 import { ILLUSTRATION_MESSAGE, TAP_MESSAGE } from '../../src/renderer/messages';
+import { themeCss } from '../../src/renderer/highlighter';
 import { illustrationSource } from '../../src/app/illustration-page';
 import { standInPage } from './stand-in-page';
 
@@ -21,9 +22,24 @@ describe('opening an illustration', () => {
       page.click(section, image);
       expect(page.followed).toEqual([]);
       expect(page.posted.filter(m => m.type === ILLUSTRATION_MESSAGE || m.type === TAP_MESSAGE))
-        .toEqual([{ type: ILLUSTRATION_MESSAGE, src }]);
+        .toEqual([{ type: ILLUSTRATION_MESSAGE, src, background: '#ffffff' }]);
     });
   }
+
+  it('falls back to the current reading Theme when no background can be measured (#571)', () => {
+    const page = standInPage();
+    const section = page.addSection(1, '<img id="picture"/>');
+    const image = section.document.getElementById('picture');
+    image.closest = () => image;
+    image.currentSrc = src;
+    page.sweep();
+    for (const scheme of ['light', 'dark', 'light'] as const) {
+      page.send({ kind: 'theme', css: themeCss(scheme) });
+      page.click(section, image);
+    }
+    expect(page.posted.filter(m => m.type === ILLUSTRATION_MESSAGE).map(m => m.background))
+      .toEqual(['#ffffff', '#111114', '#ffffff']);
+  });
 
   function tapSvg(panels: string) {
     const page = standInPage();
@@ -50,7 +66,28 @@ describe('opening an illustration', () => {
   });
 
   it('opens a single wrapped raster from its section directory', () => {
-    expect(tapSvg('<g><image id="left" href="images/fig%201.jpg"/></g>')).toEqual([{ type: ILLUSTRATION_MESSAGE, src }]);
+    expect(tapSvg('<g><image id="left" href="images/fig%201.jpg"/></g>')).toEqual([{ type: ILLUSTRATION_MESSAGE, src, background: '#ffffff' }]);
+  });
+
+  // Red on the left, blue on the right. Rotating around the centre swaps them.
+  const strip = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4AWP4z8Dwn4Hh/38AD/kD/dtv74kAAAAASUVORK5CYII=';
+  const raster = '<image id="left" width="2" height="1" href="' + strip + '"/>';
+
+  it('keeps an ordinary embedded raster in its original format', () => {
+    expect(tapSvg(raster)).toEqual([{ type: ILLUSTRATION_MESSAGE, src: strip, background: '#ffffff' }]);
+  });
+
+  it.each([
+    ['image', raster.replace('<image ', '<image transform="rotate(180 1 0.5)" '), 'rotate(180 1 0.5)'],
+    ['group', '<g id="group" transform="rotate(180 1 0.5)">' + raster + '</g>', 'rotate(180 1 0.5)'],
+    ['style', raster.replace('<image ', '<image style="transform:rotate(180deg); transform-origin:center" '), 'rotate(180deg)'],
+  ])('preserves the %s rotation of a single embedded raster in the full-screen source (#562)', (_, picture, rotation) => {
+    const messages = tapSvg(picture);
+    expect(messages).toHaveLength(1);
+    expect(messages[0].type).toBe(ILLUSTRATION_MESSAGE);
+    const source = decodeURIComponent(messages[0].src);
+    expect(source).toContain(rotation);
+    expect(source).toContain(strip);
   });
 
   it('opens the whole figure when both grouped panels are embedded', () => {
