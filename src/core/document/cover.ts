@@ -12,7 +12,8 @@ const elements = (doc: XmlDocument, local: string): XmlElement[] =>
 
 function xml(bytes: Uint8Array): XmlDocument {
   const text = decodeEpubText(bytes);
-  if (/<!DOCTYPE|<!ENTITY/i.test(text)) throw new Error('Cover metadata contains a document type.');
+  // A bare root name is valid EPUB XML. Keep external identifiers and internal subsets out (#510).
+  if (/<!DOCTYPE(?!\s+[\w.:-]+\s*>)|<!ENTITY/i.test(text)) throw new Error('Cover metadata contains a document type.');
   return new DOMParser({ onError: (level, message) => { if (level !== 'warning') throw new Error(message); } })
     .parseFromString(text, 'application/xml');
 }
@@ -76,7 +77,7 @@ export function readDocumentCover(archive: ArchiveBytes): DocumentCover | null {
   const extensions: Record<string, DocumentCover['extension']> = {
     'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif',
   };
-  const extension = extensions[item.getAttribute('media-type') ?? ''];
+  const extension = extensions[item.getAttribute('media-type')?.toLowerCase() ?? ''];
   const href = item.getAttribute('href');
   if (!extension || !href) return null;
   return { bytes: read(resolveArchivePath(packagePath, href), IMAGE_LIMIT), extension };

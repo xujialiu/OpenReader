@@ -78,6 +78,24 @@ describe('EPUB 3 navigation from the bundled renderer (#125)', () => {
     ], ['Text/a b.xhtml', 'Text/a b.xhtml']);
     expect(targets(result)).toEqual([0]);
   });
+
+  it.each([
+    ['a.xhtml', '%61.xhtml'],
+    ['%61.xhtml', 'a.xhtml'],
+    ['Text/a+b.xhtml', 'Text/a%2Bb.xhtml'],
+    ['Text/café%20a.xhtml', 'Text/caf%C3%A9%20a.xhtml'],
+  ])('matches manifest %s and link %s using one decoding step per component (#491)', (manifest, link) => {
+    const href = '/' + link + '#t%C3%A9';
+    const result = contentsOf([{ id: 'one', label: 'One', href }], [manifest]);
+    expect(result.rows[0]).toMatchObject({ target: 0, href, fragment: 'té' });
+  });
+
+  it('distinguishes a literal percent sequence from an escaped character in either spine order (#491)', () => {
+    const spine = ['caf%C3%A9.xhtml', 'caf%25C3%25A9.xhtml'];
+    const entries = spine.map(href => ({ id: href, label: href, href: '/' + href }));
+    expect(targets(contentsOf(entries, spine))).toEqual([0, 1]);
+    expect(targets(contentsOf(entries, [...spine].reverse()))).toEqual([1, 0]);
+  });
 });
 
 describe('package-relative dot segments in Contents (#403)', () => {
@@ -107,6 +125,7 @@ describe('package-relative dot segments in Contents (#403)', () => {
     '../chapter.xhtml',
     '/Other/./chapter.xhtml',
     'chapter.xhtml/Extras/..',
+    'chapter.xhtml/Extras/%2e%2E',
     'https://example.org/../chapter.xhtml',
     '//example.org/../chapter.xhtml',
     'chapter.xhtml?from=Text/../chapter.xhtml',
@@ -421,12 +440,10 @@ describe('what the library actually hands over, which is not what its type says'
   });
 });
 
-describe('the spine lookup, which is epub.js’s own table', () => {
+describe('the spine lookup', () => {
   const one = (href: string, spine: readonly string[]) => contentsOf([{ id: 'a', href, label: 'A', subitems: [] }], spine);
 
   it('matches a percent-encoded spine href against a plain navigation href', () => {
-    // `Spine.append` keys the href, `decodeURI` of it and `encodeURI` of it to the
-    // same index, so either file may be written on either side of the encoding.
     expect(one('Text/a b.xhtml', ['Text/a%20b.xhtml']).rows[0].target).toBe(0);
   });
 

@@ -227,74 +227,60 @@ function labelOf(label: unknown): string {
 
 const externalHref = /^(?:[a-z][a-z\d+.-]*:|\/\/)/i;
 
+// Compare one level of escaping on both sides. A literal % sequence has
+// its own spelling, and an escaped slash stays inside its component (#491).
+function componentKey(part: string): string {
+  try {
+    return encodeURIComponent(decodeURIComponent(part));
+  } catch {
+    return part;
+  }
+}
+
 /** A lookup key only. The reader needs the original spine href when it opens a fragment. */
 function hrefKey(href: string): string {
   if (externalHref.test(href)) return href;
   // Explicitly local keys keep e.g. ./part:one.xhtml distinct from a URI with scheme "part".
   const rooted = href.startsWith('/');
   const prefix = rooted ? '/./' : './';
-  const local = (rooted ? href.slice(1) : href).replace(/%[a-f\d]{2}/gi, escape => escape.toUpperCase());
-  if (!/(?:^|\/)\.{1,2}(?:[/?#]|$)/.test(local)) return prefix + local;
+  const local = rooted ? href.slice(1) : href;
+  if (!/[^\w./-]/.test(local) && !/(?:^|\/)\.{1,2}(?:\/|$)/.test(local)) return prefix + local;
 
   const suffix = local.search(/[?#]/);
   const path = suffix < 0 ? local : local.slice(0, suffix);
+  const components = path.split('/').map(componentKey);
   const parts: string[] = [];
-  for (const part of path.split('/')) {
+  for (const part of components) {
     if (part === '.') continue;
     // An unmatched parent may point outside the package directory. Its base is unknown.
     const previous = parts.at(-1);
     if (part === '..' && previous !== undefined && previous !== '..') parts.pop();
     else parts.push(part);
   }
-  if (path.endsWith('/.') || path.endsWith('/..')) parts.push('');
+  const last = components.at(-1);
+  if (last === '.' || last === '..') parts.push('');
   return prefix + parts.join('/') + local.slice(path.length);
 }
 
 /**
- * Every spelling of every spine href, mapped to its index.
- *
- * Match the three spellings in epub.js's `Spine.append`: the href, `decodeURI`
- * of it and `encodeURI` of it. Local paths also accept the package-rooted form
- * from EPUB 3 navItem (#125) and equivalent dot segments (#403).
- *
- * - **The first occurrence wins**, where `Spine.append` overwrites and so keeps
- *   the last. A spine that lists one href twice is legal and rare; the earlier
- *   item is the one in document order, and it is the choice that keeps a row's
- *   target from going backwards as the list goes forwards.
- * - **Neither conversion is allowed to throw.** `decodeURI('a%zz.xhtml')` and
- *   `encodeURI('\uD800')` both raise `URIError`, and epub.js raises it out of
- *   `unpack` and loses the book. A spelling that cannot be computed is simply not
- *   registered.
+ * Keep the first equivalent spine entry in document order. Registering
+ * encodeURI(href) as another alias can claim a different member (#491).
  */
 function spineLookup(spine: readonly string[]): Map<string, number> {
   const byHref = new Map<string, number>();
-  const put = (spelling: string, index: number): void => {
-    if (spelling === '') return;
-    const key = hrefKey(spelling);
+  for (let index = 0; index < spine.length; index++) {
+    const href = spine[index];
+    if (typeof href !== 'string' || href === '') continue;
+    const key = hrefKey(href);
     if (!byHref.has(key)) byHref.set(key, index);
     // EPUB 3 navItem's tocPath.join roots a package-relative path (#125).
     if (key.startsWith('./')) {
       const rooted = '/' + key;
       if (!byHref.has(rooted)) byHref.set(rooted, index);
     }
-  };
-  for (let index = 0; index < spine.length; index++) {
-    const href = spine[index];
-    if (typeof href !== 'string') continue;
-    put(href, index);
-    put(recode(decodeURI, href), index);
-    put(recode(encodeURI, href), index);
   }
   return byHref;
 }
-
-const recode = (convert: (value: string) => string, href: string): string => {
-  try {
-    return convert(href);
-  } catch {
-    return '';
-  }
-};
 
 /**
  * The spine item an entry's href names, or null.

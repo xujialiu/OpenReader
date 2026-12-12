@@ -2,6 +2,7 @@ import { DOMParser } from '@xmldom/xmldom';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { expect, it } from 'vitest';
 import { writeAnnotatedEpub } from '../../src/core/document/annotated-epub';
+import { readDocumentNavigation } from '../../src/core/document/navigation';
 import type { SavedHighlight } from '../../src/core/document/saved-highlight';
 import { readZipDirectory } from '../../src/core/document/zip';
 
@@ -10,13 +11,13 @@ const chapter = '<html xmlns="' + xhtml + '"><head><title>Test</title></head><bo
   '<p>hope then hope <a href="#next"><b>again</b></a></p><p id="openreader-note-2"> now</p><h2 id="next">Next chapter</h2></body></html>';
 const nav = '<html xmlns="' + xhtml + '" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>' +
   '<li><a href="c.xhtml">First</a></li><li><a href="c.xhtml#next">Second</a></li></ol></nav></body></html>';
-function book(version: string) {
+function book(version: string, source = chapter) {
   return zipSync({
     mimetype: strToU8('application/epub+zip'),
     'META-INF/container.xml': strToU8('<container><rootfile full-path="OPS/content.opf"/></container>'),
     'OPS/content.opf': strToU8('<package version="' + version + '"><manifest><item id="c" href="c.xhtml"/>' +
       '<item id="nav" href="toc.xhtml" properties="nav"/></manifest><spine><itemref idref="c"/></spine></package>'),
-    'OPS/c.xhtml': strToU8(chapter), 'OPS/toc.xhtml': strToU8(nav), 'OPS/img.png': new Uint8Array([0, 23, 255]),
+    'OPS/c.xhtml': strToU8(source), 'OPS/toc.xhtml': strToU8(nav), 'OPS/img.png': new Uint8Array([0, 23, 255]),
   });
 }
 const mark: SavedHighlight = { id: 1, section: 0, block: 0, endBlock: 0, offset: 0, text: 'hope', colour: 'yellow',
@@ -25,6 +26,14 @@ const writing = 'Compare <other> & "hope"\nSecond line';
 const noted: SavedHighlight = { ...mark, id: 2, offset: 10, text: 'hope again', colour: 'blue',
   cfi: 'epubcfi(/6/2[c]!/4/2,/1:10,/2/2/1:5)', note: writing };
 const archive = (bytes: Uint8Array) => ({ size: bytes.length, read: (offset: number, length: number) => bytes.subarray(offset, offset + length) });
+
+async function sharedChapter(body: string, selection: Partial<SavedHighlight>, version = '3.0') {
+  const source = chapter.replace(/<body>.*<\/body>/, '<body>' + body + '</body>');
+  const chunks: Uint8Array[] = [];
+  await writeAnnotatedEpub(archive(book(version, source)), [{ ...mark, ...selection }], chunk => chunks.push(chunk));
+  const xml = strFromU8(unzipSync(Buffer.concat(chunks))['OPS/c.xhtml']);
+  return new DOMParser().parseFromString(xml, 'application/xhtml+xml');
+}
 
 it.each(['3.0', '2.0'])('writes portable %s marks and reciprocal Note links at the right chapter boundary', async version => {
   const input = book(version);
@@ -53,4 +62,123 @@ it.each(['3.0', '2.0'])('writes portable %s marks and reciprocal Note links at t
 
 it('rejects a mismatched excerpt instead of painting a different occurrence or sharing an incomplete book', async () => {
   await expect(writeAnnotatedEpub(archive(book('3.0')), [mark, { ...noted, rangeText: 'another passage' }], () => {})).rejects.toThrow(/located/);
+});
+
+it.each([
+  ['3.0', '<ol><li>hope</li>\n<li id="next">Next</li></ol>', '/4/2/2', 'li'],
+  ['2.0', '<ul><li>hope</li><li id="next">Next</li></ul>', '/4/2/2', 'li'],
+  ['3.0', '<table><tbody><tr><td>hope</td><td id="next">Next</td></tr></tbody></table>', '/4/2/2/2/2', 'td'],
+  ['2.0', '<table><tr><td>hope</td><td id="next">Next</td></tr></table>', '/4/2/2/2/2', 'td'],
+  ['3.0', '<table><tbody><tr><td>hope</td></tr>\n<tr id="next"><td>Next</td></tr></tbody></table>', '/4/2/2/2/2', 'tr'],
+])('keeps a Note before the next chapter in EPUB %s with %s (#496)', async (version, body, path, child) => {
+  const doc = await sharedChapter(body, { note: writing, cfi: 'epubcfi(/6/2[c]!' + path + ',/1:0,/1:4)' }, version);
+  const next = doc.getElementById('next')!;
+  const siblings = Array.from(next.parentNode!.childNodes).filter(node => node.nodeType === 1);
+  expect(siblings.map(node => node.nodeName)).toEqual([child, child]);
+  const first = doc.getElementsByTagName(child === 'tr' ? 'td' : child)[0];
+  expect(first.getElementsByTagName('span')[0].textContent).toBe('hope');
+  const ref = doc.getElementById('openreader-ref-1')!;
+  const note = doc.getElementById(ref.getAttribute('href')!.slice(1))!;
+  expect(note.parentNode).toBe(first);
+  expect(note.getElementsByTagName('p')[0].textContent).toBe(writing);
+  expect(note.getElementsByTagName('a')[0].getAttribute('href')).toBe('#openreader-ref-1');
+  expect(next.textContent).toBe('Next');
+});
+
+it('keeps the Note after its passage when the next anchor shares the paragraph (#496)', async () => {
+  const doc = await sharedChapter('<p>hope <span id="next">Next</span></p>', { note: writing });
+  expect(doc.getElementsByTagName('p')[0].nextSibling?.localName).toBe('aside');
+});
+
+// The installed epub.js codec counts text steps and UTF-16 offsets after the
+// HTML parser omits a newline immediately following the opening pre tag.
+it.each([
+  ['\nChapter', '1:0', '1:7', '\nChapter'],
+  ['\n   Chapter', '1:3', '1:10', '\n   Chapter'],
+  ['\n\nChapter', '1:1', '1:8', '\n\nChapter'],
+  ['\n<b>One</b>Chapter', '1:0', '1:7', '\nOneChapter'],
+  ['<!--intro-->\nChapter', '1:1', '1:8', '\nChapter'],
+  [' \nChapter', '1:2', '1:9', ' \nChapter'],
+])('paints the displayed word in preformatted text %j and preserves its whitespace (#516)', async (source, start, end, text) => {
+  const doc = await sharedChapter('<pre>' + source + '</pre>', {
+    cfi: 'epubcfi(/6/2[c]!/4/2,/' + start + ',/' + end + ')', text: 'Chapter',
+  });
+  const pre = doc.getElementsByTagName('pre')[0];
+  expect(pre.textContent).toBe(text);
+  expect(pre.getElementsByTagName('span')[0].textContent).toBe('Chapter');
+});
+
+it('keeps the omitted newline out of a mark spanning a preformatted passage (#516)', async () => {
+  const doc = await sharedChapter('<p>one</p><pre>\ntwo</pre><p>three</p>', {
+    cfi: 'epubcfi(/6/2[c]!/4,/2/1:0,/6/1:5)', text: 'one two three', rangeText: 'onetwothree',
+  });
+  expect(Array.from(doc.getElementsByTagName('span'), span => span.textContent)).toEqual(['one', 'two', 'three']);
+  expect(doc.getElementsByTagName('pre')[0].textContent).toBe('\ntwo');
+});
+
+it.each([
+  ['p', '&#13;\n', 1, '\r\n'],
+  ['p', 'title&#13;&#10;A&#13;&#10;', 8, 'title\r\nA\r\n'],
+  ['p', 'title&#13;', 6, 'title\r'],
+  ['pre', '&#13;&#10;', 0, '\r\n'],
+])('maps a displayed selection after %s line breaks %j back to the original XML (#538)', async (tag, prefix, start, original) => {
+  const doc = await sharedChapter('<' + tag + '>' + prefix + 'Chapter</' + tag + '>', {
+    cfi: 'epubcfi(/6/2[c]!/4/2,/1:' + start + ',/1:' + (start + 7) + ')', text: 'Chapter',
+  });
+  expect(doc.getElementsByTagName('span')[0].textContent).toBe('Chapter');
+  expect(doc.getElementsByTagName(tag)[0].textContent).toBe(original + 'Chapter');
+});
+
+it('verifies a mark containing a displayed line break and retains both XML characters (#538)', async () => {
+  const doc = await sharedChapter('<p>one&#13;&#10;two three</p>', {
+    cfi: 'epubcfi(/6/2[c]!/4/2,/1:0,/1:7)', text: 'one two', rangeText: 'one\ntwo',
+  });
+  expect(doc.getElementsByTagName('span')[0].textContent).toBe('one\r\ntwo');
+  expect(doc.getElementsByTagName('p')[0].textContent).toBe('one\r\ntwo three');
+});
+
+it.each([
+  ['<p id="x]">hope</p>', '4[x]]', 'x]'],
+  ['<p id="x[1]">hope</p>', '4[x[1]]', 'x[1]'],
+  ['<p id="x]y"><em id="item[1]">hope</em></p>', '4[x]y]/2[item[1]]', 'item[1]'],
+])('keeps the complete ID in the displayed CFI for %s (#517)', async (body, path, id) => {
+  const doc = await sharedChapter('<p>hope</p>' + body, { cfi: 'epubcfi(/6/2[c]!/4/' + path + ',/1:0,/1:4)' });
+  const spans = doc.getElementsByTagName('span');
+  expect(spans.length).toBe(1);
+  expect(spans[0].parentNode).toBe(doc.getElementById(id));
+  expect(spans[0].textContent).toBe('hope');
+});
+
+it('still rejects a mismatched ID even when a bracket and the excerpt match (#517)', async () => {
+  await expect(sharedChapter('<p id="x[2]">hope</p>', { cfi: 'epubcfi(/6/2[c]!/4/2[x[1]],/1:0,/1:4)' }))
+    .rejects.toThrow(/located/);
+});
+
+it('keeps Note links out of a readable EPUB Contents list and returns to each passage (#525)', async () => {
+  const files = unzipSync(book('3.0'));
+  files['OPS/content.opf'] = strToU8(strFromU8(files['OPS/content.opf']).replace('</spine>', '<itemref idref="nav"/></spine>'));
+  files['OPS/toc.xhtml'] = strToU8(nav.replace('<body>', '<head><title>Contents</title></head><body>'));
+  const input = archive(zipSync(files));
+  const marks = ['First', 'Second'].map((text, i) => ({
+    ...mark, section: 1, id: i + 1, text, note: 'About ' + text,
+    cfi: 'epubcfi(/6/4[nav]!/4/2/2/' + (2 + 2 * i) + '/2,/1:0,/1:' + text.length + ')',
+  }));
+  const chunks: Uint8Array[] = [];
+  await writeAnnotatedEpub(input, marks, chunk => chunks.push(chunk));
+  const output = Buffer.concat(chunks);
+  expect(readDocumentNavigation(archive(output))).toEqual(readDocumentNavigation(input));
+  const source = strFromU8(unzipSync(output)['OPS/toc.xhtml']);
+  const doc = new DOMParser().parseFromString(source, 'application/xhtml+xml');
+  const contents = doc.getElementsByTagName('nav')[0];
+  const links = Array.from(contents.getElementsByTagName('a'));
+  expect(links.map(link => link.getAttribute('href'))).toEqual(['c.xhtml', 'c.xhtml#next']);
+  const refs = Array.from(doc.getElementsByTagName('a')).filter(a => a.getAttribute('epub:type') === 'noteref');
+  expect(refs.map(a => a.textContent)).toEqual(['1', '2']);
+  for (const [i, ref] of refs.entries()) {
+    const note = doc.getElementById(ref.getAttribute('href')!.slice(1))!;
+    expect(note.getElementsByTagName('p')[0].textContent).toBe(marks[i].note);
+    const back = note.getElementsByTagName('a')[0].getAttribute('href')!;
+    expect(doc.getElementById(back.slice(1))?.parentNode).toBe(links[i]);
+    expect(links[i].getElementsByTagName('span')[0].textContent).toBe(marks[i].text);
+  }
 });

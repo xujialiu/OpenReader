@@ -20,6 +20,21 @@ const elements = (doc: Document | Element, local: string): Element[] =>
   Array.from(doc.getElementsByTagName('*')).filter((node) => node.localName === local);
 const label = (node?: Element) => node?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
 
+/** EPUB 3 Contents labels can combine text and pictures in the same word or title (#503). */
+function contentsLabel(link?: Element): string {
+  if (!link) return '';
+  function text(element: Element): string {
+    if (element.localName === 'img') return element.getAttribute('alt') ?? element.getAttribute('title') ?? '';
+    let value = '';
+    for (let child = element.firstChild; child; child = child.nextSibling) {
+      if (child.nodeType === 1) value += text(child as Element);
+      else if (child.nodeType === 3 || child.nodeType === 4) value += child.nodeValue;
+    }
+    return value;
+  }
+  return (text(link).trim() || link.getAttribute('title') || '').replace(/\s+/g, ' ').trim();
+}
+
 function metadataXml(text: string) {
   if (/<!ENTITY/i.test(text)) throw new Error('Document metadata contains an entity declaration.');
   return new DOMParser({ onError: (level, message) => { if (level !== 'warning') throw new Error(message); } })
@@ -96,7 +111,7 @@ export function readDocumentNavigation(archive: ArchiveBytes, publication = read
       children(list, 'li').forEach((li, index) => {
         const id = `${prefix}.${index}`;
         const link = children(li).find((child) => ['a', 'span'].includes(child.localName ?? ''));
-        chapters.push({ id, parent, depth, title: label(link) || 'Untitled chapter', ...target(path, link?.getAttribute('href') ?? '') });
+        chapters.push({ id, parent, depth, title: contentsLabel(link) || 'Untitled chapter', ...target(path, link?.getAttribute('href') ?? '') });
         walk(children(li, 'ol')[0], id, depth + 1, id);
       });
     };

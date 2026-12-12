@@ -9,9 +9,32 @@ function unresolved(): never { throw new Error('A saved highlight could not be l
 type TableGroup = { nodeType: 1; nodeName: 'tbody' | 'colgroup'; childNodes: Node[] };
 type PathNode = Node | TableGroup;
 
+// HTML srcdoc drops one line break immediately after <pre>. Keep it in the source
+// but omit it from both the displayed offsets and the verified excerpt (#516).
+function displayedStart(node: Text): number {
+  if (node.previousSibling || node.parentNode?.localName !== 'pre') return 0;
+  return /^(?:\r\n?|\n)/.exec(node.data)?.[0].length ?? 0;
+}
+
+// A numeric CR reference survives XML parsing. HTML reads each CRLF pair
+// as one LF, so every pair before a displayed offset adds one source unit (#538).
+function sourceOffset(node: Text, displayed: number): number {
+  const start = displayedStart(node);
+  let offset = start + displayed;
+  for (let at = node.data.indexOf('\r\n', start); at >= 0 && at < offset; at = node.data.indexOf('\r\n', at + 2)) {
+    offset++;
+  }
+  return offset;
+}
+
 /** Show CFI traversal the groups created by the HTML reader, keeping every XML node in place. */
 function displayedChildren(node: PathNode): PathNode[] {
   const children = Array.from(node.childNodes);
+  // A newline on its own leaves no text step before the first inline element.
+  if (node.nodeName === 'pre' && children[0]?.nodeType === 3) {
+    const first = children[0] as Text;
+    if (displayedStart(first) === first.length) return children.slice(1);
+  }
   if (node.nodeName !== 'table') return children;
   const displayed: PathNode[] = [];
   let group: TableGroup | undefined;
@@ -36,7 +59,8 @@ function endpoint(root: Element, path: string) {
   const terminal = /:(\d+)$/.exec(path);
   if (!terminal) return unresolved();
   let node: PathNode = root;
-  const steps = path.slice(0, terminal.index).matchAll(/\/(\d+)(?:\[([^\]]*)\])?/g);
+  // The bundled epub.js ends an ID assertion at the last ] within its step (#517).
+  const steps = path.slice(0, terminal.index).matchAll(/\/(\d+)(?:\[([^/]*)\])?(?=\/|$)/g);
   let consumed = 0;
   for (const step of steps) {
     if (consumed !== step.index) return unresolved();
@@ -47,13 +71,56 @@ function endpoint(root: Element, path: string) {
     if (!next || (step[2] && (next as Element).getAttribute?.('id') !== step[2])) return unresolved();
     node = next;
   }
-  const offset = Number(terminal[1]);
-  if (consumed !== terminal.index || node.nodeType !== 3 || offset > (node as Text).length) return unresolved();
-  return { node: node as Text, offset };
+  if (consumed !== terminal.index || node.nodeType !== 3) return unresolved();
+  const text = node as Text;
+  const offset = sourceOffset(text, Number(terminal[1]));
+  if (offset > text.length) return unresolved();
+  return { node: text, offset };
 }
 
 type Slice = { start: number; end: number; mark: SavedHighlight };
-type Note = { id: string; reference: string; number: number; before: Element | null };
+type Note = { id: string; reference: string; number: number; parent: Element; before: Node | null };
+
+const noteContainers = new Set(['body', 'section', 'article', 'main', 'aside', 'blockquote', 'div', 'li', 'dd', 'td', 'th']);
+
+/** A typed EPUB navigation list permits only one link per entry (#525). */
+function navigationList(node: Node): Element | undefined {
+  let inList = false;
+  for (let element = node.parentElement; element; element = element.parentElement) {
+    if (element.localName === 'ol') inList = true;
+    if (inList && element.localName === 'nav' && element.hasAttributeNS(EPUB, 'type')) return element;
+  }
+}
+
+/** Keep block Notes out of phrasing content, list children and table structure (#496). */
+function notePosition(body: Element, boundary: Element | undefined, last: number, order: Map<Node, number>) {
+  let before = boundary && (navigationList(boundary) ?? boundary);
+  while (before?.parentElement && before !== body) {
+    const parent = before.parentElement;
+    // An empty anchor at the start of the next heading belongs with that heading.
+    if (parent !== body && order.get(parent) === order.get(before)) {
+      before = parent;
+      continue;
+    }
+    const termGroup = parent.localName === 'div' && parent.parentElement?.localName === 'dl';
+    if (noteContainers.has(parent.localName ?? '') && !termGroup) {
+      // Two passages can share a paragraph. Never put the Note ahead of its reference.
+      return { parent, before: order.get(before)! > last ? before : before.nextSibling };
+    }
+    // A boundary between items, cells or rows ends the preceding item's content.
+    let previous: Node | null = before.previousSibling;
+    while (previous) {
+      if (previous.nodeType !== 1) previous = previous.previousSibling;
+      else if (['tr', 'thead', 'tbody', 'tfoot'].includes(previous.localName ?? '')) previous = previous.lastChild;
+      else break;
+    }
+    if (previous && ['li', 'dd', 'td', 'th'].includes(previous.localName ?? '')) {
+      return { parent: previous as Element, before: null };
+    }
+    before = parent;
+  }
+  return { parent: body, before: null };
+}
 
 /** Resolve every CFI on the unmodified DOM before adding any inline elements. */
 export function annotateChapter(source: string, marks: SavedHighlight[], fragments: string[], epub3: boolean): string {
@@ -93,10 +160,10 @@ export function annotateChapter(source: string, marks: SavedHighlight[], fragmen
     let lastPart: { node: Text; end: number } | undefined;
     for (let i = first; i <= last; i++) {
       const node = texts[i];
-      const start = i === first ? from.offset : 0;
+      const start = i === first ? from.offset : displayedStart(node);
       const end = i === last ? to.offset : node.length;
       if (end <= start) continue;
-      parts.push(node.data.slice(start, end));
+      parts.push(node.data.slice(start, end).replace(/\r\n?/g, '\n'));
       const list = slices.get(node) ?? [];
       list.push({ start, end, mark });
       slices.set(node, list);
@@ -104,8 +171,9 @@ export function annotateChapter(source: string, marks: SavedHighlight[], fragmen
     }
     if (!lastPart || parts.join('').trim() !== (mark.rangeText ?? mark.text)) return unresolved();
     if (mark.note) {
+      const boundary = boundaries.find(el => order.get(el)! > last);
       const note = { id: allocate('openreader-note-' + mark.id), reference: allocate('openreader-ref-' + mark.id),
-        number: notes.size + 1, before: boundaries.find(el => order.get(el)! > last) ?? null };
+        number: notes.size + 1, ...notePosition(body, boundary, last, order) };
       notes.set(mark.id, note);
       const positions = endings.get(lastPart.node) ?? new Map<number, Note[]>();
       positions.set(lastPart.end, [...(positions.get(lastPart.end) ?? []), note]);
@@ -113,37 +181,7 @@ export function annotateChapter(source: string, marks: SavedHighlight[], fragmen
     }
   }
   function element(name: string) { return doc.createElementNS(body.namespaceURI ?? XHTML, name); }
-  for (const [node, segments] of slices) {
-    const parent = node.parentNode!;
-    const cuts = [...new Set([0, node.length, ...segments.flatMap(s => [s.start, s.end])])].sort((a, b) => a - b);
-    for (let i = 1; i < cuts.length; i++) {
-      const start = cuts[i - 1], end = cuts[i];
-      const text = doc.createTextNode(node.data.slice(start, end));
-      // Older, unreconciled overlaps show the newest colour and keep every Note.
-      const active = segments.filter(s => s.start <= start && s.end >= end).sort((a, b) => b.mark.id - a.mark.id)[0];
-      if (active) {
-        const span = element('span');
-        span.setAttribute('style', 'background-color:' + HIGHLIGHT_PALETTE[active.mark.colour] + ';color:#171717');
-        span.appendChild(text);
-        parent.insertBefore(span, node);
-      } else parent.insertBefore(text, node);
-      for (const note of endings.get(node)?.get(end) ?? []) {
-        const ref = element('a');
-        ref.setAttribute('id', note.reference);
-        ref.setAttribute('href', '#' + note.id);
-        if (epub3) ref.setAttributeNS(EPUB, 'epub:type', 'noteref');
-        const sup = element('sup');
-        sup.textContent = String(note.number);
-        ref.appendChild(sup);
-        // Keep the publisher's hyperlink usable and avoid nesting anchors.
-        let anchor: Node | null = parent;
-        while (anchor && anchor.localName !== 'a') anchor = anchor.parentNode;
-        if (anchor) anchor.parentNode!.insertBefore(ref, anchor.nextSibling);
-        else parent.insertBefore(ref, node);
-      }
-    }
-    parent.removeChild(node);
-  }
+  // A Note's insertion point can itself be a text node replaced by an inline mark.
   for (const mark of marks) {
     const note = notes.get(mark.id);
     if (!note) continue;
@@ -158,15 +196,52 @@ export function annotateChapter(source: string, marks: SavedHighlight[], fragmen
     writing.setAttribute('style', 'white-space:pre-wrap');
     writing.textContent = mark.note!;
     aside.appendChild(writing);
-    // A Contents target can be an empty anchor inside the next chapter heading.
-    let before: Node | null = note.before;
-    while (before?.parentNode && before.parentNode !== body &&
-      order.get(before.parentNode) === order.get(before)) before = before.parentNode;
-    if (before) {
-      while (before.parentNode && ['p', 'a', 'span', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'].includes(before.parentNode.localName ?? ''))
-        before = before.parentNode;
-      before.parentNode!.insertBefore(aside, before);
-    } else body.appendChild(aside);
+    note.parent.insertBefore(aside, note.before);
   }
-  return new XMLSerializer().serializeToString(doc);
+  const lastReference = new Map<Element, Element>();
+  for (const [node, segments] of slices) {
+    const parent = node.parentNode!;
+    const cuts = [...new Set([0, node.length, ...segments.flatMap(s => [s.start, s.end])])].sort((a, b) => a - b);
+    for (let i = 1; i < cuts.length; i++) {
+      const start = cuts[i - 1], end = cuts[i];
+      const text = doc.createTextNode(node.data.slice(start, end));
+      // Older, unreconciled overlaps show the newest colour and keep every Note.
+      const active = segments.filter(s => s.start <= start && s.end >= end).sort((a, b) => b.mark.id - a.mark.id)[0];
+      const span = active && element('span');
+      if (span) {
+        span.setAttribute('style', 'background-color:' + HIGHLIGHT_PALETTE[active.mark.colour] + ';color:#171717');
+        span.appendChild(text);
+        parent.insertBefore(span, node);
+      } else parent.insertBefore(text, node);
+      for (const note of endings.get(node)?.get(end) ?? []) {
+        const ref = element('a');
+        ref.setAttribute('href', '#' + note.id);
+        if (epub3) ref.setAttributeNS(EPUB, 'epub:type', 'noteref');
+        const sup = element('sup');
+        sup.textContent = String(note.number);
+        ref.appendChild(sup);
+        const navigation = navigationList(node);
+        if (navigation) {
+          // Return to the marked text even when the numbered link has to
+          // follow the whole list. Overlapping marks may share an endpoint.
+          const target = span && !span.hasAttribute('id') ? span : element('span');
+          target.setAttribute('id', note.reference);
+          if (target !== span) parent.insertBefore(target, node);
+          const after = lastReference.get(navigation) ?? navigation;
+          after.parentNode!.insertBefore(ref, after.nextSibling);
+          lastReference.set(navigation, ref);
+          continue;
+        }
+        // Keep the publisher's hyperlink usable and avoid nesting anchors.
+        ref.setAttribute('id', note.reference);
+        let anchor: Node | null = parent;
+        while (anchor && anchor.localName !== 'a') anchor = anchor.parentNode;
+        if (anchor) anchor.parentNode!.insertBefore(ref, anchor.nextSibling);
+        else parent.insertBefore(ref, node);
+      }
+    }
+    parent.removeChild(node);
+  }
+  // A literal CR would normalize to LF when the shared XML is read again.
+  return new XMLSerializer().serializeToString(doc).replace(/\r/g, '&#13;');
 }
