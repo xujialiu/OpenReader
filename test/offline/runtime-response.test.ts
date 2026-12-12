@@ -6,11 +6,18 @@ import { SEGMENTATION } from '../../src/core/segmenter/revision';
 
 /** Real runtime, scheduler, factory, Providers and Reading Clip fetcher. Only
  * native I/O, credentials and the catalogue boundary are doubled. No network. */
-const h = vi.hoisted(() => ({ open: vi.fn<() => Promise<unknown>>() }));
+const h = vi.hoisted(() => ({
+  open: vi.fn<() => Promise<unknown>>(),
+  connectivity: (_event: { connected: boolean }) => {},
+}));
 vi.mock('react-native', () => ({ AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) }, Platform: { OS: 'ios' } }));
 vi.mock('expo-file-system', () => ({ FileMode: { ReadOnly: 'r' } }));
 vi.mock('../../modules/open-reader-offline', () => ({ offlineNative: {
-  addListener: () => ({ remove() {} }), beginBackground: async () => true, endBackground: async () => {},
+  addListener(event: string, listener: typeof h.connectivity) {
+    if (event === 'connectivity') h.connectivity = listener;
+    return { remove() {} };
+  },
+  beginBackground: async () => true, endBackground: async () => {},
   submitContinued: async () => false, updateContinued: async () => {}, finishContinued: async () => {},
 } }));
 vi.mock('../../src/app/library', () => ({ documentFile: () => { throw new Error('Already prepared'); } }));
@@ -62,6 +69,38 @@ it('the Reading reports a Fish body failure immediately rather than at its 60-se
   void fetcher.fetch(0, sentence, true).catch(error => { result = error; });
   await vi.advanceTimersByTimeAsync(20);
   expect(result).toMatchObject({ kind: 'network', retriable: true, message: expect.stringContaining('connection lost during body') });
+});
+
+it.each([false, true])('recovers a dropped request when connectivity returns before the other reply, paused=%s (#523)', async (pause) => {
+  const { runtime, settings, voice, saveClip } = await fixture();
+  runtime.configureDownloads({ ...settings, sentencesAtOnce: { ...settings.sentencesAtOnce, compatible: 2 } });
+  const lost = Promise.withResolvers<Response>();
+  const saved = Promise.withResolvers<Response>();
+  const fetch = vi.fn<typeof globalThis.fetch>().mockReturnValueOnce(lost.promise)
+    .mockReturnValueOnce(saved.promise).mockImplementation(async () => pcm());
+  vi.stubGlobal('fetch', fetch);
+  await runtime.startDownload('book', voice, ['a', 'b']);
+  await vi.advanceTimersByTimeAsync(1);
+  const task = runtime.downloadTasks('book')[0];
+  expect(fetch).toHaveBeenCalledTimes(2);
+  h.connectivity({ connected: false });
+  lost.reject(new TypeError('Connection lost'));
+  await vi.advanceTimersByTimeAsync(1);
+  if (pause) runtime.toggleTask(task);
+  h.connectivity({ connected: true });
+  await vi.advanceTimersByTimeAsync(1);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  saved.resolve(pcm());
+  await vi.advanceTimersByTimeAsync(5000);
+  if (pause) {
+    expect(task.state).toBe('paused');
+    expect(fetch).toHaveBeenCalledTimes(2);
+    runtime.toggleTask(task);
+    await vi.advanceTimersByTimeAsync(1);
+  }
+  expect(fetch.mock.calls.map(([, options]) => JSON.parse(String(options?.body)).input)).toEqual([sentence, 'Added.', sentence]);
+  expect(saveClip.mock.calls.map(([, , text]) => text)).toEqual(['Added.', sentence]);
+  expect(task).toMatchObject({ state: 'done', failed: [], error: null });
 });
 
 it('a Download retries a failed body under the existing retry policy and saves only the completed Clip', async () => {

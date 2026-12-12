@@ -275,7 +275,15 @@ export function createScheduler(deps: SchedulerDeps) {
       b.stopped = true;
       // Paused or removed while its request was out: that failure is no longer this chapter's to record (#56).
       if (!active(task) || !here(b.id)) return;
-      if (!deps.connected() || !(error instanceof SynthesisError) || STOPS_ALL.includes(error.kind)) halt ??= { chapter: b.id, error };
+      const online = deps.connected();
+      // Reconnect only requeues waiting Downloads. Mark a lost connection
+      // now, before a later reply can outlast the outage (#523). The window
+      // still drains every outstanding request before the next pass.
+      if (!online && !halt && error instanceof SynthesisError && (error.kind === 'network' || error.kind === 'local-server-down')) {
+        task.state = 'waiting';
+        return;
+      }
+      if (!online || !(error instanceof SynthesisError) || STOPS_ALL.includes(error.kind)) halt ??= { chapter: b.id, error };
       else b.error ??= error;
     }
     function launch(b: Begun, text: string) {
