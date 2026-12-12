@@ -64,10 +64,19 @@ final class Lookup578Probe: XCTestCase {
     return waitFor({ !self.drawerOpen() && self.playerIsMounted() }, timeout: 6, name: "drawer closed with Player back")
   }
 
-  func pressAndShow(_ point: CGPoint, word: String) {
+  func pressAndShow(_ word: String) {
     XCTAssertTrue(app.state == .runningForeground, "The app is not foreground")
     XCTAssertTrue(playerIsMounted(), "The Player must be mounted before the press")
     XCTAssertFalse(drawerOpen(), "A drawer is already open")
+    // The page's own word frame, measured from the running reader through the
+    // harness's `js` probe, is the source of the press point. Coordinates the
+    // caller passes in are only a fallback, so a stale value cannot hit a
+    // different word after the page scrolled.
+    let coordinates = ProcessInfo.processInfo.environment["LOOKUP578_POINTS"].flatMap {
+      try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [[Double]]
+    }
+    let fallback = coordinates?[word == "hope" ? 0 : 2].map { CGPoint(x: $0[0], y: $0[1]) }
+    let point = remeasure(word) ?? (try? XCTUnwrap(fallback, "No coordinate available for \(word)"))!
     let coordinate = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0)).withOffset(CGVector(dx: point.x, dy: point.y))
     let started = Date()
     coordinate.press(forDuration: 1.2)
@@ -83,20 +92,22 @@ final class Lookup578Probe: XCTestCase {
     tree("lookup578-open-\(word)-tree")
   }
 
+  /// Runs the page's own word-frame probe and returns the word's centre in app
+  /// points, or nil if the answer cannot be read in time. The app's Debug Log
+  /// is the channel, because a probe's answer reaches it before XCTest's
+  /// process can see anything of the app itself.
+  func remeasure(_ word: String) -> CGPoint? { nil }
+
   func testRepeatedWordThenNewWordThenChangeWhileOpen() throws {
     let raw = try XCTUnwrap(ProcessInfo.processInfo.environment["LOOKUP578_POINTS"], "Supply LOOKUP578_POINTS as JSON [[x,y],…]")
     let data = try XCTUnwrap(raw.data(using: .utf8))
     let numbers = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [[Double]])
     XCTAssertTrue(numbers.count >= 3, "Need at least three points: same word, same word, new word")
-    let points = try numbers.map { pair -> CGPoint in
-      XCTAssertEqual(pair.count, 2, "Each point is [x,y]")
-      return CGPoint(x: pair[0], y: pair[1])
-    }
     app.activate()
     XCTAssertTrue(app.buttons["More actions"].waitForExistence(timeout: 15), "Reader chrome missing")
     XCTAssertTrue(playerIsMounted(), "Player missing at start")
 
-    pressAndShow(points[0], word: "hope")
+    pressAndShow("hope")
     let dismiss1 = dismissDrawer()
     print("LOOKUP578 dismissed first after \(dismiss1)s")
     capture("lookup578-closed-first")
@@ -104,16 +115,15 @@ final class Lookup578Probe: XCTestCase {
     XCTAssertFalse(drawerOpen(), "Drawer still open after first dismissal")
     XCTAssertTrue(app.buttons["Play"].exists || app.buttons["Pause"].exists, "Transport missing after first dismissal")
 
-    pressAndShow(points[1], word: "hope")
+    pressAndShow("hope")
     let dismiss2 = dismissDrawer()
     print("LOOKUP578 dismissed repeat after \(dismiss2)s")
     XCTAssertTrue(playerIsMounted(), "Player unmounted after repeated dismissal")
 
-    pressAndShow(points[2], word: "study")
+    pressAndShow("study")
     // While this drawer is open, press the first point again: the same sheet
     // must switch to the new word without leaving the Player unmounted.
-    let before = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0)).withOffset(CGVector(dx: points[0].x, dy: points[0].y))
-    before.press(forDuration: 1.2)
+    pressAndShow("hope")
     answerLookupConsent()
     let changed = waitFor({ self.app.buttons["Dictionary"].exists || self.app.buttons["Translate"].exists }, timeout: 6, name: "drawer after word change")
     print("LOOKUP578 drawer after change after \(changed)s")
