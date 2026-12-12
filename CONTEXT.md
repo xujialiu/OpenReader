@@ -17,6 +17,11 @@ owner's.
 One work the owner adds to the Library from a file and reads or listens to. An imported original and the reading copy OpenReader prepares for it belong to the same Document.
 _Avoid_: book, attachment, item, file, publication
 
+**Opening Time**:
+The wait from choosing to open a Document until the intended page is stable, readable and responds to scrolling.
+It shows the saved Reading Position or, for a Document without one, the original first page even when that page is a cover.
+_Avoid_: load time, startup time, time to first paint
+
 **Document Id**:
 A document's identity, derived from the document's own bytes and metadata
 rather than from any library that holds it, so that two devices recognise the

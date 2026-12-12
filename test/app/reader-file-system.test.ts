@@ -12,6 +12,7 @@ const disk = vi.hoisted(() => ({
   files: new Map<string, string>(), fail: '', directoryFails: false, directoryCreates: 0,
   hold: '', release: null as null | (() => void),
 }));
+vi.mock('../../modules/open-reader-offline', () => ({ offlineNative: null }));
 vi.mock('expo-file-system', () => {
   class Directory {
     uri: string;
@@ -31,7 +32,7 @@ vi.mock('expo-file-system', () => {
       disk.files.set(this.uri, contents);
     }
   }
-  return { Directory, File, Paths: { cache: { uri: 'file:///cache/' }, bundle: { uri: 'file:///bundle/' }, info: () => ({ exists: true, isDirectory: false }) } };
+  return { Directory, File, Paths: { document: { parentDirectory: { uri: 'file:///app/' } }, cache: { uri: 'file:///cache/' }, bundle: { uri: 'file:///bundle/' }, info: () => ({ exists: true, isDirectory: false }) } };
 });
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -103,7 +104,7 @@ afterEach(async () => {
 for (const build of BUILDS) describe(`${build} Reader cache preparation (#254)`, () => {
   it('opens a local OPF with file access restricted to this publication', async () => {
     const id = asDocumentId(`sha256:${'b'.repeat(64)}`)!;
-    const root = `file:///cache/openreader-publications/${id.slice(7)}`;
+    const root = `file:///app/Library/Application Support/openreader-publications/${id.slice(7)}`;
     const uri = `${root}/publication/OEBPS/Book's$&Contents.xml`;
     const page = await mount(build, { id, uri });
     expect(page.errors).toEqual([]);

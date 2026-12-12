@@ -2,6 +2,8 @@ import type { File } from 'expo-file-system';
 import { Alert } from 'react-native';
 import type { DocumentId } from '../core/document';
 import { folderPath, type FolderId } from '../core/folders';
+import { debugLog, shortId } from '../debug/debug-log';
+import { openDocument } from './document';
 import { isInboxFile } from './opened-document';
 import type { EncodingChoice } from './text-import';
 import type { Library } from './use-library';
@@ -20,12 +22,19 @@ function chooseEncoding(choices: EncodingChoice[]): Promise<string | null> {
  * entry. A file whose name a Document in its Folder already has asks whether to
  * keep both, and Cancel keeps nothing (#227).
  */
-export async function importDocument(library: Library, source: File, options: { move: boolean; folder?: FolderId | null }, open: (id: DocumentId) => void): Promise<void> {
-  const complete = library.beginOperation('import');
+export async function importDocument(library: Library, source: File,
+  options: { move: boolean; folder?: FolderId | null; onSuccess?: () => void },
+  openExisting: (id: DocumentId) => void): Promise<void> {
+  const clearPriorFailure = library.beginOperation('import');
+  const { onSuccess, ...placement } = options;
+  const complete = () => {
+    clearPriorFailure();
+    onSuccess?.();
+  };
   const discardInboxCopy = () => {
     if (options.move && source.exists && isInboxFile(source)) source.delete();
   };
-  const added = await library.add(source, { ...options, chooseEncoding, nameTaken: ({ name, free, folder }) => new Promise<boolean>((resolve) => {
+  const added = await library.add(source, { ...placement, chooseEncoding, nameTaken: ({ name, free, folder }) => new Promise<boolean>((resolve) => {
     Alert.alert('Name already exists', `“${name}”\nLocation: ${folderPath(library.folders.getSnapshot().tree, folder)}\nKeep Both adds this one as “${free}”.`, [
       { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
       { text: 'Keep Both', onPress: () => resolve(true) },
@@ -43,13 +52,24 @@ export async function importDocument(library: Library, source: File, options: { 
     return;
   }
   const { entry, duplicate } = added;
-  if (!duplicate) { open(entry.id); complete(); return; }
+  if (!duplicate) {
+    complete();
+    // Prepare only the saved EPUB. A tap or a Download can join the same
+    // operation. Preparation never owns navigation or rolls back registration.
+    debugLog('document', `preparing imported ${shortId(entry.id)}`);
+    void openDocument(entry, entry.title).catch((error: unknown) => {
+      debugLog('document', `preparation failed for ${shortId(entry.id)}: ${String(error)}`);
+      const current = library.current(entry.id);
+      if (current) library.report(`“${current.title}” was saved. Open it to retry preparation.`, 'import');
+    });
+    return;
+  }
   const tree = library.folders.getSnapshot().tree;
   await new Promise<void>((resolve) => {
     Alert.alert('Document already exists', `“${entry.title}”\nLocation: ${folderPath(tree, tree.documents[entry.id] ?? null)}`, [
       { text: 'Cancel', style: 'cancel', onPress: () => resolve() },
       { text: 'Open existing document', onPress: () => {
-        if (library.current(entry.id)) { open(entry.id); complete(); }
+        if (library.current(entry.id)) { complete(); openExisting(entry.id); }
         else library.report('That document is no longer in the Library. Import it again.', 'import');
         resolve();
       } },

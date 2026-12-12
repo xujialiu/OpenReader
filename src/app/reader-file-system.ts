@@ -18,7 +18,7 @@
  * starts the book again from page one. Hence the `useMemo`/`useCallback`, which
  * are not decoration.
  *
- * **The three files are regenerated at every mount**, so they live in the cache
+ * **The three files are regenerated at every mount**. They live
  * alongside the extracted publication. Each reader writes its own HTML and scripts.
  */
 
@@ -28,7 +28,7 @@ import { useCallback, useMemo, useRef } from 'react';
 import { APP_NAME } from '../build/app-name';
 import type { DocumentId } from '../core/document';
 import { ILLUSTRATION_HTML } from './illustration-page';
-import { publicationCacheRoot } from './epub-publication';
+import { publicationRoot as documentRoot } from './epub-publication';
 
 /**
  * What `ReaderProps.fileSystem` must return.
@@ -65,7 +65,7 @@ export function useReaderFileSystem(name = RENDERER_DIRECTORY, id?: DocumentId):
    * directory inside the Reader's observed startup promise, so a full disk is
    * reported like a failed HTML write rather than escaping from useMemo.
    * Keep the URI slash-free: the library appends `/jszip.min.js` itself. */
-  const publicationRoot = id && publicationCacheRoot(id);
+  const publicationRoot = id && documentRoot(id);
   const directory = `${publicationRoot ?? Paths.cache.uri.replace(/\/+$/, '')}/${name}`;
   const prepared = useRef<string | null>(null);
   const prepareDirectory = useCallback(() => {

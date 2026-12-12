@@ -25,7 +25,7 @@ vi.mock('../../src/app/document', () => ({
     disk.kept.push(added.identity.id);
     register?.();
   },
-  indexImportContents: vi.fn(),
+  openDocument: vi.fn().mockResolvedValue({}), indexImportContents: vi.fn(),
   identifyFile: async (source: { name: string; bytes: string }) => ({
     filesId: `sha256:${source.bytes.repeat(64).slice(0, 64)}`,
     identity: { id: `sha256:${source.bytes.repeat(64).slice(0, 64)}`, format: 'epub', publicationId: null, publicationIdSource: 'none' },
@@ -55,11 +55,13 @@ async function mount() {
 }
 type Mounted = Awaited<ReturnType<typeof mount>>;
 
-/** Import as the Library screen does: a new Document is opened at once. */
+/** Import as the Library screen does: capture newly registered entries independently of navigation. */
 async function importInto(m: Mounted, folder: FolderId | null, name: string, bytes: string): Promise<DocumentId[]> {
-  const opened: DocumentId[] = [];
-  await act(async () => { await importDocument(m.library, { name, bytes } as never, { move: true, folder }, (id) => opened.push(id)); });
-  return opened;
+  const before = new Set(m.library.entries.map(entry => entry.id));
+  const open = vi.fn();
+  await act(async () => { await importDocument(m.library, { name, bytes } as never, { move: true, folder }, open); });
+  expect(open).not.toHaveBeenCalled();
+  return m.library.entries.map(entry => entry.id).filter(id => !before.has(id));
 }
 const titles = (library: Library) => library.entries.map((entry) => entry.title).sort();
 
@@ -68,7 +70,7 @@ beforeEach(() => {
 });
 
 describe('a Document is called by its file name (#226)', () => {
-  it('from the import, through the reader opening it, to the next launch', async () => {
+  it('from import through the next launch', async () => {
     const m = await mount();
     const [id] = await importInto(m, null, 'pride.epub', 'a');
     expect(m.library.current(id)!.title).toBe('pride');
@@ -137,7 +139,7 @@ describe('two Documents in one Folder are not called alike (#227)', () => {
     await m.unmount();
   });
 
-  it('Keep Both adds and opens the new one under the first free number', async () => {
+  it('Keep Both adds the new one under the first free number', async () => {
     const { m, fiction } = await withFiction();
     answer('Keep Both');
     await importInto(m, fiction, 'Emma.epub', 'a');

@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -6,12 +7,16 @@ import { File } from 'expo-file-system';
 import { Zip, ZipDeflate, ZipPassThrough } from 'fflate';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { asDocumentId } from '../../src/core/document/identity';
-import { discardEpubPublication, prepareEpubPublication, publicationCacheRoot } from '../../src/app/epub-publication';
+import { discardEpubPublication, prepareEpubPublication, publicationRoot } from '../../src/app/epub-publication';
 import { opf, utf8, zip, type ZipEntry } from '../core/document/zip-fixture';
 
 const io = vi.hoisted(() => ({
+  exclude: vi.fn(), native: undefined as undefined | ((source: string, directory: string, json: string, extract: boolean) => Promise<boolean>),
   cache: '', reads: [] as number[], writes: [] as number[], handles: 0,
   writing: vi.fn<(uri: string) => void>(), promoting: vi.fn<() => void>(),
+}));
+vi.mock('../../modules/open-reader-offline', () => ({
+  offlineNative: { excludeFromBackup: io.exclude, get processEpubMembers() { return io.native; } },
 }));
 vi.mock('expo-file-system', async () => {
   // Exercise the pinned SDK's URI join/escape rules before touching the host filesystem.
@@ -31,6 +36,10 @@ vi.mock('expo-file-system', async () => {
       fs.mkdirSync(this.path, { recursive: options?.intermediates });
     }
     delete() { fs.rmSync(this.path, { recursive: true }); }
+    moveSync(destination: Directory) {
+      fs.renameSync(this.path, destination.path);
+      this.path = destination.path;
+    }
     rename(name: string) {
       io.promoting();
       const to = join(dirname(this.path), name);
@@ -70,7 +79,8 @@ vi.mock('expo-file-system', async () => {
   return { File, Directory, FileMode: { ReadOnly: 'r', WriteOnly: 'w' },
     Paths: {
       info(uri: string) { return { exists: fs.existsSync(fileURLToPath(uri)) }; },
-      get cache() { return new Directory(pathToFileURL(io.cache).href); },
+      get cache() { return new Directory(pathToFileURL(io.cache).href, 'Library', 'Caches'); },
+      get document() { return { parentDirectory: new Directory(pathToFileURL(io.cache).href) }; },
     },
   };
 });
@@ -90,7 +100,9 @@ let documentRoot: string;
 beforeEach(() => {
   io.cache = fs.mkdtempSync(join(process.cwd(), '.publication-test-'));
   archive = new File(pathToFileURL(join(io.cache, 'source.epub')).href);
-  documentRoot = join(io.cache, 'openreader-publications', id.slice(7));
+  io.native = undefined;
+  io.exclude.mockReset();
+  documentRoot = join(io.cache, 'Library', 'Application Support', 'openreader-publications', id.slice(7));
   io.reads.length = io.writes.length = 0;
   io.writing.mockReset();
   io.promoting.mockReset();
@@ -105,7 +117,7 @@ it('opens the declared package and restores stored and deflated resources at the
   const name = 'Édition %/images/figure%20a #1.jpg';
   for (const level of ['store', 6] as const) {
     fs.writeFileSync(fileURLToPath(archive.uri), book([{ name, data: bytes }], packageName, level));
-    expect(publicationCacheRoot(id)).toBe(pathToFileURL(documentRoot).href);
+    expect(publicationRoot(id)).toBe(pathToFileURL(documentRoot).href);
     const uri = await prepareEpubPublication(id, archive);
     expect(uri).toBe(pathToFileURL(documentRoot).href + '/publication/%C3%89dition%20%25/Part%20%231%3F.opf');
     expect(fs.readFileSync(new URL(uri), 'utf8')).toBe(packageText);
@@ -246,7 +258,7 @@ it('distinguishes literal percent escapes from an encoded package reference and 
   for (const root of [xmlPath, encoded]) {
     fs.writeFileSync(fileURLToPath(archive.uri), book([{ name: literal, data: utf8(packageText) }], root));
     const uri = await prepareEpubPublication(id, archive);
-    expect(uri).toBe(publicationCacheRoot(id) + '/publication/' + encoded);
+    expect(uri).toBe(publicationRoot(id) + '/publication/' + encoded);
     expect(fileURLToPath(uri)).toBe(join(documentRoot, 'publication', literal));
     expect(fs.readFileSync(new URL(uri), 'utf8')).toBe(packageText);
     await discardEpubPublication(id);
@@ -296,8 +308,75 @@ it('extracts data-descriptor entries, a directory and a zero-length file', async
 
 it('refuses an invalid document identity before accessing or deleting its cache', async () => {
   const invalid = 'sha256:../another-book' as typeof id;
-  expect(() => publicationCacheRoot(invalid)).toThrow(/Invalid Document Id/);
+  expect(() => publicationRoot(invalid)).toThrow(/Invalid Document Id/);
   await expect(prepareEpubPublication(invalid, archive)).rejects.toThrow(/Invalid Document Id/);
   await expect(discardEpubPublication(invalid)).rejects.toThrow(/Invalid Document Id/);
   expect(fs.readdirSync(io.cache)).toEqual([]);
 });
+
+it('keeps the previous complete package across a cache purge and discards both locations on deletion', async () => {
+  fs.writeFileSync(fileURLToPath(archive.uri), book());
+  const uri = await prepareEpubPublication(id, archive);
+  expect(io.exclude).toHaveBeenCalledWith(pathToFileURL(dirname(documentRoot)).href + '/');
+  const old = join(io.cache, 'Library', 'Caches', 'openreader-publications', id.slice(7));
+  fs.mkdirSync(dirname(old), { recursive: true });
+  const inode = fs.statSync(new URL(uri)).ino;
+  fs.renameSync(documentRoot, old);
+  io.writes.length = 0;
+  expect(await prepareEpubPublication(id, archive)).toBe(uri);
+  expect(fs.existsSync(old)).toBe(false);
+  fs.rmSync(join(io.cache, 'Library', 'Caches'), { recursive: true });
+  expect(await prepareEpubPublication(id, archive)).toBe(uri);
+  expect(fs.statSync(new URL(uri)).ino).toBe(inode);
+  expect(io.writes).toEqual([]);
+  fs.mkdirSync(old, { recursive: true });
+  await discardEpubPublication(id);
+  expect([documentRoot, old].some(path => fs.existsSync(path))).toBe(false);
+  expect(archive.exists).toBe(true);
+});
+
+it.runIf(process.platform === 'darwin')('passes bounded batches to the actual Swift extractor, checks reuse and rejects corrupt or conflicting files', async () => {
+  const program = join(io.cache, 'epub-package');
+  const build = spawnSync('swiftc', ['modules/open-reader-offline/ios/EpubPackage.swift',
+    'test/native-storage/epub-package.swift', '-o', program], { encoding: 'utf8' });
+  expect(build.status, build.stderr).toBe(0);
+  const calls: [boolean, number][] = [];
+  io.native = async (source, directory, json, extract) => {
+    calls.push([extract, JSON.parse(json).length]);
+    const result = spawnSync(program, [source, directory, String(extract)], { input: json, encoding: 'utf8' });
+    if (result.status !== 0) throw new Error(result.stdout + result.stderr);
+    return result.stdout.trim() === 'complete';
+  };
+  const name = 'Édition %/图片/a%2Fb #1?.jpg';
+  const bytes = randomBytes(3 * 65536 + 1);
+  const repeated = Buffer.alloc(1024 * 1024, 0xe1);
+  const entries = [
+    { name, data: bytes }, { name: 'long', data: repeated }, { name: 'empty/', data: utf8('') },
+    ...Array.from({ length: 251 }, (_, n) => ({ name: 'a/' + n, data: utf8('x') })),
+  ];
+  const file = fileURLToPath(archive.uri);
+  fs.writeFileSync(file, book(entries, packageName, 6));
+  const first = prepareEpubPublication(id, archive);
+  expect(prepareEpubPublication(id, archive)).toBe(first);
+  const uri = await first;
+  expect(calls).toEqual([[true, 256], [true, 1], [false, 256], [false, 1]]);
+  expect(fs.readFileSync(new URL(uri), 'utf8')).toBe(packageText);
+  const resource = join(documentRoot, 'publication', name);
+  expect(fs.readFileSync(resource).equals(bytes)).toBe(true);
+  expect(fs.readFileSync(join(documentRoot, 'publication/long')).equals(repeated)).toBe(true);
+  calls.length = 0;
+  expect(await prepareEpubPublication(id, archive)).toBe(uri);
+  expect(calls).toEqual([[false, 256], [false, 1]]);
+  fs.truncateSync(resource, 1);
+  expect(await prepareEpubPublication(id, archive)).toBe(uri);
+  expect(fs.readFileSync(resource).equals(bytes)).toBe(true);
+  await discardEpubPublication(id);
+  const broken = Buffer.from(book([{ name: 'bad', data: utf8('broken-image') }]));
+  broken[broken.indexOf('broken-image')] ^= 1;
+  fs.writeFileSync(file, broken);
+  await expect(prepareEpubPublication(id, archive)).rejects.toThrow(/CRC-32/);
+  expect(fs.readdirSync(documentRoot)).toEqual([]);
+  fs.writeFileSync(file, book([{ name: 'same', data: bytes }, { name: 'same', data: repeated }]));
+  await expect(prepareEpubPublication(id, archive)).rejects.toThrow(/share a filesystem path/);
+  expect(fs.readdirSync(documentRoot)).toEqual([]);
+}, 30000);

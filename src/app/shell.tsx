@@ -268,8 +268,8 @@ export function OpenReader() {
   });
 
   /**
-   * A book arriving from Files, Mail or a messaging app: into the Library, and
-   * open it.
+   * Imports from Files, Mail or a messaging app leave the current screen
+   * alone. Only the explicit choice to open an existing Document navigates.
    *
    * `navigate` rather than `push`, so a second tap on the same book while its
    * Reader is already on screen does not stack a second copy of a 34 MB document
@@ -285,14 +285,13 @@ export function OpenReader() {
   }, []);
   useHandedOverDocuments(arrived);
   // A cold launch must finish loading the Library before duplicate detection,
-  // and finish mounting navigation before an imported book can be opened.
+  // and mount navigation before a duplicate can be opened.
   useEffect(() => {
     if (!navigationReady || library.loading || library.folderSnapshot.busy || importing.current) return;
     const handed = pendingFiles.current.shift();
     if (!handed) return;
     importing.current = true;
-    void importDocument(library, handed.file, { move: handed.move }, (id) => {
-      sync.poke('add');
+    void importDocument(library, handed.file, { move: handed.move, onSuccess: () => sync.poke('add') }, (id) => {
       navigationRef.navigate('Reader', { id });
     }).catch((problem: unknown) => {
       library.report(`That document could not be opened: ${problem instanceof Error ? problem.message : String(problem)}`, 'import');

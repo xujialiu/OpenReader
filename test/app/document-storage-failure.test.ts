@@ -88,7 +88,7 @@ vi.mock('../../modules/open-reader-offline', () => ({
 }));
 vi.mock('../../src/app/epub-publication', () => ({
   prepareEpubPublication: async (_id: string, file: File) => {
-    if (disk.files.get(file.uri) !== 'OLD EPUB') throw new Error('Lost saved archive');
+    if (!['OLD EPUB', 'NEW EPUB'].includes(disk.files.get(file.uri) ?? '')) throw new Error('Lost saved archive');
     return 'file:///fixture/content.opf';
   },
 }));
@@ -275,13 +275,13 @@ describe('files after import cancellation or refusal (#265, #309)', () => {
   });
 });
 
-it('opens the registered Document when removal of the picker copy fails (#447)', async () => {
+it('keeps the registered Document without navigating when removal of the picker copy fails (#447)', async () => {
   identifyNew('Another book');
   const app = await mount();
   disk.refusedCleanup = source;
   const open = vi.fn();
   await act(async () => { await importDocument(app.library, new File(source), { move: true }, open); });
-  expect(open).toHaveBeenCalledWith(newId);
+  expect(open).not.toHaveBeenCalled();
   expect(readLibrary().entries.filter((one) => one.id === newId)).toHaveLength(1);
   expect(disk.files.get(documentFile(newId, 'epub').uri)).toBe('NEW EPUB');
   expect(app.library.note).toContain('Cleanup refused');

@@ -1,6 +1,8 @@
 import { Directory, File, FileMode, Paths, type FileHandle } from 'expo-file-system';
 import { Inflate } from 'fflate';
 
+import { offlineNative } from '../../modules/open-reader-offline';
+import { debugLog, shortId } from '../debug/debug-log';
 import { decodeEpubText } from '../core/document/epub-text';
 import { asDocumentId, type DocumentId } from '../core/document/identity';
 import { containerPackagePath } from '../core/document/navigation';
@@ -16,9 +18,32 @@ const crcTable = Uint32Array.from({ length: 256 }, (_, value) => {
   return value;
 });
 
-export function publicationCacheRoot(id: DocumentId): string {
+function publicationDirectory() {
+  return new Directory(Paths.document.parentDirectory, 'Library', 'Application Support', 'openreader-publications');
+}
+
+export function publicationRoot(id: DocumentId): string {
   if (!asDocumentId(id)) throw new Error('Invalid Document Id for an EPUB publication.');
-  return new Directory(Paths.cache, 'openreader-publications', id.slice(7)).uri.replace(/\/$/, '');
+  return new Directory(publicationDirectory(), id.slice(7)).uri.replace(/\/$/, '');
+}
+
+function legacyDirectory(id: DocumentId) {
+  return new Directory(Paths.cache, 'openreader-publications', id.slice(7));
+}
+
+function prepareRoot(id: DocumentId) {
+  const root = publicationRoot(id);
+  const parent = publicationDirectory();
+  parent.create({ intermediates: true, idempotent: true });
+  offlineNative?.excludeFromBackup(parent.uri);
+  const legacy = legacyDirectory(id);
+  const target = new Directory(root);
+  if (legacy.exists && !target.exists) {
+    // The old cache can disappear between the existence check and the move.
+    try { legacy.moveSync(target); }
+    catch (error) { if (legacy.exists) throw error; }
+  }
+  return root;
 }
 
 // Preserve the archive spelling and encode reserved characters even on platforms whose file
@@ -112,8 +137,33 @@ function packagePath(directory: Directory, names: Set<string>) {
   return containerPackagePath(decodeEpubText(container.bytesSync()), name => names.has(name));
 }
 
-async function filesOnDisk(directory: Directory, archive: ArchiveBytes, yieldIfBusy: () => Promise<void>) {
-  // A completed rename is the commit point. The OS can subsequently evict individual files.
+// Keep ZIP directory validation in one place. Bound both the number of entries
+// and their names per bridge call, even for very long archive paths.
+async function nativeMembers(source: string, directory: Directory, archive: ArchiveBytes,
+  extract: boolean, yieldIfBusy: () => Promise<void>) {
+  const names = new Set<string>();
+  let batch: (Omit<LocatedZipMember, 'name'> & { name: string })[] = [];
+  let bytes = 0;
+  async function flush() {
+    const complete = await offlineNative!.processEpubMembers(source, directory.uri, JSON.stringify(batch), extract);
+    batch = [];
+    bytes = 0;
+    return complete;
+  }
+  for (const member of iterateZipDirectory(archive)) {
+    const name = memberName(member);
+    if (!name.endsWith('/')) names.add(name);
+    batch.push({ ...member, name });
+    bytes += member.name.length;
+    if ((batch.length >= 256 || bytes >= IO_CHUNK) && !await flush()) return null;
+    await yieldIfBusy();
+  }
+  if (batch.length && !await flush()) return null;
+  return names;
+}
+
+async function filesOnDisk(source: string, directory: Directory, archive: ArchiveBytes, yieldIfBusy: () => Promise<void>) {
+  if (offlineNative?.processEpubMembers) return nativeMembers(source, directory, archive, false, yieldIfBusy);
   const names = new Set<string>();
   for (const member of iterateZipDirectory(archive)) {
     const name = memberName(member);
@@ -150,7 +200,13 @@ async function extractPackage(directory: Directory, archive: ArchiveBytes, yield
 }
 
 async function unpack(id: DocumentId, file: File): Promise<string> {
-  const root = publicationCacheRoot(id);
+  const started = Date.now();
+  const root = prepareRoot(id);
+  const mode = offlineNative?.processEpubMembers ? 'native' : 'JS';
+  function ready(path: string, action: 'reused' | 'extracted') {
+    debugLog('document', `package ${shortId(id)} ${action} (${mode}) in ${Date.now() - started} ms`);
+    return packageUri(root, path);
+  }
   const staging = new Directory(root, 'publication.partial');
   const publication = new Directory(root, 'publication');
   if (staging.exists) staging.delete();
@@ -162,21 +218,26 @@ async function unpack(id: DocumentId, file: File): Promise<string> {
     } };
     const yieldIfBusy = uiSlice();
     if (publication.exists) {
-      const names = await filesOnDisk(publication, archive, yieldIfBusy);
+      const names = await filesOnDisk(file.uri, publication, archive, yieldIfBusy);
       if (names) {
-        try { return packageUri(root, packagePath(publication, names)); }
+        try { return ready(packagePath(publication, names), 'reused'); }
         catch { /* Rebuild unreadable cached metadata from the kept archive. */ }
       }
       publication.delete();
     }
     try {
       staging.create({ intermediates: true });
-      await extractPackage(staging, archive, yieldIfBusy);
-      const names = await filesOnDisk(staging, archive, yieldIfBusy);
+      if (offlineNative?.processEpubMembers) {
+        if (!await nativeMembers(file.uri, staging, archive, true, yieldIfBusy))
+          throw new Error('The extracted EPUB publication is incomplete.');
+      } else {
+        await extractPackage(staging, archive, yieldIfBusy);
+      }
+      const names = await filesOnDisk(file.uri, staging, archive, yieldIfBusy);
       if (!names) throw new Error('The extracted EPUB publication is incomplete.');
-      const uri = packageUri(root, packagePath(staging, names));
+      const path = packagePath(staging, names);
       staging.rename('publication');
-      return uri;
+      return ready(path, 'extracted');
     } catch (error) {
       if (staging.exists) staging.delete();
       throw error;
@@ -199,7 +260,10 @@ function enqueue<T>(id: DocumentId, run: () => T | Promise<T>): Promise<T> {
 
 export function prepareEpubPublication(id: DocumentId, archive: File): Promise<string> {
   const last = pending.get(id);
-  if (last?.kind === 'prepare') return last.done;
+  if (last?.kind === 'prepare') {
+    debugLog('document', `joining preparation of ${shortId(id)}`);
+    return last.done;
+  }
   const done = enqueue(id, () => unpack(id, archive));
   pending.set(id, { kind: 'prepare', done });
   return done;
@@ -210,8 +274,10 @@ export function discardEpubPublication(id: DocumentId): Promise<void> {
   const last = pending.get(id);
   if (last?.kind === 'discard') return last.done;
   const done = enqueue(id, () => {
-    const root = new Directory(publicationCacheRoot(id));
+    const root = new Directory(publicationRoot(id));
     if (root.exists) root.delete();
+    const legacy = legacyDirectory(id);
+    if (legacy.exists) legacy.delete();
   });
   pending.set(id, { kind: 'discard', done });
   return done;

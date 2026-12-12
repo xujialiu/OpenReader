@@ -9,11 +9,11 @@ import { importDocument } from '../../src/app/import-document';
 
 const disk = vi.hoisted(() => ({
   entries: [] as LibraryEntry[], folders: null as string | null, failLibrary: false, failFolders: false,
-  alert: vi.fn(), identify: vi.fn(), writeLibrary: vi.fn(),
+  prepare: vi.fn(), alert: vi.fn(), identify: vi.fn(), writeLibrary: vi.fn(),
 }));
 vi.mock('expo-file-system', () => ({ File: class { name = 'new.epub'; } }));
 vi.mock('react-native', () => ({ Alert: { alert: disk.alert } }));
-vi.mock('../../src/app/document', () => ({ indexImportContents: vi.fn(), identifyFile: disk.identify, keepFile: (_added: unknown, _source: unknown, _options: unknown, register?: () => void) => register?.() }));
+vi.mock('../../src/app/document', () => ({ openDocument: disk.prepare, indexImportContents: vi.fn(), identifyFile: disk.identify, keepFile: (_added: unknown, _source: unknown, _options: unknown, register?: () => void) => register?.() }));
 vi.mock('../../src/app/display-names', () => ({ displayNames: () => ({}), saveDisplayName: vi.fn() }));
 vi.mock('../../src/app/library', () => ({
   thisDevice: () => 'test-phone',
@@ -48,6 +48,7 @@ async function mount() {
 }
 beforeEach(() => {
   disk.entries = []; disk.folders = null; disk.failLibrary = false; disk.failFolders = false;
+  disk.prepare.mockReset().mockResolvedValue({});
   disk.alert.mockReset(); disk.identify.mockReset(); disk.writeLibrary.mockReset();
   disk.identify.mockResolvedValue({ filesId: id, identity: { id, format: 'epub', publicationId: null, publicationIdSource: 'none' }, title: 'Imported title' });
 });
@@ -107,16 +108,38 @@ describe('Library folder integration (#121)', () => {
     expect(disk.writeLibrary).not.toHaveBeenCalled();
     await mounted.unmount();
   });
-  it('opens a duplicate only after the explicit Open action; a new import opens immediately', async () => {
+  it('prepares a new import without navigating and opens a duplicate only on explicit request', async () => {
     const mounted = await mount();
     const open = vi.fn();
-    await act(async () => { await importDocument(mounted.library, new File('new.epub'), { move: false }, open); });
-    expect(open).toHaveBeenCalledOnce();
+    const sync = vi.fn();
+    const pending = Promise.withResolvers<void>();
+    disk.prepare.mockImplementationOnce(() => {
+      expect(mounted.library.current(id)).toBeTruthy();
+      return pending.promise;
+    });
+    await act(async () => { await importDocument(mounted.library, new File('new.epub'), { move: false, onSuccess: sync }, open); });
+    expect(open).not.toHaveBeenCalled();
+    expect(sync).toHaveBeenCalledOnce();
+    expect(disk.prepare).toHaveBeenCalledWith(expect.objectContaining({ id }), 'Imported title');
+    pending.resolve();
+    await pending.promise;
+    expect(open).not.toHaveBeenCalled();
     expect(disk.alert).not.toHaveBeenCalled();
     disk.alert.mockImplementation((_title, _message, buttons) => buttons[1].onPress());
     await act(async () => { await importDocument(mounted.library, new File('again.epub'), { move: false }, open); });
-    expect(open).toHaveBeenCalledTimes(2);
+    expect(open).toHaveBeenCalledOnce();
+    expect(disk.prepare).toHaveBeenCalledOnce();
     expect(open).toHaveBeenLastCalledWith(id);
+    await mounted.unmount();
+  });
+  it('keeps an imported entry and reports a background preparation failure', async () => {
+    disk.prepare.mockRejectedValueOnce(new Error('No space'));
+    const mounted = await mount();
+    const open = vi.fn();
+    await act(async () => { await importDocument(mounted.library, new File('new.epub'), { move: true }, open); });
+    expect(mounted.library.current(id)).toBeTruthy();
+    expect(mounted.library.note).toContain('was saved');
+    expect(open).not.toHaveBeenCalled();
     await mounted.unmount();
   });
   it('does not open or expose an imported entry when membership cannot be saved', async () => {
@@ -127,6 +150,7 @@ describe('Library folder integration (#121)', () => {
       await expect(importDocument(mounted.library, new File('new.epub'), { move: false }, open)).rejects.toThrow('Folder disk full');
     });
     expect(open).not.toHaveBeenCalled();
+    expect(disk.prepare).not.toHaveBeenCalled();
     expect(mounted.library.entries).toEqual([]);
     expect(disk.entries).toEqual([]);
     await mounted.unmount();

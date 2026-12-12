@@ -15,6 +15,8 @@ interface OfflineNative {
   /** Atomically rename a completed staging file over its destination, on the same filesystem. */
   replaceFile(source: string, destination: string): void;
   excludeFromBackup(uri: string): void;
+  /** A bounded batch of ZIP entries. A missing or truncated file returns false on reuse. */
+  processEpubMembers(archive: string, directory: string, members: string, extract: boolean): Promise<boolean>;
   compress(input: string, output: string, rate: number): Promise<void>;
   beginBackground(): Promise<boolean>;
   endBackground(): Promise<void>;

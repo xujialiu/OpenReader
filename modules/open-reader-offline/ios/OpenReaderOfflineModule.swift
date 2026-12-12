@@ -34,6 +34,9 @@ public final class OpenReaderOfflineModule: Module {
     Function("replaceFile") { (source: String, destination: String) in
       try replaceFileAtomically(source: source, destination: destination)
     }
+    AsyncFunction("processEpubMembers") { (archive: String, directory: String, members: String, extract: Bool) -> Bool in
+      try EpubPackage.process(archive: archive, directory: directory, members: members, extract: extract)
+    }.runOnQueue(EpubPackage.queue)
     OnStartObserving {
       let monitor = NWPathMonitor()
       monitor.pathUpdateHandler = { [weak self] path in

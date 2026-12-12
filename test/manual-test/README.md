@@ -99,6 +99,10 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- **The Files grid can look frozen while taps miss its only file.** Use the current screenshot. On a 402 × 874 pt screen with a 1206 × 2622 px image, the only icon was at pixel (210, 726), or point (70, 242). Tapping the filename lower down or the empty second column at (201, 242) left Adding… visible. A touch on the first icon completed import. Check the new Library row and the package log. A new import leaves the Library open. Repeating the same selection offers Open existing document.
+- **A picker probe can lose its own precondition.** The kit's runner has no default target for `XCUIApplication()`. Use `XCUIApplication(bundleIdentifier:)` with the intended app. The runner can terminate the target after a failure. Relaunching and waiting for Cancel then tests an absent picker. Reopen Import file before trying selection again.
+- **Readiness reports Invalid URL with a bare Metro port.** Give `ios_ready.py` the complete address, e.g. `--metro http://127.0.0.1:8481`. Check the app target after starting Metro. A private-shell Metro that exits when the command ends can be run as a session-owned launchd job with its label, plist, port and working directory in the ledger.
+
 - A worker can inherit an empty `CI`. Expo's `export:embed` then exits with `GetEnv.NoBoolean` during the Release bundle phase. Unset the variable or set `CI=0` in the build environment. When reusing simulator DerivedData, keep the original Xcode toolchain and path to avoid stale Swift module contexts.
 - A loopback fixture started with `nohup` disappeared between private-shell commands during provider verification. Check the listener and complete a successful control request before injecting faults. Keeping the fixture alive for the entire measurement in the same command worked. Record its PID and stop it after the measurement.
 

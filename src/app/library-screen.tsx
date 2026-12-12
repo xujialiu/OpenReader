@@ -169,8 +169,7 @@ export function LibraryScreen({ navigation, route }: ScreenProps<'Library' | 'Fo
       if (!picked) return;
       const sourceName = picked.name;
       try {
-        await importDocument(library, picked, { move: true, folder: importLocation.current }, (id) => {
-          sync.poke('add');
+        await importDocument(library, picked, { move: true, folder: importLocation.current, onSuccess: () => sync.poke('add') }, (id) => {
           navigation.navigate('Reader', { id });
         });
       } catch (refused) {

@@ -14,7 +14,7 @@ const disk = vi.hoisted(() => ({
 }));
 vi.mock('expo-file-system', () => ({ File: class { name = 'new.epub'; } }));
 vi.mock('react-native', () => ({ Alert: { alert: disk.alert } }));
-vi.mock('../../src/app/document', () => ({ indexImportContents: vi.fn(), identifyFile: disk.identify, keepFile: (_added: unknown, _source: unknown, _options: unknown, register?: () => void) => register?.() }));
+vi.mock('../../src/app/document', () => ({ openDocument: vi.fn().mockResolvedValue({}), indexImportContents: vi.fn(), identifyFile: disk.identify, keepFile: (_added: unknown, _source: unknown, _options: unknown, register?: () => void) => register?.() }));
 vi.mock('../../src/app/display-names', () => ({ displayNames: () => ({}), saveDisplayName: vi.fn(), forgetDisplayName: vi.fn() }));
 vi.mock('../../src/app/library', () => ({
   thisDevice: () => 'test-phone',
@@ -154,7 +154,8 @@ describe('Library note ownership (#179)', () => {
     await act(async () => { app.library.report(message, 'import'); });
     const opened = vi.fn();
     await act(async () => { await importDocument(app.library, new File('new.epub'), { move: false }, opened); });
-    expect(opened).toHaveBeenCalledWith(other);
+    expect(opened).not.toHaveBeenCalled();
+    expect(app.library.current(other)).toBeTruthy();
     expect(app.library.note).toBeNull();
   });
 
