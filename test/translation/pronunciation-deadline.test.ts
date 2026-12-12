@@ -85,6 +85,21 @@ it.each(['activation', 'resume'] as const)('ends a pending %s at the deadline an
   expect(t.failed).toHaveBeenCalledOnce();
 });
 
+it('stops receiving a refused Pronunciation body and restores the Reading once (#570)', async () => {
+  const response = new Response(new ReadableStream(), { status: 503 });
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response);
+  vi.stubGlobal('fetch', fetcher);
+  const t = reader();
+  await t.controller.play(url);
+  expect(t.failed).toHaveBeenCalledExactlyOnceWith('Pronunciation could not be played. Try again.');
+  expect(t.resume).toHaveBeenCalledOnce();
+  expect(audio.activate).not.toHaveBeenCalled();
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(response.bodyUsed).toBe(false);
+  expect(fetcher.mock.calls[0][1]?.signal?.aborted).toBe(true);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 it('reports a decode error immediately and restores interrupted Reading once', async () => {
   audio.context.decodeAudioData.mockRejectedValueOnce(new Error('Failed to decode any frames'));
   const t = reader();

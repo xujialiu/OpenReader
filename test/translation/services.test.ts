@@ -63,6 +63,26 @@ describe('lookup adapters', () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
   it.each([
+    ['dictionary', 404, 'No dictionary entry found.'],
+    ['translation', 404, 'The service refused the request (404).'],
+    ['translation', 429, 'Too many requests. Wait a moment and retry.'],
+    ['dictionary', 503, 'The service refused the request (503).'],
+  ] as const)('stops receiving the unused %s HTTP %i body without losing the refusal (#570)', async (mode, status, message) => {
+    const response = new Response(new ReadableStream(), { status });
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response);
+    await expect(lookup({ ...request, mode }, { fetch: fetcher })).rejects.toThrow(message);
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(response.bodyUsed).toBe(false);
+    expect(fetcher.mock.calls[0][1]?.signal?.aborted).toBe(true);
+  });
+  it('reads a successful reply without cancelling it', async () => {
+    const response = Response.json({ errorCode: '0', translation: ['ok'] });
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response);
+    await expect(lookup(request, { fetch: fetcher })).resolves.toMatchObject({ text: 'ok' });
+    expect(response.bodyUsed).toBe(true);
+    expect(fetcher.mock.calls[0][1]?.signal?.aborted).toBe(false);
+  });
+  it.each([
     { ...request, mode: 'dictionary', direction: 'en-en' },
     { ...request, mode: 'dictionary', direction: 'en-zh' },
     request,

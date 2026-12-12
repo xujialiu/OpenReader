@@ -37,7 +37,10 @@ export async function playPronunciation(url: string, signal: AbortSignal, onAudi
   const start = async (finished: () => void) => {
     const response = await fetch(url, { signal: abort.signal });
     if (abort.signal.aborted) return;
-    if (!response.ok) throw new Error('Pronunciation unavailable.');
+    if (!response.ok) {
+      abort.abort(); // Stop the unused error body without cancelling the controller's failure report.
+      throw new Error('Pronunciation unavailable.');
+    }
     const bytes = await response.arrayBuffer();
     if (abort.signal.aborted) return;
     AudioManager.setAudioSessionOptions({ iosCategory: 'playback', iosMode: 'spokenAudio' });
