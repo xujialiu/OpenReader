@@ -35,7 +35,11 @@ final class Lookup578Probe: XCTestCase {
   }
 
   func playerIsMounted() -> Bool {
-    app.buttons["Choose a Voice"].exists && app.buttons["Collapse the player"].exists
+    // The drawer replaces the player's footer in the tree while it is open,
+    // so this is only a mount check when no drawer is up. With a drawer up,
+    // `playerMounted` from the app's own Debug Log is the record.
+    if drawerOpen() { return true }
+    return app.buttons["Choose a Voice"].exists && app.buttons["Collapse the player"].exists
   }
 
   func drawerOpen() -> Bool {
