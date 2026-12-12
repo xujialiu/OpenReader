@@ -12,10 +12,10 @@ vi.mock('expo-media-library', () => ({ Asset: { create: native.create }, request
 vi.mock('expo-file-system', () => ({
   File: class {
     uri: string;
-    type = 'image/jpeg';
+    get type() { return this.uri.endsWith('.svg') ? 'image/svg+xml' : 'image/jpeg'; }
     exists = true;
     constructor(parent: string | { uri: string }, name?: string) {
-      this.uri = typeof parent === 'string' ? parent : parent.uri + '/' + name;
+      this.uri = typeof parent === 'string' ? parent.split('#', 1)[0] : parent.uri + '/' + name;
     }
     base64 = native.read;
     write = native.write;
@@ -82,6 +82,21 @@ describe('full-screen illustration actions', () => {
     expect(native.write).toHaveBeenCalledWith('cG5n', { encoding: 'base64' });
     expect(native.create).toHaveBeenCalledWith(expect.stringMatching(/\.png$/));
     expect(native.remove).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['copy', '#blue'],
+    ['save', '#svgView(viewBox(1,0,1,1))'],
+    ['share', '#blue'],
+    ['copy', ''],
+  ] as const)('renders the selected SVG view for %s with fragment "%s" (#569)', async (action, fragment) => {
+    const drawing = '<svg xmlns="http://www.w3.org/2000/svg" width="2" height="1">' +
+      '<view id="blue" viewBox="1 0 1 1"/><rect width="1" height="1" fill="red"/>' +
+      '<rect x="1" width="1" height="1" fill="blue"/></svg>';
+    const encoded = Buffer.from(drawing).toString('base64');
+    native.read.mockResolvedValueOnce(encoded);
+    await actOnIllustration(action, 'file:///publication/figure%231.svg' + fragment, png, open);
+    expect(png).toHaveBeenCalledExactlyOnceWith('data:image/svg+xml;base64,' + encoded + fragment);
   });
 
   it('does not claim a save or write an asset when Photos access is denied', async () => {
