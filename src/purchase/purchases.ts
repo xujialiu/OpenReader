@@ -92,6 +92,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
   // A refused startup read leaves the backup unknown. Retry inside verification,
   // where another refusal can settle as unavailable without replacing the file.
   let cached: PurchaseCache | null | undefined;
+  let savePending = false;
   if (deps.lockOn) {
     try {
       cached = deps.record.load();
@@ -134,9 +135,17 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
     record = next;
     source = nextSource;
     verificationFailed = false;
-    if (nextSource && (!cached || !sameSource(cached.source, nextSource) || !sameRecord(cached.record, next))) {
+    if (nextSource && (savePending || !cached || !sameSource(cached.source, nextSource) || !sameRecord(cached.record, next))) {
       cached = purchaseCache(nextSource, next);
-      deps.record.save(cached);
+      try {
+        deps.record.save(cached);
+        savePending = false;
+      } catch (problem) {
+        // Keep the verified result live. Even an identical next verification
+        // must retry this backup, including a refund (#543).
+        savePending = true;
+        log(`purchase backup could not be written: ${String(problem)}`);
+      }
     }
     // A source identifier is not a diagnostic; it never enters the Debug Log.
     if (changed) {

@@ -29,12 +29,8 @@ function readRecord(): unknown {
 }
 
 function writeRecord(value: unknown): void {
-  try {
-    folder().create({ intermediates: true, idempotent: true });
-    new File(folder(), RECORD).writeSync(JSON.stringify(value));
-  } catch (problem) {
-    debugLog('purchase', `${RECORD} could not be written: ${String(problem)}`);
-  }
+  folder().create({ intermediates: true, idempotent: true });
+  new File(folder(), RECORD).writeSync(JSON.stringify(value));
 }
 
 let current: Purchases | null = null;

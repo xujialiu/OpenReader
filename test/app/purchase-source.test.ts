@@ -7,6 +7,8 @@ const phone = vi.hoisted(() => ({
   files: new Map<string, string>(),
   directories: new Set<string>(),
   refusedReads: 0,
+  refusedWrites: 0,
+  writes: 0,
   hiddenRecord: false,
   environment: 'sandbox', account: 'internal', sourceKnown: true,
   owned: [] as { productId: string; purchaseDate: number }[],
@@ -36,7 +38,14 @@ vi.mock('expo-file-system', () => {
       }
       return phone.files.get(this.path)!;
     }
-    writeSync(text: string) { phone.files.set(this.path, text); }
+    writeSync(text: string) {
+      phone.writes++;
+      if (phone.refusedWrites > 0) {
+        phone.refusedWrites--;
+        throw new Error('purchase file write refused');
+      }
+      phone.files.set(this.path, text);
+    }
   }
   return { Directory, File, Paths: { document: { parentDirectory: new Directory('Container') } } };
 });
@@ -84,6 +93,8 @@ beforeEach(() => {
   phone.files.clear();
   phone.directories.clear();
   phone.refusedReads = 0;
+  phone.refusedWrites = 0;
+  phone.writes = 0;
   phone.hiddenRecord = false;
   phone.sourceKnown = true;
   phone.nativeReads = 0;
@@ -225,6 +236,40 @@ it('does not use or erase a kept purchase when the current source is unavailable
   phone.sourceKnown = true;
   expect(await app.askForSpeech()).toBe(true);
   expect(app.access()).toEqual({ kind: 'unlocked' });
+});
+
+it.each(['first save', 'expired Trial'])('retries a refused Unlock save after storage recovers (%s, #543)', async prior => {
+  if (prior === 'expired Trial') {
+    phone.owned = [{ productId: TRIAL, purchaseDate: START - 40 * 86400000 }];
+    expect((await launch('production')).access()?.kind).toBe('ended');
+  }
+  const before = phone.files.get(RECORD);
+  phone.owned = [{ productId: UNLOCK, purchaseDate: START }];
+  phone.refusedWrites = 2;
+  const app = await launch('production');
+  expect(app.access()?.kind).toBe('unlocked');
+  expect(await app.restore()).toBe(true);
+  expect(phone.files.get(RECORD)).toBe(before);
+  const attempts = phone.writes;
+  phone.refusedWrites = 0;
+  expect(await app.restore()).toBe(true);
+  expect(await app.restore()).toBe(true);
+  phone.owned = [];
+  expect((await launch('production')).access()?.kind).toBe('unlocked');
+  expect(phone.writes - attempts).toBe(1);
+});
+
+it('retries a refused refund save so an empty read cannot restore the refunded Unlock (#543)', async () => {
+  phone.owned = [{ productId: UNLOCK, purchaseDate: START }];
+  const app = await launch('production');
+  phone.owned = [];
+  phone.revoked = [UNLOCK];
+  phone.refusedWrites = 1;
+  expect(await app.restore()).toBe(false);
+  expect(app.access()?.kind).toBe('not-started');
+  expect(await app.restore()).toBe(false);
+  phone.revoked = [];
+  expect((await launch('production')).access()?.kind).toBe('not-started');
 });
 
 it('keeps the verified Unlock through a refused purchase-file read and a clean restart (#459)', async () => {
