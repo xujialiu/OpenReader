@@ -169,6 +169,30 @@ async function open(spine = 2, settings = READY) {
   };
 }
 
+describe('the refusal shown at a stop (#532)', () => {
+  it.each([0, 1])('keeps the first missing sentence’s failure when request %i answers first', async (first) => {
+    const book = await open(1);
+    try {
+      const reject: ((error: Error) => void)[] = [];
+      for (let i = 0; i < 2; i++) {
+        world.synthesize.mockImplementationOnce(() => new Promise((_resolve, fail) => { reject.push(fail); }));
+      }
+      await book.report(book.text(), 0);
+      await book.play();
+      expect(world.synthesize.mock.calls.map(([text]) => text)).toEqual(['First paragraph.', 'Second paragraph.']);
+      await book.press(() => reject[first]!(new Error(`Failure ${first}`)));
+      const stopped = { playing: false, utterance: 0, note: 'Failure 0' };
+      if (first === 0) expect(book.status).toMatchObject(stopped);
+      await book.press(() => reject[1 - first]!(new Error(`Failure ${1 - first}`)));
+      expect(book.status).toMatchObject(stopped);
+
+      await book.play();
+      expect(book.status).toMatchObject({ playing: true, utterance: 0, note: null });
+      expect(world.synthesize.mock.calls.slice(2).map(([text]) => text)).toEqual(['First paragraph.', 'Second paragraph.']);
+    } finally { await book.close(); }
+  });
+});
+
 describe('the last spine item holds no text', () => {
   it('reporting after the last sentence was spoken: the Reading stops at the end of the book', async () => {
     const book = await open();

@@ -226,6 +226,15 @@ const ONE = ['Only one sentence here.'];
 const THREE = ['First one here.', 'Second one here.', 'Third one here.'];
 
 describe('a Clip that cannot be played stops the Reading at it, whatever else is out at the Provider (#276)', () => {
+  it.each(['refuse', 'broken'] as const)('reports the failure at the blocked sentence (%s) after queued audio despite a later failure (#532)', async (failure) => {
+    const r = reading(THREE, { replies: { 1: failure, 2: 'empty' }, slow: [2] });
+    await r.run(0.1);
+    r.old.release(2);
+    await r.run(3);
+    expect(r.engine.snapshot()).toMatchObject({ playing: false, utterance: 1 });
+    expect(r.errors.at(-1)).toContain(failure === 'broken' ? 'decode failed' : 'refused by the server');
+  });
+
   it('a Document of one sentence whose MP3 does not decode', async () => {
     const r = reading(ONE, { replies: { 0: 'broken' } });
     await r.run(5);

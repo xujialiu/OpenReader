@@ -282,12 +282,12 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
   const prepared = new Map<number, PreparedClip>();
   const inFlight = new Set<number>();
   /** Replaced whole by a press of Play (`retryOnPlay`), cleared by anything that restarts. */
-  let failed = new Set<number>();
+  let failed = new Map<number, unknown>();
   /**
    * The last problem that left an Utterance unspoken, for `OutOfTextReport`:
    * a refusal, a Clip that would not decode, or an audio session that would not
    * start for it. The Reading stops at that Utterance and Play asks again,
-   * session included (#276). This is set beside `failed.add` and cleared
+   * session included (#276). This is set beside `failed.set` and cleared
    * wherever `failed` is emptied — `restart`, a voice landing, and a press of
    * Play — so the two cannot disagree about whether anything was lost.
    */
@@ -457,6 +457,14 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
     deps.onOutOfText?.({ known: utterances.length, unspoken: failed.size, refusal: lastRefusal });
   }
 
+  function recordFailure(index: number, error: unknown): void {
+    failed.set(index, error);
+    lastRefusal = error;
+    // The read-ahead can fail in any order, including after the pause. A
+    // later Utterance must not replace the reason speech stops earlier.
+    if (index === Math.min(...failed.keys())) deps.onError(error);
+  }
+
   function startFetch(index: number): void {
     const utterance = utterances[index];
     if (!utterance) return;
@@ -473,11 +481,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
         if (mine === generation && index >= nextToEnqueue && index <= enqueueCeiling(cursor)) prepared.set(index, clip);
       },
       (error) => {
-        if (mine === generation) {
-          failed.add(index);
-          lastRefusal = error;
-        }
-        if (mine === generation && !disposed) deps.onError(error);
+        if (mine === generation && !disposed) recordFailure(index, error);
       },
     ).finally(() => {
       if (mine === generation) inFlight.delete(index);
@@ -532,7 +536,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
               cursor = nextToEnqueue;
               pauseNow();
               deps.clock.onClip({ utterance: cursor, words: null, duration: 0, rate });
-              deps.onError(lastRefusal);
+              deps.onError(failed.get(cursor));
             }
             break;
           }
@@ -586,10 +590,8 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
     } catch (error) {
       // The next drain pass stops at this refusal once earlier audio finishes (#276).
       if (stillNext()) {
-        failed.add(nextToEnqueue);
-        lastRefusal = error;
         prepared.delete(index);
-        deps.onError(error);
+        recordFailure(index, error);
       }
       return;
     }
@@ -957,7 +959,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
       // The refusal it answers goes with them, so a stop after this press names
       // a failure that happened after it.
       const retry = retryOnPlay({ cursor, nextToEnqueue, failed });
-      failed = new Set(retry.failed);
+      failed = retry.failed;
       nextToEnqueue = retry.nextToEnqueue;
       lastRefusal = null;
       // A quiet load's first cue was waiting for this press: the front is cued

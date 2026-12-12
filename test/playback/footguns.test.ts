@@ -324,15 +324,14 @@ describe('footgun 3 again: the engine says when the silence is permanent', () =>
    * as a guard; without `unspoken` reaching the app there would be nothing to say
    * the third sentence from, and the lie would come back silently.
    */
-  it('counts what was never spoken beside the exhaustion, from the set it already keeps', () => {
+  it('counts what was never spoken beside the exhaustion, from the failures it already keeps', () => {
     // Set where an Utterance is marked failed, both times, and cleared where the set
     // is: a refusal that outlived its own failure would name the wrong thing.
-    const startFetch = engine.slice(engine.indexOf('function startFetch('), engine.indexOf('async function drain('));
-    pin(startFetch, 'failed.add(index);', 'engine.ts, startFetch');
-    pin(startFetch, 'lastRefusal = error;', 'engine.ts, startFetch');
+    pinEngine(engine, 'function recordFailure(', 'failed.set(index, error);');
+    pinEngine(engine, 'function recordFailure(', 'lastRefusal = error;');
+    pinEngine(engine, 'function startFetch(', 'recordFailure(index, error);');
     const enqueue = engine.slice(engine.indexOf('async function enqueue('), engine.indexOf('async function ensureGraph('));
-    pin(enqueue, 'failed.add(nextToEnqueue);', 'engine.ts, enqueue');
-    pin(enqueue, 'lastRefusal = error;', 'engine.ts, enqueue');
+    pin(enqueue, 'recordFailure(index, error);', 'engine.ts, enqueue');
     // Sliced to `restart` itself rather than through `member`, whose close marker is
     // an object member's and reaches to the end of the returned object.
     const restart = engine.slice(engine.indexOf('function restart('), engine.indexOf('function cancelVoiceSwitch('));
@@ -343,7 +342,7 @@ describe('footgun 3 again: the engine says when the silence is permanent', () =>
     // when the network was already back (notes/NOTES_2026-09-23.md, 13:30).
     const play = member('    play() {');
     pin(play, 'const retry = retryOnPlay({ cursor, nextToEnqueue, failed });', 'engine.ts, play');
-    pin(play, 'failed = new Set(retry.failed);', 'engine.ts, play');
+    pin(play, 'failed = retry.failed;', 'engine.ts, play');
     pin(play, 'lastRefusal = null;', 'engine.ts, play');
   });
 
