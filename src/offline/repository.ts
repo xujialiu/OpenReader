@@ -270,7 +270,7 @@ export class OfflineRepository {
     const clip = await this.files.read(audio);
     if (!clip) {
       const { result, dropped } = await this.recheckMissing(address, (current) => this.files.read(current));
-      return { clip: result, dropped };
+      return result ? { clip: result, dropped: false } : { clip: null, dropped };
     }
     return { clip, dropped: false };
   }
