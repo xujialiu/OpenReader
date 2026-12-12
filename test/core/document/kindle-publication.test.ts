@@ -6,6 +6,7 @@ import { generateKindleEpub } from '../../../src/core/document/kindle-publicatio
 import { documentIdOf, sourceDocumentId } from '../../../src/core/document/identity';
 import { readDocumentNavigation } from '../../../src/core/document/navigation';
 import { bytesAsArchive } from '../../../src/core/document/zip';
+import { plainMobi } from './kindle-fixture';
 
 const fixture = (name: string) => new Uint8Array(readFileSync(new URL('../../fixtures/kindle/' + name, import.meta.url)));
 
@@ -31,6 +32,22 @@ it.each(['harbour.mobi', 'harbour.azw3', 'harbour-hybrid.mobi'])('preserves navi
   expect('EPUB/' + target).toBe(nav.sections[1]!.path);
   expect(second.getElementById(anchor)?.textContent).toContain('Footnote one explains the bell.');
   expect(await generateKindleEpub(source, 'Other file name', id)).toEqual(bytes);
+});
+
+it('counts each paired MOBI line break once without moving later footnote targets (#502)', async () => {
+  const before = '<html><body><p>甲<br></br>B<br class="verse"></br>C<br>D<br/>E<br><br>F<br></br><br></br>G</p>' +
+    '<p><a filepos="0000000000">Note</a></p>';
+  const html = before.replace('0000000000', String(Buffer.byteLength(before)).padStart(10, '0')) +
+    '<p>Note body.</p><p>After.</p></body></html>';
+  const files = unzipSync(await generateKindleEpub(plainMobi(html), 'Verse', 'id'));
+  const section = strFromU8(files['EPUB/part-1.xhtml']);
+  const dom = new DOMParser().parseFromString(section, 'application/xml');
+  const verse = dom.getElementsByTagName('p')[0];
+  expect(Array.from(verse.childNodes, node => node.nodeName === 'br' ? '\n' : node.textContent).join(''))
+    .toBe('甲\nB\nC\nD\nE\n\nF\n\nG');
+  expect(verse.getElementsByTagName('br')[1].getAttribute('class')).toBe('verse');
+  const anchor = dom.getElementsByTagName('a')[0].getAttribute('href')!.split('#')[1];
+  expect(dom.getElementById(anchor)?.textContent).toBe('Note body.');
 });
 
 it('rejects DRM, fixed layout and unrelated content before producing a reading copy', async () => {

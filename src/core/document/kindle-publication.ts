@@ -12,8 +12,17 @@ const part = (index: number) => `part-${index + 1}.xhtml`;
 const byName = (el: Element, name: string) => el.name.toLowerCase() === name;
 
 function sectionDom(raw: string, decode: (s: string) => string) {
-  const doc = parseDocument(decode(raw), { withStartIndices: true, withEndIndices: true, recognizeSelfClosing: true });
+  const html = decode(raw);
+  const doc = parseDocument(html, { withStartIndices: true, withEndIndices: true, recognizeSelfClosing: true });
   const all = DomUtils.findAll(() => true, doc.children);
+  // Calibre writes <br></br> in MOBI. HTML parsing makes the closing tag a second
+  // break. Remove only that node, leaving the source indices for filepos intact.
+  for (const el of all) {
+    if (el.name !== 'br' || !html.startsWith('</', el.startIndex!)) continue;
+    const prev = el.prev;
+    if (prev && 'name' in prev && prev.name === 'br' && !html.startsWith('</', prev.startIndex!) &&
+      html[prev.endIndex! - 1] !== '/') DomUtils.removeElement(el);
+  }
   const body = all.find(el => byName(el, 'body'));
   const head = all.find(el => byName(el, 'head'));
   // MOBI6 splits at pagebreaks, so only the first section may have a body tag.
