@@ -773,6 +773,14 @@ export function ReadingView({
    * with it. The page is told, and told again by the bridge when it opens again.
    */
   const [tapLock, setTapLock] = useState(false);
+  const cancelSentenceTap = settings.doubleTapToChooseSentence ? reading.bridge.cancelSentenceTap : undefined;
+  useEffect(() => {
+    if (!cancelSentenceTap) return;
+    cancelSentenceTap();
+    if (!shown) return;
+    const subscription = AppState.addEventListener('change', cancelSentenceTap);
+    return () => subscription.remove();
+  }, [cancelSentenceTap, shown]);
   // A locked Reading allows Browsing even with the Player folded away (#423).
   const followOnly = !chrome && !tapLock;
   useEffect(() => {
@@ -974,6 +982,7 @@ export function ReadingView({
         onHeight={reading.bridge.setInset}
         onOpenHeight={reading.bridge.setOpenPlayer}
         barHeight={barHeight}
+        onTouchStart={cancelSentenceTap}
         tapLock={tapLock}
         onTapLock={chooseTapLock}
         sleep={sleep}

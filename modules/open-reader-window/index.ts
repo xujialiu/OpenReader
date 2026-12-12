@@ -1,8 +1,12 @@
-import { requireNativeView } from 'expo';
+import { requireNativeModule, requireNativeView } from 'expo';
 import { createElement } from 'react';
 import { type NativeSyntheticEvent, Platform, type ViewProps } from 'react-native';
 
 export type VerticalBarEdge = 'none' | 'leading' | 'trailing';
+
+/** The iPad app can run on a Mac without being a Mac Catalyst build. */
+export const isIOSAppOnMac = Platform.OS === 'ios' &&
+  requireNativeModule<{ isIOSAppOnMac: boolean }>('OpenReaderWindow').isIOSAppOnMac;
 
 interface WindowTraitsProps extends ViewProps {
   onVerticalBarChange(event: NativeSyntheticEvent<{ edge: VerticalBarEdge }>): void;

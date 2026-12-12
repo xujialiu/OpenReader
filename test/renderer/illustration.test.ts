@@ -18,6 +18,8 @@ describe('opening an illustration', () => {
       image.currentSrc = src;
       page.sweep();
       page.send({ kind: 'tapLock', on: locked });
+      page.send({ kind: 'doubleTap', on: true });
+      page.contact(section, image, 0, 50);
       page.click(section, image);
       expect(page.followed).toEqual([]);
       expect(page.posted.filter(m => m.type === ILLUSTRATION_MESSAGE || m.type === TAP_MESSAGE))

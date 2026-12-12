@@ -94,6 +94,7 @@ export function parseSettings(value: unknown): AppSettings {
     rate: typeof data.rate === 'number' && Number.isFinite(data.rate) && data.rate >= 0.5 && data.rate <= 4 ? data.rate : DEFAULT_SETTINGS.rate,
     theme: data.theme === 'dark' || data.theme === 'light' ? data.theme : 'system',
     shareHighlights: data.shareHighlights !== false,
+    doubleTapToChooseSentence: data.doubleTapToChooseSentence === true,
     savePositionWhilePaused: data.savePositionWhilePaused === true,
     stripBrackets: data.stripBrackets !== false,
     // Kept exactly as it was typed, including a list that does not validate: the

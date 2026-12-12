@@ -99,6 +99,8 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- **One WebKit click can represent a native double tap.** Use the [sentence tap recipe](library-and-reader/README.md#double-tap-to-choose-a-sentence-555) and compare the cursor and seek log. See [touch timing and moving targets](pitfalls/simulators.md#double-taps-on-the-reading-page-555). When a probe returns exit 75 because another checkout holds the simulator guard, use a bounded admission wait with `OPENREADER_IOS_WAIT_SECONDS`.
+
 - **The probe must run in the right context.** The React hook for loaded Utterances is available through CDP in the app. The book and its highlight ranges are in the WebView and require an `hx.cjs --code-file` probe defining `function probe()`. An immediately invoked function alone leaves the harness call to `probe()` undefined. Check CDP output for exceptions even when the command exits successfully.
 - **A launchd Metro can lack npx in its PATH.** Include the installed Node tools directory in the job's PATH and verify the listener's cwd. For a source receipt, run `shasum -a 256 -c` from the authoritative checkout. With `node -`, the first script argument is `process.argv[2]`. Using the preceding argument as a filename wrote the ledger to a file called `-`. Check the intended file before relying on it.
 

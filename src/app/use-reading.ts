@@ -1522,6 +1522,7 @@ export function useReading(
     // A tap on a word is a seek and nothing else. The bridge has already turned the
     // tapped place into an Utterance (`cursor.ts`'s `utteranceAt`) and calls this
     // only when there was one, so a tap on blank space arrives as no call at all.
+    doubleTapToChooseSentence: settings.doubleTapToChooseSentence,
     onTap: pointAt,
     onIllustration,
     onProblem: handleProblem,
@@ -1799,6 +1800,7 @@ export function useReading(
    */
   const play = useCallback(() => {
     if (isSpeaking()) return;
+    if (settings.doubleTapToChooseSentence) bridgeRef.current?.cancelSentenceTap();
     if (endedRef.current || purchases.canStartSpeech()) {
       startRef.current();
       return;
@@ -1811,7 +1813,7 @@ export function useReading(
       // refusal changed nothing it shows, so it is told again (#148).
       else restateNowPlaying();
     });
-  }, [isSpeaking]);
+  }, [isSpeaking, settings.doubleTapToChooseSentence]);
 
   /**
    * The section Play was looking for has arrived with text in it, so the reading

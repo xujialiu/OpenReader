@@ -7,7 +7,8 @@ import { GeneralScreen } from '../../src/app/general-screen';
 import type { Shell } from '../../src/app/routes';
 import { DEFAULT_SETTINGS } from '../../src/app/settings';
 
-const world = vi.hoisted(() => ({ shell: null as Pick<Shell, 'settings' | 'setSettings'> | null }));
+const world = vi.hoisted(() => ({ shell: null as Pick<Shell, 'settings' | 'setSettings'> | null, mac: false }));
+vi.mock('../../modules/open-reader-window', () => ({ get isIOSAppOnMac() { return world.mac; } }));
 vi.mock('react-native', () => ({
   StyleSheet: { create: <T,>(styles: T) => styles }, Text: 'Text', Pressable: 'Pressable',
 }));
@@ -21,7 +22,21 @@ vi.mock('../../src/app/controls', () => ({
 }));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
-it('offers the default-off paused-saving switch before Reading aloud and changes only that setting (#367)', async () => {
+it('keeps paused saving available on Mac without offering the touchscreen switch (#555)', async () => {
+  world.mac = true;
+  world.shell = { settings: DEFAULT_SETTINGS, setSettings: vi.fn() };
+  let tree!: ReactTestRenderer;
+  try {
+    await act(async () => { tree = create(createElement(GeneralScreen)); });
+    const group = tree.root.findAllByType(SettingsGroup).find(row => row.props.title === 'Reading position')!;
+    expect(group.findAllByType(SwitchRow).map(row => row.props.label)).toEqual(['Save position while paused']);
+  } finally {
+    world.mac = false;
+    await act(async () => { tree.unmount(); });
+  }
+});
+
+it('offers two independent default-off switches before Reading aloud with a note only on saving (#367, #555)', async () => {
   function Harness() {
     const [settings, setSettings] = useState(DEFAULT_SETTINGS);
     world.shell = { settings, setSettings };
@@ -35,14 +50,20 @@ it('offers the default-off paused-saving switch before Reading aloud and changes
     expect(titles.indexOf('Reading position')).toBeGreaterThan(-1);
     expect(titles.indexOf('Reading position')).toBeLessThan(titles.indexOf('Reading aloud'));
     const group = groups[titles.indexOf('Reading position')];
-    expect(group.findByType(Footnote).props.children).toBe('Applies to sentence taps and the sentence and paragraph buttons.');
-    const control = () => group.findByType(SwitchRow);
-    expect(control().props.label).toBe('Save position while paused');
-    expect(control().props.value).toBe(false);
-    await act(async () => { control().props.onChange(true); });
+    expect(group.findAllByType(Footnote)).toHaveLength(0);
+    const [doubleTap, save] = group.findAllByType(SwitchRow);
+    expect(doubleTap.props.label).toBe('Double-tap to choose a sentence');
+    expect(doubleTap.props.note).toBeUndefined();
+    expect(save.props.label).toBe('Save position while paused');
+    expect(save.props.note).toBe('Applies to sentence taps and the sentence and paragraph buttons.');
+    expect([doubleTap.props.value, save.props.value]).toEqual([false, false]);
+    await act(async () => { doubleTap.props.onChange(true); });
+    expect(world.shell!.settings).toEqual({ ...DEFAULT_SETTINGS, doubleTapToChooseSentence: true });
+    await act(async () => { save.props.onChange(true); });
+    expect([doubleTap.props.value, save.props.value]).toEqual([true, true]);
+    await act(async () => { doubleTap.props.onChange(false); });
     expect(world.shell!.settings).toEqual({ ...DEFAULT_SETTINGS, savePositionWhilePaused: true });
-    expect(control().props.value).toBe(true);
-    await act(async () => { control().props.onChange(false); });
+    await act(async () => { save.props.onChange(false); });
     expect(world.shell!.settings).toEqual(DEFAULT_SETTINGS);
   } finally {
     await act(async () => { tree.unmount(); });

@@ -2,8 +2,7 @@
 
 _The engineering half of this decision is
 [ADR 0087](../adr/0087-the-tap-lock-is-one-flag-in-the-page.md). Issues #325
-and #336. It adds to "Tapping a sentence reads from there" and "A link in the book moves
-the page, and nothing else" in
+and #336. It extends the rules for choosing a sentence and following a link in
 [decision 0020](0020-the-player-and-knowing-where-you-are.md)._
 
 ## What changed
@@ -17,7 +16,7 @@ again. Nothing asks for confirmation.
 The closed padlock protects the sentence being read. A thumb brushing the text
 while the book is playing leaves the voice on its sentence. While paused, the
 same tap leaves the next Play at the sentence already chosen. This also applies
-with the player folded away.
+with the player folded away. A double tap cannot override the padlock.
 
 The reader can still browse the book while listening. A tap on a text link
 follows it. A tap on an illustration opens the picture, including when the

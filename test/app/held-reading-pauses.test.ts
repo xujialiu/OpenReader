@@ -45,6 +45,7 @@ const world = vi.hoisted(() => ({
   settings: null as null | AppSettings,
 }));
 
+vi.mock('../../modules/open-reader-window', () => ({ isIOSAppOnMac: false }));
 vi.mock('react-native', () => ({
   AppState: { currentState: 'active' }, Platform: { OS: 'ios' }, StyleSheet: { create: <T,>(styles: T) => styles },
   Pressable: 'Pressable', Text: 'Text', View: 'View', useColorScheme: () => 'light',

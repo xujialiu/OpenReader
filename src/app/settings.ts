@@ -253,6 +253,8 @@ export interface AppSettings {
    * Library and the Settings screens as well as the page.
    */
   theme: ThemeSetting;
+  /** Require two quick touchscreen taps on the same sentence to choose it for speech (#555). */
+  doubleTapToChooseSentence: boolean;
   /** Explicit sentence taps and Skips while paused save the Reading Position immediately (#367). Off preserves speech-only saving. */
   savePositionWhilePaused: boolean;
   shareHighlights: boolean;
@@ -502,6 +504,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   // Follow the system, which is the only default that is not a guess about the
   // room the owner is in.
   theme: 'system',
+  doubleTapToChooseSentence: false,
   savePositionWhilePaused: false,
   shareHighlights: true,
   // On, and the same list the desktop plugin starts from (ADR 0028).

@@ -442,6 +442,11 @@ highlighting or lookup. It lasts for the current visit to the reader, including
 time spent with the screen locked or the app in the background.
 _Avoid_: lock (alone), page lock, touch lock, screen lock
 
+**Double-tap to choose a sentence**:
+A touchscreen preference for choosing where to read from with two quick taps
+on the same sentence in a Document.
+_Avoid_: Tap Lock, double-tap lock
+
 **Live Activity**:
 The phone's own display of the Downloads going on while the app is not in
 front, one for all of them, on the Lock Screen and in the Dynamic Island. The

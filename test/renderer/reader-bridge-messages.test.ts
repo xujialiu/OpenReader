@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { segmentDocument } from '../../src/app/segment';
 import {
   BLOCKS_MESSAGE,
   DOCUMENT_MESSAGE,
@@ -11,6 +12,7 @@ import {
   TAP_MESSAGE,
 } from '../../src/renderer/messages';
 import { useReaderBridge, type ReaderBridge, type ReaderBridgeOptions } from '../../src/renderer/reader-bridge';
+import { standInPage } from './stand-in-page';
 
 /**
  * A message from the page is taken only with every field its type carries (ADR
@@ -54,6 +56,210 @@ function arrive(bridge: ReaderBridge, message: unknown) {
 }
 
 const BLOCK = { id: '0.0', text: 'Chapter One.', role: 'heading', section: 'a.xhtml', sectionIndex: 0, cfi: 'epubcfi(/6/2!/4/2)' };
+
+describe('Double-tap to choose a sentence (#555)', () => {
+  const passage = { ...BLOCK, role: 'paragraph' as const, text: 'Read this line. Read this line.' };
+  function reader(enabled = true) {
+    const choices: number[] = [];
+    const bridge = mount({ doubleTapToChooseSentence: enabled, onTap: index => choices.push(index) });
+    bridge.setUtterances(segmentDocument([passage], 'en'), [passage]);
+    let sequence = 0;
+    const tap = (offset: number, time: number) => arrive(bridge, {
+      type: TAP_MESSAGE, block: passage.id, offset, touch: { sequence: ++sequence, time },
+    });
+    return { choices, bridge, tap };
+  }
+
+  it('waits for a second tap anywhere in the same occurrence and consumes the pair once', () => {
+    const { choices, tap } = reader();
+    tap(1, 100);
+    expect(choices).toEqual([]);
+    tap(17, 200); // Same words in the next sentence.
+    expect(choices).toEqual([]);
+    tap(28, 550); // Different word in the second copy, exactly 350 ms later.
+    expect(choices).toEqual([1]);
+    tap(28, 610);
+    expect(choices).toEqual([1]);
+  });
+
+  it('preserves immediate single taps when off', () => {
+    const { tap, choices } = reader(false);
+    tap(18, 10);
+    expect(choices).toEqual([1]);
+    tap(1, 80);
+    expect(choices).toEqual([1, 0]);
+  });
+
+  it('starts again at 351 ms and keeps a pair when an earlier chapter renumbers the sentence', () => {
+    const { bridge, choices, tap } = reader();
+    tap(4, 0);
+    tap(2, 351);
+    expect(choices).toEqual([]);
+    const blocks = [{ ...passage, id: 'earlier', text: 'An earlier chapter.' }, passage];
+    bridge.setUtterances(segmentDocument(blocks, 'en'), blocks);
+    tap(11, 451);
+    expect(choices).toEqual([1]);
+  });
+
+  it('never accepts taps under Tap Lock, including ones still arriving from the page', () => {
+    const { tap, bridge, choices } = reader();
+    bridge.setTapLock(true);
+    tap(1, 100);
+    tap(1, 130);
+    bridge.setTapLock(false);
+    tap(1, 150);
+    expect(choices).toEqual([]);
+  });
+
+  it('ignores incomplete or invalid touch data even when single tapping is enabled', () => {
+    const { choices, bridge } = reader(false);
+    for (const touch of [null, {}, { sequence: 2 }, { sequence: -1, time: 1 }, { sequence: 1.5, time: 1 },
+      { sequence: 1, time: '1' }, { sequence: 1, time: -5 }]) {
+      arrive(bridge, { type: TAP_MESSAGE, block: passage.id, offset: 1, touch });
+    }
+    expect(choices).toEqual([]);
+  });
+
+  it.each([
+    ['a lock and unlock', (bridge: ReaderBridge) => { bridge.setTapLock(true); bridge.setTapLock(false); }],
+    ['a new page', (bridge: ReaderBridge) => bridge.restart()],
+    ['opening the Player', (bridge: ReaderBridge) => { bridge.setFollowOnly(true); bridge.setFollowOnly(false); }],
+    ['a Skip', (bridge: ReaderBridge) => bridge.show(1)],
+    ['choosing a Contents row', (bridge: ReaderBridge) => bridge.browse(1)],
+    ['returning to the Reading', (bridge: ReaderBridge) => bridge.returnToReading(null)],
+    ['clearing the Reading', (bridge: ReaderBridge) => bridge.clear()],
+    ['a Player action', (bridge: ReaderBridge) => bridge.cancelSentenceTap()],
+    ['a Word Lookup', (bridge: ReaderBridge) => arrive(bridge, {
+      type: SELECTION_MESSAGE, text: 'line', multipleWords: false, selecting: false,
+    })],
+  ] as const)('starts a fresh pair after %s', (_, interrupt) => {
+    const { bridge, choices, tap } = reader();
+    tap(1, 100);
+    interrupt(bridge);
+    tap(2, 200);
+    expect(choices).toEqual([]);
+    tap(3, 300);
+    expect(choices).toEqual([0]);
+  });
+
+  it.each([false, true])('honours a fast WebKit double tap (separate first click: %s)', firstClick => {
+    const { bridge, choices } = reader();
+    const page = standInPage();
+    const section = page.addSection(0, '<p id="line">Read this line. Read this line.</p>');
+    page.sweep();
+    page.send({ kind: 'doubleTap', on: true });
+    const line = section.document.getElementById('line');
+    page.contact(section, line, 0, 66);
+    if (firstClick) page.click(section, line);
+    page.contact(section, line, 66, 116);
+    page.click(section, line);
+    for (const message of page.posted.splice(0)) arrive(bridge, message);
+    expect(choices).toEqual([0]);
+    page.contact(section, line, 210, 260);
+    page.click(section, line);
+    for (const message of page.posted.splice(0)) arrive(bridge, message);
+    expect(choices).toEqual([0]);
+  });
+
+  it('uses both touch positions when WebKit combines clicks and keeps the latest unmatched sentence', () => {
+    const { bridge, choices } = reader();
+    const page = standInPage();
+    const section = page.addSection(0, '<p id="line">Read this line. Read this line.</p>');
+    page.sweep();
+    page.send({ kind: 'doubleTap', on: true });
+    const line = section.document.getElementById('line');
+    page.contact(section, line, 0, 60);
+    page.contact(section, line, 66, 120, { offset: 18 });
+    page.click(section, line);
+    for (const message of page.posted.splice(0)) arrive(bridge, message);
+    expect(choices).toEqual([]);
+    page.contact(section, line, 160, 211, { offset: 29 });
+    for (const message of page.posted) arrive(bridge, message);
+    expect(choices).toEqual([1]);
+  });
+
+  it('excludes cancelled, moving and held fingers, and keeps ordinary mouse input after a drag', () => {
+    const { bridge, choices } = reader();
+    const page = standInPage();
+    const section = page.addSection(0, '<p id="line">Read this line. Read this line.</p>');
+    page.sweep();
+    page.send({ kind: 'doubleTap', on: true });
+    const line = section.document.getElementById('line');
+    page.contact(section, line, 0, 50);
+    page.contact(section, line, 80, 120, { cancel: true });
+    page.contact(section, line, 160, 210, { move: 18 });
+    page.contact(section, line, 240, 290);
+    page.contact(section, line, 310, 1110);
+    for (const message of page.posted.splice(0)) arrive(bridge, message);
+    expect(choices).toEqual([]);
+    for (const { fn } of section.listeners.get('pointerdown') ?? []) fn({ type: 'pointerdown', pointerType: 'mouse' });
+    page.click(section, line);
+    for (const message of page.posted) arrive(bridge, message);
+    expect(choices).toEqual([0]);
+  });
+
+  it('counts actual contacts in the page, including a drag and a tap on blank space that send no sentence', () => {
+    const { bridge, choices } = reader();
+    const page = standInPage();
+    const section = page.addSection(0, '<p id="line">Read this line. Read this line.</p><div id="blank"></div>');
+    page.sweep();
+    page.send({ kind: 'doubleTap', on: true });
+    const blocks = page.blocks(section);
+    bridge.setUtterances(segmentDocument(blocks, 'en'), blocks);
+    const touch = (time: number, target: string) => {
+      const node = section.document.getElementById(target);
+      page.contact(section, node, time, time + 45);
+      page.click(section, node);
+      for (const message of page.posted.splice(0)) arrive(bridge, message);
+    };
+    touch(0, 'line');
+    expect(choices).toEqual([]);
+    touch(60, 'blank');
+    touch(120, 'line');
+    page.touch(section, 'touchstart', [7, 300]);
+    page.touch(section, 'touchmove', [7, 300]);
+    page.touch(section, 'touchmove', [7, 360]);
+    page.touch(section, 'touchend');
+    touch(250, 'line');
+    expect(choices).toEqual([]);
+    touch(650, 'line');
+    expect(choices).toEqual([]);
+    touch(800, 'line');
+    expect(choices).toEqual([0]);
+  });
+
+  it('leaves ordinary links and mouse clicks alone, protecting link text only when it chooses a sentence', () => {
+    const { bridge, choices } = reader();
+    const page = standInPage();
+    const section = page.addSection(0, '<p id="text">An ordinary sentence.</p><p><a id="link" href="ch7.xhtml">Seven</a></p>');
+    page.sweep();
+    page.send({ kind: 'doubleTap', on: true });
+    const blocks = page.blocks(section);
+    bridge.setUtterances(segmentDocument(blocks, 'en'), blocks);
+    const click = (id: string, pointer: 'mouse' | 'touch') => {
+      if (pointer === 'touch') {
+        page.contact(section, section.document.getElementById(id), 100, 145);
+      } else {
+        for (const { fn } of section.listeners.get('pointerdown') ?? []) fn({ type: 'pointerdown', pointerType: 'mouse' });
+      }
+      page.click(section, section.document.getElementById(id));
+      for (const message of page.posted.splice(0)) arrive(bridge, message);
+    };
+    click('link', 'touch');
+    expect(page.followed).toEqual(['/OEBPS/ch7.xhtml']);
+    expect(choices).toEqual([]);
+    click('text', 'touch');
+    click('link', 'mouse');
+    click('text', 'mouse');
+    expect(choices).toEqual([0]);
+    page.send({ kind: 'followOnly', on: true });
+    click('link', 'touch');
+    expect(choices).toEqual([0]);
+    click('link', 'touch');
+    expect(choices).toEqual([0, 1]);
+    expect(page.followed).toEqual(['/OEBPS/ch7.xhtml', '/OEBPS/ch7.xhtml']);
+  });
+});
 
 describe('a message with a known type is taken only whole', () => {
   it('takes each well-formed message', () => {

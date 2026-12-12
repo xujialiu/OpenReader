@@ -55,6 +55,7 @@ import {
   HIGHLIGHT_GROUPS_MESSAGE,
   type VisiblePlace,
   DOCUMENT_MESSAGE,
+  DOUBLE_TAP_MS,
   FOLLOWING_STATE_MESSAGE,
   PROBLEM_MESSAGE,
   TEXT_ERROR_MESSAGE,
@@ -69,6 +70,7 @@ import {
   type ProblemMessage,
   type ReportedBlock,
   type SpeakMessage,
+  type TapMessage,
   type WebViewMessage,
   readWebViewMessage,
 } from './messages';
@@ -161,6 +163,8 @@ export interface ReaderBridgeOptions {
    * "nothing" is the absence of this call rather than a null passed to it.
    */
   onTap?(utterance: number): void;
+  /** Only a pair of direct taps on the same sentence can choose it (#555). */
+  doubleTapToChooseSentence?: boolean;
   onIllustration?(src: string): void;
   /** A highlight the WebView could not draw. Rare, and never a guess: see `ProblemMessage`. */
   onProblem?(problem: ProblemMessage): void;
@@ -394,11 +398,10 @@ export interface ReaderBridge {
    * none starts Browsing (#71). False when it opens again. See `FollowOnlyMessage`.
    */
   setFollowOnly(on: boolean): void;
-  /**
-   * The Tap Lock is on, or off again (#325): while it is on, a tap on the page,
-   * on text or on a link, does nothing. See `TapLockMessage`.
-   */
+  /** Prevent sentence choices on the page without disabling Browsing (#423). */
   setTapLock(on: boolean): void;
+  /** A native control or a change of screen interrupted a possible double tap. */
+  cancelSentenceTap(): void;
   /**
    * Move the document to a CFI — epub.js's own dialect, unchanged (ADR 0011), so
    * that a Reading Position stored by this app resolves in Zotero's reader and one
@@ -553,6 +556,10 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
    */
   const utterances = useRef<readonly Utterance[]>([]);
   const ids = useRef<readonly string[]>([]);
+  // Earlier sections can arrive between taps. An Utterance's first Block id
+  // and offset distinguish repeated sentences even when their indices change.
+  const firstTap = useRef<(NonNullable<TapMessage['touch']> & { block: string; start: number }) | null>(null);
+  const cancelSentenceTap = useCallback(() => { firstTap.current = null; }, []);
   const blocks = useRef<BlockIndex>(EMPTY_BLOCKS);
   /** The Clip the WebView is showing, so a correction can be matched against it and clamped to its duration. */
   const cued = useRef<SpeakMessage | null>(null);
@@ -639,6 +646,10 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
 
   const send = useCallback(
     (message: HighlightMessage) => {
+      // A user action between touches ends the pair. Ordinary speech cues,
+      // timing corrections and Following can continue between the two.
+      if (message.kind === 'browse' || message.kind === 'return' || message.kind === 'clear' ||
+          message.kind === 'tapLock' || message.kind === 'followOnly') firstTap.current = null;
       injectJavascript(highlightCall(message));
     },
     [injectJavascript],
@@ -648,6 +659,14 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
     lookupEnabled.current = enabled;
     send({ kind: 'lookup', enabled });
   }, [send]);
+  const doubleTap = useRef(false);
+  useEffect(() => {
+    const on = options.doubleTapToChooseSentence === true;
+    if (on === doubleTap.current) return;
+    firstTap.current = null;
+    doubleTap.current = on;
+    send({ kind: 'doubleTap', on });
+  }, [options.doubleTapToChooseSentence, send]);
   const saved = useRef<readonly HighlightPaintMark[]>([]);
   const upgradeHighlights = useRef<((groups: HighlightGroup[]) => void) | undefined>(undefined);
   const nextHighlightRequest = useRef(0);
@@ -745,6 +764,7 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
 
   const show = useCallback(
     (utterance: number, options?: RevealOptions) => {
+      if (options?.reveal !== false) firstTap.current = null;
       const message = speakMessage(
         // No words and no duration: nothing is known about the Clip yet, and this
         // is the Highlight Level the absence of Word Timings already means (ADR
@@ -843,6 +863,7 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
   );
 
   const hold = useCallback((options?: { stop?: boolean }) => {
+    if (options?.stop) firstTap.current = null;
     holding.current = true;
     stopping.current = options?.stop === true;
     if (DEBUG_MODE) debugLog('playback', `page hold.request utterance=${cued.current?.utterance ?? null} lastElapsedMs=${corrected.current?.elapsedMs ?? null} lastWord=${corrected.current?.word ?? null} deferred=${awaiting.current !== null} stop=${options?.stop === true}`);
@@ -983,6 +1004,7 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
   );
 
   const restart = useCallback((): string | null => {
+    firstTap.current = null;
     const measurement = pendingHighlight.current;
     pendingHighlight.current = null;
     measurement?.receive(null);
@@ -1002,6 +1024,7 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
       const message = asMessage(event);
       if (!message) return;
       if (message.type === ILLUSTRATION_MESSAGE) {
+        firstTap.current = null;
         latest.current.onIllustration?.(message.src);
         return;
       }
@@ -1034,6 +1057,7 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
         return;
       }
       if (message.type === SELECTION_MESSAGE) {
+        firstTap.current = null;
         if (lookupEnabled.current) {
           selectionCallback.current?.(message);
         }
@@ -1044,6 +1068,8 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
         return;
       }
       if (message.type === DOCUMENT_MESSAGE) {
+        firstTap.current = null;
+        if (doubleTap.current) send({ kind: 'doubleTap', on: true });
         pageReady.current = true;
         spine.current = message.spine;
         if (saved.current.length) send({ kind: 'savedHighlights', marks: saved.current });
@@ -1083,10 +1109,24 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
         return;
       }
       if (message.type === TAP_MESSAGE) {
+        const first = firstTap.current;
+        firstTap.current = null;
+        if (tapLock.current) return;
         const at = utteranceAt(utterances.current, ids.current, message.block, message.offset);
         // Null is a tap on text no Utterance covers, which is the same as a tap on
         // nothing: it does nothing, and says nothing (docs/design/0020).
-        if (at !== null) latest.current.onTap?.(at);
+        if (at === null) return;
+        if (doubleTap.current && message.touch) {
+          const { sequence, time } = message.touch;
+          const span = utterances.current[at].spans[0];
+          const block = ids.current[span.block];
+          if (!first || first.block !== block || first.start !== span.start ||
+              sequence !== first.sequence + 1 || time < first.time || time - first.time > DOUBLE_TAP_MS) {
+            firstTap.current = { sequence, time, block, start: span.start };
+            return;
+          }
+        }
+        latest.current.onTap?.(at);
         return;
       }
       // The Document's body text size, decided once from the first pages with
@@ -1168,7 +1208,7 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
   );
 
   return useMemo(
-    () => ({ contentsPlace, expandSelection, setSavedHighlights, measureHighlight, releaseSelection, resumeFollowing, setLookupEnabled, onSelection, closeLookup, clock, setUtterances, show, setInset, setOpenPlayer, setBar, setLinePosition, setScrolling, setAppearance, setTheme, hold, clear, returnToReading, setFollowOnly, setTapLock, goTo, goToSection, prepareSection, browse, snapshot, restart, readerProps }),
-    [contentsPlace, expandSelection, setSavedHighlights, measureHighlight, releaseSelection, resumeFollowing, setLookupEnabled, onSelection, closeLookup, clock, setUtterances, show, setInset, setOpenPlayer, setBar, setLinePosition, setScrolling, setAppearance, setTheme, hold, clear, returnToReading, setFollowOnly, setTapLock, goTo, goToSection, prepareSection, browse, snapshot, restart, readerProps],
+    () => ({ contentsPlace, expandSelection, setSavedHighlights, measureHighlight, releaseSelection, resumeFollowing, setLookupEnabled, onSelection, closeLookup, clock, setUtterances, show, setInset, setOpenPlayer, setBar, setLinePosition, setScrolling, setAppearance, setTheme, hold, clear, returnToReading, setFollowOnly, setTapLock, cancelSentenceTap, goTo, goToSection, prepareSection, browse, snapshot, restart, readerProps }),
+    [contentsPlace, expandSelection, setSavedHighlights, measureHighlight, releaseSelection, resumeFollowing, setLookupEnabled, onSelection, closeLookup, clock, setUtterances, show, setInset, setOpenPlayer, setBar, setLinePosition, setScrolling, setAppearance, setTheme, hold, clear, returnToReading, setFollowOnly, setTapLock, cancelSentenceTap, goTo, goToSection, prepareSection, browse, snapshot, restart, readerProps],
   );
 }

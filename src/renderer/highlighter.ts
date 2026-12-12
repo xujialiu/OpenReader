@@ -59,8 +59,8 @@
  * - **Where a tap landed.** The only thing here that starts on the page rather
  *   than arriving from the app: a tap hit-tests to a text node, the enclosing
  *   Block's id and the offset within it cross the bridge, and the app turns that
- *   into an Utterance to read from (ADR 0020). It is a `click` and not a long
- *   press, for the reason `SELECTABLE` below exists. Under the Tap Lock
+ *   into an Utterance to read from (ADR 0020). Single-tap mode uses a `click`.
+ *   Double-tap mode reports each short touch at release (#555). Under the Tap Lock
  *   ('tapLock', #325, #423) tapping text cannot select the sentence for speech.
  * - **The clock between corrections.** One position correction arrives about once
  *   a second; `requestAnimationFrame` interpolates against a start time in
@@ -108,7 +108,7 @@ import { DEFAULT_HIGHLIGHT_COLOURS, type HighlightColours, readHighlightColours,
 import { PARAGRAPH_SPACING_SOURCE, REMOVE_BOOK_INDENTS_CSS } from './book-indents';
 import { DEFAULT_MARGIN, type MarginSetting, marginCssValue } from './margins';
 import type { HighlightMessage } from './messages';
-import { BLOCKS_MESSAGE, DOCUMENT_MESSAGE, FOLLOWING_STATE_MESSAGE, PROBLEM_MESSAGE, RENDERER_MESSAGE, SELECTION_MESSAGE, TAP_MESSAGE } from './messages';
+import { BLOCKS_MESSAGE, DOCUMENT_MESSAGE, DOUBLE_TAP_MS, FOLLOWING_STATE_MESSAGE, PROBLEM_MESSAGE, RENDERER_MESSAGE, SELECTION_MESSAGE, TAP_MESSAGE } from './messages';
 import { RENDERER_LOG_SOURCE } from './renderer-log';
 
 export { MARGINS, type Margin, stepMargins } from './margins';
@@ -1091,12 +1091,29 @@ ${constants}
     if (doc === lookupFocus.document && (target === doc.body || target === doc.documentElement) && lookupReadingFocus(doc)) return;
     cancelLookupRestore();
   }
-  function listenForLookupInput(doc) {
+  /* Count every contact, including one that scrolls, selects text or misses a
+     Block. Only consecutive contacts can be a pair. Keep the page's event
+     time so a busy app receiving two queued messages cannot shorten the gap. */
+  var doubleTap = false;
+  var directInput = false;
+  var contactSequence = 0;
+  var sentenceTouch = null;
+  function contactStarted(event) {
+    cancelLookupRestore();
+    if (event.type === 'pointerdown' && event.pointerType !== 'mouse') return;
+    contactSequence++;
+    directInput = event.type === 'touchstart';
+    var point = directInput && event.touches && event.touches.length === 1 && event.touches[0];
+    sentenceTouch = doubleTap && point
+      ? { time: event.timeStamp, id: point.identifier, x: point.screenX, y: point.screenY }
+      : null;
+  }
+  function listenForPageInput(doc) {
     doc.addEventListener('focusin', lookupFocusChanged, true);
-    doc.addEventListener('pointerdown', cancelLookupRestore, { capture: true, passive: true });
-    doc.addEventListener('touchstart', cancelLookupRestore, { capture: true, passive: true });
-    doc.addEventListener('wheel', cancelLookupRestore, { capture: true, passive: true });
-    doc.addEventListener('keydown', cancelLookupRestore, true);
+    doc.addEventListener('pointerdown', contactStarted, { capture: true, passive: true });
+    doc.addEventListener('touchstart', contactStarted, { capture: true, passive: true });
+    doc.addEventListener('wheel', contactStarted, { capture: true, passive: true });
+    doc.addEventListener('keydown', contactStarted, true);
     doc.addEventListener('beforeinput', cancelLookupRestore, true);
   }
   function rememberLookupSelection(doc, text, multipleWords, expanding) {
@@ -1324,6 +1341,7 @@ ${constants}
   }
   function selectionEnded(event) {
     selectionTouching = false;
+    if (sentenceTouch) finishSentenceTouch(event);
     if (!lookupEnabled) return;
     var doc = event.currentTarget;
     clearTimeout(selectionTimer);
@@ -1952,6 +1970,22 @@ ${PARAGRAPH_SPACING_SOURCE}
     return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
   }
 
+  /* WebKit delivered two touches 66 ms apart followed by just one click on
+     iOS 27 (#555). In double-tap mode locate each short contact at release.
+     Leave the click for links, pictures and Saved Highlights. */
+  function finishSentenceTouch(event) {
+    var start = sentenceTouch;
+    sentenceTouch = null;
+    if (event.type !== 'touchend' || event.touches.length || event.timeStamp - start.time > ${DOUBLE_TAP_MS}) return;
+    var point = event.changedTouches && event.changedTouches[0];
+    if (!point || point.identifier !== start.id ||
+        Math.hypot(point.screenX - start.x, point.screenY - start.y) > DRAG_PX) return;
+    var target = point.target;
+    if (!target || (target.closest && target.closest('img, svg')) || (!followOnly && linkOf(target))) return;
+    if (lookupEnabled && (selected(event.currentTarget) || tappedHighlight(event.currentTarget, point))) return;
+    tapped(point, { sequence: contactSequence, time: start.time });
+  }
+
   /* A tap on the page: report where it landed and let the app decide, because the
      Utterances are on the other side of the bridge (see TapMessage).
 
@@ -1961,11 +1995,11 @@ ${PARAGRAPH_SPACING_SOURCE}
      paragraphs hit-tests to the element that owns the gap and not to text, which
      is what makes that the ordinary case rather than a special one.
 
-     It is a click and not a long press: the long press on text is iOS's selection
-     gesture and taking it would mean \`user-select: none\`, which silently stops
-     ::highlight() from painting (see this file's header, and the 20:10 note). */
-  function tapped(event) {
+     Native text selection stays enabled for long presses and for painting
+     ::highlight() (see this file's header). */
+  function tapped(event, touch) {
     if (linkFollowed(event)) return;
+    if (doubleTap && directInput && !touch) return;
     if (lookupEnabled && (lookupHeld || Date.now() < suppressTapUntil)) return;
     var node = event.target;
     var doc = node && node.ownerDocument ? node.ownerDocument : null;
@@ -1985,8 +2019,9 @@ ${PARAGRAPH_SPACING_SOURCE}
       lockedTap('block ' + place.block);
       return;
     }
-    lookupKeepBrowsing = false;
-    post({ type: TAP, block: place.block, offset: place.offset });
+    /* The app releases Browsing when it actually chooses a sentence. A first
+       tap by itself must leave the page where it is (#555). */
+    post({ type: TAP, block: place.block, offset: place.offset, touch: touch });
   }
 
   /* The link at or above a clicked node that epub.js follows, or null.
@@ -2074,15 +2109,13 @@ ${PARAGRAPH_SPACING_SOURCE}
   }
   // Capture a tap on a painted text fragment before the book's link handler.
   // A caret alone snaps to nearby words, even across the edge of a short line.
-  function openTappedHighlight(event) {
-    if (!lookupEnabled || lookupHeld || Date.now() < suppressTapUntil) return;
-    var doc = event.currentTarget;
+  function tappedHighlight(doc, event) {
     var marks = savedRanges.get(doc);
     if (!marks || !marks.length) return;
     var caret = caretAt(doc, event.clientX, event.clientY);
     if (!caret) return;
     var hitBox = doc.createRange();
-    var hit = marks.slice().reverse().find(function (one) {
+    return marks.slice().reverse().find(function (one) {
       return one.parts.some(function (part) {
         if (part.node !== caret.node || caret.offset < part.start || caret.offset > part.end) return false;
         hitBox.setStart(part.node, part.start);
@@ -2093,6 +2126,11 @@ ${PARAGRAPH_SPACING_SOURCE}
         });
       });
     });
+  }
+  function openTappedHighlight(event) {
+    if (!lookupEnabled || lookupHeld || Date.now() < suppressTapUntil) return;
+    var doc = event.currentTarget;
+    var hit = tappedHighlight(doc, event);
     if (!hit) return;
     event.preventDefault();
     event.stopPropagation();
@@ -2195,6 +2233,7 @@ ${PARAGRAPH_SPACING_SOURCE}
   /* Browsing starts or ends, and the player's A or M is told — once, when it
      changes, never per word (#71). The only place \`browsing\` is written. */
   function setBrowsing(value) {
+    if (value) sentenceTouch = null;
     // A new browse/Return/seek supersedes an in-flight resize restoration.
     resizeAnchor = null;
     browsing = !!value;
@@ -2263,7 +2302,7 @@ ${PARAGRAPH_SPACING_SOURCE}
     contents.document.addEventListener('click', openTappedHighlight, true);
     contents.document.addEventListener('click', linkHeld, true);
     contents.document.addEventListener('selectionchange', selectionChanged);
-    listenForLookupInput(contents.document);
+    listenForPageInput(contents.document);
     contents.document.addEventListener('touchstart', selectionStarted, { passive: true });
     contents.document.addEventListener('touchend', selectionEnded, { passive: true });
     contents.document.addEventListener('touchcancel', selectionEnded, { passive: true });
@@ -4088,7 +4127,7 @@ ${EPUB_GUARDS_SOURCE}
   /* A drag in the margins between the section documents is heard here; see
      dragged. The container is built with the manager and lives as long as it. */
   var stage = scroller();
-  listenForLookupInput(document);
+  listenForPageInput(document);
   document.addEventListener('visibilitychange', function () {
     if (document.visibilityState !== 'visible') cancelLookupRestore();
   });
@@ -4385,7 +4424,13 @@ ${EPUB_GUARDS_SOURCE}
       follow(build(state.utteranceRanges));
       return;
     }
+    if (message.kind === 'doubleTap') {
+      sentenceTouch = null;
+      doubleTap = !!message.on;
+      return;
+    }
     if (message.kind === 'tapLock') {
+      sentenceTouch = null;
       /* The Tap Lock, on or off (#325). Only taps read it: a drag still
          browses, and the long press still selects a word to look up. */
       tapLock = !!message.on;

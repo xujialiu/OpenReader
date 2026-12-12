@@ -193,7 +193,9 @@ export interface PlayerProps {
    * the player is open (#67), so this is never a bar that is not there.
    */
   barHeight: number;
-  /** The Tap Lock (#325): whether a tap on the page does nothing. */
+  /** A touch on the Player interrupts a pair of taps on the page (#555). */
+  onTouchStart?(): void;
+  /** The Tap Lock (#325): whether a tap on the page can choose a sentence. */
   tapLock: boolean;
   onTapLock(on: boolean): void;
   /** The Sleep Timer (#326), as `useSleepTimer` holds it. */
@@ -234,6 +236,7 @@ export function Player({
   onHeight,
   onOpenHeight,
   barHeight,
+  onTouchStart,
   tapLock,
   onTapLock,
   sleep,
@@ -308,7 +311,7 @@ export function Player({
       // `box-none` so the strip the button sits in does not eat taps on the text
       // beside it: with the controls hidden, tapping the page is the reading
       // position moving, and a band of dead page would be a puzzle.
-      <View style={[styles.collapsed, { right: READING_BUTTON_PLACE.right + insets.right }]} pointerEvents="box-none" onLayout={measure}>
+      <View style={[styles.collapsed, { right: READING_BUTTON_PLACE.right + insets.right }]} pointerEvents="box-none" onLayout={measure} onTouchStart={onTouchStart}>
         <ReadingButton playing={playing} buffering={buffering} label="Show the player" onPress={() => onCollapsed(false)} />
       </View>
     );
@@ -319,7 +322,7 @@ export function Player({
     // to the bottom of the screen (#312); it sits at the bottom of it and grows
     // upwards. `box-none`, so the part it does not cover is still the page.
     <View style={[styles.room, { top: barHeight, left: insets.left, right: insets.right }]} pointerEvents="box-none">
-    <View style={[styles.player, { borderColor: borders.line, width: card, marginBottom: bottomGap }]} onLayout={measure}>
+    <View style={[styles.player, { borderColor: borders.line, width: card, marginBottom: bottomGap }]} onLayout={measure} onTouchStart={onTouchStart}>
       {/* Remounted on a text-size change (ADR 0061), and nothing else is. */}
       <View key={fontScale} style={styles.rows}>
       {/* The one part that may scroll, and only once the room above runs out:

@@ -19,9 +19,8 @@ import XCTest
 ///   OPENREADER_TOUCH_MODE  `tap` (default), `press`, or `double`
 ///   OPENREADER_PRESS_SECONDS  press duration for `press` (default 1.0)
 ///
-/// `double` is the real XCUITest double tap (two contacts one gesture); #555
-/// verification found WebKit delivers one click for it, which the app treats
-/// as one touch-tagged tap, so a pair cannot be made this way on this input.
+/// `double` makes one native double tap. WebKit can combine its two contacts
+/// into one click. Check the resulting seek in the app's Debug Log (#555).
 ///
 /// The running app is brought to the foreground without a cold launch when it
 /// is already running (`activate()`), so `simctl launch`'s pinned
@@ -55,7 +54,6 @@ final class ReaderTouchProbe: XCTestCase {
       coordinate.tap()
     }
     print("READERTOUCH mode=\(mode) at=(\(x), \(y))")
-    print("READERTOUCH gesture done")
     Thread.sleep(forTimeInterval: 3) // let a started reading report itself
     let tree = XCTAttachment(string: app.debugDescription)
     tree.name = "tree-after-touch"

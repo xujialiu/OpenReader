@@ -850,37 +850,39 @@ bash test/manual-test/kit/run-probe.sh IllustrationShareProbe SIMULATOR_UDID OUT
 
 The probe taps Share illustration, waits for the system Copy activity, captures the presentation, then taps outside it. The original button must be hittable at the same position after dismissal. No share destination is selected.
 
-## Double-tap to choose a sentence (#555) — beta10 verification recipe
+## Double-tap to choose a sentence (#555)
 
-Verify the Reading position switch with real touches on the reading page:
+Start in Settings → General on a connected Debug simulator with the switch
+off. Use the [shared guard and readiness checks](../kit/ios-verification.md).
+Set `SIM` to the assigned UDID, `PORT` to its Metro port and `OUT` to a
+disposable build directory outside the checkout. Preserve the run logs.
 
 ```sh
-# Native switch round (values asserted in-probe):
-TEST_RUNNER_POS_ACTION=toggle \
+TEST_RUNNER_POS_ACTION=toggle TEST_RUNNER_POS_SETTLE=3 \
 TEST_RUNNER_POS_LABEL='Double-tap to choose a sentence' \
 TEST_RUNNER_POS_EXPECT_SWITCH='Double-tap to choose a sentence=1' \
-bash test/manual-test/kit/run-probe.sh PositionChoiceProbe SIMULATOR_UDID OUT_DIR \
-  -only-testing:PositionChoiceProbe/testRunAction -collect-test-diagnostics never
-
-# One real touch on the reader's page with the page recorder armed first:
-OPENREADER_METRO_PORT=8555 \
-  bash test/manual-test/library-and-reader/recorded-touch.sh SIMULATOR_UDID OUT_DIR X Y
-
-# ReaderTouchProbe's `double` mode makes a real two-contact doubleTap gesture:
-TEST_RUNNER_OPENREADER_TOUCH_X=200 TEST_RUNNER_OPENREADER_TOUCH_Y=360 \
-TEST_RUNNER_OPENREADER_TOUCH_MODE=double OPENREADER_METRO_PORT=8555 \
-bash test/manual-test/kit/run-probe.sh ReaderTouchProbe SIMULATOR_UDID OUT_DIR \
-  -only-testing:ReaderTouchProbe/testTouchPoint -collect-test-diagnostics never
+bash test/manual-test/kit/run-probe.sh PositionChoiceProbe "$SIM" "$OUT/settings" \
+  -only-testing:testRunAction
 ```
 
-Expected on beta10: with the switch ON, each short touchend posts one
-touch-tagged `openreader:tap`; two touches on the same sentence ≤350 ms apart
-move the Reading once (`[reading] seek to utterance N` in the Debug Log); one
-ordinary tap moves nothing. With the switch OFF, one tap seeks immediately and
-the posted tap has `touch: null`. A long press still selects without any
-external lookup, and Tap Lock keeps both single and double taps from choosing.
+Open a Document and pause with the Player visible and Tap Lock off. Choose
+a word in a different sentence. Set `X` and `Y` to its current app coordinates
+in points. Check the initial cursor with the harness `say` command.
 
-What it cannot prove: XCUITest's `doubleTap` cannot deliver the two WebKit
-clicks iOS sends for a real double tap (pitfall below), so the pair behavior is
-verified from the page's posted taps and Debug Log seeks, not from a native
-double-click gesture made by the test tool.
+```sh
+OPENREADER_METRO_PORT="$PORT" bash test/manual-test/library-and-reader/recorded-touch.sh \
+  "$SIM" "$OUT/page" "$X" "$Y"
+TEST_RUNNER_OPENREADER_METRO_PORT="$PORT" TEST_RUNNER_OPENREADER_TOUCH_MODE=double \
+TEST_RUNNER_OPENREADER_TOUCH_X="$X" TEST_RUNNER_OPENREADER_TOUCH_Y="$Y" \
+bash test/manual-test/kit/run-probe.sh ReaderTouchProbe "$SIM" "$OUT/page" \
+  -only-testing:testTouchPoint
+```
+
+The single touch leaves the cursor alone. After the double tap, check for a
+single new `[reading] seek to utterance N` line and confirm the target with
+`say`. The Reading stays paused. With Tap Lock on, neither gesture changes
+the cursor. Turn both options off and repeat the single tap on a different
+sentence. It should move immediately. Remeasure coordinates after every move.
+
+The XCTest result confirms delivery of the gesture. The app log and cursor
+establish its effect. See [the touch timing pitfall](../pitfalls/simulators.md#double-taps-on-the-reading-page-555).

@@ -64,6 +64,16 @@ async function player(overrides: Partial<PlayerProps> = {}) {
   return { root: view.root, props, view };
 }
 
+it.each([false, true])('interrupts a pair of sentence taps when touching the Player (collapsed: %s)', async collapsed => {
+  const onTouchStart = vi.fn();
+  const { view, root } = await player({ collapsed, onTouchStart });
+  try {
+    const surface = root.find(node => String(node.type) === 'View' && node.props.onTouchStart);
+    surface.props.onTouchStart();
+    expect(onTouchStart).toHaveBeenCalledOnce();
+  } finally { await act(async () => { view.unmount(); }); }
+});
+
 const style = (node: ReactTestInstance) => Object.assign({}, ...[node.props.style].flat(Infinity).filter(Boolean));
 /** What a control is called, by its label or its component. */
 const name = (node: ReactTestInstance) => String(node.props.accessibilityLabel ?? (typeof node.type === 'function' ? node.type.name : node.type));

@@ -235,6 +235,17 @@ export function standInPage(options: { toc?: readonly unknown[]; debugMode?: boo
     blocks(section: Section): ReportedBlock[] {
       return posted.filter((m) => m.type === BLOCKS_MESSAGE && m.sectionIndex === section.index).pop().blocks;
     },
+    /** A completed single-finger contact. WebKit may send only one click for two contacts (#555). */
+    contact(section: Section, target: any, start: number, end: number, options: { offset?: number; move?: number; cancel?: boolean } = {}) {
+      const point = { target, clientX: 20, clientY: 10, screenX: 20, screenY: 10, identifier: start };
+      section.document.caretPositionFromPoint = () => ({ offsetNode: target.firstChild, offset: options.offset ?? 1 });
+      for (const type of ['touchstart', options.cancel ? 'touchcancel' : 'touchend']) {
+        const down = type === 'touchstart';
+        const event = { type, target, timeStamp: down ? start : end, touches: down ? [point] : [],
+          changedTouches: [down ? point : { ...point, screenY: 10 + (options.move ?? 0) }], currentTarget: section.document };
+        for (const fn of [...listeners(section, type, true), ...listeners(section, type, false)]) fn(event);
+      }
+    },
     /**
      * One click on `target`, dispatched as the platform does: the document's
      * capture listeners, then each element's `onclick` from the target up
@@ -260,7 +271,7 @@ export function standInPage(options: { toc?: readonly unknown[]; debugMode?: boo
     },
     /** A touch event on a section document, each finger as `[identifier, clientY]`. */
     touch(section: Section, type: string, ...fingers: [number, number][]) {
-      const event = { type, touches: fingers.map(([identifier, clientY]) => ({ identifier, clientY })), currentTarget: section.document };
+      const event = { type, timeStamp: window.performance.now(), touches: fingers.map(([identifier, clientY]) => ({ identifier, clientY })), currentTarget: section.document };
       for (const fn of [...listeners(section, type, true), ...listeners(section, type, false)]) fn(event);
     },
     /** A long press has selected `text` in `section`, and the finger is up. */

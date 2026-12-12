@@ -51,6 +51,7 @@ export const DOCUMENT_MESSAGE = 'openreader:document';
 
 /** The `type` of the tap message. Same constraint. */
 export const TAP_MESSAGE = 'openreader:tap';
+export const DOUBLE_TAP_MS = 350;
 export const ILLUSTRATION_MESSAGE = 'openreader:illustration';
 
 /** The `type` of the message saying whether the page follows the reading. Same constraint. */
@@ -217,6 +218,8 @@ export interface TapMessage {
   block: string;
   /** Where the tap landed in that Block's own text, in UTF-16 code units. */
   offset: number;
+  /** Direct contact on the page. Mouse, trackpad and accessibility clicks omit it. */
+  touch?: { sequence: number; time: number };
 }
 
 /**
@@ -501,10 +504,8 @@ export interface FollowOnlyMessage {
 /**
  * The **Tap Lock** (CONTEXT.md, #325, ADR 0087) is on, or off again.
  *
- * While `on`, a tap on the page does nothing: a tap on a Block's text posts no
- * tap, and a tap on a link is stopped before epub.js can follow it, whether
- * the player is open or collapsed. A finger dragging the page and the long
- * press that selects a word are not taps, and are left alone.
+ * While locked, a tap cannot choose a sentence. Links, Saved Highlights,
+ * illustrations and long presses remain available (#423).
  */
 export interface TapLockMessage {
   kind: 'tapLock';
@@ -686,6 +687,7 @@ export interface SnapshotMessage {
 }
 
 export type HighlightMessage =
+  | { kind: 'doubleTap'; on: boolean }
   | { kind: 'contentsPlace'; request: number }
   | { kind: 'measureHighlight'; request: number; passage: Passage; marks: readonly HighlightPaintMark[] }
   | { kind: 'savedHighlights'; marks: readonly HighlightPaintMark[] }
@@ -778,8 +780,12 @@ export function readWebViewMessage(event: unknown): WebViewMessage | null {
       return typeof event.utterance === 'number' && typeof event.detail === 'string' ? (event as unknown as ProblemMessage) : null;
     case ILLUSTRATION_MESSAGE:
       return typeof event.src === 'string' && event.src.length > 0 ? { type: ILLUSTRATION_MESSAGE, src: event.src } : null;
-    case TAP_MESSAGE:
+    case TAP_MESSAGE: {
+      const touch = event.touch;
+      if (touch !== undefined && !(isObject(touch) && isIndex(touch.sequence) &&
+        typeof touch.time === 'number' && Number.isFinite(touch.time) && touch.time >= 0)) return null;
       return typeof event.block === 'string' && isIndex(event.offset) ? (event as unknown as TapMessage) : null;
+    }
     case SELECTION_MESSAGE: {
       if (event.session !== undefined && !isIndex(event.session)) return null;
       const p = event.location;

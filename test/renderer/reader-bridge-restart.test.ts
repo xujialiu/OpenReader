@@ -106,6 +106,20 @@ afterEach(() => {
 });
 
 describe('a new page after the web content process ended (#120)', () => {
+  it('receives the double-tap setting again and can switch back to ordinary clicks (#555)', () => {
+    function Probe({ enabled }: { enabled: boolean }) {
+      bridge = useReaderBridge({ doubleTapToChooseSentence: enabled });
+      return null;
+    }
+    act(() => { renderer = create(createElement(Probe, { enabled: true })); });
+    bridge.restart();
+    page.sent.length = 0;
+    bridge.readerProps.onWebViewMessage({ type: DOCUMENT_MESSAGE, spine: 1, hrefs: ['s0.xhtml'] });
+    expect(page.sent).toContainEqual({ kind: 'doubleTap', on: true });
+    act(() => { renderer!.update(createElement(Probe, { enabled: false })); });
+    expect(page.sent.at(-1)).toEqual({ kind: 'doubleTap', on: false });
+  });
+
   it('falls back without a sentence CFI and requests the missing section before painting (#256)', () => {
     mount();
     const blocks = SECOND.map(block => ({ ...block, cfi: '' }));

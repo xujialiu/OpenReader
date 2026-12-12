@@ -4,6 +4,7 @@ import UIKit
 public final class OpenReaderWindowModule: Module {
   public func definition() -> ModuleDefinition {
     Name("OpenReaderWindow")
+    Constant("isIOSAppOnMac") { ProcessInfo.processInfo.isiOSAppOnMac }
     View(WindowTraitsView.self) {
       Events("onVerticalBarChange")
     }
