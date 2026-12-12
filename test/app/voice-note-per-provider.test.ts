@@ -1,8 +1,8 @@
 import { createElement, type ReactNode } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { DEFAULT_SETTINGS } from '../../src/app/settings';
-import { useVoiceLists } from '../../src/app/use-voices';
+import { DEFAULT_SETTINGS, type AppSettings } from '../../src/app/settings';
+import { useVoiceLists, voiceLists } from '../../src/app/use-voices';
 import { rememberVoices } from '../../src/app/voice-catalog';
 import { VoiceSheet } from '../../src/app/voice-sheet';
 
@@ -25,12 +25,16 @@ vi.mock('../../src/keys/store', () => ({
   readProviderKey: async () => ({ outcome: 'found', secret: 'k' }),
   readGatewayHeaders: async () => ({ outcome: 'missing' }),
 }));
-const server = vi.hoisted(() => ({ off: true }));
+const server = vi.hoisted(() => ({ off: true, empty: false, requests: 0 }));
 const DOWN = 'Cannot reach Kokoro at http://mac.local:8880. Is the server running?';
 vi.mock('../../src/core/providers/factory', () => ({
   createProvider: (id: string) => ({
     listVoices: async () => {
-      if (id === 'local' && server.off) throw new Error(DOWN);
+      if (id === 'local') {
+        server.requests++;
+        if (server.off) throw new Error(DOWN);
+        if (server.empty) return [];
+      }
       return [{ id: `${id}/v`, label: `${id} voice`, locale: 'en' }];
     },
   }),
@@ -41,9 +45,9 @@ vi.mock('../../src/app/drawer', () => ({
 }));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
-const settings = { ...DEFAULT_SETTINGS, provider: 'fish' as const, voice: 'fish/v', enabledProviders: ['fish', 'local'] as ('fish' | 'local')[] };
+const settings: AppSettings = { ...DEFAULT_SETTINGS, provider: 'fish', voice: 'fish/v', enabledProviders: ['fish', 'local'] };
 
-function Host({ visible, at = settings }: { visible: boolean; at?: typeof settings }) {
+function Host({ visible, at = settings }: { visible: boolean; at?: AppSettings }) {
   const lists = useVoiceLists(at);
   return createElement(VoiceSheet, { visible, onClose() {}, settings: at, lists, onChoose() {} });
 }
@@ -66,7 +70,25 @@ async function open(at = settings): Promise<ReactTestRenderer> {
   return tree;
 }
 
-beforeEach(() => { server.off = true; disk.clear(); });
+beforeEach(() => { server.off = true; server.empty = false; server.requests = 0; disk.clear(); });
+
+it('explains an empty startup list and recovers on reselect without polling (#554)', async () => {
+  const at = { ...settings, provider: 'local' as const, local: { ...settings.local, baseURL: 'https://empty.invalid' } };
+  server.off = false;
+  server.empty = true;
+  voiceLists.prefetch({ ...at, enabledProviders: ['local'] });
+  expect(await voiceLists.load(at, 'local')).toEqual([]);
+  const tree = await open(at);
+  try {
+    expect(drawn(tree).notes).toEqual(['Kokoro FastAPI answered, and published no Voices.']);
+    expect(server.requests).toBe(2);
+    server.empty = false;
+    await act(async () => { drawn(tree).choose('local'); });
+    expect(drawn(tree)).toMatchObject({ voices: ['local/v'], notes: [] });
+    await act(async () => { drawn(tree).choose('local'); });
+    expect(server.requests).toBe(3);
+  } finally { await act(async () => { tree.unmount(); }); }
+});
 
 it('shows a failed Voice listing only under the Provider it is about', async () => {
   const tree = await open();

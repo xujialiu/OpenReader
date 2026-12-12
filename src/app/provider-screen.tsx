@@ -16,7 +16,7 @@ import { fishModelLabel, fishModels, sharedFishModels, type FishSpeechModel } fr
 import { ActionRow, FieldRow, Footnote, HeaderButton, SettingsGroup, SettingsPage, SwitchRow, TextRow, ValueRow, type Choice } from './controls';
 import type { ScreenProps } from './routes';
 import { useShell } from './routes';
-import { hasProviderAddress, headersAreOffered, keyIsOffered, providerDeps, PROVIDER_LABELS, SENTENCES_AT_ONCE } from './settings';
+import { hasProviderAddress, headersAreOffered, keyIsOffered, providerDeps, PROVIDER_LABELS, SENTENCES_AT_ONCE, type AppSettings } from './settings';
 import { useProviderKey, useGatewayHeaders, type ProviderSecret } from './use-provider-secrets';
 import { useSecretInput } from './use-secret-input';
 import { useProviderConnection } from './use-provider-connection';
@@ -55,6 +55,9 @@ export function ProviderScreen({ route, navigation }: ScreenProps<'Provider'>) {
   useFocusEffect(useCallback(() => connection.clearNote, [connection.clearNote]));
   const key = useProviderKey(id), headers = useGatewayHeaders(id);
   const locked = connection.enabled || connection.busy;
+  // The first edit can recover settings that were unreadable at startup (#558).
+  const editConfiguration = (edit: (previous: AppSettings) => AppSettings) =>
+    setSettings((previous) => previous.enabledProviders.includes(id) ? previous : edit(previous));
   const [discoveredModels, setDiscoveredModels] = useState<readonly FishSpeechModel[]>([]);
   const [modelError, setModelError] = useState<string | null>(null);
   const [modelProvider, setModelProvider] = useState(id);
@@ -98,20 +101,19 @@ export function ProviderScreen({ route, navigation }: ScreenProps<'Provider'>) {
       </> : null}
     </>}>
       {hasProviderAddress(id) ? <FieldRow label="Address" value={settings[id].baseURL}
-        onChangeText={(baseURL) => setSettings((previous) => ({ ...previous, [id]: { ...previous[id], baseURL } }))}
+        onChangeText={(baseURL) => editConfiguration((previous) => ({ ...previous, [id]: { ...previous[id], baseURL } }))}
         editable={!locked} keyboard="url" placeholder="https://" /> : null}
       {id === 'cloudflare' ? <FieldRow label="Account ID" value={settings.cloudflare.accountId} editable={!locked}
-        onChangeText={(accountId) => setSettings((previous) => ({ ...previous, cloudflare: { accountId } }))} /> : null}
+        onChangeText={(accountId) => editConfiguration((previous) => ({ ...previous, cloudflare: { accountId } }))} /> : null}
       {keyIsOffered(id) ? <SecretField key={`${id}:key`} id={id} label={id === 'cloudflare' ? 'API Token' : 'API key'} secret={key} locked={locked}
         placeholder="Not set" onEdit={connection.clearNote} onError={reportSecretError} /> : null}
       {id === 'fish' ? <ValueRow label="Model" choices={modelChoices} chosen={settings.fish.model} disabled={locked}
-        onChoose={(model) => setSettings((previous) => previous.enabledProviders.includes('fish') ? previous :
-          { ...previous, fish: { ...previous.fish, model } })} /> : null}
+        onChoose={(model) => editConfiguration((previous) => ({ ...previous, fish: { ...previous.fish, model } }))} /> : null}
       {id === 'azure' ? <FieldRow label="Region" value={settings.azure.region} editable={!locked} placeholder="eastasia"
-        onChangeText={(region) => setSettings((previous) => ({ ...previous, azure: { region } }))} /> : null}
+        onChangeText={(region) => editConfiguration((previous) => ({ ...previous, azure: { region } }))} /> : null}
       {id === 'openai-official' || id === 'compatible' ? <FieldRow label="Model" value={model} editable={!locked}
         placeholder={id === 'openai-official' ? 'gpt-4o-mini-tts' : 'tts-1'}
-        onChangeText={(next) => setSettings((previous) => id === 'openai-official'
+        onChangeText={(next) => editConfiguration((previous) => id === 'openai-official'
           ? { ...previous, openai: { model: next } } : { ...previous, compatible: { ...previous.compatible, model: next } })} /> : null}
       {headersAreOffered(id) ? <SecretField key={`${id}:headers`} id={id} label="Extra headers" secret={headers} locked={locked}
         placeholder="Name: value; Name: value" onEdit={connection.clearNote} onError={reportSecretError} /> : null}
@@ -119,10 +121,10 @@ export function ProviderScreen({ route, navigation }: ScreenProps<'Provider'>) {
     {id === 'fish' ? <SettingsGroup title="Voice sources">
       {([['includeOfficial', 'Official voices'], ['includeOwn', 'Your voices'], ['includeManual', 'Manual voices']] as const).map(([source, label]) =>
         <SwitchRow key={source} label={label} value={settings.fish[source]} disabled={locked}
-          onChange={(included) => setSettings((previous) => ({ ...previous, fish: { ...previous.fish, [source]: included } }))} />)}
+          onChange={(included) => editConfiguration((previous) => ({ ...previous, fish: { ...previous.fish, [source]: included } }))} />)}
       {settings.fish.includeManual ? <TextRow label="Voices" value={settings.fish.voices} editable={!locked}
         placeholder="IDs or links, separated by spaces or commas"
-        onChangeText={(voices) => setSettings((previous) => ({ ...previous, fish: { ...previous.fish, voices } }))} /> : null}
+        onChangeText={(voices) => editConfiguration((previous) => ({ ...previous, fish: { ...previous.fish, voices } }))} /> : null}
     </SettingsGroup> : null}
     {/* Last on every page, Fish Audio's included: it is how the provider is
         used rather than how it is reached. Never frozen: it changes how fast a

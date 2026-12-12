@@ -38,6 +38,8 @@ export interface VoiceListDeps {
   list(settings: AppSettings, provider: ProviderId, signal: AbortSignal): Promise<VoiceInfo[]>;
   /** Where a listing is kept once it has arrived. */
   remember(settings: AppSettings, provider: ProviderId, voices: readonly VoiceInfo[]): void;
+  /** The current list for one scope. Each publication has its own array. */
+  current(scope: string): readonly VoiceInfo[] | undefined;
   /** What makes two listings the same one: the Provider, and whatever settings change its answer. */
   scope(settings: AppSettings, provider: ProviderId): string;
 }
@@ -65,6 +67,7 @@ export function createVoiceLists(deps: VoiceListDeps): VoiceLists {
     const scope = deps.scope(settings, provider);
     const running = inFlight.get(scope);
     if (running) return running;
+    const before = deps.current(scope);
     const label = PROVIDER_LABELS[provider];
     const abort = new AbortController();
     const promise = withTimeout(
@@ -74,6 +77,9 @@ export function createVoiceLists(deps: VoiceListDeps): VoiceLists {
       () => abort.abort(),
     )
       .then((voices) => {
+        // Enable or Test connection may have published a newer account's Voices (#551).
+        const current = deps.current(scope);
+        if (current && current !== before) return current;
         deps.remember(settings, provider, voices);
         return voices as readonly VoiceInfo[];
       })

@@ -125,3 +125,27 @@ it('reports a refused headers save on that field and blocks testing until it is 
     await edit('Extra headers', 'cleared');
   }
 });
+
+it.each(['Address', 'Model'])('keeps a recovered Enabled Provider’s %s locked (#558)', async (label) => {
+  // A failed startup read can show a disabled Provider until the first edit reloads the file.
+  expect(row(label).props.editable).toBe(true);
+  const recovered = { ...store.settings, enabledProviders: ['compatible'] as const };
+  store.settings = recovered;
+  await edit(label, 'changed');
+  expect(store.settings).toEqual(recovered);
+  expect(row(label).props.editable).toBe(false);
+  await act(async () => row('Sentences at once').props.onChoose(2));
+  expect(store.settings.sentencesAtOnce.compatible).toBe(2);
+});
+
+it.each(['Address', 'Model', 'neither'])('enables only the configuration that passed when recovery changes %s (#558)', async (change) => {
+  const checked = store.settings;
+  store.settings = { ...checked, theme: 'dark', compatible: {
+    model: change === 'Model' ? 'B' : checked.compatible.model,
+    baseURL: change === 'Address' ? 'https://b.invalid' : checked.compatible.baseURL,
+  } };
+  await act(async () => row('Enabled').props.onChange(true));
+  expect(store.test).toHaveBeenCalledWith(checked, 'compatible');
+  expect(store.settings.enabledProviders).toEqual(change === 'neither' ? ['compatible'] : []);
+  expect(store.settings.theme).toBe('dark');
+});

@@ -6,10 +6,19 @@ import { useVoiceLists, type VoiceLists } from '../../src/app/use-voices';
 import { voiceInList } from '../../src/app/voices';
 
 const disk = vi.hoisted(() => new Map<string, string>());
+const access = vi.hoisted(() => ({ fault: '' as '' | 'read' | 'hidden' | 'directory', reads: 0 }));
 vi.mock('expo-file-system', () => ({ Paths: { document: 'test' }, File: class {
   constructor(_directory: string, private name: string) {}
-  get exists() { return disk.has(this.name); }
-  textSync() { return disk.get(this.name); }
+  get exists() { return access.fault !== 'hidden' && access.fault !== 'directory' && disk.has(this.name); }
+  get parentDirectory() { return { list() {
+    if (access.fault === 'directory') throw new Error('Listing refused');
+    return [...disk.keys()].map((name) => ({ name }));
+  } }; }
+  textSync() {
+    access.reads++;
+    if (access.fault === 'read') throw new Error('Read refused');
+    return disk.get(this.name);
+  }
   writeSync(value: string) { disk.set(this.name, value); }
 } }));
 vi.mock('../../src/app/routes', () => ({ useShell: () => ({ secretsWritten: 0 }) }));
@@ -65,4 +74,63 @@ it('changes Fish selectable sources without losing a remembered voice caption', 
   const changed = { ...settings, fish: { ...settings.fish, includeOwn: true } };
   expect(catalog.catalogVoices(catalog.voiceCatalogSnapshot(), changed, 'fish')).toBeNull();
   expect(catalog.knownVoice(changed)?.label).toBe('My voice');
+});
+
+it('keeps the checked Voices when a startup listing finishes later at the same Address (#551)', async () => {
+  const catalog = await import('../../src/app/voice-catalog');
+  const { voiceLists } = await import('../../src/app/use-voices');
+  const settings = { ...DEFAULT_SETTINGS, enabledProviders: ['compatible'] as const, provider: 'compatible' as const,
+    voice: 'shared', compatible: { baseURL: 'https://checked.invalid', model: 'm' } };
+  const other = { ...settings, compatible: { ...settings.compatible, baseURL: 'https://other.invalid' } };
+  const old = [{ id: 'shared', label: 'Previous', locale: 'en' }, { id: 'old-only', label: 'Gone', locale: 'en' }];
+  const checked = [{ id: 'shared', label: 'New', locale: 'en' }];
+  const reply = Promise.withResolvers<typeof old>();
+  const started = Promise.withResolvers<void>();
+  listed.mockImplementationOnce(() => { started.resolve(); return reply.promise; });
+  voiceLists.prefetch(settings);
+  const joined = voiceLists.load(settings, 'compatible');
+  await started.promise;
+  listed.mockReturnValueOnce(reply.promise);
+  const independent = voiceLists.load(other, 'compatible');
+
+  // Enable has just listed the new account while startup still awaits the previous account.
+  catalog.rememberVoices(settings, 'compatible', checked);
+  reply.resolve(old);
+  await Promise.all([joined, independent]);
+  expect(catalog.catalogVoices(catalog.voiceCatalogSnapshot(), other, 'compatible')).toEqual(old);
+  expect(catalog.catalogVoices(catalog.voiceCatalogSnapshot(), settings, 'compatible')).toEqual(checked);
+  expect(await joined).toEqual(checked);
+  vi.resetModules();
+  expect((await import('../../src/app/voice-catalog')).knownVoice(settings)?.label).toBe('New');
+});
+
+it.each(['read', 'hidden', 'directory'] as const)('preserves Voice names through a %s failure and the next listing (#561)', async (fault) => {
+  const restart = async () => { vi.resetModules(); return import('../../src/app/voice-catalog'); };
+  const selected = { ...DEFAULT_SETTINGS, provider: 'speechify' as const, voice: 'en/kept', enabledProviders: ['local'] as const };
+  const local = { ...selected, provider: 'local' as const, voice: 'af_bella' };
+  const old = { id: local.voice, label: 'Old', locale: 'en-US' };
+  const latest = { ...old, label: 'New' };
+  const first = await restart();
+  first.rememberVoices(selected, 'speechify', [{ id: selected.voice, label: 'Kept', locale: 'en' }]);
+  first.rememberVoices(local, 'local', [old, { ...old, id: 'other', label: 'Other' }]);
+  const saved = disk.get('voice-names.json');
+
+  const app = await restart();
+  access.fault = fault;
+  try {
+    app.rememberVoices(local, 'local', [latest]);
+    expect(app.catalogVoices(app.voiceCatalogSnapshot(), local, 'local')).toEqual([latest]);
+    expect(disk.get('voice-names.json')).toBe(saved);
+    const reads = access.reads;
+    expect(app.knownVoice(selected)).toBeNull();
+    expect(access.reads).toBe(reads);
+  } finally { access.fault = ''; }
+
+  app.rememberVoices(selected, 'mimo', [{ id: 'm', label: 'Another', locale: 'en' }]);
+  expect(app.knownVoice(selected)?.label).toBe('Kept');
+  const restored = await restart();
+  expect(restored.knownVoice(selected)?.label).toBe('Kept');
+  expect(restored.knownVoice(local)?.label).toBe('New');
+  expect(restored.knownVoice({ ...local, voice: 'other' })?.label).toBe('Other');
+  expect(restored.catalogVoices(restored.voiceCatalogSnapshot(), local, 'local')).toBeNull();
 });
