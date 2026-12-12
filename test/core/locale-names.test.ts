@@ -56,10 +56,13 @@ describe('localeName', () => {
     expect(differing(regions.map((region) => `zh-${region}`))).toEqual([]);
   });
 
-  it('names every script as ICU does inside a language’s name, beside a region too', () => {
-    const scripts = [...strings(UPPER, 1)].flatMap((head) => [...strings(LOWER, 3)].map((tail) => head + tail));
+  // Bound each test's work on a busy host without sampling fewer tags (#308).
+  it.each([...UPPER])('names scripts starting with %s as ICU does, beside a region too', (head) => {
+    const scripts = [...strings(LOWER, 3)].map((tail) => head + tail);
+    // Keep every seventh tag across the entire alphabet, even at a batch boundary.
+    const offset = UPPER.indexOf(head) * scripts.length;
     expect(differing(scripts.map((script) => `sr-${script}`))).toEqual([]);
-    expect(differing(scripts.filter((_, index) => index % 7 === 0).map((script) => `zh-${script}-TW`))).toEqual([]);
+    expect(differing(scripts.filter((_, index) => (offset + index) % 7 === 0).map((script) => `zh-${script}-TW`))).toEqual([]);
   });
 
   it('names every language with a region, as a Provider sends most of them', () => {
@@ -104,7 +107,9 @@ describe('localeName', () => {
 });
 
 describe('LIKELY_SCRIPTS', () => {
-  it('gives every language, and every language with a region, the script ICU’s likely subtags give it', () => {
+  const languages = Object.keys(LANGUAGES);
+  const initials = [...new Set(languages.map(code => code[0]))];
+  it.each(initials)('matches ICU’s likely script for languages starting with %s, with and without a region', (initial) => {
     const likely = (tag: string): string | undefined => {
       try {
         return new Intl.Locale(tag).maximize().script;
@@ -114,7 +119,8 @@ describe('LIKELY_SCRIPTS', () => {
     };
     const regions = Object.keys(REGIONS).filter((code) => /^[A-Z]{2}$/.test(code));
     const out: [string, string | undefined, string | undefined][] = [];
-    for (const language of Object.keys(LANGUAGES)) {
+    for (const language of languages) {
+      if (language[0] !== initial) continue;
       if (LIKELY_SCRIPTS[language] !== likely(language)) out.push([language, LIKELY_SCRIPTS[language], likely(language)]);
       if (!LIKELY_SCRIPTS[language]) continue;
       for (const region of regions) {
