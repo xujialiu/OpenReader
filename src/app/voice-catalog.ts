@@ -7,7 +7,7 @@ import type { AppSettings } from './settings';
 type Snapshot = Readonly<Record<string, readonly VoiceInfo[]>>;
 let lists: Snapshot = {};
 let names: Snapshot = {};
-let loaded = false;
+let nameState: 'unread' | 'unavailable' | 'loaded' = 'unread';
 const listeners = new Set<() => void>();
 const file = () => new File(Paths.document, 'voice-names.json');
 
@@ -21,13 +21,25 @@ export function scope(settings: AppSettings, provider: ProviderId): string {
       provider === 'azure' ? azureRegion(settings.azure.region) ?? settings.azure.region.trim() : '']);
 }
 
+function mergeNames(older: readonly VoiceInfo[], newer: readonly VoiceInfo[]): VoiceInfo[] {
+  const merged = new Map(older.map((voice) => [voice.id, voice]));
+  for (const voice of newer) merged.set(voice.id, voice);
+  return [...merged.values()];
+}
+
 function loadNames(): void {
-  if (loaded) return;
-  loaded = true;
+  if (nameState === 'loaded') return;
+  nameState = 'unavailable';
   try {
     const source = file();
-    if (!source.exists) return;
-    const parsed: unknown = JSON.parse(source.textSync());
+    if (!source.exists) {
+      // Expo also reports false when the app lacks read access (#561).
+      if (!source.parentDirectory.list().some((entry) => entry.name === source.name)) nameState = 'loaded';
+      return;
+    }
+    const text = source.textSync();
+    nameState = 'loaded';
+    const parsed: unknown = JSON.parse(text);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
     const valid: Record<string, VoiceInfo[]> = {};
     for (const [key, value] of Object.entries(parsed)) {
@@ -36,6 +48,8 @@ function loadNames(): void {
         typeof v.label === 'string' && typeof v.locale === 'string')
         .map(({ id, label, locale }) => ({ id, label, locale }));
     }
+    // A listing received while the file was unreadable has the newer labels.
+    for (const [key, current] of Object.entries(names)) valid[key] = mergeNames(valid[key] ?? [], current);
     names = valid;
   } catch { /* Optional display metadata: never stop reading on a corrupt cache. */ }
 }
@@ -49,7 +63,8 @@ export function catalogVoices(snapshot: Snapshot, settings: AppSettings, provide
   return snapshot[scope(settings, provider)] ?? null;
 }
 export function knownVoice(settings: AppSettings): VoiceInfo | null {
-  loadNames();
+  // Retry a refused read on the next listing, never on every render.
+  if (nameState === 'unread') loadNames();
   const key = scope(settings, settings.provider);
   const nameKey = settings.provider === 'fish' ? JSON.stringify(['fish', null]) : key;
   return lists[key]?.find((voice) => voice.id === settings.voice) ??
@@ -63,9 +78,9 @@ export function rememberVoices(settings: AppSettings, provider: ProviderId, voic
   // Keep names of previously selected voices even if a later list omits them.
   // Source filters change selectable voices, not the identity of a remembered speaker.
   const nameKey = provider === 'fish' ? JSON.stringify(['fish', null]) : key;
-  const merged = new Map((names[nameKey] ?? []).map((voice) => [voice.id, voice]));
-  for (const voice of clean) merged.set(voice.id, voice);
-  names = { ...names, [nameKey]: [...merged.values()] };
-  try { file().writeSync(JSON.stringify(names)); } catch { /* The session still knows the name. */ }
+  names = { ...names, [nameKey]: mergeNames(names[nameKey] ?? [], clean) };
+  if (nameState === 'loaded') {
+    try { file().writeSync(JSON.stringify(names)); } catch { /* The session still knows the name. */ }
+  }
   for (const listener of listeners) listener();
 }
