@@ -125,10 +125,11 @@ export function removeHighlights(document: string, marks: readonly SavedHighligh
 }
 
 export function restoreHighlight(document: string, mark: SavedHighlight): void {
-  db().runSync(`INSERT INTO highlight (id, document, section, cfi, text, rangeText, block, offset, endBlock, chapter, chapterKey, colour, note, noteCreatedAt)
+  const result = db().runSync(`INSERT INTO highlight (id, document, section, cfi, text, rangeText, block, offset, endBlock, chapter, chapterKey, colour, note, noteCreatedAt)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(document, cfi) DO NOTHING`,
   mark.id, document, mark.section, mark.cfi, mark.text, mark.rangeText ?? null, mark.block, mark.offset, mark.endBlock, mark.chapter, mark.chapterKey, mark.colour,
   mark.note, mark.noteCreatedAt);
+  if (!result.changes) throw new Error('The highlights changed. Could not restore this passage.');
 }
 
 export function clearDocumentHighlights(document: string): void {

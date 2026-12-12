@@ -118,6 +118,10 @@ function HighlightsList({ marks, close, browse, recolour, remove, undo, overlay 
   </Drawer>;
 }
 
+function sharesBlock(a: Passage, b: Passage) {
+  return a.section === b.section && a.block <= b.endBlock && b.block <= a.endBlock;
+}
+
 export function SavedHighlights({ document, lookup, bridge, contents, anchors, listOpen, closeList, renderLookup }: {
   document: string; lookup: LookupHandle; bridge: ReaderBridge; contents: Contents;
   anchors: ReadonlyMap<number, ReadonlyMap<string, number>>; listOpen: boolean; closeList?(): void;
@@ -134,10 +138,19 @@ export function SavedHighlights({ document, lookup, bridge, contents, anchors, l
     try { refresh(); } catch (error) { Alert.alert('Could not read highlights', String(error)); }
   }, [refresh]);
   const publish = bridge.setSavedHighlights;
+  const writing = lookup.selection?.directNote ? lookup.selection.highlight?.id : lookup.writingNote?.id;
+  const deferredJoin = useRef(false);
   const upgrade = useEffectEvent((groups: HighlightGroup[]) => {
     try {
       let changed = false;
       for (const group of groups) {
+        // Keep the original excerpts separate until Undo can put its Note
+        // back in order and any open editor has saved its own contribution.
+        if ((removed && (removed.cfi === group.passage.cfi || sharesBlock(removed, group.passage))) ||
+          (writing != null && group.members.some(member => member.id === writing))) {
+          deferredJoin.current = true;
+          continue;
+        }
         const id = joinHighlights(document, group, { kind: 'upgrade' });
         if (id === null) continue;
         changed = true;
@@ -149,9 +162,15 @@ export function SavedHighlights({ document, lookup, bridge, contents, anchors, l
       if (changed) refresh();
     } catch (error) { Alert.alert('Could not change highlights', String(error)); }
   });
-  useEffect(() => {
+  const paint = useEffectEvent(() => {
+    deferredJoin.current = false;
     publish(marks.map(highlightPaintMark), groups => upgrade(groups));
-  }, [marks, publish]);
+  });
+  useEffect(() => { paint(); }, [marks, publish]);
+  useEffect(() => {
+    // Ask for the current members instead of replaying the old measurement.
+    if (deferredJoin.current) paint();
+  }, [removed, writing]);
   useEffect(() => {
     if (!removed) return;
     const timer = setTimeout(() => setRemoved(null), 6000);
@@ -197,7 +216,7 @@ export function SavedHighlights({ document, lookup, bridge, contents, anchors, l
           refresh();
         } catch (error) { Alert.alert('Could not change highlights', String(error)); }
       };
-      if (others.some(row => row.block <= passage.endBlock && passage.block <= row.endBlock)) {
+      if (others.some(row => sharesBlock(row, passage))) {
         pendingWrite.current = measure(passage, others.map(highlightPaintMark), finish);
       } else finish({ passage, members: [] });
     } catch (error) { Alert.alert('Could not change highlights', String(error)); }
