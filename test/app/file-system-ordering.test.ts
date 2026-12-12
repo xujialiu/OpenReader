@@ -6,15 +6,25 @@ import { type ReaderFileSystem, useReaderFileSystem } from '../../src/app/reader
 
 // SDK 58's asynchronous write deliberately never finishes. Calling it without
 // awaiting must not accidentally look synchronous in a storage adapter test.
-const disk = vi.hoisted(() => ({ files: new Map<string, string>(), fail: false,
+const disk = vi.hoisted(() => ({ files: new Map<string, string>(), fail: false, hidden: '', refuseListing: false,
   asyncWrite: vi.fn(() => new Promise<void>(() => {})), operations: [] as string[] }));
 vi.mock('expo-file-system', () => {
   const uriOf = (parts: (string | { uri: string })[]) => parts.map((part) => typeof part === 'string' ? part : part.uri).join('/');
   class File {
     uri: string;
     constructor(...parts: (string | { uri: string })[]) { this.uri = uriOf(parts); }
-    get exists() { return disk.files.has(this.uri); }
-    textSync() { return disk.files.get(this.uri)!; }
+    get name() { return this.uri.split('/').pop()!; }
+    get exists() { return disk.hidden !== this.uri && disk.files.has(this.uri); }
+    get parentDirectory() {
+      return { list() {
+        if (disk.refuseListing) throw new Error('Listing refused');
+        return [...disk.files.keys()].map(uri => ({ name: uri.split('/').pop() }));
+      } };
+    }
+    textSync() {
+      if (disk.hidden === this.uri) throw new Error('Read access denied');
+      return disk.files.get(this.uri)!;
+    }
     write = disk.asyncWrite;
     writeSync(text: string) {
       if (disk.fail) throw new Error('Storage full');
@@ -49,7 +59,10 @@ vi.mock('../../modules/open-reader-offline', () => ({ offlineNative: {
   },
 } }));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-beforeEach(() => { disk.files.clear(); disk.operations.length = 0; disk.fail = false; disk.asyncWrite.mockClear(); });
+beforeEach(() => {
+  disk.files.clear(); disk.operations.length = 0; disk.fail = false; disk.asyncWrite.mockClear();
+  disk.hidden = ''; disk.refuseListing = false;
+});
 
 it('atomically writes the complete Folder tree before publishing the change', () => {
   const store = openFolderStore();
@@ -95,6 +108,28 @@ it('rejects the renderer write on the same storage failure rather than reporting
     expect(disk.asyncWrite).not.toHaveBeenCalled();
   } finally { await close(); }
 });
+
+it.each(['committed', 'stale pending', 'pending only', 'listing refused'])(
+  'protects the Folder tree when exists hides a file — %s (#394)', fault => {
+    const final = 'documents/library-folders.json', pending = 'documents/library-folders.pending.json';
+    const store = openFolderStore();
+    const shelf = store.create('Shelf', null);
+    if (fault === 'stale pending') disk.files.set(pending, disk.files.get(final)!);
+    store.place('book', shelf);
+    if (fault === 'pending only') {
+      disk.files.set(pending, disk.files.get(final)!);
+      disk.files.delete(final);
+    }
+    const before = new Map(disk.files);
+    disk.hidden = fault === 'pending only' ? pending : final;
+    disk.refuseListing = fault === 'listing refused';
+    const first = openFolderStore();
+    disk.hidden = ''; disk.refuseListing = false;
+    expect(() => first.create('Later', null)).toThrow();
+    expect(disk.files).toEqual(before);
+    expect(openFolderStore().getSnapshot()).toEqual(store.getSnapshot());
+  },
+);
 
 it('recovers a legacy pending tree after interruption, including memberships and the current folder (#394)', () => {
   const final = 'documents/library-folders.json';

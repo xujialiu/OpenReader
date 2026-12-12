@@ -10,6 +10,8 @@ vi.mock('expo-file-system', () => ({
     uri: string;
     constructor(_directory: string, name: string) { this.uri = name; }
     get exists() { return disk.files.has(this.uri); }
+    get name() { return this.uri; }
+    get parentDirectory() { return { list: () => [...disk.files.keys()].map(name => ({ name })) }; }
     textSync() { return disk.files.get(this.uri)!; }
     writeSync(text: string) { disk.files.set(this.uri, text); }
   },

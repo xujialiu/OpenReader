@@ -11,6 +11,7 @@ import { libraryRows } from '../../src/app/library-search';
 
 const disk = vi.hoisted(() => ({
   files: new Map<string, string>(), readFailure: false, deviceFailure: false,
+  hidden: '', refuseListing: false,
   identify: vi.fn(), keep: vi.fn(), forgetName: vi.fn(), saveName: vi.fn(), folderWrite: vi.fn(),
 }));
 vi.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
@@ -19,8 +20,16 @@ vi.mock('expo-file-system', () => ({
   File: class {
     readonly uri: string;
     constructor(base: string, name?: string) { this.uri = name === undefined ? base : `${base}/${name}`; }
-    get exists() { return disk.files.has(this.uri); }
+    get exists() { return this.uri !== disk.hidden && disk.files.has(this.uri); }
+    get name() { return this.uri.split('/').pop()!; }
+    get parentDirectory() {
+      return { list() {
+        if (disk.refuseListing) throw new Error('Listing refused');
+        return [...disk.files.keys()].map(uri => ({ name: uri.split('/').pop() }));
+      } };
+    }
     textSync() {
+      if (this.uri === disk.hidden) throw new Error('Read access denied');
       if (disk.readFailure && this.uri.endsWith('/library.json')) throw new Error('Read refused');
       if (disk.deviceFailure && this.uri.endsWith('/this-device')) throw new Error('Device name unavailable');
       return disk.files.get(this.uri);
@@ -64,6 +73,7 @@ async function mount() {
 }
 beforeEach(() => {
   disk.files.clear(); disk.readFailure = false; disk.deviceFailure = false;
+  disk.hidden = ''; disk.refuseListing = false;
   disk.files.set('file:///documents/this-device', 'iPhone-test0001');
   disk.files.set(rule, DOCUMENT_ID_RULE);
   disk.files.set(names, JSON.stringify({ version: 1, names: { [entry.id]: 'Earlier name' } }));
@@ -85,6 +95,28 @@ it('searches both the catalogue fallback and an intact explicit name after one d
 });
 
 describe('an unreadable Library is kept, not reinitialized (#233)', () => {
+  it.each([
+    [uri, false], [uri, true], [names, false], ['file:///documents/this-device', false],
+  ] as const)('protects the shelf when exists hides %s (listing refused %s)', async (hidden, refuseListing) => {
+    const position = readingPositionAt(createLocator('epub', 'epubcfi(/6/2!/4/2)'), 'Only copy.', 0, 10, entry.stamp);
+    const old = { ...entry, id: asDocumentId('sha256:' + 'b'.repeat(64))!, position };
+    disk.files.set(uri, serializeLibrary([old]));
+    const original = new Map(disk.files);
+    disk.hidden = hidden;
+    disk.refuseListing = refuseListing;
+    const first = await mount();
+    disk.hidden = '';
+    disk.refuseListing = false;
+    await act(async () => {
+      await expect(first.library.add(new File('file:///new.epub'), { move: false })).rejects.toThrow();
+    });
+    expect(first.library.note).toContain(refuseListing ? 'Listing refused' : 'Read access denied');
+    expect(disk.identify).not.toHaveBeenCalled();
+    expect(disk.files).toEqual(original);
+    const next = await mount();
+    expect(next.library.current(old.id)?.position).toEqual(position);
+  });
+
   it.each(cases)('%s: refuses every write without changing the original bytes', (kind, original) => {
     disk.files.set(uri, original); disk.readFailure = kind === 'read refused';
     const loaded = readLibrary();

@@ -77,6 +77,7 @@ import {
 
 import { migrationSentence, planIdMigration } from './document-ids';
 import { assertLibraryWritable } from './library-protection';
+import { readLocalRecord } from './local-record';
 
 /** The Library itself. One file, rewritten whole (ADR 0019). */
 const LIBRARY_FILE = 'library.json';
@@ -232,10 +233,10 @@ const EMPTY: LoadedLibrary = { entries: [], problems: [], ignored: [], frozen: f
  */
 export function readLibrary(): LoadedLibrary {
   const file = new File(Paths.document, LIBRARY_FILE);
-  let text: string;
+  let text: string | null;
   try {
-    if (!file.exists) return EMPTY;
-    text = file.textSync();
+    text = readLocalRecord(file);
+    if (text === null) return EMPTY;
   } catch (problem) {
     return { ...EMPTY, frozen: true, note: `The Library file could not be read: ${describe(problem)} Nothing was written.` };
   }
@@ -436,10 +437,8 @@ const DEVICE_NAME = /^(iPhone|iPad|Android|device)-[a-z0-9]{8}$/;
  */
 export function thisDevice(): string {
   const file = new File(Paths.document, DEVICE_FILE);
-  if (file.exists) {
-    const held = file.textSync().trim();
-    if (DEVICE_NAME.test(held)) return held;
-  }
+  const held = readLocalRecord(file)?.trim();
+  if (held && DEVICE_NAME.test(held)) return held;
   const kind = Platform.OS === 'ios' ? (Platform.isPad ? 'iPad' : 'iPhone') : Platform.OS === 'android' ? 'Android' : 'device';
   const made = `${kind}-${(Math.random().toString(36).slice(2, 10) + '00000000').slice(0, 8)}`;
   file.writeSync(made);

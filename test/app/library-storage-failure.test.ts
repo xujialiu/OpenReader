@@ -16,6 +16,8 @@ vi.mock('expo-file-system', () => ({
     readonly uri: string;
     constructor(directory: string, name: string) { this.uri = `${directory}/${name}`; }
     get exists() { return disk.files.has(this.uri); }
+    get name() { return this.uri.split('/').pop()!; }
+    get parentDirectory() { return { list: () => [...disk.files.keys()].map(uri => ({ name: uri.split('/').pop() })) }; }
     textSync() { return disk.files.get(this.uri); }
     writeSync(text: string) {
       if (disk.failure) {

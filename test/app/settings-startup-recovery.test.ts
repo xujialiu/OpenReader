@@ -13,6 +13,7 @@ vi.mock('expo-file-system', () => ({
   Paths: { document: 'file:///documents' },
   File: class {
     uri = 'file:///documents/settings.json';
+    name = 'settings.json';
     get exists() { return !disk.hidden && disk.text !== null; }
     get parentDirectory() {
       return { list() {

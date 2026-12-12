@@ -6,6 +6,7 @@ import { FONT_SIZES, readLineSpacing, READING_FONTS, TEXT_ALIGNMENTS, type FontS
 import { readMarginSetting } from '../renderer/margins';
 import { parseLookupSettings } from '../translation/settings';
 import { CONSENT_KEY } from './consent';
+import { readLocalRecord } from './local-record';
 import { type AppSettings, DEFAULT_SETTINGS, DRAWER_HEIGHTS, isProviderId, LINE_POSITIONS, PARAGRAPH_PAUSES_MS, SCROLLINGS, type Scrolling, SENTENCE_PAUSES_MS, SENTENCES_AT_ONCE } from './settings';
 
 const SETTINGS_FILE = 'settings.json';
@@ -132,11 +133,8 @@ export function parseSettings(value: unknown): AppSettings {
 }
 
 export function readSettings(): AppSettings {
-  const file = new File(Paths.document, SETTINGS_FILE);
-  // Expo also reports exists=false when read access is denied. Only a successful
-  // directory listing can distinguish a fresh install from an inaccessible file.
-  if (!file.exists && !file.parentDirectory.list().some((entry) => entry.name === SETTINGS_FILE)) return DEFAULT_SETTINGS;
-  return parseSettings(JSON.parse(file.textSync()));
+  const text = readLocalRecord(new File(Paths.document, SETTINGS_FILE));
+  return text === null ? DEFAULT_SETTINGS : parseSettings(JSON.parse(text));
 }
 export function writeSettings(settings: AppSettings): void {
   const clean = parseSettings({ version: 1, settings: { ...settings,
