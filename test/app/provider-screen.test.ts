@@ -69,6 +69,17 @@ it('keeps known and saved choices usable while discovery loads, then adds the an
   expect(load).toHaveBeenCalledTimes(1);
 });
 
+it('updates the selected Fish Model label in place when its listed price changes (#547)', async () => {
+  mock.settings = { ...mock.settings, fish: { ...mock.settings.fish, model: 's2.1-pro-free' } };
+  await show();
+  const order = choices();
+  expect(modelRow().props.choices[0].label).toBe('s2.1-pro-free — free');
+  await act(async () => requests[0].resolve([{ id: 's2.1-pro-free', free: false }]));
+  expect(modelRow().props.choices[0].label).toBe('s2.1-pro-free — paid');
+  expect(choices()).toEqual(order);
+  expect(modelRow().props.chosen).toBe('s2.1-pro-free');
+});
+
 it('keeps choices after failure, clears the error on returning to Fish, and retries', async () => {
   await show();
   await act(async () => requests[0].reject(new Error('offline')));

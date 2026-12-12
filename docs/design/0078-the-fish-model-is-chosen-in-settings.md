@@ -12,9 +12,11 @@ Audio Voice on this device. It starts with the free Model, including for an
 owner who already uses the app; their existing saved audio remains usable with
 that Model. No settings are shared with another device by this feature.
 
-The choice is a list, not a name to type: the Models OpenReader knows, followed
-by any other speech Models Fish's own list offers. Entries say free or paid,
-not a price. A saved choice that neither list contains stays selected and is
+The list starts with the Models OpenReader knows, followed by any other speech
+Models Fish offers. A valid price in Fish's latest list determines the free or
+paid label. If the price is missing or invalid, a known Model keeps its
+built-in label. Updating a label leaves the selection and saved audio alone.
+A saved choice that neither list contains stays selected and is
 shown by its name alone, without a claim about its price. The help leaves the
 free Model's availability and terms to Fish Audio, and says that it retains
 submitted text and offers no speed guarantee. No fixed end date is shown:

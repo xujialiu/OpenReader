@@ -31,7 +31,10 @@ export function parseFishModels(value: unknown): FishSpeechModel[] {
 
 export function fishModels(discovered: readonly FishSpeechModel[], selected?: string): FishSpeechModel[] {
   const models = new Map(FISH_MODELS.map((model) => [model.id, model]));
-  for (const model of discovered) if (!models.has(model.id)) models.set(model.id, model);
+  for (const model of discovered) {
+    // Replacing a Map value keeps the known choice in its original position.
+    if (model.free !== undefined || !models.has(model.id)) models.set(model.id, model);
+  }
   if (selected && !models.has(selected)) models.set(selected, { id: selected });
   return [...models.values()];
 }

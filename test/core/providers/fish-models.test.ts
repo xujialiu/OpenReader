@@ -20,6 +20,17 @@ it('retains an unlisted selection without a price claim and leaves unknown price
   expect(FISH_MODELS[0].id).toBe(DEFAULT_FISH_MODEL);
   expect(() => parseFishModels({ error: 'not a list' })).toThrow();
 });
+it('uses valid discovered pricing for known Models and falls back without changing the defaults (#547)', () => {
+  const found = parseFishModels({ data: [
+    entry('fish-audio/s2-pro', 0), entry('fish-audio/s2.1-pro-free', '0.00002'),
+    entry('fish-audio/drama-3', null), entry('fish-audio/s2.1-pro', 'invalid'),
+  ] });
+  expect(fishModels(found).map(fishModelLabel)).toEqual([
+    's2.1-pro-free — paid', 's2.1-pro — paid', 'drama-3 — paid', 's2-pro — free',
+  ]);
+  expect(fishModels(parseFishModels({ data: [entry('fish-audio/s2.1-pro-free', -1)] }))[0].free).toBe(true);
+  expect(fishModels([])[3].free).toBe(false);
+});
 it('shares a keyless request, caches it for 30 minutes, then asks again', async () => {
   let now = 0;
   const list = new FishModelList(() => now);
