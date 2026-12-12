@@ -1,10 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { purchaseCache, purchaseCacheStore, parseCache, type PurchaseCache } from '../../src/purchase/cache';
-import { createFakeStore, FAKE_SOURCE, FAKE_UNLOCKED, fakeStateFor } from '../../src/purchase/fake-store';
-import { PRODUCTS, TRIAL_PRODUCT, UNLOCK_PRODUCT } from '../../src/purchase/products';
+import { createFakeStore, FAKE_PRODUCTS, FAKE_SOURCE, FAKE_UNLOCKED, fakeStateFor } from '../../src/purchase/fake-store';
+import { PRODUCTS, TRIAL_MS, TRIAL_PRODUCT, UNLOCK_PRODUCT } from '../../src/purchase/products';
 import { createPurchases, type Purchases } from '../../src/purchase/purchases';
 import { EMPTY_RECORD } from '../../src/purchase/record';
-import type { Store, StoreSnapshot, StoreTransaction } from '../../src/purchase/store';
+import type { Store, StorePurchase, StoreSnapshot, StoreTransaction } from '../../src/purchase/store';
 
 const SOURCE = { environment: 'production', appTransactionId: 'owner' } as const;
 const EMPTY: StoreSnapshot = { source: SOURCE, owned: [], revoked: [] };
@@ -26,7 +26,7 @@ function setup(options: { cache?: PurchaseCache; snapshot?: () => Promise<StoreS
     lockOn: true, store, record: { load: () => saved, save: (next) => { saved = next; } },
     now: () => NOW, log: () => {}, verificationTimeoutMs: 100,
     ask: {
-      canAsk: () => true, trial: async () => 'start', ended: async () => 'not-now',
+      canAsk: () => true, trial: async () => { asked.push('trial'); return 'start'; }, ended: async () => 'not-now',
       unavailable: async (reason) => { asked.push(reason ?? 'products'); }, nothingToRestore: async () => { asked.push('nothing'); },
     },
   });
@@ -71,6 +71,44 @@ it('never authorizes a kept Unlock before the first source read finishes', async
   answer(EMPTY);
   await controller.ready();
   expect(controller.allowsSpeech()).toBe(true);
+});
+
+it.each([
+  { productId: UNLOCK_PRODUCT, revoked: false, purchaseDate: NOW, expected: 'unlocked' },
+  { productId: UNLOCK_PRODUCT, revoked: true, purchaseDate: NOW, expected: 'not-started' },
+  { productId: TRIAL_PRODUCT, revoked: false, purchaseDate: NOW, expected: 'trial' },
+  { productId: TRIAL_PRODUCT, revoked: false, purchaseDate: NOW - TRIAL_MS, expected: 'ended' },
+])('an early transaction leaves access $expected once an empty snapshot confirms its source (#546)', async ({
+  productId, revoked, purchaseDate, expected,
+}) => {
+  const cache = purchaseCache(SOURCE, { ...EMPTY_RECORD, unlocked: revoked });
+  const { controller, event, saved } = setup({ cache });
+  event({ productId, revoked, purchaseDate, source: SOURCE });
+  expect(controller.settled()).toBe(false);
+  expect(controller.allowsSpeech()).toBe(false);
+  expect(saved()).toBe(cache);
+  await controller.ready();
+  expect(controller.access().kind).toBe(expected);
+  expect(saved()?.record).toEqual({
+    unlocked: expected === 'unlocked',
+    trialStartedAt: productId === TRIAL_PRODUCT ? purchaseDate : null,
+  });
+});
+
+it('a later snapshot can revoke an early Unlock while preserving an early Trial (#546)', async () => {
+  const { controller, event } = setup({ snapshot: async () => ({ ...EMPTY, revoked: [UNLOCK_PRODUCT] }) });
+  event({ productId: TRIAL_PRODUCT, revoked: false, purchaseDate: NOW, source: SOURCE });
+  event({ productId: UNLOCK_PRODUCT, revoked: false, purchaseDate: NOW, source: SOURCE });
+  await controller.refresh();
+  expect(controller.access().kind).toBe('trial');
+});
+
+it('an early transaction cannot choose a source or unlock a different source (#546)', async () => {
+  const { controller, event, saved } = setup();
+  event({ productId: UNLOCK_PRODUCT, revoked: false, purchaseDate: NOW, source: FAKE_SOURCE });
+  await controller.ready();
+  expect(controller.access().kind).toBe('not-started');
+  expect(saved()).toEqual(purchaseCache(SOURCE, EMPTY_RECORD));
 });
 
 it('startup waits for the applicable snapshot when a foreground read supersedes it (#268)', async () => {
@@ -126,6 +164,49 @@ it('Restore waits for the Unlock result when a Trial update arrives during its r
   expect(controller.access().kind).toBe('trial');
 });
 
+it.each([
+  { started: NOW - 1000, expected: 'trial' },
+  { started: NOW - TRIAL_MS, expected: 'ended' },
+])('an Unlock refund during verification leaves the Trial in state $expected (#535)', async ({ started, expected }) => {
+  let answer!: (value: StoreSnapshot) => void;
+  const { controller, event, saved } = setup({ snapshot: () => new Promise(resolve => { answer = resolve; }) });
+  const unlock = { productId: UNLOCK_PRODUCT, purchaseDate: NOW };
+  answer({ ...EMPTY, owned: [unlock] });
+  await controller.ready();
+  const locked: string[] = [];
+  controller.subscribe(() => {
+    if (controller.settled() && !controller.allowsSpeech()) locked.push(controller.access().kind);
+  });
+  const check = controller.refresh();
+  event({ ...unlock, revoked: true, source: SOURCE });
+  expect(controller.canStartSpeech()).toBe(false);
+  answer({ ...EMPTY, owned: [unlock, { productId: TRIAL_PRODUCT, purchaseDate: started }] });
+  await check;
+  expect(controller.access().kind).toBe(expected);
+  expect(controller.canStartSpeech()).toBe(expected === 'trial');
+  expect(locked).not.toContain('not-started');
+  expect(locked.includes('ended')).toBe(expected === 'ended');
+  expect(saved()?.record).toEqual({ unlocked: false, trialStartedAt: started });
+});
+
+it('a Trial found by Restore survives a concurrent Unlock approval and later refund (#535)', async () => {
+  let answer!: (value: StoreSnapshot) => void;
+  const { controller, event, asked } = setup({ snapshot: () => new Promise(resolve => { answer = resolve; }) });
+  answer(EMPTY);
+  await controller.ready();
+  const restore = controller.restore();
+  await new Promise(resolve => setImmediate(resolve));
+  const unlock = { productId: UNLOCK_PRODUCT, purchaseDate: NOW, source: SOURCE };
+  event({ ...unlock, revoked: false });
+  expect(await restore).toBe(true);
+  expect(asked).toEqual([]);
+  answer({ ...EMPTY, owned: [{ productId: TRIAL_PRODUCT, purchaseDate: NOW }], revoked: [UNLOCK_PRODUCT] });
+  await new Promise(resolve => setImmediate(resolve));
+  expect(controller.access().kind).toBe('unlocked');
+  event({ ...unlock, revoked: true });
+  expect(controller.access().kind).toBe('trial');
+});
+
 it('a Settings Unlock pressed during launch waits for ownership and skips a verified buyer (#461)', async () => {
   let answer!: (value: StoreSnapshot) => void;
   const purchase = vi.fn(async () => ({ outcome: 'cancelled' as const }));
@@ -135,6 +216,29 @@ it('a Settings Unlock pressed during launch waits for ownership and skips a veri
   expect(purchase).not.toHaveBeenCalled();
   answer({ ...EMPTY, owned: [{ productId: UNLOCK_PRODUCT, purchaseDate: NOW }] });
   expect(await press).toBe(true);
+  expect(purchase).not.toHaveBeenCalled();
+});
+
+it('a foreground check starting during product loading keeps a buyer out of the Trial alert (#542)', async () => {
+  const products = Promise.withResolvers<void>();
+  const check = Promise.withResolvers<StoreSnapshot>();
+  const purchase = vi.fn(async () => ({ outcome: 'cancelled' as const }));
+  let initial = true;
+  const { controller, asked } = setup({
+    snapshot: () => initial ? Promise.resolve(EMPTY) : check.promise,
+    store: { purchase, products: async () => { await products.promise; return [...FAKE_PRODUCTS]; } },
+  });
+  await controller.ready();
+  initial = false;
+  const play = controller.askForSpeech();
+  await new Promise(resolve => setImmediate(resolve));
+  const refresh = controller.refresh();
+  products.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  check.resolve({ ...EMPTY, owned: [{ productId: UNLOCK_PRODUCT, purchaseDate: NOW }] });
+  await refresh;
+  expect(asked).toEqual([]);
+  expect(await play).toBe(true);
   expect(purchase).not.toHaveBeenCalled();
 });
 
@@ -212,6 +316,50 @@ it('a new verified purchase carries its signed date and source, without relying 
   expect(await controller.startTrial()).toBe(true);
   expect(saved()?.record.trialStartedAt).toBe(date);
   expect(saved()?.source).toEqual(SOURCE);
+});
+
+it.each(['rejected', 'unscoped'])('an older %s check cannot lock a newly purchased Trial (#545)', async result => {
+  const purchase = Promise.withResolvers<StorePurchase>();
+  const check = Promise.withResolvers<StoreSnapshot>();
+  let first = true;
+  const { controller } = setup({
+    snapshot: () => first ? Promise.resolve(EMPTY) : check.promise,
+    store: { purchase: () => purchase.promise },
+  });
+  await controller.ready();
+  first = false;
+  const press = controller.startTrial();
+  await new Promise(resolve => setImmediate(resolve));
+  const foreground = controller.refresh();
+  const date = NOW - 5000;
+  purchase.resolve({ outcome: 'purchased', transaction: {
+    productId: TRIAL_PRODUCT, purchaseDate: date, revoked: false, source: SOURCE,
+  } });
+  expect(await press).toBe(true);
+  if (result === 'rejected') check.reject(new Error('offline'));
+  else check.resolve({ ...EMPTY, source: null });
+  await foreground;
+  expect(controller.access()).toEqual({ kind: 'trial', endsAt: date + TRIAL_MS });
+  expect(controller.canStartSpeech()).toBe(true);
+  // A new check has no intervening proof. It cannot reuse the previous Trial.
+  await controller.refresh();
+  expect(controller.access().kind).toBe('unavailable');
+});
+
+it('a Trial update keeps speech available without claiming Restore verified the Unlock (#545)', async () => {
+  const check = Promise.withResolvers<StoreSnapshot>();
+  let first = true;
+  const { controller, event, asked } = setup({ snapshot: () => first ? Promise.resolve(EMPTY) : check.promise });
+  await controller.ready();
+  first = false;
+  const restore = controller.restore();
+  await new Promise(resolve => setImmediate(resolve));
+  event({ productId: TRIAL_PRODUCT, purchaseDate: NOW, revoked: false, source: SOURCE });
+  check.reject(new Error('offline'));
+  expect(await restore).toBe(false);
+  expect(asked).toEqual(['verification']);
+  expect(controller.canStartSpeech()).toBe(true);
+  expect(await controller.askForSpeech()).toBe(true);
 });
 
 it('an older asynchronous read cannot overwrite a newer verified purchase', async () => {

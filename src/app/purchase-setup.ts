@@ -2,6 +2,7 @@
 import { Directory, File, Paths } from 'expo-file-system';
 import { AppState } from 'react-native';
 
+import { offlineNative } from '../../modules/open-reader-offline';
 import { debugLog } from '../debug/debug-log';
 import { PURCHASE_LOCK } from '../purchase/mode';
 import { createPurchases, type Purchases } from '../purchase/purchases';
@@ -29,12 +30,11 @@ function readRecord(): unknown {
 }
 
 function writeRecord(value: unknown): void {
-  try {
-    folder().create({ intermediates: true, idempotent: true });
-    new File(folder(), RECORD).writeSync(JSON.stringify(value));
-  } catch (problem) {
-    debugLog('purchase', `${RECORD} could not be written: ${String(problem)}`);
-  }
+  // A failed in-place write can leave even a first launch with an unreadable
+  // backup. Keep the last complete file or no file at all (#549).
+  if (!offlineNative) throw new Error('Atomic purchase storage is unavailable.');
+  folder().create({ intermediates: true, idempotent: true });
+  offlineNative.writeJson(new File(folder(), RECORD).uri, JSON.stringify(value));
 }
 
 let current: Purchases | null = null;

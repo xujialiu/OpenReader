@@ -5,7 +5,7 @@ import { DAY_MS, TRIAL_MS, TRIAL_PRODUCT, UNLOCK_PRODUCT } from '../../src/purch
 import { createPurchases, type PurchaseAsker } from '../../src/purchase/purchases';
 import type { PurchaseRecord } from '../../src/purchase/record';
 import { purchaseCache } from '../../src/purchase/cache';
-import type { Store } from '../../src/purchase/store';
+import type { Store, StoreSnapshot } from '../../src/purchase/store';
 
 /**
  * #148, ADR 0075: the gate and the Settings rows against a pretend App Store.
@@ -18,6 +18,7 @@ function setup(options: {
   state?: FakeStoreState;
   record?: PurchaseRecord;
   answers?: { trial?: 'start' | 'not-now'; ended?: 'unlock' | 'restore' | 'not-now' };
+  ask?: Partial<PurchaseAsker>;
   canAsk?: boolean;
   lockOn?: boolean;
   store?: Store;
@@ -32,6 +33,7 @@ function setup(options: {
     ended: async (price) => { asked.push(`ended ${price}`); return options.answers?.ended ?? 'not-now'; },
     unavailable: async () => { asked.push('unavailable'); },
     nothingToRestore: async () => { asked.push('nothing to restore'); },
+    ...options.ask,
   };
   const purchases = createPurchases({
     lockOn: options.lockOn ?? true,
@@ -94,6 +96,45 @@ describe('the gate in front of a press of Play or a download', () => {
     expect(purchases.access()).toEqual({ kind: 'unlocked' });
     clock.now = START + 400 * DAY_MS;
     expect(purchases.allowsSpeech()).toBe(true);
+  });
+
+  it('honors an Unlock approved while the ended alert is open without buying again (#542)', async () => {
+    const choice = Promise.withResolvers<'unlock'>();
+    const { purchases, fake } = setup({
+      state: { ...NOT_STARTED, trialStartedAt: START - TRIAL_MS, outcome: 'cancelled' },
+      ask: { ended: () => choice.promise },
+    });
+    const play = purchases.askForSpeech();
+    await new Promise(resolve => setImmediate(resolve));
+    fake.set({ ...fake.state(), unlocked: true });
+    expect(purchases.access().kind).toBe('unlocked');
+    choice.resolve('unlock');
+    expect(await play).toBe(true);
+    expect(fake.calls.purchase).toBe(0);
+  });
+
+  it.each(['failed', 'ended', 'eligible'])('waits for the foreground check at Start Free Trial (%s, #542)', async (result) => {
+    const fake = createFakeStore(NOT_STARTED, { now: () => START });
+    const check = Promise.withResolvers<StoreSnapshot>();
+    const choice = Promise.withResolvers<'start'>();
+    const { purchases, asked } = setup({
+      store: { ...fake, snapshot: ids => fake.calls.snapshot ? check.promise : fake.snapshot(ids) },
+      ask: { trial: () => choice.promise },
+    });
+    const press = purchases.startTrial();
+    await new Promise(resolve => setImmediate(resolve));
+    const refresh = purchases.refresh();
+    choice.resolve('start');
+    await new Promise(resolve => setImmediate(resolve));
+    const whileChecking = fake.calls.purchase;
+    if (result === 'failed') check.reject(new Error('offline'));
+    else check.resolve({ source: FAKE_SOURCE, revoked: [],
+      owned: result === 'ended' ? [{ productId: TRIAL_PRODUCT, purchaseDate: START - TRIAL_MS }] : [] });
+    await refresh;
+    expect(whileChecking).toBe(0);
+    expect(await press).toBe(result === 'eligible');
+    expect(fake.calls.purchase).toBe(result === 'eligible' ? 1 : 0);
+    expect(asked).toEqual(result === 'failed' ? ['unavailable'] : []);
   });
 
   it('restores an Unlock StoreKit had not reported, from the alert', async () => {
