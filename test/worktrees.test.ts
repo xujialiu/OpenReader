@@ -47,6 +47,9 @@ describe('the sub-worktrees in ./.worktrees are outside this project', () => {
     const { ESLint } = await import('eslint');
     const eslint = new ESLint({ cwd: root });
     expect(await eslint.isPathIgnored(inside)).toBe(true);
+    // Review evidence can include JS probes copied out of a running app (#498).
+    expect(await eslint.isPathIgnored(path.join(root, '.tmp', 'review', 'probe.js'))).toBe(true);
+    expect(await eslint.isPathIgnored(path.join(root, 'test', 'manual-test', 'settings', 'paragraph-spacing-probe.js'))).toBe(false);
     expect(await eslint.isPathIgnored(path.join(root, 'src', 'app', 'shell.tsx'))).toBe(false);
   });
 

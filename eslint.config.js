@@ -46,7 +46,7 @@ const ABOVE_CORE = [
 module.exports = defineConfig([
   expoConfig,
 
-  { ignores: ['dist/*', 'ios/*', 'android/*', '.worktrees/'] },
+  { ignores: ['dist/*', 'ios/*', 'android/*', '.worktrees/', '.tmp/'] },
 
   /**
    * ADR 0054. Any module may write a Debug Log line, the ones the suite runs
