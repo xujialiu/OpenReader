@@ -68,9 +68,18 @@ type Note = { id: string; reference: string; number: number; parent: Element; be
 
 const noteContainers = new Set(['body', 'section', 'article', 'main', 'aside', 'blockquote', 'div', 'li', 'dd', 'td', 'th']);
 
+/** A typed EPUB navigation list permits only one link per entry (#525). */
+function navigationList(node: Node): Element | undefined {
+  let inList = false;
+  for (let element = node.parentElement; element; element = element.parentElement) {
+    if (element.localName === 'ol') inList = true;
+    if (inList && element.localName === 'nav' && element.hasAttributeNS(EPUB, 'type')) return element;
+  }
+}
+
 /** Keep block Notes out of phrasing content, list children and table structure (#496). */
 function notePosition(body: Element, boundary: Element | undefined, last: number, order: Map<Node, number>) {
-  let before = boundary;
+  let before = boundary && (navigationList(boundary) ?? boundary);
   while (before?.parentElement && before !== body) {
     const parent = before.parentElement;
     // An empty anchor at the start of the next heading belongs with that heading.
@@ -174,6 +183,7 @@ export function annotateChapter(source: string, marks: SavedHighlight[], fragmen
     aside.appendChild(writing);
     note.parent.insertBefore(aside, note.before);
   }
+  const lastReference = new Map<Element, Element>();
   for (const [node, segments] of slices) {
     const parent = node.parentNode!;
     const cuts = [...new Set([0, node.length, ...segments.flatMap(s => [s.start, s.end])])].sort((a, b) => a - b);
@@ -182,21 +192,33 @@ export function annotateChapter(source: string, marks: SavedHighlight[], fragmen
       const text = doc.createTextNode(node.data.slice(start, end));
       // Older, unreconciled overlaps show the newest colour and keep every Note.
       const active = segments.filter(s => s.start <= start && s.end >= end).sort((a, b) => b.mark.id - a.mark.id)[0];
-      if (active) {
-        const span = element('span');
+      const span = active && element('span');
+      if (span) {
         span.setAttribute('style', 'background-color:' + HIGHLIGHT_PALETTE[active.mark.colour] + ';color:#171717');
         span.appendChild(text);
         parent.insertBefore(span, node);
       } else parent.insertBefore(text, node);
       for (const note of endings.get(node)?.get(end) ?? []) {
         const ref = element('a');
-        ref.setAttribute('id', note.reference);
         ref.setAttribute('href', '#' + note.id);
         if (epub3) ref.setAttributeNS(EPUB, 'epub:type', 'noteref');
         const sup = element('sup');
         sup.textContent = String(note.number);
         ref.appendChild(sup);
+        const navigation = navigationList(node);
+        if (navigation) {
+          // Return to the marked text even when the numbered link has to
+          // follow the whole list. Overlapping marks may share an endpoint.
+          const target = span && !span.hasAttribute('id') ? span : element('span');
+          target.setAttribute('id', note.reference);
+          if (target !== span) parent.insertBefore(target, node);
+          const after = lastReference.get(navigation) ?? navigation;
+          after.parentNode!.insertBefore(ref, after.nextSibling);
+          lastReference.set(navigation, ref);
+          continue;
+        }
         // Keep the publisher's hyperlink usable and avoid nesting anchors.
+        ref.setAttribute('id', note.reference);
         let anchor: Node | null = parent;
         while (anchor && anchor.localName !== 'a') anchor = anchor.parentNode;
         if (anchor) anchor.parentNode!.insertBefore(ref, anchor.nextSibling);

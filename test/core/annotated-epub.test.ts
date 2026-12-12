@@ -2,6 +2,7 @@ import { DOMParser } from '@xmldom/xmldom';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { expect, it } from 'vitest';
 import { writeAnnotatedEpub } from '../../src/core/document/annotated-epub';
+import { readDocumentNavigation } from '../../src/core/document/navigation';
 import type { SavedHighlight } from '../../src/core/document/saved-highlight';
 import { readZipDirectory } from '../../src/core/document/zip';
 
@@ -130,4 +131,33 @@ it.each([
 it('still rejects a mismatched ID even when a bracket and the excerpt match (#517)', async () => {
   await expect(sharedChapter('<p id="x[2]">hope</p>', { cfi: 'epubcfi(/6/2[c]!/4/2[x[1]],/1:0,/1:4)' }))
     .rejects.toThrow(/located/);
+});
+
+it('keeps Note links out of a readable EPUB Contents list and returns to each passage (#525)', async () => {
+  const files = unzipSync(book('3.0'));
+  files['OPS/content.opf'] = strToU8(strFromU8(files['OPS/content.opf']).replace('</spine>', '<itemref idref="nav"/></spine>'));
+  files['OPS/toc.xhtml'] = strToU8(nav.replace('<body>', '<head><title>Contents</title></head><body>'));
+  const input = archive(zipSync(files));
+  const marks = ['First', 'Second'].map((text, i) => ({
+    ...mark, section: 1, id: i + 1, text, note: 'About ' + text,
+    cfi: 'epubcfi(/6/4[nav]!/4/2/2/' + (2 + 2 * i) + '/2,/1:0,/1:' + text.length + ')',
+  }));
+  const chunks: Uint8Array[] = [];
+  await writeAnnotatedEpub(input, marks, chunk => chunks.push(chunk));
+  const output = Buffer.concat(chunks);
+  expect(readDocumentNavigation(archive(output))).toEqual(readDocumentNavigation(input));
+  const source = strFromU8(unzipSync(output)['OPS/toc.xhtml']);
+  const doc = new DOMParser().parseFromString(source, 'application/xhtml+xml');
+  const contents = doc.getElementsByTagName('nav')[0];
+  const links = Array.from(contents.getElementsByTagName('a'));
+  expect(links.map(link => link.getAttribute('href'))).toEqual(['c.xhtml', 'c.xhtml#next']);
+  const refs = Array.from(doc.getElementsByTagName('a')).filter(a => a.getAttribute('epub:type') === 'noteref');
+  expect(refs.map(a => a.textContent)).toEqual(['1', '2']);
+  for (const [i, ref] of refs.entries()) {
+    const note = doc.getElementById(ref.getAttribute('href')!.slice(1))!;
+    expect(note.getElementsByTagName('p')[0].textContent).toBe(marks[i].note);
+    const back = note.getElementsByTagName('a')[0].getAttribute('href')!;
+    expect(doc.getElementById(back.slice(1))?.parentNode).toBe(links[i]);
+    expect(links[i].getElementsByTagName('span')[0].textContent).toBe(marks[i].text);
+  }
 });
