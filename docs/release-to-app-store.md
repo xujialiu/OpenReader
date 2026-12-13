@@ -107,11 +107,9 @@ selection rules below.
 - **Public link or README badges:** read [badge diagnostics](testflight-badge.md)
   when checking what testers can install or changing installation badges.
 
-## Clean up the release browser
+## Leave release tabs open for the owner
 
-Track the Chrome tab groups and tabs Playwright opens for the release, including
-connection and retry tabs. After the last App Store Connect readback, or when an
-attempt stops, close those groups and any remaining tabs opened for the run.
-Remove any saved entries Chrome leaves for groups created during the run.
-Preserve pre-existing tabs and groups. Before sending the receipt, confirm the
-recorded tabs and groups are gone from the tab strip and Saved Tab Groups.
+The owner closes Chrome tabs and manages tab groups. Leave all release tabs
+open, including Playwright connection and retry tabs, even if an attempt stops
+early. Do not ungroup tabs or remove saved groups. Send the release receipt
+without asking about browser cleanup or waiting for the owner to close anything.
