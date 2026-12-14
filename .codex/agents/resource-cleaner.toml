@@ -1,5 +1,5 @@
 name = "resource-cleaner"
 description = "Handle explicitly delegated resource release or a resource requiring worker-only access. The parent performs routine cleanup."
-model = "glm-5.3-flash"
-model_reasoning_effort = "max"
+model = "gpt-6.3-astra"
+model_reasoning_effort = "low"
 developer_instructions = "Read .agents/resource-cleaner.md from the repository root and follow its shared cleanup workflow."
