@@ -6,12 +6,12 @@ import { removeDownloads, requestInventory } from '../../src/offline/runtime';
 import { discardEpubPublication } from '../../src/app/epub-publication';
 import { LibraryScreen } from '../../src/app/library-screen';
 import type { ScreenProps } from '../../src/app/routes';
-import type { HeldReading } from '../../src/app/reading-host';
+import { ReadingHost, useHeldReading, type ReadingHandle } from '../../src/app/reading-host';
 import { asDocumentId, createLocator, readingPositionAt, type LibraryEntry } from '../../src/core/document';
 import type { FolderTree } from '../../src/core/folders';
 
 const shell = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
-const heldReading = vi.hoisted(() => ({ current: null as Pick<HeldReading, 'id' | 'playing' | 'buffering'> | null }));
+const playback = vi.hoisted(() => ({ report: null as null | ((playing: boolean, buffering: boolean) => void) }));
 const readingProgress = vi.hoisted(() => ({ value: null as number | null }));
 const sweeping = vi.hoisted(() => ({ enabled: false, refuse: false }));
 const insets = vi.hoisted(() => ({ top: 0, bottom: 0, left: 0, right: 0 }));
@@ -37,7 +37,10 @@ vi.mock('../../src/app/controls', async () => ({ ...await hosts('DocumentRow', '
 vi.mock('../../src/app/document-progress', () => ({ useReadingPercentage: () => readingProgress.value }));
 vi.mock('../../src/app/document-cover', () => ({ useDocumentCover: () => null }));
 vi.mock('../../src/app/epub-publication', () => ({ discardEpubPublication: vi.fn() }));
-vi.mock('../../src/app/document', () => ({ pickDocument: vi.fn() }));
+vi.mock('../../src/app/document', () => ({
+  pickDocument: vi.fn(),
+  openDocument: async ({ id, format, title }: LibraryEntry) => ({ identity: { id, format }, title }),
+}));
 vi.mock('../../src/app/import-document', () => ({ importDocument: vi.fn() }));
 vi.mock('../../src/app/library', () => ({ documentFile: () => ({ exists: true }) }));
 vi.mock('../../src/app/drawer', async () => {
@@ -51,10 +54,15 @@ vi.mock('../../src/app/library-selection-actions', () => hosts('LibrarySelection
 vi.mock('../../src/app/library-search-field', () => hosts('LibrarySearchField'));
 vi.mock('../../modules/open-reader-library-keys', () => hosts('LibraryKeys'));
 vi.mock('../../src/app/reading-button', async () => ({ ...await hosts('ReadingButton'), READING_BUTTON_PLACE: { bottom: 12 } }));
-vi.mock('../../src/app/reading-host', () => ({ useHeldReading: () => ({ current: heldReading.current, end: vi.fn() }) }));
+vi.mock('react-native-teleport', () => hosts('Portal'));
+vi.mock('../../src/app/use-provider-secrets', () => ({ useProviderKey: () => ({ presence: { state: 'held' } }) }));
+vi.mock('../../src/app/reading-view', () => ({
+  ReadingView: ({ onState }: { onState: typeof playback.report }) => { playback.report = onState; return null; },
+}));
 vi.mock('../../src/app/text-styles', () => ({ TEXT_EMPHASIZED: { title3: {} } }));
 vi.mock('../../src/app/settings', () => ({ NO_PROVIDER_SENTENCE: 'No provider is enabled.' }));
-vi.mock('../../src/offline/runtime', () => ({ formatBytes: vi.fn(), occupied: vi.fn(), removeDownloads: vi.fn(), requestInventory: vi.fn() }));
+vi.mock('../../src/offline/runtime', () => ({ formatBytes: vi.fn(), occupied: vi.fn(), removeDownloads: vi.fn(), requestInventory: vi.fn(),
+  prioritizeRecheck: vi.fn(), setReadingPlays: vi.fn() }));
 vi.mock('../../src/app/use-sweep', () => ({ useRowSweep: (rows: { enabled: boolean }) => {
   sweeping.enabled = rows.enabled;
   return { gesture: {}, nativeGesture: {}, list: { ref: vi.fn(), onScroll: vi.fn(), onContentSizeChange: vi.fn() }, guard: <A extends unknown[]>(press: (...args: A) => void) => (...args: A) => { if (!sweeping.refuse) press(...args); } };
@@ -68,7 +76,7 @@ const entry = (digit: string, title: string): LibraryEntry => ({
 let entries: LibraryEntry[];
 let tree: FolderTree;
 beforeEach(() => {
-  heldReading.current = null;
+  playback.report = null;
   readingProgress.value = null;
   sweeping.refuse = false;
   Object.assign(insets, { top: 0, bottom: 0, left: 0, right: 0 });
@@ -106,7 +114,8 @@ async function open(at: string | null = 'inner', assertWritable = () => {}) {
   const beginOperation = () => vi.fn();
   const report = vi.fn();
   const populate = () => {
-    shell.current = { settings: { enabledProviders: [] }, sync: { poke: vi.fn() }, library: {
+    shell.current = { settings: { enabledProviders: [] }, secretRevisions: {}, sync: { poke: vi.fn() }, library: {
+      adoptedAt: {}, heard: vi.fn(),
       assertWritable, entries, folderSnapshot: { tree, busy: false, problem: null }, loading: false, note: null,
       current: (id: string) => entries.find((one) => one.id === id),
       folders, beginOperation, report,
@@ -114,7 +123,13 @@ async function open(at: string | null = 'inner', assertWritable = () => {}) {
   };
   populate();
   let view!: ReactTestRenderer;
-  await act(async () => { view = create(createElement(LibraryScreen, props)); });
+  let reading!: ReadingHandle;
+  function Page() {
+    reading = useHeldReading();
+    return createElement(LibraryScreen, props);
+  }
+  const screen = () => createElement(ReadingHost, null, createElement(Page));
+  await act(async () => { view = create(screen()); });
   const nodes = (type: string) => view.root.findAll((node) => node.type === type);
   const drawer = (title = 'Library actions') => nodes('Drawer').find((node) => node.props.title === title)!;
   const row = (text: string) => nodes('DrawerRow').find((node) => node.findAll((child) => String(child.type) === 'DrawerRowText' && child.props.children === text).length)!;
@@ -126,6 +141,7 @@ async function open(at: string | null = 'inner', assertWritable = () => {}) {
     (() => NativeItem[]) | undefined)?.() ?? [];
   return {
     navigation, leave, visit, moveEntries, nodes, drawer, row, field, keys, items,
+    reading: () => reading,
     options: () => options,
     async menu() {
       await act(async () => items('right')[0].onPress());
@@ -142,7 +158,7 @@ async function open(at: string | null = 'inner', assertWritable = () => {}) {
     },
     type: (text: string) => act(async () => field()!.props.onChangeText(text)),
     key: (key: 'find' | 'escape') => act(async () => keys().props.onKey({ nativeEvent: { key } })),
-    update: () => act(async () => { populate(); view.update(createElement(LibraryScreen, props)); }),
+    update: () => act(async () => { populate(); view.update(screen()); }),
     close: () => act(async () => view.unmount()),
   };
 }
@@ -194,10 +210,36 @@ it('closes Folder actions when opening a child Folder behind them (#420)', async
   } finally { await page.close(); }
 });
 
-it('closes Document actions when returning to the held Reading (#420)', async () => {
-  heldReading.current = { id: entries[1].id, playing: true, buffering: false };
+it('keeps the corner and list inset clear throughout a paused return to a Folder (#582)', async () => {
+  const page = await open();
+  const { id } = entries[1];
+  const bottom = () => page.nodes('FlatList')[0].props.contentContainerStyle.paddingBottom;
+  try {
+    const normal = bottom();
+    await act(async () => page.reading().show(id));
+    await act(async () => playback.report!(true, false));
+    expect(page.nodes('ReadingButton')).toHaveLength(1);
+    expect(bottom()).toBeGreaterThan(normal);
+    await act(async () => playback.report!(false, false));
+    // The native pop exposes this Folder before the Reader's unmount calls left.
+    expect(page.reading().current).toMatchObject({ id, playing: false });
+    expect(page.nodes('ReadingButton')).toHaveLength(0);
+    expect(bottom()).toBe(normal);
+    await act(async () => page.reading().left(id));
+    expect(page.nodes('ReadingButton')).toHaveLength(0);
+    expect(bottom()).toBe(normal);
+  } finally { await page.close(); }
+});
+
+it('keeps the return button after a remote pause and closes Document actions on return (#420, #582)', async () => {
   const page = await open(null);
   try {
+    await act(async () => page.reading().show(entries[1].id));
+    await act(async () => playback.report!(true, false));
+    await act(async () => page.reading().left(entries[1].id));
+    expect(page.nodes('ReadingButton')[0].props.playing).toBe(true);
+    await act(async () => playback.report!(false, false));
+    expect(page.nodes('ReadingButton')[0].props.playing).toBe(false);
     await act(async () => page.nodes('DocumentRow')[0].props.onActions());
     expect(page.nodes('ReaderActions')).toHaveLength(1);
     await act(async () => page.nodes('ReadingButton')[0].props.onPress());

@@ -62,7 +62,9 @@ export function LibraryScreen({ navigation, route }: ScreenProps<'Library' | 'Fo
   const [actionHeight, setActionHeight] = useState(52);
   const actionBottom = Math.max(insets.bottom, 12);
   const reading = useHeldReading();
-  const held = reading.current;
+  // Back reveals the Library before the Reader unmounts. A paused Reading will
+  // end on exit, but one paused after it was parked still needs a way back.
+  const held = reading.current?.shown && !reading.current.playing ? null : reading.current;
   const [picking, setPicking] = useState(false);
   const [adding, setAdding] = useState(false);
   const [actions, setActions] = useState<LibraryEntry | null>(null);

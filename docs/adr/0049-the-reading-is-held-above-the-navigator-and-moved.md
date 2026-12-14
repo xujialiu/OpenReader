@@ -48,9 +48,12 @@ the reading no longer stops when the Reader screen unmounts._
   is not the signal, because it also runs for a Voice, Provider or credential
   changed while the Reading lasts.
 - **The Library** renders the Reading Button (`reading-button.tsx`, at
-  `READING_BUTTON_PLACE`, labelled `Return to the reading`) whenever a Reading
-  is held. Its press is `navigate('Reader', { id })`, which is also what the
-  row does. The list's `paddingBottom` grows by the button's 28 + 52 points
+  `READING_BUTTON_PLACE`, labelled `Return to the reading`) when the Reading
+  is playing or already parked. A native pop reveals the Library before the
+  Reader unmounts and calls `left` (#582). While `shown` is true and playback
+  is paused, the Library omits both the button and its extra list padding.
+  A pause after parking keeps both. Pressing the button or the row calls
+  `navigate('Reader', { id })`. The list's `paddingBottom` grows by the button's 28 + 52 points
   plus 12. A delete calls `end(id)` before `removeDownloads`.
 - While parked, the view's wrapper has `accessibilityElementsHidden` and
   `importantForAccessibility="no-hide-descendants"`. It is behind the navigator

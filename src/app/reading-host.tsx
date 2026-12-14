@@ -46,6 +46,8 @@ import { useProviderKey } from './use-provider-secrets';
 /** What the screens are told about the Reading. */
 export interface HeldReading {
   id: DocumentId;
+  /** The Reader still owns the page, including during a native back transition. */
+  shown: boolean;
   /** Whether its page has been read and handed to the view yet. */
   opened: boolean;
   /** Why it would not open, or null. */
@@ -297,6 +299,7 @@ export function ReadingHost({ children }: { children: ReactNode }) {
       current: held
         ? {
             id: held.id,
+            shown: held.shown,
             opened: held.opened !== null,
             note: held.note,
             playing: mine && live.playing,
