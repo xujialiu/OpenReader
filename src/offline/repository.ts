@@ -68,9 +68,12 @@ const MISS: SavedClipRead = { clip: null, dropped: false };
 export type CommitRemoval = (mark: (tasks?: DownloadTask[]) => Promise<void>) => Promise<void>;
 const markOnly: CommitRemoval = (mark) => mark();
 
+// One entry per unaudited Voice. Null until a caller starts its file check.
+type PendingAudits = Map<string, Promise<void> | null>;
+
 export class OfflineRepository {
   private fileJobs = new Map<string, Promise<unknown>>();
-  private verifications = new Map<string, Promise<void>>();
+  private verifications = new Map<string, Promise<PendingAudits>>();
   private deferredWrites = new Map<string, AudioAddress>();
   /**
    * Settles once the deletions found by the last `recover()` have removed their
@@ -189,39 +192,61 @@ export class OfflineRepository {
     await this.files.removeDocumentFiles(document);
     await this.catalog.finishRemoval(document);
   }
-  /**
-   * Repair pre-#313 ready rows on the first availability query for a Document.
-   * No render-time scans, Provider calls, or startup/playback wait for all files.
-   * The durable marker is written only after success; interrupted work retries.
-   */
-  private verifyAudio(document: string): Promise<void> {
-    const existing = this.verifications.get(document);
-    if (existing) return existing;
-    const job = (async () => {
-      if (await this.catalog.audioVerified(document)) return;
-      // A removal already hides all its rows. Reporting nothing must not wait
-      // behind that directory's slow deletion, nor mark a scan as completed.
-      if (!(await this.catalog.readyBatch(document, null, 1)).length) return;
-      let after: AudioAddress | null = null;
-      for (;;) {
-        const batch = await this.serialize(document, async () => {
-          const ready = await this.catalog.readyBatch(document, after, FILE_BATCH);
-          const missing: AudioAddress[] = [];
-          await visitFiles(ready, async (audio) => {
-            if (!await this.files.present(audio)) missing.push(audio);
-          });
-          await this.catalog.forgetMissing(document, missing);
-          return ready;
-        });
-        if (!batch.length) break;
-        after = batch[batch.length - 1];
-        await nextTurn();
+  /** Only files already present at first use can need the pre-#313 repair.
+   * New saves verify their payload before publishing the ready row. */
+  private async pendingAudits(document: string): Promise<PendingAudits> {
+    const pending: PendingAudits = new Map();
+    if (!await this.catalog.audioVerified(document)) {
+      for (const key of await this.catalog.readyVoices(document)) pending.set(key, null);
+    }
+    return pending;
+  }
+  /** Progress needs its own Voice/Model. Full inventory needs every Voice.
+   * Both share the same checks and only the last one marks the Document. */
+  private async verifyAudio(document: string, selected?: string) {
+    let lookup = this.verifications.get(document);
+    if (!lookup) {
+      lookup = this.pendingAudits(document);
+      this.verifications.set(document, lookup);
+      void lookup.catch(() => { this.verifications.delete(document); });
+    }
+    const pending = await lookup;
+    for (const voice of selected ? [selected] : pending.keys()) {
+      const existing = pending.get(voice);
+      if (existing === undefined) continue;
+      if (existing) {
+        await existing;
+        continue;
       }
-      await this.catalog.recordAudioVerified(document);
-    })();
-    this.verifications.set(document, job);
-    void job.catch(() => { this.verifications.delete(document); });
-    return job;
+      const job = this.auditVoice(document, voice).then(async () => {
+        if (pending.size === 1) await this.catalog.recordAudioVerified(document);
+        pending.delete(voice);
+      });
+      pending.set(voice, job);
+      try {
+        await job;
+      } catch (error) {
+        pending.set(voice, null);
+        throw error;
+      }
+    }
+  }
+  private async auditVoice(document: string, voice: string) {
+    let after: string | null = null;
+    for (;;) {
+      const batch: StoredAudio[] = await this.serialize(document, async () => {
+        const ready = await this.catalog.readyBatch(document, voice, after, FILE_BATCH);
+        const missing: AudioAddress[] = [];
+        await visitFiles(ready, async (audio) => {
+          if (!await this.files.present(audio)) missing.push(audio);
+        });
+        await this.catalog.forgetMissing(document, missing);
+        return ready;
+      });
+      if (!batch.length) return;
+      after = batch[batch.length - 1].key;
+      await nextTurn();
+    }
   }
   async tasks(): Promise<DownloadTask[]> {
     return (await this.catalog.readTasks()) ?? [];
@@ -412,7 +437,7 @@ export class OfflineRepository {
     const key = documentKey(document);
     const selected = voiceKey(voice);
     if (this.deferredWrites.size) await this.retryWrites(key, selected);
-    await this.verifyAudio(key);
+    await this.verifyAudio(key, selected);
     return this.catalog.progress(key, selected);
   }
   /**

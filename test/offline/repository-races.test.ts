@@ -220,6 +220,24 @@ it("two concurrent cleanup sweeps do not reuse each other's stale batches (#313)
   } finally { held.release(); vi.restoreAllMocks(); close(); }
 });
 
+it("checks only the requested Voice for progress and leaves other files for the full inventory (#584)", async () => {
+  const { catalog, close, repository, files, disk } = setup();
+  const other = { ...voice, voice: "B" };
+  try {
+    await catalog.initialize();
+    await chapter(repository);
+    for (const v of [voice, other]) await repository.saveClip("book", v, "Hello.", clip, () => true);
+    disk.delete(at(audioAddress("book", other, "Hello.")));
+    const present = vi.spyOn(files, "present");
+    expect((await repository.progress("book", other))[0].complete).toBe(false);
+    expect(present.mock.calls.map(([row]) => row.voice)).toEqual([voiceKey(other)]);
+    expect(await catalog.audioVerified(documentKey("book"))).toBe(false);
+    expect(await repository.inventory("book")).toEqual([{ voice: voiceKey(voice), count: 1, bytes: 3 }]);
+    expect(await catalog.audioVerified(documentKey("book"))).toBe(true);
+    expect(present).toHaveBeenCalledTimes(2);
+  } finally { close(); }
+});
+
 it("file repair paginates across removed rows, shares concurrent queries and is durable (#313)", async () => {
   const { catalog, close, repository, files, disk } = setup();
   try {

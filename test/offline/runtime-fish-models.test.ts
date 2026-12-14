@@ -77,7 +77,7 @@ async function fixture() {
   (await import('../../src/app/consent')).configureConsent({ kept: () => true, keep: () => {}, ask: async () => true });
   const runtime = await import('../../src/offline/runtime');
   runtime.configureDownloads(settings());
-  return { ...database, repository, runtime, audio };
+  return { ...database, repository, runtime, audio, files };
 }
 async function start(runtime: typeof import('../../src/offline/runtime')) {
   stop = runtime.startDownloads();
@@ -136,6 +136,54 @@ it('keeps old free addresses through a real SQLite upgrade, scopes chapter delet
   expect(await repository.inventory('book')).toEqual([]);
 });
 
+it('makes a new Model selectable while the old Model is still checking its files (#584)', async () => {
+  const { runtime, repository, files } = await fixture();
+  const current = { ...voice, model: 's3-pro-free' };
+  await repository.saveClip('book', voice, 'One.', clip(FREE), () => true);
+  runtime.configureDownloads(settings(current.model));
+  await start(runtime);
+  const checking = Promise.withResolvers<boolean>();
+  const present = vi.spyOn(files, 'present').mockReturnValueOnce(checking.promise);
+  runtime.requestProgress('book', current);
+  try {
+    await vi.waitFor(() => expect(present).toHaveBeenCalledOnce());
+    expect(present.mock.calls[0][0].voice).toBe(voiceKey(voice));
+    expect(runtime.inventoryReady('book')).toBe(false);
+    await vi.waitFor(() => expect(runtime.chapterProgress('book', current).get('a')).toEqual({ id: 'a', count: 0, complete: false }));
+    expect(runtime.downloadError()).toBeNull();
+    expect(mock.synthesize).not.toHaveBeenCalled();
+  } finally {
+    checking.resolve(true);
+    await runtime.requestInventory('book');
+  }
+  expect(runtime.occupied('book', voice)).toBe(3);
+  expect(await runtime.startDownload('book', current, ['a'])).toBe(true);
+  await vi.waitFor(() => expect(runtime.downloadTasks('book')[0]?.state).toBe('done'));
+  expect(mock.synthesize.mock.calls.map(([model]) => model)).toEqual([current.model, current.model]);
+  expect(runtime.occupied('book', current)).toBe(6);
+});
+
+it('saves the selection and refreshes the pending inventory with the new audio (#584)', async () => {
+  const { runtime, catalog } = await fixture();
+  await start(runtime);
+  const pending = Promise.withResolvers<OfflineVoice[]>();
+  const saved = vi.spyOn(catalog, 'savedVoices').mockReturnValueOnce(pending.promise);
+  runtime.requestProgress('book', voice);
+  try {
+    await vi.waitFor(() => expect(saved).toHaveBeenCalledOnce());
+    expect(await runtime.startDownload('book', voice, ['a'])).toBe(true);
+    await vi.waitFor(() => expect(runtime.downloadTasks('book')[0]?.state).toBe('done'));
+    await vi.waitFor(() => expect(runtime.chapterProgress('book', voice).get('a')?.complete).toBe(true));
+    expect(runtime.inventoryReady('book')).toBe(false);
+  } finally {
+    pending.resolve([]);
+    await runtime.requestInventory('book');
+  }
+  expect(saved).toHaveBeenCalledTimes(2);
+  expect(runtime.savedVoices('book')).toEqual([{ ...voice, model: FREE }]);
+  expect(runtime.occupied('book', voice)).toBe(6);
+});
+
 it('retries the saved Voice lookup for concurrent inventory callers and reuses its Clip (#464)', async () => {
   const { repository, catalog, runtime } = await fixture();
   const savedClip = clip(paid.model);
@@ -187,7 +235,11 @@ it('clears the drawer error when reopening retries a failed inventory read (#464
 
   reopened.releaseProgress('book', voice);
   reopened.requestProgress('book', voice);
-  await vi.waitFor(() => expect(reopened.chapterProgress('book', voice).get('a')?.complete).toBe(true));
+  // Chapter progress can now be ready before the saved Voice lookup.
+  await vi.waitFor(() => {
+    expect(reopened.chapterProgress('book', voice).get('a')?.complete).toBe(true);
+    expect(reopened.inventoryReady('book')).toBe(true);
+  });
   expect(reopened.savedVoices('book')).toEqual([voice]);
   expect(reopened.occupied('book', voice)).toBe(6);
   expect(reopened.inventoryError('book')).toBeNull();

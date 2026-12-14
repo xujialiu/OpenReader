@@ -90,6 +90,7 @@ const retainedFallback = new Set<string>();
 const listeners = new Set<() => void>();
 const inventories = new Map<string, VoiceInventory[]>();
 const inventoryJobs = new Map<string, Promise<void>>();
+const inventoryDirty = new Set<string>();
 const inventoryErrors = new Map<string, string>();
 const voiceHashes = new Map<string, string>();
 const savedVoiceSnapshots = new Map<string, OfflineVoice[]>();
@@ -276,8 +277,13 @@ async function loadInventory(
     const repository = await offlineRepository();
     if (voice)
       await repository.rememberVoice(document, { ...voice, label: voice.voice });
-    const inventory = await repository.inventory(document);
-    const saved = await repository.savedVoices(document);
+    let inventory: VoiceInventory[];
+    let saved: OfflineVoice[];
+    do {
+      inventoryDirty.delete(document);
+      inventory = await repository.inventory(document);
+      saved = await repository.savedVoices(document);
+    } while (inventoryDirty.has(document));
     saved.forEach(registerVoice);
     inventories.set(document, inventory);
     savedVoiceSnapshots.set(document, saved);
@@ -355,7 +361,10 @@ export function requestProgress(document: string, voice: OfflineVoice): void {
     progressDirty.add(key);
     return;
   }
-  const job = requestInventory(document, voice).then(async () => {
+  // Saved Voice choices and storage totals need every file check. The chapter
+  // list can use the selected Voice's verified progress independently (#584).
+  void requestInventory(document, voice).catch((error: unknown) => reportStore(error, { kind: 'inventory', key: document }));
+  const job = (async () => {
     const repository = await offlineRepository();
     await loadPlan(document);
     progressSnapshots.set(
@@ -366,7 +375,7 @@ export function requestProgress(document: string, voice: OfflineVoice): void {
     );
     recoveredRead('progress', key);
     emit();
-  }, (error: unknown) => reportStore(error, { kind: 'inventory', key: document }));
+  })();
   progressJobs.set(key, job);
   void job.catch((error: unknown) => reportStore(error, { kind: 'progress', key })).finally(() => {
     progressJobs.delete(key);
@@ -377,8 +386,11 @@ export function requestProgress(document: string, voice: OfflineVoice): void {
 export function releaseProgress(document: string, voice: OfflineVoice): void {
   progressVoices.delete(progressKey(document, voice));
 }
-async function refresh(document: string) {
-  await loadInventory(document);
+async function refresh(document: string, afterSave = false) {
+  // A new Download can save Clips during another Voice's audit. Let the
+  // inventory reader pick up those saves without holding the scheduler.
+  if (afterSave && inventoryJobs.has(document)) inventoryDirty.add(document);
+  else await loadInventory(document);
   for (const item of progressVoices.values())
     if (item.document === document) requestProgress(document, item.voice);
 }
@@ -719,7 +731,7 @@ const scheduler = createScheduler({
       !task.recheckHeld?.includes(chapter) && (deletionEpochs.get(key) ?? 0) === epoch;
     if (!wanted()) return;
     if (!(await (await offlineRepository()).saveClip(task.document, task.voice, speech, clip, wanted))) return;
-    await refresh(task.document);
+    await refresh(task.document, true);
   },
   wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 });

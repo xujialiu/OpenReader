@@ -393,12 +393,18 @@ export class OfflineCatalog {
     );
     return rows.map((row) => JSON.parse(row.metadata) as StoredAudio);
   }
+  async readyVoices(document: string): Promise<string[]> {
+    const rows = await this.db.getAllAsync<{ voice: string }>(
+      "SELECT DISTINCT voice FROM clips WHERE document=? AND state='ready'", document,
+    );
+    return rows.map((row) => row.voice);
+  }
   /** Keyset pagination: deleting an absent payload cannot shift the next page. */
-  async readyBatch(document: string, after: AudioAddress | null, limit: number): Promise<StoredAudio[]> {
+  async readyBatch(document: string, voice: string, after: string | null, limit: number): Promise<StoredAudio[]> {
     const rows = await this.db.getAllAsync<{ metadata: string }>(
-      `SELECT metadata FROM clips WHERE document=? AND state='ready'
-       ${after ? "AND (voice,key) > (?,?)" : ""} ORDER BY voice,key LIMIT ?`,
-      document, ...(after ? [after.voice, after.key] : []), limit,
+      `SELECT metadata FROM clips WHERE document=? AND voice=? AND state='ready'
+       ${after ? "AND key > ?" : ""} ORDER BY key LIMIT ?`,
+      document, voice, ...(after ? [after] : []), limit,
     );
     return rows.map((row) => JSON.parse(row.metadata) as StoredAudio);
   }
