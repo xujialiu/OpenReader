@@ -413,23 +413,28 @@ export function ReadingView({
    * page was, else where the book opened; the bridge paints the sentence once the
    * new page has reported it.
    */
-  const [page, setPage] = useState<{ generation: number; at: string | null }>({ generation: 0, at: null });
-  const probeReady = useRef(false);
+  const [page, setPage] = useState<{ generation: number; at: string | null; ready: boolean }>({
+    generation: 0, at: null, ready: false,
+  });
+  // Invalidate callbacks and Debug probes immediately, before React mounts the replacement.
+  const liveGeneration = useRef(0);
   const restarts = useRef<number[]>([]);
   const restartBridge = reading.bridge.restart;
   const shownAt = currentLocation?.start?.cfi || null;
   const onPageGone = useCallback(() => {
-    probeReady.current = false;
+    if (page.generation !== liveGeneration.current) return;
+    const generation = ++liveGeneration.current;
     const now = Date.now();
     restarts.current = [...restarts.current.filter((at) => now - at < PAGE_RESTART_WINDOW_MS), now];
     if (restarts.current.length > PAGE_RESTARTS) {
+      setPage((was) => ({ ...was, ready: false }));
       debugLog('renderer', `the page's web content process ended, ${restarts.current.length} times in a minute: the page is not opened again`);
       return;
     }
     const at = restartBridge() ?? shownAt ?? resumeAt;
     debugLog('renderer', `the page's web content process ended; the page opens again at ${at ? cutText(at) : 'the start of the book'}`);
-    setPage((was) => ({ generation: was.generation + 1, at }));
-  }, [restartBridge, shownAt, resumeAt]);
+    setPage({ generation, at, ready: false });
+  }, [restartBridge, shownAt, resumeAt, page.generation]);
 
   /**
    * epub.js has displayed the book, so its metadata is in and the highlighter has
@@ -441,10 +446,13 @@ export function ReadingView({
    * was added from (#226, ADR 0059).
    */
   const onReady = useCallback(() => {
-    probeReady.current = true;
+    // The EPUB fling handler can call rendition.prev()/next() before the page
+    // script has run (#583). Only this page's first display enables it.
+    if (page.generation !== liveGeneration.current) return;
+    setPage({ ...page, ready: true });
     setDisplayError(null);
     reading.opened(getMeta().language);
-  }, [getMeta, reading]);
+  }, [getMeta, reading, page]);
 
   /**
    * Where speech got to, written down.
@@ -909,7 +917,7 @@ export function ReadingView({
       injectJavascript(probeScript(String(command.code)));
       return;
     }
-  }, 'reader', command => command.do !== 'js' || probeReady.current);
+  }, 'reader', command => command.do !== 'js' || (page.ready && page.generation === liveGeneration.current));
   const watched = useRef({ line: '', ticks: 0 });
   useEffect(() => {
     const timer = setInterval(() => {
@@ -951,6 +959,7 @@ export function ReadingView({
             fileSystem={() => fileSystem}
             width={size.width}
             height={size.height}
+            enableSwipe={page.ready}
             onReady={onReady}
             initialLocation={(page.generation > 0 ? page.at : resumeAt) ?? undefined}
             onContentProcessDidTerminate={onPageGone}

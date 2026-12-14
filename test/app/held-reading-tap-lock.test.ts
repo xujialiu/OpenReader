@@ -32,7 +32,11 @@ const world = vi.hoisted(() => ({
   told: [] as boolean[],
   /** The Debug Log's lines, `[category] message`. */
   log: [] as string[],
-  renderer: null as null | { width: number; height: number },
+  renderer: null as null | {
+    width: number; height: number; enableSwipe?: boolean;
+    onReady(): void; onContentProcessDidTerminate(): void;
+  },
+  canRun: null as null | ((command: { do: string }) => boolean),
   rendererMounts: 0,
 }));
 const insets = vi.hoisted(() => ({ top: 62, bottom: 34, left: 0, right: 0 }));
@@ -45,7 +49,7 @@ vi.mock('react-native', () => ({
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => insets }));
 vi.mock('react-native-teleport', () => ({ Portal: ({ children }: { children: unknown }) => children, PortalHost: () => null }));
 vi.mock('@epubjs-react-native/core', () => ({
-  Reader: (props: { width: number; height: number }) => {
+  Reader: (props: NonNullable<typeof world.renderer>) => {
     world.renderer = props;
     useEffect(() => { world.rendererMounts++; }, []);
     return null;
@@ -122,7 +126,10 @@ vi.mock('../../src/app/use-voices', () => ({ useVoiceLists: () => ({ voicesOf: (
 vi.mock('../../src/app/voice-catalog', () => ({ knownVoice: () => null }));
 vi.mock('../../src/app/controls', () => ({ INK: { page: '#fff', quiet: '#888' } }));
 vi.mock('../../src/app/text-styles', () => ({ TEXT: { subhead: {} } }));
-vi.mock('../../src/app/walkthrough-harness', () => ({ hlog() {}, probeScript: () => '', statusLine: () => '', useHarnessCommands() {} }));
+vi.mock('../../src/app/walkthrough-harness', () => ({
+  hlog() {}, probeScript: () => '', statusLine: () => '',
+  useHarnessCommands(_run: unknown, _target: string, ready: typeof world.canRun) { world.canRun = ready; },
+}));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const DOCUMENT = ('sha256:' + 'd'.repeat(64)) as DocumentId;
@@ -161,11 +168,16 @@ const settle = async () => {
   for (let i = 0; i < 6; i++) await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
 };
 
-/** The Document open in the Reader, its section reported. */
-async function open(): Promise<ReactTestRenderer> {
+async function mountReader(): Promise<ReactTestRenderer> {
   let tree!: ReactTestRenderer;
   await act(async () => { tree = create(createElement(ReadingHost, null, createElement(Reader))); });
   await settle();
+  return tree;
+}
+
+/** The Document open in the Reader, its section reported. */
+async function open(): Promise<ReactTestRenderer> {
+  const tree = await mountReader();
   await act(async () => { world.page!.onBlocks!(BLOCKS, { index: 0, href: 's0.xhtml', spine: 1 }); });
   await settle();
   return tree;
@@ -197,7 +209,7 @@ const told = () => world.told.filter((on, at) => at === 0 || on !== world.told[a
 
 beforeEach(() => {
   world.page = null; world.player = null; world.told = []; world.log = [];
-  world.renderer = null; world.rendererMounts = 0;
+  world.renderer = null; world.rendererMounts = 0; world.canRun = null;
   Object.assign(insets, { top: 62, bottom: 34, left: 0, right: 0 });
 });
 
@@ -293,6 +305,46 @@ it('passes the reading background to the isolated illustration view under Tap Lo
     await act(async () => props.onMessage({ nativeEvent: { data: 'close' } }));
     expect(views()).toHaveLength(0);
     expect(world.player!.tapLock).toBe(true);
+  } finally { await act(async () => tree.unmount()); }
+});
+
+it('enables EPUB swipes only after the current page is ready, including on restart and reopen (#583)', async () => {
+  const tree = await mountReader();
+  const measure = async () => {
+    const viewport = tree.root.find(node => String(node.type) === 'View' && typeof node.props.onLayout === 'function');
+    await act(async () => viewport.props.onLayout({ nativeEvent: { layout: { width: 402, height: 812 } } }));
+  };
+  try {
+    await measure();
+    const first = world.renderer!;
+    // The EPUB Reader defaults to swiping even before its first onStarted.
+    expect(first.enableSwipe).toBe(false);
+    await act(async () => first.onReady());
+    expect(world.renderer!.enableSwipe).toBe(true);
+
+    const previousPoll = world.canRun!;
+    expect(previousPoll({ do: 'js' })).toBe(true);
+    await act(async () => {
+      world.renderer!.onContentProcessDidTerminate();
+      expect(previousPoll({ do: 'js' })).toBe(false);
+      expect(previousPoll({ do: 'pause' })).toBe(true);
+    });
+    expect(world.rendererMounts).toBe(2);
+    expect(world.renderer!.enableSwipe).toBe(false);
+    await act(async () => first.onReady());
+    expect(world.renderer!.enableSwipe).toBe(false);
+    expect(world.canRun!({ do: 'js' })).toBe(false);
+    await act(async () => world.renderer!.onReady());
+    expect(world.renderer!.enableSwipe).toBe(true);
+    expect(world.canRun!({ do: 'js' })).toBe(true);
+
+    await leave();
+    await show();
+    await measure();
+    expect(world.rendererMounts).toBe(3);
+    expect(world.renderer!.enableSwipe).toBe(false);
+    await act(async () => world.renderer!.onReady());
+    expect(world.renderer!.enableSwipe).toBe(true);
   } finally { await act(async () => tree.unmount()); }
 });
 
