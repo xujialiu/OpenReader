@@ -1,11 +1,13 @@
 import { DatabaseSync } from 'node:sqlite';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { deleteAsync } from 'expo-file-system/legacy';
 import { OfflineCatalog, type SqlDatabase, type SqlSession } from '../../src/offline/catalog';
 import { OfflineRepository } from '../../src/offline/repository';
 import { audioFiles } from '../../src/offline/audio-files';
 import { documentKey, voiceKey } from '../../src/offline/catalog-keys';
 
 const fake = vi.hoisted(() => ({ files: new Map<string, Uint8Array>(), made: 0, exists: 0, deleted: 0 }));
+vi.mock('expo-file-system/legacy', () => ({ deleteAsync: vi.fn() }));
 vi.mock('expo-file-system', () => {
   const uriOf = (parts: ({ uri: string } | string)[]) => parts.map((p) => typeof p === 'string' ? p : p.uri).join('/');
   // Synchronous, as `exists` and `delete` are in expo-file-system 57 (ios/FileSystemModule.swift: Property, Function).
@@ -70,6 +72,39 @@ async function download(repository: OfflineRepository) {
   expect((await repository.inventory('book'))[0].count).toBe(CLIPS);
 }
 beforeEach(() => { fake.files.clear(); });
+
+it('Delete all audio lets other work run while the native directory removal owns the old files (#585)', async () => {
+  const { db, catalog } = open();
+  const started = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  vi.mocked(deleteAsync).mockImplementationOnce(async (uri) => {
+    started.resolve();
+    await finish.promise;
+    for (const file of fake.files.keys()) if (file.startsWith(uri + '/')) fake.files.delete(file);
+  });
+  const repository = new OfflineRepository(catalog, audioFiles);
+  const save = (id: string) => repository.saveClip(id, voice, 'Hello.', pcm, () => true);
+  try {
+    await catalog.initialize();
+    await save('book');
+    await save('other');
+    const removing = repository.removeDocument('book');
+    await Promise.race([started.promise, removing]);
+    expect(deleteAsync).toHaveBeenCalledExactlyOnceWith(
+      'file://documents/offline-narration-v2/' + documentKey('book'), { idempotent: true });
+    const replacement = save('book');
+    expect((await repository.readClip('other', voice, 'Hello.')).clip).not.toBeNull();
+    expect(await catalog.removals()).toEqual([documentKey('book')]);
+    finish.resolve();
+    await removing;
+    expect(await replacement).toBe(true);
+    expect(await catalog.removals()).toEqual([]);
+    expect((await repository.readClip('book', voice, 'Hello.')).clip).not.toBeNull();
+  } finally {
+    finish.resolve();
+    db.close();
+  }
+});
 
 it('Delete selected lets a timer run before the last selected Clip file is gone', async () => {
   const { db, catalog } = open();

@@ -99,6 +99,8 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- **Measure the whole deletion window (#585).** Metro expanded `doc(document)` into a call through `_audioPaths.documentDirectory`. Match the compiled `deleteAsync` call and its idempotent option. A timing sample taken before completion lacked an end timestamp and made subtraction fail. Wait for the same run’s end, directory absence and cleared marker. A book touch can initially show a blank transition. Check the Reader heading and controls against the removal window, using a larger disposable directory if the capture finishes too late. Keep optional source searches separate from the gesture script’s exit status. Simulator volume returned to 60 during this no-play test, so set and verify zero again at handoff.
+
 - **Check the complete phone log copy after a connection reset (#584).** A failed `devicectl` transfer left a readable log file but no `version.txt`. Retry `debug-log.py` into a fresh directory and check the exit status, version and time span before using the log. For a shallow directory listing use `device info files --no-recurse`.
 - **Verify a late simulator launch before taking recovery (#584).** The guard stopped the waiting `simctl launch` command, but the app process registered with the intended Metro and passed readiness. AXe also timed out creating its remote session before the first touch. Confirm the installed app path, unchanged PID, live bundle URL and readiness first, then repeat the tree query and verify that the expected control is still present. Recheck simulator volume at each handoff. It returned to 60 after a verified zero for an unknown reason.
 

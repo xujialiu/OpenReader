@@ -72,6 +72,12 @@ Pre-fix ready rows can already have lost their payloads. The first `progress` or
 
 What is given up: the first availability answer for a Document with existing audio waits for its audit, while the event loop and direct playback reads remain available. There is no all-library startup scan and no rendering-time filesystem loop. The audit changes neither tasks nor audio requests; it removes false completeness, and only an explicit Download asks for missing audio. Runtime tests check that a completed task with a missing payload loses its check without a Provider call and that an explicit download repairs it. Repository tests cover the query/save interleaving, whole-Voice and directory deletion, simultaneous sweeps, cleanup failure/recovery, audit pagination, persistence, failure and a save racing an audit. Native verification remains separate from these host tests.
 
+### Keeping the Library responsive during whole-Document removal (#585)
+
+The 8 ms budget cannot interrupt a single directory operation. In expo-file-system 58.0.13 on iOS, `Directory.delete()` calls recursive `FileManager.removeItem` through a synchronous `Function`. Wrapping it in an async function still holds the JavaScript thread until every file is gone. In the host reproduction, both Library row handlers waited for all 46,874 files.
+
+`audioFiles.removeDocumentFiles` awaits the native `deleteAsync` from `expo-file-system/legacy` inside the existing Document queue. One recursive operation also removes unindexed files. A missing directory counts as success so recovery can finish after a crash between file removal and the final transaction. Other errors leave the removal intent available for retry. A replacement save still waits its turn. The Library can open a different Document or its menu during cleanup, so the completion callback reloads Download only while its own page is still mounted for that Document.
+
 ### Checking the selected Voice independently (#584)
 
 The first progress or inventory read now lists the Voice keys with ready Clips for the Document. A Fish Audio key includes its Model. Progress waits only for the requested key. A new Voice with no ready rows can answer immediately. The complete inventory still checks every key before publishing saved Voice choices and storage totals. Both callers share each in-flight check. The Document's existing verification marker is written only after all checks succeed. An interrupted or refused check remains retryable.

@@ -104,6 +104,28 @@ it('opens at the visible fragment on a late page reply and keeps the selection (
   }
 });
 
+it('finishing Delete all audio leaves a newly opened Library menu alone (#585)', async () => {
+  const onManage = vi.fn();
+  let finish!: () => void;
+  mock.removeDownloads.mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; }));
+  let view!: ReactTestRenderer;
+  await act(async () => {
+    view = create(createElement(DownloadContent, {
+      document: 'book', title: 'Book', voice: { provider: 'azure', voice: 'v', label: 'Voice' },
+      place: null, manage: true, onManage, onSelectAll: vi.fn(),
+    }));
+  });
+  mock.requestPlan.mockClear();
+  await act(async () => pressable(view, 'Delete all audio').props.onPress());
+  const buttons = mock.alert.mock.lastCall?.[2] as { text: string; onPress?(): void }[];
+  await act(async () => buttons.find((button) => button.text === 'Delete')!.onPress!());
+  // Another row's … keeps ReaderActions mounted but replaces DownloadContent with its menu.
+  await act(async () => view.unmount());
+  await act(async () => finish());
+  expect(onManage).not.toHaveBeenCalled();
+  expect(mock.requestPlan).not.toHaveBeenCalled();
+});
+
 it.each([false, true])('reopens Download after a deletion error only if the plan was removed, committed=%s (#486)', async (committed) => {
   const onManage = vi.fn();
   mock.removeDownloads.mockImplementationOnce(async () => {

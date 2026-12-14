@@ -1,4 +1,5 @@
 import type { File } from "expo-file-system";
+import { deleteAsync } from "expo-file-system/legacy";
 import { gunzipSync } from "fflate";
 import type { SynthesisResult } from "../core/providers/types";
 import type { AudioAddress, StoredAudio } from "./catalog";
@@ -110,7 +111,8 @@ export const audioFiles: AudioFiles = {
     }
   },
   async removeDocumentFiles(document) {
-    const directory = doc(document);
-    if (directory.exists) directory.delete();
+    // SDK 58 Directory.delete() holds JS for the entire recursive removal.
+    // Keep the Document queue until native cleanup finishes, even on recovery.
+    await deleteAsync(doc(document).uri, { idempotent: true });
   },
 };

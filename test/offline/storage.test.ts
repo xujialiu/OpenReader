@@ -1,4 +1,5 @@
 import { File } from 'expo-file-system';
+import { deleteAsync } from 'expo-file-system/legacy';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { SynthesisResult } from '../../src/core/providers/types';
 import { audioFiles } from '../../src/offline/audio-files';
@@ -8,6 +9,11 @@ import { audioKey,documentKey,voiceKey } from '../../src/offline/catalog-keys';
 
 const fake = vi.hoisted(() => ({ files: new Map<string, Uint8Array>(), compress: vi.fn(), excluded: vi.fn(), hasNative: true,
   hidden: '', sizeRefused: '' }));
+vi.mock('expo-file-system/legacy', () => ({
+  deleteAsync: vi.fn(async (uri: string) => {
+    for (const key of fake.files.keys()) if (key.startsWith(uri + '/')) fake.files.delete(key);
+  }),
+}));
 vi.mock('expo-file-system', () => {
   const uriOf = (parts: ({ uri: string } | string)[]) => parts.map((p) => typeof p === 'string' ? p : p.uri).join('/');
   class File {
@@ -70,6 +76,24 @@ it('commits audio before metadata and does not delete the target when the move r
   expect(await audioFiles.read(saved!)).toEqual({ audio: 'encoded', bytes: new Uint8Array([7, 8, 9]), mediaType: 'audio/mp4', timestamps: clip.timestamps });
   expect([...fake.files.keys()].some((key) => key.includes('.pending'))).toBe(false);
   expect(fake.excluded).toHaveBeenCalled();
+});
+
+it('retries a refused directory removal on recovery before retiring its intent (#585)', async () => {
+  const { catalog, close } = testCatalog();
+  try {
+    await catalog.initialize();
+    const repository = new OfflineRepository(catalog, audioFiles);
+    await repository.saveClip('book', voice, 'Hi', clip, () => true);
+    vi.mocked(deleteAsync).mockRejectedValueOnce(new Error('Removal refused'));
+    await expect(repository.removeDocument('book')).rejects.toThrow('Removal refused');
+    expect(await catalog.removals()).toEqual([documentKey('book')]);
+    expect(fake.files.size).toBe(2);
+    const reopened = new OfflineRepository(catalog, audioFiles);
+    await reopened.recover();
+    await reopened.cleanup;
+    expect(fake.files.size).toBe(0);
+    expect(await catalog.removals()).toEqual([]);
+  } finally { close(); }
 });
 
 it.each(['readClip', 'hasClip'] as const)('a delayed %s reuses a replacement Clip without losing its record (#519)', async (operation) => {

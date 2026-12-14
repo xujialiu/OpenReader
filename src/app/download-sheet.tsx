@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
 import type { ReadingSpineItem } from '../core/document/contents';
@@ -93,6 +93,12 @@ export function DownloadContent({ document, title, voice, place, samplePage, man
     setManagedVoice(null);
   }
   const choice = withFishModel(manage && managedVoice ? managedVoice : voice, settings.fish.model);
+  // ReaderActions can stay mounted with another book's menu while files are removed.
+  const activeDocument = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    activeDocument.current = document;
+    return () => { activeDocument.current = null; };
+  }, [document]);
   useEffect(() => { downloads.requestPlan(document, title); }, [document, title]);
   const plan = downloads.planOf(document);
   const task = downloads.downloadTasks(document).find((t) => downloads.sameVoice(t.voice, choice));
@@ -200,6 +206,7 @@ export function DownloadContent({ document, title, voice, place, samplePage, man
       { text: 'Cancel', style: 'cancel' },
       { text: 'Delete', style: 'destructive', onPress: () => {
         const reopen = () => {
+          if (activeDocument.current !== document) return;
           setSelected(new Set()); onManage(false); downloads.requestPlan(document, title);
         };
         void downloads.removeDownloads(document).then(reopen, (e) => {
