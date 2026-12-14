@@ -70,10 +70,13 @@ After restoration, launch the app again before testing.
   JSONL), `download-run-metrics.cjs` (enqueue→first/last clip, save-gap
   median/p90/max, and the chapter boundary gap attributed through the
   sampler's JSONL).
-- [voice-delete-306.md](voice-delete-306.md) (#306): the two deletes on one
-  row — `Delete all audio` and the Voice-scoped `Delete all current voice
-  audio` — their confirmations, what each leaves in the catalogue and on
-  disk, and Manage staying open or returning to Download.
+- For #586, save two Voices of a disposable Document. Switch to the Voice to keep
+  in Manage. Check that `Delete all other voices audio` sits beside `Delete all audio`
+  and identifies the kept Voice, Provider and Fish Model in its confirmation.
+  Cancel once, then confirm. Verify that only the kept audio and Download remain
+  on disk and in the catalogue. Manage should still show that Voice with no
+  chapters selected and only the left action. [The #306 record](voice-delete-306.md)
+  describes the earlier button, which deleted the Voice shown.
   `fake-kokoro-two-voices.cjs` (the kit's fake Kokoro serving two voices,
   `OPENREADER_FAKE_TTS_VOICES` names them) with the kit's
   `download-chapter.cjs` staged both Voices without spending quota.

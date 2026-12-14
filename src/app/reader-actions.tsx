@@ -165,7 +165,7 @@ export function ReaderActions({ document, onClose, onDelete, onSelect, onHighlig
     {page === 'fonts' ? <FontList appearance={settings.appearance} onChange={onAppearance} /> : null}
     {page === 'highlight' ? <HighlightPage appearance={settings.appearance} onChange={onAppearance} /> : null}
     {/* One element for both pages, so the selection and the list's place survive going to Manage and back. */}
-    {page === 'download' || page === 'manage' ? <DownloadContent document={document} title={entry.title} voice={voice} place={place} samplePage={samplePage}
+    {page === 'download' || page === 'manage' ? <DownloadContent document={document} title={entry.title} voice={voice} playing={current?.playing} place={place} samplePage={samplePage}
       manage={page === 'manage'} onManage={(open) => setPage(open ? 'manage' : 'download')} onSelectAll={setSelectAll}
       onVoice={(next) => reading.chooseVoice(next.provider, next.voice)} /> : null}
     {renaming ? <RenameAlert name={entry.title} onCancel={() => setRenaming(false)}

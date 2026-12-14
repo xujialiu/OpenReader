@@ -306,7 +306,7 @@ it('retries inventory after a saved Voice lookup fails while refreshing a previo
   const failure = new Error('Saved Voices temporarily unavailable');
   const read = Promise.withResolvers<OfflineVoice[]>();
   const lookup = vi.spyOn(catalog, 'savedVoices').mockReturnValueOnce(read.promise);
-  const removal = runtime.removeVoiceDownloads('book', paid);
+  const removal = runtime.removeOtherVoiceDownloads('book', voice);
   await vi.waitFor(() => expect(lookup).toHaveBeenCalledOnce());
   const inventory = runtime.requestInventory('book');
   read.reject(failure);
@@ -362,26 +362,40 @@ it('pauses all Fish Downloads, files late replies under the old Model, keeps oth
   expect(mock.synthesize.mock.calls.filter(([model]) => model === FREE).map(([, text]) => text)).toEqual(['One.', 'Two.']);
 });
 
-it('deletes one Model of a Fish Voice with Delete all current voice audio, and leaves the same Voice in another Model (#306)', async () => {
+it('keeps exactly the chosen Fish Model and Voice across all Providers and old Models (#586)', async () => {
   const { runtime, repository, catalog } = await fixture();
+  const different = { ...voice, voice: 'en/B' };
+  const provider: OfflineVoice = { ...voice, provider: 'azure' };
+  const waiting: OfflineVoice = { ...voice, provider: 'speechify' };
+  const paused = { document: 'book', chapters: ['a'], state: 'paused' as const, error: null, failed: [] };
   await catalog.saveTasks([
-    { id: 'free', document: 'book', voice, chapters: ['a'], state: 'paused', error: null, failed: [] },
-    { id: 'paid', document: 'book', voice: paid, chapters: ['a'], state: 'paused', error: null, failed: [] },
+    { ...paused, id: 'free', voice },
+    { ...paused, id: 'paid', voice: paid },
+    { ...paused, id: 'empty', voice: waiting },
+    { ...paused, id: 'unrelated', document: 'other', voice: paid },
   ]);
   await start(runtime);
   await repository.saveClip('book', voice, 'One.', clip(FREE), () => true);
-  await repository.saveClip('book', paid, 'One.', clip('drama-3'), () => true);
-  await repository.saveClip('book', paid, 'Two.', clip('drama-3'), () => true);
+  await repository.saveClip('other', paid, 'One.', clip('other'), () => true);
+  for (const target of [paid, different, provider]) {
+    await repository.saveClip('book', target, 'One.', clip('old'), () => true);
+    await repository.saveClip('book', target, 'No longer in a chapter.', clip('old'), () => true);
+  }
   await runtime.requestInventory('book');
-  expect(runtime.occupied('book', paid)).toBe(6);
-  await runtime.removeVoiceDownloads('book', paid);
-  expect((await repository.readClip('book', paid, 'One.')).clip).toBeNull();
+  expect(runtime.occupied('book')).toBe(21);
+  await runtime.removeOtherVoiceDownloads('book', { ...voice, model: FREE });
+  for (const target of [paid, different, provider]) {
+    expect((await repository.readClip('book', target, 'One.')).clip).toBeNull();
+    expect((await repository.readClip('book', target, 'No longer in a chapter.')).clip).toBeNull();
+  }
+  expect((await repository.readClip('other', paid, 'One.')).clip?.note).toBe('other');
   expect((await repository.readClip('book', voice, 'One.')).clip?.note).toBe(FREE);
   expect(runtime.occupied('book', paid)).toBe(0);
   expect(runtime.occupied('book', voice)).toBe(3);
   expect(await repository.savedVoices('book')).toEqual([voice]);
   expect(runtime.downloadTasks('book').map((t) => t.id)).toEqual(['free']);
-  expect((await catalog.readTasks())?.map((t) => t.id)).toEqual(['free']);
+  expect((await catalog.readTasks())?.map((t) => t.id)).toEqual(['free', 'unrelated']);
+  expect(mock.synthesize).not.toHaveBeenCalled();
 });
 
 

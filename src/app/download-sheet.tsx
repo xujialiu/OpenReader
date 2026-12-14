@@ -45,7 +45,7 @@ const stateLine = (task: DownloadTask) => task.state === 'done' ? chapterCount(t
  * Over the list: the voice with Switch voice at its end, the count, and the
  * download's state with Pause all or Resume all at its end. Under it, fixed
  * whatever the list is scrolled to: Download selected, or on Manage, Delete all
- * audio and Delete all current voice audio on one row, and Delete selected.
+ * audio and Delete all other voices audio on one row, and Delete selected.
  *
  * **Switch voice** (#329) is the phone's own menu of the Voices this Document
  * has Offline Narration in, in the Fish Audio Model shown: the way back to
@@ -64,8 +64,8 @@ const stateLine = (task: DownloadTask) => task.state === 'done' ? chapterCount(t
  * there is none: the row it names is marked, and the list opens at it (#88,
  * #212).
  */
-export function DownloadContent({ document, title, voice, place, samplePage, manage, onManage, onSelectAll, onVoice }: {
-  document: string; title: string; voice: OfflineVoice; place: ReadingSpineItem | null;
+export function DownloadContent({ document, title, voice, playing, place, samplePage, manage, onManage, onSelectAll, onVoice }: {
+  document: string; title: string; voice: OfflineVoice; playing?: boolean; place: ReadingSpineItem | null;
   samplePage?: SamplePage;
   manage: boolean;
   /** Go to Manage (`true`), or back to Download. */
@@ -92,7 +92,8 @@ export function DownloadContent({ document, title, voice, place, samplePage, man
     setSelected(new Set());
     setManagedVoice(null);
   }
-  const choice = withFishModel(manage && managedVoice ? managedVoice : voice, settings.fish.model);
+  const playerVoice = withFishModel(voice, settings.fish.model);
+  const choice = manage && managedVoice ? withFishModel(managedVoice, settings.fish.model) : playerVoice;
   // ReaderActions can stay mounted with another book's menu while files are removed.
   const activeDocument = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -101,7 +102,8 @@ export function DownloadContent({ document, title, voice, place, samplePage, man
   }, [document]);
   useEffect(() => { downloads.requestPlan(document, title); }, [document, title]);
   const plan = downloads.planOf(document);
-  const task = downloads.downloadTasks(document).find((t) => downloads.sameVoice(t.voice, choice));
+  const tasks = downloads.downloadTasks(document);
+  const task = tasks.find((t) => downloads.sameVoice(t.voice, choice));
   const chapters = useMemo(() => plan?.chapters ?? [], [plan]);
   useEffect(()=>{
     const selectedVoice={provider:choice.provider,voice:choice.voice,label:choice.label,model:choice.model};
@@ -168,7 +170,8 @@ export function DownloadContent({ document, title, voice, place, samplePage, man
     else onVoice?.({ provider: next.provider, voice: next.voice, label: next.label });
   };
   // Nothing saved for any voice and nothing under way: there is nothing to manage, so Manage is not offered (#37).
-  const manageable = downloads.occupied(document) > 0 || downloads.downloadTasks(document).some((t) => inFishModel(t.voice, settings.fish.model) && t.state !== 'done');
+  const totalBytes = downloads.occupied(document);
+  const manageable = totalBytes > 0 || tasks.some((t) => inFishModel(t.voice, settings.fish.model) && t.state !== 'done');
   // Counts and checks describe today's saved audio. A past completed pass
   // says nothing about coverage after a settings change or Recheck (#278).
   const status = task && task.chapters.length > 0 && !manage && !(task.state === 'done' && !task.failed.length) ? task : null;
@@ -216,26 +219,27 @@ export function DownloadContent({ document, title, voice, place, samplePage, man
         });
       } },
     ]);
-  /**
-   * Everything saved for this Document in the Voice being managed, and for Fish
-   * Audio its Model (#306): what the line over the list counts as saved,
-   * stranded audio included, which Delete selected cannot reach. The Voice's
-   * Download goes with it. Manage stays open on the player's Voice while there
-   * is anything left to manage.
-   */
-  const voiceName = `${choice.label || choice.voice} (${PROVIDER_LABELS[choice.provider]}${choice.provider === 'fish' ? ` · ${choice.model}` : ''})`;
-  const deleteVoice = () => Alert.alert('Delete all current voice audio?',
-    `All saved audio for this document in ${voiceName} will be deleted, freeing ${downloads.formatBytes(downloads.occupied(document, choice))}. Other voices' audio, the document and reading position will be kept.`, [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Delete', style: 'destructive', onPress: () => {
-        void downloads.removeVoiceDownloads(document, choice).then(() => {
-          setSelected(new Set());
-          setManagedVoice(null);
-          const left = downloads.occupied(document) > 0 || downloads.downloadTasks(document).some((t) => inFishModel(t.voice, settings.fish.model) && t.state !== 'done');
-          if (!left) onManage(false);
-        }, (e) => Alert.alert('Could not delete audio', String(e)));
-      } },
-    ]);
+  // Switch voice in Manage is local. The Player may still be using a Voice
+  // about to be removed. The Document total includes hidden Fish Models.
+  const keptBytes = downloads.occupied(document, choice);
+  const otherBytes = totalBytes - keptBytes;
+  const canDeleteOthers = otherBytes > 0 && (keptBytes > 0 || (task && task.state !== 'done')) &&
+    downloads.downloadsReady() && downloads.inventoryReady(document);
+  const deleteOtherVoices = () => {
+    const name = `${choice.label || choice.voice} (${PROVIDER_LABELS[choice.provider]}${choice.provider === 'fish' ? ` · ${choice.model}` : ''})`;
+    const warning = playing && !downloads.sameVoice(choice, playerVoice)
+      ? ' Playback will continue. New speech requests may use the network and incur charges.' : '';
+    Alert.alert('Delete all other voices audio?',
+      `Keep ${name}. Delete all other saved audio for this document and stop all other downloads for it, freeing ${downloads.formatBytes(otherBytes)}.${warning}`, [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete', style: 'destructive', onPress: () => {
+          void downloads.removeOtherVoiceDownloads(document, choice).then(() => {
+            // A large cleanup can finish after the next selection has begun.
+            setSelected((current) => current === selected ? new Set() : current);
+          }, (e) => Alert.alert('Could not delete audio', String(e)));
+        } },
+      ]);
+  };
 
   const chapterRow = (item: Chapter) => {
     const children = chapters.some((c) => c.parent === item.id);
@@ -315,7 +319,7 @@ export function DownloadContent({ document, title, voice, place, samplePage, man
       {downloads.downloadError() ? <Text style={styles.error}>{downloads.downloadError()}</Text> : null}
       {plan && !progressReady ? <Text style={styles.secondary}>Checking saved downloads…</Text> : null}
       {plan ? <View style={styles.line}>
-        <Text style={[styles.secondary, styles.grow]}>{manage ? `${downloads.formatBytes(downloads.occupied(document, choice))} saved` : chapterCount(completed, 'downloaded')}</Text>
+        <Text style={[styles.secondary, styles.grow]}>{manage ? `${downloads.formatBytes(keptBytes)} saved` : chapterCount(completed, 'downloaded')}</Text>
         {!manage && manageable ? <Pressable accessibilityRole="button" onPress={() => onManage(true)} hitSlop={8} style={styles.manage}>
           <Text style={link}>Manage downloads</Text><Icon name="next" color={accent.reading} size={16} strokeWidth={2} />
         </Pressable> : null}
@@ -339,13 +343,13 @@ export function DownloadContent({ document, title, voice, place, samplePage, man
         keyExtractor={(c) => c.id} renderItem={({ item }) => chapterRow(item)}
         ListEmptyComponent={!manage ? <Text style={[styles.secondary, styles.empty]}>No readable text in this document.</Text> : undefined} />
     </GestureDetector>}
-    {manage && downloads.occupied(document) > 0 ? <DrawerRow>
+    {manage && totalBytes > 0 ? <DrawerRow>
       <View style={styles.deletes}>
         <Pressable accessibilityRole="button" onPress={deleteEverything} hitSlop={DELETE_SLOP} style={({ pressed }) => pressed && styles.pressed}>
           <DrawerRowText style={styles.destructive}>Delete all audio</DrawerRowText>
         </Pressable>
-        {downloads.occupied(document, choice) > 0 ? <Pressable accessibilityRole="button" onPress={deleteVoice} hitSlop={DELETE_SLOP} style={({ pressed }) => pressed && styles.pressed}>
-          <DrawerRowText style={[styles.destructive, styles.trailing]}>Delete all current voice audio</DrawerRowText>
+        {canDeleteOthers ? <Pressable accessibilityRole="button" onPress={deleteOtherVoices} hitSlop={DELETE_SLOP} style={({ pressed }) => [styles.grow, pressed && styles.pressed]}>
+          <DrawerRowText style={[styles.destructive, styles.trailing]}>Delete all other voices audio</DrawerRowText>
         </Pressable> : null}
       </View>
     </DrawerRow> : null}
@@ -381,7 +385,7 @@ const styles = StyleSheet.create({
   circle: { alignItems: 'center', borderRadius: 12, borderWidth: 1.5, height: MARKER_WIDTH, justifyContent: 'center', width: MARKER_WIDTH },
   column: { width: MARKER_WIDTH },
   destructive: { color: INK.attention },
-  // Delete all audio at the row's left, Delete all current voice audio at its right end (#306).
+  // Delete all audio at the row's left, Delete all other voices audio at its right end (#586).
   deletes: { flexDirection: 'row', gap: 16, justifyContent: 'space-between' },
   trailing: { textAlign: 'right' },
   pressed: { opacity: 0.65 },

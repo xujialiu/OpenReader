@@ -50,7 +50,7 @@ for (const kind of ["chapter", "voice"] as const) {
       await chapter(before);
       await before.saveClip("book", voice, "Hello.", clip, () => true);
       if (kind === "chapter") await catalog.beginDelete(documentKey("book"), voiceKey(voice), ["one"], []);
-      else await catalog.beginVoiceRemoval(documentKey("book"), voiceKey(voice));
+      else await catalog.beginOtherVoicesRemoval(documentKey("book"), voiceKey({ ...voice, voice: "B" }));
       const pending = catalog.pendingDeletes.bind(catalog);
       vi.spyOn(catalog, "pendingDeletes").mockImplementationOnce(async (...args) => {
         const result = await pending(...args);
@@ -211,7 +211,7 @@ it("two concurrent cleanup sweeps do not reuse each other's stale batches (#313)
     });
     const first = repository.deleteChapters("book", voice, ["one"], []);
     await removing.promise;
-    const second = repository.removeVoice("book", voice);
+    const second = repository.removeOtherVoices("book", { ...voice, voice: "B" });
     const saving = repository.saveClip("book", voice, "Hello.", clip, () => true);
     held.release();
     await Promise.all([first, second, saving]);

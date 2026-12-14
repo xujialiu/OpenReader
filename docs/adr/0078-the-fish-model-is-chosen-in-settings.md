@@ -53,15 +53,27 @@ Model row also names Fish Audio. Document-wide occupied space and Delete all
 audio remain unfiltered, so hidden audio is still removable. Their
 confirmation names every Provider, Model and Voice.
 
-Delete all current voice audio (#306) is scoped by the voice key, which carries
-the Model: `removeVoiceDownloads` drops the Document's task for that
-`narrationIdentity`, then `beginVoiceRemoval` marks every clip row of the voice
-key `deleting`, cancels its `writes` and drops its `voices` row in one
-transaction, and `cleanDeletions` removes the files and rows. It selects by
-voice rather than through `memberships`, so it reaches clips a bracket setting
-change re-keyed away from every chapter, which `beginDelete` cannot, and frees
-exactly `occupied(document, voice)`. A reply still out at the Provider is not
-saved, because `fetch` keeps a result only while its task is in `tasks`.
+### Keeping the Voice displayed in Manage (#586)
+
+Delete all other voices audio replaces the single-Voice deletion from #306.
+The kept identity comes from Manage's local choice. The Player can be using
+another Voice. The action requires an inventory with bytes outside the kept
+identity and either saved bytes or unfinished work for that identity. The
+difference between the Document total and the kept bytes includes hidden
+Models and Clips left without a chapter after a Speech Text change.
+
+The runtime retires every other Download for this Document, including those
+without saved Clips. One catalogue transaction marks Clips, cancels pending
+writes, removes saved Voice entries and Recheck holds, and commits the new
+task ownership. All four filters exclude the kept Voice key. Iterating the
+visible menu would miss hidden Models and permit partial commits. The plan,
+memberships and kept Download survive. A late response belongs to the
+retired task and cannot restore its audio. The existing bounded cleanup
+selects marked files inside the Document queue (ADR 0027).
+
+Select all still means every selectable chapter. It can leave Clips without
+current membership and chapters being written. Expanding that selection to
+whole-Voice removal would silently include unselected audio.
 
 ## Known choices are useful even when discovery cannot answer
 

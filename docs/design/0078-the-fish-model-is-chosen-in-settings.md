@@ -65,24 +65,36 @@ hierarchy to navigate inside the drawer.
 Delete selected removes the chosen chapters of the Model and Voice being
 managed. It does not remove another Model's audio.
 
-Delete all current voice audio removes everything saved for this Document in
-the Voice being managed and, for Fish Audio, its Model, and ends that Voice's
-Download of it (#306). It reaches audio no chapter can be selected for, such as
-audio saved before a bracket setting changed, so it frees exactly the space the
-page says that Voice holds. The same Voice in another Model, and every other
-Voice, keep their audio and their Downloads. Its confirmation names the Voice,
-its Provider and, for Fish Audio, its Model, with the space the deletion frees.
+Select all still selects only the chapters available for deletion. A chapter
+being written stays out of that selection. Audio that no longer matches any
+chapter after a bracket change can remain on the device.
+
+Delete all other voices audio keeps the Voice displayed in Manage and its
+Download for this Document (#586). For Fish Audio it keeps only the Model
+shown. For example, keeping Grant on s3-pro-free removes Grant on older Models
+as well as other Voices from every Provider. It also ends those Downloads,
+including paused ones and ones still waiting for their first sentence.
+Switch voice in Manage can choose what to keep without changing the Player.
+
+The action appears when there is other saved audio to delete and the Voice
+shown has saved audio or an unfinished Download. This keeps the action distinct
+from deleting everything. The confirmation names the Voice, Provider and any
+Fish Model to keep, the space to free and the Downloads that will end.
+A Reading in another Voice of this Document continues. Its confirmation warns
+that later sentences may use the network and incur charges.
+
+After confirmation the chapter selection clears and Manage stays on the kept
+Voice. A reader who has already left Manage stays on the page they chose.
 
 Delete all audio is the broadest: it deletes all Offline Narration for this
 Document, across every Provider, Model and Voice, including Models hidden by
 the current choice. Its confirmation explicitly names that scope and the space
 the deletion frees.
 
-All three deletion actions use red text and sit together near the bottom of Manage downloads. Delete selected is centered below the two whole deletions, just above the phone’s gesture area. The two whole deletions share one row: Delete all audio at
-its left, Delete all current voice audio at its right end, shown only while that
-Voice has audio. Both keep the Document and its Reading Position. Neither pauses
-a Reading playing in the Voice it deletes; its next sentences are asked of the
-Provider again.
+All three actions keep the Document and its Reading Position. They use red
+text near the bottom of Manage. Delete all audio sits at the left and Delete
+all other voices audio at the right, with Delete selected centered below.
+Delete all audio also leaves a playing Reading running.
 
 There is no new Folder audio-cleanup action and no new place to manage Downloads
 across Documents.
@@ -110,12 +122,15 @@ across Documents.
   between Models. The owner instead chose one setting and a drawer that answers
   to it, accepting the trip back to Settings to manage another Model.
 - **Making Delete all audio mean only the selected Model.** It would leave
-  hidden audio behind after an action that promises to delete it all. Delete
-  selected and Delete all current voice audio provide the narrower operations.
-- **Clearing one Voice by selecting all its chapters.** Audio saved before a
-  bracket setting changed belongs to no chapter the page lists, so it would
-  still count as that Voice's space with nothing left to select, and the only
-  way to free it would be deleting every other Voice's audio too.
+  hidden audio behind after an action that promises to delete it all.
+- **Keeping the old Delete all current voice audio button.** It could clear
+  even the audio that no chapter lists. Keeping a favourite Voice meant
+  switching to and deleting each other Voice in turn, visiting Settings for
+  each old Model. The new action does that in one step. To clear a single
+  Voice completely, including unmatched audio, it may now be necessary to
+  keep another Voice or delete all audio.
+- **Making Select all delete every Clip in the Voice.** That would delete
+  more than the selected chapters, including audio the reader cannot see.
 
 ## What it costs
 

@@ -1517,10 +1517,10 @@ function releaseOwnership(matches: (task: DownloadTask) => boolean, selected?: S
 /** Retire the work immediately, but keep its saved chapters visible until
  * SQLite accepts the removal (#486). Replacing the task also detaches late
  * replies, even if the same chapter is selected again during removal. */
-async function retireDownloads(document: string, voice?: OfflineVoice) {
+async function retireDownloads(document: string, keep?: OfflineVoice) {
   const retired = new Set<DownloadTask>();
   tasks = tasks.map((task) => {
-    if (task.document !== document || (voice && !sameVoice(task.voice, voice))) return task;
+    if (task.document !== document || (keep && sameVoice(task.voice, keep))) return task;
     const stopped: DownloadTask = { ...task, ownedChapters: ownedChapters(task), chapters: [], writing: [] };
     finishSelection(stopped);
     retired.add(stopped);
@@ -1529,17 +1529,10 @@ async function retireDownloads(document: string, voice?: OfflineVoice) {
   await persist();
   return releaseOwnership((task) => retired.has(task));
 }
-/**
- * Everything saved for `document` in one Voice and, for Fish Audio, one Model,
- * and its Download of it ended: Manage downloads' Delete all current voice
- * audio (#306). Other Voices and Models, their Downloads and the plan stay.
- */
-export async function removeVoiceDownloads(
-  document: string,
-  voice: OfflineVoice,
-): Promise<void> {
-  const commit = await retireDownloads(document, voice);
-  await (await offlineRepository()).removeVoice(document, voice, () => refresh(document), commit);
+/** Retire even Downloads with no Clips yet. The menu omits hidden Fish Models. */
+export async function removeOtherVoiceDownloads(document: string, keep: OfflineVoice): Promise<void> {
+  const commit = await retireDownloads(document, keep);
+  await (await offlineRepository()).removeOtherVoices(document, keep, () => refresh(document), commit);
   kick();
 }
 export async function removeDownloads(document: string): Promise<void> {

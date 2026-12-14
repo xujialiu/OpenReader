@@ -458,18 +458,15 @@ export class OfflineRepository {
     await hidden?.();
     await this.cleanDeletions(key);
   }
-  /**
-   * All of one voice's audio in a document, stranded Clips included (#306),
-   * hidden first and removed after, as `deleteChapters` does.
-   */
-  async removeVoice(
+  /** Preserve the plan and the exact Voice and Model displayed in Manage. */
+  async removeOtherVoices(
     document: string,
-    voice: OfflineVoice,
+    keep: OfflineVoice,
     hidden?: () => Promise<void> | void,
     commit: CommitRemoval = markOnly,
   ) {
     const key = documentKey(document);
-    await commit((tasks) => this.catalog.beginVoiceRemoval(key, voiceKey(voice), tasks));
+    await commit((tasks) => this.catalog.beginOtherVoicesRemoval(key, voiceKey(keep), tasks));
     await hidden?.();
     await this.cleanDeletions(key);
   }

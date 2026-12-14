@@ -60,9 +60,11 @@ with a `raw` call answering `null` if cleanliness matters.
 
 ## Measuring a deletion
 
-1. Navigate to Manage downloads for the large fixture BEFORE arming.
+1. Save a second Voice for the same disposable Document. Switch to that second
+   Voice in Manage before arming so the large fixture is the one to be removed.
 2. Arm the sampler (bounded), `mark before-confirm`.
-3. Touch `Delete all current voice audio`, touch the alert's Delete, then
+3. Touch `Delete all other voices audio`, check the second Voice is the one to
+   keep, touch the alert's Delete, then
    IMMEDIATELY `mark confirmed` and start the count poller in the same shell
    chain. Use `delete-count-poller.cjs`: a single process that polls on an
    interval, treats 0 deleting as terminal only AFTER positive deleting rows

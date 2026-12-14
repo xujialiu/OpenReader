@@ -177,7 +177,7 @@ for (const kind of ['cleanup', 'audit'] as const) {
             await remove(address);
             completed();
           });
-          await repository.removeVoice('book', voice);
+          await repository.removeOtherVoices('book', { ...voice, voice: 'B' });
         } else {
           const present = audioFiles.present;
           vi.spyOn(audioFiles, 'present').mockImplementation(async (audio) => {

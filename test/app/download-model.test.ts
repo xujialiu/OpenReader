@@ -18,7 +18,7 @@ const mock = vi.hoisted(() => ({
   progress: new Map<string, { count: number; complete: boolean }>(),
   toggleChapter: vi.fn((task: DownloadTask, id: string) => tapChapter(task, id, new Set())),
   planAvailable: true, requestPlan: vi.fn(), removeDownloads: vi.fn(async () => {}),
-  removeVoiceDownloads: vi.fn(async () => {}),
+  removeOtherVoiceDownloads: vi.fn(async () => {}),
 }));
 const hosts = vi.hoisted(() => async (...names: string[]) => {
   const { createElement } = await import('react');
@@ -55,8 +55,8 @@ vi.mock('../../src/offline/runtime', () => ({
     { provider: 'azure', voice: 'azure', label: 'Azure Voice' },
   ],
   occupied: (_document: string, voice?: OfflineVoice) => voice ? mock.voice : mock.document,
-  removeVoiceDownloads: mock.removeVoiceDownloads, removeDownloads: mock.removeDownloads,
-  formatBytes: (n: number) => `${n} bytes`, downloadError: () => null, downloadsReady: () => true,
+  removeOtherVoiceDownloads: mock.removeOtherVoiceDownloads, removeDownloads: mock.removeDownloads,
+  formatBytes: (n: number) => `${n} bytes`, downloadError: () => null, downloadsReady: () => true, inventoryReady: () => true,
 }));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -267,44 +267,89 @@ it('shows Provider and Model on their own row, filters saved Fish Voices, and ke
   } finally { await act(async () => view.unmount()); }
 });
 
-it('deletes all of the managed Voice\'s audio in its Model from the right of Delete all audio, and stays in Manage while anything is left (#306)', async () => {
+const otherAudio = 'Delete all other voices audio';
+
+it('keeps the Voice selected in Manage, warns about the playing Voice and clears selection (#586)', async () => {
   mock.model = 'drama-3';
-  let view!: ReactTestRenderer;
+  mock.removeOtherVoiceDownloads.mockClear();
+  const voice: OfflineVoice = { provider: 'fish', voice: 'A', label: 'Aarav' };
+  const keep = { ...voice, voice: 'B', model: mock.model, label: 'Grant' };
+  mock.saved = [keep];
+  mock.chapters = [{ id: 'a', title: 'First', depth: 0, parent: null, texts: ['Hi'] }];
+  mock.progress.set('a', { count: 1, complete: true });
   const onManage = vi.fn();
-  const render = () => createElement(DownloadContent, {
-    document: 'book', title: 'Book', voice: { provider: 'fish', voice: 'A', label: 'Aarav' },
-    place: null, manage: true, onManage, onSelectAll: vi.fn(),
+  const onVoice = vi.fn();
+  let view!: ReactTestRenderer;
+  const render = (playing: boolean) => createElement(DownloadContent, {
+    document: 'book', title: 'Book', voice, playing, place: null, manage: true, onManage, onVoice, onSelectAll: vi.fn(),
   });
-  const confirm = async () => {
-    const buttons = mock.alert.mock.lastCall?.[2] as { text: string; onPress?(): void }[];
-    await act(async () => { buttons.find((b) => b.text === 'Delete')!.onPress!(); });
-  };
-  await act(async () => { view = create(render()); });
+  const press = () => act(async () => pressable(view, otherAudio).props.onPress());
+  const buttons = () => mock.alert.mock.lastCall?.[2] as { text: string; onPress?(): void }[];
+  const checkbox = () => view.root.findByProps({ accessibilityRole: 'checkbox' });
   try {
-    // One row: Delete all audio first, the managed Voice's after it.
+    await act(async () => { view = create(render(true)); });
     const row = view.root.findAll((node) => String(node.type) === 'DrawerRow').find((node) => node.findAll((child) => child.props.children === 'Delete all audio').length)!;
-    expect(row.findAll((node) => String(node.type) === 'DrawerRowText').map((node) => node.props.children)).toEqual(['Delete all audio', 'Delete all current voice audio']);
-    await act(async () => { pressable(view, 'Delete all current voice audio').props.onPress(); });
-    expect(mock.alert).toHaveBeenLastCalledWith('Delete all current voice audio?',
-      "All saved audio for this document in Aarav (Fish Audio \u00b7 drama-3) will be deleted, freeing 10 bytes. Other voices' audio, the document and reading position will be kept.",
-      expect.any(Array));
-    // Other Voices still have audio: Manage stays open.
-    await confirm();
-    expect(mock.removeVoiceDownloads).toHaveBeenLastCalledWith('book', expect.objectContaining({ provider: 'fish', voice: 'A', model: 'drama-3' }));
+    expect(row.findAll((node) => String(node.type) === 'DrawerRowText').map((node) => node.props.children)).toEqual(['Delete all audio', otherAudio]);
+    await press();
+    expect(mock.alert.mock.lastCall?.[1]).not.toContain('charges');
+    expect(buttons()[0].text).toBe('Cancel');
+    expect(mock.removeOtherVoiceDownloads).not.toHaveBeenCalled();
+    await act(async () => switchVoice(view).props.onChoose('fish/B'));
+    await act(async () => checkbox().props.onPress());
+    expect(checkbox().props.accessibilityState.checked).toBe(true);
+    await act(async () => view.update(render(false)));
+    await press();
+    const message = 'Keep Grant (Fish Audio · drama-3). Delete all other saved audio for this document and stop all other downloads for it, freeing 20 bytes.';
+    expect(mock.alert).toHaveBeenLastCalledWith(otherAudio + '?', message, expect.any(Array));
+    await act(async () => view.update(render(true)));
+    await press();
+    expect(mock.alert.mock.lastCall?.[1]).toBe(message + ' Playback will continue. New speech requests may use the network and incur charges.');
+    await act(async () => buttons().find((b) => b.text === 'Delete')!.onPress!());
+    expect(mock.removeOtherVoiceDownloads).toHaveBeenCalledExactlyOnceWith('book', keep);
+    expect(onVoice).not.toHaveBeenCalled();
     expect(onManage).not.toHaveBeenCalled();
-    // Nothing left anywhere: back to Download.
-    await act(async () => { pressable(view, 'Delete all current voice audio').props.onPress(); });
-    mock.document = 0;
-    await confirm();
-    expect(onManage).toHaveBeenLastCalledWith(false);
-    // A Voice with nothing saved is offered no delete of its own.
-    mock.document = 30;
-    mock.voice = 0;
-    await act(async () => { view.update(render()); });
-    expect(pressable(view, 'Delete all audio')).toBeDefined();
-    expect(pressable(view, 'Delete all current voice audio')).toBeUndefined();
+    expect(checkbox().props.accessibilityState.checked).toBe(false);
+    expect(switchVoice(view)).toBeUndefined();
+    expect(view.root.findAll((node) => String(node.type) === 'Text').map((node) => [node.props.children].flat().join(''))).toContain('Voice · Grant');
   } finally {
-    mock.document = 30;
+    mock.saved = null;
+    mock.chapters = [];
+    mock.progress.clear();
+    await act(async () => view.unmount());
+  }
+});
+
+it('requires something to keep and other saved audio, including audio outside the menu (#586)', async () => {
+  const voice: OfflineVoice = { provider: 'azure', voice: 'v', label: 'Voice' };
+  const render = () => createElement(DownloadContent, {
+    document: 'book', title: 'Book', voice, place: null, manage: true, onManage: vi.fn(), onSelectAll: vi.fn(),
+  });
+  let view!: ReactTestRenderer;
+  mock.saved = [];
+  mock.voice = 0;
+  try {
+    await act(async () => { view = create(render()); });
+    expect(pressable(view, 'Delete all audio')).toBeDefined();
+    expect(pressable(view, otherAudio)).toBeUndefined();
+    mock.tasks = [{ document: 'book', id: 'v', voice, state: 'queued', error: null, chapters: ['a'], failed: [] }];
+    await act(async () => view.update(render()));
+    expect(pressable(view, otherAudio)).toBeDefined();
+    await act(async () => pressable(view, otherAudio).props.onPress());
+    expect(mock.alert.mock.lastCall?.[1]).toContain('Keep Voice (Azure).');
+    expect(mock.alert.mock.lastCall?.[1]).toContain('30 bytes');
+    mock.tasks[0].state = 'done';
+    await act(async () => view.update(render()));
+    expect(pressable(view, otherAudio)).toBeUndefined();
+    mock.voice = mock.document;
+    mock.tasks[0] = { ...mock.tasks[0], state: 'paused', voice: { ...voice, voice: 'other' } };
+    await act(async () => view.update(render()));
+    expect(pressable(view, otherAudio)).toBeUndefined();
+    mock.voice = 10;
+    await act(async () => view.update(render()));
+    expect(pressable(view, otherAudio)).toBeDefined();
+  } finally {
+    mock.tasks = [];
+    mock.saved = null;
     mock.voice = 10;
     await act(async () => view.unmount());
   }

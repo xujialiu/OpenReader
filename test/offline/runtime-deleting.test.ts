@@ -676,7 +676,7 @@ it('does not finish a newer selection with a stopped-task read started before it
   expect(mock.asked).toEqual(['New.']);
 });
 
-/** #306: Delete all current voice audio, which takes one Voice's audio and leaves the rest. */
+/** The Voice selected in Manage. The original Download belongs to George. */
 const other = { provider: 'speechify' as const, voice: 'en-US/kristy', label: 'Kristy' };
 /** Rows and files of every clip one Voice has in the book. */
 const clipsOf = (v: typeof voice) => {
@@ -685,7 +685,7 @@ const clipsOf = (v: typeof voice) => {
   return { rows, files: [...disk.values()].filter((a) => a.voice === key).length };
 };
 
-it('deletes all of one Voice\'s audio, stranded Clips included, and leaves another Voice\'s audio and Download running (#306)', async () => {
+it('keeps the managed Voice downloading and removes the other Voice including stranded Clips (#586)', async () => {
   await open([{ id: 'one', texts: lines('One', 4) }, { id: 'two', texts: lines('Two', 4) }]);
   // Audio saved under an old bracket setting: no chapter names it, yet it is the Voice's.
   const repository = mock.repository as OfflineRepository;
@@ -701,7 +701,7 @@ it('deletes all of one Voice\'s audio, stranded Clips included, and leaves anoth
   expect(clipsOf(voice)).toEqual({ rows: 9, files: 9 });
   expect(runtime.occupied('book', voice)).toBe(27);
 
-  await runtime.removeVoiceDownloads('book', voice);
+  await runtime.removeOtherVoiceDownloads('book', other);
   expect(clipsOf(voice)).toEqual({ rows: 0, files: 0 });
   expect(runtime.occupied('book', voice)).toBe(0);
   expect(await shown()).toEqual({ counts: { one: 0, two: 0 }, downloaded: [], manage: [], files: 4 });
@@ -721,7 +721,7 @@ it('keeps no answer still out at the Provider for a Voice whose audio was all de
   mock.hold = true;
   runtime.enqueue('book', voice, ['one']);
   await answerUntil(async () => (await savedOf('one')) >= 6);
-  await runtime.removeVoiceDownloads('book', voice);
+  await runtime.removeOtherVoiceDownloads('book', other);
   answerAll();
   expect(await shown()).toEqual({ counts: { one: 0 }, downloaded: [], manage: [], files: 0 });
   expect(db.prepare('SELECT COUNT(*) AS n FROM clips').get()).toEqual({ n: 0 });
@@ -733,7 +733,7 @@ it.each(['voice', 'document'] as const)('retains ownership when SQLite refuses a
   await open([{ id: 'one', texts: ['Saved.'] }]);
   await runtime.startDownload('book', voice, ['one']);
   await vi.waitFor(() => expect(runtime.downloadTasks('book')[0]?.state).toBe('done'));
-  const remove = () => scope === 'voice' ? runtime.removeVoiceDownloads('book', voice) : runtime.removeDownloads('book');
+  const remove = () => scope === 'voice' ? runtime.removeOtherVoiceDownloads('book', other) : runtime.removeDownloads('book');
   db.exec(`CREATE TRIGGER refuse BEFORE UPDATE OF state ON clips WHEN NEW.state='deleting'
     BEGIN SELECT RAISE(ABORT, 'Removal refused'); END`);
   await expect(remove()).rejects.toThrow('Removal refused');
@@ -754,8 +754,8 @@ it('keeps saved Clips and ignores late replies after a refused Voice deletion (#
   await runtime.startDownload('book', voice, ['one']);
   await answerUntil(async () => (await savedOf('one')) === 1);
   const { catalog } = mock.repository as OfflineRepository;
-  vi.spyOn(catalog, 'beginVoiceRemoval').mockRejectedValueOnce(new Error('Removal refused'));
-  await expect(runtime.removeVoiceDownloads('book', voice)).rejects.toThrow('Removal refused');
+  vi.spyOn(catalog, 'beginOtherVoicesRemoval').mockRejectedValueOnce(new Error('Removal refused'));
+  await expect(runtime.removeOtherVoiceDownloads('book', other)).rejects.toThrow('Removal refused');
   const sent = [...mock.asked];
   mock.hold = false;
   answerAll();
@@ -771,7 +771,7 @@ it('drops ownership once deletion is marked even if removing the files fails (#4
   await vi.waitFor(() => expect(runtime.downloadTasks('book')[0]?.state).toBe('done'));
   const removal = vi.spyOn(files, 'remove').mockRejectedValueOnce(new Error('Cleanup interrupted'));
   try {
-    await expect(runtime.removeVoiceDownloads('book', voice)).rejects.toThrow('Cleanup interrupted');
+    await expect(runtime.removeOtherVoiceDownloads('book', other)).rejects.toThrow('Cleanup interrupted');
     expect(runtime.downloadTasks('book')).toEqual([]);
     expect(await (mock.repository as OfflineRepository).tasks()).toEqual([]);
     expect(await shown()).toMatchObject({ manage: [], files: 1 });
@@ -795,13 +795,13 @@ it.each(['chapter', 'voice', 'document'] as const)('commits ownership with a %s 
     throw new Error('Stopped after mark');
   };
   const chapter = catalog.beginDelete.bind(catalog);
-  const person = catalog.beginVoiceRemoval.bind(catalog);
+  const person = catalog.beginOtherVoicesRemoval.bind(catalog);
   const document = catalog.removeDocument.bind(catalog);
   vi.spyOn(catalog, 'beginDelete').mockImplementationOnce((...args) => interrupt(chapter(...args)));
-  vi.spyOn(catalog, 'beginVoiceRemoval').mockImplementationOnce((...args) => interrupt(person(...args)));
+  vi.spyOn(catalog, 'beginOtherVoicesRemoval').mockImplementationOnce((...args) => interrupt(person(...args)));
   vi.spyOn(catalog, 'removeDocument').mockImplementationOnce((...args) => interrupt(document(...args)));
   const removal = scope === 'chapter' ? runtime.deleteDownloaded('book', voice, ['a'])
-    : scope === 'voice' ? runtime.removeVoiceDownloads('book', voice) : runtime.removeDownloads('book');
+    : scope === 'voice' ? runtime.removeOtherVoiceDownloads('book', other) : runtime.removeDownloads('book');
   await expect(removal).rejects.toThrow('Stopped after mark');
   const repository = new OfflineRepository(catalog, files);
   mock.repository = repository;

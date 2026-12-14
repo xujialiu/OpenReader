@@ -114,7 +114,7 @@ it.each(['readClip', 'hasClip'] as const)('a delayed %s reuses a replacement Cli
     });
     const pending = repository[operation]('book', voice, 'Hi');
     await listed.promise;
-    await repository.removeVoice('book', voice);
+    await repository.removeOtherVoices('book', { ...voice, voice: 'B' });
     expect(await repository.saveClip('book', voice, 'Hi', replacement, () => true)).toBe(true);
     release.resolve();
     const result = await pending;
@@ -130,7 +130,7 @@ it('leaves a concurrent deletion to cleanup when a Clip appears missing (#519)',
   const repository = new OfflineRepository(catalog, audioFiles);
   const a = address();
   const check = vi.spyOn(audioFiles, 'present').mockImplementationOnce(async () => {
-    await catalog.beginVoiceRemoval(a.document, a.voice);
+    await catalog.beginOtherVoicesRemoval(a.document, voiceKey({ ...voice, voice: 'B' }));
     return false;
   });
   try {
@@ -160,7 +160,7 @@ it.each(['read', 'download', 'inventory', 'cancel'] as const)(
     const { writer, catalog, close } = await pendingClip();
     try {
       if (action === 'cancel') {
-        await writer.removeVoice('book', voice);
+        await writer.removeOtherVoices('book', { ...voice, voice: 'B' });
         expect((await writer.readClip('book', voice, 'Hi')).clip).toBeNull();
         expect(fake.files.size).toBe(0);
       } else {
@@ -281,7 +281,7 @@ it.each(['read', 'download', 'cancel'] as const)('keeps an unreadable write pend
     expect(await repository.hasClip('other', voice, 'Hi')).toBe(true);
     await expect(repository.hasClip('book', voice, 'Hi')).rejects.toThrow('Read refused');
     expect(await catalog.pendingWrites()).toHaveLength(1);
-    if (action === 'cancel') await repository.removeVoice('book', voice);
+    if (action === 'cancel') await repository.removeOtherVoices('book', { ...voice, voice: 'B' });
     read.mockRestore();
     if (action === 'download') expect(await repository.hasClip('book', voice, 'Hi')).toBe(true);
     const saved = await repository.readClip('book', voice, 'Hi');

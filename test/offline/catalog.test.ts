@@ -43,6 +43,25 @@ async function prepare(
     await store.saveSection(document, section, [chapters[section]]);
 }
 
+it("cancels only other Voices' writes and clears only their Recheck holds in this Document (#586)", async () => {
+  const { catalog: store, connection, close } = testCatalog();
+  closers.push(close);
+  await store.initialize();
+  for (const [document, voice] of [["book", "keep"], ["book", "old"], ["other", "old"]]) {
+    await store.beginWrite(document, voice, "pending");
+    await connection.runAsync("INSERT INTO recheck_holds VALUES(?,?,?)", document, voice, "one");
+  }
+  await store.beginOtherVoicesRemoval("book", "keep");
+  expect(await store.pendingWrites()).toEqual(expect.arrayContaining([
+    expect.objectContaining({ document: "book", voice: "keep", cancelled: 0 }),
+    expect.objectContaining({ document: "book", voice: "old", cancelled: 1 }),
+    expect.objectContaining({ document: "other", voice: "old", cancelled: 0 }),
+  ]));
+  expect(await store.recheckHolds("book", "keep")).toEqual(["one"]);
+  expect(await store.recheckHolds("book", "old")).toEqual([]);
+  expect(await store.recheckHolds("other", "old")).toEqual(["one"]);
+});
+
 it("answers saved voice availability and size independently of the planned text", async () => {
   const store = catalog();
   await store.initialize();

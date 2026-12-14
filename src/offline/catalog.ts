@@ -351,31 +351,15 @@ export class OfflineCatalog {
         AND chapter IN(SELECT value FROM json_each(?))`, document, voice, JSON.stringify(selected));
     });
   }
-  /**
-   * Every Clip of `voice` in `document` stops being offered, with any write of
-   * it still under way, in one transaction (#306). It reaches the Clips no
-   * chapter's membership names any more, those a bracket setting change left
-   * behind, which `beginDelete` cannot. The voice's own row goes too: nothing
-   * of it is left to name, and a later save records it again.
-   */
-  async beginVoiceRemoval(document: string, voice: string, tasks?: DownloadTask[]) {
+  /** Include hidden Models and Clips no longer linked to a chapter. Commit
+   * all other Voices together, without enumerating the drawer's choices. */
+  async beginOtherVoicesRemoval(document: string, keep: string, tasks?: DownloadTask[]) {
     await this.markRemoval(tasks, async (tx) => {
-      await tx.runAsync(
-        "UPDATE clips SET state='deleting' WHERE document=? AND voice=?",
-        document,
-        voice,
-      );
-      await tx.runAsync(
-        "UPDATE writes SET cancelled=1 WHERE document=? AND voice=?",
-        document,
-        voice,
-      );
-      await tx.runAsync('DELETE FROM recheck_holds WHERE document=? AND voice=?', document, voice);
-      await tx.runAsync(
-        "DELETE FROM voices WHERE document=? AND key=?",
-        document,
-        voice,
-      );
+      const filter = "WHERE document=? AND voice<>?";
+      await tx.runAsync(`UPDATE clips SET state='deleting' ${filter}`, document, keep);
+      await tx.runAsync(`UPDATE writes SET cancelled=1 ${filter}`, document, keep);
+      await tx.runAsync(`DELETE FROM recheck_holds ${filter}`, document, keep);
+      await tx.runAsync("DELETE FROM voices WHERE document=? AND key<>?", document, keep);
     });
   }
   async deletionDocuments(): Promise<string[]> {
