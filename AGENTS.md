@@ -2,7 +2,9 @@
 
 Read the exact versioned docs at https://docs.expo.dev/versions/v58.0.0/ before writing any code.
 
-# Asking the owner
+# Communicating with the owner
+
+In all replies, questions and options, keep proper names, domain terms and UI labels in their original language and spelling (for example, `Voice sources`). Translate them only when the owner asks.
 
 Put each decision that is the owner's — a choice in a grilling round, a batch's acceptance, a finding that changes the plan — to them as a question they answer by choosing, through the harness's question tool (`AskUserQuestion` in Claude Code), with the recommended option first. The reasoning goes in the reply above the question. A custom answer is the decision it states, and it often differs from every option offered.
 
