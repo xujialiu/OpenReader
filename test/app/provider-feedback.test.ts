@@ -9,6 +9,7 @@ import { DEFAULT_SETTINGS, type AppSettings } from '../../src/app/settings';
 const store = vi.hoisted(() => ({
   settings: null as unknown as AppSettings, key: '', refuseHeaders: false, test: vi.fn(),
 }));
+vi.mock('../../src/app/reading-host', () => ({ useHeldReading: () => ({ current: null }) }));
 vi.mock('@react-navigation/native', () => ({ useFocusEffect: () => {} }));
 vi.mock('../../src/app/routes', () => ({ useShell: () => ({
   settings: store.settings,

@@ -14,6 +14,7 @@ import { VoiceSheet } from '../../src/app/voice-sheet';
  * double mounts its content only while it is up.
  */
 const disk = vi.hoisted(() => new Map<string, string>());
+vi.mock('../../src/app/use-fish-models', () => ({ useFishModels: () => ({ choices: [], failed: false }) }));
 vi.mock('expo-file-system', () => ({ Paths: { document: 'test' }, File: class {
   constructor(_d: string, private name: string) {}
   get exists() { return disk.has(this.name); }

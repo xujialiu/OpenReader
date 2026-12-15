@@ -1,5 +1,5 @@
 /**
- * Configure while disabled; enablement locks fields. Credentials autosave only to the Keychain.
+ * Enablement locks credentials and Voice sources. The Fish Model stays adjustable. Credentials autosave only to the Keychain.
  *
  * Laid out as design 0041 lays out every setting that freezes others: the switch
  * first, its label fixed at `Enabled` with what is happening now on the line
@@ -12,11 +12,12 @@
 import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import type { ProviderId } from '../core/providers/types';
-import { fishModelLabel, fishModels, sharedFishModels, type FishSpeechModel } from '../core/providers/fish-models';
+import { useFishModels } from './use-fish-models';
+import { useHeldReading } from './reading-host';
 import { ActionRow, FieldRow, Footnote, HeaderButton, SettingsGroup, SettingsPage, SwitchRow, TextRow, ValueRow, type Choice } from './controls';
 import type { ScreenProps } from './routes';
 import { useShell } from './routes';
-import { hasProviderAddress, headersAreOffered, keyIsOffered, providerDeps, PROVIDER_LABELS, SENTENCES_AT_ONCE, type AppSettings } from './settings';
+import { hasProviderAddress, headersAreOffered, keyIsOffered, PROVIDER_LABELS, SENTENCES_AT_ONCE, type AppSettings } from './settings';
 import { useProviderKey, useGatewayHeaders, type ProviderSecret } from './use-provider-secrets';
 import { useSecretInput } from './use-secret-input';
 import { useProviderConnection } from './use-provider-connection';
@@ -60,24 +61,22 @@ export function ProviderScreen({ route, navigation }: ScreenProps<'Provider'>) {
   // The first edit can recover settings that were unreadable at startup (#558).
   const editConfiguration = (edit: (previous: AppSettings) => AppSettings) =>
     setSettings((previous) => previous.enabledProviders.includes(id) ? previous : edit(previous));
-  const [discoveredModels, setDiscoveredModels] = useState<readonly FishSpeechModel[]>([]);
-  const [modelError, setModelError] = useState<string | null>(null);
-  const [modelProvider, setModelProvider] = useState(id);
-  // A new visit starts without the previous visit's failure, before children commit.
-  if (modelProvider !== id) {
-    setModelProvider(id);
-    setModelError(null);
-  }
-  useEffect(() => {
-    if (id !== 'fish') return;
-    let active = true;
-    void sharedFishModels.load(providerDeps.fetch).then(
-      (models) => { if (active) setDiscoveredModels(models); },
-      () => { if (active) setModelError('Additional Models could not be loaded. Reopen this page to try again.'); },
-    );
-    return () => { active = false; };
-  }, [id]);
-  const modelChoices = fishModels(discoveredModels, settings.fish.model).map((model) => ({ value: model.id, label: fishModelLabel(model) }));
+  const reading = useHeldReading();
+  const models = useFishModels(id === 'fish', settings.fish.model);
+  const [requestedModel, setRequestedModel] = useState<string | null>(null);
+  const pendingModel = reading.current?.pendingModel;
+  const modelError = requestedModel && requestedModel !== settings.fish.model ? reading.current?.voiceError : null;
+  const chooseModel = (model: string) => {
+    if (checkingUnavailable) return;
+    connection.clearNote();
+    setRequestedModel(model);
+    if (connection.enabled && settings.provider === 'fish' && reading.current?.opened) {
+      reading.chooseVoice('fish', settings.voice, model);
+      return;
+    }
+    setSettings((previous) => previous.enabledProviders.includes('fish') !== connection.enabled ? previous
+      : { ...previous, fish: { ...previous.fish, model } });
+  };
   const [secretErrors, setSecretErrors] = useState<Readonly<Record<string, string | null>>>({});
   const reportSecretError = useCallback((label: string, error: string | null) => {
     setSecretErrors((was) => (was[label] ?? null) === error ? was : { ...was, [label]: error });
@@ -92,13 +91,16 @@ export function ProviderScreen({ route, navigation }: ScreenProps<'Provider'>) {
       ? <Footnote attention={connection.note !== 'Connection successful'}>{connection.note}</Footnote> : undefined}>
       <SwitchRow label="Enabled" accessibilityLabel={`Enable ${PROVIDER_LABELS[id]}`} value={connection.enabled}
         disabled={checkingUnavailable} onChange={connection.toggle}
-        note={connection.busy ? 'Testing…' : connection.enabled ? 'Turn off to edit.' : undefined} />
+        note={connection.busy ? 'Testing…' : connection.enabled
+          ? id === 'fish' ? 'Turn off to edit the API key or Voice sources.' : 'Turn off to edit.'
+          : undefined} />
       <ActionRow label="Test connection" disabled={checkingUnavailable} onPress={() => void connection.test()} />
     </SettingsGroup>
     <SettingsGroup footer={<>
       {failures.map((line) => <Footnote key={line} attention>{line}</Footnote>)}
       {id === 'fish' ? <>
         <Footnote>Fish Audio determines the free Model’s availability and terms. It retains your text and has no speed guarantee. Paid Models use your Fish Audio credit.</Footnote>
+        {models.failed ? <Footnote attention>Additional Models could not be loaded. Reopen this page to try again.</Footnote> : null}
         {modelError ? <Footnote attention>{modelError}</Footnote> : null}
       </> : null}
     </>}>
@@ -109,8 +111,8 @@ export function ProviderScreen({ route, navigation }: ScreenProps<'Provider'>) {
         onChangeText={(accountId) => editConfiguration((previous) => ({ ...previous, cloudflare: { accountId } }))} /> : null}
       {keyIsOffered(id) ? <SecretField key={`${id}:key`} id={id} label={id === 'cloudflare' ? 'API Token' : 'API key'} secret={key} locked={locked}
         placeholder="Not set" onEdit={connection.clearNote} onError={reportSecretError} /> : null}
-      {id === 'fish' ? <ValueRow label="Model" choices={modelChoices} chosen={settings.fish.model} disabled={locked}
-        onChoose={(model) => editConfiguration((previous) => ({ ...previous, fish: { ...previous.fish, model } }))} /> : null}
+      {id === 'fish' ? <ValueRow label="Model" choices={models.choices} chosen={pendingModel ?? settings.fish.model}
+        disabled={checkingUnavailable} onChoose={chooseModel} /> : null}
       {id === 'azure' ? <FieldRow label="Region" value={settings.azure.region} editable={!locked} placeholder="eastasia"
         onChangeText={(region) => editConfiguration((previous) => ({ ...previous, azure: { region } }))} /> : null}
       {id === 'openai-official' || id === 'compatible' ? <FieldRow label="Model" value={model} editable={!locked}

@@ -14,11 +14,11 @@
  * and the design file carries the argument; it is not to be re-litigated by adding
  * the greyed-out rows back.
  *
- * ## Three levels, three menus, and the middle one is always there
+ * ## Fish Audio adds a Model menu immediately after Provider
  *
- * Provider, then Language, then Voice, each a row that opens the system's menu
+ * Provider, optional Model, Language and Voice each open the system's menu
  * (#232). Two Providers have no locale — OpenAI and an OpenAI Compatible server
- * report `mul` for every Voice — and for those the middle level is **one entry
+ * report `mul` for every Voice — and for those Language has **one entry
  * reading "Multilingual"** rather than being skipped, so that choosing a Voice
  * is the same act whoever is speaking (`voices.ts` is the grouping, the names
  * and the order, and the argument for each).
@@ -38,6 +38,7 @@ import type { ProviderId } from '../core/providers/types';
 
 import { Drawer, DrawerFooter, DrawerMenuRow } from './drawer';
 import { PROVIDER_LABELS, type AppSettings } from './settings';
+import { useFishModels } from './use-fish-models';
 import type { VoiceLists } from './use-voices';
 import { levelOfVoice, voiceLevels } from './voices';
 
@@ -46,10 +47,10 @@ export interface VoiceSheetProps {
   onClose(): void;
   settings: AppSettings;
   lists: VoiceLists;
-  pending?: { provider: ProviderId; voice: string } | null;
+  pending?: { provider: ProviderId; voice: string; fishModel?: string } | null;
   error?: string | null;
   /** Read with this Provider and this Voice. Both at once: a Voice belongs to exactly one Provider (CONTEXT.md). */
-  onChoose(provider: ProviderId, voice: string): void;
+  onChoose(provider: ProviderId, voice: string, fishModel?: string): void;
 }
 
 /**
@@ -68,7 +69,7 @@ export function VoiceSheet({ visible, onClose, ...props }: VoiceSheetProps) {
 }
 
 /**
- * Three menu rows, Provider, Language and Voice, each the system's menu (ADR
+ * Each row opens the system's menu (ADR
  * 0035); what is said about them is the footer under them (#117). Provider and
  * Language replaced a row of Providers that wrapped and a row of locales that
  * scrolled sideways (#117); Voice replaced a plain list of the Language's Voices
@@ -80,6 +81,13 @@ function VoicePicker({ settings, lists, onChoose, pending, error }: Omit<VoiceSh
   /** Which locale is open. Null means none has been chosen yet, and the Voice in use decides. */
   const [locale, setLocale] = useState<string | null>(null);
 
+  // Browsing Fish from another Provider cannot commit a change or pause a Download.
+  const [draft, setDraft] = useState<string | null>(null);
+  const fish = looking === 'fish' && lists.enabled.includes('fish');
+  const models = useFishModels(fish, settings.fish.model);
+  const pendingModel = pending?.provider === 'fish' ? pending.fishModel : undefined;
+  const model = pendingModel ?? draft ?? settings.fish.model;
+  const changingModelOnly = !!pendingModel && settings.provider === 'fish' && pending?.voice === settings.voice;
   const voices = lists.enabled?.includes(looking) ? lists.voicesOf(looking) : null;
   const levels = useMemo(() => voiceLevels(voices ?? []), [voices]);
   const inUse = looking === settings.provider ? levelOfVoice(levels, settings.voice) : null;
@@ -132,12 +140,22 @@ function VoicePicker({ settings, lists, onChoose, pending, error }: Omit<VoiceSh
             choices={enabled.map((provider) => ({ value: provider, label: PROVIDER_LABELS[provider] }))}
             chosen={looking}
             onChoose={(provider) => {
+              if (provider !== looking) setDraft(null);
               setLooking(provider);
               setLocale(null);
               // Only reselecting the same Provider skips the effect above.
               if (provider === looking && !lists.voicesOf(provider)?.length) lists.ask(provider);
             }}
           />
+          {fish ? (
+            <DrawerMenuRow label="Model" choices={models.choices} chosen={model} busy={changingModelOnly}
+              onChoose={(next) => {
+                // A Voice already requested is the target even while the old one reads on.
+                if (pending?.provider === 'fish') onChoose('fish', pending.voice, next);
+                else if (settings.provider === 'fish') onChoose('fish', settings.voice, next);
+                else setDraft(next);
+              }} />
+          ) : null}
           {levels.length > 0 && open !== null ? (
             <DrawerMenuRow
               label="Language"
@@ -158,8 +176,12 @@ function VoicePicker({ settings, lists, onChoose, pending, error }: Omit<VoiceSh
               label="Voice"
               choices={voiceChoices}
               chosen={waiting && pending ? pending.voice : looking === settings.provider ? settings.voice : ''}
-              busy={waiting}
-              onChoose={(voice) => onChoose(looking, voice)}
+              busy={waiting && !changingModelOnly}
+              onChoose={(voice) => {
+                if (fish && model !== settings.fish.model) onChoose('fish', voice, model);
+                else onChoose(looking, voice);
+                setDraft(null);
+              }}
             />
           ) : null}
           {lists.asking(looking) ? <DrawerFooter>Asking {PROVIDER_LABELS[looking]} for its Voices…</DrawerFooter> : null}
@@ -168,6 +190,7 @@ function VoicePicker({ settings, lists, onChoose, pending, error }: Omit<VoiceSh
         <DrawerFooter attention>Enable a provider in Settings to choose a voice.</DrawerFooter>
       )}
 
+      {models.failed ? <DrawerFooter attention>Additional Models could not be loaded. Reopen Voice to try again.</DrawerFooter> : null}
       {note ? <DrawerFooter attention>{note}</DrawerFooter> : null}
       {error ? <DrawerFooter attention>{error}</DrawerFooter> : null}
     </>

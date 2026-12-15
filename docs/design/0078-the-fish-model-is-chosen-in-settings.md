@@ -1,5 +1,9 @@
 # The Fish Model is chosen in Settings
 
+_[Decision 0100](0100-choosing-a-model-in-the-voice-drawer.md) adds the
+same Model choice to the Voice drawer. Where this decision describes a
+return to Settings to switch Models, either place now serves that purpose._
+
 The agreed product scope for [issue 229](https://github.com/xujialiu/OpenReader/issues/229),
 following the final choices in
 [Zotero-OpenReader's request](https://github.com/xujialiu/Zotero-OpenReader/issues/182).

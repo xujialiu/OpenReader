@@ -37,7 +37,7 @@ import { debugLog, shortId } from '../debug/debug-log';
 import { prioritizeRecheck, setReadingPlays } from '../offline/runtime';
 
 import { openDocument, type OpenDocument } from './document';
-import { ReadingView, type SamplePage } from './reading-view';
+import { ReadingView, type ReadingViewProps, type SamplePage } from './reading-view';
 import { useShell } from './routes';
 import { selectSavedVoice, selectVoice } from './settings';
 import { samePlace } from './sync-items';
@@ -54,6 +54,8 @@ export interface HeldReading {
   note: string | null;
   playing: boolean;
   buffering: boolean;
+  pendingModel?: string;
+  voiceError?: string | null;
   /** Whether the player is shown in full, and the navigation bar with it (#67). */
   chrome: boolean;
   /** The speech cursor, even when the page is being browsed elsewhere. */
@@ -85,7 +87,7 @@ export interface ReadingHandle {
    * a playing Reading as disabling its Provider would; the next Play reads what
    * is saved in it and stops at the first sentence that is not.
    */
-  chooseVoice(provider: ProviderId, voice: string): void;
+  chooseVoice: ReadingViewProps['onVoice'];
 }
 
 const ReadingContext = createContext<ReadingHandle | null>(null);
@@ -118,7 +120,7 @@ export function ReadingHost({ children }: { children: ReactNode }) {
    * just started has said nothing yet, and the one before it was unmounted with
    * its last word still here.
    */
-  const [live, setLive] = useState<Pick<HeldReading, 'playing' | 'buffering' | 'chrome' | 'place' | 'samplePage'> & { id: DocumentId | null }>(
+  const [live, setLive] = useState<Pick<HeldReading, 'playing' | 'buffering' | 'chrome' | 'place' | 'samplePage' | 'pendingModel' | 'voiceError'> & { id: DocumentId | null }>(
     { id: null, playing: false, buffering: false, chrome: true, place: null },
   );
   const [barHeight, setBarHeight] = useState(0);
@@ -238,20 +240,21 @@ export function ReadingHost({ children }: { children: ReactNode }) {
 
   /** The one Voice, for every Document (ADR 0089). */
   const setVoice = useCallback(
-    (provider: ProviderId, voice: string) => setSettings((previous) => selectVoice(previous, provider, voice)),
+    (provider: ProviderId, voice: string, fishModel?: string) => setSettings((previous) => selectVoice(previous, provider, voice, fishModel)),
     [setSettings],
   );
   /** The mounted view's handover, while there is one (`ReadingHandle.chooseVoice`). */
-  const chooserRef = useRef<((provider: ProviderId, voice: string) => void) | null>(null);
-  const onVoiceChooser = useCallback((choose: ((provider: ProviderId, voice: string) => void) | null) => {
+  const chooserRef = useRef<ReadingViewProps['onVoice'] | null>(null);
+  const onVoiceChooser = useCallback((choose: ReadingViewProps['onVoice'] | null) => {
     chooserRef.current = choose;
   }, []);
   const chooseVoice = useCallback(
-    (provider: ProviderId, voice: string) => {
-      if (settings.enabledProviders.includes(provider) && chooserRef.current) chooserRef.current(provider, voice);
+    (provider: ProviderId, voice: string, fishModel?: string) => {
+      if (settings.enabledProviders.includes(provider) && chooserRef.current) chooserRef.current(provider, voice, fishModel);
+      else if (fishModel) setVoice(provider, voice, fishModel);
       else setSettings((previous) => selectSavedVoice(previous, provider, voice));
     },
-    [settings.enabledProviders, setSettings],
+    [settings.enabledProviders, setSettings, setVoice],
   );
   const setRate = useCallback((rate: number) => setSettings((previous) => ({ ...previous, rate })), [setSettings]);
   /**
@@ -284,12 +287,13 @@ export function ReadingHost({ children }: { children: ReactNode }) {
     [openedId],
   );
   const onState = useCallback(
-    (playing: boolean, buffering: boolean) =>
-      setLive((was) =>
-        was.id === openedId
-          ? (was.playing === playing && was.buffering === buffering ? was : { ...was, playing, buffering })
-          : { id: openedId, playing, buffering, chrome: true, place: null },
-      ),
+    (playing: boolean, buffering: boolean, pendingModel?: string, voiceError?: string | null) =>
+      setLive((was) => {
+        const status = { playing, buffering, pendingModel, voiceError };
+        if (was.id !== openedId) return { id: openedId, ...status, chrome: true, place: null };
+        return was.playing === playing && was.buffering === buffering && was.pendingModel === pendingModel && was.voiceError === voiceError
+          ? was : { ...was, ...status };
+      }),
     [openedId],
   );
 
@@ -304,6 +308,8 @@ export function ReadingHost({ children }: { children: ReactNode }) {
             note: held.note,
             playing: mine && live.playing,
             buffering: mine && live.buffering,
+            pendingModel: mine ? live.pendingModel : undefined,
+            voiceError: mine ? live.voiceError : null,
             chrome: mine ? live.chrome : true,
             place: mine ? live.place : null,
             samplePage: mine && held.shown ? live.samplePage : undefined,

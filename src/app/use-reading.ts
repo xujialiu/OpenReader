@@ -87,6 +87,7 @@ import {
 import {
   DisabledProviderError,
   engineIdentity,
+  selectVoice,
   readiness,
   readinessRefusal,
   resolveTheme,
@@ -120,7 +121,7 @@ export type StopRequest = { kind: 'sentence' } | { kind: 'chapter'; rows: readon
 export interface ReadingStatus {
   playing: boolean;
   buffering: boolean;
-  pendingVoice: { provider: ProviderId; voice: string } | null;
+  pendingVoice: { provider: ProviderId; voice: string; fishModel?: string } | null;
   voiceError: string | null;
   /** The Utterance the Clip now playing speaks, or null before the first one. */
   utterance: number | null;
@@ -243,7 +244,7 @@ export interface Reading {
    */
   carryOn(): void;
   pause(): void;
-  chooseVoice(provider: ProviderId, voice: string, selected: () => void): void;
+  chooseVoice(provider: ProviderId, voice: string, selected: () => void, fishModel?: string): void;
   /**
    * Read from this Utterance (ADR 0020).
    *
@@ -444,6 +445,7 @@ export function useReading(
   const pendingChoice = useRef<{
     provider: ProviderId;
     voice: string;
+    fishModel?: string;
     selected(): void;
     prepare(): void;
   } | null>(null);
@@ -1879,8 +1881,9 @@ export function useReading(
     setStatus((was) => ({ ...was, playing: false, buffering: false, seeking: false }));
   }, [cancelPendingSkip, retirePlay]);
 
-  const chooseVoice = useCallback((provider: ProviderId, voice: string, selected: () => void) => {
-    if (playIntent.current && pendingChoice.current?.provider === provider && pendingChoice.current.voice === voice) return;
+  const chooseVoice = useCallback((provider: ProviderId, voice: string, selected: () => void, fishModel?: string) => {
+    const pending = pendingChoice.current;
+    if (playIntent.current && pending?.provider === provider && pending.voice === voice && pending.fishModel === fishModel) return;
     // Choosing a Voice is asking for it: a Provider refused earlier is asked about again (#109).
     consent.again();
     switchRequest.current++;
@@ -1888,13 +1891,15 @@ export function useReading(
     engineRef.current?.cancelVoiceSwitch();
     setStatus((was) => ({ ...was, pendingVoice: null, voiceError: null }));
     if (!settings.enabledProviders.includes(provider)) return;
-    if (provider === settings.provider && voice === settings.voice) return;
+    // Prepare with the target Model before publishing it. A failed switch must leave
+    // both the current Reading and the old Model's Downloads alone (#587).
+    const next = selectVoice(settings, provider, voice, fishModel);
+    if (engineIdentity(next) === engineIdentity(settings)) return;
     if (!playIntent.current) {
       // A paused selection is a preference, not a request to start synthesizing.
       selected();
       return;
     }
-    const next = { ...settings, provider, voice };
     async function prepare() {
       const request = ++switchRequest.current;
       const failed = (error: unknown) => {
@@ -1928,8 +1933,8 @@ export function useReading(
         failed(error);
       }
     }
-    pendingChoice.current = { provider, voice, selected, prepare };
-    setStatus((was) => ({ ...was, pendingVoice: { provider, voice } }));
+    pendingChoice.current = { provider, voice, fishModel, selected, prepare };
+    setStatus((was) => ({ ...was, pendingVoice: { provider, voice, fishModel } }));
     prepare();
   }, [settings, document]);
 

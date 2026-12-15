@@ -631,8 +631,11 @@ export function enabledProviders(settings: AppSettings): readonly ProviderId[] {
  * in it from now on. Only an enabled Provider's, because the drawer offers only
  * those; a choice of any other changes nothing.
  */
-export function selectVoice(settings: AppSettings, provider: ProviderId, voice: string): AppSettings {
+export function selectVoice(settings: AppSettings, provider: ProviderId, voice: string, fishModel?: string): AppSettings {
   if (!settings.enabledProviders.includes(provider)) return settings;
+  if (provider === 'fish' && fishModel && fishModel !== settings.fish.model) {
+    return { ...settings, provider, voice, fish: { ...settings.fish, model: fishModel } };
+  }
   return { ...settings, provider, voice };
 }
 

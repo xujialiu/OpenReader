@@ -89,7 +89,7 @@ vi.mock('../../src/app/purchase-setup', () => ({ startPurchases() {} }));
 vi.mock('../../src/app/purchase-ui', () => ({ purchaseScreen: () => null }));
 vi.mock('../../src/offline/runtime', () => ({ configureDownloads() {}, nameDocuments() {}, startDownloads() {} }));
 vi.mock('../../src/offline/indexer', () => ({ DownloadIndexer: 'DownloadIndexer' }));
-vi.mock('../../src/app/reading-host', () => ({ ReadingHost: 'ReadingHost' }));
+vi.mock('../../src/app/reading-host', () => ({ ReadingHost: 'ReadingHost', useHeldReading: () => ({ current: null }) }));
 vi.mock('../../src/app/reader-screen', () => ({ ReaderScreen: 'Reader' }));
 vi.mock('../../src/app/library-screen', () => ({ LibraryScreen: 'Library' }));
 vi.mock('../../src/app/settings-screen', () => ({ SettingsScreen: 'Settings' }));

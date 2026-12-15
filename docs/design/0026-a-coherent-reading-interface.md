@@ -125,6 +125,10 @@ Use each provider's recognisable name rather than a generic description of
 server ownership. Configuration pages no longer choose voices: the player is
 where the owner chooses a document's voice.
 
+_[Decision 0100](0100-choosing-a-model-in-the-voice-drawer.md) revises the
+locking rule and the editing instruction below for Fish Audio. Its Model
+remains editable while enabled. Its API key and Voice sources stay locked._
+
 An enabled provider's configuration is locked. Disable it before editing;
 there is no Save button. Editing an enabled connection and testing a replacement
 before applying it was rejected in favour of this explicit boundary. Disabling

@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
 
-import { DEFAULT_SETTINGS, type AppSettings } from '../../src/app/settings';
+import { DEFAULT_SETTINGS, selectVoice, type AppSettings } from '../../src/app/settings';
 import { useReading, type Reading } from '../../src/app/use-reading';
 import type { ReportedBlock } from '../../src/renderer/messages';
 
@@ -72,7 +72,8 @@ vi.mock('../../src/offline/runtime', () => ({
     id: current.provider, capabilities: { wordTimestamps: false },
     synthesize: async (text: string, { voice }: { voice: string }) => {
       audio.requests.push({ voice, text });
-      const changed = current.provider === 'compatible' &&
+      if (current.provider === 'fish' && current.fish.model === 'refused') throw new Error('No credit');
+      const changed = current.provider === 'fish' && current.fish.model === 'drama-3' || current.provider === 'compatible' &&
         (current.compatible.model === 'second' || current.compatible.baseURL === 'https://second.invalid');
       return { audio: 'pcm', samples: new Uint8Array(changed ? 9600 : 4800), sampleRate: 24_000 };
     },
@@ -189,4 +190,51 @@ it.each([true, false])('Voice handover reads contiguous chapters in order (middl
     await act(async () => { tree.unmount(); });
     vi.useRealTimers();
   }
+});
+
+it.each(['ready', 'refused', 'paused', 'cancelled'])('same Fish Voice, another Model while %s (#587)', async (scenario) => {
+  audio.requests.length = 0;
+  const initial: AppSettings = { ...settings, provider: 'fish', enabledProviders: ['fish'], voice: 'en/ava' };
+  let reading!: Reading;
+  function Reader({ current }: { current: AppSettings }) {
+    reading = useReading(current, { hasKey: true, writtenAt: 0 }, null, 'sha256:' + 'b'.repeat(64));
+    return null;
+  }
+  let tree!: ReactTestRenderer;
+  await act(async () => { tree = create(createElement(Reader, { current: initial })); });
+  try {
+    await act(async () => {
+      page.report!([{ ...sections[0]!, text: 'Opening. Ending.' }], { index: 0, href: 's0.xhtml', spine: 1 });
+    });
+    const model = scenario === 'refused' ? 'refused' : 'drama-3';
+    const selected = vi.fn(() => {
+      tree.update(createElement(Reader, { current: selectVoice(initial, 'fish', initial.voice, model) }));
+    });
+    if (scenario === 'paused') {
+      await act(async () => reading.chooseVoice('fish', initial.voice, selected, model));
+      expect(selected).toHaveBeenCalledOnce();
+      expect(audio.requests).toHaveLength(0);
+      expect(reading.status.playing).toBe(false);
+      return;
+    }
+    await act(async () => { reading.play(); });
+    const source = audio.source!;
+    expect(audio.frames.get(source.queue[0]!)).toBe(2400);
+    await act(async () => reading.chooseVoice('fish', initial.voice, selected, model));
+    expect(selected).not.toHaveBeenCalled();
+    if (scenario === 'refused') {
+      expect(reading.status.voiceError).toContain('No credit');
+    } else {
+      expect(reading.status.pendingVoice?.fishModel).toBe(model);
+    }
+    if (scenario === 'cancelled') {
+      await act(async () => reading.chooseVoice('fish', initial.voice, selected, initial.fish.model));
+    }
+    await act(async () => source.onBufferEnded!({ bufferId: source.queue.shift()!, isLastBufferInQueue: false }));
+    expect(selected).toHaveBeenCalledTimes(scenario === 'ready' ? 1 : 0);
+    expect(audio.source).toBe(source);
+    expect(audio.frames.get(source.queue[0]!)).toBe(scenario === 'ready' ? 4800 : 2400);
+    expect(reading.status.playing).toBe(true);
+    expect(reading.status.pendingVoice).toBeNull();
+  } finally { await act(async () => tree.unmount()); }
 });

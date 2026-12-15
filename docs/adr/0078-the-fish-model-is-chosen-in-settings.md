@@ -10,6 +10,21 @@ setting. The app previously passed `freeOnly: true` unconditionally; existing
 Fish audio therefore belongs to `s2.1-pro-free`, with no desktop-switch
 migration required.
 
+## Model changes during Reading (#587)
+
+[Design 0100](../design/0100-choosing-a-model-in-the-voice-drawer.md)
+revises the Settings-only and disable-to-edit rules below. Both menus use
+the same discovery cache. The Fish Voice catalogue depends on the source
+switches and manual list. Including the speech Model in its key made a
+Model change hide the available Voices until another listing completed.
+
+The playback handover formerly discarded a choice matching the current
+Provider and Voice. It now compares the target engine identity, including
+the Model. Publishing the Model before handover would dispose the engine
+and pause Downloads even if preparation failed. The target requests Clips
+under its own Model and publishes Voice and Model together on handover.
+The existing Download pause and storage rules still apply.
+
 ## Preserve the original free-audio address
 
 `OfflineVoice.model` records a Fish speech Model. A missing Model means the old

@@ -156,14 +156,14 @@ export interface ReadingViewProps {
   adopted: { at: number; position: ReadingPlace } | null;
   onRate(rate: number): void;
   /** A Provider and a Voice together: a Voice belongs to exactly one Provider (CONTEXT.md). */
-  onVoice(provider: ProviderId, voice: string): void;
+  onVoice(provider: ProviderId, voice: string, fishModel?: string): void;
   /**
    * This view's way of choosing a Voice, handed to the host while it is mounted
    * and taken back (`null`) as it goes: the Download drawer's "Use downloaded
    * voice" reaches a playing Reading through it, and is handed over as the Voice
    * drawer's choice is (#327, ADR 0089).
    */
-  onVoiceChooser?(choose: ((provider: ProviderId, voice: string) => void) | null): void;
+  onVoiceChooser?(choose: ReadingViewProps['onVoice'] | null): void;
   /** Speech is throttled and flushed at stop/leave. An opted-in paused choice is immediate and also promotes the Document (#367). */
   onReached(place: ReadingPlace, source?: 'paused-choice'): void;
   /**
@@ -182,7 +182,7 @@ export interface ReadingViewProps {
    * Whether the reading is playing and whether it is waiting for audio (#68):
    * what the Library's Reading Button shows while this view is held out of sight.
    */
-  onState(playing: boolean, buffering: boolean): void;
+  onState(playing: boolean, buffering: boolean, pendingModel?: string, voiceError?: string | null): void;
   /**
    * The Reading’s place, for the download drawer to
    * mark and open at the same chapter (#88, #212). The drawer is the screen's,
@@ -327,7 +327,10 @@ export function ReadingView({
   useDownloads();
   useEffect(()=>{void requestInventory(document.identity.id,withFishModel({provider:settings.provider,voice:settings.voice}, settings.fish.model)).catch(()=>{});},[document.identity.id,settings.provider,settings.voice,settings.fish.model]);
   const savedVoice = hasSavedVoice(document.identity.id, settings.provider, settings.voice, settings.fish.model);
-  useEffect(() => { onState(reading.status.playing, reading.status.buffering); }, [reading.status.playing, reading.status.buffering, onState]);
+  const { playing, buffering, pendingVoice, voiceError } = reading.status;
+  useEffect(() => {
+    onState(playing, buffering, pendingVoice?.fishModel, voiceError);
+  }, [playing, buffering, pendingVoice, voiceError, onState]);
   const voices = useVoiceLists(settings);
   const [displayError, setDisplayError] = useState<string | null>(null);
   // undefined means closed. An open Contents may have no identifiable page yet.
@@ -845,8 +848,8 @@ export function ReadingView({
 
   const selectReadingVoice = reading.chooseVoice;
   const chooseVoice = useCallback(
-    (provider: ProviderId, voice: string) => {
-      selectReadingVoice(provider, voice, () => onVoice(provider, voice));
+    (provider: ProviderId, voice: string, fishModel?: string) => {
+      selectReadingVoice(provider, voice, () => onVoice(provider, voice, fishModel), fishModel);
     },
     [onVoice, selectReadingVoice],
   );

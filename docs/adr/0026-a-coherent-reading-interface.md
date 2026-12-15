@@ -153,6 +153,9 @@ Errors remain in the provider detail screen. Remove the detail-header and
 API-key help buttons and the separate Remove action. Fish source choices become
 native switches, and switch rows need verified vertical centring.
 
+_[ADR 0078](0078-the-fish-model-is-chosen-in-settings.md) revises this lock
+for the Fish Audio Model only (#587)._
+
 An enabled provider locks every configuration field and source switch. Its
 enable control remains operable so it can be disabled. The locked-state hint is
 "Disable to edit." Credentials must be editable as actual masked field contents

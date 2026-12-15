@@ -1,14 +1,15 @@
 import { createElement, type ReactNode } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { expect, it, vi } from 'vitest';
+import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 
+import { sharedFishModels } from '../../src/core/providers/fish-models';
 import { DEFAULT_SETTINGS } from '../../src/app/settings';
 import type { VoiceLists } from '../../src/app/use-voices';
 import { VoiceSheet } from '../../src/app/voice-sheet';
 import type { ProviderId, VoiceInfo } from '../../src/core/providers/types';
 
 /**
- * #232. The Voice drawer's third row: the Voices of the Language shown, as a
+ * #232. The Voice drawer's last row: the Voices of the Language shown, as a
  * menu like Provider and Language above it. The Drawer's parts are doubled as
  * host elements, so what the sheet hands each row is read off its props.
  */
@@ -17,6 +18,11 @@ vi.mock('../../src/app/drawer', () => ({
   DrawerFooter: 'DrawerFooter', DrawerMenuRow: 'DrawerMenuRow',
 }));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+
+beforeEach(() => {
+  vi.spyOn(sharedFishModels, 'load').mockResolvedValue([{ id: 'extra', free: false }]);
+});
+afterEach(() => { vi.restoreAllMocks(); });
 
 const FISH: VoiceInfo[] = [
   { id: 'en/b', label: 'Brian', locale: 'en' },
@@ -47,9 +53,9 @@ async function open(pending: { provider: ProviderId; voice: string } | null = nu
   return tree;
 }
 
-it('is a third menu row under Provider and Language, opening on the Voice in use with its Language’s Voices by name', async () => {
+it('puts the Fish Model menu between Provider and Language, opening on the Voice in use with its Language’s Voices by name', async () => {
   const tree = await open();
-  expect(Object.keys(rows(tree))).toEqual(['Provider', 'Language', 'Voice']);
+  expect(Object.keys(rows(tree))).toEqual(['Provider', 'Model', 'Language', 'Voice']);
   expect(rows(tree).Language.choices.map((choice) => choice.label)).toEqual(['Multilingual', 'Chinese', 'English']);
   expect(rows(tree).Language.chosen).toBe('en');
   expect(rows(tree).Voice).toMatchObject({ chosen: 'en/b', busy: false });
@@ -80,4 +86,60 @@ it('shows the Voice being got ready, with the spinner, until it is', async () =>
   const tree = await open({ provider: 'fish', voice: 'en/a' });
   expect(rows(tree).Voice).toMatchObject({ chosen: 'en/a', busy: true });
   await act(async () => { tree.unmount(); });
+});
+
+it('switches the active Fish Model with the same Voice and shows pending work on Model (#587)', async () => {
+  const onChoose = vi.fn();
+  const tree = await open(null, onChoose);
+  expect(rows(tree).Model.choices).toContainEqual({ value: 'extra', label: 'extra — paid' });
+  await act(async () => rows(tree).Model.onChoose('extra'));
+  expect(onChoose).toHaveBeenCalledWith('fish', 'en/b', 'extra');
+  await act(async () => tree.update(createElement(VoiceSheet, { visible: true, onClose() {}, settings, lists, onChoose,
+    pending: { provider: 'fish', voice: 'en/b', fishModel: 'extra' } })));
+  expect(rows(tree).Model).toMatchObject({ chosen: 'extra', busy: true });
+  expect(rows(tree).Voice.busy).toBe(false);
+  await act(async () => tree.unmount());
+});
+
+it('keeps a browsed Model local until a Voice is chosen and drops it on dismissal (#587)', async () => {
+  const onChoose = vi.fn();
+  const other = { ...settings, provider: 'local' as const, enabledProviders: ['local', 'fish'] as ProviderId[] };
+  const render = (visible: boolean) => createElement(VoiceSheet, { visible, onClose() {}, settings: other, onChoose,
+    lists: { ...lists, enabled: other.enabledProviders } });
+  let tree!: ReactTestRenderer;
+  await act(async () => { tree = create(render(true)); });
+  expect(rows(tree).Model).toBeUndefined();
+  await act(async () => rows(tree).Provider.onChoose('fish'));
+  await act(async () => rows(tree).Model.onChoose('extra'));
+  expect(rows(tree).Model.chosen).toBe('extra');
+  expect(onChoose).not.toHaveBeenCalled();
+  await act(async () => tree.update(render(false)));
+  await act(async () => tree.update(render(true)));
+  await act(async () => rows(tree).Provider.onChoose('fish'));
+  expect(rows(tree).Model.chosen).toBe(settings.fish.model);
+  await act(async () => rows(tree).Model.onChoose('drama-3'));
+  await act(async () => rows(tree).Voice.onChoose('mul/d'));
+  expect(onChoose).toHaveBeenCalledExactlyOnceWith('fish', 'mul/d', 'drama-3');
+  await act(async () => tree.unmount());
+});
+
+it('retargets a pending Fish Voice when its Model changes (#587)', async () => {
+  const onChoose = vi.fn();
+  const tree = await open({ provider: 'fish', voice: 'en/a' }, onChoose);
+  await act(async () => rows(tree).Model.onChoose('extra'));
+  expect(onChoose).toHaveBeenCalledWith('fish', 'en/a', 'extra');
+  await act(async () => tree.unmount());
+});
+
+it('retains built-in and saved Models when discovery fails in the drawer (#587)', async () => {
+  vi.mocked(sharedFishModels.load).mockRejectedValueOnce(new Error('offline'));
+  const at = { ...settings, fish: { ...settings.fish, model: 'unlisted' } };
+  let tree!: ReactTestRenderer;
+  await act(async () => {
+    tree = create(createElement(VoiceSheet, { visible: true, onClose() {}, settings: at, lists, onChoose() {} }));
+  });
+  expect(rows(tree).Model.choices.map(({ value }) => value)).toEqual(['s2.1-pro-free', 's2.1-pro', 'drama-3', 's2-pro', 'unlisted']);
+  expect(rows(tree).Model.chosen).toBe('unlisted');
+  expect(tree.root.find((node) => String(node.type) === 'DrawerFooter').props.children).toContain('Reopen Voice');
+  await act(async () => tree.unmount());
 });

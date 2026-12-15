@@ -1,5 +1,8 @@
 # The voice is chosen like the provider and the language
 
+_[Decision 0100](0100-choosing-a-model-in-the-voice-drawer.md) adds a
+Model menu between Provider and Language for Fish Audio._
+
 _The engineering half of this decision is
 [ADR 0081](../adr/0081-voice-menu-and-language-names.md). Issues
 [232](https://github.com/xujialiu/OpenReader/issues/232) and

@@ -99,6 +99,8 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- **Check Voice sources by touch and readback (#587).** AXe reported the locked Fish Audio switches as enabled. Tap each switch and compare its value and the saved settings. With the Voice drawer open, a backdrop tap or a short swipe can leave it presented. Drag the header down and check that the drawer has closed before testing a fresh visit. Recheck simulator volume before playback or delivery, as it returned to 60 during these silent checks.
+
 - **Keep the simulator port independent of the issue number (#586).** A global replacement of 585 with 586 changed port 8585 to 8586 and stopped the guarded reload. Substitute only the attempt path, check the listener and refresh a stale CI Metro through its verified job. Use a distinct here-document delimiter inside a generated script. An early delimiter left the touch command outside the guard. Verify that the numbered phase log records the gesture.
 - **Prepare every Voice before the first inventory read (#586).** A small test file rounded to 0.0 MB and adding more after a cached inventory read left the old total. Seed sufficient bytes in a disposable Document before opening Manage. Read the stored plan through `requestPlan` because assigning to the Metro getter for `planOf` had no effect. Use `state.name` for the tasks lookup. Tapping behind the Drawer can open a Folder while dismissing it, so check the heading before returning to Library and recheck simulator volume at delivery.
 

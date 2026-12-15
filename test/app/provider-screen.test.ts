@@ -8,6 +8,11 @@ import { sharedFishModels, type FishSpeechModel } from '../../src/core/providers
 import type { ProviderId } from '../../src/core/providers/types';
 
 const mock = vi.hoisted(() => ({ settings: null as unknown as AppSettings, busy: false }));
+const reading = vi.hoisted(() => ({
+  current: null as null | { opened: boolean; pendingModel?: string; voiceError?: string },
+  chooseVoice: vi.fn(),
+}));
+vi.mock('../../src/app/reading-host', () => ({ useHeldReading: () => reading }));
 vi.mock('@react-navigation/native', () => ({ useFocusEffect: () => {} }));
 vi.mock('../../src/app/routes', () => ({ useShell: () => ({
   settings: mock.settings,
@@ -20,7 +25,7 @@ vi.mock('../../src/app/controls', async () => {
       createElement(name, props, children, footer)]));
 });
 vi.mock('../../src/app/use-provider-connection', () => ({ useProviderConnection: (id: ProviderId) => ({
-  enabled: mock.settings.enabledProviders.includes(id), busy: mock.busy, note: null, toggle: () => {}, test: async () => {},
+  enabled: mock.settings.enabledProviders.includes(id), busy: mock.busy, note: null, toggle: () => {}, clearNote: () => {}, test: async () => {},
 }) }));
 vi.mock('../../src/app/use-provider-secrets', () => ({ useProviderKey: () => ({}), useGatewayHeaders: () => ({}) }));
 vi.mock('../../src/app/use-secret-input', () => ({ useSecretInput: () => ({ value: '', change: () => {}, editable: true, error: null }) }));
@@ -48,6 +53,8 @@ const errors = () => view!.root.findAll((node) => String(node.type) === 'Footnot
 beforeEach(() => {
   mock.settings = { ...DEFAULT_SETTINGS, enabledProviders: [], fish: { ...DEFAULT_SETTINGS.fish, model: 'saved-model' } };
   mock.busy = false;
+  reading.current = null;
+  reading.chooseVoice.mockClear();
   requests = [];
   load = vi.spyOn(sharedFishModels, 'load').mockImplementation(() => new Promise((resolve, reject) => { requests.push({ resolve, reject }); }));
 });
@@ -121,18 +128,28 @@ it('starts a fresh retry when the failed screen is closed and reopened', async (
   expect(load).toHaveBeenCalledTimes(2);
 });
 
-it('keeps the Model menu locked while enabled or testing', async () => {
+it('allows a Model edit while enabled, but keeps source controls locked and blocks edits while testing (#587)', async () => {
   await show();
   expect(modelRow().props.disabled).toBe(false);
   mock.busy = true;
   await show();
   expect(modelRow().props.disabled).toBe(true);
-  mock.busy = false;
-  mock.settings = { ...mock.settings, enabledProviders: ['fish'] };
-  await show();
-  expect(modelRow().props.disabled).toBe(true);
   await act(async () => modelRow().props.onChoose('drama-3'));
   expect(mock.settings.fish.model).toBe('saved-model');
+  mock.busy = false;
+  mock.settings = { ...mock.settings, provider: 'local', enabledProviders: ['fish', 'local'],
+    fish: { ...mock.settings.fish, includeManual: true } };
+  reading.current = { opened: true };
+  await show();
+  expect(modelRow().props.disabled).toBe(false);
+  const row = (label: string) => view!.root.find((n) => typeof n.type === 'string' && n.props.label === label);
+  for (const label of ['Official voices', 'Your voices', 'Manual voices']) expect(row(label).props.disabled).toBe(true);
+  expect(row('Voices').props.editable).toBe(false);
+  expect(row('Enabled').props.note).toContain('API key or Voice sources');
+  await act(async () => modelRow().props.onChoose('drama-3'));
+  expect(mock.settings.fish.model).toBe('drama-3');
+  expect(mock.settings.provider).toBe('local');
+  expect(reading.chooseVoice).not.toHaveBeenCalled();
   expect(load).toHaveBeenCalledTimes(1);
 });
 
@@ -156,4 +173,20 @@ it('keeps Voice sources and manual IDs locked when an edit recovers an Enabled P
   await act(async () => manual.props.onChange(false));
   await act(async () => voices.props.onChangeText('other'));
   expect(mock.settings).toEqual(recovered);
+});
+
+it('hands a Model to the held Fish Reading and reports a refusal without changing Settings (#587)', async () => {
+  mock.settings = { ...mock.settings, provider: 'fish', voice: 'en/ava', enabledProviders: ['fish'] };
+  reading.current = { opened: true };
+  await show();
+  await act(async () => modelRow().props.onChoose('drama-3'));
+  expect(reading.chooseVoice).toHaveBeenCalledWith('fish', 'en/ava', 'drama-3');
+  reading.current.pendingModel = 'drama-3';
+  await show();
+  expect(modelRow().props.chosen).toBe('drama-3');
+  expect(mock.settings.fish.model).toBe('saved-model');
+  reading.current = { opened: true, voiceError: 'No credit' };
+  await show();
+  expect(modelRow().props.chosen).toBe('saved-model');
+  expect(errors()).toEqual(['No credit']);
 });

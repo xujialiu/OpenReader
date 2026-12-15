@@ -15,7 +15,11 @@ const file = () => new File(Paths.document, 'voice-names.json');
 // list is the region's own.
 export function scope(settings: AppSettings, provider: ProviderId): string {
   if (provider === 'cloudflare') return JSON.stringify([provider, settings.cloudflare.accountId.trim()]);
-  if (provider === 'fish') return JSON.stringify([provider, settings.fish]);
+  // Fish lists reference Voices by source. Changing the speech Model leaves that list intact.
+  if (provider === 'fish') {
+    const { includeOfficial, includeOwn, includeManual, voices } = settings.fish;
+    return JSON.stringify([provider, includeOfficial, includeOwn, includeManual, voices]);
+  }
   return JSON.stringify([provider, provider === 'compatible' ? settings.compatible.baseURL.trim() :
     provider === 'local' ? `${settings.local.engine}:${settings.local.baseURL.trim()}` :
       provider === 'azure' ? azureRegion(settings.azure.region) ?? settings.azure.region.trim() : '']);
