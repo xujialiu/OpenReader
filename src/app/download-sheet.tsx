@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
+import { recordingProvider, speechProvider } from '../core/providers/recording';
 import type { ReadingSpineItem } from '../core/document/contents';
 import { chapterTextCount, descendants, NETWORK_WAIT_MESSAGE, speaks, type Chapter, type DownloadTask, type OfflineVoice, type TaskState } from '../offline/model';
 import * as downloads from '../offline/runtime';
@@ -92,7 +93,7 @@ export function DownloadContent({ document, title, voice, playing, place, sample
     setSelected(new Set());
     setManagedVoice(null);
   }
-  const playerVoice = withFishModel(voice, settings.fish.model);
+  const playerVoice = withFishModel({ ...voice, provider: recordingProvider(settings, voice.provider) }, settings.fish.model);
   const choice = manage && managedVoice ? withFishModel(managedVoice, settings.fish.model) : playerVoice;
   // ReaderActions can stay mounted with another book's menu while files are removed.
   const activeDocument = useRef<string | null>(null);
@@ -103,7 +104,8 @@ export function DownloadContent({ document, title, voice, playing, place, sample
   useEffect(() => { downloads.requestPlan(document, title); }, [document, title]);
   const plan = downloads.planOf(document);
   const tasks = downloads.downloadTasks(document);
-  const task = tasks.find((t) => downloads.sameVoice(t.voice, choice));
+  const savedOnly = !speechProvider(settings, choice.provider);
+  const task = savedOnly ? undefined : tasks.find((t) => downloads.sameVoice(t.voice, choice));
   const chapters = useMemo(() => plan?.chapters ?? [], [plan]);
   useEffect(()=>{
     const selectedVoice={provider:choice.provider,voice:choice.voice,label:choice.label,model:choice.model};
@@ -115,7 +117,7 @@ export function DownloadContent({ document, title, voice, playing, place, sample
   const downloaded = useMemo(() => downloadedChapters(chapters, progress), [chapters, progress]);
   const progressReady=!!plan && progress.size===chapters.length;
   const markers = new Map<string, Marker | null>(chapters.map((c) => [c.id, marker(c, progress.get(c.id), task, manage)]));
-  const eligible = chapters.filter((c) => speaks(c) && markers.get(c.id)?.kind === 'checkbox');
+  const eligible = savedOnly && !manage ? [] : chapters.filter((c) => speaks(c) && markers.get(c.id)?.kind === 'checkbox');
   const eligibleIds = new Set(eligible.map((c) => c.id));
   const chosen = [...selected].filter((id) => eligibleIds.has(id));
   const toggle = (ids: string[]) => setSelected((was) => {
@@ -153,7 +155,10 @@ export function DownloadContent({ document, title, voice, playing, place, sample
   const pressAll = useCallback(() => everything.current(), []);
   const allLabel = eligible.length && chosen.length === eligible.length ? 'Deselect all' : 'Select all';
   const noneEligible = !eligible.length;
-  useEffect(() => { onSelectAll({ label: allLabel, onPress: pressAll, disabled: noneEligible }); }, [allLabel, noneEligible, pressAll, onSelectAll]);
+  useEffect(() => {
+    if (savedOnly && !manage) onSelectAll(null);
+    else onSelectAll({ label: allLabel, onPress: pressAll, disabled: noneEligible });
+  }, [savedOnly, manage, allLabel, noneEligible, pressAll, onSelectAll]);
   useEffect(() => () => onSelectAll(null), [onSelectAll]);
 
   const completed = [...progress.values()].filter((p) => p.complete).length;
@@ -171,7 +176,7 @@ export function DownloadContent({ document, title, voice, playing, place, sample
   };
   // Nothing saved for any voice and nothing under way: there is nothing to manage, so Manage is not offered (#37).
   const totalBytes = downloads.occupied(document);
-  const manageable = totalBytes > 0 || tasks.some((t) => inFishModel(t.voice, settings.fish.model) && t.state !== 'done');
+  const manageable = totalBytes > 0 || tasks.some((t) => speechProvider(settings, t.voice.provider) && inFishModel(t.voice, settings.fish.model) && t.state !== 'done');
   // Counts and checks describe today's saved audio. A past completed pass
   // says nothing about coverage after a settings change or Recheck (#278).
   const status = task && task.chapters.length > 0 && !manage && !(task.state === 'done' && !task.failed.length) ? task : null;
@@ -269,7 +274,7 @@ export function DownloadContent({ document, title, voice, playing, place, sample
           onPress={sweep.guard(() => downloads.toggleChapter(task, item.id))} />
       : null;
     const box = done && !manage ? <Icon name="check" color={ink} size={22} />
-      : ids.length || !children ? <View style={[styles.circle, { borderColor: picked ? ink : borders.quiet }, picked && { backgroundColor: ink }]}>
+      : ids.length || (!children && !savedOnly) ? <View style={[styles.circle, { borderColor: picked ? ink : borders.quiet }, picked && { backgroundColor: ink }]}>
         {picked ? <Icon name="check" color={INK.page} size={17} /> : null}
       </View> : <View style={styles.column} />;
     const selection = ring && !ids.length ? {} : {
@@ -353,8 +358,9 @@ export function DownloadContent({ document, title, voice, playing, place, sample
         </Pressable> : null}
       </View>
     </DrawerRow> : null}
-    <SelectionButton action={manage ? 'Delete' : 'Download'} count={chosen.length} onPress={act}
-      disabled={!progressReady || !downloads.downloadsReady() || !choice.voice || !!downloads.downloadError()} />
+    {savedOnly && !manage ? <Text style={[styles.secondary, styles.empty]}>Only saved audio is available for this voice.</Text>
+      : <SelectionButton action={manage ? 'Delete' : 'Download'} count={chosen.length} onPress={act}
+      disabled={!progressReady || !downloads.downloadsReady() || !choice.voice || !!downloads.downloadError()} />}
   </View>;
 }
 

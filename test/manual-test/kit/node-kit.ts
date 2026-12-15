@@ -99,7 +99,6 @@ export function loadSettings(): ProviderSettings {
   const flat = JSON.parse(readFileSync(join(homedir(), '.secrets/openreader/zotero-tts-settings.json'), 'utf8')).settings as Record<string, unknown>;
   const get = (key: string) => (flat[key] ?? '') as string;
   return {
-    'openai-official': { apiKey: get('openai-official.apiKey'), model: get('openai-official.model') },
     compatible: { baseURL: get('compatible.baseURL'), apiKey: get('compatible.apiKey'), model: get('compatible.model'), headers: get('compatible.headers') },
     azure: { apiKey: get('azure.apiKey'), region: get('azure.region') },
     mimo: { apiKey: get('mimo.apiKey') },

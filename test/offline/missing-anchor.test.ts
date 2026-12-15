@@ -36,7 +36,7 @@ vi.mock('../../src/keys/store', () => ({
   readGatewayHeaders: async () => ({ outcome: 'found', secret: '' }),
 }));
 vi.mock('../../src/core/providers/factory', () => ({
-  createProvider: () => ({ id: 'openai-official', capabilities: { wordTimestamps: false }, listVoices: async () => [],
+  createProvider: () => ({ id: 'compatible', capabilities: { wordTimestamps: false }, listVoices: async () => [],
     synthesize: async () => ({ audio: 'encoded', bytes: new Uint8Array([1]), mediaType: 'audio/mp4' }) }),
 }));
 vi.mock('../../src/offline/database', () => ({ offlineRepository: () => mock.open() }));
@@ -62,7 +62,7 @@ it('writes the chapters after a file whose Contents has an entry with a missing 
   const page = standInPage();
   bodies.forEach((body, index) => page.addSection(index, body));
   const saved = new Set<string>();
-  const voice = { provider: 'openai-official' as const, voice: 'alloy', label: 'alloy' };
+  const voice = { provider: 'compatible' as const, voice: 'alloy', label: 'alloy' };
   const task: DownloadTask = { id: 't', document: 'book', voice, chapters: plan.chapters.map((c) => c.id), state: 'queued', error: null, failed: [] };
   mock.open.mockResolvedValue({
     tasks: async () => [task],
@@ -78,7 +78,7 @@ it('writes the chapters after a file whose Contents has an entry with a missing 
     saveClip: async (_d: string, _v: unknown, text: string) => { saved.add(text); return true; },
     inventory: async () => [], savedVoices: async () => [], rememberVoice: async () => {},
   });
-  rt.configureDownloads({ ...DEFAULT_SETTINGS, provider: 'openai-official', enabledProviders: ['openai-official'], openai: { model: 'tts-1' }, voice: 'alloy' });
+  rt.configureDownloads({ ...DEFAULT_SETTINGS, provider: 'compatible', enabledProviders: ['compatible'], compatible: { baseURL: 'https://server.invalid', model: 'tts-1' }, voice: 'alloy' });
   const stop = rt.startDownloads();
   // What src/offline/indexer.tsx does with each request and each answer.
   const asked = new Set<number>();

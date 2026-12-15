@@ -367,11 +367,11 @@ describe('checkWordTimestamps', () => {
     expect(payload.return_timestamps).toBe(true);
   });
 
-  it('names the missing endpoint and points at the OpenAI provider when the server is not Kokoro-FastAPI', async () => {
+  it('names the missing endpoint and points at the OpenAI Compatible when the server is not Kokoro-FastAPI', async () => {
     const result = await provider(vi.fn(async () => new Response('nope', { status: 404 }))).checkWordTimestamps!('af_bella');
     expect(result.ok).toBe(false);
     expect(result.detail).toMatch(/\/dev\/captioned_speech returned 404/);
-    expect(result.detail).toMatch(/OpenAI provider/);
+    expect(result.detail).toMatch(/OpenAI Compatible/);
   });
 
   it('says so when the endpoint answers without word timestamps', async () => {
@@ -383,7 +383,7 @@ describe('checkWordTimestamps', () => {
   it('treats a non-JSON 200 as a wrong server, not as a crash', async () => {
     const result = await provider(vi.fn(async () => new Response('RIFFbinary', { status: 200 }))).checkWordTimestamps!('af_bella');
     expect(result.ok).toBe(false);
-    expect(result.detail).toMatch(/OpenAI provider/);
+    expect(result.detail).toMatch(/OpenAI Compatible/);
   });
 
   it('propagates auth and server-down as errors, not as capability answers', async () => {

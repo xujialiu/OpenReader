@@ -17,6 +17,7 @@ import {
   engineIdentity,
   keyIsOffered,
   keyIsRequired,
+  PROVIDER_LABELS,
   PROVIDER_ORDER,
   providerDeps,
   resolveTheme,
@@ -63,11 +64,11 @@ describe('readiness', () => {
 
   it('names everything missing at once rather than one thing per trip to the sheet', () => {
     const found = readiness(settingsWith({ voice: 'nova' }), false);
-    expect(found).toEqual({ ready: false, missing: ['an API key', 'a model'] });
+    expect(found).toEqual({ ready: false, missing: ['the address of the server', 'a model'] });
   });
 
-  it('is ready once OpenAI has a key, a model and a Voice', () => {
-    const found = readiness(settingsWith({ openai: { model: 'a-speech-model' }, voice: 'nova' }), true);
+  it('is ready once OpenAI Compatible has an address, a model and a Voice', () => {
+    const found = readiness(settingsWith({ compatible: { baseURL: 'https://tts.invalid', model: 'a-speech-model' }, voice: 'nova' }), true);
     expect(found).toEqual({ ready: true });
   });
 
@@ -116,14 +117,14 @@ describe('readiness', () => {
 
 describe('readinessSentence', () => {
   it('reads as a sentence with one and two things missing', () => {
-    expect(readinessSentence('openai-official', ['an API key'])).toBe('OpenAI needs an API key.');
-    expect(readinessSentence('openai-official', ['an API key', 'a model'])).toBe('OpenAI needs an API key and a model.');
+    expect(readinessSentence('mimo', ['an API key'])).toBe('Xiaomi MiMo needs an API key.');
+    expect(readinessSentence('compatible', ['the address of the server', 'a model'])).toBe('OpenAI Compatible needs the address of the server and a model.');
   });
 
   it('names no Provider when none is enabled or none has been chosen (#103)', () => {
-    expect(readinessSentence('openai-official', ['no provider'])).toBe('No provider is enabled. Enable one in Settings to listen.');
+    expect(readinessSentence('compatible', ['no provider'])).toBe('No provider is enabled. Enable one in Settings to listen.');
     expect(readinessSentence('fish', ['no provider'])).toBe('No provider is enabled. Enable one in Settings to listen.');
-    expect(readinessSentence('openai-official', ['a Voice'])).toBe('Choose a Voice.');
+    expect(readinessSentence('compatible', ['a Voice'])).toBe('Choose a Voice.');
   });
 
   it('names the Provider a book chose when it has been disabled', () => {
@@ -138,11 +139,11 @@ describe('readinessSentence', () => {
 describe('readinessNote', () => {
   it('says nothing when ready, or when only a Voice is missing, which the Voice button already says (#103)', () => {
     expect(readinessNote('fish', { ready: true })).toBeNull();
-    expect(readinessNote('openai-official', { ready: false, missing: ['a Voice'] })).toBeNull();
+    expect(readinessNote('compatible', { ready: false, missing: ['a Voice'] })).toBeNull();
   });
 
   it('says the readiness sentence for everything else', () => {
-    expect(readinessNote('openai-official', { ready: false, missing: ['no provider'] })).toBe('No provider is enabled. Enable one in Settings to listen.');
+    expect(readinessNote('compatible', { ready: false, missing: ['no provider'] })).toBe('No provider is enabled. Enable one in Settings to listen.');
     expect(readinessNote('fish', { ready: false, missing: ['enabling'] })).toBe('Fish Audio is disabled. Choose an enabled provider.');
     expect(readinessNote('fish', { ready: false, missing: ['an API key'] })).toBe('Fish Audio needs an API key.');
   });
@@ -150,10 +151,10 @@ describe('readinessNote', () => {
 
 describe('providerSettings', () => {
   it('puts the key in the section of the Provider it was typed for, and in no other', () => {
-    const settings = settingsWith({ provider: 'openai-official', openai: { model: 'a-speech-model' } });
+    const settings = settingsWith({ provider: 'mimo' });
     const built = providerSettings(settings, { key: 'sk-the-owners-key', headers: '' });
 
-    expect(built['openai-official']).toEqual({ apiKey: 'sk-the-owners-key', model: 'a-speech-model' });
+    expect(built.mimo).toEqual({ apiKey: 'sk-the-owners-key' });
     expect(built.compatible.apiKey).toBe('');
     expect(built.speechify.apiKey).toBe('');
   });
@@ -162,22 +163,21 @@ describe('providerSettings', () => {
     const settings = settingsWith({ provider: 'azure', azure: { region: 'eastasia' } });
     const built = providerSettings(settings, { key: 'an-azure-key', headers: 'X-Token: abc' });
     expect(built.azure).toEqual({ apiKey: 'an-azure-key', region: 'eastasia' });
-    expect(built['openai-official'].apiKey).toBe('');
+    expect(built).not.toHaveProperty('openai-official');
     expect(built.speechify.apiKey).toBe('');
     expect(built.compatible.headers).toBe('');
     expect(providerSettings(settingsWith({ provider: 'speechify' }), { key: 'a-speechify-key', headers: '' }).azure.apiKey).toBe('');
   });
 
-  it('sends nothing typed for OpenAI to an OpenAI-compatible server', () => {
+  it('keeps the configured OpenAI Compatible server and its key together', () => {
     const settings = settingsWith({
       provider: 'compatible',
-      openai: { model: 'a-speech-model' },
       compatible: { baseURL: 'http://192.168.1.2:8000/', model: 'another-model' },
     });
     const built = providerSettings(settings, { key: 'a-hosted-key', headers: '' });
 
     expect(built.compatible).toEqual({ baseURL: 'http://192.168.1.2:8000/', apiKey: 'a-hosted-key', model: 'another-model', headers: '' });
-    expect(built['openai-official'].apiKey).toBe('');
+    expect(built).not.toHaveProperty('openai-official');
   });
 
   it('never hands a key to a server of the owner’s own, which has none', () => {
@@ -202,7 +202,7 @@ describe('engineIdentity', () => {
     const base = settingsWith({ voice: 'nova' });
     expect(engineIdentity(base)).not.toBe(engineIdentity({ ...base, voice: 'alloy' }));
     expect(engineIdentity(base)).not.toBe(engineIdentity({ ...base, provider: 'speechify' }));
-    expect(engineIdentity(base)).not.toBe(engineIdentity({ ...base, openai: { model: 'another' } }));
+    expect(engineIdentity(base)).not.toBe(engineIdentity({ ...base, compatible: { ...base.compatible, model: 'another' } }));
   });
 
   it('changes with the Azure region, since a different region is a different host', () => {
@@ -221,7 +221,7 @@ describe('what the owner is offered', () => {
     expect(keyIsOffered('local')).toBe(false);
     expect(keyIsOffered('compatible')).toBe(true);
     expect(keyIsRequired('compatible')).toBe(false);
-    expect(keyIsRequired('openai-official')).toBe(true);
+    expect(keyIsOffered('openai-official')).toBe(false);
     expect(keyIsRequired('azure')).toBe(true);
     expect(keyIsRequired('speechify')).toBe(true);
   });
@@ -232,6 +232,14 @@ describe('explicit provider enablement', () => {
   it('offers nothing on first run, even with the prefilled local address', () => {
     expect(enabledProviders(DEFAULT_SETTINGS)).toEqual([]);
     expect(readiness(DEFAULT_SETTINGS, true)).toEqual({ ready: false, missing: ['no provider'] });
+  });
+  it('lists active Providers alphabetically by label in Settings and in the Voice drawer (#588)', () => {
+    expect(PROVIDER_ORDER.map(id => PROVIDER_LABELS[id])).toEqual([
+      'Azure', 'Cloudflare Workers AI', 'Fish Audio', 'Kokoro FastAPI', 'OpenAI Compatible', 'Speechify', 'Xiaomi MiMo',
+    ]);
+    const configured = settingsWith({ provider: 'mimo', voice: 'v', enabledProviders: ['mimo', 'compatible', 'cloudflare', 'local'] });
+    expect(enabledProviders(configured)).toEqual(['cloudflare', 'local', 'compatible', 'mimo']);
+    expect(configured).toMatchObject({ provider: 'mimo', voice: 'v', enabledProviders: ['mimo', 'compatible', 'cloudflare', 'local'] });
   });
   it('offers only enabled providers, in display order', () => {
     expect(enabledProviders({ ...DEFAULT_SETTINGS, enabledProviders: ['local', 'fish'] })).toEqual(['fish', 'local']);
@@ -440,16 +448,16 @@ describe('the theme (ADR 0022)', () => {
  * Voice chosen in one book never reached a book already opened.
  */
 describe('the one Voice', () => {
-  const chosen = selectVoice(settingsWith({ openai: { model: 'tts-1' } }), 'openai-official', 'alloy');
+  const chosen = selectVoice(settingsWith({ compatible: { baseURL: 'https://tts.invalid', model: 'tts-1' } }), 'compatible', 'alloy');
 
   it('is the latest choice, whichever Provider the one before it belonged to', () => {
-    expect(chosen).toMatchObject({ provider: 'openai-official', voice: 'alloy' });
+    expect(chosen).toMatchObject({ provider: 'compatible', voice: 'alloy' });
     expect(selectVoice(chosen, 'fish', 'zh/74c6aba5')).toMatchObject({ provider: 'fish', voice: 'zh/74c6aba5' });
   });
 
   it('moves the pair and nothing else: a model, the speed and the Appearance stay', () => {
     const next = selectVoice(chosen, 'fish', 'zh/74c6aba5');
-    expect(next.openai.model).toBe('tts-1');
+    expect(next.compatible.model).toBe('tts-1');
     expect(next.rate).toBe(chosen.rate);
     expect(next.appearance).toBe(chosen.appearance);
   });
@@ -478,7 +486,7 @@ describe('the one Voice', () => {
 describe('synthesisOrigin', () => {
   it('is the fixed address of each hosted Provider', () => {
     expect(synthesisOrigin(DEFAULT_SETTINGS, 'fish')).toBe('https://api.fish.audio');
-    expect(synthesisOrigin(DEFAULT_SETTINGS, 'openai-official')).toBe('https://api.openai.com');
+    expect(synthesisOrigin(DEFAULT_SETTINGS, 'openai-official')).toBeNull();
     expect(synthesisOrigin(DEFAULT_SETTINGS, 'speechify')).toBe('https://api.speechify.ai');
   });
 
@@ -532,6 +540,7 @@ describe('the connection every Provider request goes through (#26)', () => {
 describe('isProviderId', () => {
   it('answers for every Provider this build has, and for nothing else', () => {
     for (const provider of PROVIDER_ORDER) expect(isProviderId(provider)).toBe(true);
+    expect(isProviderId('openai-official')).toBe(false);
     expect(isProviderId('elevenlabs')).toBe(false);
     expect(isProviderId('')).toBe(false);
     // Not a property of the object it might be read off: a key that exists on every

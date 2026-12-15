@@ -29,7 +29,7 @@ describe('who receives a Document\'s text', () => {
       title: 'Send text to Fish Audio?',
       message: 'To read aloud, OpenReader sends your document\'s text to Fish Audio with your API key. Fish Audio\'s privacy policy applies.',
     });
-    expect(providerRecipient(DEFAULT_SETTINGS, 'openai-official', true).name).toBe('OpenAI');
+    expect(providerRecipient(DEFAULT_SETTINGS, 'mimo', true).name).toBe('Xiaomi MiMo');
     expect(providerRecipient(DEFAULT_SETTINGS, 'azure', true).name).toBe('Azure');
     expect(providerRecipient(DEFAULT_SETTINGS, 'speechify', true).name).toBe('Speechify');
   });

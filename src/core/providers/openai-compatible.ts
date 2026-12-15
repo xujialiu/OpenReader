@@ -9,7 +9,7 @@ import { MULTILINGUAL, type ListVoicesOptions, type ProviderId, type SynthesisOp
 export { serverReason } from './server-reason';
 
 /**
- * The client the OpenAI and OpenAI Compatible sections share: OpenAI's speech
+ * The client shared by OpenAI Compatible and Xiaomi MiMo. OpenAI's speech
  * API as every server that speaks it has it — `/v1/audio/speech` for the bytes,
  * `/v1/models` as the cheapest authenticated probe, `/v1/audio/voices` where a
  * server publishes its voices — plus the chat completions route that carries

@@ -149,7 +149,7 @@ vi.mock('../../../src/app/walkthrough-harness', () => ({ hlog() {}, probeScript:
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const DOCUMENT = ('sha256:' + 'd'.repeat(64)) as DocumentId;
-const SETTINGS: AppSettings = { ...DEFAULT_SETTINGS, provider: 'openai-official', enabledProviders: ['openai-official'], voice: 'alloy', openai: { model: 'tts-1' } };
+const SETTINGS: AppSettings = { ...DEFAULT_SETTINGS, provider: 'mimo', enabledProviders: ['mimo'], voice: 'alloy' };
 const END = 'That was the last of this document. The reading has stopped at the end of the book.';
 /** The whole Document: one section, which is the whole spine, holding one sentence. */
 const BLOCKS: ReportedBlock[] = [{
@@ -171,7 +171,7 @@ function ShellProbe({ revision = 0, disabled = false }: { revision?: number; dis
   // Sync is off in these settings. A client asked for anyway would be a network request, and the test would fail on it.
   const { sync, last } = useSync(SETTINGS, library, { client: () => { throw new Error('no network in this test'); }, now: () => Date.now() });
   const value = useMemo<Shell>(
-    () => ({ settings: disabled ? { ...SETTINGS, enabledProviders: [] } : SETTINGS, setSettings() {}, library, secretsWritten: revision, secretRevisions: { 'openai-official': revision }, noteSecretWritten() {}, sync, syncLast: last }),
+    () => ({ settings: disabled ? { ...SETTINGS, enabledProviders: [] } : SETTINGS, setSettings() {}, library, secretsWritten: revision, secretRevisions: { mimo: revision }, noteSecretWritten() {}, sync, syncLast: last }),
     [library, sync, last, disabled, revision],
   );
   return createElement(ShellContext.Provider, { value }, createElement(ReadingHost, null, createElement(Open)));

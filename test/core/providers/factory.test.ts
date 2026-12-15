@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { SynthesisError } from '../../../src/core/providers/errors';
 import { createProvider, type ProviderDeps, type ProviderSettings } from '../../../src/core/providers/factory';
-import type { ProviderId } from '../../../src/core/providers/types';
+import type { ActiveProviderId } from '../../../src/core/providers/types';
 
 /**
  * The plugin's version of this file imported `DEFAULTS` from `core/settings.ts`,
@@ -16,7 +16,6 @@ import type { ProviderId } from '../../../src/core/providers/types';
  * module rather than a member of this layer.
  */
 const SETTINGS: ProviderSettings = {
-  'openai-official': { apiKey: '', model: 'gpt-4o-mini-tts', voices: '' },
   compatible: { baseURL: 'http://localhost:8004', apiKey: '', model: 'tts-1', voices: '', headers: '' },
   azure: { apiKey: '', region: 'eastasia' },
   mimo: { apiKey: '' },
@@ -39,10 +38,9 @@ const opts = { voice: 'alloy', signal: new AbortController().signal };
 const samples = () => new Response(new Uint8Array(4), { status: 200, headers: { 'Content-Type': 'audio/pcm' } });
 
 describe('createProvider', () => {
-  it('builds the OpenAI provider', () => {
-    const p = createProvider('openai-official', SETTINGS, deps);
-    expect(p.id).toBe('openai-official');
-    expect(p.capabilities.wordTimestamps).toBe(false);
+  it('refuses the retired storage id without sending a request', () => {
+    expect(() => createProvider('openai-official', SETTINGS, deps)).toThrow('Only saved OpenAI audio');
+    expect(deps.fetch).not.toHaveBeenCalled();
   });
 
   it('builds the OpenAI Compatible provider', () => {
@@ -84,15 +82,14 @@ describe('createProvider', () => {
   // factory reports what each provider can do so the caller can pick a
   // Highlight Level, and never claims one that cannot be delivered.
   //
-  // `covered` is a Record over `ProviderId`, so a provider added to the union
+  // `covered` is a Record over `ActiveProviderId`, so a provider added to the union
   // without an answer here does not compile — which is how Fish arrived: three
   // of ADR 0005's providers report Word Timings over plain HTTP, and Fish is
   // the third. Azure, which ADR 0005 counted out, came with ADR 0037: its
   // timings arrive over a WebSocket. The plugin's fishspeech
   // and system are absent from the union, not merely unlisted.
   it('builds every provider there is, and says of each whether it reports word timings', () => {
-    const covered: Record<ProviderId, boolean> = {
-      'openai-official': false,
+    const covered: Record<ActiveProviderId, boolean> = {
       compatible: false,
       azure: true,
       speechify: true,
@@ -101,7 +98,7 @@ describe('createProvider', () => {
       cloudflare: false,
       local: true,
     };
-    const ids = Object.keys(covered) as ProviderId[];
+    const ids = Object.keys(covered) as ActiveProviderId[];
     expect(ids.map((id) => createProvider(id, SETTINGS, deps).capabilities.wordTimestamps)).toEqual(ids.map((id) => covered[id]));
     expect(ids.map((id) => createProvider(id, SETTINGS, deps).id)).toEqual(ids);
   });
@@ -109,24 +106,10 @@ describe('createProvider', () => {
 
 // Each provider is built from its own section, so nothing typed for one ever
 // reaches another
-describe('the OpenAI and OpenAI Compatible sections', () => {
-  it('sends the OpenAI section to api.openai.com with its key', async () => {
-    const fetchImpl = vi.fn(async () => samples());
-    const s = settings({
-      'openai-official': { ...SETTINGS['openai-official'], apiKey: 'sk-1' },
-      compatible: { ...SETTINGS.compatible, headers: 'X-Token: abc' },
-    });
-    await createProvider('openai-official', s, { ...deps, fetch: fetchImpl as unknown as typeof fetch }).synthesize('Hello', opts);
-    const [url, init] = (fetchImpl as any).mock.calls[0];
-    expect(url).toBe('https://api.openai.com/v1/audio/speech');
-    expect(init.headers).toMatchObject({ Authorization: 'Bearer sk-1' });
-    expect(init.headers).not.toHaveProperty('X-Token');
-  });
-
+describe('the OpenAI Compatible section', () => {
   it('hands the OpenAI Compatible section its address and the headers typed, and goes without a key', async () => {
     const fetchImpl = vi.fn(async (url: string) => (url.endsWith('/v1/audio/voices') ? Response.json({ voices: ['Emily.wav'] }) : samples()));
     const s = settings({
-      'openai-official': { ...SETTINGS['openai-official'], apiKey: 'sk-openai' },
       compatible: { ...SETTINGS.compatible, baseURL: 'http://localhost:8004', headers: 'X-Token: abc; CF-Access-Client-Id: id' },
     });
     const p = createProvider('compatible', s, { ...deps, fetch: fetchImpl as unknown as typeof fetch });
@@ -148,7 +131,7 @@ describe('the Fish Audio section', () => {
       });
     const fetchImpl = vi.fn(async () => stream());
     const s = settings({
-      'openai-official': { ...SETTINGS['openai-official'], apiKey: 'sk-openai' },
+      compatible: { ...SETTINGS.compatible, apiKey: 'sk-other' },
       fish: { apiKey: 'sk-fish', model: 's2.1-pro', voices: '' },
     });
     await createProvider('fish', s, { ...deps, fetch: fetchImpl as unknown as typeof fetch }).synthesize('Hello', { ...opts, voice: `mul/default` });
@@ -173,7 +156,7 @@ describe('the Azure section', () => {
   it('sends its own key, in a header, to its own region, and no other section’s key', async () => {
     const fetchImpl = vi.fn(async () => Response.json([{ ShortName: 'en-US-AndrewNeural', LocalName: 'Andrew', Locale: 'en-US' }]));
     const s = settings({
-      'openai-official': { ...SETTINGS['openai-official'], apiKey: 'sk-openai' },
+      compatible: { ...SETTINGS.compatible, apiKey: 'sk-other' },
       azure: { apiKey: 'azure-key', region: 'japaneast' },
     });
     const voices = await createProvider('azure', s, { ...deps, fetch: fetchImpl as unknown as typeof fetch }).listVoices();

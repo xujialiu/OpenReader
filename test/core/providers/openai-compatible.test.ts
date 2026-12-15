@@ -10,21 +10,21 @@ import {
   parseVoiceIds,
   parseVoiceList,
 } from '../../../src/core/providers/openai-compatible';
-import { OPENAI_DEFAULT_VOICES } from '../../../src/core/providers/openai';
+import { COMPATIBLE_DEFAULT_VOICES } from '../../../src/core/providers/compatible';
 import { MULTILINGUAL } from '../../../src/core/providers/types';
 
-// The client the OpenAI and OpenAI Compatible sections share: what the caller
+// The client OpenAI Compatible and Xiaomi MiMo share: what the caller
 // says decides what the hostname used to — whether a key is required, the route
 // the server synthesizes on, the voices it documents.
 const cfg: OpenAICompatibleConfig = {
-  id: 'openai-official',
+  id: 'compatible',
   label: 'OpenAI',
   apiKey: 'sk-test',
   baseURL: 'https://api.openai.com',
   model: 'gpt-4o-mini-tts',
   keyRequired: true,
   route: 'speech',
-  defaultVoices: OPENAI_DEFAULT_VOICES,
+  defaultVoices: COMPATIBLE_DEFAULT_VOICES,
 };
 
 /** Every pause before a 5xx is asked again is skipped in the tests; `waits` keeps what was asked for. */
@@ -51,7 +51,7 @@ const formatOf = (fetchImpl: unknown, index = 0) => JSON.parse((fetchImpl as any
 
 describe('createOpenAICompatibleProvider', () => {
   it('carries the id it is given and declares that it cannot produce word timestamps', () => {
-    expect(provider(vi.fn()).id).toBe('openai-official');
+    expect(provider(vi.fn()).id).toBe('compatible');
     expect(provider(vi.fn(), { id: 'compatible' }).id).toBe('compatible');
     expect(provider(vi.fn()).capabilities.wordTimestamps).toBe(false);
   });
@@ -262,7 +262,7 @@ describe('listVoices', () => {
 
   it('falls back to the documented voices when the server has no voice list', async () => {
     const voices = await provider(vi.fn(notFound)).listVoices();
-    expect(voices.map((v) => v.id)).toEqual([...OPENAI_DEFAULT_VOICES]);
+    expect(voices.map((v) => v.id)).toEqual([...COMPATIBLE_DEFAULT_VOICES]);
     for (const voice of voices) expect(voice.locale).toBe(MULTILINGUAL);
   });
 
@@ -273,7 +273,7 @@ describe('listVoices', () => {
       vi.fn(async () => Response.json({ unrelated: true })),
     ]) {
       const voices = await provider(fetchImpl).listVoices();
-      expect(voices).toHaveLength(OPENAI_DEFAULT_VOICES.length);
+      expect(voices).toHaveLength(COMPATIBLE_DEFAULT_VOICES.length);
     }
   });
 

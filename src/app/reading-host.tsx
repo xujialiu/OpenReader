@@ -39,6 +39,7 @@ import { prioritizeRecheck, setReadingPlays } from '../offline/runtime';
 import { openDocument, type OpenDocument } from './document';
 import { ReadingView, type ReadingViewProps, type SamplePage } from './reading-view';
 import { useShell } from './routes';
+import { speechProvider } from '../core/providers/recording';
 import { selectSavedVoice, selectVoice } from './settings';
 import { samePlace } from './sync-items';
 import { useProviderKey } from './use-provider-secrets';
@@ -250,11 +251,12 @@ export function ReadingHost({ children }: { children: ReactNode }) {
   }, []);
   const chooseVoice = useCallback(
     (provider: ProviderId, voice: string, fishModel?: string) => {
-      if (settings.enabledProviders.includes(provider) && chooserRef.current) chooserRef.current(provider, voice, fishModel);
+      const active = speechProvider(settings, provider);
+      if (active && settings.enabledProviders.includes(active) && chooserRef.current) chooserRef.current(active, voice, fishModel);
       else if (fishModel) setVoice(provider, voice, fishModel);
       else setSettings((previous) => selectSavedVoice(previous, provider, voice));
     },
-    [settings.enabledProviders, setSettings, setVoice],
+    [settings, setSettings, setVoice],
   );
   const setRate = useCallback((rate: number) => setSettings((previous) => ({ ...previous, rate })), [setSettings]);
   /**

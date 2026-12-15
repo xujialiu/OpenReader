@@ -99,6 +99,9 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- **Use the accessible label at each step of Providers (#588).** AXe could not find `Providers` on Settings. Read the full row label, including its count, such as `Providers, 0 enabled`. The return button on OpenAI Compatible is `Back`. Verify the resulting rows after each touch.
+- **Resolve isolated Hermes dependencies by their full Metro names (#588).** The fixture failed on `global` and later called a real hook outside React when the stub missed `use-sweep.tsx`. Use `globalThis` and verify module names including the extension before running the fixture. Assign the output path once and use the same variable for capture and readback so shell PID expansion cannot change the filename.
+
 - **Check Voice sources by touch and readback (#587).** AXe reported the locked Fish Audio switches as enabled. Tap each switch and compare its value and the saved settings. With the Voice drawer open, a backdrop tap or a short swipe can leave it presented. Drag the header down and check that the drawer has closed before testing a fresh visit. Recheck simulator volume before playback or delivery, as it returned to 60 during these silent checks.
 
 - **Keep the simulator port independent of the issue number (#586).** A global replacement of 585 with 586 changed port 8585 to 8586 and stopped the guarded reload. Substitute only the attempt path, check the listener and refresh a stale CI Metro through its verified job. Use a distinct here-document delimiter inside a generated script. An early delimiter left the touch command outside the guard. Verify that the numbered phase log records the gesture.

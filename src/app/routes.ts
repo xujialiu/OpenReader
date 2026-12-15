@@ -20,7 +20,7 @@ import { createContext, useContext } from 'react';
 import { APP_NAME } from '../build/app-name';
 import type { DocumentId } from '../core/document';
 import type { FolderId } from '../core/folders';
-import type { ProviderId } from '../core/providers/types';
+import type { ActiveProviderId } from '../core/providers/types';
 
 import type { SyncOutcome } from '../core/sync/transport';
 
@@ -53,7 +53,7 @@ export type RootStackParamList = {
   General: undefined;
   Translation: undefined;
   Providers: undefined;
-  Provider: { id: ProviderId };
+  Provider: { id: ActiveProviderId };
   Sync: undefined;
   /** Buying and restoring the Unlock (#148). */
   Purchase: undefined;

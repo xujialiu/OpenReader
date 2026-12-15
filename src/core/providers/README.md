@@ -26,7 +26,7 @@ plugin, so their relative imports need no editing.
 
 ### What has landed so far
 
-The OpenAI-compatible client and its three sections (OpenAI, OpenAI Compatible and Xiaomi MiMo), **Azure** (`azure.ts`, `azure-ws.ts`), Speechify, **Fish
+The OpenAI-compatible client and its two sections (OpenAI Compatible and Xiaomi MiMo), **Azure** (`azure.ts`, `azure-ws.ts`), Speechify, **Fish
 Audio**, Cloudflare Workers AI, the local-engine registry with Kokoro-FastAPI, and the factory,
 errors, base-URL and audio-bytes pieces they share.
 

@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import { createOpenAICompatibleProvider } from '../../src/core/providers/openai-compatible';
-import { OPENAI_DEFAULT_VOICES } from '../../src/core/providers/openai';
+import { COMPATIBLE_DEFAULT_VOICES } from '../../src/core/providers/compatible';
 import { DEFAULT_SETTINGS } from '../../src/app/settings';
 import { useVoiceLists, voiceLists, type VoiceLists } from '../../src/app/use-voices';
 
@@ -26,7 +26,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 describe('the provider: a gateway error is not "this server publishes no voices"', () => {
   const make = (status: number) =>
     createOpenAICompatibleProvider(
-      { id: 'compatible', label: 'OpenAI Compatible', apiKey: '', baseURL: 'https://tts.home.example', model: 'm', keyRequired: false, route: 'speech', defaultVoices: OPENAI_DEFAULT_VOICES },
+      { id: 'compatible', label: 'OpenAI Compatible', apiKey: '', baseURL: 'https://tts.home.example', model: 'm', keyRequired: false, route: 'speech', defaultVoices: COMPATIBLE_DEFAULT_VOICES },
       { fetch: answering(() => new Response('bad gateway', { status })) },
     );
   for (const status of [500, 502, 503, 504, 530, 429]) {
@@ -35,7 +35,7 @@ describe('the provider: a gateway error is not "this server publishes no voices"
     });
   }
   it('404 still falls back (control)', async () => {
-    expect((await make(404).listVoices()).length).toBe(OPENAI_DEFAULT_VOICES.length);
+    expect((await make(404).listVoices()).length).toBe(COMPATIBLE_DEFAULT_VOICES.length);
   });
 });
 
@@ -86,6 +86,6 @@ describe('the app: the start-up listing, then the Voice list opened once the ser
   });
   it('keeps the documented names after a 404 at start (control)', async () => {
     const opened = await startThenOpen('no-list', answering(() => new Response('', { status: 404 })));
-    expect(opened).toEqual({ asked: false, shown: [...OPENAI_DEFAULT_VOICES], note: null });
+    expect(opened).toEqual({ asked: false, shown: [...COMPATIBLE_DEFAULT_VOICES], note: null });
   });
 });

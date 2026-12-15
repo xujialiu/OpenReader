@@ -6,7 +6,6 @@ import { createCloudflareProvider } from './cloudflare';
 import { createMimoProvider } from './mimo';
 import { createFishProvider } from './fish';
 import { getLocalEngine } from './local/registry';
-import { createOpenAIProvider } from './openai';
 import { createSpeechifyProvider } from './speechify';
 import type { ProviderId, TTSProvider } from './types';
 
@@ -66,7 +65,6 @@ export type ProviderDeps = {
  * it is a string here and a record in the provider configs.
  */
 export type ProviderSettings = {
-  'openai-official': { apiKey: string; model: string; voices?: string };
   compatible: { baseURL: string; apiKey: string; model: string; voices?: string; headers?: string };
   /** `region` as the owner typed it: `azure.ts` makes it a host name, or refuses it (`azureRegion`). */
   azure: { apiKey: string; region: string };
@@ -86,10 +84,8 @@ export type ProviderSettings = {
 
 export function createProvider(id: ProviderId, settings: ProviderSettings, deps: ProviderDeps): TTSProvider {
   switch (id) {
-    // The two sections that speak OpenAI's API, each with its own settings:
-    // nothing typed for one is ever sent to the other
     case 'openai-official':
-      return createOpenAIProvider(settings['openai-official'], { fetch: deps.fetch });
+      throw new SynthesisError('unknown', 'Only saved OpenAI audio is available.');
 
     case 'compatible':
       return createCompatibleProvider({ ...settings.compatible, headers: parseHeaderList(settings.compatible.headers) }, { fetch: deps.fetch });

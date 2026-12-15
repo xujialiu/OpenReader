@@ -3,22 +3,10 @@
  * (#232) and named as the owner chose (#300, ADR 0081).
  *
  * The picker is provider → Language → Voice, and the middle level is the reason
- * this file exists. Two of the six Providers do not have one: Fish Audio,
- * Speechify and Azure report a locale per Voice, and Kokoro's comes from the
- * first letter of its Voice id (ADR 0020), while OpenAI and an OpenAI Compatible
- * server report `MULTILINGUAL` for every one of theirs — a voice that speaks
- * whatever it is given.
- *
- * So the level is built either way, and where a Provider has no locale it is **one
- * entry reading "Multilingual"**. The alternative was to skip the level for those
- * Providers, which would have made the picker one screen shallower for two of them
- * than for the other four, so that choosing a Voice was a different act
- * depending on who was speaking. One extra tap on the Providers that cannot answer
- * the question is the cheaper half of that trade.
- *
- * Platform-free, like `settings.ts` and `segment.ts` beside it, and for the same
- * reason: what it decides is testable and what the sheet draws is not
- * (`test/README.md`).
+ * this file exists. Fish Audio, Speechify and Azure report a locale per Voice.
+ * Kokoro's comes from the first letter of its Voice id (ADR 0020). Servers
+ * without locale information use a single Multilingual entry, so the same
+ * steps work for every Provider.
  */
 
 import { languageNames } from '../core/locale-names';

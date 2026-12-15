@@ -46,7 +46,7 @@ vi.mock('../../src/keys/store', () => ({
 }));
 vi.mock('../../src/core/providers/factory', () => ({
   createProvider: () => ({
-    id: 'openai-official', capabilities: { wordTimestamps: false }, listVoices: async () => [], synthesize: mock.synthesize,
+    id: 'compatible', capabilities: { wordTimestamps: false }, listVoices: async () => [], synthesize: mock.synthesize,
   }),
 }));
 vi.mock('../../src/offline/database', () => ({ offlineRepository: () => mock.open() }));
@@ -55,7 +55,7 @@ const { downloadError, hasSavedVoice, offlineProvider, requestInventory, startDo
 // The owner has allowed every Provider here (#109): what these tests are about comes after that question.
 (await import('../../src/app/consent')).configureConsent({ kept: () => true, keep: () => {}, ask: async () => true });
 const { voiceKey } = await import('../../src/offline/catalog-keys');
-const settings = { ...DEFAULT_SETTINGS, provider: 'openai-official' as const, enabledProviders: ['openai-official' as const], openai: { model: 'tts-1' }, voice: 'alloy' };
+const settings = { ...DEFAULT_SETTINGS, provider: 'compatible' as const, enabledProviders: ['compatible' as const], compatible: { baseURL: 'https://server.invalid', model: 'tts-1' }, voice: 'alloy' };
 const spoken = (): SynthesisResult => ({ audio: 'encoded', bytes: new Uint8Array([1, 2, 3]), mediaType: 'audio/mp4' });
 const options = { voice: 'alloy', signal: new AbortController().signal };
 beforeEach(() => { vi.clearAllMocks(); mock.synthesize.mockImplementation(async () => spoken()); });
@@ -92,8 +92,8 @@ it('plays saved audio without asking the provider while the catalogue answers', 
 function catalogue(read: () => unknown) {
   const repository = {
     rememberVoice: vi.fn(async () => {}),
-    inventory: vi.fn(async () => [{ voice: voiceKey({ provider: 'openai-official', voice: 'alloy' }), count: 72, bytes: 3_119_331 }]),
-    savedVoices: vi.fn(async () => [{ provider: 'openai-official' as const, voice: 'alloy', label: 'alloy' }]),
+    inventory: vi.fn(async () => [{ voice: voiceKey({ provider: 'compatible', voice: 'alloy' }), count: 72, bytes: 3_119_331 }]),
+    savedVoices: vi.fn(async () => [{ provider: 'compatible' as const, voice: 'alloy', label: 'alloy' }]),
     readClip: vi.fn(async () => read()),
   };
   mock.open.mockResolvedValue(repository);
@@ -102,8 +102,8 @@ function catalogue(read: () => unknown) {
 
 it('sends a sentence with no saved audio straight to the provider, reading the inventory no further', async () => {
   const repository = catalogue(() => ({ clip: null, dropped: false }));
-  await requestInventory('doc-with-a-chapter', { provider: 'openai-official', voice: 'alloy' });
-  expect(hasSavedVoice('doc-with-a-chapter', 'openai-official', 'alloy')).toBe(true);
+  await requestInventory('doc-with-a-chapter', { provider: 'compatible', voice: 'alloy' });
+  expect(hasSavedVoice('doc-with-a-chapter', 'compatible', 'alloy')).toBe(true);
   repository.inventory.mockClear();
   repository.savedVoices.mockClear();
 
@@ -118,7 +118,7 @@ it('sends a sentence with no saved audio straight to the provider, reading the i
 
 it('reads the inventory again, once, after a read dropped a record whose file had gone', async () => {
   const repository = catalogue(() => ({ clip: null, dropped: true }));
-  await requestInventory('doc-with-a-lost-file', { provider: 'openai-official', voice: 'alloy' });
+  await requestInventory('doc-with-a-lost-file', { provider: 'compatible', voice: 'alloy' });
   repository.inventory.mockClear();
   repository.savedVoices.mockClear();
 
@@ -142,7 +142,7 @@ it('keeps the Provider’s synthesis connection warm while it serves saved audio
   mock.open.mockResolvedValue({ readClip: async () => ({ clip: saved, dropped: false }) });
   expect(await offlineProvider('doc', settings).synthesize('Saved.', options)).toBe(saved);
   expect(mock.keepWarm).toHaveBeenCalledTimes(1);
-  expect(mock.keepWarm).toHaveBeenCalledWith('https://api.openai.com');
+  expect(mock.keepWarm).toHaveBeenCalledWith('https://server.invalid');
 });
 
 it('asks for nothing to be kept warm for a sentence it sends over the network', async () => {
@@ -165,7 +165,7 @@ it('keeps nothing warm while the device is offline', async () => {
     expect(mock.keepWarm).not.toHaveBeenCalled();
     mock.connectivity!({ connected: true });
     await offlineProvider('doc', settings).synthesize('Saved, and back online.', options);
-    expect(mock.keepWarm).toHaveBeenCalledWith('https://api.openai.com');
+    expect(mock.keepWarm).toHaveBeenCalledWith('https://server.invalid');
   } finally {
     stop();
   }
@@ -178,7 +178,6 @@ const compatible: AppSettings = {
 const local: AppSettings = { ...settings, provider: 'local', enabledProviders: ['local'] };
 
 it.each<[string, AppSettings, AppSettings]>([
-  ['OpenAI Model', settings, { ...settings, openai: { model: 'second' } }],
   ['compatible Model', compatible, { ...compatible, compatible: { ...compatible.compatible, model: 'second' } }],
   ['compatible Address', compatible, { ...compatible, compatible: { ...compatible.compatible, baseURL: 'https://second.invalid' } }],
   ['Kokoro Address', local, { ...local, local: { ...local.local, baseURL: 'https://second.invalid' } }],

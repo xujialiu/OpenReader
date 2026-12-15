@@ -114,7 +114,7 @@ function useProviderSecret(provider: ProviderId, store: SecretStore): ProviderSe
    * The answer, and which Provider it was about.
    *
    * Both, so that choosing another Provider does not have to *reset* anything:
-   * an answer about OpenAI is not an answer about Speechify, and `presence` below
+   * an answer about Azure is not an answer about Speechify, and `presence` below
    * derives that rather than briefly claiming the previous Provider's secret
    * belongs to this one.
    */

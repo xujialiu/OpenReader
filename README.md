@@ -25,7 +25,7 @@ OpenReader reads **EPUB** books, **plain text** (`.txt`) and **Markdown** (`.md`
 
 When you import a text, Markdown or Kindle file, OpenReader keeps the original and prepares an EPUB reading copy on your device. You can share either one.
 
-- 🗣️ **The voice you choose**: Fish Audio, Azure, Speechify, OpenAI, Xiaomi MiMo, Cloudflare Workers AI, any OpenAI-compatible server, or a Kokoro-FastAPI server of your own.
+- 🗣️ **The voice you choose**: Fish Audio, Azure, Speechify, Xiaomi MiMo, Cloudflare Workers AI, a server you connect through OpenAI Compatible, or a Kokoro-FastAPI server of your own.
 - ✨ **Every word highlighted as it is spoken**, over its sentence, in your own colours.
 - 📥 **Offline narration**: save a book's audio chapter by chapter, then listen without a connection.
 - 🔄 **Sync with [Zotero-OpenReader](https://github.com/xujialiu/Zotero-OpenReader)**: your reading position moves between the phone and Zotero on your computer, through your own WebDAV folder.

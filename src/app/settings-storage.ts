@@ -8,6 +8,7 @@ import { parseLookupSettings } from '../translation/settings';
 import { CONSENT_KEY } from './consent';
 import { readLocalRecord } from './local-record';
 import { type AppSettings, DEFAULT_SETTINGS, DRAWER_HEIGHTS, isProviderId, LINE_POSITIONS, PARAGRAPH_PAUSES_MS, SCROLLINGS, type Scrolling, SENTENCE_PAUSES_MS, SENTENCES_AT_ONCE } from './settings';
+import { OPENAI_ADDRESS } from '../core/providers/recording';
 
 const SETTINGS_FILE = 'settings.json';
 const object = (value: unknown): Record<string, unknown> =>
@@ -74,18 +75,22 @@ function readSentencesAtOnce(value: unknown): AppSettings['sentencesAtOnce'] {
 export function parseSettings(value: unknown): AppSettings {
   const root = object(value);
   const data = object(root.settings ?? value);
-  const openai = object(data.openai), compatible = object(data.compatible), local = object(data.local), azure = object(data.azure);
+  const compatible = object(data.compatible), local = object(data.local), azure = object(data.azure);
   const fish = object(data.fish), appearance = object(data.appearance), sync = object(data.sync), pauses = object(data.pauses);
   const following = object(data.following);
   return {
     lookup: parseLookupSettings(data.lookup),
-    provider: typeof data.provider === 'string' && isProviderId(data.provider) ? data.provider : DEFAULT_SETTINGS.provider,
+    // A saved Voice still plays through Download → Switch voice, even without an active Provider.
+    provider: data.provider === 'openai-official' && string(data.voice, '').trim() ? data.provider
+      : typeof data.provider === 'string' && isProviderId(data.provider) ? data.provider : DEFAULT_SETTINGS.provider,
     voice: string(data.voice, ''),
+    ...(data.savedCompatible === true && data.provider === 'compatible' && compatible.migratedOpenAI === true &&
+      compatible.baseURL === OPENAI_ADDRESS ? { savedCompatible: true } : {}),
     // Only this version knows explicit enablement. Older configurations migrate disabled.
     enabledProviders: root.version === 1 && Array.isArray(data.enabledProviders)
       ? [...new Set(data.enabledProviders.filter((id): id is AppSettings['provider'] => typeof id === 'string' && isProviderId(id)))] : [],
-    openai: { model: string(openai.model, DEFAULT_SETTINGS.openai.model) },
-    compatible: { baseURL: string(compatible.baseURL, ''), model: string(compatible.model, '') },
+    compatible: { baseURL: string(compatible.baseURL, ''), model: string(compatible.model, ''),
+      ...(compatible.migratedOpenAI === true && compatible.baseURL === OPENAI_ADDRESS ? { migratedOpenAI: true } : {}) },
     azure: { region: string(azure.region, '') },
     cloudflare: { accountId: string(object(data.cloudflare).accountId, '') },
     local: { engine: string(local.engine, DEFAULT_SETTINGS.local.engine), baseURL: string(local.baseURL, DEFAULT_SETTINGS.local.baseURL) },
@@ -129,20 +134,35 @@ export function parseSettings(value: unknown): AppSettings {
     // The recipients the owner allowed (#109): kept as written, once each. A file
     // written before them has none, and every service is asked about afresh.
     consent: Array.isArray(data.consent)
-      ? [...new Set(data.consent.filter((key): key is string => typeof key === 'string' && CONSENT_KEY.test(key)))] : [],
+      ? [...new Set(data.consent.filter((key): key is string => typeof key === 'string' && key !== 'provider:openai-official' && CONSENT_KEY.test(key)))] : [],
   };
 }
 
-export function readSettings(): AppSettings {
+type UpgradeStage = 'copy' | 'clear' | 'cleanup';
+export class OpenAIUpgradeRequired extends Error {}
+
+export function readSettingsRecord() {
   const text = readLocalRecord(new File(Paths.document, SETTINGS_FILE));
-  return text === null ? DEFAULT_SETTINGS : parseSettings(JSON.parse(text));
+  if (text === null) return null;
+  const raw = object(JSON.parse(text));
+  const data = object(raw.settings ?? raw);
+  const stage = raw.openaiUpgrade;
+  if (stage !== undefined && stage !== 'copy' && stage !== 'clear' && stage !== 'cleanup') throw new Error('Unknown settings upgrade');
+  const legacy = 'openai' in data || (Array.isArray(data.enabledProviders) && data.enabledProviders.includes('openai-official'));
+  return { raw, data, stage: stage as UpgradeStage | undefined, legacy };
 }
-export function writeSettings(settings: AppSettings): void {
+
+export function readSettings(): AppSettings {
+  const record = readSettingsRecord();
+  if (record?.stage || record?.legacy) throw new OpenAIUpgradeRequired();
+  return record ? parseSettings(record.raw) : DEFAULT_SETTINGS;
+}
+export function writeSettings(settings: AppSettings, openaiUpgrade?: UpgradeStage): void {
   const clean = parseSettings({ version: 1, settings: { ...settings,
     appearance: { ...settings.appearance, marginsUnit: settings.appearance.marginsUnit ?? 'percent' },
   } });
   // File.write truncates before a failed write; moveSync(overwrite) deletes the
   // destination first. Neither preserves the last saved settings on failure (#186).
   if (!offlineNative) throw new Error('Atomic settings storage is unavailable.');
-  offlineNative.writeJson(new File(Paths.document, SETTINGS_FILE).uri, JSON.stringify({ version: 1, settings: clean }));
+  offlineNative.writeJson(new File(Paths.document, SETTINGS_FILE).uri, JSON.stringify({ version: 1, settings: clean, openaiUpgrade }));
 }

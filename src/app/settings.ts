@@ -19,6 +19,7 @@ import { DEFAULT_LOOKUP, type LookupSettings } from '../translation/settings';
  * else.
  */
 
+import { speechProvider } from '../core/providers/recording';
 import { SynthesisError } from '../core/providers/errors';
 import { COMPATIBLE_LABEL } from '../core/providers/compatible';
 import { DEFAULT_BRACKET_PAIRS } from '../core/speech-text';
@@ -36,9 +37,8 @@ import { MIMO_URL } from '../core/providers/mimo';
 import { FISH_API } from '../core/providers/fish';
 import { DEFAULT_FISH_MODEL } from '../core/providers/fish-models';
 import { getLocalEngine, LOCAL_ENGINES } from '../core/providers/local/registry';
-import { OPENAI_URL } from '../core/providers/openai';
 import { SPEECHIFY_API } from '../core/providers/speechify';
-import type { ProviderId } from '../core/providers/types';
+import type { ActiveProviderId, ProviderId } from '../core/providers/types';
 import { createWarmConnections, originOf } from '../core/warm-connections';
 import { DEBUG_MODE } from '../debug/mode';
 import { loggedFetch } from '../debug/requests';
@@ -106,7 +106,7 @@ export function synthesisOrigin(settings: AppSettings, provider: ProviderId): st
     case 'fish':
       return originOf(FISH_API);
     case 'openai-official':
-      return originOf(OPENAI_URL);
+      return null;
     case 'speechify':
       return originOf(SPEECHIFY_API);
     case 'compatible':
@@ -128,28 +128,25 @@ export function keepWarm(origin: string | null): void {
   if (origin !== null) connections.keepWarm(origin);
 }
 
-/**
- * The sections the owner can choose between, with the name each is shown under.
- *
- * Two of the four labels are imported rather than written here, because they are
- * the Provider's own and are the same in every language. The local engines are
- * not listed at all: `LOCAL_ENGINES` is the list, and `registry.ts` says adding
- * an engine is an adapter file and one line there — so no engine name is
- * repeated in the UI.
- */
-export const PROVIDER_LABELS: Readonly<Record<ProviderId, string>> = {
-  'openai-official': 'OpenAI',
-  compatible: COMPATIBLE_LABEL,
+const ACTIVE_PROVIDER_LABELS: Readonly<Record<ActiveProviderId, string>> = {
   azure: 'Azure',
-  speechify: 'Speechify',
-  fish: 'Fish Audio',
-  mimo: 'Xiaomi MiMo',
   cloudflare: 'Cloudflare Workers AI',
+  fish: 'Fish Audio',
   local: 'Kokoro FastAPI',
+  compatible: COMPATIBLE_LABEL,
+  speechify: 'Speechify',
+  mimo: 'Xiaomi MiMo',
 };
 
-/** The order the sections are offered in — the plugin's, for the ones both have — with the one that needs no credentials last, because it is the one with an address to type. */
-export const PROVIDER_ORDER: readonly ProviderId[] = ['openai-official', 'compatible', 'azure', 'speechify', 'fish', 'mimo', 'cloudflare', 'local'];
+/** Saved recordings also need the name of the retired Provider. */
+export const PROVIDER_LABELS: Readonly<Record<ProviderId, string>> = {
+  ...ACTIVE_PROVIDER_LABELS,
+  'openai-official': 'OpenAI',
+};
+
+/** Settings and the Voice drawer use the displayed names, independent of enablement order. */
+export const PROVIDER_ORDER: readonly ActiveProviderId[] = (Object.keys(ACTIVE_PROVIDER_LABELS) as ActiveProviderId[])
+  .sort((a, b) => ACTIVE_PROVIDER_LABELS[a].localeCompare(ACTIVE_PROVIDER_LABELS[b], 'en'));
 
 /**
  * Whether this section has an API key at all.
@@ -161,12 +158,12 @@ export const PROVIDER_ORDER: readonly ProviderId[] = ['openai-official', 'compat
  * 401.
  */
 export function keyIsOffered(provider: ProviderId): boolean {
-  return provider !== 'local';
+  return provider !== 'local' && provider !== 'openai-official';
 }
 
 /** Whether a request without a key is refused before it goes out. The hosted services; see `keyRequired` in `openai-compatible.ts`. */
 export function keyIsRequired(provider: ProviderId): boolean {
-  return provider !== 'compatible' && provider !== 'local';
+  return keyIsOffered(provider) && provider !== 'compatible';
 }
 
 /**
@@ -198,15 +195,15 @@ export interface AppSettings {
   lookup: LookupSettings;
   /** The Provider of the one `voice`. */
   provider: ProviderId;
+  /** An older server's saved Voice chosen while the migrated account occupies its slot. */
+  savedCompatible?: true;
   enabledProviders: readonly ProviderId[];
   fish: { model: string; includeOfficial: boolean; includeOwn: boolean; includeManual: boolean; voices: string };
-  openai: {
-    /** A speech model id, typed by the owner. Empty by default, so the app does not guess one: a wrong guess can spend the owner's money. */
-    model: string;
-  };
   compatible: {
     baseURL: string;
     model: string;
+    /** While the migrated address is unchanged, keep using its original audio catalogue. */
+    migratedOpenAI?: true;
   };
   cloudflare: { accountId: string };
   azure: {
@@ -327,7 +324,7 @@ export interface AppSettings {
    * download each time a place is to be filled, never by playback, so not in
    * `engineIdentity`.
    */
-  sentencesAtOnce: Readonly<Record<ProviderId, number>>;
+  sentencesAtOnce: Readonly<Record<ActiveProviderId, number>>;
   /**
    * The **Sync Folder** (CONTEXT.md, ADR 0003): where it is and who this device
    * is to it, and whether sync is on. The password is not here — it is a
@@ -449,8 +446,8 @@ export const SENTENCES_AT_ONCE: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 
  * requests per minute (#40), Speechify's provider sends its own requests one
  * after another, and the rest were not measured.
  */
-export const DEFAULT_SENTENCES_AT_ONCE: Readonly<Record<ProviderId, number>> = {
-  'openai-official': 1, compatible: 1, azure: 1, speechify: 1, fish: 5, mimo: 1, cloudflare: 1, local: 1,
+export const DEFAULT_SENTENCES_AT_ONCE: Readonly<Record<ActiveProviderId, number>> = {
+  compatible: 1, azure: 1, speechify: 1, fish: 5, mimo: 1, cloudflare: 1, local: 1,
 };
 
 /**
@@ -486,10 +483,9 @@ export function resolveTheme(
 export const DEFAULT_SETTINGS: AppSettings = {
   lookup: DEFAULT_LOOKUP,
   // A placeholder until a voice is selected. All providers start disabled.
-  provider: 'openai-official',
+  provider: 'compatible',
   enabledProviders: [],
   fish: { model: DEFAULT_FISH_MODEL, includeOfficial: true, includeOwn: false, includeManual: false, voices: '' },
-  openai: { model: '' },
   compatible: { baseURL: '', model: '' },
   // Empty rather than the plugin's `eastasia`: a key belongs to one region, and
   // a guessed one is refused with the same 401 as a wrong key.
@@ -547,6 +543,7 @@ export type Readiness = { readonly ready: true } | { readonly ready: false; read
 export function readiness(settings: AppSettings, hasKey: boolean): Readiness {
   // Nothing to choose from: enabling one is the only way on, whichever Provider
   // the Voice belongs to (#103).
+  if (settings.savedCompatible) return { ready: false, missing: ['saved audio only'] };
   if (settings.enabledProviders.length === 0) return { ready: false, missing: ['no provider'] };
   // No Voice means no Provider was chosen either: `settings.provider` is then the
   // one the settings start with, or one since disabled, and what it lacks is
@@ -566,7 +563,7 @@ export function readiness(settings: AppSettings, hasKey: boolean): Readiness {
  * list a Voice is *chosen* from — so the Voice cannot be one of the things it asks
  * for. Everything else is, including the model. A Provider that could list its
  * voices but not speak with them would be a trap: the picker would offer it, the
- * owner would pick, and the reading would stop on "OpenAI needs a model" at the
+ * owner would pick, and the reading would stop on "OpenAI Compatible needs a model" at the
  * first press of Play.
  *
  * It takes the Provider explicitly rather than reading `settings.provider`,
@@ -577,11 +574,10 @@ export function missingBeforeVoice(settings: AppSettings, provider: ProviderId, 
 
   switch (provider) {
     case 'openai-official':
-      if (!hasKey) missing.push('an API key');
-      if (!settings.openai.model.trim()) missing.push('a model');
-      break;
+      return ['enabling'];
 
     case 'compatible':
+      if (settings.compatible.migratedOpenAI && !hasKey) missing.push('an API key');
       if (!settings.compatible.baseURL.trim()) missing.push('the address of the server');
       if (!settings.compatible.model.trim()) missing.push('a model');
       break;
@@ -632,7 +628,8 @@ export function enabledProviders(settings: AppSettings): readonly ProviderId[] {
  * those; a choice of any other changes nothing.
  */
 export function selectVoice(settings: AppSettings, provider: ProviderId, voice: string, fishModel?: string): AppSettings {
-  if (!settings.enabledProviders.includes(provider)) return settings;
+  if (!settings.enabledProviders.includes(provider) || provider === 'openai-official') return settings;
+  if (settings.savedCompatible) { settings = { ...settings }; delete settings.savedCompatible; }
   if (provider === 'fish' && fishModel && fishModel !== settings.fish.model) {
     return { ...settings, provider, voice, fish: { ...settings.fish, model: fishModel } };
   }
@@ -648,11 +645,15 @@ export function selectVoice(settings: AppSettings, provider: ProviderId, voice: 
  */
 export function selectSavedVoice(settings: AppSettings, provider: ProviderId, voice: string): AppSettings {
   if (!voice.trim()) return settings;
-  return { ...settings, provider, voice };
+  const active = speechProvider(settings, provider);
+  const next = { ...settings, provider: active ?? provider, voice };
+  if (!active && provider === 'compatible') next.savedCompatible = true;
+  else delete next.savedCompatible;
+  return next;
 }
 
 /** Whether a string names a Provider this build has. The one place `PROVIDER_ORDER` is used as the closed set it is. */
-export function isProviderId(id: string): id is ProviderId {
+export function isProviderId(id: string): id is ActiveProviderId {
   return (PROVIDER_ORDER as readonly string[]).includes(id);
 }
 
@@ -667,13 +668,15 @@ export function andList(items: readonly string[]): string {
 export const NO_PROVIDER_SENTENCE = 'No provider is enabled. Enable one in Settings to listen.';
 
 /**
- * "OpenAI needs an API key and a model."
+ * "Azure needs an API key and a region."
  *
  * A Provider is named only when the owner chose it: with none enabled, or no
  * Voice chosen, `provider` is only the one the settings start with (#103).
  */
 export function readinessSentence(provider: ProviderId, missing: readonly string[]): string {
   const label = PROVIDER_LABELS[provider];
+  if (missing.includes('saved audio only')) return 'Only saved audio is available for this voice. Choose another voice to continue.';
+  if (provider === 'openai-official') return 'Only saved OpenAI audio is available. Choose another voice to continue.';
   if (missing.includes('no provider')) return NO_PROVIDER_SENTENCE;
   if (missing.includes('a Voice')) return 'Choose a Voice.';
   if (missing.includes('enabling')) return `${label} is disabled. Choose an enabled provider.`;
@@ -733,7 +736,7 @@ export function providerFields(provider: ProviderId): readonly string[] {
   const fields: string[] = [];
   if (provider === 'local') fields.push('an engine');
   if (provider === 'local' || provider === 'compatible') fields.push('the address of the server');
-  if (provider === 'openai-official' || provider === 'compatible') fields.push('a model');
+  if (provider === 'compatible') fields.push('a model');
   if (provider === 'cloudflare') return ['an Account ID', 'an API Token'];
   if (keyIsOffered(provider)) fields.push(keyIsRequired(provider) ? 'an API key' : 'an API key if the server wants one');
   if (provider === 'azure') fields.push('a region');
@@ -772,7 +775,6 @@ export function providerSettings(settings: AppSettings, secrets: ProviderSecrets
   const headersFor = (provider: ProviderId): string => (settings.provider === provider ? secrets.headers : '');
 
   return {
-    'openai-official': { apiKey: keyFor('openai-official'), model: settings.openai.model.trim() },
     compatible: {
       baseURL: settings.compatible.baseURL.trim(),
       apiKey: keyFor('compatible'),
@@ -800,8 +802,8 @@ export function providerSettings(settings: AppSettings, secrets: ProviderSecrets
 
 /** The editable, non-secret configuration of a single Provider. */
 export function providerConfiguration(settings: AppSettings, id: ProviderId) {
-  if (id === 'speechify' || id === 'mimo') return null;
-  return id === 'openai-official' ? settings.openai : settings[id];
+  if (id === 'speechify' || id === 'mimo' || id === 'openai-official') return null;
+  return settings[id];
 }
 
 export function hasProviderAddress(id: ProviderId): id is 'local' | 'compatible' {
@@ -825,6 +827,6 @@ export function engineIdentity(settings: AppSettings): string {
   // The bracket setting decides the Speech Text, so it is part of what is
   // spoken: a change rebuilds the engine instead of mixing the two forms in
   // one reading (#25).
-  return JSON.stringify([settings.provider, settings.enabledProviders.includes(settings.provider), settings.voice, config,
+  return JSON.stringify([settings.provider, settings.enabledProviders.includes(settings.provider), settings.voice, config, settings.savedCompatible,
     settings.stripBrackets, settings.stripBrackets ? settings.bracketPairs : null]);
 }

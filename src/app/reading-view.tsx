@@ -55,6 +55,7 @@ import { onDebugNote } from '../debug/debug-note';
 import { DEBUG_MODE } from '../debug/mode';
 import { chapterOf, useNowPlaying } from '../now-playing';
 import type { OfflineVoice } from '../offline/model';
+import { recordingProvider } from '../core/providers/recording';
 import { withFishModel } from '../offline/narration-voice';
 import { chapterProgress, hasSavedVoice, inventoryError, inventoryReady, planOf, releaseProgress, requestInventory, requestProgress, useDownloads } from '../offline/runtime';
 import { resolveMargins } from '../renderer/margins';
@@ -325,8 +326,9 @@ export function ReadingView({
     if (DEBUG_MODE) debugLog('lookup', `drawer=${lookupSurface} playerMounted=${!hidePlayer}`);
   }, [lookupSurface, hidePlayer]);
   useDownloads();
-  useEffect(()=>{void requestInventory(document.identity.id,withFishModel({provider:settings.provider,voice:settings.voice}, settings.fish.model)).catch(()=>{});},[document.identity.id,settings.provider,settings.voice,settings.fish.model]);
-  const savedVoice = hasSavedVoice(document.identity.id, settings.provider, settings.voice, settings.fish.model);
+  const recording = recordingProvider(settings, settings.provider);
+  useEffect(()=>{void requestInventory(document.identity.id,withFishModel({provider:recording,voice:settings.voice}, settings.fish.model)).catch(()=>{});},[document.identity.id,recording,settings.voice,settings.fish.model]);
+  const savedVoice = hasSavedVoice(document.identity.id, recording, settings.voice, settings.fish.model);
   const { playing, buffering, pendingVoice, voiceError } = reading.status;
   useEffect(() => {
     onState(playing, buffering, pendingVoice?.fishModel, voiceError);
@@ -620,8 +622,8 @@ export function ReadingView({
    * saved or deleted.
    */
   const playerVoice = useMemo<OfflineVoice | null>(
-    () => (settings.voice.trim() ? withFishModel({ provider: settings.provider, voice: settings.voice, label: settings.voice }, settings.fish.model) : null),
-    [settings.provider, settings.voice, settings.fish.model],
+    () => (settings.voice.trim() ? withFishModel({ provider: recording, voice: settings.voice, label: settings.voice }, settings.fish.model) : null),
+    [recording, settings.voice, settings.fish.model],
   );
   useEffect(() => {
     if (!contentsOpen || !playerVoice) return;
@@ -842,6 +844,7 @@ export function ReadingView({
    * for. See `player.tsx`'s `voiceLine` for why nothing is fetched to fill it.
    */
   const voiceInUse = useMemo(() => {
+    if (settings.savedCompatible || settings.provider === 'openai-official') return { label: settings.voice, locale: '' };
     const found = voiceInList(voices.voicesOf(settings.provider), settings.voice) ?? knownVoice(settings);
     return found ? { label: found.label, locale: found.locale === MULTILINGUAL ? '' : found.locale } : null;
   }, [voices, settings]);
@@ -995,10 +998,10 @@ export function ReadingView({
         buffering={status.buffering || awaitingSync}
         collapsed={collapsed}
         onCollapsed={setCollapsed}
-        enabled={savedVoice || ready.ready || status.playing || awaitingSync || !settings.enabledProviders.includes(settings.provider) || !settings.voice.trim()}
+        enabled={savedVoice || ready.ready || status.playing || awaitingSync || (settings.savedCompatible || !settings.enabledProviders.includes(settings.provider)) || !settings.voice.trim()}
         voiceInUse={voiceInUse}
         notes={notes}
-        onPlay={() => { if ((!settings.enabledProviders.includes(settings.provider) && inventoryReady(document.identity.id) && !savedVoice) || !settings.voice.trim()) setVoicesOpen(true); else play(); }}
+        onPlay={() => { if (((settings.savedCompatible || !settings.enabledProviders.includes(settings.provider)) && inventoryReady(document.identity.id) && !savedVoice) || !settings.voice.trim()) setVoicesOpen(true); else play(); }}
         onPause={pause}
         onSkip={reading.skip}
         onRate={onRate}

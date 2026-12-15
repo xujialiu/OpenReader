@@ -166,7 +166,7 @@ screenshots back through the API; the screenshot count alone is not completion.
   - The owner keeps one review-only Fish Audio API key with a small prepaid balance, pasted only into App Store Connect.
   - Carry the existing Fish Audio key forward in the review notes so App Review can test reading aloud (Guideline 2.1). Proceed with submission without asking the owner to reconfirm the key or its balance. Revisit it only if the owner reports a problem or requests a change.
   - It is never committed, logged or shown in a screenshot.
-  - Reuse accepted review-flow evidence when the relevant app, dependency and native inputs are unchanged apart from release identity. Run a fresh-install walkthrough only when explicitly requested or included in the agreed verification of an affected app change. A release request alone does not add simulator, StoreKit, credential-entry or live-Provider testing. A fresh install's Provider is OpenAI, so the reviewer must choose a Fish Audio voice.
+  - Reuse accepted review-flow evidence when the relevant app, dependency and native inputs are unchanged apart from release identity. Run a fresh-install walkthrough only when explicitly requested or included in the agreed verification of an affected app change. A release request alone does not add simulator, StoreKit, credential-entry or live-Provider testing. A fresh install starts with no Voice selected. The reviewer must choose a Fish Audio Voice.
 - **App Transport Security**: the build sets `NSAllowsArbitraryLoads` (ADR 0080), and Apple asks for a justification at review. The notes carry this sentence, or the answer to App Review's question does: `OpenReader connects to a speech server or WebDAV folder whose address the user enters, often a computer at home reached over plain HTTP by a local or VPN host name, so it allows HTTP connections (NSAllowsArbitraryLoads). The hosted speech services it supports are reached over HTTPS.`
 
 ### Review notes (template)
@@ -224,7 +224,7 @@ Keep your place
 • Sync your reading position through your own WebDAV folder.
 
 Choose your speech service
-Use your own account with OpenAI, Fish Audio, Microsoft Azure Speech, Speechify, Xiaomi MiMo, or Cloudflare Workers AI. You can also connect to an OpenAI-compatible server or a Kokoro-FastAPI server. Your speech service may charge for usage.
+Use your own account with Fish Audio, Microsoft Azure Speech, Speechify, Xiaomi MiMo, or Cloudflare Workers AI. You can also connect to a server through OpenAI Compatible or Kokoro FastAPI. Your speech service may charge for usage.
 
 OpenReader is free to download. Reading aloud is free for 30 days, then a one-time in-app purchase unlocks it for good. Reading, word lookup, translation, and sync stay free.
 

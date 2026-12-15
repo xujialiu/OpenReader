@@ -7,7 +7,7 @@ import { DEFAULT_SETTINGS, type AppSettings } from '../../src/app/settings';
 import { sharedFishModels, type FishSpeechModel } from '../../src/core/providers/fish-models';
 import type { ProviderId } from '../../src/core/providers/types';
 
-const mock = vi.hoisted(() => ({ settings: null as unknown as AppSettings, busy: false }));
+const mock = vi.hoisted(() => ({ settings: null as unknown as AppSettings, busy: false, key: 'absent' }));
 const reading = vi.hoisted(() => ({
   current: null as null | { opened: boolean; pendingModel?: string; voiceError?: string },
   chooseVoice: vi.fn(),
@@ -27,7 +27,7 @@ vi.mock('../../src/app/controls', async () => {
 vi.mock('../../src/app/use-provider-connection', () => ({ useProviderConnection: (id: ProviderId) => ({
   enabled: mock.settings.enabledProviders.includes(id), busy: mock.busy, note: null, toggle: () => {}, clearNote: () => {}, test: async () => {},
 }) }));
-vi.mock('../../src/app/use-provider-secrets', () => ({ useProviderKey: () => ({}), useGatewayHeaders: () => ({}) }));
+vi.mock('../../src/app/use-provider-secrets', () => ({ useProviderKey: () => ({ presence: { state: mock.key } }), useGatewayHeaders: () => ({}) }));
 vi.mock('../../src/app/use-secret-input', () => ({ useSecretInput: () => ({ value: '', change: () => {}, editable: true, error: null }) }));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -52,6 +52,7 @@ const errors = () => view!.root.findAll((node) => String(node.type) === 'Footnot
 
 beforeEach(() => {
   mock.settings = { ...DEFAULT_SETTINGS, enabledProviders: [], fish: { ...DEFAULT_SETTINGS.fish, model: 'saved-model' } };
+  mock.key = 'absent';
   mock.busy = false;
   reading.current = null;
   reading.chooseVoice.mockClear();
@@ -189,4 +190,23 @@ it('hands a Model to the held Fish Reading and reports a refusal without changin
   await show();
   expect(modelRow().props.chosen).toBe('saved-model');
   expect(errors()).toEqual(['No credit']);
+});
+
+it('binds an upgraded key to the original Address and keeps the old Voice local after an edit (#588)', async () => {
+  mock.settings = { ...DEFAULT_SETTINGS, provider: 'compatible', voice: 'nova',
+    compatible: { baseURL: 'https://api.openai.com', model: 'tts-1', migratedOpenAI: true } };
+  const field = () => view!.root.find(node => String(node.type) === 'FieldRow' && node.props.label === 'Address');
+  for (const state of ['held', 'unknown', 'refused']) {
+    mock.key = state;
+    await show('compatible');
+    expect(field().props.editable).toBe(false);
+    field().props.onChangeText('https://different.invalid');
+    expect(mock.settings.compatible.baseURL).toBe('https://api.openai.com');
+  }
+  mock.key = 'absent';
+  await show('compatible');
+  expect(field().props.editable).toBe(true);
+  field().props.onChangeText('https://different.invalid');
+  expect(mock.settings.compatible).toEqual({ baseURL: 'https://different.invalid', model: 'tts-1' });
+  expect(mock.settings.provider).toBe('openai-official');
 });

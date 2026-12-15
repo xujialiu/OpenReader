@@ -1,7 +1,7 @@
 import { setImmediate } from 'node:timers';
 import { expect, it, vi } from 'vitest';
 import { segmentDocument } from '../../src/app/segment';
-import { createOpenAIProvider } from '../../src/core/providers/openai';
+import { createCompatibleProvider } from '../../src/core/providers/compatible';
 import type { Block } from '../../src/core/segmenter';
 import { type DownloadTask, sectionChapters } from '../../src/offline/model';
 import { createScheduler } from '../../src/offline/scheduler';
@@ -51,7 +51,7 @@ vi.mock('react-native-audio-api', () => audio.module);
 // app counts or chooses boundaries. No network or paid synthesis is involved.
 function endpoint() {
   const accepted: string[] = [];
-  const provider = createOpenAIProvider({ apiKey: 'test-key', model: 'tts-1' }, {
+  const provider = createCompatibleProvider({ baseURL: 'https://tts.invalid', apiKey: 'test-key', model: 'tts-1' }, {
     fetch: async (_url, init) => {
       const input: string = JSON.parse(String(init?.body)).input;
       if ([...input].length > 4096) {

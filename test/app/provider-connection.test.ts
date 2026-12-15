@@ -15,21 +15,21 @@ describe('connection test', () => {
     const settings = { ...DEFAULT_SETTINGS, compatible: { baseURL: 'https://example.invalid', model: 'tts-1' } };
     await testProviderConnection(settings, 'compatible');
     expect(mock.create.mock.calls[0][0]).toBe('compatible');
-    expect(mock.create.mock.calls[0][1]).toMatchObject({ compatible: { apiKey: 'test-key', headers: 'test-headers' }, 'openai-official': { apiKey: '' } });
+    expect(mock.create.mock.calls[0][1]).toMatchObject({ compatible: { apiKey: 'test-key', headers: 'test-headers' }, speechify: { apiKey: '' } });
     expect(settings.enabledProviders).toEqual([]);
-    expect(settings.provider).toBe('openai-official');
+    expect(settings.provider).toBe('compatible');
   });
   it('uses only the credentials for the new Provider being checked', async () => {
     const accountId = 'a'.repeat(32);
     const settings = { ...DEFAULT_SETTINGS, cloudflare: { accountId } };
     await testProviderConnection(settings, 'cloudflare');
-    expect(mock.create.mock.calls[0][1]).toMatchObject({ cloudflare: { accountId, apiToken: 'test-key' }, mimo: { apiKey: '' }, 'openai-official': { apiKey: '' } });
+    expect(mock.create.mock.calls[0][1]).toMatchObject({ cloudflare: { accountId, apiToken: 'test-key' }, mimo: { apiKey: '' }, speechify: { apiKey: '' } });
     await testProviderConnection(settings, 'mimo');
-    expect(mock.create.mock.calls[1][1]).toMatchObject({ mimo: { apiKey: 'test-key' }, cloudflare: { apiToken: '' }, 'openai-official': { apiKey: '' } });
+    expect(mock.create.mock.calls[1][1]).toMatchObject({ mimo: { apiKey: 'test-key' }, cloudflare: { apiToken: '' }, speechify: { apiKey: '' } });
   });
   it('does not accept a static voice list as a successful connection', async () => {
     mock.check.mockRejectedValueOnce(new Error('invalid key'));
-    await expect(testProviderConnection({ ...DEFAULT_SETTINGS, openai: { model: 'tts-1' } }, 'openai-official')).rejects.toThrow('invalid key');
+    await expect(testProviderConnection(DEFAULT_SETTINGS, 'mimo')).rejects.toThrow('invalid key');
     expect(mock.list).not.toHaveBeenCalled();
   });
   it('does not send requests when required configuration is missing', async () => {
@@ -38,12 +38,12 @@ describe('connection test', () => {
   });
 });
 
-it.each(['openai-official', 'azure', 'fish', 'speechify', 'mimo', 'cloudflare', 'compatible', 'local'] as const)(
+it.each(['azure', 'fish', 'speechify', 'mimo', 'cloudflare', 'compatible', 'local'] as const)(
   'gives applicable timeout guidance for %s', async (id) => {
     vi.useFakeTimers();
     try {
       mock.check.mockImplementationOnce(() => new Promise<void>(() => {}));
-      const settings = { ...DEFAULT_SETTINGS, openai: { model: 'tts-1' }, azure: { region: 'eastasia' }, cloudflare: { accountId: 'a'.repeat(32) },
+      const settings = { ...DEFAULT_SETTINGS, azure: { region: 'eastasia' }, cloudflare: { accountId: 'a'.repeat(32) },
         compatible: { baseURL: 'https://example.invalid', model: 'tts-1' },
         local: { ...DEFAULT_SETTINGS.local, baseURL: 'https://example.invalid' } };
       const guidance = id === 'compatible' || id === 'local' ? 'the address' : 'your connection';

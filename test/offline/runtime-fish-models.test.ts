@@ -429,3 +429,49 @@ it('can download the same chapter with both Cloudflare Lunas and MiMo, then repl
   }
   expect(mock.synthesize).toHaveBeenCalledTimes(6);
 });
+
+// The same SQLite and audio-file fixture exercises the upgrade with overlapping
+// Voice IDs. No API request leaves the test.
+it.each([true, false])('keeps both saved catalogues distinct when official OpenAI wins=%s (#588)', async moved => {
+  const { runtime, repository, catalog } = await fixture();
+  const old: OfflineVoice = { provider: 'openai-official', voice: 'alloy', label: 'alloy' };
+  const thirdParty: OfflineVoice = { ...old, provider: 'compatible' };
+  const selected: AppSettings = { ...settings(), provider: 'compatible', voice: old.voice, enabledProviders: ['compatible'],
+    compatible: moved ? { baseURL: 'https://api.openai.com', model: 'tts-1', migratedOpenAI: true }
+      : { baseURL: 'https://tts.example', model: 'tts-1' } };
+  const { selectSavedVoice } = await import('../../src/app/settings');
+  const { configureConsent } = await import('../../src/app/consent');
+  const ask = vi.fn(async () => true);
+  configureConsent({ kept: () => false, keep: () => {}, ask });
+  const archive = moved ? thirdParty : old;
+  const active = moved ? old : thirdParty;
+  for (const item of [old, thirdParty]) await repository.saveClip('book', item, 'One.', clip(item.provider), () => true);
+  await catalog.saveTasks([archive, active].map(item => ({
+    id: item.provider, document: 'book', voice: item, chapters: ['a'],
+    state: item === archive ? 'interrupted' as const : 'paused' as const, failed: [], error: null,
+  })));
+  runtime.configureDownloads(selected);
+  await start(runtime);
+  const task = runtime.downloadTasks('book').find(t => t.voice.provider === archive.provider)!;
+  expect(task.state).toBe('paused');
+  runtime.toggleTask(task);
+  runtime.toggleChapter(task, 'a');
+  expect(task.state).toBe('paused');
+  expect(await runtime.startDownload('book', archive, ['a'])).toBe(false);
+  const speech = { ...options, voice: old.voice };
+  const offline = runtime.offlineProvider('book', selectSavedVoice(selected, archive.provider, archive.voice));
+  const online = runtime.offlineProvider('book', selected);
+  expect((await offline.synthesize('One.', speech)).note).toBe(archive.provider);
+  expect((await online.synthesize('One.', speech)).note).toBe(active.provider);
+  await expect(offline.synthesize('Two.', speech)).rejects.toThrow('Only saved audio');
+  expect(ask).not.toHaveBeenCalled();
+  expect(mock.synthesize).not.toHaveBeenCalled();
+  expect((await online.synthesize('Two.', speech)).note).toBe('compatible');
+  expect(ask).toHaveBeenCalledWith(expect.objectContaining({ key: 'provider:compatible@' + selected.compatible.baseURL }));
+  expect(mock.synthesize).toHaveBeenCalledTimes(1);
+  runtime.requestPlan('book', 'Book');
+  await vi.waitFor(() => expect(runtime.planOf('book')?.chapters[0].id).toBe('a'));
+  await runtime.deleteDownloaded('book', archive, ['a']);
+  expect((await repository.readClip('book', archive, 'One.')).clip).toBeNull();
+  expect((await repository.readClip('book', active, 'One.')).clip?.note).toBe(active.provider);
+});

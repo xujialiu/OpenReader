@@ -9,6 +9,7 @@ import {
 import { documentFile } from "../app/library";
 import { offlineNative, type ContinuedEnded } from "../../modules/open-reader-offline";
 import { createMemoryCache } from "../core/memory-cache";
+import { recordingProvider, speechProvider } from "../core/providers/recording";
 import { createProvider } from "../core/providers/factory";
 import { SynthesisError } from "../core/providers/errors";
 import type {
@@ -173,10 +174,7 @@ function abandonPreparation() {
 /** Only the transient Clip and its pending request depend on the configured server or Model (#174). */
 function requestKey(document: string, voice: OfflineVoice, text: string, current: AppSettings): string {
   const key = [document, narrationIdentity(voice), text];
-  switch (voice.provider) {
-    case 'openai-official':
-      key.push(current.openai.model.trim());
-      break;
+  switch (speechProvider(current, voice.provider)) {
     case 'compatible':
       key.push(current.compatible.baseURL.trim(), current.compatible.model.trim());
       break;
@@ -458,12 +456,14 @@ async function savedClip(
  * out, or about whom it would go to.
  */
 async function sendable(voice: OfflineVoice, current: AppSettings) {
+  const provider = speechProvider(current, voice.provider);
+  if (!provider) throw readinessRefusal(voice.provider, ['saved audio only']);
   if (!online) throw new SynthesisError("network", "No network connection");
-  const keyResult = keyIsOffered(voice.provider)
-    ? await readProviderKey(voice.provider)
+  const keyResult = keyIsOffered(provider)
+    ? await readProviderKey(provider)
     : null;
-  const headers = headersAreOffered(voice.provider)
-    ? await readGatewayHeaders(voice.provider)
+  const headers = headersAreOffered(provider)
+    ? await readGatewayHeaders(provider)
     : null;
   if (keyResult?.outcome === "refused" || headers?.outcome === "refused")
     throw new SynthesisError(
@@ -472,19 +472,20 @@ async function sendable(voice: OfflineVoice, current: AppSettings) {
     );
   const configured = {
     ...current,
-    provider: voice.provider,
+    savedCompatible: undefined,
+    provider,
     voice: voice.voice,
   };
   const found = keyResult?.outcome === "found";
   const ready = readiness(configured, found);
-  if (!ready.ready) throw readinessRefusal(voice.provider, ready.missing);
+  if (!ready.ready) throw readinessRefusal(provider, ready.missing);
   return {
     configured,
     credentials: {
       key: keyResult?.outcome === "found" ? keyResult.secret : "",
       headers: headers?.outcome === "found" ? headers.secret : "",
     },
-    recipient: providerRecipient(configured, voice.provider, found),
+    recipient: providerRecipient(configured, provider, found),
   };
 }
 /**
@@ -514,8 +515,8 @@ async function ensureConsent(
   current: AppSettings,
   wanted?: () => boolean,
 ): Promise<void> {
-  const configured = { ...current, provider: voice.provider, voice: voice.voice };
-  if (consent.allows(providerRecipient(configured, voice.provider, false).key)) return;
+  const provider = speechProvider(current, voice.provider);
+  if (!provider || consent.allows(providerRecipient(current, provider, false).key)) return;
   if (await memory.match(requestKey(document, voice, text, current))) return;
   if (await savedClip(document, voice, text)) return;
   if (wanted && !wanted()) throw new SupersededClip();
@@ -554,7 +555,8 @@ async function synthesize(
   if (voice.provider === 'fish') current = { ...current, fish: { ...current.fish, model: fishModelOf(voice) ?? DEFAULT_FISH_MODEL } };
   const saved = await savedClip(document, voice, text);
   if (saved) {
-    if (online) keepWarm(synthesisOrigin(current, voice.provider));
+    const provider = speechProvider(current, voice.provider);
+    if (online && provider) keepWarm(synthesisOrigin(current, provider));
     return saved;
   }
   const key = requestKey(document, voice, text, current);
@@ -590,13 +592,13 @@ async function synthesize(
       // download's failures: a long download asks for tens of thousands of
       // sentences, which would push everything else out of it.
       const provider = createProvider(
-        voice.provider,
+        configured.provider,
         { ...configuration, speechify },
-        download ? providerDeps : providerDepsFor(voice.provider),
+        download ? providerDeps : providerDepsFor(configured.provider),
       );
       const controller = new AbortController();
       const started = Date.now();
-      const asked = `${voice.provider} for ${download ? "a download" : "the Reading"}`;
+      const asked = `${configured.provider} for ${download ? "a download" : "the Reading"}`;
       if (!download) debugLog("provider", `synthesis ${asked}, voice ${voice.voice}, ${text.length} chars `, { documentText: text });
       let result: SynthesisResult;
       try {
@@ -639,7 +641,7 @@ export function offlineProvider(
   current: AppSettings,
 ): ClipProvider {
   const voiceOf = (voice: string): OfflineVoice => withFishModel({
-    provider: current.provider,
+    provider: recordingProvider(current, current.provider),
     voice,
     label: voice,
   }, current.fish.model);
@@ -656,6 +658,11 @@ export function offlineProvider(
       synthesize(document, voiceOf(options.voice), text, current, undefined,
         () => !options.signal.aborted && (options.wanted?.() ?? true)),
   };
+}
+
+function atOnce(voice: OfflineVoice): number {
+  const provider = speechProvider(settings, voice.provider);
+  return provider ? settings.sentencesAtOnce[provider] : 1;
 }
 
 const scheduler = createScheduler({
@@ -701,7 +708,7 @@ const scheduler = createScheduler({
   },
   // The download's own voice decides, not the one reading now: a task keeps the
   // voice it started with. The owner's number for that Provider (#64).
-  concurrency: (task) => settings.sentencesAtOnce[task.voice.provider],
+  concurrency: (task) => atOnce(task.voice),
   // One join per run, so resuming a long task does not re-check every saved text.
   completed: async (task) =>
     new Set(
@@ -722,7 +729,7 @@ const scheduler = createScheduler({
     ]);
     const epoch = deletionEpochs.get(key) ?? 0;
     const speech = downloadSpeech(text, settings);
-    const clip = await synthesize(task.document, task.voice, speech, settings, { atOnce: settings.sentencesAtOnce[task.voice.provider] })
+    const clip = await synthesize(task.document, task.voice, speech, settings, { atOnce: atOnce(task.voice) })
       .catch((problem: unknown) => {
         debugLog("download", `${shortId(task.document)} chapter ${chapter}: a sentence was not synthesized, ${describeProblem(problem)}`);
         throw problem;
@@ -1038,13 +1045,20 @@ const kick = () => {
     });
 };
 /** A settings change cannot resume an old Model, including through a stale UI callback. */
-const usesCurrentModel = (voice: OfflineVoice) => inFishModel(voice, settings?.fish.model ?? DEFAULT_FISH_MODEL);
+const canDownload = (voice: OfflineVoice) =>
+  (settings ? !!speechProvider(settings, voice.provider) : voice.provider !== 'openai-official')
+  && inFishModel(voice, settings?.fish.model ?? DEFAULT_FISH_MODEL);
 export function configureDownloads(next: AppSettings): void {
   const rekey = !!settings && speechKeying(settings) !== speechKeying(next);
   const changedModel = !!settings && settings.fish.model !== next.fish.model;
   // Read each time a place is to be filled (#311): a running download looks again at once, so a higher number is used now.
   const changedAtOnce = !!settings && JSON.stringify(settings.sentencesAtOnce) !== JSON.stringify(next.sentencesAtOnce);
+  const changedCatalogue = !!settings && settings.compatible.migratedOpenAI !== next.compatible.migratedOpenAI;
   settings = next;
+  if (changedCatalogue) {
+    for (const task of tasks) if (task.state !== 'done' && !speechProvider(next, task.voice.provider)) pausing.pauseAll(task);
+    if (loaded) fire(persist());
+  }
   if (changedAtOnce && !changedModel) kick();
   if (changedModel) {
     if (!loaded) fishModelChangedBeforeLoad = true;
@@ -1126,8 +1140,11 @@ export function startDownloads(): () => void {
         if ((task.state === 'waiting' || task.state === 'queued') && task.error === NETWORK_WAIT_MESSAGE) task.error = null;
         registerVoice(task.voice);
         // Settings may have changed before async task loading finished.
-        if (task.voice.provider === 'fish' && task.state !== 'done' &&
-          (fishModelChangedBeforeLoad || !usesCurrentModel(task.voice))) pausing.pauseAll(task);
+        if (task.state !== 'done' && ((task.voice.provider === 'fish' && fishModelChangedBeforeLoad)
+          || !canDownload(task.voice)
+          || (task.voice.provider === 'openai-official' && !consent.allows(providerRecipient(settings, 'compatible', false).key)))) {
+          pausing.pauseAll(task);
+        }
       });
       fishModelChangedBeforeLoad = false;
       for (const task of tasks)
@@ -1291,21 +1308,17 @@ export async function startDownload(
 ): Promise<boolean> {
   if (!preparationCurrent || !chapters.length || !settings) return false;
   voice = withFishModel(voice, voice.model ?? settings.fish.model);
-  if (!usesCurrentModel(voice)) return false;
-  const found = keyIsOffered(voice.provider)
-    ? (await readProviderKey(voice.provider)).outcome === "found"
-    : false;
-  const recipient = providerRecipient(
-    { ...settings, provider: voice.provider, voice: voice.voice },
-    voice.provider,
-    found,
-  );
+  if (!canDownload(voice)) return false;
+  const provider = speechProvider(settings, voice.provider);
+  if (!provider) return false;
+  const found = keyIsOffered(provider) && (await readProviderKey(provider)).outcome === "found";
+  const recipient = providerRecipient(settings, provider, found);
   // The Trial and the Unlock first (#148, ADR 0075): no Consent is asked for a
   // download that could not be written.
   if (!(await purchases.askForSpeech())) return false;
   consent.again(recipient.key);
   if (!(await consent.ensure(recipient))) return false;
-  if (!usesCurrentModel(voice)) return false;
+  if (!canDownload(voice)) return false;
   await enqueue(document, voice, chapters);
   return true;
 }
@@ -1326,14 +1339,14 @@ export async function enqueue(
 ): Promise<void> {
   if (!preparationCurrent || !chapters.length) return;
   voice = withFishModel(voice, voice.model ?? settings?.fish.model ?? DEFAULT_FISH_MODEL);
-  if (!usesCurrentModel(voice)) return;
+  if (!canDownload(voice)) return;
   const task = tasks.find(
     (t) => t.document === document && sameVoice(t.voice, voice),
   );
   if (task?.recheckHeld?.some((id) => chapters.includes(id))) {
     await (await offlineRepository()).catalog.allowRechecked(documentKey(document), voiceKey(voice), chapters);
     // A delete while permission was being saved must not resurrect its task.
-    if ((task && !tasks.includes(task)) || !usesCurrentModel(voice)) return;
+    if ((task && !tasks.includes(task)) || !canDownload(voice)) return;
     await refreshRecheckHolds(document);
   }
   if (task) {
@@ -1382,7 +1395,7 @@ export const goesOn = (task: DownloadTask) =>
 export function toggleTask(task: DownloadTask): void {
   // A failed preparation check stays a failure, not a queued task whose save
   // clears the error while the scheduler still cannot run. Relaunch retries it.
-  if (!preparationCurrent || !usesCurrentModel(task.voice)) return;
+  if (!preparationCurrent || !canDownload(task.voice)) return;
   if (task.state === 'done' && !task.failed.length) return;
   if (goesOn(task)) { pausing.pauseAll(task); logDownload('paused', task, 'Pause all'); }
   else {
@@ -1404,7 +1417,7 @@ export function toggleTask(task: DownloadTask): void {
 }
 /** A tap on one chapter's ring (#56); one that resumes may go on away from the screen. */
 export function toggleChapter(task: DownloadTask, chapter: string): void {
-  if (!preparationCurrent || !usesCurrentModel(task.voice) || task.recheckHeld?.includes(chapter)) return;
+  if (!preparationCurrent || !canDownload(task.voice) || task.recheckHeld?.includes(chapter)) return;
   const resumes =
     !pausing.GOES_ON.includes(task.state) || pausing.isPaused(task, chapter);
   // A ring that resumes is asking for speech, as Resume all is (#148).

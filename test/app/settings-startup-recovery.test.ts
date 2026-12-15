@@ -241,3 +241,17 @@ it.each(['provider', 'sync'] as const)('protects locked %s credentials during a 
   await tryClear();
   expect(writeCredential).toHaveBeenCalledTimes(fields().length);
 });
+
+it('finishes the legacy Provider upgrade before the shell publishes settings (#588)', async () => {
+  disk.unreadable = false;
+  disk.text = JSON.stringify({ version: 1, settings: { ...saved, provider: 'openai-official', voice: 'nova',
+    openai: { model: 'tts-1' }, enabledProviders: ['compatible', 'openai-official'],
+    compatible: { baseURL: 'https://server.example', model: 'm' } } });
+  await launch();
+  expect(writeCredential).toHaveBeenCalledTimes(1);
+  expect(writeCredential).toHaveBeenCalledWith('openai-official');
+  expect(shell.settings).toMatchObject({ enabledProviders: ['compatible'], provider: 'compatible', voice: '',
+    compatible: { baseURL: 'https://server.example', model: 'm' } });
+  expect(shell.settings).toEqual(readSettings());
+  expect(shell.settings).not.toHaveProperty('openai');
+});

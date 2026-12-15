@@ -16,7 +16,7 @@ function deferred<T>() {
 }
 
 const voice = (id: string): VoiceInfo => ({ id, label: id, locale: 'en' });
-const settings: AppSettings = { ...DEFAULT_SETTINGS, enabledProviders: ['fish', 'speechify', 'openai-official'] };
+const settings: AppSettings = { ...DEFAULT_SETTINGS, enabledProviders: ['fish', 'speechify', 'mimo'] };
 
 function harness() {
   const calls: { provider: ProviderId; answer: ReturnType<typeof deferred<VoiceInfo[]>> }[] = [];
@@ -38,8 +38,8 @@ describe('voice lists (#24)', () => {
   it('asks every enabled Provider at once when the app starts, not one after another', () => {
     const { lists, calls } = harness();
     lists.prefetch(settings);
-    expect(calls.map((call) => call.provider).sort()).toEqual(['fish', 'openai-official', 'speechify']);
-    expect([...lists.asking()].sort()).toEqual(['fish', 'openai-official', 'speechify']);
+    expect(calls.map((call) => call.provider).sort()).toEqual(['fish', 'mimo', 'speechify']);
+    expect([...lists.asking()].sort()).toEqual(['fish', 'mimo', 'speechify']);
   });
 
   it('lets a sheet opened mid-listing wait for the same request instead of sending another', async () => {

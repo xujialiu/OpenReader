@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { segmentDocument } from '../../src/app/segment';
-import { createOpenAIProvider } from '../../src/core/providers/openai';
+import { createCompatibleProvider } from '../../src/core/providers/compatible';
 import type { SynthesisResult } from '../../src/core/providers/types';
 import type { ClipProvider } from '../../src/playback/clips';
 import { createPlaybackEngine, type PlaybackEngine } from '../../src/playback/engine';
@@ -159,8 +159,8 @@ async function read(scenario: Scenario) {
     sent.push(text);
   });
 
-  // The real OpenAI Provider over a fake fetch. Its replies carry no Word Timings.
-  const openai = createOpenAIProvider({ apiKey: 'sk-test', model: 'tts-1' }, {
+  // The real OpenAI Compatible Provider over a fake fetch. Its replies carry no Word Timings.
+  const openai = createCompatibleProvider({ baseURL: 'https://tts.invalid', apiKey: 'sk-test', model: 'tts-1' }, {
     fetch: (_url, init) => held(JSON.parse(String(init?.body)).input,
       () => new Response(pcm(), { status: 200, headers: { 'Content-Type': 'audio/pcm' } })),
   });
@@ -213,7 +213,7 @@ const everyFourTenths = (order: number) => (order === 0 ? 0.4 : 0.8);
 const all = utterances.map((utterance) => utterance.text);
 
 describe('a Reading whose Clips each arrive after the one before has ended', () => {
-  it('asks for the fifth sentence and reaches the end: OpenAI, 3x, 0.4 s sentences, a reply every 0.4 s', async () => {
+  it('asks for the fifth sentence and reaches the end: OpenAI Compatible, 3x, 0.4 s sentences, a reply every 0.4 s', async () => {
     const reading = await read({ rate: 3, latency: everyFourTenths });
     await reading.run(60);
     expect(reading.sent, reading.told()).toEqual(all);

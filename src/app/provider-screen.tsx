@@ -56,6 +56,9 @@ export function ProviderScreen({ route, navigation }: ScreenProps<'Provider'>) {
   const connection = useProviderConnection(id);
   useFocusEffect(useCallback(() => connection.clearNote, [connection.clearNote]));
   const key = useProviderKey(id), headers = useGatewayHeaders(id);
+  // A transferred key can only be used at the Address it came from.
+  const protectedAddress = id === 'compatible' && settings.compatible.migratedOpenAI
+    && key.presence.state !== 'absent';
   const checkingUnavailable = connection.busy || !!retrySettingsRead;
   const locked = connection.enabled || checkingUnavailable;
   // The first edit can recover settings that were unreadable at startup (#558).
@@ -84,7 +87,6 @@ export function ProviderScreen({ route, navigation }: ScreenProps<'Provider'>) {
   useLayoutEffect(() => {
     navigation.setOptions({ title: PROVIDER_LABELS[id], headerBackTitle: 'Providers', headerRight: undefined });
   }, [id, navigation]);
-  const model = id === 'openai-official' ? settings.openai.model : settings.compatible.model;
   const failures = Object.entries(secretErrors).flatMap(([label, error]) => error ? [`${label}: ${error}`] : []);
   return <SettingsPage>
     <SettingsGroup footer={connection.note
@@ -97,6 +99,7 @@ export function ProviderScreen({ route, navigation }: ScreenProps<'Provider'>) {
       <ActionRow label="Test connection" disabled={checkingUnavailable} onPress={() => void connection.test()} />
     </SettingsGroup>
     <SettingsGroup footer={<>
+      {protectedAddress && !locked ? <Footnote>Clear the OpenAI API key before changing the Address.</Footnote> : null}
       {failures.map((line) => <Footnote key={line} attention>{line}</Footnote>)}
       {id === 'fish' ? <>
         <Footnote>Fish Audio determines the free Model’s availability and terms. It retains your text and has no speed guarantee. Paid Models use your Fish Audio credit.</Footnote>
@@ -105,8 +108,15 @@ export function ProviderScreen({ route, navigation }: ScreenProps<'Provider'>) {
       </> : null}
     </>}>
       {hasProviderAddress(id) ? <FieldRow label="Address" value={settings[id].baseURL}
-        onChangeText={(baseURL) => editConfiguration((previous) => ({ ...previous, [id]: { ...previous[id], baseURL } }))}
-        editable={!locked} keyboard="url" placeholder="https://" /> : null}
+        onChangeText={(baseURL) => {
+          if (protectedAddress || locked) return;
+          editConfiguration((previous) => id === 'compatible'
+            ? { ...previous, savedCompatible: undefined, compatible: { baseURL, model: previous.compatible.model },
+                ...(previous.compatible.migratedOpenAI && previous.provider === 'compatible' && !previous.savedCompatible
+                  ? { provider: 'openai-official' as const } : {}) }
+            : { ...previous, local: { ...previous.local, baseURL } });
+        }}
+        editable={!locked && !protectedAddress} keyboard="url" placeholder="https://" /> : null}
       {id === 'cloudflare' ? <FieldRow label="Account ID" value={settings.cloudflare.accountId} editable={!locked}
         onChangeText={(accountId) => editConfiguration((previous) => ({ ...previous, cloudflare: { accountId } }))} /> : null}
       {keyIsOffered(id) ? <SecretField key={`${id}:key`} id={id} label={id === 'cloudflare' ? 'API Token' : 'API key'} secret={key} locked={locked}
@@ -115,10 +125,9 @@ export function ProviderScreen({ route, navigation }: ScreenProps<'Provider'>) {
         disabled={checkingUnavailable} onChoose={chooseModel} /> : null}
       {id === 'azure' ? <FieldRow label="Region" value={settings.azure.region} editable={!locked} placeholder="eastasia"
         onChangeText={(region) => editConfiguration((previous) => ({ ...previous, azure: { region } }))} /> : null}
-      {id === 'openai-official' || id === 'compatible' ? <FieldRow label="Model" value={model} editable={!locked}
-        placeholder={id === 'openai-official' ? 'gpt-4o-mini-tts' : 'tts-1'}
-        onChangeText={(next) => editConfiguration((previous) => id === 'openai-official'
-          ? { ...previous, openai: { model: next } } : { ...previous, compatible: { ...previous.compatible, model: next } })} /> : null}
+      {id === 'compatible' ? <FieldRow label="Model" value={settings.compatible.model} editable={!locked}
+        placeholder="tts-1"
+        onChangeText={(model) => editConfiguration((previous) => ({ ...previous, compatible: { ...previous.compatible, model } }))} /> : null}
       {headersAreOffered(id) ? <SecretField key={`${id}:headers`} id={id} label="Extra headers" secret={headers} locked={locked}
         placeholder="Name: value; Name: value" onEdit={connection.clearNote} onError={reportSecretError} /> : null}
     </SettingsGroup>

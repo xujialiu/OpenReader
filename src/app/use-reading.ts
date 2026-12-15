@@ -1,3 +1,4 @@
+import { recordingProvider } from '../core/providers/recording';
 /**
  * Where the six modules meet: Blocks in, Utterances out, a Provider built from
  * the owner's settings, and **one clock** feeding the highlight.
@@ -1600,7 +1601,7 @@ export function useReading(
     // state. Offline construction no longer awaits a credential lookup.
     await Promise.resolve();
     const ready = readiness(settings, hasKey);
-    if (!ready.ready && inventoryReady(document) && !hasSavedVoice(document, settings.provider, settings.voice, settings.fish.model)) {
+    if (!ready.ready && inventoryReady(document) && !hasSavedVoice(document, recordingProvider(settings, settings.provider), settings.voice, settings.fish.model)) {
       const note = stopForReadiness(settings.provider, ready);
       setStatus((was) => ({ ...was, note }));
       return null;
@@ -1688,7 +1689,7 @@ export function useReading(
     // asked about again rather than refused in silence (#109).
     consent.again();
     bridgeRef.current?.resumeFollowing();
-    if (!settings.enabledProviders.includes(settings.provider) && inventoryReady(document) && !hasSavedVoice(document, settings.provider, settings.voice, settings.fish.model)) {
+    if ((settings.savedCompatible || !settings.enabledProviders.includes(settings.provider)) && inventoryReady(document) && !hasSavedVoice(document, recordingProvider(settings, settings.provider), settings.voice, settings.fish.model)) {
       playIntent.current = false;
       engineRef.current?.pause();
       // What `readiness` says, not `enabling` alone: with nothing enabled that

@@ -9,9 +9,7 @@ and the rows in [decision 0081](0081-the-voice-is-chosen-like-the-provider-and-t
 In the Voice drawer, Fish Audio has a Model menu directly below Provider,
 before Language and Voice. Every other Provider keeps its existing rows.
 Cloudflare still names the Model alongside the Voice, and OpenAI Compatible
-still takes a typed Model in Settings. The separate OpenAI service is
-unchanged here and tracked in
-[issue 588](https://github.com/xujialiu/OpenReader/issues/588).
+still takes a typed Model in Settings. [Decision 0101](0101-retiring-official-openai.md) retires the separate OpenAI entry.
 
 Settings and the drawer share one Fish Audio Model on this device.
 A reader can keep the same Voice and try a different Model without leaving

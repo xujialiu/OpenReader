@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { COMPATIBLE_LABEL, createCompatibleProvider } from '../../../src/core/providers/compatible';
-import { OPENAI_DEFAULT_VOICES } from '../../../src/core/providers/openai';
+import { COMPATIBLE_LABEL, COMPATIBLE_DEFAULT_VOICES, createCompatibleProvider } from '../../../src/core/providers/compatible';
 
 // The OpenAI Compatible section: any server that speaks OpenAI's API —
 // Chatterbox-TTS-Server, a hosted service, a proxy of OpenAI — at the address
@@ -62,7 +61,7 @@ describe('createCompatibleProvider', () => {
     const own = vi.fn(async () => Response.json({ voices: ['Emily.wav', 'Adrian.wav'] }));
     expect((await provider(own).listVoices()).map((v) => v.id)).toEqual(['Emily.wav', 'Adrian.wav']);
     const none = vi.fn(async () => new Response('', { status: 404 }));
-    expect((await provider(none).listVoices()).map((v) => v.id)).toEqual([...OPENAI_DEFAULT_VOICES]);
+    expect((await provider(none).listVoices()).map((v) => v.id)).toEqual([...COMPATIBLE_DEFAULT_VOICES]);
   });
 
   it('names the server in its errors', async () => {

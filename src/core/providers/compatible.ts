@@ -1,5 +1,4 @@
 import { SynthesisError } from './errors';
-import { OPENAI_DEFAULT_VOICES } from './openai';
 import { createOpenAICompatibleProvider, type OpenAICompatibleDeps } from './openai-compatible';
 import type { TTSProvider } from './types';
 
@@ -18,6 +17,21 @@ import type { TTSProvider } from './types';
 
 /** The section's name, the owner's entry and the errors' prefix; the same in every language, like Kokoro-FastAPI. */
 export const COMPATIBLE_LABEL = 'OpenAI Compatible';
+
+/** Fallback for gateways that do not publish a Voice list (#204). */
+export const COMPATIBLE_DEFAULT_VOICES = [
+  'alloy',
+  'ash',
+  'ballad',
+  'coral',
+  'echo',
+  'fable',
+  'nova',
+  'onyx',
+  'sage',
+  'shimmer',
+  'verse',
+] as const;
 
 export type CompatibleConfig = {
   baseURL: string;
@@ -41,7 +55,7 @@ export function createCompatibleProvider(cfg: CompatibleConfig, deps: Pick<OpenA
       voices: cfg.voices,
       keyRequired: false,
       route: 'speech',
-      defaultVoices: OPENAI_DEFAULT_VOICES,
+      defaultVoices: COMPATIBLE_DEFAULT_VOICES,
     },
     deps,
   );

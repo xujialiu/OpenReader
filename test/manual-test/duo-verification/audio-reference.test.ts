@@ -36,7 +36,6 @@ const TEXT = 'fox jumps';
 describe('audio-reference capture CLI', () => {
   const sentinel = 'synthetic-353-credential-sentinel';
   const settings: ProviderSettings = {
-    'openai-official': { apiKey: '', model: '' },
     compatible: { baseURL: '', apiKey: '', model: '' },
     azure: { apiKey: '', region: '' },
     mimo: { apiKey: '' },

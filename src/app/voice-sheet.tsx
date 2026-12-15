@@ -17,8 +17,7 @@
  * ## Fish Audio adds a Model menu immediately after Provider
  *
  * Provider, optional Model, Language and Voice each open the system's menu
- * (#232). Two Providers have no locale — OpenAI and an OpenAI Compatible server
- * report `mul` for every Voice — and for those Language has **one entry
+ * (#232). OpenAI Compatible reports `mul` for every Voice. Language has **one entry
  * reading "Multilingual"** rather than being skipped, so that choosing a Voice
  * is the same act whoever is speaking (`voices.ts` is the grouping, the names
  * and the order, and the argument for each).
@@ -90,7 +89,7 @@ function VoicePicker({ settings, lists, onChoose, pending, error }: Omit<VoiceSh
   const changingModelOnly = !!pendingModel && settings.provider === 'fish' && pending?.voice === settings.voice;
   const voices = lists.enabled?.includes(looking) ? lists.voicesOf(looking) : null;
   const levels = useMemo(() => voiceLevels(voices ?? []), [voices]);
-  const inUse = looking === settings.provider ? levelOfVoice(levels, settings.voice) : null;
+  const inUse = !settings.savedCompatible && looking === settings.provider ? levelOfVoice(levels, settings.voice) : null;
   /**
    * The level shown: the one chosen, or else the one the Voice in use is in.
    * The level in use can be the fortieth of them — Fish Audio publishes voices
@@ -175,7 +174,7 @@ function VoicePicker({ settings, lists, onChoose, pending, error }: Omit<VoiceSh
             <DrawerMenuRow
               label="Voice"
               choices={voiceChoices}
-              chosen={waiting && pending ? pending.voice : looking === settings.provider ? settings.voice : ''}
+              chosen={waiting && pending ? pending.voice : !settings.savedCompatible && looking === settings.provider ? settings.voice : ''}
               busy={waiting && !changingModelOnly}
               onChoose={(voice) => {
                 if (fish && model !== settings.fish.model) onChoose('fish', voice, model);

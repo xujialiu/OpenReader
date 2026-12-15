@@ -62,7 +62,8 @@ import { configureConsent } from './consent';
 import { askWithAlert } from './consent-alert';
 import { startPurchases } from './purchase-setup';
 import { DEFAULT_SETTINGS, resolveTheme, type AppSettings } from './settings';
-import { readSettings, writeSettings } from './settings-storage';
+import { OpenAIUpgradeRequired, readSettings, writeSettings } from './settings-storage';
+import { upgradeOpenAI } from './openai-upgrade';
 import { SettingsScreen } from './settings-screen';
 import { SyncScreen } from './sync-screen';
 import { barTitle } from './text-styles';
@@ -92,15 +93,35 @@ function rebaseSettingsEdit<T>(shown: T, edited: T, saved: T): T {
   return edited;
 }
 
-function loadSettings(): AppSettings | null {
-  try { return readSettings(); } catch {
+function loadSettings(): AppSettings | null | 'upgrade' {
+  try { return readSettings(); } catch (error) {
+    if (error instanceof OpenAIUpgradeRequired) return 'upgrade';
     Alert.alert('Settings could not be loaded', 'The settings file could not be read. Check device storage before editing settings.');
     return null;
   }
 }
 
 export function OpenReader() {
-  const [loaded, updateSettings] = useState(loadSettings);
+  const [initial, setInitial] = useState(loadSettings);
+  const upgrade = useCallback(() => setInitial('upgrade'), []);
+  useEffect(() => {
+    if (initial !== 'upgrade') return;
+    let active = true;
+    void upgradeOpenAI().then(() => {
+      if (active) setInitial(loadSettings());
+    }, () => {
+      if (!active) return;
+      Alert.alert('Provider settings could not be updated', 'Unlock the device, check storage and reopen the app to try again.');
+      setInitial(null);
+    });
+    return () => { active = false; };
+  }, [initial]);
+  if (initial === 'upgrade') return null;
+  return <ReaderShell initial={initial} upgrade={upgrade} />;
+}
+
+function ReaderShell({ initial, upgrade }: { initial: AppSettings | null; upgrade(): void }) {
+  const [loaded, updateSettings] = useState(initial);
   const settings = loaded ?? DEFAULT_SETTINGS;
   const settingsRef = useRef(loaded);
   // A Keychain edit does not go through setSettings. Recover the real lock
@@ -108,11 +129,12 @@ export function OpenReader() {
   const retryRead = useCallback(() => {
     if (settingsRef.current !== null) return;
     const restored = loadSettings();
+    if (restored === 'upgrade') return upgrade();
     if (restored !== null) {
       settingsRef.current = restored;
       updateSettings(restored);
     }
-  }, []);
+  }, [upgrade]);
   const retrySettingsRead = loaded === null ? retryRead : undefined;
   const setSettings = useCallback<Shell['setSettings']>((next) => {
     let value: AppSettings;
@@ -120,13 +142,14 @@ export function OpenReader() {
       const previous = settingsRef.current ?? readSettings();
       value = typeof next === 'function' ? next(previous) : rebaseSettingsEdit(settings, next, previous);
       writeSettings(value);
-    } catch {
+    } catch (error) {
+      if (error instanceof OpenAIUpgradeRequired) return upgrade();
       Alert.alert('Settings could not be saved', 'Check device storage and try again.');
       return;
     }
     settingsRef.current = value;
     updateSettings(value);
-  }, [settings]);
+  }, [settings, upgrade]);
   const library = useLibrary();
   const { sync, last: syncLast } = useSync(settings, library);
   /**
