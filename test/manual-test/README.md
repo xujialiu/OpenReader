@@ -99,6 +99,8 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- **A Font Size check for 25 after one increase from 24 finds no match (#589).** The Reader’s Appearance stepper follows `FONT_SIZES` in `src/renderer/highlighter.ts`, which advances by two above 24. Read the visible 26 and compare computed sizes with a rounding tolerance (26.000004px on iOS 27.0). After reopening, include a unique marker in the probe result so an identical earlier Metro line cannot stand in for the new measurement.
+
 - **Use the accessible label at each step of Providers (#588).** AXe could not find `Providers` on Settings. Read the full row label, including its count, such as `Providers, 0 enabled`. The return button on OpenAI Compatible is `Back`. Verify the resulting rows after each touch.
 - **Resolve isolated Hermes dependencies by their full Metro names (#588).** The fixture failed on `global` and later called a real hook outside React when the stub missed `use-sweep.tsx`. Use `globalThis` and verify module names including the extension before running the fixture. Assign the output path once and use the same variable for capture and readback so shell PID expansion cannot change the filename.
 
