@@ -22,7 +22,8 @@ import { isPixelSize } from '../renderer/body-text';
 // Version 1 could permanently take Contents/small print for Body Text (#363).
 // It is measurement cache, not owner data: discard those answers and measure
 // eligible prose on the next open, without changing Appearance or positions.
-const CACHE_VERSION = 2;
+// Version 2 may contain an inherited size adjusted more than once (#589).
+const CACHE_VERSION = 3;
 const file = () => new File(Paths.document, 'body-text-sizes.json');
 
 /** Every size that is a size, from a file of this version, and nothing from anything else. */

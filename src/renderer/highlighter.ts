@@ -86,7 +86,8 @@
  * because a `::highlight()` rule has to live in the document it styles, and one
  * attribute on each element the Document itself centres or sets to the right,
  * so that the owner's Text Alignment can pass over it (ADR 0034). Line Spacing
- * also preserves book leading on the roots of excluded content. Remove book
+ * also preserves book leading on the roots of excluded content. Affected
+ * WebKit versions get a measured font-size attribute per element (#589). Remove book
  * indents fills short gaps between prose paragraphs. None changes any text — an
  * Appearance change rewrites the element's contents and renumbers nothing, so
  * no Block's text, offset, span or CFI moves.
@@ -103,6 +104,7 @@ import { HIGHLIGHT_PALETTE, NOTE_FOLD } from '../core/document/saved-highlight';
 import { isPixelSize, PLAIN_BODY_TEXT_SIZE } from './body-text';
 import { BROWSING_SOURCE } from './browsing';
 import { EPUB_GUARDS_SOURCE } from './epub-guards';
+import { FONT_INHERITANCE_SOURCE } from './font-inheritance';
 import { BAKED_LINE_POSITION, BAKED_SCROLLING, GLIDE_SOURCE } from './glide';
 import { DEFAULT_HIGHLIGHT_COLOURS, type HighlightColours, readHighlightColours, rgba } from './highlight-colours';
 import { PARAGRAPH_SPACING_SOURCE, REMOVE_BOOK_INDENTS_CSS } from './book-indents';
@@ -330,9 +332,9 @@ const HEADING_ALIGNMENT_CSS = ['start', 'left', '-webkit-left', 'justify']
  *
  * **On every element, not only the root.** A Document's own
  * `body { -webkit-text-size-adjust: 100% }` beat a root-only rule and left its
- * text at its own size; the same value declared on every element is still
- * applied once, not compounded through nesting. Both spellings, because that is
- * the pair that was measured.
+ * text at its own size. WebKit 330675 can reapply the factor to inherited
+ * sizes. On affected engines pinBookFontSizes gives each element its own
+ * measured input before the first paint and after Appearance changes.
  *
  * **The Text Alignment is one rule, over body text only** (ADR 0034). It is set
  * on every element inside the body, for the reason the font is, except a
@@ -1868,6 +1870,7 @@ ${constants}
     }
   }
 
+${FONT_INHERITANCE_SOURCE}
 ${PARAGRAPH_SPACING_SOURCE}
   function ensureStyle(doc) {
     /* One element per document: the ::highlight() rules and the owner's
@@ -1892,6 +1895,7 @@ ${PARAGRAPH_SPACING_SOURCE}
     if (style.textContent !== wanted) {
       style.textContent = wanted;
       preserveBookLeading(doc, style.sheet);
+      pinBookFontSizes(doc, style.sheet);
       spaceParagraphs(doc, maps.get(doc));
     }
   }

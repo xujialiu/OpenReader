@@ -99,6 +99,10 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- **A phone probe can miss a foreground transition (#589).** The first send while backgrounded and another just before the Reader reopened produced no fresh answer. Restore the harness with `phone-hx.cjs IPHONE_UDID --restore`, confirm a new active Reader status and repeat. A reopened Reader can also hold a different Document. Match the live section and its Body Text baseline before comparing a paragraph to a previous book’s size.
+
+- **Check the active simulator process after a late debugger registration (#589).** A cold Debug launch could miss the initial CDP deadline. Confirm the intended app PID and Metro target before spending the recovery on a readiness recheck. An AXe session timeout and a later tap left the Library visible. An explicit down/up touch followed by a fresh Settings version readback confirmed navigation. Keep paths in the guarded script environment, use portable sed syntax on macOS and give nested here-documents different terminators.
+
 - **A Font Size check for 25 after one increase from 24 finds no match (#589).** The Reader’s Appearance stepper follows `FONT_SIZES` in `src/renderer/highlighter.ts`, which advances by two above 24. Read the visible 26 and compare computed sizes with a rounding tolerance (26.000004px on iOS 27.0). After reopening, include a unique marker in the probe result so an identical earlier Metro line cannot stand in for the new measurement.
 
 - **Use the accessible label at each step of Providers (#588).** AXe could not find `Providers` on Settings. Read the full row label, including its count, such as `Providers, 0 enabled`. The return button on OpenAI Compatible is `Back`. Verify the resulting rows after each touch.
