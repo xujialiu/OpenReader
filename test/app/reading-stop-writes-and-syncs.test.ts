@@ -134,7 +134,7 @@ vi.mock('../../src/keys/store', () => ({ readSyncPassword: async () => ({ outcom
 vi.mock('../../src/app/use-provider-secrets', () => ({ useProviderKey: () => ({ presence: { state: 'held' } }) }));
 // The view's own children, which draw and decide nothing here.
 vi.mock('../../src/app/body-text-sizes', () => ({ readBodyTextSize: () => null, writeBodyTextSize: () => {} }));
-vi.mock('../../src/app/use-lookup', () => ({ useLookup: () => ({ selection: null, stopPronunciation() {} }) }));
+vi.mock('../../src/app/use-lookup', () => ({ useLookup: () => ({ selection: null, cancelAudio() {} }) }));
 vi.mock('../../src/app/saved-highlights', () => ({ SavedHighlights: ({ renderLookup }: { renderLookup(): unknown }) => renderLookup() }));
 vi.mock('../../src/app/lookup-drawer', () => ({ LookupDrawer: () => null }));
 vi.mock('../../src/app/contents-sheet', () => ({ ContentsSheet: (props: NonNullable<typeof world.contents>) => { world.contents = props; return null; } }));
@@ -150,7 +150,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const DOCUMENT = ('sha256:' + 'd'.repeat(64)) as DocumentId;
 const SETTINGS: AppSettings = {
-  ...DEFAULT_SETTINGS, provider: 'local', enabledProviders: ['local'], voice: 'af_bella',
+  ...DEFAULT_SETTINGS, savePositionWhilePaused: false, provider: 'local', enabledProviders: ['local'], voice: 'af_bella',
   sync: { url: 'https://dav.example/openreader', username: 'owner', enabled: true },
 };
 /** The Document's one section, a sentence to a paragraph. It is the whole spine, so its last sentence ends the Document. */
@@ -383,7 +383,7 @@ describe('repeated sentences are different Reading Positions (#250)', () => {
   });
 });
 
-describe('only speech moves the Reading Position (#96)', () => {
+describe('with paused saving off, only speech moves the Reading Position (#96)', () => {
   it.each(['tap', 'next-sentence', 'previous-sentence', 'next-paragraph', 'previous-paragraph'] as const)(
     'a paused %s, another Pause, background sync and leaving keep the last spoken place and Stamp', async (action) => {
       const reading = await playing(SIX);
@@ -458,8 +458,8 @@ describe('only speech moves the Reading Position (#96)', () => {
   });
 });
 
-describe('saving paused choices is an opt-in (#367)', () => {
-  const enabled = { ...SETTINGS, savePositionWhilePaused: true };
+describe('saving paused choices (#367, #591)', () => {
+  const enabled = { ...SETTINGS, savePositionWhilePaused: DEFAULT_SETTINGS.savePositionWhilePaused };
   const entry = () => world.shell!.library.current(DOCUMENT)!;
   const tap = async (at: number) => {
     await act(async () => { world.page!.onTap!(at); });

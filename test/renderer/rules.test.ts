@@ -1317,7 +1317,7 @@ describe('tapping a word reads from there, and it is a tap (ADR 0020)', () => {
     pin(fn(program, 'linkOf'), "return href.indexOf('mailto:') === 0 || href.indexOf('://') > -1 ? null : at;", 'highlighter.ts, function linkOf');
     // Heard as the click goes down, so that it runs before epub.js's onclick on the link.
     pin(fn(program, 'adopt'), "contents.document.addEventListener('click', linkHeld, true);", 'highlighter.ts, function adopt');
-    pin(fn(program, 'linkHeld'), 'if (!followOnly || !linkOf(event.target)) return;', 'highlighter.ts, function linkHeld');
+    pin(fn(program, 'linkHeld'), 'if (!linksAsText || !linkOf(event.target)) return;', 'highlighter.ts, function linkHeld');
     pin(fn(program, 'linkHeld'), 'tapped(event);', 'highlighter.ts, function linkHeld');
     // The lock is asked once the tap has found its Block, so a locked tap on
     // blank space is not said to have been kept from anything (#336), and
@@ -2059,7 +2059,7 @@ describe('A or M, and M bringing the page back (#71, #53, ADR 0050)', () => {
     expect(player.slice(folded, player.indexOf('\n  return (', folded))).not.toContain('FollowingMark');
   });
 
-  it('only follows while the player is collapsed, through epub.js’s own overflow switch', () => {
+  it('locks vertical swipes during collapsed playback, through epub.js’s own overflow switch', () => {
     const lock = fn(program, 'lockPage');
     pin(lock, "stage.overflow('hidden');", 'highlighter.ts, function lockPage');
     pin(lock, 'stage.overflow(unlockedOverflow);', 'highlighter.ts, function lockPage');
@@ -2068,10 +2068,11 @@ describe('A or M, and M bringing the page back (#71, #53, ADR 0050)', () => {
     // No listener that could stop the phone's own scrolling: every touchmove stays passive.
     expect(program).not.toContain('passive: false');
     const view = appCode('reading-view.tsx');
-    // Exactly while the Reading Button is shown (#67's `chrome` is its negation).
+    // Vertical swipes and links have independent rules (#590).
     pin(view, 'const chrome = !(collapsed && notes.length === 0);', 'reading-view.tsx');
-    pin(view, 'const followOnly = !chrome && !tapLock;', 'reading-view.tsx');
-    pin(view, 'reading.bridge.setFollowOnly(followOnly);', 'reading-view.tsx');
+    pin(view, 'const linksAsText = !chrome && !tapLock;', 'reading-view.tsx');
+    pin(view, 'const followOnly = !chrome && (status.playing || awaitingSync);', 'reading-view.tsx');
+    pin(view, 'reading.bridge.setFollowOnly(followOnly, linksAsText);', 'reading-view.tsx');
   });
 });
 

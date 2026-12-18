@@ -80,7 +80,7 @@ async function lookupSheet() {
   const lookup: LookupHandle = {
     selection: word, highlightOnly: true, result: null, error: null, audioError: null, loading: false, pronouncing: false,
     writingNote: null, setWritingNote: vi.fn(),
-    close: vi.fn(), mode: vi.fn(), editHighlight: vi.fn(), retry: vi.fn(), pronounce: vi.fn(), stopPronunciation: vi.fn(),
+    close: vi.fn(), mode: vi.fn(), editHighlight: vi.fn(), retry: vi.fn(), pronounce: vi.fn(), cancelAudio: vi.fn(),
   };
   const render = () => createElement(LookupDrawer, {
     lookup, service: 'youdao' as const, onService: vi.fn(), onHighlight: vi.fn(), highlightContent: null, onSaveNote: vi.fn(), onScreenChange,
@@ -190,7 +190,7 @@ it.each(['Add note', 'Edit note'] as const)('saves from %s and returns to its de
       view().update(render());
     },
     highlightOnly: true, result: null, error: null, audioError: null, loading: false, pronouncing: false,
-    close: vi.fn(), mode: vi.fn(), editHighlight: vi.fn(), retry: vi.fn(), pronounce: vi.fn(), stopPronunciation: vi.fn(),
+    close: vi.fn(), mode: vi.fn(), editHighlight: vi.fn(), retry: vi.fn(), pronounce: vi.fn(), cancelAudio: vi.fn(),
   };
   const save = vi.fn(() => true);
   const render = () => createElement(LookupDrawer, {

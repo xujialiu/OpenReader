@@ -121,7 +121,7 @@ vi.mock('../../src/app/controls', () => ({
   SwitchRow: () => null, TextRow: () => null, Footnote: () => null, useAccent: () => ({ reading: '#000' }),
 }));
 vi.mock('../../src/app/body-text-sizes', () => ({ readBodyTextSize: () => null, writeBodyTextSize: () => {} }));
-vi.mock('../../src/app/use-lookup', () => ({ useLookup: () => ({ selection: null, stopPronunciation() {} }) }));
+vi.mock('../../src/app/use-lookup', () => ({ useLookup: () => ({ selection: null, cancelAudio() {} }) }));
 vi.mock('../../src/app/saved-highlights', () => ({ SavedHighlights: ({ renderLookup }: { renderLookup(): unknown }) => renderLookup() }));
 vi.mock('../../src/app/lookup-drawer', () => ({ LookupDrawer: () => null }));
 vi.mock('../../src/app/contents-sheet', () => ({ ContentsSheet: () => null }));

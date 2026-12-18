@@ -61,7 +61,7 @@ the highlight moves there and speech waits for Play. [Save position while
 paused](0044-looking-at-another-chapter-keeps-your-place.md#keeping-a-paused-choice)
 still decides whether that choice becomes the saved place.
 
-The switch starts off. Each device remembers its own choice across launches
+**Double-tap to choose a sentence** starts off. Each device remembers its own choice across launches
 for every Document. It applies to the touchscreen. Mouse and trackpad clicks
 keep their usual behaviour, including double-clicking a word to select it.
 The Mac hides the switch.
@@ -98,7 +98,9 @@ into one another.
 _Revised in [decision 0048](0048-collapsing-leaves-the-page-and-one-button.md):
 collapsing now takes the bar at the top of the page away as well, and the one
 button left no longer pauses. Pressing it brings the controls back while the
-reading carries on. Pausing from anywhere else still brings everything back.
+reading carries on. An explicit Pause still brings everything back.
+[Looking up a passage](0051-looking-up-words-and-translating-text.md#speech-during-lookup)
+leaves the Player as it was.
 What follows is the original reasoning, and the reason the button is still
 always there._
 

@@ -487,18 +487,12 @@ export interface ReturnMessage {
   kind: 'return';
 }
 
-/**
- * The player is collapsed, and the page only follows (#71, ADR 0050), or it is
- * open again.
- *
- * While `on`, a finger cannot move the page — the collapsed player has no M to
- * bring it back with — and a page the owner had browsed away is brought back to
- * the reading as it comes on, as M would. A tap on a sentence still moves the
- * reading there. Off, the page can be dragged again and nothing moves.
- */
+/** Collapsed playback blocks vertical swipes. A collapsed Player treats
+ * links as sentence taps only with Tap Lock off, even while paused (#590). */
 export interface FollowOnlyMessage {
   kind: 'followOnly';
   on: boolean;
+  linksAsText: boolean;
 }
 
 /**

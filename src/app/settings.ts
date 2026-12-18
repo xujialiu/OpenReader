@@ -501,7 +501,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   // room the owner is in.
   theme: 'system',
   doubleTapToChooseSentence: false,
-  savePositionWhilePaused: false,
+  savePositionWhilePaused: true,
   shareHighlights: true,
   // On, and the same list the desktop plugin starts from (ADR 0028).
   stripBrackets: true,

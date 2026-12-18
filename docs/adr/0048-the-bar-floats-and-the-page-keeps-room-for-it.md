@@ -18,9 +18,11 @@ On windows where UIKit reports a vertical bar, native Back/More items remain in 
   which is the condition `player.tsx` already used to draw itself in full, and
   reports it through `onChrome`. `reader-screen.tsx` sets
   `navigation.setOptions({ headerTransparent: true, headerShown: chrome })`. The
-  one `pause` handler still sets `collapsed` to false, so a pause from the
+  explicit `pause` handler sets `collapsed` to false, so a pause from the
   lock screen, Control Centre or a remote (ADR 0016) brings back the bar as well
-  as the player, and a note does the same.
+  as the player, and a note does the same. A temporary selection pause
+  [preserves the controls](0051-looking-up-words-and-translating-text.md#pausing-for-a-selection-590).
+  Only a visible lookup Drawer replaces them (#578).
 - **The bar floats.** `headerTransparent` keeps the header's own background
   (`headerStyle.backgroundColor`, the page colour from the shell's
   `screenOptions`, is passed through as the bar's background), so it looks the

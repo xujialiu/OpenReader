@@ -124,7 +124,7 @@ describe('Double-tap to choose a sentence (#555)', () => {
   it.each([
     ['a lock and unlock', (bridge: ReaderBridge) => { bridge.setTapLock(true); bridge.setTapLock(false); }],
     ['a new page', (bridge: ReaderBridge) => bridge.restart()],
-    ['opening the Player', (bridge: ReaderBridge) => { bridge.setFollowOnly(true); bridge.setFollowOnly(false); }],
+    ['opening the Player', (bridge: ReaderBridge) => { bridge.setFollowOnly(true, true); bridge.setFollowOnly(false, false); }],
     ['a Skip', (bridge: ReaderBridge) => bridge.show(1)],
     ['choosing a Contents row', (bridge: ReaderBridge) => bridge.browse(1)],
     ['returning to the Reading', (bridge: ReaderBridge) => bridge.returnToReading(null)],
@@ -253,7 +253,7 @@ describe('Double-tap to choose a sentence (#555)', () => {
     click('link', 'mouse');
     click('text', 'mouse');
     expect(choices).toEqual([0]);
-    page.send({ kind: 'followOnly', on: true });
+    page.send({ kind: 'followOnly', on: true, linksAsText: true });
     click('link', 'touch');
     expect(choices).toEqual([0]);
     click('link', 'touch');

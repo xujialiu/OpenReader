@@ -21,7 +21,7 @@
  *   if it were dragged. Tapping a sentence and the contents list replace it.
  * - **Collapsing leaves the Reading Button and nothing else**, and takes the
  *   navigation bar with it (#67, ADR 0048). Pressing the button brings the player
- *   and the bar back and never plays or pauses; a pause from anywhere else still
+ *   and the bar back and never plays or pauses; an explicit Pause still
  *   re-opens both. It was the player's own Play/Pause until #67, chosen so that
  *   someone reaching out to stop the reading always had a button to press; the
  *   button is still always there, so that is kept, and stopping from collapsed

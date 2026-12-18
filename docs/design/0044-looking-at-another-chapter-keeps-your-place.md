@@ -42,29 +42,21 @@ book you have just added has no place to keep. If the contents only looked,
 play would read the book from its first line and take the page back there, so
 a chapter chosen in a new book is where the first play starts, and the latest
 choice wins. It is not saved as the book's place: close the book without
-playing and it opens at its beginning again. The book has a saved place once
-speech starts, or one arrives from another device. A tap can choose where
-Play starts without saving that choice.
-
-**Choosing a sentence still moves the reading**, and so do the buttons that go
-back and forward a sentence or a paragraph. Those point at a sentence and mean
-"read from here". While paused, the highlight moves and the next Play starts
-there, but by default your saved place stays where speech stopped. Leaving without
-playing comes back to that saved place, not the sentence you only pointed at.
-The new sentence becomes your place only when speech starts there. Waiting for
-a voice to answer, or a refused Play, saves no unheard sentence.
-
-Saving every tap was turned down as the default because an accidental tap
-while paused could replace the place on every device. The cost is that choosing
-where to start is only kept while this Reading stays open; to keep the new
-place under the default behaviour, read from it.
+playing and it opens at its beginning again. The first saved place can come from speech,
+a sentence chosen while paused or a newer Reading Position on another device.
 
 ## Keeping a paused choice
 
-_The optional behaviour below extends the default in [#367](https://github.com/xujialiu/OpenReader/issues/367)._
+**Save position while paused** starts on
+([#591](https://github.com/xujialiu/OpenReader/issues/591), revising the
+default in [#367](https://github.com/xujialiu/OpenReader/issues/367)).
+An update keeps either saved choice. A reader can tap a sentence or use a
+sentence or paragraph button, close the Document without starting speech,
+and find that sentence on reopening. With the switch off, the next Play
+still starts at the chosen sentence while the Document stays open. Leaving
+without playing keeps the previously saved place.
 
-An optional setting, off by default, lets a sentence chosen while paused become
-the saved place without starting speech. When [Double-tap to choose a
+When [Double-tap to choose a
 sentence](0020-the-player-and-knowing-where-you-are.md#protecting-the-reading-from-a-stray-tap)
 is on, only the completed pair counts as a choice on the page. A single press
 of a sentence or paragraph button still saves a changed position. Scrolling,
@@ -91,12 +83,11 @@ group before Reading aloud. Its label is “Save position while paused”; the o
 explanation is “Applies to sentence taps and the sentence and paragraph
 buttons.” It uses the phone's own switch.
 
-The default protects a listener's last heard sentence from an accidental tap.
-The optional behaviour lets someone choose a place to keep without having to
-listen to it first. Making this the default was turned down because it would
-remove that protection for everyone. Keeping a second, device-only place was
-turned down because returning on another device would mean returning to a
-different sentence.
+Keeping the choice by default lets someone read silently and leave a
+place for later. An accidental tap can now change that place on every device.
+Someone who wants to keep the last spoken sentence can turn the switch off
+or protect sentence taps with Tap Lock. Keeping a second, device-only place
+would leave the reader on different sentences on different devices.
 
 ## Looking, and coming back
 

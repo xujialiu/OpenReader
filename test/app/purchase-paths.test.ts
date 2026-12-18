@@ -53,13 +53,15 @@ describe('a Reading speaks only through the gate', () => {
     expect(reading.split('build()').length - 1).toBe(1);
   });
 
-  it('carries a Reading on without asking only after a press already let through, or a Pronunciation', () => {
+  it('carries a Reading on without asking only after an authorised Play, including a selection or Pronunciation', () => {
     // The cover-page walk and the wait for a place, both after a press; and `carryOn`.
     expect(reading.match(/\bstart\(\);/g)).toHaveLength(2);
     expect(reading.match(/startRef\.current\(\);/g)).toHaveLength(2);
     pin(reading, 'carryOn: start,', 'src/app/use-reading.ts');
     expect(calling(/\.carryOn\(\)/)).toEqual(['src/app/use-lookup.ts']);
     pin(read('src/app/use-lookup.ts'), 'resume: () => latest.current.reading.carryOn(),', 'src/app/use-lookup.ts');
+    pin(reading, 'if (!pending && !playIntent.current && !awaitingPlaceRef.current) return;', 'pauseForSelection');
+    pin(reading, 'return pending ? play : carryOn;', 'pauseForSelection');
   });
 
   it('puts the Lock Screen back when a press is refused (#148, F2)', () => {

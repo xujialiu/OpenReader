@@ -22,17 +22,25 @@ Copying keeps the Drawer open and the handles in place. The button briefly reads
 
 Long-press lookup starts on for a new reader and keeps the reader’s saved choice on upgrade. Turning it off gives a long press a single-purpose Highlight Drawer. A fresh selection opens with five unselected colours. The reader can adjust the handles, copy the passage or dismiss the Drawer before choosing a colour. Only tapping a colour saves the passage. This path works offline and sends no text to a dictionary or Translation Service.
 
-Selecting text for a highlight follows the same Pause reading during lookup preference as selecting it for a definition. With the preference on, the long press pauses ongoing speech even when immediate lookup is off. The reader presses Play to resume. With the preference off, speech continues and the page holds the selected words in view while the reader adjusts or colours them. When selection and lookup are both closed, a page that was following the voice returns to it and a reader who was browsing stays in place.
+Selecting text for a highlight follows [the same speech rules as looking up a word](0051-looking-up-words-and-translating-text.md#speech-during-lookup), even with Long-press lookup off. With **Pause when selecting text** on, a long press pauses a playing Reading until the Drawer closes. With it off, speech continues while the reader adjusts or colours the selection. A Reading that was already paused stays paused. The Player keeps its open or collapsed state throughout.
 
 ## Writing a Note
 
-The single-tap interaction for [issue #416](https://github.com/xujialiu/OpenReader/issues/416) starts on the reading page. Tapping a Saved Highlight with a Note opens the editor with the existing writing. Tapping one without a Note opens Highlight with the whole saved passage selected, its current colour marked and **Add note** available. Saving the Note returns to the passage. A marked word inside a book link opens its Saved Highlight first. Opening a mark follows the existing pause-during-lookup preference. Under the revised [Tap Lock design](0087-a-tap-on-the-page-can-be-locked.md), a saved passage can also be opened or long-pressed while the lock is on.
+The single-tap interaction for [issue #416](https://github.com/xujialiu/OpenReader/issues/416) starts on the reading page. Tapping a Saved Highlight with a Note opens the editor with the existing writing. Tapping one without a Note opens Highlight with the whole saved passage selected, its current colour marked and **Add note** available. Saving the Note returns to the passage. A marked word inside a book link opens its Saved Highlight first. Tapping a Saved Highlight to open Highlight or a Note follows the same rules for the Player and the interrupted Reading as a long press. Under the revised [Tap Lock design](0087-a-tap-on-the-page-can-be-locked.md), a saved passage can also be opened or long-pressed while the lock is on.
 
 Each Note belongs to one Saved Highlight. **Add note** sits immediately to the right of **Copy selected** in Highlight, including the Highlight Drawer that opens directly with Long-press lookup off. Both buttons take equal width from the first time Highlight appears. With all five colours unselected, **Add note** is disabled. Choosing a colour saves the highlight and enables the button. Dictionary and Translate have the single **Copy selected** footer.
 
 One tap on **Add note** brings up the tall, rounded Note editor and the phone’s software keyboard together, as in Books. The caret is already in the multiline writing area, ready for the first word. At the top left, **Note** and a quieter local time sit on the same line. A round checkmark at the top right finishes the edit. Below the header, the original words appear in quieter type with a vertical bar in the passage’s colour. The writing starts directly beneath the quote. An empty field reads **Add a note...**. In dark appearance the Drawer is charcoal and the button is white with a dark checkmark. [Apple Books guide](https://support.apple.com/guide/iphone/iph17bf340c1/ios)
 
 After **Add note**, the checkmark saves the writing and closes both the editor and the Highlight Drawer. The reader can continue at the same passage. If saving fails, the editor stays open with the draft. After **Edit note** from the Drawer, the checkmark returns to the same selected passage in the Drawer, with the updated Note beneath the five colours. Clearing an existing Note keeps its highlight and restores **Add note**. Tapping the × on the selected colour removes the highlight and its Note immediately.
+
+If opening the passage paused the Reading, the moment it resumes depends on how the reader opened the Note.
+
+| How the Note opened | After a successful save | When speech resumes |
+| --- | --- | --- |
+| Tap a Saved Highlight with a Note | Back on the page | On return to the page |
+| Choose **Add note** in Highlight | Back on the page | On return to the page |
+| Long-press a marked word, then choose **Highlight** and **Edit note** | Back in Highlight | When the reader dismisses Highlight |
 
 On the reading page and in the book’s Highlights list, a folded corner at the upper right of the coloured excerpt identifies a Note. A mark spanning several lines has one folded corner, at the end of the passage. The fold stays with the excerpt when selecting rows in the list. Clearing the Note removes the fold in both places. [Issue #385](https://github.com/xujialiu/OpenReader/issues/385)
 

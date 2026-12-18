@@ -36,10 +36,10 @@ describe('local settings persistence', () => {
     }
   });
 
-  it('defaults paused position saving off, accepts only true and persists both values (#367)', () => {
-    expect(DEFAULT_SETTINGS.savePositionWhilePaused).toBe(false);
+  it('defaults paused position saving on and preserves either saved boolean (#591)', () => {
+    expect(DEFAULT_SETTINGS.savePositionWhilePaused).toBe(true);
     for (const value of [undefined, null, 'true', 'false', 1, 0, {}, []]) {
-      expect(parseSettings({ version: 1, settings: { savePositionWhilePaused: value } }).savePositionWhilePaused).toBe(false);
+      expect(parseSettings({ version: 1, settings: { savePositionWhilePaused: value } }).savePositionWhilePaused).toBe(true);
     }
     for (const savePositionWhilePaused of [true, false]) {
       const settings = { ...DEFAULT_SETTINGS, savePositionWhilePaused };

@@ -239,11 +239,13 @@ export interface Reading {
   /** Whether a Play would reach a running engine with audio queued. */
   isSpeaking(): boolean;
   /**
-   * The Reading going on after a Pronunciation paused it (#148): not a new
+   * The Reading continuing after a selection or a Pronunciation (#148, #590): not a new
    * press, so never asked about the Trial, and a Reading the end of the Trial
    * found playing is not cut off by a word looked up.
    */
   carryOn(): void;
+  /** Pause only a live or starting Reading. Return the continuation for this selection. */
+  pauseForSelection(carryOn: () => void): (() => void) | undefined;
   pause(): void;
   chooseVoice(provider: ProviderId, voice: string, selected: () => void, fishModel?: string): void;
   /**
@@ -1882,6 +1884,15 @@ export function useReading(
     setStatus((was) => ({ ...was, playing: false, buffering: false, seeking: false }));
   }, [cancelPendingSkip, retirePlay]);
 
+  // Read the intent synchronously. A remote command or a stop may have landed
+  // since the last render. A Play awaiting permission must still pass that gate.
+  const pauseForSelection = useCallback((carryOn: () => void) => {
+    const pending = waitingForPermission.current;
+    if (!pending && !playIntent.current && !awaitingPlaceRef.current) return;
+    pause();
+    return pending ? play : carryOn;
+  }, [pause, play]);
+
   const chooseVoice = useCallback((provider: ProviderId, voice: string, selected: () => void, fishModel?: string) => {
     const pending = pendingChoice.current;
     if (playIntent.current && pending?.provider === provider && pending.voice === voice && pending.fishModel === fishModel) return;
@@ -2194,5 +2205,5 @@ export function useReading(
     onStoppedRef.current?.(readingPosition());
   }, [stopped, readingPosition, resumeAt, takeLatePlace]);
 
-  return { bridge, status, opened, play, isSpeaking, carryOn: start, pause, chooseVoice, seekTo: pointAt, skip, stopAt, returnToReading, goToSection, readingPosition, resumeAt };
+  return { bridge, status, opened, play, isSpeaking, carryOn: start, pauseForSelection, pause, chooseVoice, seekTo: pointAt, skip, stopAt, returnToReading, goToSection, readingPosition, resumeAt };
 }

@@ -67,10 +67,13 @@ Two things were deliberately not copied:
   of the next sentence is on the screen when the voice begins it, the page goes
   back to following by itself, as on the desktop; otherwise it stays where the
   owner put it (below, "Looking away while listening").
-- **When the player is put away, the page only follows**, whether the reading is
-  playing or paused. A page the owner had moved comes back to the reading as the
-  player goes, it cannot be dragged, and a tap on a sentence still reads from
-  there. To look elsewhere, the owner brings the player back first.
+- **With the Player collapsed, speech determines whether the page can be
+  dragged** ([issue #590](https://github.com/xujialiu/OpenReader/issues/590)).
+  A vertical swipe leaves a playing Reading undisturbed, including the wait
+  for sync or audio after pressing Play. Before Play and
+  while paused, the reader can swipe through the Document. Tap Lock makes
+  no difference to a swipe. With the Player open, Browsing remains available
+  during speech.
 
 ## What was turned down
 
@@ -133,14 +136,21 @@ page comes back in one of three ways:
   neither way. Only a sentence the voice actually begins counts: changing the
   speed or the voice in the middle of a sentence restarts nothing the owner can
   hear, and leaves the page where they put it.
-- **The player is put away.** With the player down to its one button there is no
-  **M** to tap, so a page left away from the reading would be a page nothing on
-  the screen could bring back. Putting the player away therefore brings the page
-  back to the reading first, and from then on the page only follows: a finger
-  cannot drag it, and a tap on a sentence still reads from there. This holds
-  while paused too, which the owner confirmed: one rule for the put-away player,
-  rather than a page that is locked or not depending on whether the voice happens
-  to be speaking.
+- **The Player is put away while the Reading plays.** The page comes back
+  to the voice and follows it. A vertical swipe cannot pull it away. Tapping
+  a sentence or a link still follows the [usual tap rules](0020-the-player-and-knowing-where-you-are.md).
+
+While paused, folding the Player away leaves the page exactly where it is.
+Someone listening to chapter five can pause, browse back to chapter three,
+and hide the controls to read there. Showing the controls again still leaves
+chapter three on screen. **M** brings chapter five back silently. **Play**
+returns to chapter five and continues the Reading. Browsing alone never
+changes the Reading Position.
+
+A [lookup that pauses speech](0051-looking-up-words-and-translating-text.md#speech-during-lookup)
+also makes the text above the Drawer available for Browsing. Closing the
+Drawer brings the spoken line back if the Reading resumes. Closing it during
+an existing pause leaves the passage in view.
 
 **A** is only a mark. Tapping it does nothing: the page is already following,
 and there is nothing to ask for.
@@ -153,9 +163,10 @@ Turned down with it:
 - **Coming back after a few seconds without a touch.** It would take the page
   from under the owner while they were still reading the part they went to look
   at.
-- **Letting the page be dragged with the player put away.** The owner would have
-  moved it and then had no way back but to bring the player out again, with
-  nothing on the screen saying the page had stopped following.
+- **Allowing vertical swipes during speech with the Player collapsed.** A
+  stray swipe would lose the spoken line with no **M** visible to bring it
+  back. Keeping that restriction while paused would force a reader to show
+  the controls just to read the next paragraph.
 
 ## What it costs
 

@@ -46,7 +46,6 @@ export function TranslationScreen() {
   return <SettingsPage>
     <SettingsGroup>
       <SwitchRow label="Long-press lookup" value={s.enabled} onChange={(enabled) => change({ enabled })} />
-      <SwitchRow label="Pause reading during lookup" value={s.pauseReading} onChange={(pauseReading) => change({ pauseReading })} />
     </SettingsGroup>
     <SettingsGroup title="Dictionary">
       <ValueRow label="Direction" choices={DIRECTIONS} chosen={s.direction} onChoose={(direction) => change({ direction })} />

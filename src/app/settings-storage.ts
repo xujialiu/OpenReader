@@ -101,7 +101,7 @@ export function parseSettings(value: unknown): AppSettings {
     theme: data.theme === 'dark' || data.theme === 'light' ? data.theme : 'system',
     shareHighlights: data.shareHighlights !== false,
     doubleTapToChooseSentence: data.doubleTapToChooseSentence === true,
-    savePositionWhilePaused: data.savePositionWhilePaused === true,
+    savePositionWhilePaused: typeof data.savePositionWhilePaused === 'boolean' ? data.savePositionWhilePaused : DEFAULT_SETTINGS.savePositionWhilePaused,
     stripBrackets: data.stripBrackets !== false,
     // Kept exactly as it was typed, including a list that does not validate: the
     // owner edits this with the setting off, and a half-finished edit that the

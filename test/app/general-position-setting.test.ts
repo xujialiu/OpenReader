@@ -36,7 +36,7 @@ it('keeps paused saving available on Mac without offering the touchscreen switch
   }
 });
 
-it('offers two independent default-off switches before Reading aloud with a note only on saving (#367, #555)', async () => {
+it('defaults double tapping off and paused saving on before Reading aloud with a note only on saving (#367, #555)', async () => {
   function Harness() {
     const [settings, setSettings] = useState(DEFAULT_SETTINGS);
     world.shell = { settings, setSettings };
@@ -56,15 +56,37 @@ it('offers two independent default-off switches before Reading aloud with a note
     expect(doubleTap.props.note).toBeUndefined();
     expect(save.props.label).toBe('Save position while paused');
     expect(save.props.note).toBe('Applies to sentence taps and the sentence and paragraph buttons.');
-    expect([doubleTap.props.value, save.props.value]).toEqual([false, false]);
+    expect([doubleTap.props.value, save.props.value]).toEqual([false, true]);
     await act(async () => { doubleTap.props.onChange(true); });
     expect(world.shell!.settings).toEqual({ ...DEFAULT_SETTINGS, doubleTapToChooseSentence: true });
-    await act(async () => { save.props.onChange(true); });
-    expect([doubleTap.props.value, save.props.value]).toEqual([true, true]);
-    await act(async () => { doubleTap.props.onChange(false); });
-    expect(world.shell!.settings).toEqual({ ...DEFAULT_SETTINGS, savePositionWhilePaused: true });
     await act(async () => { save.props.onChange(false); });
+    expect([doubleTap.props.value, save.props.value]).toEqual([true, false]);
+    await act(async () => { doubleTap.props.onChange(false); });
+    expect(world.shell!.settings).toEqual({ ...DEFAULT_SETTINGS, savePositionWhilePaused: false });
+    await act(async () => { save.props.onChange(true); });
     expect(world.shell!.settings).toEqual(DEFAULT_SETTINGS);
+  } finally {
+    await act(async () => { tree.unmount(); });
+  }
+});
+
+it('keeps the selection pause beside the two spoken pauses and preserves lookup choices (#590)', async () => {
+  function Harness() {
+    const [settings, setSettings] = useState(DEFAULT_SETTINGS);
+    world.shell = { settings, setSettings };
+    return createElement(GeneralScreen);
+  }
+  let tree!: ReactTestRenderer;
+  await act(async () => { tree = create(createElement(Harness)); });
+  try {
+    const group = tree.root.findAllByType(SettingsGroup).find(row => row.props.title === 'Reading aloud')!;
+    expect(group.findAll(row => typeof row.type === 'string' && !!row.props.label).map(row => row.props.label))
+      .toEqual(['Pause between sentences', 'Pause between paragraphs', 'Pause when selecting text']);
+    const pause = group.findByType(SwitchRow);
+    expect(pause.props.value).toBe(true);
+    await act(async () => { pause.props.onChange(false); });
+    expect(world.shell!.settings).toEqual({ ...DEFAULT_SETTINGS, lookup: { ...DEFAULT_SETTINGS.lookup, pauseReading: false } });
+    expect(pause.props.value).toBe(false);
   } finally {
     await act(async () => { tree.unmount(); });
   }

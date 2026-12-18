@@ -122,7 +122,7 @@ Method order matters for the drawer, not only for the selection state: every met
 
 The probe uses real settings taps, native selection long presses, drawer drags, copy, and service-menu touches. It proves Youdao dictionary content, UK/US pronunciation controls, a Google refusal with Retry, and an explicit Youdao switch. `testHandleDragOnPreparedReader` also proves that releasing a native handle changes the selected `The` word to Translation and displays Youdao's real `这个` response. Beta35 had a longer native selection that reached `This is a short test` with `Service, Youdao` but stayed on its spinner for more than 100 seconds; beta37's native wrapper release fix was retested with `testSelectionHandleExpansionTranslatesSentence` followed by `testPreparedHandleReleaseFinishesRequest`, and the root-owned green artifacts `/tmp/openreader-translation-fix-prepare2.xcresult` and `/tmp/openreader-translation-fix-release2.xcresult` show real selected sentence text with Youdao Chinese output (`只写第一句话`, then `第一个句子`).
 
-Its defaults method predates the #323 defaults: it still expects lookup to default off and the settings row to read `Word Lookup & Translation`, so on a current build `testSettingsDefaultsMenusAndPersistence` fails on those stale expectations — they are the old spec, not app defects. Use the probe below for the current spec.
+Run the defaults method on fresh settings. It checks **Pause when selecting text** in General, then changes Long-press lookup and the language and service choices in Dictionary & Translation. The method leaves Long-press lookup off. Restore it before running an enabled lookup case.
 
 ## The Preferred Lookup Mode and word boundaries (#323/#274, `LookupModeProbe.swift`)
 
@@ -138,7 +138,7 @@ bash test/manual-test/kit/run-probe.sh LookupModeProbe SIMULATOR_UDID /tmp/openr
 ```
 
 The first method proves the renamed Settings entry and header
-(`Dictionary & Translation`), both switches on, `Direction, English → English`
+(`Dictionary & Translation`), Long-press lookup there and Pause when selecting text in General both on, `Direction, English → English`
 and `Translate into, English`. The second long-presses the fixture's `hope`
 (a real coordinate press above the drawer's top edge), taps Translation on the
 real segmented control, cold-relaunches the app, and requires a new single-word

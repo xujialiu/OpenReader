@@ -52,7 +52,7 @@
  *   finger that drags the page, or a Contents row (#52, #107), is Browsing,
  *   and the page stays where it was put across sentences. It comes back when
  *   the owner asks — a revealed highlight, or M (the 'return' message) — when
- *   the player collapses ('followOnly', which also stops a finger scrolling the
+ *   the player collapses during speech ('followOnly', which also stops a finger scrolling the
  *   page), or by itself at a sentence that begins, while playing, with its first
  *   line on the visible page. Whether it is following crosses to the app only
  *   when it changes, for the player's A or M.
@@ -736,7 +736,7 @@ ${constants}
      Document that epub.js follows (#191, see linkFollowed), and by a finger
      dragging the page. Cleared by a highlight that is revealed — Play's first
      cue, a tapped sentence, a skip or a place from another device — by M (the
-     'return' message), by the player collapsing ('followOnly'), and by itself
+     'return' message), by collapsing during speech ('followOnly'), and by itself
      at a sentence that begins, while the reading plays, with its first line on
      the visible page ('speak' with \`recover\`): Zotero-TTS's rule, ADR 0050.
 
@@ -1028,6 +1028,7 @@ ${constants}
   var lookupHeld = false;
   var lookupKeepBrowsing = false;
   var beforeLookupBrowsing = false;
+  var lookupTop = null;
   var selectionDoc = null;
   // The lookup's range belongs to its task, not an iframe resize destroys.
   // Ephemeral only: this is not a Reading Position and never crosses the bridge.
@@ -1075,6 +1076,8 @@ ${constants}
   function holdForLookup() {
     if (lookupHeld) return;
     beforeLookupBrowsing = browsing;
+    var stage = scroller();
+    lookupTop = stage ? stage.scrollTop : null;
     lookupHeld = true;
     setBrowsing(true);
     halt();
@@ -1367,6 +1370,11 @@ ${constants}
     restoredSelection = null;
     if (!lookupHeld) return;
     lookupHeld = false;
+    // A previously paused reader can browse above the Drawer. Keep M available
+    // on close. A resumed Reading releases Browsing with its first cue (#590).
+    var stage = scroller();
+    if (!resumeFollow && stage && lookupTop !== null && Math.abs(stage.scrollTop - lookupTop) > DRAG_PX) beforeLookupBrowsing = true;
+    lookupTop = null;
     setBrowsing(beforeLookupBrowsing);
     lookupKeepBrowsing = beforeLookupBrowsing;
     /* A section epub.js has destroyed since the word was selected answers
@@ -1385,9 +1393,10 @@ ${constants}
      setBrowsing() compares against, so that the message crosses only on a
      change. The program starts following, and so does the player. */
   var announced = true;
-  /* The player is collapsed and the page only follows (#71): no finger moves it
+  /* The player is collapsed during speech and the page only follows (#71): no finger moves it
      and none starts Browsing. See the 'followOnly' message. */
   var followOnly = false;
+  var linksAsText = false;
   /* Tap Lock protects the sentence selected for speech (#423). */
   var tapLock = false;
   /* What a tap the lock kept from acting leaves behind, given what it would
@@ -1994,7 +2003,7 @@ ${PARAGRAPH_SPACING_SOURCE}
     if (!point || point.identifier !== start.id ||
         Math.hypot(point.screenX - start.x, point.screenY - start.y) > DRAG_PX) return;
     var target = point.target;
-    if (!target || (target.closest && target.closest('img, svg')) || (!followOnly && linkOf(target))) return;
+    if (!target || (target.closest && target.closest('img, svg')) || (!linksAsText && linkOf(target))) return;
     if (lookupEnabled && (selected(event.currentTarget) || tappedHighlight(event.currentTarget, point))) return;
     tapped(point, { sequence: contactSequence, time: start.time });
   }
@@ -2073,10 +2082,10 @@ ${PARAGRAPH_SPACING_SOURCE}
      sets the Browsing the lookup's close gives back, so the page stays at
      the link after the Drawer closes.
 
-     Not with the player collapsed: there linkHeld() has kept epub.js from
+     With the Player collapsed and Tap Lock off, linkHeld() has kept epub.js from
      following the link, and the click is an ordinary tap. */
   function linkFollowed(event) {
-    if (followOnly || !event.defaultPrevented || !linkOf(event.target)) return false;
+    if (linksAsText || !event.defaultPrevented || !linkOf(event.target)) return false;
     if (lookupHeld) {
       beforeLookupBrowsing = true;
       return true;
@@ -2086,9 +2095,8 @@ ${PARAGRAPH_SPACING_SOURCE}
     return true;
   }
 
-  /* With the player collapsed the page only follows, and nothing can start
-     Browsing (#71), so a link is not followed there: the tap reads from the
-     link's sentence, as one on any other text does (#191). Heard as the click
+  /* With the Player collapsed and Tap Lock off, a tap chooses the link's
+     sentence even when a paused reader can browse by swiping (#191, #590). Heard as the click
      goes down, on the document, which is before epub.js's \`onclick\` on the
      link: stopping it there keeps that handler from running, and cancelling
      it keeps the link's own navigation from the section's frame. Stopped, it
@@ -2205,7 +2213,7 @@ ${PARAGRAPH_SPACING_SOURCE}
     postSelection(text, multiple, false, hit.mark.hasNote ? 'note' : 'highlight');
   }
   function linkHeld(event) {
-    if (!followOnly || !linkOf(event.target)) return;
+    if (!linksAsText || !linkOf(event.target)) return;
     event.preventDefault();
     event.stopPropagation();
     tapped(event);
@@ -4494,12 +4502,8 @@ ${EPUB_GUARDS_SOURCE}
       return;
     }
     if (message.kind === 'followOnly') {
-      /* The player collapsed, or opened again (#71). Collapsed, the page only
-         follows: no finger can move it (lockPage) and none can start Browsing
-         (dragged). A page the owner had taken away comes back first, as M
-         would bring it — the collapsed player shows no M, so a page left
-         browsing would be a page nothing on the screen could bring back.
-         Opened, the page can be dragged again, and nothing moves. */
+      // Tap Lock can change link behaviour without changing the swipe rule.
+      linksAsText = message.linksAsText;
       var only = !!message.on;
       if (only === followOnly) return;
       followOnly = only;

@@ -146,7 +146,7 @@ owner is listening.
   engine at `atRef ?? 0` and read the top of whatever had reported, which is
   #46's failure.
 
-## By default, only speech writes a Reading Position (#96)
+## With paused saving off, only speech writes a Reading Position (#96)
 
 `atRef` remains the playback cursor: a paused tap or Skip changes the highlight
 and where Play starts. `reachedRef` independently holds the last ReadingPlace
@@ -178,8 +178,10 @@ audio, page layout and transport are doubles, not device evidence.
 
 ## Explicit paused choices can write the same position (#367)
 
-`savePositionWhilePaused` is a device-local boolean, explicitly parsed as true
-only and false by default. General offers the native `SwitchRow` before Reading
+`savePositionWhilePaused` is a device-local boolean. Under #591 it defaults
+to true. Missing and malformed fields use the same default as a new install.
+The stored boolean carries no history of how it was set, so both true and
+false survive an update. General offers the native `SwitchRow` before Reading
 aloud, in a Reading position group. It is outside `engineIdentity`: toggling it
 neither rebuilds speech nor retroactively saves the cursor.
 

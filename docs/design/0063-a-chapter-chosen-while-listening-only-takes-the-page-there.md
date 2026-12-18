@@ -37,8 +37,8 @@ the owner reported it as a fault.
 
 Exactly as after moving the page with a finger (design 0050, "Looking away
 while listening"). The page comes back to the reading when the owner taps
-**M**, taps a sentence, skips, puts the player away or presses Play after a
-pause, or when the reading's place arrives from another device. It also comes
+**M**, taps a sentence, skips, puts the Player away during speech or presses
+Play after a pause, or when the reading's place arrives from another device. It also comes
 back by itself when the voice begins a sentence whose first line is on the
 screen.
 

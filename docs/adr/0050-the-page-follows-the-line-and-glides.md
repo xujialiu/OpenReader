@@ -165,10 +165,8 @@ text the program runs.
     `clientHeight − covered − barCovered` (the within-a-page glide check),
     `onVisiblePage()` (the recovery rule) counts from `top + barCovered`, and the
     tall-Utterance rule puts its start at `box.top − bounds.top − barCovered`.
-  - The collapsed drag lock keys off #67's `chrome`: `reading-view.tsx` sends
-    `setFollowOnly(!chrome)`, which is true exactly while the Reading Button is
-    shown. The Reading Button's press only opens the player, which sends
-    `followOnly: false` and gives the finger back the page.
+  - Opening the Player with the Reading Button releases the vertical drag
+    lock. The rule for a collapsed Player now also depends on Play (#590).
 - **The one limit.** At 70 or 80 %, several notes stacked on the player can cover
   the line being spoken, because the target no longer rises with them. Nothing
   clamps it. A note is transient, and the two positions that can meet it are the
@@ -258,12 +256,18 @@ side touches the engine. `show()` is the fallback and not the rule because it
 sends `words: null`: while playing it would drop the word highlight for the rest
 of the sentence.
 
-**The collapsed player: `FollowOnlyMessage` (`{ kind: 'followOnly', on }`).**
-Since the merge with #67, `reading-view.tsx` sends `!chrome`, true exactly while
-the Reading Button stands in for the player (below), and the bridge re-sends `on`
-when the program installs. It does not look at whether the reading is playing:
-the owner confirmed on 2026-09-26 that a player put away while paused also brings
-a browsing page back and locks it, one rule for the put-away player. On:
+**The collapsed Player (#590).** The original rule locked vertical drags
+even while paused. #423 then allowed them whenever Tap Lock was on. One
+flag also intercepted clicks on text links, so changing that flag alone
+would have changed how a paused reader follows a link.
+
+`FollowOnlyMessage` now carries two decisions. `on` is true for
+`!chrome && (status.playing || awaitingSync)`. `linksAsText` is true for
+`!chrome && !tapLock`. The bridge replays both together on page installation.
+The renderer updates the link rule even when the drag rule stays unchanged.
+Collapsing during a pause leaves the viewport and Browsing state alone.
+With `on` true the original drag mechanism still applies.
+
 - `dragged()` returns before anything else, so a finger neither halts a glide nor
   starts Browsing.
 - A page that was browsing is sent back first (`dispatch({ kind: 'return' })`):
@@ -553,8 +557,7 @@ with `test/manual-test/place-and-following/follow-fixes.cjs`; raw lines in
   of 8 GREEN, every change above the viewport made at rest. Whether this path
   was the one RED of 7 above is not known: that run's log was not kept apart.
 
-Collapsing the player while paused was confirmed by the owner as it is (the
-batch 3 section above).
+The original paused collapse rule in batch 3 was revised in #590.
 
 ## A whole Utterance ends above the Player (#197)
 

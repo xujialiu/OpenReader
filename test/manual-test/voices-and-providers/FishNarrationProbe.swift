@@ -100,16 +100,17 @@ final class FishNarrationProbe: XCTestCase {
     if app.buttons["Back"].exists { app.buttons["Back"].tap() }
     XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 10), "Library did not appear before changing lookup pause")
     app.buttons["Settings"].tap()
-    app.buttons["Word Lookup & Translation"].tap()
-    let pause = app.switches["Pause reading during lookup"]
+    app.buttons["General"].tap()
+    let pause = app.switches["Pause when selecting text"]
     XCTAssertTrue(pause.waitForExistence(timeout: 5))
+    if !pause.isHittable { app.swipeUp() }
     let current = (pause.value as? String) == "1"
     if current != wanted { pause.tap() }
     let deadline = Date().addingTimeInterval(3)
-    while ((app.switches["Pause reading during lookup"].value as? String) == "1") != wanted && Date() < deadline {
+    while ((app.switches["Pause when selecting text"].value as? String) == "1") != wanted && Date() < deadline {
       Thread.sleep(forTimeInterval: 0.1)
     }
-    XCTAssertEqual((app.switches["Pause reading during lookup"].value as? String) == "1", wanted)
+    XCTAssertEqual((app.switches["Pause when selecting text"].value as? String) == "1", wanted)
     app.navigationBars.buttons.element(boundBy: 0).tap()
     app.navigationBars.buttons.element(boundBy: 0).tap()
     let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", titlePrefix)).firstMatch
@@ -150,9 +151,8 @@ final class FishNarrationProbe: XCTestCase {
     capture("fish-paused-after-play")
   }
 
-  /// While Fish is speaking, the lookup option defaults on: opening lookup
-  /// pauses it, and closing the result leaves the reader paused. This is a
-  /// separate five-second touch run so the result is not inferred from state.
+  /// Closing lookup restores interrupted narration (#590). Inspect the
+  /// Reading log between the gestures to verify the temporary pause.
   func testLookupPausesPreviouslyPlayingFish() throws {
     app.activate()
     dismissLogBox()
@@ -162,8 +162,10 @@ final class FishNarrationProbe: XCTestCase {
     Thread.sleep(forTimeInterval: 2)
     openLookupOnBodyWord()
     closeLookup()
-    XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 10), "Closing lookup resumed narration despite pause option")
-    capture("fish-lookup-paused-and-still-paused")
+    XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 10), "Closing lookup did not resume narration")
+    tapPause()
+    XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 10))
+    capture("fish-lookup-resumed-then-stopped")
   }
 
   /// Turns the setting off through the real Settings switch. Lookup stays

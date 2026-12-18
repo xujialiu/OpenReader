@@ -813,14 +813,15 @@ describe('a Contents row only moves the page, paused (#52) or playing (#107)', (
   const SPINE_OF_FIVE = 5;
   const cue = (utterance: number) => ({ utterance, words: null, duration: 1, rate: 1 });
 
-  it('moves only the page when paused on a sentence the owner pointed at', async () => {
-    const m = mount({ settings: READY, spine: SPINE_OF_FIVE });
+  it.each([true, false])('moves only the page after a paused tap with saving %s', async savePositionWhilePaused => {
+    const m = mount({ settings: { ...READY, savePositionWhilePaused }, spine: SPINE_OF_FIVE });
     await m.up();
     await m.report([...ONE, ...TWO], 2);
-    // A tapped sentence chooses Play's start, not a position to write (#96).
+    // A tap chooses Play's start. Saving it depends on the switch (#591).
     await m.press((reading) => reading.seekTo(at(FERRY)));
     const place = m.reading.readingPosition();
-    expect(place).toBeNull();
+    if (savePositionWhilePaused) expect(place?.anchor.exact).toBe(FERRY);
+    else expect(place).toBeNull();
     bridge.show.mockClear();
     bridge.goToSection.mockClear();
 
@@ -994,11 +995,12 @@ describe('a Contents row only moves the page, paused (#52) or playing (#107)', (
     await m.report(ALL, 3);
     await m.press((reading) => reading.skip('next-sentence'));
     expect(m.reading.status.utterance).toBe(1);
-    expect(m.reading.readingPosition()).toBeNull();
+    expect(m.reading.readingPosition()?.anchor.exact).toBe(FERRY);
 
     await m.press((reading) => reading.goToSection(3));
     expect(bridge.browse).toHaveBeenCalledWith(3, '');
     expect(m.reading.status.utterance).toBe(1);
+    expect(m.reading.readingPosition()?.anchor.exact).toBe(FERRY);
     await m.down();
   });
 
@@ -1289,7 +1291,7 @@ describe('Play with a newer place still on its way (#54)', () => {
   });
 
   it('writes no place while one is on its way, because the stored position already is that place', async () => {
-    const m = mount({ settings: READY });
+    const m = mount({ settings: { ...READY, savePositionWhilePaused: false } });
     await m.up();
     await m.report(CHAPTER_ONE, 0);
     // A sentence actually played is a place to write …

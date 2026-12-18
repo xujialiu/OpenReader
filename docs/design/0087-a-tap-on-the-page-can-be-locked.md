@@ -18,14 +18,20 @@ while the book is playing leaves the voice on its sentence. While paused, the
 same tap leaves the next Play at the sentence already chosen. This also applies
 with the player folded away. A double tap cannot override the padlock.
 
-The reader can still browse the book while listening. A tap on a text link
-follows it. A tap on an illustration opens the picture, including when the
+With the Player open, the reader can still browse the book while listening.
+A tap on a text link follows it. A tap on an illustration opens the picture, including when the
 picture is itself a link. A tap on a Saved Highlight opens the passage or its
 Note. A long press still selects text for highlighting, word lookup or
 translation. These actions have their usual effect with the padlock closed.
 
-These browsing actions also work when the locked Player is folded away. Closing
-a picture during speech brings the page back to the sentence being read.
+These taps and long presses also work when the locked Player is folded away.
+Under [issue #590](https://github.com/xujialiu/OpenReader/issues/590), vertical
+swipes on the page follow [the same rule](0050-the-page-follows-the-line-being-spoken.md#looking-away-while-listening)
+with Tap Lock on or off. With the Player collapsed, a vertical swipe moves
+the page only while speech is stopped. A reader can protect
+the next sentence from a stray tap and still look ahead in silence.
+
+Closing a picture during speech brings the page back to the sentence being read.
 [Full-screen illustrations](0095-full-screen-illustrations.md) describes the gestures.
 
 The lock is for one visit to the book. It stays closed while the owner stays
@@ -80,10 +86,10 @@ the same for the words, when the owner says so.
 
 ## Turned down
 
-- **Locking the whole page**, dragging and looking up included, as the folded
-  player already stops dragging. A drag or a press on a word is deliberate in a
-  way a brushed tap is not, and the owner wanted to keep reading ahead and
-  looking words up while listening.
+- **Locking the whole page** would prevent a reader from looking up a word
+  while listening or looking ahead while paused. Tap Lock protects the
+  sentence from a stray tap. Folding the Player away during speech already
+  guards against an accidental swipe.
 - **Blocking links under the lock**, as the first version did, prevented a
   listener from following a reference while the voice carried on. Protecting
   the spoken sentence leaves room to explore another passage.

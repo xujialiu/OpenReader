@@ -8,6 +8,7 @@ import { WebDAVError } from '../../src/core/sync/webdav';
 import { SELECTION_MESSAGE, type ReportedBlock } from '../../src/renderer/messages';
 import type { ReaderBridge, ReaderBridgeOptions } from '../../src/renderer/reader-bridge';
 import { configureConsent } from '../../src/app/consent';
+import { purchases } from '../../src/app/purchase';
 import { Player } from '../../src/app/player';
 import type { LookupHandle } from '../../src/app/use-lookup';
 import { ReadingHost, useHeldReading } from '../../src/app/reading-host';
@@ -21,9 +22,8 @@ import { standInPage, type StandInPage } from '../renderer/stand-in-page';
  * A Reading paused by a Word Lookup, against one paused from Now Playing, with
  * the Player collapsed.
  *
- * #216: the lookup's pause is the screen's own pause, so it re-opens the Player
- * and the navigation bar (design 0020), and like every stop it writes the place
- * and starts a sync (#155).
+ * A lookup keeps the Player collapsed and resumes just its own interruption
+ * (#590). Like every stop it still writes the place and starts a sync (#155).
  *
  * Real: ReadingHost, ReadingView, useReading, useLookup, the reader bridge,
  * the playback engine, useSync and its Positions File transport, useLibrary.
@@ -38,6 +38,7 @@ const world = vi.hoisted(() => ({
   web: null as StandInPage | null,
   appState: new Set<(state: string) => void>(),
   lookup: vi.fn(async () => ({ text: 'definition', source: 'fixture', pronunciations: [] })),
+  audioLost: null as null | (() => void),
   audio: {
     handlers: null as null | { onPosition(p: number): void; onBufferEnded(id: string): void; onOutputLost(): void; onError(e: unknown): void },
     queue: [] as { id: string; utterance: number }[],
@@ -119,7 +120,7 @@ vi.mock('../../src/offline/runtime', async () => {
 });
 // Now Playing: the test presses its buttons through the handler the view gave.
 vi.mock('../../src/now-playing', () => ({
-  lockScreenPosition: () => {}, restateNowPlaying: () => {}, chapterOf: () => null,
+  markPlayPending: () => () => {}, lockScreenPosition: () => {}, restateNowPlaying: () => {}, chapterOf: () => null,
   useNowPlaying: (now: { onIntent(intent: 'play' | 'pause'): void }) => { world.remote = now.onIntent; },
 }));
 // The Library's disk.
@@ -151,7 +152,8 @@ vi.mock('../../src/app/lookup-drawer', () => ({
   },
 }));
 vi.mock('../../src/translation/services', () => ({ lookup: world.lookup }));
-vi.mock('../../src/translation/pronunciation-audio', () => ({ playPronunciation: async () => {} }));
+vi.mock('../../src/translation/pronunciation-audio', () => ({ playPronunciation: async () => {},
+  watchAudioLoss(lost: () => void) { world.audioLost = lost; return () => { world.audioLost = null; }; } }));
 vi.mock('../../src/app/contents-sheet', () => ({ ContentsSheet: () => null }));
 vi.mock('../../src/app/voice-sheet', () => ({ VoiceSheet: () => null }));
 vi.mock('../../src/app/player', () => ({ Player: (props: NonNullable<typeof world.player>) => { world.player = props; return null; } }));
@@ -258,6 +260,7 @@ async function reading(options: { sentences?: readonly string[]; heard: number }
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(2026, 9, 11, 9, 0, 0) });
   world.web = null; world.bridge = null; world.drawer = null; world.lookup.mockClear();
+  world.audioLost = null;
   world.page = null; world.remote = null; world.player = null; world.bar = null;
   world.audio.handlers = null; world.audio.queue = []; world.audio.serial = 0;
   world.provider.refuse = null;
@@ -294,18 +297,116 @@ describe('a Word Lookup pauses a Reading while the Player is collapsed', () => {
     expect.soft(world.folder.runs).toContain('pause');
     await r.down();
   });
-  it('a long-pressed word pauses the Reading and the Drawer is closed', async () => {
-    const r = await collapsed();
-    // The page's first message for a long-pressed word, as the bridge hands it to useLookup.
-    await act(async () => { world.bridge!.readerProps.onWebViewMessage({ type: SELECTION_MESSAGE, text: 'word', multipleWords: false, selecting: true }); });
+  const select = async (text = 'word') => {
+    await act(async () => { world.bridge!.readerProps.onWebViewMessage({ type: SELECTION_MESSAGE, text, multipleWords: false, selecting: true }); });
     await settle();
-    // The owner swipes the Drawer away.
+  };
+  const close = async () => {
     await act(async () => { world.drawer!.close(); });
     await settle();
-    console.log('lookup, Drawer closed ->', state());
-    expect.soft(world.player!.playing).toBe(false);
-    expect.soft(world.player!.collapsed).toBe(false);
-    expect.soft(world.bar).toBe(true);
+  };
+  it('leaves an existing pause and the collapsed Player alone', async () => {
+    const r = await reading({ heard: 1 });
+    await act(async () => { world.player!.onPause(); world.player!.onCollapsed(true); });
+    await select();
+    await close();
+    expect(world.player).toMatchObject({ playing: false, collapsed: true });
+    expect(world.bar).toBe(false);
+    await r.down();
+  });
+  it('keeps a single interruption across words with the Player open', async () => {
+    const r = await reading({ heard: 1 });
+    await select();
+    await select('other');
+    expect(world.player!.playing).toBe(false);
+    await close();
+    expect(world.player).toMatchObject({ playing: true, collapsed: false });
+    await r.down();
+  });
+  it.each(['pause', 'background', 'output'] as const)('cancels a restart on %s', async reason => {
+    const r = await collapsed();
+    await select();
+    await act(async () => {
+      if (reason === 'pause') world.remote!('pause');
+      if (reason === 'background') for (const change of world.appState) change('background');
+      if (reason === 'output') world.audioLost!();
+    });
+    await close();
+    expect(world.player!.playing).toBe(false);
+    expect(world.audioLost).toBeNull();
+    await r.down();
+  });
+  it('holds a Play still waiting for sync, even if the reply arrives before close', async () => {
+    const r = await reading({ heard: 1 });
+    await act(async () => { world.player!.onPause(); });
+    await settle();
+    await act(async () => {
+      world.player!.onPlay();
+      world.bridge!.readerProps.onWebViewMessage({ type: SELECTION_MESSAGE, text: 'word', multipleWords: false, selecting: true });
+    });
+    await settle();
+    expect(world.player!.playing).toBe(false);
+    await close();
+    expect(world.player!.playing).toBe(true);
+    await r.down();
+  });
+  it('does not bypass an outstanding Unlock check when the Drawer closes', async () => {
+    const r = await reading({ heard: 1 });
+    await act(async () => { world.player!.onPause(); });
+    await settle();
+    let resolve!: (allowed: boolean) => void;
+    const check = new Promise<boolean>(done => { resolve = done; });
+    const allowed = vi.spyOn(purchases, 'canStartSpeech').mockReturnValue(false);
+    const ask = vi.spyOn(purchases, 'askForSpeech').mockReturnValue(check);
+    try {
+      await act(async () => { world.player!.onPlay(); });
+      await settle();
+      expect(ask).toHaveBeenCalledOnce();
+      await select();
+      await close();
+      expect(ask).toHaveBeenCalledTimes(2);
+      await act(async () => { resolve(false); });
+      await settle();
+      expect(world.player!.playing).toBe(false);
+    } finally {
+      ask.mockRestore();
+      allowed.mockRestore();
+      await r.down();
+    }
+  });
+  it('keeps playing during selection with the switch off', async () => {
+    SETTINGS.lookup.pauseReading = false;
+    try {
+      const r = await collapsed();
+      await select();
+      expect(world.player!.playing).toBe(true);
+      expect(world.audioLost).toBeNull();
+      await close();
+      expect(world.player).toMatchObject({ playing: true, collapsed: true });
+      expect(world.folder.runs).not.toContain('pause');
+      await r.down();
+    } finally { SETTINGS.lookup.pauseReading = true; }
+  });
+  it('drops the automatic restart after a later Play and Pause', async () => {
+    const r = await collapsed();
+    await select();
+    await act(async () => { world.remote!('play'); });
+    await settle();
+    expect(world.player!.playing).toBe(true);
+    await act(async () => { world.remote!('pause'); });
+    await close();
+    expect(world.player!.playing).toBe(false);
+    await r.down();
+  });
+  it('a long-pressed word pauses the Reading and the Drawer is closed', async () => {
+    const r = await collapsed();
+    await select();
+    expect(world.player).toMatchObject({ playing: false, collapsed: true });
+    expect(world.bar).toBe(false);
+    await close();
+    expect(world.player).toMatchObject({ playing: true, collapsed: true });
+    expect(world.bar).toBe(false);
+    expect(world.audioLost).toBeNull();
     expect.soft(onDisk()).toBe('Sentence six.');
     expect.soft(world.folder.runs).toContain('pause');
     // The owner locks the phone with the Reader still open.

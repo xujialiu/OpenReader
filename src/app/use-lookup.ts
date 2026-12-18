@@ -6,7 +6,7 @@ import { readTranslationKey } from '../keys/store';
 import type { ReaderBridge } from '../renderer/reader-bridge';
 import { lookup, type LookupResult } from '../translation/services';
 import { createPronunciationController } from '../translation/pronunciation';
-import { playPronunciation } from '../translation/pronunciation-audio';
+import { playPronunciation, watchAudioLoss } from '../translation/pronunciation-audio';
 import type { LookupMode, LookupSettings } from '../translation/settings';
 import { consent, lookupRecipient } from './consent';
 
@@ -18,16 +18,10 @@ export interface LookupSelection {
   /** Null id keeps the empty palette open after removal. */
   highlight?: { id: number | null; expandingTo?: string };
 }
-/**
- * @param pause the pause a lookup makes when "Pause reading during lookup" is on:
- * the screen's own (`reading-view.tsx`), so it does everything a pause does and
- * re-opens the Player and the navigation bar (#216, design 0020). A played
- * Pronunciation interrupts with `reading.pause` instead, because it resumes by
- * itself (design 0051) and is not the owner pausing.
- */
+/** A selection owns only the pause it caused, across every word, tab and Note. */
 export function useLookup(settings: LookupSettings, reading: {
   bridge: ReaderBridge; pause(): void; play(): void; carryOn(): void; status: { playing: boolean };
-}, focused: boolean, pause: () => void = reading.pause, rememberMode: (mode: LookupMode) => void) {
+}, focused: boolean, pause: (carryOn: () => void) => void | (() => void), rememberMode: (mode: LookupMode) => void) {
   const [selection, setSelection] = useState<LookupSelection | null>(null);
   const [writingNote, setWritingNote] = useState<SavedHighlight | null>(null);
   const [result, setResult] = useState<LookupResult | null>(null);
@@ -36,6 +30,7 @@ export function useLookup(settings: LookupSettings, reading: {
   const [pronouncing, setPronouncing] = useState(false);
   const [loading, setLoading] = useState(false);
   const opened = useRef(false);
+  const interrupted = useRef<{ resume(): void; unwatch(): void } | null>(null);
   const editingSession = useRef<number | undefined>(undefined);
   const latest = useRef({ settings, reading, pause, rememberMode });
   const preferred = useRef(settings.preferredMode);
@@ -57,14 +52,27 @@ export function useLookup(settings: LookupSettings, reading: {
     changed: setPronouncing,
     failed: setAudioError,
   }), []);
+  const takeResume = useCallback(() => {
+    const held = interrupted.current;
+    interrupted.current = null;
+    held?.unwatch();
+    return held?.resume;
+  }, []);
+  const cancelAudio = useCallback(() => {
+    takeResume();
+    pronunciation.stop(false);
+  }, [takeResume, pronunciation]);
   const close = useCallback((resumeAudio = true) => {
-    pronunciation.stop(resumeAudio);
+    const resume = takeResume();
+    pronunciation.stop(resumeAudio && !resume);
     opened.current = false;
     editingSession.current = undefined;
     setWritingNote(null);
     setSelection(null); setResult(null); setError(null); setAudioError(null);
     latest.current.reading.bridge.closeLookup(resumeAudio && latest.current.reading.status.playing);
-  }, [pronunciation]);
+    // Clear the page selection before the first resumed cue asks to reveal it.
+    if (resumeAudio) resume?.();
+  }, [pronunciation, takeResume]);
 
   useEffect(() => {
     const bridge = reading.bridge;
@@ -80,7 +88,10 @@ export function useLookup(settings: LookupSettings, reading: {
       if (!editing) editingSession.current = undefined;
       if (!opened.current) {
         opened.current = true;
-        if (latest.current.settings.pauseReading) latest.current.pause();
+        if (latest.current.settings.pauseReading) {
+          const resume = latest.current.pause(() => latest.current.reading.carryOn());
+          if (resume) interrupted.current = { resume, unwatch: watchAudioLoss(cancelAudio) };
+        }
       }
       if (message.selecting) pronunciation.stop();
       const initialMode = message.multipleWords ? 'translation' : preferred.current;
@@ -100,7 +111,7 @@ export function useLookup(settings: LookupSettings, reading: {
       });
     });
     return unsubscribe;
-  }, [settings.enabled, focused, reading.bridge, close, pronunciation]);
+  }, [settings.enabled, focused, reading.bridge, close, pronunciation, cancelAudio]);
 
   const activityChanged = useEffectEvent((active: boolean) => {
     // A suspended page may have missed the close. Re-send the current
@@ -110,13 +121,13 @@ export function useLookup(settings: LookupSettings, reading: {
       return;
     }
     // Both Note entry points need their selection until the editor finishes.
-    if (selection?.directNote || writingNote) pronunciation.stop(false);
+    if (selection?.directNote || writingNote) cancelAudio();
     else close(false);
   });
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state) => activityChanged(state === 'active'));
-    return () => { subscription.remove(); pronunciation.stop(false); };
-  }, [pronunciation]);
+    return () => { subscription.remove(); cancelAudio(); };
+  }, [cancelAudio]);
 
   useEffect(() => {
     // Clear the previous network response as the subscribed selection changes.
@@ -181,6 +192,6 @@ export function useLookup(settings: LookupSettings, reading: {
   const retry = () => setSelection((was) => was ? { ...was, selecting: false, attempt: was.attempt + 1 } : null);
   const pronounce = (url: string) => { setAudioError(null); void pronunciation.play(url); };
   return { selection, writingNote, setWritingNote, highlightOnly: !settings.enabled, result, error, audioError, loading,
-    pronouncing, close, mode, editHighlight, retry, pronounce, stopPronunciation: pronunciation.stop };
+    pronouncing, close, mode, editHighlight, retry, pronounce, cancelAudio };
 }
 export type LookupHandle = ReturnType<typeof useLookup>;

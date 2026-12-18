@@ -99,6 +99,12 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- **Read playback through the harness while Lookup is open (#590).** `reading.cjs state` failed with “Reading handler evaluation failed” because Lookup replaces the Player that the script searches for. Send `say` during selection and check the timestamped Debug Log. Use the Player probe again after dismissal.
+
+- **Wait for the screen to settle (#590).** At 450 ms the highlighted General row was still visible during navigation. The page also coasted from sentence 24 to 27 after a swipe. Check the destination heading and compare the settled page immediately before lookup with the dismissed page.
+
+- **Re-resolve the data container after an overlay (#590).** On iOS 27.0, a successful Debug overlay changed the data UUID and a path equality check stopped the installer. The new path held 75 files under Documents, and Documents and Library retained earlier creation dates. Use `simctl get_app_container UDID top.xujialiu.openreader data` again and compare retained content before inferring data loss from a changed path.
+
 - **A phone probe can miss a foreground transition (#589).** The first send while backgrounded and another just before the Reader reopened produced no fresh answer. Restore the harness with `phone-hx.cjs IPHONE_UDID --restore`, confirm a new active Reader status and repeat. A reopened Reader can also hold a different Document. Match the live section and its Body Text baseline before comparing a paragraph to a previous book’s size.
 
 - **Check the active simulator process after a late debugger registration (#589).** A cold Debug launch could miss the initial CDP deadline. Confirm the intended app PID and Metro target before spending the recovery on a readiness recheck. An AXe session timeout and a later tap left the Library visible. An explicit down/up touch followed by a fresh Settings version readback confirmed navigation. Keep paths in the guarded script environment, use portable sed syntax on macOS and give nested here-documents different terminators.

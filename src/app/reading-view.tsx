@@ -44,7 +44,7 @@ import { useLookup } from './use-lookup';
 import { illustrationSource } from './illustration-page';
 import { IllustrationView, type OpenIllustration } from './illustration-view';
 import { Reader, useReader } from '@epubjs-react-native/core';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState, type LayoutChangeEvent, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { type ReadingPlace, type ReadingPosition, readLocator } from '../core/document';
@@ -312,9 +312,9 @@ export function ReadingView({
     }
   }, [fileSystem, shown]);
   const reading = useReading(settings, { hasKey: keyPresence.state === 'held', writtenAt: credentialsWrittenAt }, position, document.identity.id, onStopped, onSpeech, onSlept, onPointed, showIllustration);
-  /** The lookup's pause is this screen's `pause`, defined below (#216). */
-  const pauseRef = useRef<() => void>(() => {});
-  const pauseForLookup = useCallback(() => pauseRef.current(), []);
+  /** Set beside Play, which also owns the pre-Play sync wait. */
+  const pauseRef = useRef<typeof reading.pauseForSelection>(() => undefined);
+  const pauseForLookup = useCallback((carryOn: () => void) => pauseRef.current(carryOn), []);
   const lookup = useLookup(settings.lookup, reading, shown, pauseForLookup,
     (preferredMode) => setSettings((was) => ({ ...was, lookup: { ...was.lookup, preferredMode } })));
   const [lookupOnScreen, setLookupOnScreen] = useState(false);
@@ -660,9 +660,8 @@ export function ReadingView({
    * next to the button. It is here now because the lock screen has a pause too
    * (ADR 0016), and a remote press has to leave this screen in a state it agrees
    * with: two pauses written to behave the same is two pauses that will stop
-   * behaving the same. A Word Lookup's pause is this one too (#216), so it
-   * re-opens both; a Pronunciation's interruption, which resumes by itself,
-   * is not (design 0051).
+   * behaving the same. A selection and a Pronunciation interrupt temporarily
+   * and keep the controls as they were (#590).
    *
    * A Play still waiting for its sync is taken back (#160), as Pause takes
    * back every other wait a press of Play can be in (`use-reading.ts`).
@@ -675,13 +674,10 @@ export function ReadingView({
     setCollapsed(false);
     playRequestRef.current = null;
     setAwaitingSync(false);
-    lookup.stopPronunciation(false);
+    lookup.cancelAudio();
     // `reading` is a fresh object every render; its `pause` is the stable callback.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reading.pause, lookup.stopPronunciation]);
-  useEffect(() => {
-    pauseRef.current = pause;
-  }, [pause]);
+  }, [reading.pause, lookup.cancelAudio]);
 
   /**
    * Play, after one look at the folder (issue #20): a place from another device
@@ -700,8 +696,8 @@ export function ReadingView({
    * a press taken back during the wait starts nothing when the wait ends (#160).
    */
   const play = useCallback(() => {
+    lookup.cancelAudio();
     if (reading.isSpeaking()) return;
-    lookup.stopPronunciation(false);
     const request = Symbol('play');
     playRequestRef.current = request;
     setAwaitingSync(true);
@@ -717,7 +713,19 @@ export function ReadingView({
     });
     // `reading` is a fresh object every render; its Reading callbacks are stable.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reading.play, reading.resumeAt, reading.isSpeaking, sync, library, document.identity.id, lookup.stopPronunciation]);
+  }, [reading.play, reading.resumeAt, reading.isSpeaking, sync, library, document.identity.id, lookup.cancelAudio]);
+
+  useLayoutEffect(() => {
+    pauseRef.current = (carryOn) => {
+      if (!playRequestRef.current) return reading.pauseForSelection(carryOn);
+      // A late sync reply must not start speech behind the Drawer. Re-enter
+      // through Play on close so sync and permission still precede speech.
+      playRequestRef.current = null;
+      setAwaitingSync(false);
+      reading.pause();
+      return play;
+    };
+  }, [play, reading]);
 
   /**
    * The lock screen, Control Centre and the headphone remote (ADR 0016).
@@ -809,11 +817,12 @@ export function ReadingView({
     const subscription = AppState.addEventListener('change', cancelSentenceTap);
     return () => subscription.remove();
   }, [cancelSentenceTap, shown]);
-  // A locked Reading allows Browsing even with the Player folded away (#423).
-  const followOnly = !chrome && !tapLock;
+  // A swipe follows the transport. A link follows the existing Tap Lock rule.
+  const followOnly = !chrome && (status.playing || awaitingSync);
+  const linksAsText = !chrome && !tapLock;
   useEffect(() => {
-    reading.bridge.setFollowOnly(followOnly);
-  }, [reading.bridge, followOnly]);
+    reading.bridge.setFollowOnly(followOnly, linksAsText);
+  }, [reading.bridge, followOnly, linksAsText]);
   const chooseTapLock = useCallback((on: boolean) => {
     debugLog('reading', `tap lock ${on ? 'on' : 'off'}`);
     setTapLock(on);

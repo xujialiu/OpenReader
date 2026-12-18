@@ -91,16 +91,30 @@ describe('a tap in a section of the Document', () => {
 
   it('on a link with the Player collapsed is not followed, and reads from the link’s sentence', () => {
     const { page, section } = open();
-    page.send({ kind: 'followOnly', on: true });
+    page.send({ kind: 'followOnly', on: true, linksAsText: true });
     const event = page.click(section, section.document.getElementById('link'));
     expect({ followed: page.followed, taps: taps(page), defaultPrevented: event.defaultPrevented, following: following(page) })
       .toEqual({ followed: [], taps: [{ type: TAP_MESSAGE, block: '5.1', offset: 1 }], defaultPrevented: true, following: [] });
   });
 
+  it('a collapsed pause allows Browsing without changing links, and Play returns to Following (#590)', () => {
+    const { page, section } = open();
+    page.send({ kind: 'followOnly', on: false, linksAsText: true });
+    page.touch(section, 'touchstart', [7, 300]);
+    page.touch(section, 'touchmove', [7, 300]);
+    page.touch(section, 'touchmove', [7, 360]);
+    expect(following(page)).toEqual([false]);
+    page.click(section, section.document.getElementById('link'));
+    expect(page.followed).toEqual([]);
+    expect(taps(page)).toHaveLength(1);
+    page.send({ kind: 'followOnly', on: true, linksAsText: true });
+    expect(following(page)).toEqual([false, true]);
+  });
+
   it('on a link with the Player opened again is followed as Browsing', () => {
     const { page, section } = open();
-    page.send({ kind: 'followOnly', on: true });
-    page.send({ kind: 'followOnly', on: false });
+    page.send({ kind: 'followOnly', on: true, linksAsText: true });
+    page.send({ kind: 'followOnly', on: false, linksAsText: false });
     page.click(section, section.document.getElementById('link'));
     expect({ followed: page.followed, taps: taps(page), following: following(page) })
       .toEqual({ followed: ['/OEBPS/ch7.xhtml#x'], taps: [], following: [false] });

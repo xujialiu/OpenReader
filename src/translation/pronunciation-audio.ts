@@ -1,6 +1,18 @@
 import { AudioManager, type AudioContext, type AudioBufferSourceNode } from 'react-native-audio-api';
 import { createNativeAudioContext } from '../playback/audio-graph';
 
+/** A selection can interrupt Play before an audio graph even exists. */
+export function watchAudioLoss(onAudioLost: () => void): () => void {
+  const route = AudioManager.addSystemEventListener('routeChange', (event) => {
+    if (event.reason === 'OldDeviceUnavailable') onAudioLost();
+  });
+  AudioManager.observeAudioInterruptions(true);
+  const interruption = AudioManager.addSystemEventListener('interruption', (event) => {
+    if (event.type === 'began') onAudioLost();
+  });
+  return () => { route?.remove(); interruption?.remove(); };
+}
+
 /**
  * A short-lived graph for dictionary-supplied audio; no lock-screen ownership.
  *
@@ -21,13 +33,7 @@ export async function playPronunciation(url: string, signal: AbortSignal, onAudi
     end?.();
   };
   signal.addEventListener('abort', stop);
-  const route = AudioManager.addSystemEventListener('routeChange', (event) => {
-    if (event.reason === 'OldDeviceUnavailable') { onAudioLost(); stop(); }
-  });
-  AudioManager.observeAudioInterruptions(true);
-  const interruption = AudioManager.addSystemEventListener('interruption', (event) => {
-    if (event.type === 'began') { onAudioLost(); stop(); }
-  });
+  const unwatch = watchAudioLoss(() => { onAudioLost(); stop(); });
   let timedOut = false;
   const timeout = setTimeout(() => {
     if (!abort.signal.aborted) { timedOut = true; stop(); }
@@ -68,8 +74,7 @@ export async function playPronunciation(url: string, signal: AbortSignal, onAudi
   } finally {
     clearTimeout(timeout);
     signal.removeEventListener('abort', stop);
-    route?.remove();
-    interruption?.remove();
+    unwatch();
     if (source) source.onEnded = null;
     const closing = context?.close();
     // A queued close must not extend the deadline or replace cancellation.

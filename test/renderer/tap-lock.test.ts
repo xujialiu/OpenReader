@@ -42,13 +42,17 @@ describe('with the Tap Lock on', () => {
       .toEqual({ followed: ['/OEBPS/ch7.xhtml#x'], taps: [], following: [false], defaultPrevented: true });
   });
 
-  it('with the Player collapsed, neither a tap on text nor one on a link does anything', () => {
+  it('while playing collapsed, vertical drags are blocked but a link still opens', () => {
     const { page, section } = open();
-    page.send({ kind: 'followOnly', on: true });
+    page.send({ kind: 'followOnly', on: true, linksAsText: false });
     page.send({ kind: 'tapLock', on: true });
+    page.touch(section, 'touchstart', [7, 300]);
+    page.touch(section, 'touchmove', [7, 300]);
+    page.touch(section, 'touchmove', [7, 360]);
+    expect(following(page)).toEqual([]);
     page.click(section, section.document.getElementById('plain'));
     page.click(section, section.document.getElementById('link'));
-    expect({ followed: page.followed, taps: taps(page) }).toEqual({ followed: [], taps: [] });
+    expect({ followed: page.followed, taps: taps(page) }).toEqual({ followed: ['/OEBPS/ch7.xhtml#x'], taps: [] });
   });
 
   it('a finger dragging the page is still Browsing', () => {

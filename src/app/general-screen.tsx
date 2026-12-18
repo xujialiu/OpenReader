@@ -140,6 +140,8 @@ export function GeneralScreen() {
           onChoose={(sentenceMs) => setSettings((was) => ({ ...was, pauses: { ...was.pauses, sentenceMs } }))} />
         <ValueRow label="Pause between paragraphs" choices={PARAGRAPH_PAUSE_CHOICES} chosen={settings.pauses.paragraphMs}
           onChoose={(paragraphMs) => setSettings((was) => ({ ...was, pauses: { ...was.pauses, paragraphMs } }))} />
+        <SwitchRow label="Pause when selecting text" value={settings.lookup.pauseReading}
+          onChange={(pauseReading) => setSettings((was) => ({ ...was, lookup: { ...was.lookup, pauseReading } }))} />
       </SettingsGroup>
 
       {/* How the page follows the reading (#71) has a card of its own, under the

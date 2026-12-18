@@ -266,8 +266,9 @@ inside the first two seconds.
 
 _Revised by [ADR 0048](0048-the-bar-floats-and-the-page-keeps-room-for-it.md)
 (#67): the collapsed button no longer plays or pauses, so the measurement at
-the end of the first paragraph below describes the old button. Pausing still
-re-opens the player, and now the navigation bar with it._
+the end of the first paragraph below describes the old button. An explicit Pause opens both controls.
+[ADR 0051](0051-looking-up-words-and-translating-text.md) records the separate
+selection pause that preserves the collapsed state._
 
 `collapsed` belongs to the reader screen, beside the two sheets' visibility, and
 not to the player. The reason is decision 4: **pausing re-opens the player**, and
@@ -367,11 +368,12 @@ begins on a page that follows displays the reading's Block. It is asked before
 the lookup guard, because epub.js follows the link whatever that guard says;
 during a lookup it sets the Browsing the lookup's close gives back.
 
-With the Player collapsed and Tap Lock off (`followOnly`, #71, #423) nothing may start Browsing, so a
-link is not followed: `linkHeld()`, a capture-phase click listener on each
+With the Player collapsed and Tap Lock off, `linksAsText` keeps the link's
+sentence selectable during both playback and paused Browsing (#590).
+`linkHeld()`, a capture-phase click listener on each
 section document, runs before the link's `onclick`, cancels the click and stops
 it, and hands it to `tapped()` as an ordinary tap on the link's text.
-`linkFollowed()` declines while `followOnly`, so that cancelled click is not
+`linkFollowed()` declines while `linksAsText` is true, so that cancelled click is not
 taken for a followed link. A link whose href holds `://` gets no `onclick` from
 epub.js and is not examined here.
 

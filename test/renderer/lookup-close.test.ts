@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { PROBLEM_MESSAGE, SELECTION_MESSAGE } from '../../src/renderer/messages';
+import { FOLLOWING_STATE_MESSAGE, PROBLEM_MESSAGE, SELECTION_MESSAGE } from '../../src/renderer/messages';
 
 import { standInPage } from './stand-in-page';
 
@@ -38,6 +38,22 @@ function run(destroyed: boolean) {
 }
 
 describe('closing a lookup', () => {
+  it('keeps a paused reader at the passage browsed above the Drawer with M available (#590)', () => {
+    const page = standInPage();
+    const section = page.addSection(0, '<p>Some selectable words here.</p>');
+    page.sweep();
+    page.send({ kind: 'lookup', enabled: true });
+    page.select(section, 'selectable');
+    page.stage.scrollTop += 200;
+    const top = page.stage.scrollTop;
+    page.send({ kind: 'lookup', close: true, resumeFollow: false });
+    expect(page.stage.scrollTop).toBe(top);
+    const following = () => page.posted.filter(m => m.type === FOLLOWING_STATE_MESSAGE).map(m => m.following);
+    expect(following()).toEqual([false]);
+    page.send({ kind: 'return' });
+    expect(following()).toEqual([false, true]);
+  });
+
   it('settles a changed selection once, including when only the native wrapper sees the release (#578)', () => {
     const page = standInPage();
     const chapter = page.addSection(0, '<p>Some selectable words here.</p>');

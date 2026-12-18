@@ -66,6 +66,13 @@ final class LookupModeProbe: XCTestCase {
     XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 20), "Library did not appear")
     app.buttons["Settings"].tap()
     XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5), "Settings did not open")
+    app.buttons["General"].tap()
+    XCTAssertTrue(app.navigationBars["General"].waitForExistence(timeout: 5))
+    let pause = app.switches["Pause when selecting text"]
+    XCTAssertTrue(pause.waitForExistence(timeout: 5))
+    XCTAssertEqual(pause.value as? String, "1")
+    capture("lookupmode-general-pause")
+    app.navigationBars.buttons.element(boundBy: 0).tap()
     // #323 renamed the entry from "Word Lookup & Translation".
     let row = app.buttons["Dictionary & Translation"]
     XCTAssertTrue(row.waitForExistence(timeout: 5), "The renamed Dictionary & Translation entry is missing")
@@ -73,7 +80,8 @@ final class LookupModeProbe: XCTestCase {
     row.tap()
     XCTAssertTrue(app.navigationBars["Dictionary & Translation"].waitForExistence(timeout: 5), "The renamed header is missing")
     XCTAssertEqual((app.switches["Long-press lookup"].value as? String) ?? "", "1", "Lookup switch must be on (fresh default or saved on)")
-    XCTAssertEqual((app.switches["Pause reading during lookup"].value as? String) ?? "", "1", "Pause-during-lookup must be on")
+    XCTAssertFalse(app.switches["Pause when selecting text"].exists)
+    XCTAssertFalse(app.switches["Pause reading during lookup"].exists)
     XCTAssertTrue(any(label: "Direction, English → English").exists, "Direction must read English → English")
     XCTAssertTrue(any(label: "Translate into, English").exists, "Translation target must read English")
     capture("lookupmode-settings-entry-and-choices")
@@ -85,11 +93,11 @@ final class LookupModeProbe: XCTestCase {
     openLibraryRow("Word Boundaries for Lookup")
     longPressHopeWord()
     XCTAssertTrue(app.buttons["Dictionary"].isSelected, "The drawer must open on the saved preferred mode first")
-    app.buttons["Translation"].tap()
+    app.buttons["Translate"].tap()
     answerLookupConsent()
     let deadline = Date().addingTimeInterval(5)
-    while !app.buttons["Translation"].isSelected && Date() < deadline { Thread.sleep(forTimeInterval: 0.2) }
-    XCTAssertTrue(app.buttons["Translation"].isSelected, "The explicit Translation touch did not select Translation")
+    while !app.buttons["Translate"].isSelected && Date() < deadline { Thread.sleep(forTimeInterval: 0.2) }
+    XCTAssertTrue(app.buttons["Translate"].isSelected, "The explicit Translation touch did not select Translation")
     capture("lookupmode-explicit-translation")
 
     // Cold relaunch: the choice is device-local, so a new selection must open
@@ -98,7 +106,7 @@ final class LookupModeProbe: XCTestCase {
     app.launch()
     openLibraryRow("Word Boundaries for Lookup")
     longPressHopeWord()
-    XCTAssertTrue(app.buttons["Translation"].isSelected, "The preferred Translation did not survive the relaunch")
+    XCTAssertTrue(app.buttons["Translate"].isSelected, "The preferred Translation did not survive the relaunch")
     capture("lookupmode-preferred-after-relaunch")
   }
 }

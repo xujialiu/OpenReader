@@ -27,6 +27,12 @@ screen, from Control Centre or from headphones, and anything the player has to
 tell the owner, such as a voice that could not be reached. Swiping in from the
 left edge still leaves the book while both are hidden, as the back arrow does.
 
+With the Player collapsed, looking up a word or opening a Saved Highlight
+keeps the navigation bar hidden ([issue #590](https://github.com/xujialiu/OpenReader/issues/590)).
+The Reading Button stays available until the lookup Drawer appears and comes
+back when it closes. The same [speech rules](0051-looking-up-words-and-translating-text.md#speech-during-lookup)
+apply when the reader opens a Note directly from the page.
+
 ## Who it is for
 
 The owner collapses the player to have the page and nothing else, and a bar left

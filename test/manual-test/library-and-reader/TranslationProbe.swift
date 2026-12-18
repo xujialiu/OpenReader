@@ -55,12 +55,21 @@ final class TranslationProbe: XCTestCase {
     app.navigationBars.buttons.element(boundBy: 0).tap()
   }
 
-  func openTranslationSettings() {
+  func openTranslationSettings(checkPauseDefault: Bool = false, enablePause: Bool = false) {
     openSettings()
-    let row = app.buttons["Word Lookup & Translation"]
+    if checkPauseDefault || enablePause {
+      app.buttons["General"].tap()
+      let pause = app.switches["Pause when selecting text"]
+      XCTAssertTrue(pause.waitForExistence(timeout: 5))
+      if !pause.isHittable { app.swipeUp() }
+      if enablePause && (pause.value as? String) != "1" { pause.tap() }
+      XCTAssertEqual(pause.value as? String, "1")
+      back()
+    }
+    let row = app.buttons["Dictionary & Translation"]
     XCTAssertTrue(row.waitForExistence(timeout: 5), "Lookup settings row missing")
     row.tap()
-    XCTAssertTrue(app.navigationBars["Word Lookup & Translation"].waitForExistence(timeout: 5), "Lookup settings did not open")
+    XCTAssertTrue(app.navigationBars["Dictionary & Translation"].waitForExistence(timeout: 5), "Lookup settings did not open")
   }
 
   func choose(_ rowLabel: String, _ option: String) {
@@ -88,7 +97,7 @@ final class TranslationProbe: XCTestCase {
   }
 
   func ensureLibrary() {
-    if app.navigationBars["Word Lookup & Translation"].exists { back() }
+    if app.navigationBars["Dictionary & Translation"].exists { back() }
     if app.navigationBars["Settings"].exists { back() }
     if app.buttons["Back"].exists { app.buttons["Back"].tap() }
     XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 15), "Library did not appear")
@@ -146,32 +155,29 @@ final class TranslationProbe: XCTestCase {
   func testSettingsDefaultsMenusAndPersistence() throws {
     app.terminate()
     app.launch()
-    openTranslationSettings()
+    openTranslationSettings(checkPauseDefault: true)
     let lookup = app.switches["Long-press lookup"]
     XCTAssertTrue(lookup.waitForExistence(timeout: 3))
-    print("TRANSLATION defaults enabled=\(lookup.value ?? "nil") pause=\(app.switches["Pause reading during lookup"].value ?? "nil")")
-    XCTAssertEqual((lookup.value as? String) ?? "", "0", "Lookup must default off on a fresh device")
-    XCTAssertEqual((app.switches["Pause reading during lookup"].value as? String) ?? "", "1")
-
-    choose("Direction, English → Chinese", "Chinese → English")
-    choose("Translate into, Simplified Chinese", "English")
+    XCTAssertEqual(lookup.value as? String, "1")
+    choose("Direction, English → English", "Chinese → English")
+    choose("Translate into, English", "Simplified Chinese")
     choose("Service, Youdao", "Google")
     let afterDirection = any(label: "Direction, Chinese → English")
-    let afterTarget = any(label: "Translate into, English")
+    let afterTarget = any(label: "Translate into, Simplified Chinese")
     let afterService = any(label: "Service, Google")
     XCTAssertTrue(afterDirection.exists && afterTarget.exists && afterService.exists, "Menu choices did not remain selected")
     capture("translation-settings-chosen")
 
-    // Enable the feature, leave the stack, and cold-launch again. The setting
+    // Disable the feature, leave the stack, and cold-launch again. The setting
     // belongs to the device, so this proves persistence through the app's file.
     lookup.tap()
-    XCTAssertEqual((lookup.value as? String) ?? "", "1")
+    XCTAssertEqual((lookup.value as? String) ?? "", "0")
     back(); back()
     app.terminate(); app.launch()
     openTranslationSettings()
-    XCTAssertEqual((app.switches["Long-press lookup"].value as? String) ?? "", "1")
+    XCTAssertEqual((app.switches["Long-press lookup"].value as? String) ?? "", "0")
     XCTAssertTrue(any(label: "Direction, Chinese → English").exists)
-    XCTAssertTrue(any(label: "Translate into, English").exists)
+    XCTAssertTrue(any(label: "Translate into, Simplified Chinese").exists)
     XCTAssertTrue(any(label: "Service, Google").exists)
     capture("translation-settings-persisted")
   }
@@ -189,7 +195,7 @@ final class TranslationProbe: XCTestCase {
     openBook()
     longPressAnUnhighlightedLine()
     XCTAssertTrue(app.buttons["Dictionary"].exists)
-    XCTAssertTrue(app.buttons["Translation"].exists)
+    XCTAssertTrue(app.buttons["Translate"].exists)
 
     // The drawer is non-modal, on the phone's sheet (#117): a drag on the
     // header beside the segmented control grows it while the document remains
@@ -223,11 +229,9 @@ final class TranslationProbe: XCTestCase {
 
   func testSelectionHandleExpansionTranslatesSentence() throws {
     app.terminate(); app.launch()
-    openTranslationSettings()
+    openTranslationSettings(enablePause: true)
     let lookup = app.switches["Long-press lookup"]
     if (lookup.value as? String) != "1" { lookup.tap() }
-    let pause = app.switches["Pause reading during lookup"]
-    if (pause.value as? String) != "1" { pause.tap() }
     if any(label: "Direction, Chinese → English").exists { choose("Direction, Chinese → English", "English → Chinese") }
     if any(label: "Direction, English → English").exists { choose("Direction, English → English", "English → Chinese") }
     if any(label: "Translate into, English").exists { choose("Translate into, English", "Simplified Chinese") }
@@ -245,7 +249,7 @@ final class TranslationProbe: XCTestCase {
     let sentenceEnd = origin.withOffset(CGVector(dx: app.frame.width * 0.36, dy: app.frame.height * 0.23))
     handle.press(forDuration: 0.5, thenDragTo: sentenceEnd)
     XCTAssertTrue(any(label: "Service, Youdao").waitForExistence(timeout: 5), "Expanded selection did not switch to Translation")
-    XCTAssertTrue(app.buttons["Translation"].isSelected, "Translation mode was not selected after handle release")
+    XCTAssertTrue(app.buttons["Translate"].isSelected, "Translation mode was not selected after handle release")
     XCTAssertTrue(app.buttons["Copy result"].waitForExistence(timeout: 25), "Youdao sentence translation did not return a result")
     let values = app.staticTexts.allElementsBoundByIndex.map(\.label).filter { !$0.isEmpty }
     print("TRANSLATION sentence results: \(values.filter { $0.count > 8 }.prefix(12))")
@@ -262,7 +266,7 @@ final class TranslationProbe: XCTestCase {
     let sentenceEnd = origin.withOffset(CGVector(dx: app.frame.width * 0.36, dy: app.frame.height * 0.23))
     handle.press(forDuration: 0.5, thenDragTo: sentenceEnd)
     XCTAssertTrue(any(label: "Service, Youdao").waitForExistence(timeout: 5), "Prepared native handle drag did not switch to Translation")
-    XCTAssertTrue(app.buttons["Translation"].isSelected, "Prepared native handle drag did not select Translation")
+    XCTAssertTrue(app.buttons["Translate"].isSelected, "Prepared native handle drag did not select Translation")
     XCTAssertTrue(app.buttons["Copy result"].waitForExistence(timeout: 25), "Prepared sentence translation did not return")
     capture("translation-sentence-expanded-prepared")
   }
@@ -287,7 +291,7 @@ final class TranslationProbe: XCTestCase {
   // Unlike the older probe, assert that the actual selection changed too.
   func testPreparedHandleReleaseFinishesRequest() throws {
     app.activate()
-    XCTAssertTrue(app.buttons["Translation"].isSelected, "Prepare the fixture selection first")
+    XCTAssertTrue(app.buttons["Translate"].isSelected, "Prepare the fixture selection first")
     Thread.sleep(forTimeInterval: 0.5)
     let beforeLabels = Set(app.staticTexts.allElementsBoundByIndex.map(\.label).filter { !$0.isEmpty })
     let origin = app.coordinate(withNormalizedOffset: .zero)
@@ -396,11 +400,9 @@ final class TranslationProbe: XCTestCase {
   func testLookupStructureHandleDragAndSwipeClose() throws {
     app.terminate(); app.launch()
     breakFetchAgain()
-    openTranslationSettings()
+    openTranslationSettings(enablePause: true)
     let lookup = app.switches["Long-press lookup"]
     if (lookup.value as? String) != "1" { lookup.tap() }
-    let pause = app.switches["Pause reading during lookup"]
-    if (pause.value as? String) != "1" { pause.tap() }
     if any(label: "Direction, Chinese → English").exists { choose("Direction, Chinese → English", "English → Chinese") }
     if any(label: "Translate into, English").exists { choose("Translate into, English", "Simplified Chinese") }
     if any(label: "Service, Google").exists { choose("Service, Google", "Youdao") }
@@ -409,7 +411,7 @@ final class TranslationProbe: XCTestCase {
 
     longPressAnUnhighlightedLine()
     XCTAssertTrue(app.buttons["Dictionary"].exists, "No Dictionary segment")
-    XCTAssertTrue(app.buttons["Translation"].exists, "No Translation segment")
+    XCTAssertTrue(app.buttons["Translate"].exists, "No Translation segment")
     XCTAssertFalse(app.buttons["Close lookup"].exists, "The down-arrow close button is back")
     XCTAssertFalse(app.staticTexts["Lookup panel height"].exists, "The height adjustable is back")
     capture("lookup-drawer-dictionary-segmented")
@@ -431,7 +433,7 @@ final class TranslationProbe: XCTestCase {
     handle.press(forDuration: 0.5, thenDragTo: sentenceEnd)
     answerLookupConsent()
     XCTAssertTrue(any(label: "Service, Youdao").waitForExistence(timeout: 6), "The expanded selection did not switch to Translation")
-    XCTAssertTrue(app.buttons["Translation"].isSelected, "Translation was not selected after the handle drag")
+    XCTAssertTrue(app.buttons["Translate"].isSelected, "Translation was not selected after the handle drag")
     capture("lookup-handle-drag-translation")
 
     // The Service menu leaves the drawer on screen.

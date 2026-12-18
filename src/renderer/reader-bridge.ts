@@ -393,11 +393,8 @@ export interface ReaderBridge {
    * shows one, which brings the page to it.
    */
   returnToReading(utterance: number | null): void;
-  /**
-   * The player has collapsed, and the page only follows: no finger moves it and
-   * none starts Browsing (#71). False when it opens again. See `FollowOnlyMessage`.
-   */
-  setFollowOnly(on: boolean): void;
+  /** Send the vertical swipe and text link rules together, including on restart. */
+  setFollowOnly(on: boolean, linksAsText: boolean): void;
   /** Prevent sentence choices on the page without disabling Browsing (#423). */
   setTapLock(on: boolean): void;
   /** A native control or a change of screen interrupted a possible double tap. */
@@ -907,12 +904,12 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
   );
 
   /** Whether the page only follows, kept so it is sent again when the program installs, as the inset is. */
-  const followOnly = useRef(false);
+  const followOnly = useRef({ on: false, linksAsText: false });
   const setFollowOnly = useCallback(
-    (on: boolean) => {
-      if (on === followOnly.current) return;
-      followOnly.current = on;
-      send({ kind: 'followOnly', on });
+    (on: boolean, linksAsText: boolean) => {
+      if (on === followOnly.current.on && linksAsText === followOnly.current.linksAsText) return;
+      followOnly.current = { on, linksAsText };
+      send({ kind: 'followOnly', on, linksAsText });
     },
     [send],
   );
@@ -1106,7 +1103,7 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
         // A new program follows the reading and lets a finger move the page; the
         // player is told the first, and the program the collapsed player it missed.
         latest.current.onFollowing?.(true);
-        if (followOnly.current) send({ kind: 'followOnly', on: true });
+        if (followOnly.current.on || followOnly.current.linksAsText) send({ kind: 'followOnly', ...followOnly.current });
         // And a Tap Lock it missed (#325): a new page would otherwise act on taps.
         if (tapLock.current) send({ kind: 'tapLock', on: true });
         latest.current.onDocument?.({ spine: message.spine, hrefs: message.hrefs });

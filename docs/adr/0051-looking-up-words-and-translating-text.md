@@ -67,3 +67,15 @@ A message already posted by WebKit can reach the app in the same React update as
 The reader bridge advances a generation synchronously on close, loss of focus and page restart. It sends the generation to the page with the lookup controls. Each selection echoes it. The bridge drops obsolete messages before they can pause, change a selection or start a request. Activation re-sends the current generation so a suspended page can finish a missed close. A direct Note still being edited keeps its generation. The selection session continues to group handle movements and Highlight expansions. A page replacement or missing CFI can repeat a session number. A new gesture on the identical word must work immediately.
 
 [ADR 0066](0066-every-drawer-rises-to-the-drawer-height.md) describes how the Player and the native Drawer share the screen. The physical observations establish missing controls and successful responses. The ordering of the original iPhone callbacks remains unknown.
+
+## Pausing for a selection (#590)
+
+The pause preference moved to General as **Pause when selecting text**. Keeping the device-local `lookup.pauseReading` key preserves both stored choices. Long-press lookup controls the initial tab independently. A single tap on a Saved Highlight, a direct Note and a long press all reach the same selection listener.
+
+The first selection asks for a continuation once. `pauseForSelection` checks the live Play intent and the wait for a Reading Position, since a buffered or as yet inaudible Reading can still start. A running Reading pauses through the engine and keeps the save and sync exit from #155 and #216. The explicit Pause path still expands the controls. The selection path leaves them alone.
+
+Closing consumes the continuation before starting any audio. A Reading already authorised for speech uses the same `carryOn` as Pronunciation, at the current position. A Play awaiting sync retires the old request and returns through sync and Play. A Play awaiting purchase verification returns through the purchase gate. An unconditional Play would start a silent Reading. An unconditional continuation could bypass a pending check.
+
+The selection outlives a changed word, a tab switch and an Edit note that returns to Highlight. An explicit transport command, loss of Reader focus, suspension, output loss or an audio interruption discards its continuation. The audio listeners cover the interval before a graph exists and the time the graph is already paused. A Note preserved across suspension keeps its draft and loses the right to resume.
+
+The page clears selection before the resumed cue. A reader who moved the page during an existing pause keeps that passage and can use M to return. A selection alone never writes the Reading Position, even with [paused saving enabled](0044-a-paused-contents-row-browses.md).

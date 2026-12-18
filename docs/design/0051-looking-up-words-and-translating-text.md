@@ -24,7 +24,7 @@ An explicit mode choice takes precedence for the current selection while its tex
 
 Results appear in a drawer rising from the bottom of the screen, initially leaving part of the document visible. The owner can expand it for longer definitions or translations. Word lookup and text translation share that surface. A small floating bubble beside the word was turned down in favor of space for longer results.
 
-The Player stays available until the lookup Drawer appears. If no Drawer appears, selecting the word again gives it a fresh chance to open. While the Drawer is on screen, changing the selection updates the same Drawer. Closing it gives the Player back immediately. Hiding the Player as soon as a word was selected could leave the page without either set of controls.
+The Player or its Reading Button stays available until the lookup Drawer appears. If no Drawer appears, selecting the word again gives it a fresh chance to open. While the Drawer is on screen, changing the selection updates the same Drawer. Closing it gives back the same controls immediately. Hiding the Player as soon as a word was selected could leave the page without either set of controls.
 
 _Revised in [decision 0066](0066-every-drawer-rises-to-the-drawer-height.md): the result drawer is the phone's own, like every other drawer, and rests at the owner's Drawer Height or nearly full rather than at its own two heights._
 
@@ -34,13 +34,29 @@ Dictionary results show the word, phonetics, part of speech, meanings and exampl
 
 ## Settings
 
-A dedicated “Dictionary & Translation” page opens from Settings, under the same name. It contains the feature switch, lookup direction, translation target, translation service and the option to pause speech during lookup. Microsoft credential fields appear only when Microsoft is selected. These choices and the Preferred Lookup Mode are remembered on the current device and apply to every document; cross-device synchronization is outside this first version.
+**Settings → Dictionary & Translation** contains Long-press lookup, the lookup direction, translation target and translation service. Microsoft credential fields appear only when Microsoft is selected. These choices and the Preferred Lookup Mode are remembered on the current device and apply to every Document.
+
+**Settings → General → Reading aloud** holds **Pause when selecting text** just below **Pause between paragraphs**. A reader can highlight a passage and write a Note with Long-press lookup turned off. Keeping this switch under Dictionary & Translation made it easy to miss that it also controls speech in those cases.
 
 The initial values apply only when there is no saved choice for the setting. Existing switch states, lookup directions and translation targets are kept, rather than replacing choices the owner has already made when the app is updated.
 
 ## Speech during lookup
 
-Whether lookup pauses ongoing speech is an option in settings, initially on. When it pauses speech, closing the result does not resume it automatically; the owner resumes explicitly. If the owner turns this option off, speech continues but the page stops following it while the result is open, keeping the selected text in view. Closing the result restores the preceding following state: a page that was following ongoing speech returns to its current position, while a page that was being browsed stays where it was.
+**Pause when selecting text** starts on. Moving the switch keeps the reader’s saved choice on this device. It applies to Dictionary, Translate and Highlight, including [a Saved Highlight or Note opened from the page](0093-saving-passages-in-a-document.md#writing-a-note).
+
+Under [issue #590](https://github.com/xujialiu/OpenReader/issues/590), the Player stays open or collapsed as the reader left it. With the switch on, opening a selection pauses a playing Reading. Closing the lookup Drawer resumes it. Looking up a word before Play or during an existing pause leaves the page silent. Requiring Play after each lookup would make a listener with the Player collapsed bring back the controls just to hear the rest of the sentence.
+
+A press of Play counts even while the reader waits for sync or the first sound. With the switch on, a lookup during that wait holds the request until the Drawer closes. A reply that arrives in the meantime must leave the page silent. The reader should only have to ask for Play once.
+
+The Reading resumes once, when the reader finishes with the selection. Looking up another word, dragging a handle, switching tabs, retrying a request, listening to a Pronunciation or [writing a Note](0093-saving-passages-in-a-document.md#writing-a-note) keeps the same pause. Declining to send a selection closes the lookup, just like dismissing it by hand.
+
+During that pause the reader can swipe through the text above the Drawer at its opening height, even with the Player collapsed. They can select a second word several paragraphs away. When speech resumes, the page returns to the interrupted Reading and follows it. If the Reading was already paused, the page stays at the passage the reader browsed to. The selected words never choose where speech begins.
+
+The pause still saves and syncs the Reading Position. [The newest place wins while paused](0031-your-place-follows-you-to-the-desktop-and-back.md). If the phone pauses in chapter five and receives a newer Reading Position in chapter six during lookup, closing the Drawer resumes in chapter six.
+
+With the switch off, speech continues. The page holds the selected text in view while the result is open. On close, a page that was Following returns to the current spoken line. A reader who was Browsing stays at the passage in view.
+
+A later Play or Pause takes precedence, including a command from headphones or the Lock Screen. Leaving the Reader, switching to another app, losing the audio output or a system audio interruption cancels any automatic restart owed by the lookup. Closing a Note after coming back cannot unexpectedly start the Reading through the phone speaker.
 
 Playing a pronunciation temporarily pauses document speech if it is running at that moment, even when the automatic lookup-pause option is off. When the pronunciation finishes, that interrupted speech resumes. Speech that was already paused before the pronunciation remains paused: this includes speech paused by opening lookup. This temporary interruption is distinct from pausing to read a definition.
 
