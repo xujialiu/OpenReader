@@ -33,14 +33,14 @@ import { File, FileMode } from 'expo-file-system';
 
 import type { DocumentId, DocumentIdentity } from '../core/document';
 
-import { importIdsOf, sourceDocumentId } from '../core/document/identity';
+import { importIdsOf, needsReadingCopy, sourceDocumentId } from '../core/document/identity';
 import { prepareEpubPublication } from './epub-publication';
 import { documentFile, keepDocument, removeImportCopy, type KeepOptions } from './library';
 
 import { DOCUMENT_MEDIA_TYPES, sourceFormat } from './source-format';
 export { EPUB_MEDIA_TYPE } from './source-format';
 
-/** A Library entry and the local package the Reader can display. */
+/** A Library entry and the URI of its local EPUB package or original PDF. */
 export interface OpenDocument {
   identity: DocumentIdentity;
   title: string;
@@ -75,10 +75,8 @@ export interface AddedDocument {
  * is taken in the Folder leaves no file behind, and the file the owner chose is
  * not moved until then.
  *
- * The bytes are read once, here, and hashed here: `documentIdOf` is the only
- * thing that decides what a Document *is* (ADR 0004), and inventing a second
- * identity — a path, a name, a row id — is the mistake that makes two devices
- * disagree about which book they are holding.
+ * Each format defines its identity from the file's contents. Native PDF
+ * inspection validates access and streams the original bytes (ADR 0103).
  *
  * The title is the file's own name with its extension taken off, and it is
  * the Document's name from then on, until the owner renames it (#226). The
@@ -116,8 +114,13 @@ export async function identifyFile(source: File): Promise<AddedDocument> {
    */
   const named = titleFromFileName(source.name);
   const format = sourceFormat(source.name, source.type);
-  if (!format) throw new Error('Choose an EPUB, TXT, Markdown, MOBI, AZW or AZW3 file.');
-  if (format !== 'epub') {
+  if (!format) throw new Error('Choose an EPUB, PDF, TXT, Markdown, MOBI, AZW or AZW3 file.');
+  if (format === 'pdf') {
+    const { inspectPdf } = await import('./pdf');
+    const id = await inspectPdf(source.uri);
+    return { identity: { id, format, publicationId: null, publicationIdSource: 'none' }, title: named, filesId: id };
+  }
+  if (needsReadingCopy(format)) {
     const sourceBytes = await source.bytes();
     const id = await sourceDocumentId(sourceBytes, format);
     return { identity: { id, format, publicationId: null, publicationIdSource: 'none' }, title: named, filesId: id, sourceBytes };
@@ -196,10 +199,11 @@ export function keepRepackedFile(existing: DocumentIdentity, source: File, optio
  */
 export function keepFile(added: AddedDocument, source: File, options: KeepOptions, register?: () => void): void {
   const { id, format } = added.identity;
-  if (!added.sourceBytes) {
+  if (!needsReadingCopy(format)) {
     keepDocument(id, format, source, options, register);
     return;
   }
+  if (!added.sourceBytes) throw new Error('The original file is missing. Add the document again.');
   const readingCopy = added.readingCopy;
   keepDocument(id, format, added.sourceBytes, options, () => {
     if (documentFile(id, 'epub').exists) {
@@ -225,6 +229,7 @@ export async function openDocument(identity: DocumentIdentity, title: string): P
   if (!file.exists) {
     throw new Error(`${title} is in the Library but its file is not on this device any more. The entry is kept; add the book again to read it.`);
   }
+  if (identity.format === 'pdf') return { identity, title, packageUri: file.uri };
   const archive = identity.format === 'epub' ? file : documentFile(identity.id, 'epub');
   if (!archive.exists) throw new Error('The reading copy is missing. Add the original file again to restore it.');
   return { identity, title, packageUri: await prepareEpubPublication(identity.id, archive) };

@@ -160,9 +160,10 @@ describe('asDocumentId', () => {
 });
 
 describe('asDocumentFormat', () => {
-  it('knows EPUB and refuses a format this build cannot read (ADR 0007)', () => {
+  it('knows EPUB and PDF and refuses a format this build cannot read (ADR 0007)', () => {
     expect(asDocumentFormat('epub')).toBe('epub');
-    expect(asDocumentFormat('pdf')).toBeNull();
+    expect(asDocumentFormat('pdf')).toBe('pdf');
+    expect(asDocumentFormat('html')).toBeNull();
     expect(asDocumentFormat('EPUB')).toBeNull();
     expect(asDocumentFormat(null)).toBeNull();
   });

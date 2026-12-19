@@ -18,7 +18,7 @@ const viewer = (name: string, contentType: string) => ({
 
 const epub = viewer('EPUB', 'org.idpf.epub-container');
 const markdownType = 'net.daringfireball.markdown';
-const previousTypes = [epub, viewer('Plain Text', 'public.plain-text'), viewer('Markdown', markdownType)];
+const textTypes = [epub, viewer('Plain Text', 'public.plain-text'), viewer('Markdown', markdownType)];
 const markdown = {
   UTTypeIdentifier: markdownType,
   UTTypeDescription: 'Markdown',
@@ -39,14 +39,15 @@ const kindle = [
   UTTypeConformsTo: ['public.data'],
   UTTypeTagSpecification: { 'public.filename-extension': [ext], 'public.mime-type': mime },
 }));
-const types = [...previousTypes, ...kindle.map(type => viewer(type.UTTypeDescription, type.UTTypeIdentifier))];
+const kindleTypes = [...textTypes, ...kindle.map(type => viewer(type.UTTypeDescription, type.UTTypeIdentifier))];
+const types = [...kindleTypes, viewer('PDF', 'com.adobe.pdf')];
 
 const withEpubDocumentTypes: ConfigPlugin = (config) =>
   withInfoPlist(config, (infoPlistConfig) => {
     const plist = infoPlistConfig.modResults;
 
     const existing = structuredClone(plist.CFBundleDocumentTypes);
-    if (existing !== undefined && !isDeepStrictEqual(existing, types) && !isDeepStrictEqual(existing, [epub]) && !isDeepStrictEqual(existing, previousTypes)) {
+    if (existing !== undefined && ![[epub], textTypes, kindleTypes, types].some(known => isDeepStrictEqual(existing, known))) {
       throw new Error('[with-epub-document-types] Info.plist already contains CFBundleDocumentTypes with a different declaration.');
     }
     const imported = structuredClone(plist.UTImportedTypeDeclarations ?? []);

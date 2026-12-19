@@ -8,7 +8,7 @@ import { documentFile } from './library';
 const directory = () => new Directory(Paths.cache, 'document-covers');
 const remembered = new Map<string, string | null>();
 function coverOf(entry: Pick<LibraryEntry, 'id' | 'format'>): string | null {
-  if (entry.format === 'txt' || entry.format === 'md') return null;
+  if (entry.format === 'pdf' || entry.format === 'txt' || entry.format === 'md') return null;
   const previous = remembered.get(entry.id);
   if (previous && new File(previous).exists) return previous;
   if (previous === null) return null;

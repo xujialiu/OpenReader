@@ -40,6 +40,7 @@ import { openFolderStore } from './folder-storage';
 
 import { APP_NAME } from '../build/app-name';
 import { nextStamp, stampPlace, type DocumentId, type LibraryEntry, type ReadingPlace } from '../core/document';
+import { needsReadingCopy } from '../core/document/identity';
 import type { PositionsItem } from '../core/sync/positions-file';
 
 import { prepareReadingCopy, type EncodingChoice } from './text-import';
@@ -276,7 +277,9 @@ export function useLibrary(): Library {
       const duplicate = () => {
         const entries = entriesRef.current;
         const exact = entries.find(one => one.id === added.identity.id);
-        const kept = exact ?? entries.find(one => one.id === added.filesId || importContents.current.get(one.id) === added.filesId);
+        const kept = exact ?? (added.identity.format === 'epub'
+          ? entries.find(one => one.format === 'epub' && (one.id === added.filesId || importContents.current.get(one.id) === added.filesId))
+          : null);
         if (!kept) return null;
         if (exact) keepFile({ ...added, identity: exact }, source, keepOptions);
         else keepRepackedFile(kept, source, keepOptions);
@@ -324,7 +327,7 @@ export function useLibrary(): Library {
         folders.place(entry.id, parent);
         commit((was) => [...was, entry], true);
       });
-      importContents.current.set(entry.id, added.filesId);
+      if (entry.format === 'epub') importContents.current.set(entry.id, added.filesId);
       return { entry, duplicate: false };
     },
     [commit, stamp, folders, putReport],
@@ -410,7 +413,8 @@ export function useLibrary(): Library {
     commit((was) => was.filter((entry) => entry.id !== id), true);
     clearDocumentHighlights(id);
     if (removed && removed.format !== 'epub') {
-      for (const format of [removed.format, 'epub'] as const) {
+      const formats = needsReadingCopy(removed.format) ? [removed.format, 'epub'] as const : [removed.format];
+      for (const format of formats) {
         const file = documentFile(id, format);
         if (file.exists) file.delete();
       }

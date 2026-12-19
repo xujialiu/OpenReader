@@ -44,7 +44,8 @@
  *
  * - `library.json` — the Library, exactly as `serializeLibrary` writes it. This
  *   is the file ADR 0003 may one day sync, and it holds nothing device-local.
- * - `library/<document-id>.epub` — a Document's bytes, named by its Document Id.
+ * - `library/<document-id>.<format>` — a Document's original and, for
+ *   converted formats, an EPUB with the same Document Id.
  * - `this-device` — the **Device Name** (CONTEXT.md), `iPhone-3f9a2c1b`, for the
  *   **Stamp**. It is in its own file for the same reason the bookmark is not in
  *   the Library file: it means nothing anywhere else. It must survive a relaunch
@@ -170,7 +171,7 @@ export function keepDocument(id: DocumentId, format: DocumentFormat, source: Fil
   // A new entry can reattach previously unlisted bytes. Keep those bytes until
   // the Folder and Library both accept the entry (#309). A duplicate already
   // has an entry and takes the usual atomic replacement path.
-  const previous = register && destination.exists ? new File(staging, 'previous.epub') : null;
+  const previous = register && destination.exists ? new File(staging, `previous.${format}`) : null;
   try {
     if (previous) destination.copySync(previous);
     // Keep Expo's scoped access to a file handed over by Files. Even a move keeps

@@ -259,12 +259,12 @@ describe('parseLibrary, entries it cannot fully read', () => {
   });
 
   /**
-   * A format this build cannot read is a Document a later build added — a PDF
+   * A format this build cannot read is a Document a later build added — HTML
    * (ADR 0007). The entry goes because nothing here could act on it, and it is
    * reported because writing the file back without it is how it is destroyed.
    */
   it('drops an entry in a format it cannot read, and reports it by Document Id', () => {
-    const parsed = withEntries({ ...sound(), format: 'pdf' });
+    const parsed = withEntries({ ...sound(), format: 'html' });
     expect(parsed.ok && parsed.entries).toEqual([]);
     expect(parsed.ok && parsed.problems).toEqual([{ at: 0, id: ID, dropped: 'entry', why: 'format' }]);
   });

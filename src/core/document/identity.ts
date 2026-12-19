@@ -8,7 +8,7 @@
  * addressing is what lets two of the owner's own devices agree on a document
  * with no catalogue between them.
  *
- * **The name is not a hash of the file.** ADR 0004's amendment: it is a SHA-256
+ * **EPUB identity** (ADR 0004) uses SHA-256
  * over the archive's own central directory — `(name, CRC-32, uncompressed size)`
  * per member, members sorted by name, behind a version prefix. Two reasons, and
  * the second is the better one:
@@ -34,7 +34,7 @@ import { sha256Hex } from './sha256';
 import { readCentralDirectory, type ArchiveBytes, type ZipMember } from './zip';
 
 /** The imported format identifies the original kept in the Library (ADR 0097). */
-export const DOCUMENT_FORMATS = ['epub', 'txt', 'md', 'mobi', 'azw', 'azw3'] as const;
+export const DOCUMENT_FORMATS = ['epub', 'txt', 'md', 'mobi', 'azw', 'azw3', 'pdf'] as const;
 
 export type DocumentFormat = (typeof DOCUMENT_FORMATS)[number];
 
@@ -42,6 +42,13 @@ export type KindleFormat = 'mobi' | 'azw' | 'azw3';
 
 export function isKindleFormat(format: unknown): format is KindleFormat {
   return format === 'mobi' || format === 'azw' || format === 'azw3';
+}
+
+/** These formats keep a separate EPUB alongside their original (ADRs 0097, 0098). */
+export type ConvertedFormat = 'txt' | 'md' | KindleFormat;
+
+export function needsReadingCopy(format: DocumentFormat): format is ConvertedFormat {
+  return format === 'txt' || format === 'md' || isKindleFormat(format);
 }
 
 /** `value` as a format this build knows, or null. Used by the store's parser, where the string came out of a file. */
@@ -53,7 +60,7 @@ declare const documentId: unique symbol;
 
 /**
  * A **Document Id**: `sha256:` and 64 lowercase hex characters over the
- * document's own manifest.
+ * input defined for its format. Native inspection streams PDF bytes (ADR 0103).
  *
  * Self-describing on purpose. A bare hex string says nothing about what produced
  * it, so the day a stronger digest is wanted, an id written by the older build
@@ -79,7 +86,7 @@ declare const documentId: unique symbol;
 export type DocumentId = string & { readonly [documentId]: 'DocumentId' };
 
 /** Hash the original bytes in fixed-size leaves so a long novel can yield the JS thread. */
-export async function sourceDocumentId(bytes: Uint8Array, format: Exclude<DocumentFormat, 'epub'>): Promise<DocumentId> {
+export async function sourceDocumentId(bytes: Uint8Array, format: ConvertedFormat): Promise<DocumentId> {
   const prefix = isKindleFormat(format) ? 'openreader-kindle-v1' : `openreader-text-v1/${format}`;
   const hashes = [`${prefix}/${bytes.length}`];
   const leafSize = 64 * 1024;
@@ -258,7 +265,7 @@ export interface PackageIdentifiers {
 
 /** A Document's name, as the Library records it. */
 export interface DocumentIdentity {
-  /** The digest over the archive's manifest. Authoritative (ADR 0004). */
+  /** The authoritative digest of the Document's contents. */
   id: DocumentId;
   /** Which format this is, recorded rather than assumed (ADR 0007). */
   format: DocumentFormat;
