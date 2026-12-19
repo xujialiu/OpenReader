@@ -20,6 +20,8 @@ export interface PdfRange {
 export interface PdfLine {
   start: number;
   end: number;
+  /** Raised numeric links, in the same page offsets as the line. */
+  citations?: { start: number; end: number }[];
   x: number;
   y: number;
   width: number;
@@ -32,6 +34,8 @@ export interface PdfPage {
   height: number;
   label: string;
   lines: PdfLine[];
+  /** Text recovered from printed spacing, inserted before this original offset. */
+  insertions?: { at: number; text: string }[];
 }
 
 export interface PdfOutline {
@@ -56,6 +60,8 @@ export interface PdfLayout {
   source: PdfSource;
   blocks: PdfBlock[];
   anchors: Map<string, number>;
+  /** Browsing targets with no associated speech or Download. */
+  silentHeadings?: Map<string, PdfRange>;
   /** Distinct physical pages in reading order for each Block. */
   pages: number[][];
   language: string;

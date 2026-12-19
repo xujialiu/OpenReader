@@ -11,7 +11,7 @@ export interface SpokenLine extends Line {
   softBreak: boolean;
 }
 
-export function spokenLine(line: Line): SpokenLine | null {
+export function spokenLine(line: Line, data: PdfPage): SpokenLine | null {
   const { text, page } = line;
   const runs: PdfRun[] = [];
   let spoken = '';
@@ -24,17 +24,31 @@ export function spokenLine(line: Line): SpokenLine | null {
     const start = line.start + from + raw.length - raw.trimStart().length;
     if (citation && spoken && !/^[,.;:!?%)\]，。；：！？）]/u.test(part) &&
         !/[\p{Script=Han}（(]$/u.test(spoken)) spoken += ' ';
-    runs.push({ page, start, end: start + part.length, offset: spoken.length });
-    spoken += part;
+    const end = start + part.length;
+    let cursor = start;
+    for (const insertion of data.insertions ?? []) {
+      if (insertion.at <= start || insertion.at >= end) continue;
+      runs.push({ page, start: cursor, end: insertion.at, offset: spoken.length });
+      spoken += data.text.slice(cursor, insertion.at) + insertion.text;
+      cursor = insertion.at;
+    }
+    runs.push({ page, start: cursor, end, offset: spoken.length });
+    spoken += data.text.slice(cursor, end);
     citation = false;
   }
-  for (const match of text.matchAll(OMIT)) {
-    keep(match.index);
-    if (match[0] !== '\u00ad') citation = true;
-    from = match.index + match[0].length;
+  const omissions = Array.from(text.matchAll(OMIT), match => ({
+    start: match.index, end: match.index + match[0].length,
+  }));
+  for (const range of line.citations ?? []) {
+    omissions.push({ start: range.start - line.start, end: range.end - line.start });
+  }
+  for (const { start, end } of omissions.sort((a, b) => a.start - b.start)) {
+    if (start >= from) keep(start);
+    if (text[start] !== '\u00ad') citation = true;
+    from = Math.max(from, end);
   }
   keep(text.length);
-  if (!isSpeakable(spoken)) return null;
+  if (!isSpeakable(spoken) && !(line.byline && spoken === '&')) return null;
   return { ...line, text: spoken, runs, softBreak: text.endsWith('\u00ad') };
 }
 
@@ -44,6 +58,8 @@ const SECTION = /^(?:part|chapter|section|appendix|book|volume)\s+\S+$/iu;
 
 function margin(line: PdfLine, page: PdfPage) {
   if (!line.height || !page.height) return;
+  if (line.height > 4 * line.width && line.height > page.height * 0.15 &&
+      (line.x + line.width < page.width * 0.09 || line.x > page.width * 0.91)) return 'side';
   const position = middle(line) / page.height;
   if (position < 0.11) return 'top';
   if (position > 0.89) return 'bottom';
@@ -61,7 +77,7 @@ export function runningMargins(source: PdfSource) {
         const number = match.trim();
         return number === String(page + 1) || number === source.pages[page].label ? '' : match;
       });
-    return edge + ':' + name;
+    return edge + ':' + (edge === 'side' ? name.replace(/\d+/gu, '#') : name);
   }
   for (const [i, page] of source.pages.entries()) {
     for (const line of page.lines) {
@@ -73,6 +89,9 @@ export function runningMargins(source: PdfSource) {
     }
   }
   return (line: Line, page: PdfPage, titles: Set<string>) => {
+    // Vertical printer marks at the extreme edge can sit next to body text.
+    if (line.height > 3 * line.width && (line.x + line.width < page.width * 0.05 ||
+        line.x > page.width * 0.95) && /^[\d\p{P}]+$/u.test(line.text)) return true;
     const edge = margin(line, page);
     if (!edge || titles.has(line.text.toLowerCase())) return false;
     if (PAGE_NUMBER.test(line.text)) return true;
@@ -108,11 +127,56 @@ function labelsAbove(row: Line[], above: Line[]): boolean {
   return row.length === above.length && row.every((cell, j) => Math.abs(cell.x - above[j].x) < cell.height * 2);
 }
 
+// Merged column headings, group labels and confidence intervals make a
+// numerical table irregular. Require two rows with at least two values each
+// and retain all prose after the last such row.
+function numericGrid(rows: Line[][], caption: number, excluded: Set<Line>, step: 1 | -1) {
+  const title = rows[caption][0];
+  let matches = 0, last = caption;
+  for (let i = caption + step; i >= 0 && i < rows.length; i += step) {
+    const row = rows[i];
+    const previous = rows[i - step][0];
+    if (Math.abs(row[0].y - previous.y) > Math.max(row[0].height, previous.height) * 3 ||
+        row.some(cell => cell.text.length > 48 || CAPTION.test(cell.text) || /[.!?。]$/u.test(cell.text))) break;
+    const values = row.filter(cell => /\d/u.test(cell.text) && !/\p{L}/u.test(cell.text));
+    if (row.length >= 3 && values.length >= 2) {
+      matches++;
+      last = i;
+    } else if (Math.abs(i - last) > 4) break;
+  }
+  if (matches < 2) return;
+  if (step === -1) {
+    // Include header tiers immediately above the first data row.
+    while (last > 0) {
+      const above = rows[last - 1];
+      if (above.some(l => l.text.length > 36 || CAPTION.test(l.text) || /[.!?。]$/u.test(l.text)) ||
+          rows[last][0].y - above[0].y > rows[last][0].height * 2) break;
+      last--;
+    }
+    for (let i = last; i < caption; i++) for (const cell of rows[i]) excluded.add(cell);
+    return;
+  }
+  // Notes immediately under a confirmed grid are set in smaller type and
+  // aligned with its caption. Stop at the first change of margin or leading.
+  const height = rows[last][0].height;
+  for (let i = last + 1; i < rows.length; i++) {
+    const [line] = rows[i];
+    if (rows[i].length !== 1 || CAPTION.test(line.text) || line.height >= title.height ||
+        Math.abs(line.x - title.x) > height || line.y - rows[i - 1][0].y > height * 2.5) break;
+    last = i;
+  }
+  for (let i = caption + 1; i <= last; i++) {
+    for (const cell of rows[i]) excluded.add(cell);
+  }
+}
+
 // A caption plus consecutive rows of short cells is stronger evidence than
 // the numbers alone. This also covers tables of names and single counts.
 function captionedGrid(rows: Line[][], caption: number, excluded: Set<Line>) {
   const title = rows[caption][0];
   if (!CAPTION.test(title.text) || !/^(?:table|表)/iu.test(title.text)) return;
+  numericGrid(rows, caption, excluded, 1);
+  numericGrid(rows, caption, excluded, -1);
   let columns = 0;
   let i = caption + 1;
   for (; i < rows.length; i++) {
@@ -132,16 +196,38 @@ function captionedGrid(rows: Line[][], caption: number, excluded: Set<Line>) {
 
 // PDFKit can give us one string per row or one per cell. Work on physical
 // rows before inferring columns so a grid of numbers cannot create a gutter.
-export function withoutTablesAndEquations(lines: Line[]): Line[] {
+function physicalRows(lines: Line[]): Line[][] {
   const rows: Line[][] = [];
   for (const line of lines) {
     const row = rows[rows.length - 1];
-    if (row && middle(line) - middle(row[0]) < line.height * 0.45) row.push(line);
+    if (row && middle(line) - middle(row[0]) < Math.min(row[0].height, line.height) * 0.45) row.push(line);
     else rows.push([line]);
   }
-  const excluded = new Set<Line>();
+  // PDFKit sometimes assigns slightly different heights to pieces of
+  // one baseline. Put them back in horizontal order within that row.
+  for (const row of rows) if (row.length > 1) row.sort((a, b) => a.x - b.x);
+  return rows;
+}
+
+export function selectionRows(lines: Line[]) {
+  const rows = physicalRows(lines);
+  const table = new Set<Line>();
   for (const [i, row] of rows.entries()) {
-    if (row.length === 1) captionedGrid(rows, i, excluded);
+    if (!table.has(row[0])) captionedGrid(rows, i, table);
+  }
+  return { lines: rows.flat(), table };
+}
+
+export function withoutTablesAndEquations(lines: Line[]): Line[] {
+  const rows = physicalRows(lines);
+  const excluded = new Set<Line>();
+  if (lines[0]?.page === 0 && /^article$/iu.test(lines[0].text) &&
+      /^https?:\/\/doi\.org\/\S+$/iu.test(lines[1]?.text ?? '') && /^open$/iu.test(lines[2]?.text ?? '') &&
+      lines[3]?.height > lines[1].height) {
+    for (const line of lines.slice(0, 3)) excluded.add(line);
+  }
+  for (const [i, row] of rows.entries()) {
+    captionedGrid(rows, i, excluded);
     const text = row.map(cell => cell.text).join(' ');
     if (!CAPTION.test(text) && dataRow(text, row.length)) {
       for (const cell of row) excluded.add(cell);
@@ -158,7 +244,7 @@ export function withoutTablesAndEquations(lines: Line[]): Line[] {
       }
     }
   }
-  return lines.filter(line => !excluded.has(line));
+  return rows.flat().filter(line => !excluded.has(line));
 }
 
 /** Keep small end matter out of the size estimate used to recognise it. */
@@ -171,9 +257,38 @@ export function bodyHeight(lines: Line[], page: PdfPage): number {
 
 const FOOTNOTE = /^(?:[⁰¹²³⁴⁵⁶⁷⁸⁹*†‡§]|\d{1,3}[.)]?\s|\[\d{1,3}\]\s*|footnote\b)/iu;
 
+// Only strip numbered byline markers when a separate affiliation group
+// corroborates them. A normal author name remains selectable verbatim.
+function markAffiliations(lines: Line[], page: PdfPage) {
+  const marker = /(\p{L}|^)\d{1,2}(?:,\d{1,2})*✉?(?=, |$| &)/gu;
+  const byline = lines.find(line => line.y < page.height * 0.35 && /\p{Ll}\d{1,2},/u.test(line.text));
+  if (!byline) return;
+  for (const line of lines) {
+    if (line.y < byline.y - 1 || line.y > page.height * 0.35 || line.height < byline.height * 0.9) continue;
+    line.byline = true;
+    for (const match of line.text.matchAll(marker)) {
+      const offset = line.start + match.index;
+      line.citations = [...line.citations ?? [], { start: offset + match[1].length, end: offset + match[0].length }];
+    }
+  }
+}
+
 export function withoutFootnotes(lines: Line[], page: PdfPage, body: number): Line[] {
+  // Affiliation notes often begin with a raised number that inflates the
+  // line bounds. Require a separate full-width numbered group at the foot.
+  const affiliations = lines.findIndex((line, i) => line.y > page.height * 0.78 &&
+    line.width > page.width * 0.75 && /^1\s/u.test(line.text) && /\.\s+2\s/u.test(line.text) &&
+    i > 0 && line.y - lines[i - 1].y > body * 3);
+  if (affiliations >= 0) markAffiliations(lines, page);
   let note: Line | undefined;
-  return lines.filter(line => {
+  let inAffiliations = false;
+  return lines.filter((line, index) => {
+    if (index === affiliations) inAffiliations = true;
+    else if (inAffiliations && (CAPTION.test(line.text) || line.y - lines[index - 1].y > body * 2 ||
+        line.height > body * 1.35 || Math.abs(line.x - lines[affiliations].x) > body)) {
+      inAffiliations = false;
+    }
+    if (inAffiliations) return false;
     const small = line.height > 0 && line.height < body * 0.9 && middle(line) > page.height * 0.7;
     const continuation = note && note.column === line.column && line.y - note.y < line.height * 2.2;
     note = small && !CAPTION.test(line.text) && (continuation || FOOTNOTE.test(line.text)) ? line : undefined;
@@ -194,7 +309,8 @@ export function bibliography(source: PdfSource) {
       // geometry, an outline match or a following entry before skipping pages.
       const next = following?.text ?? source.pages[line.page + 1]?.text.trimStart().slice(0, 256);
       inside = heading || (next !== undefined && ENTRY.test(next));
-    } else if (heading || AFTER_REFERENCES.test(line.text)) inside = false;
+    } else if (heading || AFTER_REFERENCES.test(line.text) ||
+        /^(?:fig(?:ure)?\.?|plate|table)\s*[a-z]?\d+[.:]?$/iu.test(line.text)) inside = false;
     return inside;
   };
 }

@@ -3,7 +3,7 @@ import { File, Paths } from 'expo-file-system';
 import { asDocumentId, type DocumentId } from '../core/document';
 import type { PdfLayout, PdfSource } from '../core/document/pdf';
 import { buildPdfLayout } from '../core/document/pdf-layout';
-import { selectionRanges, selectionText } from '../core/document/pdf-passage';
+import { matchesSelection, selectionRanges, selectionText } from '../core/document/pdf-passage';
 import { HIGHLIGHT_PALETTE, type SavedHighlight } from '../core/document/saved-highlight';
 import { documentFile } from './library';
 
@@ -70,10 +70,10 @@ export async function exportPdf(uri: string, destination: string, marks: readonl
   const source: PdfSource = JSON.parse(await native().extract(uri));
   const annotations = marks.map(mark => {
     const ranges = selectionRanges(mark.cfi);
-    if (!ranges.length || selectionText(source, ranges) !== mark.text) {
+    if (!ranges.length || !matchesSelection(source, ranges, mark.text)) {
       throw new Error('A saved highlight could not be located in the PDF.');
     }
-    return { ranges, text: mark.text, note: mark.note, colour: HIGHLIGHT_PALETTE[mark.colour] };
+    return { ranges, text: selectionText(source, ranges, true), note: mark.note, colour: HIGHLIGHT_PALETTE[mark.colour] };
   });
   await native().annotate(uri, destination, JSON.stringify(annotations));
 }

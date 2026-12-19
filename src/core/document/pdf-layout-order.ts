@@ -3,7 +3,8 @@ import type { PdfLine, PdfPage } from './pdf';
 export interface Line extends PdfLine {
   page: number;
   text: string;
-  column: 'left' | 'right' | 'full';
+  byline?: boolean;
+  column: 'left' | 'middle' | 'right' | 'full';
 }
 
 function physicalLines(page: PdfPage): PdfLine[] {
@@ -40,41 +41,125 @@ export function middle(line: PdfLine): number {
 // overlap that interval, even when no individual lines share a baseline.
 // A spanning title contributes no evidence for either column.
 function gutter(lines: Line[], width: number): number | undefined {
-  const left = lines.filter(line => line.x < width * 0.35 && line.x + line.width < width * 0.67);
+  const left = lines.filter(line => line.x < width * 0.35 && line.x + line.width < width * 0.8);
   if (!left.length) return;
   const top = middle(left[0]);
   const bottom = middle(left[left.length - 1]);
   const minEnd = left.reduce((end, line) => Math.min(end, line.x + line.width), width);
-  const starts: number[] = [];
+  const starts: Line[] = [];
   for (const line of lines) {
-    if (line.x < width * 0.38 || line.x > width * 0.68 || line.x < minEnd + width * 0.01) continue;
+    if (line.x < width * 0.3 || line.x > width * 0.8 || line.x < minEnd + width * 0.01) continue;
     const y = middle(line);
-    if (top - line.height <= y && y <= bottom + line.height) starts.push(line.x);
+    if (top - line.height <= y && y <= bottom + line.height) starts.push(line);
   }
   if (!starts.length) return;
-  starts.sort((a, b) => a - b);
-  // Allow a hanging indent to the left of the usual right column margin.
-  return starts[Math.floor(starts.length / 4)] - width * 0.01;
+  // A narrow sidebar can start well beyond two thirds of the page. Find
+  // the most consistent margin, allowing for indents. Prefer lines of text
+  // over scattered byline fragments and short cells in a selectable table.
+  const long = starts.filter(line => line.width >= width * 0.15);
+  let best = dominantMargin(long.length >= 2 ? long : starts, width);
+  for (const line of starts) {
+    if (line.x < best && best - line.x <= width * 0.03 && /^\d+[.)]$/u.test(line.text)) best = line.x;
+  }
+  return best - width * 0.01;
+}
+
+function dominantMargin(lines: Line[], width: number) {
+  const candidates = lines.map(line => line.x).sort((a, b) => a - b);
+  let best = 0, count = 0;
+  const tolerance = lines.some(l => /\p{Script=Han}/u.test(l.text)) ? 0.065 : 0.03;
+  for (let i = 0, end = 0; i < candidates.length; i++) {
+    while (end < candidates.length && candidates[end] - candidates[i] <= width * tolerance) end++;
+    if (end - i > count) {
+      count = end - i;
+      best = candidates[i];
+    }
+  }
+  return best;
+}
+
+// A second gutter needs independent support from three stacks of long
+// lines at recurring margins. Short justified fragments do not vote.
+function threeColumns(lines: Line[], width: number): number[] | undefined {
+  const substantial = lines.filter(line => line.width >= width * 0.16 && line.width < width * 0.32);
+  const groups = [[0, 0.2], [0.3, 0.45], [0.58, 0.76]].map(([min, max]) => {
+    const band = substantial.filter(line => line.x >= width * min && line.x < width * max);
+    const margin = dominantMargin(band, width);
+    return band.filter(line => Math.abs(line.x - margin) <= width * 0.03);
+  });
+  if (groups.some(group => group.length < 3)) return;
+  const top = Math.max(...groups.map(group => middle(group[0])));
+  const bottom = Math.min(...groups.map(group => middle(group[group.length - 1])));
+  if (top >= bottom) return;
+  const cuts = groups.slice(1).map(group => dominantMargin(group, width) - width * 0.01);
+  if (cuts.some((cut, i) => groups[i].filter(l => l.x + l.width <= cut).length < 3)) return;
+  return cuts;
 }
 
 /** Lines that span the gutter divide the page into independent pairs of columns. */
-export function readingOrder(lines: Line[], width: number): Line[] {
-  const split = gutter(lines, width);
+export function readingOrder(lines: Line[], width: number, table?: Set<Line>): Line[] {
+  // A paper may switch from a narrow author column to two equal text
+  // columns below the abstract. Re-estimate only across a clear gap.
+  const bands: Line[][] = [];
+  let start = 0;
+  for (let i = 1; i < lines.length; i++) {
+    const prev = lines[i - 1], next = lines[i];
+    if (next.y - prev.y <= Math.max(prev.height, next.height) * 3.5 || !next.height) continue;
+    bands.push(lines.slice(start, i));
+    start = i;
+  }
+  if (!bands.length) return orderBand(lines, width, table);
+  bands.push(lines.slice(start));
+  const margins = bands.map(band => {
+    const substantial = band.filter(l => !table?.has(l) && l.width >= width * 0.15);
+    const edge = gutter(substantial, width);
+    if (edge && substantial.filter(l => l.x >= edge).length >= 3 &&
+        substantial.filter(l => l.x + l.width <= edge).length >= 3) return edge;
+  }).filter((edge): edge is number => edge !== undefined);
+  if (margins.some(edge => Math.abs(edge - margins[0]) > width * 0.07)) {
+    return bands.flatMap(band => orderBand(band, width, table));
+  }
+  return orderBand(lines, width, table);
+}
+
+function orderBand(lines: Line[], width: number, table?: Set<Line>): Line[] {
+  const prose = table?.size ? lines.filter(line => !table.has(line)) : lines;
+  const cuts = threeColumns(prose, width);
+  const split = cuts?.[0] ?? gutter(prose, width);
   if (split === undefined) return lines;
   const result: Line[] = [];
+  const centre: Line[] = [];
   const right: Line[] = [];
+  function flush() {
+    for (const pending of centre) result.push(pending);
+    centre.length = 0;
+    for (const pending of right) result.push(pending);
+    right.length = 0;
+  }
   for (const line of lines) {
-    if (line.x >= split) {
+    const previous = result.at(-1);
+    // A spanning line can have a separate trailing fragment on its baseline.
+    if (table?.has(line)) {
+      flush();
+      result.push(line);
+    } else if (line.x >= split && previous?.column === 'full' &&
+        Math.abs(middle(line) - middle(previous)) < line.height * 0.4) {
+      result.push(line);
+    } else if (cuts && line.x >= split && line.x + line.width <= cuts[1]) {
+      line.column = 'middle';
+      centre.push(line);
+    } else if (line.x >= (cuts?.[1] ?? split) ||
+        (!cuts && line.x >= split - width * 0.05 && line.x + line.width > split + width * 0.08)) {
       line.column = 'right';
       right.push(line);
     } else if (line.x + line.width <= split) {
       line.column = 'left';
       result.push(line);
     } else {
-      for (const pending of right) result.push(pending);
-      right.length = 0;
+      flush();
       result.push(line);
     }
   }
-  return result.concat(right);
+  flush();
+  return result;
 }

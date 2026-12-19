@@ -8,13 +8,14 @@ import { type Line, pageLines, readingOrder } from './pdf-layout-order';
 
 interface ReadingLine extends SpokenLine {
   role: PdfLayout['blocks'][number]['role'];
+  wrappedTitle?: boolean;
 }
 
 const LIST = /^(?:[•◦▪‣]|\d{1,3}[.)])\s+/u;
 
 function lineRole(line: Line, body: number, titles: Set<string>): ReadingLine['role'] {
   if (CAPTION.test(line.text)) return 'other';
-  if (titles.has(line.text.toLowerCase()) || (body && line.height > body * 1.2)) return 'heading';
+  if (titles.has(line.text.toLowerCase()) || (body && !line.citations?.length && line.height > body * 1.35)) return 'heading';
   if (/^(?:abstract|introduction|methods|results|discussion|conclusions?|摘要|引言|结论)$/iu.test(line.text)) {
     return 'heading';
   }
@@ -22,15 +23,25 @@ function lineRole(line: Line, body: number, titles: Set<string>): ReadingLine['r
 }
 
 function sameParagraph(a: ReadingLine, b: ReadingLine): boolean {
-  if (a.role === 'heading' || b.role !== 'paragraph' || LIST.test(b.text)) return false;
+  if (a.wrappedTitle || (a.byline && b.byline && a.page === b.page)) return true;
+  if (a.role === 'heading' || b.role !== 'paragraph') return false;
+  if (LIST.test(b.text) && !(/^[0-9]+\)/u.test(b.text) && a.text.lastIndexOf('(') > a.text.lastIndexOf(')'))) return false;
   const midSentence = endsMidSentence(a.text);
   // Only moving from left to right resets the margins within a page. A line
   // that spans both columns (often the title) introduces a separate Block.
   if (a.page !== b.page) return b.page === a.page + 1 && midSentence && a.role === 'paragraph';
-  if (a.column !== b.column) return a.column === 'left' && b.column === 'right' && midSentence && a.role === 'paragraph';
+  if (a.column === 'full' && b.column === 'left' && midSentence && continuesSentence(b.text) &&
+      b.y - a.y <= Math.max(a.height, b.height) * 2 && Math.abs(b.x - a.x) < b.height) return true;
+  if (a.column !== b.column) {
+    const forward = (a.column === 'left' && b.column === 'middle') ||
+      ((a.column === 'left' || a.column === 'middle') && b.column === 'right');
+    return forward && midSentence && a.role === 'paragraph';
+  }
   if (!a.height || !b.height) return midSentence;
   const height = Math.max(a.height, b.height);
   const advance = b.y - a.y;
+  if (Math.abs(advance) < height * 0.4 && b.x >= a.x + a.width - 1 &&
+      b.x - a.x - a.width < height * 1.5) return true;
   if (advance < height * 0.4 || advance > height * 2) return false;
   if (b.x - a.x > height * 0.85 && !(midSentence && continuesSentence(b.text))) return false;
   if (midSentence) return true;
@@ -43,12 +54,24 @@ const CJK_END = /[\p{Script=Han}\u3040-\u30ff，。、；：！？「『（]$/u;
 const CJK_START = /^[\p{Script=Han}\u3040-\u30ff，。、；：！？」』）]/u;
 
 function separator(a: string, b: string): string {
+  if (/https?:\/\/\S+\/$/u.test(a)) return '';
   if (/[-‐‑]$/u.test(a) || /^[,.;:!?%)\]]/u.test(b)) return '';
   if (CJK_END.test(a) && CJK_START.test(b)) return '';
   return ' ';
 }
 
-function append(layout: PdfLayout, line: ReadingLine, previous?: ReadingLine): number {
+// Keep an attested compound across a printed wrap. A discretionary
+// hyphen is removed unless the spelling or a hyphenated prefix supports it.
+function keepHyphen(a: string, b: string, compounds: Set<string>): boolean {
+  const left = a.match(/(\p{L}+)[-‐]$/u)?.[1].toLowerCase();
+  const right = b.match(/^\p{L}+/u)?.[0].toLowerCase();
+  if (!left || !right) return false;
+  return compounds.has(left + '-' + right) || (left === 'ex' && compounds.has('non-' + right)) ||
+    /^(?:self|alpha|beta|gamma)$/u.test(left) ||
+    (/^(?:non|multi)$/u.test(left) && right.length >= 5);
+}
+
+function append(layout: PdfLayout, line: ReadingLine, compounds: Set<string>, previous?: ReadingLine): number {
   if (!previous || !sameParagraph(previous, line)) {
     const first = line.runs[0];
     layout.blocks.push({
@@ -64,7 +87,8 @@ function append(layout: PdfLayout, line: ReadingLine, previous?: ReadingLine): n
   const pages = layout.pages[index];
   if (pages[pages.length - 1] !== line.page) pages.push(line.page);
   if (previous && block.text) {
-    if (/\p{L}[-‐]$/u.test(previous.text) && /^\p{Ll}/u.test(line.text)) {
+    if (/\p{L}[-‐]$/u.test(previous.text) && /^\p{Ll}/u.test(line.text) &&
+        !keepHyphen(previous.text, line.text, compounds)) {
       // A printed line-break hyphen has no character in the joined word.
       block.text = block.text.slice(0, -1);
       const last = runs[runs.length - 1];
@@ -86,9 +110,17 @@ interface Destination {
   block: number;
 }
 
+function inlineTitle(text: string): string | undefined {
+  return /^(.+?)[.:]\s/u.exec(text)?.[1];
+}
+
 function outlineBlock(lines: Destination[], title: string, y?: number): number | undefined {
   // Matching the actual heading distinguishes columns at the same height.
-  const matches = lines.filter(({ line }) => line.text.toLowerCase() === title);
+  const matches = lines.filter(({ line }, i) => {
+    const text = line.text.toLowerCase();
+    return text === title || inlineTitle(text) === title ||
+      (title.startsWith(text + ' ') && text + ' ' + lines[i + 1]?.line.text.toLowerCase() === title);
+  });
   const candidates = matches.length ? matches : lines;
   if (y === undefined) return candidates[0]?.block;
   let best: Destination | undefined;
@@ -98,14 +130,28 @@ function outlineBlock(lines: Destination[], title: string, y?: number): number |
   return best?.block;
 }
 
+function documentCompounds(source: PdfSource): Set<string> {
+  const compounds = new Set<string>();
+  for (const page of source.pages) {
+    for (const match of page.text.matchAll(/\p{L}+(?:-\p{L}+)*/gu)) {
+      if (!match[0].includes('-')) continue;
+      const parts = match[0].toLowerCase().split('-');
+      for (let i = 1; i < parts.length; i++) compounds.add(parts[i - 1] + '-' + parts[i]);
+    }
+  }
+  return compounds;
+}
+
 /** Build the one Block sequence used by both Reading and Download (ADR 0103). */
 export function buildPdfLayout(source: PdfSource): PdfLayout {
   const anchors = new Map<string, number>();
   const layout: PdfLayout = {
     source, language: source.language?.trim() || 'en', blocks: [], anchors, pages: [], runs: [],
   };
+  const silentHeadings = new Map<string, PdfRange>();
   const outlines = source.pages.map(() => new Map<number, string>());
-  source.outline.forEach(({ page, title }, i) => outlines[page]?.set(i, title.trim().toLowerCase()));
+  source.outline.forEach(({ page, title }, i) => outlines[page]?.set(i, title.trim().replace(/[\s\u0080-\u009f]+/gu, ' ').toLowerCase()));
+  const compounds = documentCompounds(source);
   const inMargin = runningMargins(source);
   const inBibliography = bibliography(source);
   let previous: ReadingLine | undefined;
@@ -115,19 +161,62 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
     const lines = withoutTablesAndEquations(visible);
     const body = bodyHeight(lines, data);
     const ordered = withoutFootnotes(readingOrder(lines, data.width), data, body);
+    // A table floated to the top of a page can interrupt a sentence from
+    // the previous page. Read its caption after the continuation.
+    const first = ordered.findIndex(line => !/^table\s*\d/iu.test(line.text));
+    if (first > 0 && previous && endsMidSentence(previous.text) && continuesSentence(ordered[first].text)) {
+      let end = first;
+      while (end < ordered.length && endsMidSentence(ordered[end].text)) end++;
+      if (end < ordered.length) {
+        const captions = ordered.splice(0, first);
+        ordered.splice(end + 1 - first, 0, ...captions);
+      }
+    }
     const destinations: Destination[] = [];
     for (const [index, line] of ordered.entries()) {
-      const role = lineRole(line, body, titles);
-      if (inBibliography(line, role === 'heading', ordered[index + 1])) continue;
-      const spoken = spokenLine(line);
+      const following = ordered[index + 1];
+      // A drop capital encloses the next line vertically. Its bounding
+      // box is neither a heading nor the line height for paragraph joins.
+      const dropCap = following && body && line.height > body * 2 && line.column === following.column &&
+        following.y > line.y && following.y < line.y + line.height && following.x > line.x &&
+        Math.abs(line.x + line.width - following.x - following.width) < body;
+      const wrappedTitle = following && titles.has((line.text + ' ' + following.text).toLowerCase());
+      const inline = inlineTitle(line.text.toLowerCase());
+      const role = wrappedTitle ? 'heading' : dropCap ? 'paragraph' : lineRole(line, body, titles);
+      if (inBibliography(line, role === 'heading', following)) {
+        for (const [i, title] of outlines[page]) {
+          if (line.text.toLowerCase() !== title) continue;
+          silentHeadings.set('h' + i, { page, start: line.start, end: line.end });
+          anchors.set('h' + i, layout.blocks.length);
+        }
+        continue;
+      }
+      // A superscript can leave the sentence terminator alone in a second
+      // native range. Attach it only when it touches the preceding line.
+      if (previous && previous.page === page && /^[.,;:!?]+$/u.test(line.text) &&
+          Math.abs(previous.x + previous.width - line.x) < line.height * 0.5 &&
+          Math.abs(previous.y - line.y) < line.height * 0.5) {
+        const block = layout.blocks.length - 1;
+        layout.runs[block].push({ page, start: line.start, end: line.end, offset: layout.blocks[block].text.length });
+        layout.blocks[block].text += line.text;
+        previous.text += line.text;
+        continue;
+      }
+      const spoken = spokenLine(line, data);
       if (!spoken) continue;
-      const next = { ...spoken, role };
-      const block = append(layout, next, previous);
+      const next = { ...spoken, role, wrappedTitle };
+      if (dropCap) {
+        next.height = body;
+        next.y = following.y - body * 1.25;
+        next.x = following.x;
+      }
+      const block = append(layout, next, compounds, inline && titles.has(inline) ? undefined : previous);
       destinations.push({ line, block });
       previous = next;
     }
     if (destinations.length) anchors.set('p' + page, destinations[0].block);
     for (const [i, title] of outlines[page]) {
+      if (silentHeadings.has('h' + i)) continue;
       const block = outlineBlock(destinations, title, source.outline[i].y);
       if (block !== undefined) anchors.set('h' + i, block);
     }
@@ -142,6 +231,7 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
   source.outline.forEach(({ page }, i) => {
     if (!anchors.has('h' + i)) anchors.set('h' + i, anchors.get('p' + page) ?? layout.blocks.length);
   });
+  if (silentHeadings.size) layout.silentHeadings = silentHeadings;
   return layout;
 }
 

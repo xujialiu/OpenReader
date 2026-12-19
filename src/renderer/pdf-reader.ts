@@ -1,6 +1,6 @@
 import type { PdfLayout, PdfRange } from '../core/document/pdf';
 import { pdfHit, pdfRanges } from '../core/document/pdf-layout';
-import { intersects, measurePdfHighlight, passageFor, selectionOrder, selectionRanges, selectionText } from '../core/document/pdf-passage';
+import { intersects, measurePdfHighlight, passageFor, selectionOrder, selectionRanges, matchesSelection } from '../core/document/pdf-passage';
 import { pdfLocator } from '../core/document/pdf-position';
 import { HIGHLIGHT_PALETTE, type HighlightPaintMark } from '../core/document/saved-highlight';
 import type { Utterance } from '../core/segmenter';
@@ -168,7 +168,7 @@ export class PdfReader {
     this.changed?.(page);
     const anchor = this.layout.anchors.get(fragment);
     if (outline && anchor !== undefined) {
-      const line = pdfRanges(this.layout, anchor, 0, 1)[0];
+      const line = this.layout.silentHeadings?.get(fragment) ?? pdfRanges(this.layout, anchor, 0, 1)[0];
       if (line?.page === page) ranges.push(line);
     }
     this.command({ kind: 'go', page, ranges });
@@ -212,7 +212,7 @@ export class PdfReader {
         if (!layout) break;
         this.marks = m.marks.flatMap(mark => {
           const ranges = selectionRanges(mark.cfi);
-          return ranges.length && selectionText(layout.source, ranges) === mark.text ? [{ ...mark, ranges }] : [];
+          return ranges.length && matchesSelection(layout.source, ranges, mark.text) ? [{ ...mark, ranges }] : [];
         });
         this.command({ kind: 'marks', marks: this.marks.map(({ id, ranges, colour, hasNote }) =>
           ({ id, ranges, colour: HIGHLIGHT_PALETTE[colour], hasNote })) });

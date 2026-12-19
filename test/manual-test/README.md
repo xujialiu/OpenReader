@@ -99,6 +99,8 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- **Verify PDF probes after a Hermes exception (#626).** A missing `global` in a CDP expression opened a Debug overlay over Contents. Use `globalThis`, verify the installed probe value before reading it and dismiss the overlay before repeating the gesture. An outside touch left the Contents sheet partly open. Swipe its handle down and check the Reader tree before a sentence tap.
+
 - **Check PDF selection before touching Highlight (#624).** A drag into unrelated lines can overlap an existing Saved Highlight. Opening Highlight then showed that older Note and left its record unchanged. Repeat on an unmarked fixture and compare the drawer, saved text and range. A multiword selection can immediately invoke Translate. Block the configured lookup endpoint in the Debug harness first and restore fetch afterwards.
 - **Trace a PDF handoff through Preview (#624).** On iOS 27 a file URL opened Preview by default. Use its Share sheet to choose OpenReader and check the actual receiver. For a known duplicate verify the title and Location, then use Open existing document.
 

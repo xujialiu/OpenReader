@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { PdfLayout, PdfPage, PdfSource } from '../../../src/core/document/pdf';
 import { buildPdfLayout, pdfHit, pdfPages, pdfRanges } from '../../../src/core/document/pdf-layout';
+import { selectionOrder, selectionText } from '../../../src/core/document/pdf-passage';
 import { segmentNarration } from '../../../src/core/segmenter/sentencex';
 
 type Row = [text: string, y: number, x?: number, width?: number, height?: number];
@@ -182,6 +183,243 @@ describe('PDF Reading order (#624)', () => {
     const layout = read({ ...page(), text: '  Words on a\r\nscan.  ' });
     expect(layout.blocks[0]).toMatchObject({ text: 'Words on a scan.', cfi: 'pdf:1:0:2' });
     checkMapping(layout);
+  });
+});
+
+describe('Journal PDF Reading (#626)', () => {
+  it('finishes a wide abstract before the narrower, more closely spaced sidebar', () => {
+    const paper = page(
+      ['Journal title', 80, 44, 500, 22],
+      ['A short byline', 115, 44, 193], ['with names', 115, 248, 175], ['and more', 115, 435, 48],
+      ['Abstract', 290, 44, 35, 9],
+      ['1234567890():,;', 300, 7, 4, 34],
+      ['We measured early', 304, 44, 365, 9],
+      ['childhood exposure to sec-', 318, 44, 365, 8],
+      ['ondhand smoke.', 332, 44, 160, 8],
+      ['Plain Language Summary', 291, 420, 104, 9],
+      ['How much smoke', 303, 420, 132, 8],
+      ['do people inhale?', 315, 420, 132, 8],
+    );
+    const layout = read(paper);
+    expect(narration(layout).map(u => u.text).join(' ')).toBe(
+      'Journal title A short byline with names and more Abstract We measured early childhood exposure to secondhand smoke. Plain Language Summary How much smoke do people inhale?',
+    );
+    expect(selectionText(layout.source, selectionOrder(layout.source)[0])).toContain(
+      'early\nchildhood exposure to sec-\nondhand smoke.\nPlain Language Summary',
+    );
+    checkMapping(layout);
+  });
+
+  it('restores measured word spaces and a collapsed double letter without shifting original offsets', () => {
+    const p = page(['An unusualywidegap followed.', 100]);
+    p.insertions = [
+      { at: 10, text: 'l' }, { at: 11, text: ' ' }, { at: 15, text: ' ' },
+    ];
+    const layout = read(p);
+    expect(narration(layout)[0].text).toBe('An unusually wide gap followed.');
+    expect(selectionText(layout.source, [{ page: 0, start: 3, end: 18 }])).toBe('unusually wide gap');
+    expect(pdfHit(layout, 0, 15)).toEqual({ block: 0, offset: 18 });
+    expect(pdfRanges(layout, 0, 18, 21)).toEqual([{ page: 0, start: 15, end: 18 }]);
+  });
+
+  it('joins around a drop capital, closing parenthesis and printed compound hyphens', () => {
+    const p = page(
+      ['Education in early childhood', 41, 44, 248, 45],
+      ['included groups (1, 2 or over', 59, 65, 227, 11],
+      ['10) for a school-', 71, 65, 227, 9],
+      ['based study with self-', 82, 44, 248, 9],
+      ['reported inter-', 93, 44, 248, 9],
+      ['national results.', 104, 44, 110, 9],
+      ['Other school-based studies agreed.', 140, 44, 248, 9],
+      ['For ex-', 175, 44, 248, 9], ['ample, multiple courses.', 186, 44, 248, 9],
+    );
+    const layout = read(p);
+    expect(narration(layout).map(u => u.text)).toEqual([
+      'Education in early childhood included groups (1, 2 or over 10) for a school-based study with self-reported international results.',
+      'Other school-based studies agreed.', 'For example, multiple courses.',
+    ]);
+    checkMapping(layout);
+  });
+
+  it('keeps hanging reference numbers in their own column for selection', () => {
+    const p = page(
+      ['1.', 50, 44, 9, 7], ['First entry', 50, 58, 232, 7],
+      ['3.', 50, 304, 9, 7], ['Third entry', 50, 318, 232, 7],
+      ['continues.', 59, 58, 180, 8], ['also continues.', 59, 318, 197, 8],
+      ['2.', 68, 44, 9, 7], ['Second entry.', 68, 58, 201, 7],
+    );
+    const source = { pages: [p], outline: [] };
+    expect(selectionText(source, selectionOrder(source)[0]).split('\n')).toEqual([
+      '1.', 'First entry', 'continues.', '2.', 'Second entry.', '3.', 'Third entry', 'also continues.',
+    ]);
+  });
+
+  it('finds a wrapped title and inline outline entries without assigning prose to References', () => {
+    const p = page(
+      ['Journal', 42], ['An article about', 110, 42, 498, 21], ['reading', 135, 42, 340, 21],
+      ['Introduction ends.', 181], ['Sampling. We recruited', 196], ['two groups.', 210],
+      ['References', 245], ['1. Another report.', 261],
+    );
+    const layout = buildPdfLayout({
+      pages: [p], outline: ['An article about reading', 'Sampling', 'References'].map(title => ({ title, page: 0, depth: 0 })),
+    });
+    expect(layout.blocks[layout.anchors.get('h0')!].text).toBe('An article about reading');
+    expect(layout.blocks[layout.anchors.get('h1')!].text).toBe('Sampling. We recruited two groups.');
+    expect(layout.anchors.get('h2')).toBe(layout.blocks.length);
+    expect(layout.silentHeadings?.get('h2')?.start).toBe(p.text.indexOf('References'));
+  });
+
+  it('keeps authors but leaves the numbered affiliations and email out of speech', () => {
+    const p = page(
+      ['A paper', 100, 40, 500, 21],
+      ['Anne Brown1,2, Jamie Jones1, Pat Chen2', 158, 40, 500, 13],
+      ['Abstract', 250], ['The story.', 280],
+      ['1 First institution. 2 Second institution.', 698, 40, 500, 11],
+      ['Correspondence details.', 712, 40, 230, 11],
+    );
+    const layout = read(p);
+    expect(narration(layout).map(u => u.text).join(' ')).toBe('A paper Anne Brown, Jamie Jones, Pat Chen Abstract The story.');
+    expect(selectionText(layout.source, selectionOrder(layout.source)[0])).toContain('Brown1,2');
+    checkMapping(layout);
+  });
+
+  it('groups three established margins without alternating the middle and last columns (#632)', () => {
+    const layout = read(page(
+      ['Study design', 50],
+      ['First', 80, 44, 45], ['sentence', 80, 99, 104],
+      ['begins in', 92, 44, 158], ['column one.', 104, 44, 158], ['It continues', 116, 44, 158],
+      ['into column two.', 80, 220, 158], ['A further', 92, 220, 158], ['sentence goes', 104, 220, 158],
+      ['into column three.', 80, 393, 158], ['We finish', 92, 393, 158], ['here.', 104, 393, 158],
+    ));
+    expect(narration(layout).map(u => u.text).join(' ')).toBe(
+      'Study design First sentence begins in column one. It continues into column two. A further sentence goes into column three. We finish here.',
+    );
+    checkMapping(layout);
+  });
+
+  it('omits repeated vertical margin notices while retaining interior vertical text (#633)', () => {
+    const pages = [1, 2].map(n => page(
+      ['Body ' + n + '.', 105], ['Manuscript copy', 85, 20, 12, 568],
+      ['Interior label.', 245, 220, 12, 102], ['Downloaded from https://example.org', 25, 580, 6, 744],
+    ));
+    expect(narration(read(...pages)).map(u => u.text)).toEqual([
+      'Body 1.', 'Interior label.', 'Body 2.', 'Interior label.',
+    ]);
+  });
+
+  it('recognises aligned intervals above a bottom caption without cutting ordinary data in prose (#628)', () => {
+    const p = page(
+      ['No events', 50, 290, 50, 10], ['Events', 50, 355, 44, 10], ['P', 50, 428, 24, 10],
+      ['Age, years', 64, 159, 50, 9], ['52.93 (8.89)', 64, 299, 34, 9],
+      ['61.45 (11.72)', 64, 368, 36, 9], ['< 0.001', 64, 428, 21, 9],
+      ['BMI', 76, 159, 50, 9], ['23.5 (3.4)', 76, 299, 35, 9],
+      ['24.6 (3.9)', 76, 368, 35, 9], ['0.03', 76, 428, 21, 9],
+      ['Table 1. Main characteristics.', 96, 159, 364, 10],
+      ['The study involved 30 adults.', 130, 159, 357, 10],
+    );
+    expect(narration(read(p)).map(u => u.text).join(' ')).toBe('Table 1. Main characteristics. The study involved 30 adults.');
+  });
+
+  it('resumes at separate figure plates after a reference list (#634)', () => {
+    const layout = read(
+      page(['References', 180], ['1. A study.', 211]),
+      page(['2. Another paper.', 200]),
+      page(['Figure 1.', 490], ['A view of the subject.', 505]),
+    );
+    expect(narration(layout).map(u => u.text).join(' ')).toBe('Figure 1. A view of the subject.');
+  });
+
+  it('keeps a short line with a distorted left edge in the right column (#635)', () => {
+    const layout = read(page(
+      ['左栏开始。', 120, 48, 240], ['左栏继续。', 138, 48, 240], ['左栏结束。', 156, 48, 240],
+      ['右栏开始。', 120, 310, 240], ['图片说明。', 136, 290, 125, 20], ['右栏结束。', 156, 310, 240],
+    ));
+    expect(layout.blocks.map(b => b.text).join('')).toBe('左栏开始。左栏继续。左栏结束。右栏开始。图片说明。右栏结束。');
+  });
+
+  it('re-estimates the gutter below a wide gap when both column widths change (#626)', () => {
+    const rows: Row[] = [];
+    for (const [start, x] of [[90, 204], [290, 310]]) {
+      for (let i = 0; i < 4; i++) {
+        rows.push(['Left ' + start + i + '.', start + i * 14, 48, x - 62]);
+        rows.push(['Right ' + start + i + '.', start + i * 14, x, 555 - x]);
+      }
+    }
+    const layout = read(page(...rows));
+    expect(narration(layout).map(u => u.text)).toEqual([
+      'Left 900.', 'Left 901.', 'Left 902.', 'Left 903.', 'Right 900.', 'Right 901.', 'Right 902.', 'Right 903.',
+      'Left 2900.', 'Left 2901.', 'Left 2902.', 'Left 2903.', 'Right 2900.', 'Right 2901.', 'Right 2902.', 'Right 2903.',
+    ]);
+  });
+
+  it('starts with the article title but keeps DOI text outside a publisher masthead', () => {
+    const p = page(
+      ['ARTICLE', 84, 44, 70], ['https://doi.org/10.1234/example', 104, 44, 166],
+      ['OPEN', 104, 234, 40], ['Study title', 125, 44, 470, 23],
+      ['The full text is available.', 202], ['https://doi.org/10.1234/example', 222],
+    );
+    expect(narration(read(p)).map(u => u.text).join(' ')).toBe(
+      'Study title The full text is available. https://doi.org/10.1234/example',
+    );
+  });
+
+  it('keeps linked superscripts out of prose and retains punctuation split off by PDFKit', () => {
+    const p = page(
+      ['A measured increase', 110, 40, 240, 9],
+      ['persisted1–3 at 20 mg in 2024', 120, 40, 240, 11.6],
+      ['and reached 5 m² in group B2', 133, 40, 240, 9],
+      ['after follow-up10', 142, 40, 116, 10.7], ['.', 144, 156, 2, 9],
+      ['The next sentence.', 155, 50, 190, 9],
+    );
+    p.lines[1].citations = [{ start: p.text.indexOf('1–3'), end: p.text.indexOf('1–3') + 3 }];
+    p.lines[3].citations = [{ start: p.text.indexOf('10'), end: p.text.indexOf('10') + 2 }];
+    const layout = read(p);
+    expect(narration(layout).map(u => u.text)).toEqual([
+      'A measured increase persisted at 20 mg in 2024 and reached 5 m² in group B2 after follow-up.',
+      'The next sentence.',
+    ]);
+    expect(pdfHit(layout, 0, p.text.indexOf('1–3'))).toBeNull();
+    expect(pdfHit(layout, 0, p.text.indexOf('.'))).not.toBeNull();
+    checkMapping(layout);
+  });
+
+  it('keeps a leading caption and skips a variable grid without interrupting the page continuation', () => {
+    const p = page(
+      ['Table 1. Outcomes.', 55, 48, 306, 8],
+      ['Control', 76, 200, 65, 10], ['Treatment', 76, 350, 90, 10], ['P values', 76, 480, 40, 10],
+      ['Measure', 88, 48, 45, 9], ['Mean (95% CI)', 88, 200, 68, 9],
+      ['Model 1', 100, 48, 30, 7], ['7.5 (1.2)', 100, 200, 44, 7], ['8 (1.5)', 100, 350, 40, 7],
+      ['<0.001', 100, 480, 30, 7],
+      ['Other measures', 110, 48, 90, 7],
+      ['Model 2', 120, 48, 30, 7], ['7.6 (1.3)', 120, 200, 44, 7], ['9 (1.7)', 120, 350, 40, 7],
+      ['Bold values indicate significance.', 136, 48, 131, 6],
+      ['and 3.6 µm, respectively.', 164, 44, 248, 9],
+      ['Other results', 175, 44, 248, 9],
+      ['follow here.', 186, 44, 140, 9],
+      ['We counted 12 people in 2024.', 164, 304, 248, 9],
+      ['They received 5 mg.', 175, 304, 150, 9],
+    );
+    const layout = read(page(['The differences were 9.8 µm', 712]), p);
+    expect(narration(layout).map(u => u.text).join(' ')).toBe(
+      'The differences were 9.8 µm and 3.6 µm, respectively. Table 1. Outcomes. Other results follow here. We counted 12 people in 2024. They received 5 mg.',
+    );
+    expect(pdfHit(layout, 1, p.text.indexOf('Model 1'))).toBeNull();
+    expect(selectionText(layout.source, selectionOrder(layout.source)[1])).toContain('Model 1\n7.5 (1.2)\n8 (1.5)\n<0.001\nOther measures');
+    checkMapping(layout);
+  });
+
+  it('keeps a slightly taller reference line inside the bibliography until the next section', () => {
+    const layout = read(
+      page(['References', 520], ['1. Author, A. A report.', 536]),
+      page(
+        ['2. Author, B. Another report.', 50, 48, 220, 6.7],
+        ['20, 200–209 (2023).', 60, 48, 220, 8.1],
+        ['3. A further work.', 70, 48, 220, 6.7],
+        ['Acknowledgements', 94, 48, 220, 8.6],
+        ['Thank you.', 107, 48, 220, 6.7],
+      ),
+    );
+    expect(narration(layout).map(u => u.text).join(' ')).toBe('Acknowledgements Thank you.');
   });
 });
 

@@ -61,9 +61,15 @@ enum ReaderPdfSource {
     let text, label: String
     let width, height: CGFloat
     let lines: [Line]
+    let insertions: [PdfInsertion]?
+  }
+
+  private struct Citation: Encodable {
+    let start, end: Int
   }
 
   private struct Line: Encodable {
+    var citations: [Citation]?
     let start, end: Int
     let x, y, width, height: CGFloat
     var bounds: CGRect { CGRect(x: x, y: y, width: width, height: height) }
@@ -88,7 +94,8 @@ enum ReaderPdfSource {
         let range = NSRange(location: 0, length: text.utf16.count)
         return Page(text: text, label: page.label ?? String(index + 1),
                     width: crop.size.width, height: crop.size.height,
-                    lines: lines(on: page, crop: crop, text: text, range: range))
+                    lines: readingLines(on: page, crop: crop, text: text, range: range),
+                    insertions: PdfSpacing.insertions(on: page, text: text))
       }
     }
     let source = Source(pages: pages, outline: outline(document), language: language(document))
@@ -136,6 +143,36 @@ enum ReaderPdfSource {
       entries.append(Entry(title: title, page: index, depth: depth, y: y >= 0 && y <= crop.size.height ? y : nil))
     }
     return entries
+  }
+
+  private static let marker = try! NSRegularExpression(pattern: #"(?<=[\p{L});])\d{1,3}(?:[,–-]\d{1,3})*(?!\d)"#)
+
+  private static func readingLines(on page: PDFPage, crop: Crop, text: String, range: NSRange) -> [Line] {
+    var result = lines(on: page, crop: crop, text: text, range: range)
+    // PDFKit includes the superscript in the height of the whole line.
+    // Its link rectangle, however, is raised and shorter. Require both
+    // the numeric suffix and a local link there, preserving ordinary units.
+    let links = page.annotations.compactMap { item -> CGRect? in
+      guard item.action is PDFActionGoTo else { return nil }
+      return item.bounds.applying(crop.transform)
+    }
+    guard !links.isEmpty else { return result }
+    for (i, line) in result.enumerated() {
+      let span = NSRange(location: line.start, length: line.end - line.start)
+      let matches = marker.matches(in: text, range: span)
+      for match in matches {
+        let first = NSRange(location: match.range.location, length: 1)
+        guard let box = page.selection(for: first)?.bounds(for: page).applying(crop.transform),
+              links.contains(where: { link in
+                link.minX <= box.midX && link.maxX >= box.midX &&
+                link.intersects(box) && link.height < box.height * 0.85 &&
+                link.maxY < box.maxY - box.height * 0.15
+              }) else { continue }
+        if result[i].citations == nil { result[i].citations = [] }
+        result[i].citations?.append(Citation(start: match.range.location, end: NSMaxRange(match.range)))
+      }
+    }
+    return result
   }
 
   private static let words = try! NSRegularExpression(pattern: #"\S+"#)

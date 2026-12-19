@@ -1,6 +1,6 @@
 import type { HighlightGroup, HighlightPaintMark, Passage } from './saved-highlight';
 import type { PdfLayout, PdfRange, PdfSource } from './pdf';
-import { runningMargins } from './pdf-layout-filter';
+import { runningMargins, selectionRows } from './pdf-layout-filter';
 import { pageLines, readingOrder } from './pdf-layout-order';
 import { pdfHit } from './pdf-layout';
 
@@ -16,7 +16,8 @@ export function selectionOrder(source: PdfSource): PdfRange[][] {
   for (const { page, title } of source.outline) titles[page]?.add(title.trim().toLowerCase());
   const result = source.pages.map((page, index) => {
     const lines = pageLines(page, index).filter(line => !margin(line, page, titles[index]));
-    return readingOrder(lines, page.width).map(({ page, start, end }) => ({ page, start, end }));
+    const ordered = selectionRows(lines);
+    return readingOrder(ordered.lines, page.width, ordered.table).map(({ page, start, end }) => ({ page, start, end }));
   });
   orders.set(source, result);
   return result;
@@ -35,14 +36,25 @@ export function selectionRanges(locator: string): PdfRange[] {
   return ranges;
 }
 
-export function selectionText(source: PdfSource, ranges: readonly PdfRange[]): string {
+export function selectionText(source: PdfSource, ranges: readonly PdfRange[], original = false): string {
   const lines: string[] = [];
   for (const { page, start, end } of ranges) {
     const text = source.pages[page]?.text;
     if (!text || start < 0 || start >= end || end > text.length) return '';
-    lines.push(text.slice(start, end));
+    let part = text.slice(start, end);
+    if (!original) {
+      for (const { at, text: extra } of (source.pages[page].insertions ?? []).slice().reverse()) {
+        if (at > start && at < end) part = part.slice(0, at - start) + extra + part.slice(at - start);
+      }
+    }
+    lines.push(part);
   }
   return lines.join('\n').trim();
+}
+
+// Marks made before spacing recovery store PDFKit's uncorrected excerpt.
+export function matchesSelection(source: PdfSource, ranges: readonly PdfRange[], text: string) {
+  return selectionText(source, ranges) === text || selectionText(source, ranges, true) === text;
 }
 
 export function passageFor(layout: PdfLayout, ranges: readonly PdfRange[]): Passage | null {
@@ -66,7 +78,7 @@ export function intersects(a: PdfRange, b: PdfRange) {
 
 export function measurePdfHighlight(layout: PdfLayout, passage: Passage, marks: readonly HighlightPaintMark[]): HighlightGroup | null {
   const ranges = selectionRanges(passage.cfi);
-  if (!ranges.length || selectionText(layout.source, ranges) !== passage.text) return null;
+  if (!ranges.length || !matchesSelection(layout.source, ranges, passage.text)) return null;
   const members: HighlightGroup['members'] = [];
   const remaining = new Set(marks);
   let grew = true;
@@ -75,7 +87,7 @@ export function measurePdfHighlight(layout: PdfLayout, passage: Passage, marks: 
     for (const mark of remaining) {
       const other = selectionRanges(mark.cfi);
       if (!other.some(r => ranges.some(s => intersects(r, s)))) continue;
-      if (selectionText(layout.source, other) !== mark.text) return null;
+      if (!matchesSelection(layout.source, other, mark.text)) return null;
       ranges.push(...other);
       members.push({ id: mark.id, cfi: mark.cfi });
       remaining.delete(mark);

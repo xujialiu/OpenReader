@@ -35,3 +35,9 @@ First-release interoperability covers independently imported PDFs on OpenReader 
 On a two-column page a drag from the lower left to the upper right yielded the native interval [232,558). The intended passage started at offset 557 and ended at 233 because the PDF interleaved groups of lines from both columns. A cross-page drag also included the page number and the next running header.
 
 Use the physical line order for the selection between the two touched characters, reversing the endpoints at composed character boundaries when needed. Exclude running matter between them. A direct selection in the margin can still use the native ranges. Keep tables, footnotes and other selectable lines outside the narration available to selection. When Saved Highlights overlap, compute the union in source coordinates and order the result by visible lines before saving it.
+
+## Printed gaps and physical locations
+
+Keep PDFKit's UTF-16 indices authoritative even when they collapse adjacent glyphs or omit word spacing. A second pass over text positioning operators can supply insertions between those indices. Accept spacing evidence only on a matching run and keep uncertain text unchanged. Each side of an insertion retains a separate source range. Selection may display the recovered text, while previously saved excerpts remain valid against their original slices. Check either form before handing the original slices to native annotation export.
+
+Use the same column boundaries for Reading and selection. Estimate recurring margins from the lines, including a possible third column, and reassess when a page changes layout across a clear gap. Keep confirmed grids in physical row order for selection. A heading excluded from speech can still have its own physical destination in Contents. Omit it from the Download chapter partition so that it cannot take ownership of nearby prose. Advance the PDF plan revision when these rules change.

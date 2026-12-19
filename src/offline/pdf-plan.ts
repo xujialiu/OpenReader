@@ -5,7 +5,7 @@ import type { Chapter, NarrationPlan } from './model';
 
 /** Raise when the PDF reading order, exclusions or coverage change. The
  * shared sentence rules have their own SEGMENTATION revision. */
-export const PDF_REVISION = 1;
+export const PDF_REVISION = 2;
 
 type Ranges = (layout: PdfLayout, block: number, start: number, end: number) => PdfRange[];
 
@@ -28,6 +28,7 @@ function contents(layout: PdfLayout) {
   layout.source.outline.forEach(({ title, page, depth }, i) => {
     parents.length = Math.min(parents.length, depth);
     const fragment = `h${i}`;
+    if (layout.silentHeadings?.has(fragment)) return;
     const block = layout.anchors.get(fragment);
     if (!title.trim() || !layout.source.pages[page] || block === undefined || !layout.blocks[block]) return;
     const row = chapter(fragment, title.trim(), parents);
