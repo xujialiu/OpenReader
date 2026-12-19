@@ -45,3 +45,11 @@ Use the same column boundaries for Reading and selection. Estimate recurring mar
 ## A change of columns on one page
 
 A body line can end at x=300 pt with the next column starting at x=312 pt, while three columns below it begin at x=72, 232 and 392 pt. A single split for the page can put the middle of the lower section through the left column above it. Measure vertical separation against the type sizes on both sides. Within a separated band, allow two lines per column to establish three overlapping stacks when another band independently establishes a different margin. A paragraph gap alone leaves the shared margin intact.
+
+## Keep physical offsets when resolving a text region
+
+Claim a page offset once. PDFKit can repeat a suffix of a line or return adjacent ranges with one character in common. Take the longest range at each start and trim covered prefixes before deriving either order. Two equal quotations at distinct positions keep both locations.
+
+A narrow table and neighbouring prose can share a baseline. Test alignment inside the table's own band. Stop when ordinary text columns resume. Keep the caption in Reading and expand the cells in row order for selection. A compact author note needs a separate run in the same column, smaller type and both institutional and contact evidence. Small print alone remains readable.
+
+A second extractor's block is evidence about layout. It cannot supply a PDFKit offset by itself. Even a unique matching block can contain the quotation twice. The [alignment experiment](https://github.com/xujialiu/OpenReader/issues/636#issuecomment-7871342507) found unmatched or ambiguous fragments on most target pages. Keep the original ranges for speech, selection and export. Skip layout processing when the page has no text. Do not run OCR.

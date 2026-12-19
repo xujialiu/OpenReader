@@ -99,6 +99,8 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- **Use complete PDF context when checking running margins (#628, #638).** A page-only replay included three extra lines. Repeating with the surrounding pages restored the expected 65 Reading lines and 121 selection ranges. A delayed Inbox receipt also left only the command in the log. Match the Library Document Id and stored bytes before retrying an import. If a MobileBuildMCP element reference has expired after a snapshot, use the reference from the latest snapshot.
+
 - **Check PDF order only after the Reader reports the loaded count (#637).** An early walk returned no Utterances at `known=0`. Repeat after the count is available. Supply the real `pdfRanges` callback to `pdfPlan` so a cross-page span has coverage. If MobileBuildMCP refuses `snapshot_ui` despite the explicit simulator ID, set the same ID in `session_set_defaults` and verify the target again.
 
 - **Check the execution plan separately from latency in a physical PDF layout benchmark (#636).** Xcode refused an Xcode-managed wildcard profile under manual signing. Automatic signing reused the development profile. The static ONNX Runtime 1.32.0 iOS framework also needed SQLite, zlib and Network at link time. Core ML rejected SAME_UPPER with ceil_mode on the published V4 MaxPool. Compare every output against the original before testing a compatible graph. ProfileComputePlan records planned device assignment but changes initialization costs. Disable it during timing and report the first call separately. Core Graphics and MuPDF rendered different margins, so an absolute x cutoff copied from the host missed a visible sidebar on the phone. Inspect the returned quadrilaterals in the phone render's own coordinates.

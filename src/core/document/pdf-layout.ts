@@ -2,9 +2,9 @@ import { continuesSentence, endsMidSentence } from '../segmenter/rejoin';
 import type { PdfLayout, PdfRange, PdfSource } from './pdf';
 import {
   bibliography, bodyHeight, CAPTION, runningMargins, type SpokenLine, spokenLine,
-  withoutFootnotes, withoutTablesAndEquations,
+  withoutFootnotes, orderedLines,
 } from './pdf-layout-filter';
-import { type Line, pageLines, readingOrder } from './pdf-layout-order';
+import { type Line, pageLines } from './pdf-layout-order';
 
 interface ReadingLine extends SpokenLine {
   role: PdfLayout['blocks'][number]['role'];
@@ -156,11 +156,12 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
   const inBibliography = bibliography(source);
   let previous: ReadingLine | undefined;
   for (const [page, data] of source.pages.entries()) {
+    if (!data.text.trim()) continue;
     const titles = new Set(outlines[page].values());
     const visible = pageLines(data, page).filter(line => !inMargin(line, data, titles));
-    const lines = withoutTablesAndEquations(visible);
+    const lines = orderedLines(visible, data);
     const body = bodyHeight(lines, data);
-    const ordered = withoutFootnotes(readingOrder(lines, data.width), data, body);
+    const ordered = withoutFootnotes(lines, data, body);
     // A table floated to the top of a page can interrupt a sentence from
     // the previous page. Read its caption after the continuation.
     const first = ordered.findIndex(line => !/^table\s*\d/iu.test(line.text));

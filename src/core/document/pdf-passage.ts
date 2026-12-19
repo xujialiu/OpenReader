@@ -1,7 +1,7 @@
 import type { HighlightGroup, HighlightPaintMark, Passage } from './saved-highlight';
 import type { PdfLayout, PdfRange, PdfSource } from './pdf';
-import { runningMargins, selectionRows } from './pdf-layout-filter';
-import { pageLines, readingOrder } from './pdf-layout-order';
+import { runningMargins, orderedLines } from './pdf-layout-filter';
+import { pageLines } from './pdf-layout-order';
 import { pdfHit } from './pdf-layout';
 
 // Selection follows the columns even for tables and footnotes excluded from
@@ -16,8 +16,7 @@ export function selectionOrder(source: PdfSource): PdfRange[][] {
   for (const { page, title } of source.outline) titles[page]?.add(title.trim().toLowerCase());
   const result = source.pages.map((page, index) => {
     const lines = pageLines(page, index).filter(line => !margin(line, page, titles[index]));
-    const ordered = selectionRows(lines);
-    return readingOrder(ordered.lines, page.width, ordered.table).map(({ page, start, end }) => ({ page, start, end }));
+    return orderedLines(lines, page, true).map(({ page, start, end }) => ({ page, start, end }));
   });
   orders.set(source, result);
   return result;

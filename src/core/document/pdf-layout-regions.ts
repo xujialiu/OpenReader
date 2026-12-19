@@ -1,0 +1,168 @@
+import type { PdfPage } from './pdf';
+import { type Line, middle } from './pdf-layout-order';
+
+export const CAPTION = /^(?:(?:fig(?:ure)?\.?|table|plate)\s*[A-Z]?\d+|[图圖表]\s*\d+|table(?:\.|\s+[IVXLCDM]+\.?)$)/iu;
+// A prose reference like "Table 3 shows ..." does not open a table.
+export function tableLabel(text: string): boolean {
+  const label = /^(?:table\s*(?:[a-z]?\d+|[ivxlcdm]+)|表\s*\d+)/iu.exec(text);
+  return label ? /^(?:$|[.:—–|]|\s+[\p{Lu}\d|])/u.test(text.slice(label[0].length)) : /^table\.$/iu.test(text);
+}
+
+// A small line is weak evidence. Identify a whole run set apart from the
+// preceding prose in its own column and look for independent note signals.
+export function authorNotes(lines: Line[], page: PdfPage, body: number): Set<Line> {
+  const excluded = new Set<Line>();
+  if (!body) return excluded;
+  for (let i = 1; i < lines.length; i++) {
+    const first = lines[i];
+    const prev = lines[i - 1];
+    const usual = Math.max(body, Math.min(prev.height, body * 1.3));
+    if (first.column !== prev.column || first.y < page.height * 0.5 ||
+        first.y - prev.y < usual * 2 || !first.height || first.height > usual * 0.91 ||
+        !/^(?:from\s+(?:the\s+)?[*†‡§]|[*†‡§]\s*\p{L}|\d{1,2}\s+\p{Lu})/iu.test(first.text)) continue;
+
+    let end = i;
+    while (end < lines.length) {
+      const line = lines[end];
+      if (line.column !== first.column || CAPTION.test(line.text) ||
+          line.height > usual * 0.98 || (end > i && line.y - lines[end - 1].y > usual * 2.2)) break;
+      end++;
+    }
+    const group = lines.slice(i, end);
+    const text = group.map(l => l.text).join(' ');
+    const institution = /\b(?:department|university|institute|hospital|faculty|school of)\b/iu.test(text);
+    const contact = /\b(?:reprint requests|correspondence|e-?mail)\b|\S@\S/iu.test(text);
+    if (group.length >= 3 && institution && contact) {
+      for (const line of group) excluded.add(line);
+      i = end - 1;
+    }
+  }
+  return excluded;
+}
+
+export interface TableRegion {
+  anchor: Line;
+  cells: Line[];
+  description: Line[];
+}
+
+export function sidewaysTables(lines: Line[]): TableRegion[] {
+  const vertical = lines.filter(l => l.width > 0 && l.height >= 2 * l.width)
+    .sort((a, b) => a.x - b.x || b.y - a.y);
+  const regions: TableRegion[] = [];
+  for (let i = 0; i < vertical.length; i++) {
+    const anchor = vertical[i];
+    if (!tableLabel(anchor.text)) continue;
+    // The caption and the grid run bottom-to-top along the page. The
+    // last line in the grid can be separated from the next rotated label.
+    const cells: Line[] = [];
+    const description: Line[] = [];
+    for (let j = i + 1; j < vertical.length; j++) {
+      const line = vertical[j];
+      if (line.x - vertical[j - 1].x > 4 * anchor.width || CAPTION.test(line.text)) break;
+      const offset = line.x - anchor.x;
+      const continuation = offset < anchor.width * 1.6 && !cells.length &&
+        anchor.text.length <= 12 && line.text.length > 30 && !/\d[.,]\d/u.test(line.text);
+      if (offset < anchor.width / 2 || continuation) description.push(line);
+      else cells.push(line);
+    }
+    if (cells.length >= 4 && cells.filter(l => /\d[.,]\d/u.test(l.text)).length >= 2) {
+      regions.push({ anchor, cells, description });
+      i += cells.length + description.length;
+    }
+  }
+  return regions;
+}
+
+// A table may be narrower than the text columns around it. Use the next
+// prose margin to bound a side table, keeping neighbouring paragraphs out
+// of the evidence for a grid.
+function tableBand(rows: Line[][], index: number, title: Line, width: number) {
+  const left = title.x < width * 0.3 ? 0 : Math.min(width * 0.5, title.x - title.height * 2);
+  let right = width;
+  if (title.x + title.width < width * 0.5) {
+    const adjacent = rows.slice(index, index + 6).flat()
+      .filter(l => l.x > width * 0.48 && l.width > width * 0.22 && l.text.length > 32);
+    if (adjacent.length >= 2 && adjacent[0].y - title.y < title.height * 2) right = width * 0.5;
+  }
+  return (line: Line) => line.x >= left && line.x + line.width / 2 < right;
+}
+
+function gridRow(row: Line[], previous: Line[], tolerance: number): boolean {
+  if (row.length < 2) return false;
+  const aligned = previous.length > 1 && Math.abs(row[0].x - previous[0].x) < tolerance &&
+    Math.abs(row[1].x - previous[1].x) < tolerance;
+  const value = row.some(l => l.text.length < 35 && /\d/u.test(l.text) &&
+    (l.text.match(/\p{L}/gu)?.length ?? 0) < 5);
+  if (value && (row.length >= 3 || aligned)) return true;
+  return (aligned || row.length >= 3) &&
+    row.every(l => l.text.length <= 50 && !/[.!?。]$/u.test(l.text));
+}
+
+function belowCaption(rows: Line[][], index: number, title: Line, width: number): TableRegion | undefined {
+  const inside = tableBand(rows, index, title, width);
+  const start = rows[index].filter(inside);
+  if (start[0] !== title) return;
+  if (title.text.length > 15 && start.slice(1).some(l => l.text.length > 24)) return;
+  let anchor = start.at(-1)!;
+  let last = 0, support = 0, unsupported = 0;
+  let lastY = middle(title);
+  let previous: Line[] = [];
+  const cells: Line[] = [];
+  for (let i = index + 1; i < rows.length; i++) {
+    const row = rows[i].filter(inside);
+    if (!row.length) continue;
+    const [first] = row;
+    const y = middle(first);
+    // A side table can give way to two ordinary columns with matching
+    // baselines. Do not let that later alignment extend a confirmed grid.
+    const gap = support >= 2 ? Math.max(title.height, first.height) * 2.5 : title.height * 4;
+    if (row.some(l => CAPTION.test(l.text)) || y - lastY > gap) break;
+    if (row.filter(l => l.width > width * 0.22 && l.text.length > 24).length >= 2) break;
+    lastY = y;
+    // Wrapped caption lines precede the first header row.
+    const aligned = Math.abs(first.x - title.x) < title.height ||
+      Math.abs(first.x + first.width / 2 - title.x - title.width / 2) < title.height;
+    if (!cells.length && row.length === 1 && aligned && y - middle(anchor) < title.height * 1.75 &&
+        (first.height >= title.height * 0.9 || (first.height >= title.height * 0.8 && /[.。]$/u.test(first.text)))) {
+      anchor = first;
+      continue;
+    }
+    // A single long header can span several columns. Broad lines of
+    // prose with scattered short fragments must not be read as cells.
+    const spanningHeader = !support && row.length >= 3 && row.filter(l => l.width < width * 0.22).length >= 2;
+    const wideProse = row.some(l => l.text.length > 55 ||
+      (l.width >= width * 0.32 && l.height < title.height * 2 && /\p{L}/u.test(l.text)));
+    if (wideProse && !spanningHeader) break;
+    if (gridRow(row, previous, title.height * 2)) {
+      support++;
+      last = cells.length + row.length;
+      unsupported = 0;
+    } else if (previous.length && row.length === 1 &&
+        previous.slice(1).some(l => Math.abs(l.x - first.x) < title.height)) {
+      // Wrapped cells retain the data column's margin.
+      if (support >= 2) last = cells.length + 1;
+    } else if (++unsupported > 6) break;
+    if (row.length > 1) previous = row;
+    cells.push(...row);
+  }
+  if (support < 2) return;
+  return { anchor, cells: cells.slice(0, last), description: [] };
+}
+
+export function tableRegions(rows: Line[][], width: number): TableRegion[] {
+  const regions: TableRegion[] = [];
+  const used = new Set<Line>();
+  for (const [i, row] of rows.entries()) {
+    for (const title of row) {
+      if (used.has(title) || !title.height || !tableLabel(title.text)) continue;
+      const region = belowCaption(rows, i, title, width);
+      if (region && !used.has(region.anchor) && !region.cells.some(l => used.has(l))) {
+        used.add(region.anchor);
+        for (const cell of region.cells) used.add(cell);
+        regions.push(region);
+      }
+    }
+  }
+  return regions;
+}

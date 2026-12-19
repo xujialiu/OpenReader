@@ -186,6 +186,161 @@ describe('PDF Reading order (#624)', () => {
   });
 });
 
+describe('PDF text regions (#628, #638)', () => {
+  it('visits overlapping source offsets once and keeps identical wording at distinct locations', () => {
+    const p = page(['Repeat this.', 100], ['Repeat this.', 145]);
+    const [first, last] = p.lines;
+    p.lines = [{ ...first, start: 7 }, first, first, { ...first, start: 7 }, last];
+    const raw = structuredClone(p);
+    const layout = read(p);
+    expect(narration(layout).map(u => u.text)).toEqual(['Repeat this.', 'Repeat this.']);
+    expect(selectionOrder(layout.source)[0].map(r => r.start)).toEqual([0, last.start]);
+    expect(p).toEqual(raw);
+    checkMapping(layout);
+  });
+
+  it('keeps the unique suffix when two extracted ranges overlap', () => {
+    const p = page(['One two three.', 100]);
+    const [line] = p.lines;
+    p.lines = [{ ...line, start: 4, x: 130, width: 220 }, { ...line, end: 7, width: 90 }];
+    const layout = read(p);
+    expect(narration(layout).map(u => u.text)).toEqual(['One two three.']);
+    expect(selectionOrder(layout.source)[0].map(r => [r.start, r.end])).toEqual([[0, 7], [8, 14]]);
+    checkMapping(layout);
+  });
+
+  it('recognises an affiliation block starting high in the first column without swallowing the second', () => {
+    const p = page(
+      ['Background.', 412, 53, 227, 9.5],
+      ['We counted', 425, 53, 227, 9.5],
+      ['the participants', 437, 53, 227, 9.5],
+      ['From the *Department of Geography,', 460, 63, 217, 7.6],
+      ['University of Example, and †Institute', 469, 53, 227, 7.6],
+      ['of Oceanography.', 478, 53, 170, 7.6],
+      ['Supported by a research fellowship.', 487, 63, 217, 7.6],
+      ['Reprint requests to: The authors,', 496, 63, 217, 7.6],
+      ['e-mail: author@example.org', 505, 53, 180, 7.6],
+      ['before the meeting.', 412, 304, 227, 9.5],
+      ['A separate note about methods.', 425, 304, 227, 9.5],
+      ['Figure 1. The map.', 520, 304, 210, 7.6],
+    );
+    const layout = read(p);
+    expect(narration(layout).map(u => u.text).join(' ')).toBe(
+      'Background. We counted the participants before the meeting. A separate note about methods. Figure 1. The map.',
+    );
+    expect(pdfHit(layout, 0, p.text.indexOf('University'))).toBeNull();
+    expect(selectionText(layout.source, selectionOrder(layout.source)[0])).toContain('University of Example');
+    checkMapping(layout);
+  });
+
+  it('retains uncertain small print, a summary box and a reference to a department in prose', () => {
+    const p = page(
+      ['Ordinary text.', 380, 50, 240, 10], ['More text.', 394, 50, 240, 10],
+      ['The main findings.', 410, 50, 240, 10],
+      ['Key Summary Points', 465, 50, 200, 8],
+      ['From the Department of Geography we obtained maps.', 477, 50, 231, 8],
+      ['The funding question was not answered.', 489, 50, 231, 8],
+      ['The result held at 5 mg.', 501, 50, 200, 8],
+      ['Details.', 380, 321, 232, 10], ['Other findings.', 400, 321, 232, 10],
+    );
+    const text = narration(read(p)).map(u => u.text).join(' ');
+    expect(text).toContain('Key Summary Points From the Department of Geography we obtained maps.');
+    expect(text).toContain('The result held at 5 mg.');
+  });
+
+  it('filters data in a side table without losing simultaneous prose, its caption or selection', () => {
+    const p = page(
+      ['The trial used', 104, 45, 235, 10], ['Table 1. Baseline data.', 104, 310, 217, 9],
+      ['5 mg. There were', 116, 45, 235, 10], ['Variable', 116, 310, 45, 8], ['Group A', 116, 419, 31, 8], ['Group B', 116, 510, 39, 8],
+      ['12 children in the', 128, 45, 235, 10], ['Age', 128, 310, 25, 8], ['7.4 (1.8)', 128, 420, 36, 8], ['8.0 (2.1)', 128, 511, 35, 8],
+      ['first arm.', 140, 45, 196, 10], ['Score', 140, 310, 30, 8], ['4.8 (1.2)', 140, 420, 36, 8], ['4.9 (1.4)', 140, 510, 35, 8],
+      ['Methods.', 170, 310, 236, 10], ['Data were checked.', 182, 310, 236, 10],
+    );
+    const layout = read(p);
+    expect(narration(layout).map(u => u.text).join(' ')).toBe(
+      'The trial used 5 mg. There were 12 children in the first arm. Table 1. Baseline data. Methods. Data were checked.',
+    );
+    const selected = selectionText(layout.source, selectionOrder(layout.source)[0]);
+    expect(selected).toContain('first arm.\nTable 1. Baseline data.\nVariable\nGroup A\nGroup B\nAge\n7.4 (1.8)\n8.0 (2.1)');
+    expect(pdfHit(layout, 0, p.text.indexOf('Score'))).toBeNull();
+    checkMapping(layout);
+  });
+
+  it('preserves every wrapped caption line and stops a grid before the prose beneath it', () => {
+    const p = page(
+      ['Table 1', 56, 38, 28, 6],
+      ['Description of our', 64, 38, 520, 7], ['study participants.', 73, 38, 84, 6],
+      ['Site', 85, 42, 45, 6], ['Sample', 85, 225, 56, 6], ['Count', 85, 420, 40, 6],
+      ['London', 95, 42, 55, 6], ['Adults', 95, 225, 38, 6], ['10', 95, 420, 15, 6],
+      ['Paris', 105, 42, 48, 6], ['Children', 105, 225, 42, 6], ['20', 105, 420, 15, 6],
+      ['All 30 participants remained.', 129, 38, 418, 10],
+    );
+    const layout = read(p);
+    expect(narration(layout).map(u => u.text).join(' ')).toBe(
+      'Table 1 Description of our study participants. All 30 participants remained.',
+    );
+    expect(selectionText(layout.source, selectionOrder(layout.source)[0])).toContain('participants.\nSite\nSample\nCount');
+    checkMapping(layout);
+  });
+
+  it('does not use a prose mention to classify later columns or their cells as a table', () => {
+    const p = page(
+      ['Table 3 shows the distribution.', 122, 45, 225, 11],
+      ['First', 137, 45, 110, 11], ['second', 137, 175, 110, 11], ['third', 137, 310, 95, 11],
+      ['Next', 150, 45, 110, 11], ['row', 150, 175, 110, 11], ['continues', 150, 310, 96, 11],
+      ['A final remark.', 179, 310, 195, 11],
+    );
+    const layout = read(p);
+    for (const line of p.lines) expect(pdfHit(layout, 0, line.start)).not.toBeNull();
+  });
+
+  it('never treats three running columns following a table reference as the table', () => {
+    const rows: Row[] = [['Table 1. Among the patients', 463, 44, 158, 9],
+      ['We found', 463, 216, 100, 9], ['The overall values were similar', 463, 390, 158, 9]];
+    for (let i = 0; i < 4; i++) {
+      const y = 475 + i * 11;
+      rows.push(['A separate line of running prose', y, 44, 158, 9],
+        ['More details appear in this column', y, 216, 158, 9],
+        ['There were several observations', y, 390, 158, 9]);
+    }
+    const p = page(...rows);
+    const layout = read(p);
+    for (const line of p.lines) expect(pdfHit(layout, 0, line.start)).not.toBeNull();
+    expect(selectionOrder(layout.source)[0]).toHaveLength(p.lines.length);
+  });
+
+  it('resumes both prose columns below a table spanning part of a three-column page', () => {
+    const p = page(
+      ['Table 1—Categories', 70, 216, 274, 9],
+      ['Category', 96, 216, 65, 9], ['Definition', 96, 369, 76, 9],
+      ['Minor', 107, 216, 38, 9], ['No change', 107, 369, 100, 9],
+      ['Major', 118, 216, 46, 9], ['Several changes', 118, 369, 125, 9],
+      ['First left.', 70, 40, 164, 10], ['After the table we', 146, 216, 164, 10], ['Three independent', 146, 392, 164, 10],
+      ['Second left.', 157, 40, 164, 10], ['checked the data', 157, 216, 164, 10], ['reviewers agreed', 157, 392, 164, 10],
+      ['Third left.', 168, 40, 164, 10], ['again.', 168, 216, 164, 10], ['with us.', 168, 392, 164, 10],
+    );
+    expect(narration(read(p)).map(u => u.text).join(' ')).toBe(
+      'First left. Second left. Third left. Table 1—Categories After the table we checked the data again. Three independent reviewers agreed with us.',
+    );
+  });
+
+  it('keeps the label and caption of a sideways grid beside normal text', () => {
+    const p = page(
+      ['The results remained', 110, 45, 242, 10], ['stable for 12 weeks.', 122, 45, 242, 10],
+      ['Table 2.', 642, 313, 9, 40], ['Group outcomes.', 215, 313, 9, 412],
+      ['Group A', 440, 342, 7, 237], ['1.4 (1.3–1.5)', 110, 342, 7, 279],
+      ['Group B', 440, 360, 7, 237], ['1.8 (1.4–2.1)', 110, 360, 7, 279],
+      ['Outside label.', 212, 536, 8, 100],
+    );
+    const layout = read(p);
+    expect(narration(layout).map(u => u.text).join(' ')).toBe(
+      'The results remained stable for 12 weeks. Table 2. Group outcomes. Outside label.',
+    );
+    expect(selectionText(layout.source, selectionOrder(layout.source)[0])).toContain('Group A\n1.4 (1.3–1.5)\nGroup B');
+    checkMapping(layout);
+  });
+});
+
 describe('Journal PDF Reading (#626)', () => {
   it('finishes a wide abstract before the narrower, more closely spaced sidebar', () => {
     const paper = page(

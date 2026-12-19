@@ -1,6 +1,9 @@
 import { isSpeakable } from '../segmenter/speakable';
 import type { PdfLine, PdfPage, PdfRun, PdfSource } from './pdf';
-import { type Line, middle } from './pdf-layout-order';
+import { type Line, middle, readingOrder } from './pdf-layout-order';
+import { authorNotes, CAPTION, sidewaysTables, tableLabel, tableRegions } from './pdf-layout-regions';
+
+export { CAPTION };
 
 // A number in the prose is never enough. Require citation syntax, leaving
 // parenthesised amounts, dates, exponents and uncertain cases in the Reading.
@@ -52,7 +55,6 @@ export function spokenLine(line: Line, data: PdfPage): SpokenLine | null {
   return { ...line, text: spoken, runs, softBreak: text.endsWith('\u00ad') };
 }
 
-export const CAPTION = /^(?:(?:fig(?:ure)?\.?|table|plate)\s*[A-Z]?\d+|[图圖表]\s*\d+)/iu;
 const PAGE_NUMBER = /^(?:[-–—·]\s*)?(?:(?:page|p\.)\s*)?(?:\d{1,5}|x{0,3}(?:ix|iv|v?i{1,3}|v)|x{1,3})(?:\s*(?:\/|of)\s*\d+)?(?:\s*[-–—·])?$/iu;
 const SECTION = /^(?:part|chapter|section|appendix|book|volume)\s+\S+$/iu;
 
@@ -149,8 +151,8 @@ function numericGrid(rows: Line[][], caption: number, excluded: Set<Line>, step:
     // Include header tiers immediately above the first data row.
     while (last > 0) {
       const above = rows[last - 1];
-      if (above.some(l => l.text.length > 36 || CAPTION.test(l.text) || /[.!?。]$/u.test(l.text)) ||
-          rows[last][0].y - above[0].y > rows[last][0].height * 2) break;
+      if (above.some(l => l.text.length > 36 || CAPTION.test(l.text) || (above.length < 4 && /[.!?。]$/u.test(l.text))) ||
+          rows[last][0].y - above[0].y > rows[last][0].height * (above.length >= 2 ? 3 : 2)) break;
       last--;
     }
     for (let i = last; i < caption; i++) for (const cell of rows[i]) excluded.add(cell);
@@ -174,7 +176,7 @@ function numericGrid(rows: Line[][], caption: number, excluded: Set<Line>, step:
 // the numbers alone. This also covers tables of names and single counts.
 function captionedGrid(rows: Line[][], caption: number, excluded: Set<Line>) {
   const title = rows[caption][0];
-  if (!CAPTION.test(title.text) || !/^(?:table|表)/iu.test(title.text)) return;
+  if (!tableLabel(title.text)) return;
   numericGrid(rows, caption, excluded, 1);
   numericGrid(rows, caption, excluded, -1);
   let columns = 0;
@@ -209,17 +211,39 @@ function physicalRows(lines: Line[]): Line[][] {
   return rows;
 }
 
-export function selectionRows(lines: Line[]) {
-  const rows = physicalRows(lines);
-  const table = new Set<Line>();
-  for (const [i, row] of rows.entries()) {
-    if (!table.has(row[0])) captionedGrid(rows, i, table);
+/** Keep the cells of a confirmed table beside its caption in selection.
+ * Reading visits the same anchor and retains only the caption. */
+export function orderedLines(lines: Line[], page: PdfPage, selection = false): Line[] {
+  const inserts = new Map<Line, Line[]>();
+  const grouped = new Set<Line>();
+  for (const { anchor, cells, description } of sidewaysTables(lines)) {
+    for (const line of [...cells, ...description]) grouped.add(line);
+    inserts.set(anchor, selection ? [...description, ...cells] : description);
+    // Project the rotated table to the top of its own column for sorting.
+    anchor.y = cells.reduce((y, l) => Math.min(y, l.y), anchor.y);
+    anchor.height = anchor.width;
+    anchor.width = cells[cells.length - 1].x - anchor.x;
   }
-  return { lines: rows.flat(), table };
+  const horizontal = !grouped.size ? lines : lines.filter(l => !grouped.has(l))
+    .sort((a, b) => middle(a) - middle(b) || a.x - b.x);
+  const rows = physicalRows(horizontal);
+  for (const { anchor, cells } of tableRegions(rows, page.width)) {
+    for (const cell of cells) grouped.add(cell);
+    if (selection) inserts.set(anchor, cells);
+  }
+  const table = new Set<Line>();
+  if (selection) {
+    for (const [i, row] of rows.entries()) {
+      if (!table.has(row[0])) captionedGrid(rows, i, table);
+    }
+  }
+  const retained = selection ? rows.flat() : withoutTablesAndEquations(rows, lines);
+  const ordered = readingOrder(retained.filter(line => !grouped.has(line)), page.width, table);
+  if (!inserts.size) return ordered;
+  return ordered.flatMap(line => [line, ...(inserts.get(line) ?? [])]);
 }
 
-export function withoutTablesAndEquations(lines: Line[]): Line[] {
-  const rows = physicalRows(lines);
+function withoutTablesAndEquations(rows: Line[][], lines: Line[]): Line[] {
   const excluded = new Set<Line>();
   if (lines[0]?.page === 0 && /^article$/iu.test(lines[0].text) &&
       /^https?:\/\/doi\.org\/\S+$/iu.test(lines[1]?.text ?? '') && /^open$/iu.test(lines[2]?.text ?? '') &&
@@ -280,6 +304,7 @@ export function withoutFootnotes(lines: Line[], page: PdfPage, body: number): Li
     line.width > page.width * 0.75 && /^1\s/u.test(line.text) && /\.\s+2\s/u.test(line.text) &&
     i > 0 && line.y - lines[i - 1].y > body * 3);
   if (affiliations >= 0) markAffiliations(lines, page);
+  const notes = authorNotes(lines, page, body);
   let note: Line | undefined;
   let inAffiliations = false;
   return lines.filter((line, index) => {
@@ -288,7 +313,7 @@ export function withoutFootnotes(lines: Line[], page: PdfPage, body: number): Li
         line.height > body * 1.35 || Math.abs(line.x - lines[affiliations].x) > body)) {
       inAffiliations = false;
     }
-    if (inAffiliations) return false;
+    if (inAffiliations || notes.has(line)) return false;
     const small = line.height > 0 && line.height < body * 0.9 && middle(line) > page.height * 0.7;
     const continuation = note && note.column === line.column && line.y - note.y < line.height * 2.2;
     note = small && !CAPTION.test(line.text) && (continuation || FOOTNOTE.test(line.text)) ? line : undefined;

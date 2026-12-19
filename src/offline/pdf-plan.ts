@@ -5,7 +5,7 @@ import type { Chapter, NarrationPlan } from './model';
 
 /** Raise when the PDF reading order, exclusions or coverage change. The
  * shared sentence rules have their own SEGMENTATION revision. */
-export const PDF_REVISION = 3;
+export const PDF_REVISION = 4;
 
 type Ranges = (layout: PdfLayout, block: number, start: number, end: number) => PdfRange[];
 

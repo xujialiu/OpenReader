@@ -8,7 +8,20 @@ export interface Line extends PdfLine {
 }
 
 function physicalLines(page: PdfPage): PdfLine[] {
-  if (page.lines.length) return page.lines;
+  if (page.lines.length) {
+    // Several PDFKit selections can cover the same characters. Claim
+    // each offset once, even when a suffix arrived first (#638).
+    const unique: PdfLine[] = [];
+    let end = 0;
+    for (const line of [...page.lines].sort((a, b) => a.start - b.start || b.end - a.end)) {
+      if (line.end <= end) continue;
+      unique.push(line.start >= end ? line : {
+        ...line, start: end, citations: line.citations?.filter(range => range.start >= end),
+      });
+      end = line.end;
+    }
+    return unique;
+  }
   // A text layer with no usable bounds can still be read in source order.
   // Zero height distinguishes this case from a measured line in the margins.
   const lines: PdfLine[] = [];
@@ -156,7 +169,13 @@ function orderBand(lines: Line[], width: number, table?: Set<Line>, bandCuts?: n
     } else if (line.x >= split && previous?.column === 'full' &&
         Math.abs(middle(line) - middle(previous)) < line.height * 0.4) {
       result.push(line);
-    } else if (cuts && line.x >= split && line.x + line.width <= cuts[1]) {
+    } else if (cuts && line.x >= split && line.x < cuts[1]) {
+      // A caption spanning only columns two and three cannot interrupt
+      // the first. Finish any preceding pair beside it in reading order.
+      if (line.x + line.width > cuts[1]) {
+        for (const pending of right) centre.push(pending);
+        right.length = 0;
+      }
       line.column = 'middle';
       centre.push(line);
     } else if (line.x >= (cuts?.[1] ?? split) ||
