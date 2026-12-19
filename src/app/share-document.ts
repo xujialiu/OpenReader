@@ -2,8 +2,8 @@
  * **Share** (CONTEXT.md): hand a copy of one Document's file to another app or
  * person through the phone's own share sheet (#95, ADR 0059).
  *
- * TXT and Markdown share the imported bytes. EPUB shares the reading copy,
- * including marked passages and Notes when the setting is on.
+ * EPUB and PDF copies can include Saved Highlights and Notes. Sharing any
+ * other format always hands over a copy of the original bytes.
  *
  * ## Why a copy
  *
@@ -18,13 +18,15 @@
 import { Directory, File, FileMode, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 
-import { writeAnnotatedEpub } from '../core/document/annotated-epub';
-import { readHighlights } from './saved-highlight-store';
 import type { LibraryEntry } from '../core/document';
+import { writeAnnotatedEpub } from '../core/document/annotated-epub';
+import { needsReadingCopy } from '../core/document/identity';
+import type { SavedHighlight } from '../core/document/saved-highlight';
 import { debugLog, describeProblem, shortId } from '../debug/debug-log';
-import { MEDIA_TYPE } from './source-format';
 import { documentFile } from './library';
+import { readHighlights } from './saved-highlight-store';
 import { sharedFileName } from './share-name';
+import { MEDIA_TYPE } from './source-format';
 
 /** The cache folder the named copy is made in. */
 const SHARE_DIRECTORY = 'share';
@@ -37,6 +39,9 @@ let sharing = false;
  * is (Q6 on #95), so it names what went wrong in their words.
  */
 export async function shareDocument(entry: Pick<LibraryEntry, 'id' | 'format' | 'title'>, includeHighlights: boolean, format = entry.format): Promise<void> {
+  if (format !== entry.format && !(format === 'epub' && needsReadingCopy(entry.format))) {
+    throw new Error('This document cannot be shared in that format.');
+  }
   const kept = documentFile(entry.id, format);
   if (!kept.exists) {
     debugLog('document', `share ${shortId(entry.id)}: no file`);
@@ -50,25 +55,19 @@ export async function shareDocument(entry: Pick<LibraryEntry, 'id' | 'format' | 
     if (outbox.exists) outbox.delete();
     outbox.create({ intermediates: true, idempotent: true });
     const copy = new File(outbox, sharedFileName(entry.title, format));
-    const marks = format === 'epub' && includeHighlights ? readHighlights(entry.id) : [];
-    if (!marks.length) kept.copySync(copy);
-    else {
-      copy.create();
-      try {
-        const input = kept.open(FileMode.ReadOnly);
-        try {
-          const output = copy.open(FileMode.WriteOnly);
-          try {
-            await writeAnnotatedEpub({ size: kept.size, read(offset, length) {
-              input.offset = offset;
-              return input.readBytesSync(length);
-            } }, marks, bytes => output.writeBytesSync(bytes));
-          } finally { output.close(); }
-        } finally { input.close(); }
-      } catch (error) {
-        copy.delete();
-        throw error;
+    const marks = includeHighlights && (format === 'epub' || format === 'pdf') ? readHighlights(entry.id) : [];
+    try {
+      if (!marks.length) {
+        kept.copySync(copy);
+      } else if (format === 'pdf') {
+        const { exportPdf } = await import('./pdf');
+        await exportPdf(kept.uri, copy.uri, marks);
+      } else {
+        await annotateEpub(kept, copy, marks);
       }
+    } catch (error) {
+      if (copy.exists) copy.delete();
+      throw error;
     }
     debugLog('document', `share ${shortId(entry.id)} as `, { documentText: copy.name }, `: copied in ${Date.now() - started} ms`);
     await Sharing.shareAsync(copy.uri, { mimeType: MEDIA_TYPE[format], dialogTitle: entry.title });
@@ -77,4 +76,18 @@ export async function shareDocument(entry: Pick<LibraryEntry, 'id' | 'format' | 
     debugLog('document', `share ${shortId(entry.id)} failed: ${describeProblem(problem)}`);
     throw new Error(`This book could not be shared: ${problem instanceof Error ? problem.message : String(problem)}`);
   } finally { sharing = false; }
+}
+
+async function annotateEpub(kept: File, copy: File, marks: SavedHighlight[]): Promise<void> {
+  copy.create();
+  const input = kept.open(FileMode.ReadOnly);
+  try {
+    const output = copy.open(FileMode.WriteOnly);
+    try {
+      await writeAnnotatedEpub({ size: kept.size, read(offset, length) {
+        input.offset = offset;
+        return input.readBytesSync(length);
+      } }, marks, bytes => output.writeBytesSync(bytes));
+    } finally { output.close(); }
+  } finally { input.close(); }
 }

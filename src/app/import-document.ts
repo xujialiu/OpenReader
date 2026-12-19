@@ -54,6 +54,7 @@ export async function importDocument(library: Library, source: File,
   const { entry, duplicate } = added;
   if (!duplicate) {
     complete();
+    if (entry.format === 'pdf') return;
     // Prepare only the saved EPUB. A tap or a Download can join the same
     // operation. Preparation never owns navigation or rolls back registration.
     debugLog('document', `preparing imported ${shortId(entry.id)}`);

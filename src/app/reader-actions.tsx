@@ -2,6 +2,7 @@ import * as Clipboard from 'expo-clipboard';
 import { useState } from 'react';
 import { Alert } from 'react-native';
 import { readLocator, type DocumentFormat, type DocumentId, type ReadingPosition, type ReadingSpineItem } from '../core/document';
+import { needsReadingCopy, type ConvertedFormat } from '../core/document/identity';
 import { documentNameProblem } from '../core/folders';
 import { localStamp } from '../debug/debug-log';
 import { debugNoteCopy, writeDebugNote } from '../debug/debug-note';
@@ -27,7 +28,7 @@ type Page = keyof typeof BACK;
 /** Move's header is its own (`useMovePage`). */
 const TITLES: Record<Exclude<Page, 'menu' | 'move'>, string> = { appearance: 'Appearance', fonts: 'Fonts', highlight: 'Highlight', download: 'Download', manage: 'Manage' };
 
-function chooseShareFormat(source: Exclude<DocumentFormat, 'epub'>): Promise<DocumentFormat | null> {
+function chooseShareFormat(source: ConvertedFormat): Promise<DocumentFormat | null> {
   return new Promise(resolve => {
     Alert.alert('Share as', undefined, [
       { text: source === 'md' ? 'Markdown' : source.toUpperCase(), onPress: () => resolve(source) },
@@ -55,8 +56,8 @@ function chooseShareFormat(source: Exclude<DocumentFormat, 'epub'>): Promise<Doc
  * **Share** (#95) is the icon beside the Document's name (#97), on the menu
  * page only: the other pages are titled with their own names, and the button
  * shares the book the title names. Both the Library and the reader offer the
- * source format or EPUB for text imports (#478). An EPUB opens the system
- * share sheet directly. Cancelling returns to the open drawer. A sharing
+ * source format or EPUB for converted imports (#478). EPUB and PDF open the
+ * system share sheet directly. Cancelling returns to the open drawer. A sharing
  * failure appears there under the rows.
  *
  * **Pages** (#117). The menu's rows are the drawer's plain list; a row that
@@ -92,7 +93,7 @@ export function ReaderActions({ document, onClose, onDelete, onSelect, onHighlig
   // Download follows speech. Before the first sentence the open Reader can
   // measure its page. Library actions still use the stored position (#574).
   const current = held?.id === document ? held : null;
-  const place = current?.place ?? (samplePage ? null : placeOf(entry?.position ?? null));
+  const place = current?.place ?? (samplePage || entry?.format === 'pdf' ? null : placeOf(entry?.position ?? null));
   const [page, setPage] = useState<Page>('menu');
   const [renaming, setRenaming] = useState(false);
   const [sharing, setSharing] = useState(false);
@@ -115,7 +116,7 @@ export function ReaderActions({ document, onClose, onDelete, onSelect, onHighlig
     setSharing(true);
     setFailure(null);
     try {
-      const format = entry.format === 'epub' ? 'epub' : await chooseShareFormat(entry.format);
+      const format = needsReadingCopy(entry.format) ? await chooseShareFormat(entry.format) : entry.format;
       if (format) await shareDocument(entry, settings.shareHighlights, format);
     } catch (problem) {
       setFailure(problem instanceof Error ? problem.message : String(problem));
@@ -160,10 +161,11 @@ export function ReaderActions({ document, onClose, onDelete, onSelect, onHighlig
       {failure ? <DrawerFooter attention>{failure}</DrawerFooter> : null}
     </DrawerScroll> : null}
     {page === 'move' ? move.body : null}
-    {page === 'appearance' ? <AppearanceControls appearance={settings.appearance} onFonts={() => setPage('fonts')}
+    {page === 'appearance' && entry.format !== 'pdf' ? <AppearanceControls appearance={settings.appearance} onFonts={() => setPage('fonts')}
       onHighlight={() => setPage('highlight')} onChange={onAppearance} /> : null}
     {page === 'fonts' ? <FontList appearance={settings.appearance} onChange={onAppearance} /> : null}
-    {page === 'highlight' ? <HighlightPage appearance={settings.appearance} onChange={onAppearance} /> : null}
+    {page === 'highlight' || (page === 'appearance' && entry.format === 'pdf')
+      ? <HighlightPage appearance={settings.appearance} onChange={onAppearance} /> : null}
     {/* One element for both pages, so the selection and the list's place survive going to Manage and back. */}
     {page === 'download' || page === 'manage' ? <DownloadContent document={document} title={entry.title} voice={voice} playing={current?.playing} place={place} samplePage={samplePage}
       manage={page === 'manage'} onManage={(open) => setPage(open ? 'manage' : 'download')} onSelectAll={setSelectAll}

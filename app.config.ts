@@ -226,16 +226,12 @@ const config: ExpoConfig = {
     './plugins/with-duo-scene-orientation.ts',
 
     /**
-     * ADR 0019. Declares that this app opens EPUBs, which is what puts it in
+     * ADR 0019. Declares the supported formats, including PDF (ADR 0103), in
      * Files' "Open in" and in every share sheet, and asks iOS to hand over the
-     * owner's own file rather than copying a 34 MB book into Documents/Inbox on
-     * every open.
+     * owner's own file in place.
      *
-     * Two Info.plist keys and no options: there is one correct declaration for a
-     * type the system already knows, and nothing here a reader should be
-     * choosing between. Each edit **fails the prebuild**
-     * if something else has written the key, because the symptom of getting it
-     * wrong is the app being absent from a list, which no log line reports.
+     * Conflicting declarations fail the prebuild. Otherwise the app could
+     * disappear from the list without any error in the log.
      */
     './plugins/with-epub-document-types.ts',
 

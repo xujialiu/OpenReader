@@ -25,7 +25,7 @@ vi.mock('../../src/app/debug-note-alert', () => ({ DebugNoteAlert: 'Debug' }));
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const book = { id: asDocumentId('sha256:' + 'a'.repeat(64))!, title: 'Manuscript', format: 'epub', position: null };
-const shell = { library: { entries: [book] }, settings: { provider: 'openai', shareHighlights: true } };
+const shell = { library: { entries: [book] }, settings: { provider: 'openai', shareHighlights: true, appearance: { font: 'Georgia' } }, setSettings: vi.fn() };
 const onClose = vi.fn();
 let view: ReactTestRenderer;
 beforeEach(() => {
@@ -69,13 +69,35 @@ describe.each(['Library', 'reader'] as const)('Share from the %s', entrance => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it('sends an imported EPUB directly to the system with the current annotation setting', async () => {
-    shell.settings.shareHighlights = false;
-    await open(entrance, 'epub');
+  it.each([['epub', false], ['pdf', true], ['pdf', false]] as const)('sends %s directly to the system with Include highlights and notes set to %s', async (format, include) => {
+    shell.settings.shareHighlights = include;
+    await open(entrance, format);
     await pressShare();
     expect(Alert.alert).not.toHaveBeenCalled();
-    expect(shareDocument).toHaveBeenCalledExactlyOnceWith(book, false, 'epub');
+    expect(shareDocument).toHaveBeenCalledExactlyOnceWith(book, include, format);
   });
+});
+
+it('opens Highlight Colours directly from PDF Appearance and returns to the actions menu', async () => {
+  await open('reader', 'pdf');
+  await act(async () => view.root.findByProps({ icon: 'appearance' }).props.onPress());
+  const drawer = () => view.root.find(node => String(node.type) === 'Drawer').props;
+  expect(drawer().title).toBe('Appearance');
+  expect(view.root.findAll(node => ['Appearance', 'Fonts'].includes(String(node.type)))).toHaveLength(0);
+  const editor = view.root.find(node => String(node.type) === 'Highlights');
+  expect(editor.props.appearance).toBe(shell.settings.appearance);
+  editor.props.onChange((previous: object) => ({ ...previous, highlight: 'new colours' }));
+  expect(shell.setSettings.mock.calls[0][0](shell.settings).appearance).toEqual({ font: 'Georgia', highlight: 'new colours' });
+  await act(async () => drawer().onBack());
+  expect(drawer().title).toBe(book.title);
+});
+
+it('keeps Appearance controls for converted Documents', async () => {
+  await open('reader', 'md');
+  await act(async () => view.root.findByProps({ icon: 'appearance' }).props.onPress());
+  const controls = view.root.find(node => String(node.type) === 'Appearance');
+  await act(async () => controls.props.onFonts());
+  expect(view.root.find(node => String(node.type) === 'Fonts').props.appearance).toBe(shell.settings.appearance);
 });
 
 it('keeps the drawer open through Cancel and dismissal, and allows a retry after a failed share', async () => {

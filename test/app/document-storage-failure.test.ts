@@ -9,18 +9,25 @@ import { DOCUMENT_ID_RULE, asDocumentId, createLocator, readingPositionAt, seria
 import { createFolderStore } from '../../src/core/folders';
 import { documentFile, keepDocument, readLibrary } from '../../src/app/library';
 import { importDocument } from '../../src/app/import-document';
+import { useHandedOverDocuments, type HandedOverFile } from '../../src/app/opened-document';
 import { createPositionsTransport } from '../../src/core/sync/transport';
 import { serializePositionsFile } from '../../src/core/sync/positions-file';
-import { openDocument } from '../../src/app/document';
+import { openDocument, pickDocument } from '../../src/app/document';
+import { sourceFormat } from '../../src/app/source-format';
 import { useLibrary, type Library } from '../../src/app/use-library';
 
 const disk = vi.hoisted(() => ({
   files: new Map<string, string>(), directories: new Set<string>(),
+  inspectPdf: vi.fn(), pick: vi.fn(), initialURL: vi.fn(), listen: vi.fn(),
   refusedSource: '', refusedCleanup: '', failure: null as 'copy' | 'replace' | null, nativeAvailable: true, identify: vi.fn(), alert: vi.fn(), failFolders: false, failLibrary: false,
 }));
-vi.mock('react-native', () => ({ Platform: { OS: 'ios' }, Alert: { alert: disk.alert } }));
+vi.mock('react-native', () => ({
+  Platform: { OS: 'ios' }, Alert: { alert: disk.alert }, Linking: { getInitialURL: disk.initialURL, addEventListener: disk.listen },
+}));
+vi.mock('/src/app/pdf', () => ({ inspectPdf: disk.inspectPdf }));
 vi.mock('expo-file-system', () => {
   class File {
+    static pickFileAsync = disk.pick;
     uri: string;
     constructor(base: string | { uri: string }, name?: string) {
       const path = typeof base === 'string' ? base : base.uri;
@@ -38,6 +45,7 @@ vi.mock('expo-file-system', () => {
     async base64() { return disk.files.get(this.uri); }
     writeSync(data: string | Uint8Array) { disk.files.set(this.uri, typeof data === 'string' ? data : Buffer.from(data).toString('latin1')); }
     delete() { if (disk.refusedCleanup === this.uri) throw new Error('Cleanup refused'); disk.files.delete(this.uri); }
+    async copy(to: File) { this.copySync(to); }
     copySync(to: File, options?: { overwrite?: boolean }) {
       if (options?.overwrite) disk.files.delete(to.uri);
       else if (to.exists) throw new Error('Destination exists');
@@ -67,7 +75,7 @@ vi.mock('expo-file-system', () => {
       disk.directories.delete(this.uri);
     }
   }
-  return { File, Directory, Paths: { document: { uri: 'file:///documents' } }, FileMode: { ReadOnly: 'r' } };
+  return { File, Directory, Paths: { document: { uri: 'file:///documents' }, cache: { uri: 'file:///cache' } }, FileMode: { ReadOnly: 'r' } };
 });
 vi.mock('../../modules/open-reader-offline', () => ({
   get offlineNative() {
@@ -216,6 +224,154 @@ describe('real duplicate-import path (#261)', () => {
 
 
 const newId = asDocumentId(`sha256:${'b'.repeat(64)}`)!;
+describe('original PDF storage (#624)', () => {
+  let paper: File;
+  const bytes = '%PDF-1.7\nA comment\xff\n%%EOF';
+  beforeEach(async () => {
+    const actual = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
+    disk.identify.mockImplementation(actual.identifyFile);
+    disk.inspectPdf.mockReset().mockResolvedValue(newId);
+    paper = new File('file:///Documents/Paper.PDF');
+    disk.files.set(paper.uri, bytes);
+  });
+
+  it('offers PDFs in Import file and requires a .pdf extension', async () => {
+    disk.pick.mockResolvedValueOnce({ canceled: false, result: paper });
+    expect(await pickDocument()).toBe(paper);
+    expect(disk.pick).toHaveBeenCalledWith({ mimeTypes: expect.arrayContaining(['application/pdf']) });
+    expect(sourceFormat('Paper.PDF', 'application/octet-stream')).toBe('pdf');
+    expect(sourceFormat('Paper.bin', 'application/pdf')).toBeNull();
+  });
+
+  it('accepts a Files URL at launch and a later Inbox copy, moving only the latter', async () => {
+    const handed: HandedOverFile[] = [];
+    function Probe() { useHandedOverDocuments(file => handed.push(file)); return null; }
+    disk.initialURL.mockResolvedValueOnce(paper.uri);
+    disk.listen.mockReturnValueOnce({ remove: vi.fn() });
+    await act(async () => { trees.push(create(createElement(Probe))); });
+    const inbox = 'file:///documents/Inbox/Paper.pdf';
+    disk.files.set(inbox, bytes);
+    disk.listen.mock.calls[0][1]({ url: inbox });
+    expect(handed.map(({ file, move }) => [file.uri, move])).toEqual([[paper.uri, false], [inbox, true]]);
+  });
+
+  it('inspects by URI, keeps one PDF and opens it directly after relaunch', async () => {
+    const app = await mount();
+    const open = vi.fn();
+    const synced = vi.fn();
+    const read = vi.spyOn(paper, 'bytes');
+    const handle = vi.spyOn(paper, 'open');
+    await act(async () => { await importDocument(app.library, paper, { move: false, onSuccess: synced }, open); });
+    expect(disk.inspectPdf).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^file:\/\/\/cache\/\.import-.+\/Paper\.PDF$/));
+    expect(read).not.toHaveBeenCalled();
+    expect(handle).not.toHaveBeenCalled();
+    expect(synced).toHaveBeenCalledOnce();
+    expect(open).not.toHaveBeenCalled();
+    const kept = documentFile(newId, 'pdf');
+    expect(disk.files.get(kept.uri)).toBe(bytes);
+    expect(documentFile(newId, 'epub').exists).toBe(false);
+    expectNoStaging();
+    const reopened = await mount();
+    const registered = reopened.library.current(newId)!;
+    expect(registered).toMatchObject({ format: 'pdf', title: 'Paper', position: null });
+    expect(await openDocument(registered, registered.title)).toEqual({ identity: registered, title: 'Paper', packageUri: kept.uri });
+    expect(disk.inspectPdf).toHaveBeenCalledOnce();
+    await act(async () => { reopened.library.remove(newId); });
+    expect(kept.exists).toBe(false);
+    expect(disk.files.get(paper.uri)).toBe(bytes);
+    expect(readLibrary().entries).toEqual([entry]);
+  });
+
+  it('keeps exactly the PDF inspected even when the external file changes during Keep Both', async () => {
+    disk.files.set('file:///documents/library.json', serializeLibrary([{ ...entry, title: 'Paper' }]));
+    const app = await mount();
+    await act(async () => {
+      const added = await app.library.add(paper, { move: false, nameTaken: async () => {
+        disk.files.set(paper.uri, 'Revised while the alert is open');
+        return true;
+      } });
+      expect(added?.entry.title).toBe('Paper 2');
+    });
+    expect(disk.files.get(paper.uri)).toBe('Revised while the alert is open');
+    expect(disk.files.get(documentFile(newId, 'pdf').uri)).toBe(bytes);
+    expectNoStaging();
+  });
+
+  it('removes the temporary PDF if Keep Both is cancelled', async () => {
+    disk.files.set('file:///documents/library.json', serializeLibrary([{ ...entry, title: 'Paper' }]));
+    const app = await mount();
+    await act(async () => {
+      expect(await app.library.add(paper, { move: false, nameTaken: async () => false })).toBeNull();
+    });
+    expect(disk.files.get(paper.uri)).toBe(bytes);
+    expect(documentFile(newId, 'pdf').exists).toBe(false);
+    expectNoStaging();
+  });
+
+  it('repairs a missing PDF under its existing name and position and registers an edited PDF separately', async () => {
+    const saved = { ...entry, id: newId, format: 'pdf' as const, title: 'Saved paper',
+      position: readingPositionAt(createLocator('pdf', 'pdf:1:2:7'), sentence, 0, sentence.length, entry.stamp) };
+    disk.files.set('file:///documents/library.json', serializeLibrary([saved]));
+    const app = await mount();
+    await expect(openDocument(saved, saved.title)).rejects.toThrow('not on this device');
+    const incoming = new File('file:///documents/Inbox/New name.pdf');
+    disk.files.set(incoming.uri, bytes);
+    const open = vi.fn();
+    disk.alert.mockImplementation((_title, _message, buttons) => buttons[0].onPress());
+    await act(async () => { await importDocument(app.library, incoming, { move: true }, open); });
+    expect(disk.alert.mock.calls[0][0]).toBe('Document already exists');
+    expect(open).not.toHaveBeenCalled();
+    expect(incoming.exists).toBe(false);
+    expect(readLibrary().entries).toEqual([saved]);
+    const changed = asDocumentId('sha256:' + 'c'.repeat(64))!;
+    disk.files.set(paper.uri, bytes + '\nRevision');
+    disk.inspectPdf.mockResolvedValueOnce(changed);
+    await act(async () => {
+      expect(await app.library.add(paper, { move: true })).toMatchObject({ entry: { id: changed, position: null }, duplicate: false });
+    });
+    expect(paper.exists).toBe(false);
+    expect(disk.files.get(documentFile(newId, 'pdf').uri)).toBe(bytes);
+    expect(disk.files.get(documentFile(changed, 'pdf').uri)).toBe(bytes + '\nRevision');
+    expect(readLibrary().entries).toHaveLength(2);
+  });
+
+  it.each(['This PDF requires a password.', 'This PDF does not allow text extraction.'])('forwards the inspection failure and leaves the Library unchanged – %s', async reason => {
+    const app = await mount();
+    disk.inspectPdf.mockRejectedValueOnce(new Error(reason));
+    await act(async () => {
+      await expect(importDocument(app.library, paper, { move: false }, vi.fn())).rejects.toThrow(reason);
+    });
+    expect(readLibrary().entries).toEqual([entry]);
+    expect(disk.files.get(paper.uri)).toBe(bytes);
+    expect(documentFile(newId, 'pdf').exists).toBe(false);
+    expectNoStaging();
+  });
+
+  it.each(['copy', 'replace'] as const)('preserves the external original and clears temporary files on %s failure', async failure => {
+    disk.failure = failure;
+    const app = await mount();
+    await act(async () => {
+      await expect(app.library.add(paper, { move: false })).rejects.toThrow(failure === 'copy' ? 'Source disconnected' : 'Replacement refused');
+    });
+    expect(disk.files.get(paper.uri)).toBe(bytes);
+    expect(documentFile(newId, 'pdf').exists).toBe(false);
+    expect(readLibrary().entries).toEqual([entry]);
+    expectNoStaging();
+  });
+
+  it.each([true, false])('rolls back the PDF when registration fails with move=%s', async move => {
+    const app = await mount();
+    disk.failLibrary = true;
+    await act(async () => {
+      await expect(app.library.add(paper, { move })).rejects.toThrow('Library write refused');
+    });
+    expect(disk.files.get(paper.uri)).toBe(bytes);
+    expect(documentFile(newId, 'pdf').exists).toBe(false);
+    expect(readLibrary().entries).toEqual([entry]);
+    expectNoStaging();
+  });
+});
+
 function identifyNew(title: string) {
   disk.identify.mockResolvedValue({ filesId: newId, identity: { ...entry, id: newId }, title });
 }

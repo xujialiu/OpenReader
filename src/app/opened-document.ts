@@ -114,10 +114,8 @@ export function useHandedOverDocuments(onFile: (handed: HandedOverFile) => void)
  *
  * Null for anything that is not a `file:` URL and files outside the supported formats.
  * A custom scheme is not an error here — it is a deep link nothing in this app
- * claims yet — and neither is a file of another type: iOS only sends what
- * `CFBundleDocumentTypes` declared, so a `.pdf` arriving means the declaration
- * and this function have drifted apart, which is worth seeing as "nothing
- * happened for a PDF" rather than as a crash.
+ * claims yet. Files can also hand over unsupported extensions under a
+ * broad declaration such as plain text.
  */
 function handedOver(url: string): HandedOverFile | null {
   if (!url.startsWith('file://')) return null;

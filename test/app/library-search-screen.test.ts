@@ -13,6 +13,7 @@ import type { FolderTree } from '../../src/core/folders';
 const shell = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
 const playback = vi.hoisted(() => ({ report: null as null | ((playing: boolean, buffering: boolean) => void) }));
 const readingProgress = vi.hoisted(() => ({ value: null as number | null }));
+const files = vi.hoisted(() => ({ forgetPdf: vi.fn(), remove: vi.fn(), documentFile: vi.fn(() => ({ exists: true })) }));
 const sweeping = vi.hoisted(() => ({ enabled: false, refuse: false }));
 const insets = vi.hoisted(() => ({ top: 0, bottom: 0, left: 0, right: 0 }));
 const hosts = vi.hoisted(() => async (...names: string[]) => {
@@ -42,7 +43,8 @@ vi.mock('../../src/app/document', () => ({
   openDocument: async ({ id, format, title }: LibraryEntry) => ({ identity: { id, format }, title }),
 }));
 vi.mock('../../src/app/import-document', () => ({ importDocument: vi.fn() }));
-vi.mock('../../src/app/library', () => ({ documentFile: () => ({ exists: true }) }));
+vi.mock('../../src/app/library', () => ({ documentFile: files.documentFile }));
+vi.mock('/src/app/pdf', () => ({ forgetPdf: files.forgetPdf }));
 vi.mock('../../src/app/drawer', async () => {
   const { createElement: element } = await import('react');
   return { ...await hosts('DrawerScroll', 'DrawerRow', 'DrawerRowText', 'DrawerFooter', 'DrawerChevron'),
@@ -117,7 +119,7 @@ async function open(at: string | null = 'inner', assertWritable = () => {}) {
     shell.current = { settings: { enabledProviders: [] }, secretRevisions: {}, sync: { poke: vi.fn() }, library: {
       adoptedAt: {}, heard: vi.fn(),
       assertWritable, entries, folderSnapshot: { tree, busy: false, problem: null }, loading: false, note: null,
-      current: (id: string) => entries.find((one) => one.id === id),
+      current: (id: string) => entries.find((one) => one.id === id), remove: files.remove,
       folders, beginOperation, report,
     } };
   };
@@ -486,6 +488,27 @@ it('does not repeat a refused Folder visit on an unrelated Library render (#445)
     await page.update();
     await page.update();
     expect(page.visit).toHaveBeenCalledExactlyOnceWith('inner');
+  } finally { await page.close(); }
+});
+
+it('shows a PDF as present and forgets its layout on deletion without touching EPUB storage (#624)', async () => {
+  entries = [{ ...entries[0], format: 'pdf' }];
+  const { id } = entries[0];
+  files.documentFile.mockClear();
+  vi.mocked(discardEpubPublication).mockClear();
+  const page = await open(null);
+  try {
+    expect(page.nodes('DocumentRow')[0].props.progress).toBe('Not started.');
+    expect(files.documentFile).toHaveBeenCalledWith(id, 'pdf');
+    expect(files.documentFile).not.toHaveBeenCalledWith(id, 'epub');
+    vi.mocked(requestInventory).mockResolvedValue(undefined);
+    await act(async () => page.nodes('DocumentRow')[0].props.onActions());
+    await act(async () => page.nodes('ReaderActions')[0].props.onDelete());
+    const buttons = vi.mocked(Alert.alert).mock.lastCall![2]!;
+    await act(async () => buttons.find((button) => button.text === 'Delete')!.onPress!());
+    await vi.waitFor(() => expect(files.forgetPdf).toHaveBeenCalledExactlyOnceWith(id));
+    expect(files.remove).toHaveBeenCalledWith(id);
+    expect(discardEpubPublication).not.toHaveBeenCalled();
   } finally { await page.close(); }
 });
 

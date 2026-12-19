@@ -50,6 +50,7 @@ describe('ADR 0019: iOS is told this app opens EPUBs', () => {
       ...[['MOBI', 'com.mobipocket.ebook'], ['AZW', 'com.amazon.azw'], ['AZW3', 'com.amazon.azw3']].map(([name, type]) => ({
         CFBundleTypeName: name, CFBundleTypeRole: 'Viewer', LSHandlerRank: 'Alternate', LSItemContentTypes: [type],
       })),
+      { CFBundleTypeName: 'PDF', CFBundleTypeRole: 'Viewer', LSHandlerRank: 'Alternate', LSItemContentTypes: ['com.adobe.pdf'] },
     ]);
   });
 
@@ -74,6 +75,16 @@ describe('ADR 0019: iOS is told this app opens EPUBs', () => {
     if (!Array.isArray(types)) throw new Error("Expected the generated document types array");
     parsed.CFBundleDocumentTypes = types.map(type => Object.assign(Object.create(null), type));
     expect(await run(parsed)).toEqual(previous);
+  });
+
+  it('upgrades the previous declarations without importing a custom PDF type', async () => {
+    const current = await run({});
+    const previous = structuredClone(current);
+    const types = previous.CFBundleDocumentTypes;
+    if (!Array.isArray(types)) throw new Error('Expected the generated document types array');
+    types.pop();
+    expect(await run(previous)).toEqual(current);
+    expect(current.UTImportedTypeDeclarations).not.toContainEqual(expect.objectContaining({ UTTypeIdentifier: 'com.adobe.pdf' }));
   });
 
   it('fails the prebuild when something else already declares document types', async () => {

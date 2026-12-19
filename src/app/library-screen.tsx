@@ -12,6 +12,7 @@ import { GestureDetector } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { type LibraryKey, LibraryKeys } from '../../modules/open-reader-library-keys';
 import { asDocumentId, type LibraryEntry } from '../core/document';
+import { needsReadingCopy } from '../core/document/identity';
 import { directFolderCounts, type FolderId, folderAt, folderPath, folderSubtree, type LibraryTarget, targetKey } from '../core/folders';
 import { formatBytes, occupied, removeDownloads, requestInventory } from '../offline/runtime';
 import { DocumentRow, FolderRow, HeaderButton, INK, Note } from './controls';
@@ -91,8 +92,10 @@ export function LibraryScreen({ navigation, route }: ScreenProps<'Library' | 'Fo
     library.assertWritable();
     reading.end(document);
     await removeDownloads(document);
-    await discardEpubPublication(document);
+    const pdf = library.current(document)?.format === 'pdf' ? await import('./pdf') : null;
+    if (!pdf) await discardEpubPublication(document);
     library.remove(document);
+    pdf?.forgetPdf(document);
   };
   /**
    * Search's results while it has a query, the Folder's own rows otherwise
@@ -240,7 +243,9 @@ export function LibraryScreen({ navigation, route }: ScreenProps<'Library' | 'Fo
     const found = new Set<string>();
     for (const entry of library.entries) {
       try {
-        if (documentFile(entry.id, entry.format).exists && (entry.format === 'epub' || documentFile(entry.id, 'epub').exists)) found.add(entry.id);
+        if (!documentFile(entry.id, entry.format).exists) continue;
+        if (needsReadingCopy(entry.format) && !documentFile(entry.id, 'epub').exists) continue;
+        found.add(entry.id);
       }
       catch { /* Unreadable stays visible with a failure rather than silently disappearing. */ }
     }
