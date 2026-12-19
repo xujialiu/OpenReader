@@ -108,6 +108,28 @@ function labelsAbove(row: Line[], above: Line[]): boolean {
   return row.length === above.length && row.every((cell, j) => Math.abs(cell.x - above[j].x) < cell.height * 2);
 }
 
+// A caption plus consecutive rows of short cells is stronger evidence than
+// the numbers alone. This also covers tables of names and single counts.
+function captionedGrid(rows: Line[][], caption: number, excluded: Set<Line>) {
+  const title = rows[caption][0];
+  if (!CAPTION.test(title.text) || !/^(?:table|表)/iu.test(title.text)) return;
+  let columns = 0;
+  let i = caption + 1;
+  for (; i < rows.length; i++) {
+    const row = rows[i];
+    const previous = rows[i - 1][0];
+    if (row[0].y - previous.y > Math.max(row[0].height, previous.height) * 3) break;
+    const cells = row.length === 1 ? row[0].text.split(/\t+| {2,}|\|/u) : row.map(line => line.text);
+    if (cells.length < 2 || (columns && columns !== cells.length)) break;
+    if (cells.some(text => text.length > 32 || CAPTION.test(text) || /[.!?。]$/u.test(text))) break;
+    columns = cells.length;
+  }
+  if (i <= caption + 2) return;
+  for (let j = caption + 1; j < i; j++) {
+    for (const cell of rows[j]) excluded.add(cell);
+  }
+}
+
 // PDFKit can give us one string per row or one per cell. Work on physical
 // rows before inferring columns so a grid of numbers cannot create a gutter.
 export function withoutTablesAndEquations(lines: Line[]): Line[] {
@@ -119,6 +141,7 @@ export function withoutTablesAndEquations(lines: Line[]): Line[] {
   }
   const excluded = new Set<Line>();
   for (const [i, row] of rows.entries()) {
+    if (row.length === 1) captionedGrid(rows, i, excluded);
     const text = row.map(cell => cell.text).join(' ');
     if (!CAPTION.test(text) && dataRow(text, row.length)) {
       for (const cell of row) excluded.add(cell);

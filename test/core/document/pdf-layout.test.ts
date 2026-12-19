@@ -282,6 +282,29 @@ describe('PDF speech exclusions (#624)', () => {
     checkMapping(layout);
   });
 
+  it('recognises a captioned table with one value per row, keeping adjacent prose', () => {
+    const paper = page(
+      ['Table 2. Participants', 125],
+      ['Group', 155, 45, 120], ['Number', 155, 315, 80],
+      ['Treatment', 171, 45, 120], ['12', 171, 315, 24],
+      ['Control', 187, 45, 120], ['14', 187, 315, 24],
+      ['12 patients received 5 mg.', 208],
+      ['Table 3. Sites', 291],
+      ['City    Country', 317],
+      ['Paris    France', 333],
+      ['London    United Kingdom', 349],
+      ['The sites differed.', 401],
+    );
+    const layout = read(paper);
+    expect(layout.blocks.map(b => b.text)).toEqual([
+      'Table 2. Participants', '12 patients received 5 mg.', 'Table 3. Sites', 'The sites differed.',
+    ]);
+    expect(pdfHit(layout, 0, paper.text.indexOf('Paris'))).toBeNull();
+    expect(pdfHit(layout, 0, paper.text.indexOf('12'))).toBeNull();
+    expect(pdfHit(layout, 0, paper.text.lastIndexOf('12'))).toEqual({ block: 1, offset: 0 });
+    checkMapping(layout);
+  });
+
   it('omits a bibliography across pages and resumes at the appendix', () => {
     const layout = read(
       page(['The argument ends here.', 210], ['References', 254], ['[1] A. Author. Publication, 2001.', 300]),
