@@ -5,6 +5,7 @@ import UIKit
 // outside the zooming canvas, so a saved passage can have draggable ends
 // without installing a second selection menu over the Drawer.
 final class ReaderPdfSelection: UIView {
+  var order = ReaderPdfOrder()
   weak var canvas: ReaderPdfCanvas? { didSet { select([]) } }
   var changed: (([ReaderPdfRange], CGRect) -> Void)?
   private var ranges: [ReaderPdfRange] = []
@@ -155,7 +156,7 @@ final class ReaderPdfSelection: UIView {
     guard let page = document.page(at: index) else { return }
     let point = local.applying(canvas.transform(index).inverted())
     guard let native = document.selection(from: fixed.page, at: fixed.point, to: page, at: point) else { return }
-    let next = ReaderPdfRange.ranges(of: native)
+    let next = order.selection(ReaderPdfRange.ranges(of: native), in: document)
     if !next.isEmpty, next != ranges { update(next) }
   }
 

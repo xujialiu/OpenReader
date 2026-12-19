@@ -92,3 +92,54 @@ struct ReaderPdfPage {
     return (number, anchor)
   }
 }
+
+/// A PDF text stream can interleave its columns. Use PDFKit to identify the
+/// two touched characters, then walk the intervening lines in visual order.
+struct ReaderPdfOrder {
+  private let pages: [Int: [ReaderPdfRange]]
+
+  init(_ lines: [ReaderPdfRange] = []) {
+    pages = Dictionary(grouping: lines, by: \.page)
+  }
+
+  func selection(_ native: [ReaderPdfRange], in document: PDFDocument) -> [ReaderPdfRange] {
+    guard let first = native.first, let last = native.last,
+          first.page <= last.page, last.page < document.pageCount,
+          let startLines = pages[first.page], let endLines = pages[last.page],
+          let startIndex = startLines.firstIndex(where: { $0.start <= first.start && first.start < $0.end }),
+          let endIndex = endLines.firstIndex(where: { $0.start < last.end && last.end <= $0.end }) else {
+      // A deliberate selection in a running header must remain selectable.
+      return native
+    }
+    var lower = startIndex
+    var upper = endIndex
+    var start = first.start
+    var end = last.end
+    if first.page == last.page {
+      if lower == upper { return native }
+      if lower > upper {
+        guard let text = document.page(at: first.page)?.string as NSString?,
+              end <= text.length, start < text.length else { return native }
+        swap(&lower, &upper)
+        // PDFKit included the two endpoints in the opposite direction.
+        let left = text.rangeOfComposedCharacterSequence(at: end - 1)
+        let right = text.rangeOfComposedCharacterSequence(at: start)
+        start = left.location
+        end = NSMaxRange(right)
+      }
+    }
+    var result: [ReaderPdfRange] = []
+    for page in first.page...last.page {
+      guard let lines = pages[page], !lines.isEmpty else { continue }
+      let from = page == first.page ? lower : 0
+      let to = page == last.page ? upper : lines.count - 1
+      for i in from...to {
+        let line = lines[i]
+        let a = page == first.page && i == lower ? start : line.start
+        let b = page == last.page && i == upper ? end : line.end
+        if b > a { result.append(ReaderPdfRange(page: page, start: a, end: b)) }
+      }
+    }
+    return result
+  }
+}

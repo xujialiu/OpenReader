@@ -29,3 +29,9 @@ A PDF Locator has the form `pdf:1:page:start`, with two unsigned decimal integer
 [ADR 0031](0031-positions-cross-products-by-document-id.md) and [section 6 of the shared specification](https://github.com/xujialiu/Zotero-OpenReader/blob/main/docs/spec/SYNC-FORMAT.md#61-shape) reserve `pdf`. Until a joint dialect is agreed, the Library format is `pdf` and OpenReader writes `openreader-pdf-v1` to the format field of a version 1 Positions File. This leaves the reserved value untouched. The other fields follow ADR 0031, with a null publicationId. Only a well-formed Locator in the OpenReader dialect is eligible for adoption. Unknown formats and locators are carried through. The carried `page=3` fixture in `test/core/sync/fixtures/xujialiu-positions.v1.carried.json` exercises preservation only.
 
 First-release interoperability covers independently imported PDFs on OpenReader devices. Zotero-OpenReader's attachment-based PDF positions remain separate. Cross-product resume is outside [issue 624](https://github.com/xujialiu/OpenReader/issues/624).
+
+## Selection endpoints can be reversed in the source
+
+On a two-column page a drag from the lower left to the upper right yielded the native interval [232,558). The intended passage started at offset 557 and ended at 233 because the PDF interleaved groups of lines from both columns. A cross-page drag also included the page number and the next running header.
+
+Use the physical line order for the selection between the two touched characters, reversing the endpoints at composed character boundaries when needed. Exclude running matter between them. A direct selection in the margin can still use the native ranges. Keep tables, footnotes and other selectable lines outside the narration available to selection. When Saved Highlights overlap, compute the union in source coordinates and order the result by visible lines before saving it.

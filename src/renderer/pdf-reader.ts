@@ -1,6 +1,6 @@
 import type { PdfLayout, PdfRange } from '../core/document/pdf';
 import { pdfHit, pdfRanges } from '../core/document/pdf-layout';
-import { intersects, measurePdfHighlight, passageFor, selectionRanges, selectionText } from '../core/document/pdf-passage';
+import { intersects, measurePdfHighlight, passageFor, selectionOrder, selectionRanges, selectionText } from '../core/document/pdf-passage';
 import { pdfLocator } from '../core/document/pdf-position';
 import { HIGHLIGHT_PALETTE, type HighlightPaintMark } from '../core/document/saved-highlight';
 import type { Utterance } from '../core/segmenter';
@@ -68,6 +68,7 @@ export class PdfReader {
     this.error = error;
     this.blockIndices = new Map(layout.blocks.map((block, i) => [block.id, i]));
     this.page = page >= 0 && page < layout.source.pages.length ? page : 0;
+    this.command({ kind: 'order', ranges: selectionOrder(layout.source).flat() });
     receive({ type: DOCUMENT_MESSAGE, spine: 1, hrefs: ['document.pdf'] });
     if (this.page) this.command({ kind: 'go', page: this.page });
     receive({ type: BLOCKS_MESSAGE, sectionIndex: 0, section: 'document.pdf', sizes: null,

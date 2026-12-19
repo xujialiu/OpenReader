@@ -3,7 +3,7 @@ import PDFKit
 import UIKit
 
 private struct PdfViewCommand: Decodable {
-  enum Kind: String, Decodable { case go, paint, marks, select, insets, lock }
+  enum Kind: String, Decodable { case go, paint, marks, select, insets, lock, order }
   let kind: Kind
   let page: Int?
   let ranges: [ReaderPdfRange]?
@@ -89,6 +89,7 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate {
     self.uri = uri
     opening = nil
     waiting.removeAll()
+    handles.order = ReaderPdfOrder()
     handles.canvas = nil
     canvas?.removeFromSuperview()
     canvas = nil
@@ -195,6 +196,8 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate {
       }
     case .marks:
       if let marks = command.marks { canvas?.setMarks(marks) }
+    case .order:
+      if let lines = command.ranges { handles.order = ReaderPdfOrder(lines) }
     case .select:
       if let ranges = command.ranges { handles.select(ranges) }
     }

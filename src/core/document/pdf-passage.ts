@@ -1,6 +1,26 @@
 import type { HighlightGroup, HighlightPaintMark, Passage } from './saved-highlight';
 import type { PdfLayout, PdfRange, PdfSource } from './pdf';
+import { runningMargins } from './pdf-layout-filter';
+import { pageLines, readingOrder } from './pdf-layout-order';
 import { pdfHit } from './pdf-layout';
+
+// Selection follows the columns even for tables and footnotes excluded from
+// speech. Suppress only running matter between the two selected endpoints.
+const orders = new WeakMap<PdfSource, PdfRange[][]>();
+
+export function selectionOrder(source: PdfSource): PdfRange[][] {
+  const saved = orders.get(source);
+  if (saved) return saved;
+  const margin = runningMargins(source);
+  const titles = source.pages.map(() => new Set<string>());
+  for (const { page, title } of source.outline) titles[page]?.add(title.trim().toLowerCase());
+  const result = source.pages.map((page, index) => {
+    const lines = pageLines(page, index).filter(line => !margin(line, page, titles[index]));
+    return readingOrder(lines, page.width).map(({ page, start, end }) => ({ page, start, end }));
+  });
+  orders.set(source, result);
+  return result;
+}
 
 /** Source ranges remain selectable even when they contribute no spoken words. */
 export function selectionRanges(locator: string): PdfRange[] {
@@ -70,6 +90,11 @@ export function measurePdfHighlight(layout: PdfLayout, passage: Passage, marks: 
     if (prev && prev.page === r.page && prev.end >= r.start) prev.end = Math.max(prev.end, r.end);
     else union.push({ ...r });
   }
+  // Numerical offset order is only useful for finding overlaps. Restore
+  // visual order before creating the excerpt, handles and exported Note.
+  const order = selectionOrder(layout.source);
+  const rank = (r: PdfRange) => order[r.page].findIndex(line => intersects(line, r));
+  union.sort((a, b) => a.page - b.page || rank(a) - rank(b) || a.start - b.start);
   const merged = passageFor(layout, union);
   return merged && { passage: merged, members };
 }

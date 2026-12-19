@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildPdfLayout, pdfRanges } from '../../src/core/document/pdf-layout';
 import type { PdfPage, PdfSource } from '../../src/core/document/pdf';
-import { measurePdfHighlight, passageFor, selectionRanges } from '../../src/core/document/pdf-passage';
+import { measurePdfHighlight, passageFor, selectionOrder, selectionRanges } from '../../src/core/document/pdf-passage';
 import { createLocator, readingPositionAt, type DocumentId, type LibraryEntry } from '../../src/core/document';
 import { isCarried, parsePositionsFile, serializePositionsFile, usableItems } from '../../src/core/sync/positions-file';
 import { itemsOf, planAdoption, samePlace } from '../../src/app/sync-items';
@@ -141,4 +141,29 @@ it('resumes the right copy on another OpenReader device while carrying reserved 
     const result = parsePositionsFile(serializePositionsFile([unknown]));
     expect(result.ok && isCarried(result.items[0])).toBe(true);
   }
+});
+
+it('orders a Saved Highlight by column after a merge and skips running matter between pages', () => {
+  const texts = ['Journal', 'The start', 'right side.', 'of the', 'Other words.', '1'];
+  function sheet(n: number) {
+    const cells = [...texts.slice(0, -1), String(n)];
+    const text = cells.join('\n');
+    let offset = 0;
+    const lines = cells.map((cell, i) => {
+      const start = offset;
+      offset += cell.length + 1;
+      return { start, end: start + cell.length, height: 14, width: 170,
+        x: [2, 4].includes(i) ? 280 : 32, y: [12, 150, 150, 171, 171, 580][i] };
+    });
+    return { ...page(text), lines };
+  }
+  const source = { pages: [sheet(1), sheet(2)], outline: [] };
+  const layout = buildPdfLayout(source);
+  const [first, second] = selectionOrder(source);
+  const excerpt = (ranges: typeof first) => passageFor(layout, ranges)!;
+  expect(excerpt([...first, ...second]).text).toBe('The start\nof the\nright side.\nOther words.\nThe start\nof the\nright side.\nOther words.');
+  const saved = { ...excerpt(first.slice(1, 3)), id: 4, colour: 'blue' as const, hasNote: true };
+  const union = measurePdfHighlight(layout, excerpt(first.slice(0, 2)), [saved])!;
+  expect(union.passage.text).toBe('The start\nof the\nright side.');
+  expect(selectionRanges(union.passage.cfi)).toEqual(first.slice(0, 3));
 });
