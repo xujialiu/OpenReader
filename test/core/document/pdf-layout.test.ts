@@ -337,6 +337,27 @@ describe('Journal PDF Reading (#626)', () => {
     expect(layout.blocks.map(b => b.text).join('')).toBe('左栏开始。左栏继续。左栏结束。右栏开始。图片说明。右栏结束。');
   });
 
+  it('keeps two-column prose above a short three-column author section in both orders (#637)', () => {
+    const p = page(
+      ['First left.', 605, 72, 228, 8], ['First right.', 605, 312, 228, 8],
+      ['Second left.', 619, 72, 228, 8], ['Second right.', 619, 312, 228, 8],
+      ['Third left.', 633, 72, 228, 8], ['Third right.', 633, 312, 228, 8],
+      ['End left.', 660, 72, 138, 8], ['End right.', 660, 312, 55, 9],
+      ['Information', 689, 72, 71, 6], ['Author.', 689, 232, 137, 6], ['Date.', 689, 392, 110, 6],
+      ['Affiliation.', 700, 72, 134, 6], ['Department.', 700, 232, 139, 6], ['Link.', 700, 392, 116, 6],
+      ['Hospital.', 710, 72, 130, 6], ['City.', 710, 232, 127, 6], ['Disclosure.', 710, 392, 147, 6],
+    );
+    const layout = read(p);
+    const ordered = [
+      'First left.', 'Second left.', 'Third left.', 'End left.',
+      'First right.', 'Second right.', 'Third right.', 'End right.',
+      'Information', 'Affiliation.', 'Hospital.', 'Author.', 'Department.', 'City.', 'Date.', 'Link.', 'Disclosure.',
+    ];
+    expect(narration(layout).map(u => u.text).join(' ')).toBe(ordered.join(' '));
+    expect(selectionText(layout.source, selectionOrder(layout.source)[0]).split('\n')).toEqual(ordered);
+    checkMapping(layout);
+  });
+
   it('re-estimates the gutter below a wide gap when both column widths change (#626)', () => {
     const rows: Row[] = [];
     for (const [start, x] of [[90, 204], [290, 310]]) {

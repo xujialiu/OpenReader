@@ -80,19 +80,19 @@ function dominantMargin(lines: Line[], width: number) {
 
 // A second gutter needs independent support from three stacks of long
 // lines at recurring margins. Short justified fragments do not vote.
-function threeColumns(lines: Line[], width: number): number[] | undefined {
+function threeColumns(lines: Line[], width: number, minimum = 3): number[] | undefined {
   const substantial = lines.filter(line => line.width >= width * 0.16 && line.width < width * 0.32);
   const groups = [[0, 0.2], [0.3, 0.45], [0.58, 0.76]].map(([min, max]) => {
     const band = substantial.filter(line => line.x >= width * min && line.x < width * max);
     const margin = dominantMargin(band, width);
     return band.filter(line => Math.abs(line.x - margin) <= width * 0.03);
   });
-  if (groups.some(group => group.length < 3)) return;
+  if (groups.some(group => group.length < minimum)) return;
   const top = Math.max(...groups.map(group => middle(group[0])));
   const bottom = Math.min(...groups.map(group => middle(group[group.length - 1])));
   if (top >= bottom) return;
   const cuts = groups.slice(1).map(group => dominantMargin(group, width) - width * 0.01);
-  if (cuts.some((cut, i) => groups[i].filter(l => l.x + l.width <= cut).length < 3)) return;
+  if (cuts.some((cut, i) => groups[i].filter(l => l.x + l.width <= cut).length < minimum)) return;
   return cuts;
 }
 
@@ -104,27 +104,38 @@ export function readingOrder(lines: Line[], width: number, table?: Set<Line>): L
   let start = 0;
   for (let i = 1; i < lines.length; i++) {
     const prev = lines[i - 1], next = lines[i];
-    if (next.y - prev.y <= Math.max(prev.height, next.height) * 3.5 || !next.height) continue;
+    // Measure the gap in both type sizes. A change to smaller print
+    // can separate a compact author section from wider body columns.
+    const height = (prev.height + next.height) / 2;
+    if (next.y - prev.y <= height * 3.5 || !next.height) continue;
     bands.push(lines.slice(start, i));
     start = i;
   }
   if (!bands.length) return orderBand(lines, width, table);
   bands.push(lines.slice(start));
+  const cuts = new Map<Line[], number[]>();
   const margins = bands.map(band => {
     const substantial = band.filter(l => !table?.has(l) && l.width >= width * 0.15);
+    // Two overlapping lines per column suffice within a separated
+    // band when another band independently establishes a different margin.
+    const three = threeColumns(substantial, width, 2);
+    if (three) {
+      cuts.set(band, three);
+      return three[0];
+    }
     const edge = gutter(substantial, width);
     if (edge && substantial.filter(l => l.x >= edge).length >= 3 &&
         substantial.filter(l => l.x + l.width <= edge).length >= 3) return edge;
   }).filter((edge): edge is number => edge !== undefined);
   if (margins.some(edge => Math.abs(edge - margins[0]) > width * 0.07)) {
-    return bands.flatMap(band => orderBand(band, width, table));
+    return bands.flatMap(band => orderBand(band, width, table, cuts.get(band)));
   }
   return orderBand(lines, width, table);
 }
 
-function orderBand(lines: Line[], width: number, table?: Set<Line>): Line[] {
+function orderBand(lines: Line[], width: number, table?: Set<Line>, bandCuts?: number[]): Line[] {
   const prose = table?.size ? lines.filter(line => !table.has(line)) : lines;
-  const cuts = threeColumns(prose, width);
+  const cuts = bandCuts ?? threeColumns(prose, width);
   const split = cuts?.[0] ?? gutter(prose, width);
   if (split === undefined) return lines;
   const result: Line[] = [];
