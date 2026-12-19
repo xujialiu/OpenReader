@@ -1,0 +1,75 @@
+import type { HighlightGroup, HighlightPaintMark, Passage } from './saved-highlight';
+import type { PdfLayout, PdfRange, PdfSource } from './pdf';
+import { pdfHit } from './pdf-layout';
+
+/** Source ranges remain selectable even when they contribute no spoken words. */
+export function selectionRanges(locator: string): PdfRange[] {
+  if (!locator.startsWith('pdf-selection:1:')) return [];
+  const ranges: PdfRange[] = [];
+  for (const part of locator.slice('pdf-selection:1:'.length).split(',')) {
+    if (!/^\d+\.\d+\.\d+$/.test(part)) return [];
+    const [page, start, end] = part.split('.').map(Number);
+    if (![page, start, end].every(Number.isSafeInteger) || end <= start) return [];
+    ranges.push({ page, start, end });
+  }
+  return ranges;
+}
+
+export function selectionText(source: PdfSource, ranges: readonly PdfRange[]): string {
+  const lines: string[] = [];
+  for (const { page, start, end } of ranges) {
+    const text = source.pages[page]?.text;
+    if (!text || start < 0 || start >= end || end > text.length) return '';
+    lines.push(text.slice(start, end));
+  }
+  return lines.join('\n').trim();
+}
+
+export function passageFor(layout: PdfLayout, ranges: readonly PdfRange[]): Passage | null {
+  const text = selectionText(layout.source, ranges);
+  if (!text) return null;
+  const first = ranges[0];
+  const last = ranges[ranges.length - 1];
+  const from = pdfHit(layout, first.page, first.start);
+  const to = pdfHit(layout, last.page, last.end - 1);
+  const block = from?.block ?? layout.anchors.get('p' + first.page) ?? 0;
+  return {
+    section: 0, block, offset: from?.offset ?? first.start, text,
+    endBlock: to?.block ?? layout.anchors.get('p' + last.page) ?? block,
+    cfi: 'pdf-selection:1:' + ranges.map(r => [r.page, r.start, r.end].join('.')).join(','),
+  };
+}
+
+export function intersects(a: PdfRange, b: PdfRange) {
+  return a.page === b.page && a.start < b.end && b.start < a.end;
+}
+
+export function measurePdfHighlight(layout: PdfLayout, passage: Passage, marks: readonly HighlightPaintMark[]): HighlightGroup | null {
+  const ranges = selectionRanges(passage.cfi);
+  if (!ranges.length || selectionText(layout.source, ranges) !== passage.text) return null;
+  const members: HighlightGroup['members'] = [];
+  const remaining = new Set(marks);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const mark of remaining) {
+      const other = selectionRanges(mark.cfi);
+      if (!other.some(r => ranges.some(s => intersects(r, s)))) continue;
+      if (selectionText(layout.source, other) !== mark.text) return null;
+      ranges.push(...other);
+      members.push({ id: mark.id, cfi: mark.cfi });
+      remaining.delete(mark);
+      grew = true;
+    }
+  }
+  if (!members.length) return { passage, members };
+  ranges.sort((a,b) => a.page - b.page || a.start - b.start);
+  const union: PdfRange[] = [];
+  for (const r of ranges) {
+    const prev = union.at(-1);
+    if (prev && prev.page === r.page && prev.end >= r.start) prev.end = Math.max(prev.end, r.end);
+    else union.push({ ...r });
+  }
+  const merged = passageFor(layout, union);
+  return merged && { passage: merged, members };
+}

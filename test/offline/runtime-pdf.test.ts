@@ -54,6 +54,7 @@ const files: AudioFiles = {
 };
 function plan(texts = ['First. Across', 'pages. Last.', '...']) {
   return pdfPlan({
+    runs: texts.map((text, page) => [{ page, start: 0, end: text.length, offset: 0 }]),
     language: 'en', anchors: new Map(), pages: texts.map((_, i) => [i]),
     blocks: texts.map((text, i) => ({
       text, section: 'document.pdf', sectionIndex: 0, role: 'paragraph', id: `b${i}`, cfi: `pdf:1:${i}:0`,

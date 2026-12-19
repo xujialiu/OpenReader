@@ -44,15 +44,19 @@
  * like chapters, set in less far.
  */
 
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import type { PdfSource } from '../core/document/pdf';
+import { TEXT, TEXT_EMPHASIZED } from './text-styles';
 
 import { currentRow, type Contents, type ContentsRow, type ReadingSpineItem } from '../core/document/contents';
 
-import { useAccent } from './controls';
+import { INK, useAccent } from './controls';
 import { Drawer, DrawerFooter, DrawerList, DrawerRow, DrawerRowText } from './drawer';
 import { Icon } from './icon';
 
 export interface ContentsSheetProps {
+  pdf?: { page: number; source: PdfSource };
   visible: boolean;
   onClose(): void;
   /**
@@ -95,7 +99,7 @@ export interface ContentsSheetProps {
  * where it stays in view however far the list is scrolled. A footer at the end
  * of 2,076 rows would never be read.
  */
-export function ContentsSheet({ visible, onClose, contents, spineKnown, place, onGo, downloaded }: ContentsSheetProps) {
+export function ContentsSheet({ visible, onClose, contents, spineKnown, place, onGo, downloaded, pdf }: ContentsSheetProps) {
   const here = useMemo(
     () => (place === null ? null : currentRow(contents, place)),
     [contents, place],
@@ -109,7 +113,8 @@ export function ContentsSheet({ visible, onClose, contents, spineKnown, place, o
   return (
     <Drawer visible={visible} title="Contents" onClose={onClose}>
 
-        {contents.rows.length === 0 ? (
+        {visible && pdf ? <PdfPageInput {...pdf} jump={page => { onGo(0, 'p' + page); onClose(); }} /> : null}
+        {contents.rows.length === 0 ? pdf ? null : (
           <DrawerFooter>
             This book has no contents of its own. That is ordinary rather than a fault — some EPUBs carry none — and
             nothing else stops working: tapping a sentence still reads from there.
@@ -185,3 +190,33 @@ function Row({ row, current, downloaded, onPress }: { row: ContentsRow; current:
     </DrawerRow>
   );
 }
+
+
+function PdfPageInput({ page, source, jump }: { page: number; source: PdfSource; jump(page: number): void }) {
+  const [value, setValue] = useState(String(page + 1));
+  const accent = useAccent();
+  const target = Number(value) - 1;
+  const valid = /^\d+$/.test(value) && target >= 0 && target < source.pages.length;
+  const label = valid && source.pages[target]?.label;
+  const go = () => { if (valid) jump(target); };
+  return (
+    <View style={pageStyles.row}>
+      <Text style={pageStyles.label}>Page</Text>
+      <TextInput accessibilityLabel="Page number" value={value} onChangeText={setValue}
+        keyboardType="number-pad" returnKeyType="go" selectTextOnFocus onSubmitEditing={go}
+        style={pageStyles.input} />
+      <Text style={pageStyles.count} numberOfLines={1}>of {source.pages.length}{label && label !== value ? ' · ' + label : ''}</Text>
+      <Pressable accessibilityRole="button" accessibilityLabel="Go to page" disabled={!valid} onPress={go} hitSlop={8}>
+        <Text style={[TEXT_EMPHASIZED.body, { color: valid ? accent.reading : INK.quiet }]}>Go</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+const pageStyles = StyleSheet.create({
+  row: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 20, paddingVertical: 12 },
+  label: { ...TEXT.body, color: INK.text },
+  count: { ...TEXT.body, color: INK.quiet, flex: 1 },
+  input: { ...TEXT.body, backgroundColor: INK.settingsPage, color: INK.text, minWidth: 70,
+    paddingHorizontal: 10, paddingVertical: 8, borderRadius: 10, textAlign: 'center', fontVariant: ['tabular-nums'] },
+});

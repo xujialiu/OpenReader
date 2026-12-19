@@ -36,6 +36,7 @@ import { recordingProvider } from '../core/providers/recording';
  */
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { PdfReader } from '../renderer/pdf-reader';
 import { useColorScheme } from 'react-native';
 
 import { asDocumentId, createLocator, readLocator, readingPlaceAt, type ReadingPlace } from '../core/document';
@@ -401,7 +402,9 @@ export function useReading(
   onSlept?: () => void,
   onPointed?: (place: ReadingPlace) => void,
   onIllustration?: (src: string, background: string) => void,
+  pdf?: PdfReader,
 ): Reading {
+  const dialect = pdf ? 'pdf' : 'epub';
   const { hasKey, writtenAt } = credentials;
   const onStoppedRef = useRef(onStopped);
   const onReachedRef = useRef(onReached);
@@ -731,8 +734,8 @@ export function useReading(
     // in the Document's spelling, including the space skipped for speech.
     const next = utterance.spans[1];
     const end = next?.block === span.block ? next.end : span.end;
-    return readingPlaceAt(createLocator('epub', canonicalCfi(block.cfi)), block.text, span.start, end);
-  }, []);
+    return readingPlaceAt(createLocator(dialect, pdf ? block.cfi : canonicalCfi(block.cfi)), block.text, span.start, end);
+  }, [dialect, pdf]);
 
   /**
    * The clock, and there is one.
@@ -769,10 +772,10 @@ export function useReading(
           const late = lateRef.current;
           if (place && late) {
             if (late.at === null) late.at = place;
-            else if (!samePlace(late.at, place, 'epub')) lateRef.current = null;
+            else if (!samePlace(late.at, place, dialect)) lateRef.current = null;
           }
           const reached = reachedRef.current;
-          if (place && (!reached.place || !samePlace(reached.place, place, 'epub'))) {
+          if (place && (!reached.place || !samePlace(reached.place, place, dialect))) {
             reachedRef.current = { place, toWrite: place };
             onReachedRef.current?.(place);
           }
@@ -799,7 +802,7 @@ export function useReading(
         lockScreenPosition(correction.contentPosition);
       },
     }),
-    [placeOf, placeAt, restateStop],
+    [placeOf, placeAt, restateStop, dialect],
   );
 
   /**
@@ -1028,12 +1031,12 @@ export function useReading(
       // A kept remote place is already the Library's baseline. An explicit
       // newer choice supersedes it, even before the stop effect settles it.
       const previous = lateRef.current?.place ?? reachedRef.current.place;
-      if (!place || (previous && samePlace(previous, place, 'epub'))) return;
+      if (!place || (previous && samePlace(previous, place, dialect))) return;
       lateRef.current = null;
       reachedRef.current = { place, toWrite: place };
       onPointedRef.current?.(place);
     },
-    [seekTo, placeAt, settings.savePositionWhilePaused],
+    [seekTo, placeAt, settings.savePositionWhilePaused, dialect],
   );
 
   /**
@@ -1265,13 +1268,13 @@ export function useReading(
    * there it scrolls the Block back to the top, under the resume's own centring.
    */
   const revealPendingPlace = useCallback((place: ReadingPlace): boolean => {
-    const cfi = readLocator(place.locator, 'epub');
+    const cfi = readLocator(place.locator, dialect);
     if (!cfi) return false;
     const section = spineIndexOf(cfi);
     if (section !== null && reportedSectionsRef.current.has(section)) return false;
     bridgeRef.current?.goTo(cfi);
     return true;
-  }, []);
+  }, [dialect]);
 
   /**
    * A Play waiting for a place (#54), after something that did not land it.
@@ -1300,7 +1303,7 @@ export function useReading(
       // sentence back to its start, and keeping it would do that at the pause.
       const at = atRef.current;
       const here = resumeRef.current === null && at !== null ? placeAt(at) : null;
-      if (here && samePlace(here, place, 'epub')) {
+      if (here && samePlace(here, place, dialect)) {
         reachedRef.current = { place, toWrite: null };
         onReachedRef.current?.(null);
         lateRef.current = null;
@@ -1320,7 +1323,7 @@ export function useReading(
       // displayed for the place the book opened with (#55), and a second display
       // of a section still loading starts it over.
       const held = resumeRef.current;
-      if (held && samePlace(held, place, 'epub')) return true;
+      if (held && samePlace(held, place, dialect)) return true;
       resumeRef.current = place;
       resumeLostRef.current = null;
       adoptedPendingRef.current = true;
@@ -1335,7 +1338,7 @@ export function useReading(
       stopWaitingIfArrived();
       return true;
     },
-    [tryResume, revealPendingPlace, stopWaitingIfArrived, placeAt, cancelPendingSkip],
+    [tryResume, revealPendingPlace, stopWaitingIfArrived, placeAt, cancelPendingSkip, dialect],
   );
 
   /** The Blocks of every section rendered so far, as Utterances — for the renderer, which draws them, and for the engine, which speaks them. */
@@ -1507,6 +1510,7 @@ export function useReading(
   }, [document]);
 
   const bridge = useReaderBridge({
+    pdf,
     // Fixed at mount, because the program is installed once: the owner's current
     // choice is what a book opens laid out in, and every change after that is a
     // message (`setAppearance`).
@@ -1717,6 +1721,16 @@ export function useReading(
       setStatus((was) => ({ ...was, playing: true, buffering: true, note: null }));
       return;
     }
+    if (pdf && unreadRef.current && !pending) {
+      const first = pdf.firstOnPage(loadedRef.current);
+      if (first < 0) {
+        playIntent.current = false;
+        setStatus(was => ({ ...was, playing: false, buffering: false, note: 'No readable text from this page onward.' }));
+        restateNowPlaying();
+        return;
+      }
+      seekTo(first);
+    }
     // Play is the owner saying "read from here", and here is wherever the reading
     // is now. A bookmark whose own section has reported without it has lost its claim.
     abandonResume();
@@ -1785,7 +1799,7 @@ export function useReading(
       report(error);
       restateNowPlaying();
     });
-  }, [settings, build, report, walkForward, abandonResume, document, hasKey]);
+  }, [settings, build, report, walkForward, abandonResume, document, hasKey, pdf, seekTo]);
   // A Play held by Sync or the purchase gate starts with the latest committed settings.
   const startRef = useRef(start);
   useLayoutEffect(() => {
@@ -2159,10 +2173,8 @@ export function useReading(
    * a sentence the document's markup cut in two (`rejoin.ts`), and where speech
    * *starts* is the place to come back to.
    *
-   * `'epub'` is not an assumption. The CFI came out of the epub.js renderer, so
-   * it is an EPUB locator by construction; the day a second renderer exists,
-   * this reads the format from whatever produced the Block rather than from a
-   * screen that would have to be told.
+   * The bridge's renderer determines the Locator dialect. PDF places stay
+   * on the original page when the reader changes magnification.
    */
   const readingPosition = useCallback((): ReadingPlace | null => reachedRef.current.toWrite, []);
 

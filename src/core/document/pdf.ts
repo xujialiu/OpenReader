@@ -1,6 +1,13 @@
-// Share the bridge's Block contract without loading the renderer in core.
-// eslint-disable-next-line no-restricted-imports -- type only
-import type { ReportedBlock } from '../../renderer/messages';
+import type { Block, BlockRole } from '../segmenter';
+
+/** A continuous sequence with one stable original-page Locator per Block. */
+interface PdfBlock extends Block {
+  id: string;
+  role: BlockRole;
+  section: string;
+  sectionIndex: number;
+  cfi: string;
+}
 
 /** Zero-based physical page and half-open UTF-16 offsets in PDFPage.string. */
 export interface PdfRange {
@@ -47,7 +54,7 @@ export interface PdfRun extends PdfRange {
 
 export interface PdfLayout {
   source: PdfSource;
-  blocks: ReportedBlock[];
+  blocks: PdfBlock[];
   anchors: Map<string, number>;
   /** Distinct physical pages in reading order for each Block. */
   pages: number[][];

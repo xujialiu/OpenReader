@@ -26,6 +26,7 @@
  * and after that every message is a call into it.
  */
 
+import type { PdfReader } from './pdf-reader';
 import { useReader, type Theme } from '@epubjs-react-native/core';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 
@@ -119,6 +120,7 @@ export interface ReportedDocument {
 }
 
 export interface ReaderBridgeOptions {
+  pdf?: PdfReader;
   /**
    * Every **Block** the document has rendered so far, in reading order, each time
    * that changes — once per section, and again if epub.js re-renders one with
@@ -517,8 +519,14 @@ function pointsOrZero(points: number): number {
   return Number.isFinite(points) && points > 0 ? points : 0;
 }
 
-export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge {
+function useReaderTransport(pdf?: PdfReader) {
   const { injectJavascript, goToLocation } = useReader();
+  return { injectJavascript, goToLocation: pdf?.goToLocation ?? goToLocation };
+}
+
+export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge {
+  const { pdf } = options;
+  const { injectJavascript, goToLocation } = useReaderTransport(pdf);
 
   /**
    * `readerProps.defaultTheme`, put in the provider before this reader's WebView
@@ -651,9 +659,10 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
       // timing corrections and Following can continue between the two.
       if (message.kind === 'browse' || message.kind === 'return' || message.kind === 'clear' ||
           message.kind === 'tapLock' || message.kind === 'followOnly') firstTap.current = null;
-      injectJavascript(highlightCall(message));
+      if (pdf) pdf.send(message);
+      else injectJavascript(highlightCall(message));
     },
-    [injectJavascript],
+    [injectJavascript, pdf],
   );
 
   const setLookupEnabled = useCallback((enabled: boolean) => {
@@ -1192,7 +1201,7 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
    */
   const injectedJavascript = useMemo(
     () =>
-      highlighterSource(options.appearance ?? DEFAULT_APPEARANCE, options.scheme ?? 'light', options.bodyTextSize ?? null, DEBUG_MODE),
+      pdf ? '' : highlighterSource(options.appearance ?? DEFAULT_APPEARANCE, options.scheme ?? 'light', options.bodyTextSize ?? null, DEBUG_MODE),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );

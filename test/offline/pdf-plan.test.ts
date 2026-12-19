@@ -11,6 +11,9 @@ function report(): PdfLayout {
       outline: [],
       pages: texts.map((text, i) => ({ text, label: i === 0 ? 'iv' : String(i + 1), width: 500, height: 700, lines: [] })),
     },
+    runs: [[{ page: 0, start: 0, end: texts[0].length, offset: 0 },
+      { page: 1, start: 0, end: texts[1].length, offset: texts[0].length + 1 }],
+      [{ page: 3, start: 0, end: texts[3].length, offset: 0 }]],
     pages: [[0, 1], [3]], language: 'en', anchors: new Map([['p0', 0], ['p1', 0], ['p2', 1], ['p3', 1]]),
     blocks: [texts[0] + ' ' + texts[1], texts[3]].map((text, i) => ({
       text, section: 'document.pdf', sectionIndex: 0, role: 'paragraph', id: `b${i}`, cfi: `pdf:1:${i ? 3 : 0}:0`,

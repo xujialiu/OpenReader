@@ -1,0 +1,85 @@
+import { requireNativeView } from 'expo';
+import { useEffect, useRef, type Ref } from 'react';
+import type { NativeSyntheticEvent, ViewProps } from 'react-native';
+import type { DocumentId } from '../core/document';
+import type { PdfLayout } from '../core/document/pdf';
+import type { PdfEvent, PdfReader, PdfViewHandle } from '../renderer/pdf-reader';
+import { keepPdfPage, loadPdf, readPdfPage } from './pdf';
+
+interface PdfProps extends ViewProps {
+  uri: string;
+  ref: Ref<PdfViewHandle>;
+  onPdfEvent(event: NativeSyntheticEvent<PdfEvent>): void;
+}
+
+const NativePage = requireNativeView<PdfProps>('OpenReaderPdf');
+
+interface Props {
+  id: DocumentId;
+  uri: string;
+  reader: PdfReader;
+  receive(message: unknown): void;
+  opened(language: string): void;
+  ready(layout: PdfLayout): void;
+  onPage(page: number): void;
+  onSkip(pages: number[]): void;
+  error(reason: string): void;
+}
+
+export default function PdfView({ id, uri, reader, receive, opened, ready, onPage, onSkip, error }: Props) {
+  const view = useRef<PdfViewHandle>(null);
+  const initialized = useRef(false);
+  const active = useRef(true);
+  const initial = useRef<number | null>(null);
+  const current = useRef<number | null>(null);
+  const save = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const layout = useRef<PdfLayout | null>(null);
+
+  function changed(page: number) {
+    if (current.current === page || !active.current) return;
+    current.current = page;
+    onPage(page);
+    if (save.current) clearTimeout(save.current);
+    save.current = setTimeout(() => keepPdfPage(id, page), 300);
+  }
+
+  function install() {
+    if (!view.current || !active.current || !initialized.current || !layout.current) return;
+    const data = layout.current;
+    layout.current = null;
+    const page = initial.current ?? 0;
+    opened(data.language);
+    changed(page);
+    reader.attach(view.current, data, page, receive, changed, onSkip, error);
+    ready(data);
+  }
+
+  useEffect(() => {
+    active.current = true;
+    let live = true;
+    const page = readPdfPage(id);
+    void loadPdf(id).then(data => {
+      if (!live) return;
+      layout.current = data;
+      initial.current = data.source.pages[page] ? page : 0;
+      install();
+    }).catch(e => { if (live) error(e instanceof Error ? e.message : String(e)); });
+    return () => {
+      active.current = live = false;
+      reader.detach();
+      if (save.current) clearTimeout(save.current);
+      if (current.current !== null) keepPdfPage(id, current.current);
+    };
+    // Each view belongs to exactly one Document. Changing a callback must
+    // never reload the document or move the reader to the opening page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reader, id]);
+
+  return <NativePage ref={view} uri={uri} style={{ flex: 1 }} onPdfEvent={({ nativeEvent }) => {
+    if (nativeEvent.kind === 'error') error(nativeEvent.detail);
+    else if (nativeEvent.kind === 'ready') {
+      initialized.current = true;
+      install();
+    } else reader.event(nativeEvent);
+  }} />;
+}

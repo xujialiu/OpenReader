@@ -181,9 +181,10 @@ export function SavedHighlights({ document, lookup, bridge, contents, anchors, l
   const active = (location && marks.find((mark) => mark.id === location.inside)) || exact;
   const rowAt = (section: number, block: number) => currentRow(contents, { sectionIndex: section, block, anchorsBySection: anchors })?.row;
   const first = location && rowAt(location.section, location.block);
-  const crossesChapter = !!location && first !== rowAt(location.section, location.endBlock);
-  const chapter = first === undefined ? `Section ${(location?.section ?? 0) + 1}` : contents.rows[first].label;
-  const chapterKey = first === undefined ? `section-${location?.section}` : `chapter-${first}`;
+  const pdfPage = location?.cfi.match(/^pdf-selection:1:(\d+)\./)?.[1];
+  const crossesChapter = !!location && pdfPage === undefined && first !== rowAt(location.section, location.endBlock);
+  const chapter = pdfPage !== undefined ? `Page ${Number(pdfPage) + 1}` : first === undefined ? `Section ${(location?.section ?? 0) + 1}` : contents.rows[first].label;
+  const chapterKey = pdfPage !== undefined ? `pdf-page-${pdfPage}` : first === undefined ? `section-${location?.section}` : `chapter-${first}`;
   const edit = lookup.selection?.highlight;
   const edited = edit && marks.find((mark) => mark.id === edit.id);
   const selecting = lookup.selection?.selecting;

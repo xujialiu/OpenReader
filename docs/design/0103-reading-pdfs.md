@@ -74,4 +74,4 @@ Reading Progress in the Library measures where the saved sentence begins in the 
 
 The first release covers OpenReader devices. Someone switching between OpenReader and Zotero-OpenReader will still have two separate places in the PDF. A reader can use the page number to find the passage on the desktop in the meantime.
 
-These are acceptance criteria for [issue 624](https://github.com/xujialiu/OpenReader/issues/624). They revisit the reasons [decision 0007](0007-epub-first-other-formats-later.md) deferred PDF. The engineering proposal is in [ADR 0103](../adr/0103-reading-pdfs.md).
+These are acceptance criteria for [issue 624](https://github.com/xujialiu/OpenReader/issues/624). They revisit the reasons [decision 0007](0007-epub-first-other-formats-later.md) deferred PDF. The engineering record is in [ADR 0103](../adr/0103-reading-pdfs.md).

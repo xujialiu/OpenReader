@@ -1,3 +1,4 @@
+import { PDF_POSITION_FORMAT, pdfLocator } from '../document/pdf-position';
 /**
  * The **Positions File** (CONTEXT.md): `openreader-positions.json` in the Sync
  * Folder, every device's Reading Positions keyed by Document Id, written by the
@@ -87,7 +88,10 @@ function parseItem(raw: unknown): FileItem | null {
   const carried: CarriedItem = { id, carried: true, fields, stamp };
 
   if (!DOCUMENT_ID.test(id)) return carried;
-  if (typeof raw.format !== 'string' || !asDocumentFormat(raw.format)) return carried;
+  if (typeof raw.format !== 'string' || raw.format === 'pdf') return carried;
+  if (raw.format === PDF_POSITION_FORMAT) {
+    if (typeof raw.locator !== 'string' || !pdfLocator(raw.locator)) return carried;
+  } else if (!asDocumentFormat(raw.format)) return carried;
   if (raw.publicationId !== null && typeof raw.publicationId !== 'string') return carried;
   if (typeof raw.locator !== 'string' || !raw.locator) return carried;
   const anchor = raw.anchor;

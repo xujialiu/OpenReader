@@ -1,3 +1,4 @@
+import { pdfLocator } from '../core/document/pdf-position';
 /**
  * How a Word Timing becomes a place in the document, and where the highlight is
  * at time *t*.
@@ -332,7 +333,7 @@ export function reportedPlaces(blocks: readonly ReportedBlock[]): PlaceReader<Pl
       if (!block.cfi) continue;
       const canonical = canonicalCfi(block.cfi);
       if (cfi !== undefined && canonical !== cfi) continue;
-      const place = { locator: createLocator('epub', canonical), text: block.text, blockId: block.id };
+      const place = { locator: createLocator(pdfLocator(canonical) ? 'pdf' : 'epub', canonical), text: block.text, blockId: block.id };
       const images = block.images;
       yield images?.length
         ? { ...place, match: (anchor: ReadingPlace['anchor']) => matchImageAnchor(anchor, block.text, images) }
@@ -341,7 +342,7 @@ export function reportedPlaces(blocks: readonly ReportedBlock[]): PlaceReader<Pl
   }
   return {
     at(locator) {
-      const cfi = readLocator(locator, 'epub');
+      const cfi = readLocator(locator, 'epub') ?? readLocator(locator, 'pdf');
       return cfi ? [...places(canonicalCfi(cfi))] : [];
     },
     places,
@@ -377,6 +378,7 @@ export function canonicalCfi(cfi: string): string {
  * what is resolved, and what is handed to the renderer.
  */
 export function spineIndexOf(cfi: string): number | null {
+  if (pdfLocator(cfi)) return 0;
   const step = /^epubcfi\(\/6\/(\d+)/.exec(cfi);
   if (!step) return null;
   const n = Number(step[1]);
@@ -416,7 +418,7 @@ export interface RenderedSections {
  * writes that over it (#54).
  */
 export function awaitedSection(position: ReadingPlace, rendered: RenderedSections): number | null {
-  const named = readLocator(position.locator, 'epub');
+  const named = readLocator(position.locator, 'epub') ?? readLocator(position.locator, 'pdf');
   const section = named === null ? null : spineIndexOf(named);
   if (section === null || rendered.reported.has(section)) return null;
   if (rendered.reported.size === 0) return section;
@@ -473,8 +475,7 @@ export type Resume =
  * refuses one because a different segmenter renumbers every sentence in the
  * book, which is exactly what makes this three steps rather than a lookup.
  *
- * `'epub'` is not an assumption: these Blocks came out of the epub.js renderer,
- * so their CFIs are an EPUB dialect by construction.
+ * Each PDF reports one continuous section, with a native place per Block.
  *
  * **A place waits for the section its locator names** (#51). Until that
  * section has reported, its Blocks are not here to look the locator up in, and

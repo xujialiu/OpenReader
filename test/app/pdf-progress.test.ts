@@ -5,6 +5,7 @@ import type { PdfLayout } from '../../src/core/document/pdf';
 
 function layout(...texts: string[]): PdfLayout {
   return {
+    runs: texts.map((text, page) => [{ page, start: 0, end: text.length, offset: 0 }]),
     language: 'en', anchors: new Map(),
     blocks: texts.map((text, index) => ({
       text, role: 'paragraph', id: `b${index}`, sectionIndex: 0,

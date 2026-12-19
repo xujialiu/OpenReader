@@ -1,3 +1,4 @@
+import { PDF_POSITION_FORMAT, pdfLocator } from '../core/document/pdf-position';
 import { isKindleFormat } from '../core/document/identity';
 /**
  * The Library as the Positions File sees it, and the Positions File as the
@@ -43,7 +44,7 @@ export function samePlace(a: ReadingPlace, b: ReadingPlace, format: DocumentForm
   const x = readLocator(a.locator, format);
   const y = readLocator(b.locator, format);
   if (x === null || y === null) return false;
-  return canonicalCfi(x) === canonicalCfi(y)
+  return (format === 'pdf' ? x === y : canonicalCfi(x) === canonicalCfi(y))
     && normalizeAnchorText(a.anchor.exact) === normalizeAnchorText(b.anchor.exact)
     && normalizeAnchorText(a.anchor.prefix) === normalizeAnchorText(b.anchor.prefix)
     && normalizeAnchorText(a.anchor.suffix) === normalizeAnchorText(b.anchor.suffix);
@@ -57,12 +58,12 @@ export function itemsOf(entries: readonly LibraryEntry[], device: string): Posit
     // The one door into an opaque locator (ADR 0007): the entry's own format is
     // the only dialect its locator could be in.
     const text = readLocator(entry.position.locator, entry.format);
-    if (!text) continue;
+    if (!text || (entry.format === 'pdf' && !pdfLocator(text))) continue;
     items.push({
       id: entry.id,
-      format: entry.format,
+      format: entry.format === 'pdf' ? PDF_POSITION_FORMAT : entry.format,
       publicationId: null,
-      locator: canonicalCfi(text),
+      locator: entry.format === 'pdf' ? text : canonicalCfi(text),
       anchor: { exact: entry.position.anchor.exact, prefix: entry.position.anchor.prefix, suffix: entry.position.anchor.suffix },
       stamp: { at: entry.position.stamp.at, device: entry.position.stamp.device || device },
     });
@@ -86,7 +87,10 @@ export function planAdoption(entries: readonly LibraryEntry[], items: readonly P
   const adopted: DocumentId[] = [];
   const next = entries.map((entry) => {
     const item = byId.get(entry.id);
-    if (!item || (item.format !== entry.format && !(isKindleFormat(item.format) && isKindleFormat(entry.format)))) return entry;
+    if (!item) return entry;
+    if (entry.format === 'pdf') {
+      if (item.format !== PDF_POSITION_FORMAT || !pdfLocator(item.locator)) return entry;
+    } else if (item.format !== entry.format && !(isKindleFormat(item.format) && isKindleFormat(entry.format))) return entry;
     if (!newerThan(item.stamp, entry.position?.stamp)) return entry;
     const position: ReadingPosition = {
       locator: createLocator(entry.format, item.locator),

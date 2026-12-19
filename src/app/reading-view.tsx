@@ -44,7 +44,10 @@ import { useLookup } from './use-lookup';
 import { illustrationSource } from './illustration-page';
 import { IllustrationView, type OpenIllustration } from './illustration-view';
 import { Reader, useReader } from '@epubjs-react-native/core';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { PdfReader, skippedPages } from '../renderer/pdf-reader';
+import type { PdfLayout } from '../core/document/pdf';
+import { pdfNavigation } from './pdf-navigation';
 import { AppState, type LayoutChangeEvent, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { type ReadingPlace, type ReadingPosition, readLocator } from '../core/document';
@@ -91,6 +94,8 @@ import { type HarnessCommand, hlog, probeScript, statusLine, useHarnessCommands 
  * owner was listening to. The Reading's end writes unconditionally, so the
  * ordinary way out loses nothing at all.
  */
+const PdfView = lazy(() => import('./pdf-view'));
+
 const POSITION_INTERVAL_MS = 10_000;
 
 /**
@@ -311,7 +316,14 @@ export function ReadingView({
       setIllustrationError(true);
     }
   }, [fileSystem, shown]);
-  const reading = useReading(settings, { hasKey: keyPresence.state === 'held', writtenAt: credentialsWrittenAt }, position, document.identity.id, onStopped, onSpeech, onSlept, onPointed, showIllustration);
+  const [pdf] = useState(() => document.identity.format === 'pdf' ? new PdfReader() : undefined);
+  const [pdfLayout, setPdfLayout] = useState<PdfLayout | null>(null);
+  const [pdfPage, setPdfPage] = useState(0);
+  const [skipped, setSkipped] = useState<number[]>([]);
+  const rememberSkip = useCallback((pages: number[]) =>
+    setSkipped(held => [...new Set([...held, ...pages])].sort((a,b) => a-b)), []);
+  useEffect(() => { pdf?.setColours(settings.appearance.highlight); }, [pdf, settings.appearance.highlight]);
+  const reading = useReading(settings, { hasKey: keyPresence.state === 'held', writtenAt: credentialsWrittenAt }, position, document.identity.id, onStopped, onSpeech, onSlept, onPointed, showIllustration, pdf);
   /** Set beside Play, which also owns the pre-Play sync wait. */
   const pauseRef = useRef<typeof reading.pauseForSelection>(() => undefined);
   const pauseForLookup = useCallback((carryOn: () => void) => pauseRef.current(carryOn), []);
@@ -565,7 +577,8 @@ export function ReadingView({
    * `subitems: any[]`; `NavigationEntry` is the structural subset
    * `core/document/contents.ts` will trust, and nesting comes from `subitems`.
    */
-  const contents = useMemo(() => contentsOf(toc as readonly NavigationEntry[], status.spineHrefs), [toc, status.spineHrefs]);
+  const contents = useMemo(() => contentsOf(pdfLayout ? pdfNavigation(pdfLayout.source) : toc as readonly NavigationEntry[],
+    status.spineHrefs), [pdfLayout, toc, status.spineHrefs]);
 
   /**
    * The Sleep Timer (#326, ADR 0088), held here because this view lives as
@@ -765,6 +778,19 @@ export function ReadingView({
   const inventoryProblem=inventoryError(document.identity.id);
 
   /** Only actionable problems occupy the player; routine status stays in diagnostics. */
+  const [foreground, setForeground] = useState(AppState.currentState !== 'background');
+  useEffect(() => {
+    if (!pdf) return;
+    const subscription = AppState.addEventListener('change', state => setForeground(state === 'active'));
+    return () => subscription.remove();
+  }, [pdf]);
+  const skipNotice = skipped.length && foreground && shown && !hidePlayer && !collapsed ? skippedPages(skipped) : null;
+  useEffect(() => {
+    if (!skipNotice) return;
+    const timer = setTimeout(() => setSkipped([]), 5000);
+    return () => clearTimeout(timer);
+  }, [skipNotice]);
+
   const notes = useMemo(() => {
     const said: { said: string; attention: boolean }[] = [];
     // Each sentence once, whichever of its sources says it: the readiness
@@ -776,7 +802,9 @@ export function ReadingView({
       if (words !== hidden && !said.some((note) => note.said === words)) said.push({ said: words, attention });
     };
     const missing = sayWhatIsMissing ? readinessNote(settings.provider, ready) : null;
-    if (missing) say(missing, true);
+    if (skipNotice) say(skipNotice, false);
+    if (pdfLayout && !status.known) say('This PDF has no text to read aloud.', false);
+    else if (missing) say(missing, true);
     if (keyPresence.state === 'refused' && !savedVoice) say(`The Keychain would not say whether a key is saved: ${keyPresence.message}`, true);
     if (displayError) say(`The document would not display: ${displayError}`, true);
     if (status.resumeNeedsAttention && status.resume) say(status.resume, true);
@@ -785,7 +813,7 @@ export function ReadingView({
     if (status.voiceError && !voicesOpen) say(status.voiceError, true);
     if (illustrationError) said.push({ said: 'This illustration could not be opened.', attention: true });
     return said;
-  }, [illustrationError, sayWhatIsMissing, ready, settings.provider, keyPresence, displayError, status, voicesOpen, savedVoice, inventoryProblem]);
+  }, [skipNotice, pdfLayout, illustrationError, sayWhatIsMissing, ready, settings.provider, keyPresence, displayError, status, voicesOpen, savedVoice, inventoryProblem]);
 
   /**
    * Whether the player is shown in full, and with it the navigation bar (#67).
@@ -967,7 +995,13 @@ export function ReadingView({
     <View style={[styles.screen, { paddingLeft: insets.left, paddingRight: insets.right }]}
       onTouchEnd={reading.bridge.releaseSelection} onTouchCancel={reading.bridge.releaseSelection}>
       <View style={styles.document} onLayout={measure}>
-        {size ? (
+        {size && pdf ? (
+          <Suspense fallback={<Waiting words={`Opening ${document.title}…`} />}>
+            <PdfView uri={document.packageUri} reader={pdf} id={document.identity.id}
+              onSkip={rememberSkip} onPage={setPdfPage} error={setDisplayError} ready={setPdfLayout}
+              opened={reading.opened} receive={reading.bridge.readerProps.onWebViewMessage} />
+          </Suspense>
+        ) : size ? (
           <Reader
             key={page.generation}
             src={document.packageUri}
@@ -1007,7 +1041,7 @@ export function ReadingView({
         buffering={status.buffering || awaitingSync}
         collapsed={collapsed}
         onCollapsed={setCollapsed}
-        enabled={savedVoice || ready.ready || status.playing || awaitingSync || (settings.savedCompatible || !settings.enabledProviders.includes(settings.provider)) || !settings.voice.trim()}
+        enabled={(!pdf || (pdfLayout !== null && status.known > 0)) && (savedVoice || ready.ready || status.playing || awaitingSync || (settings.savedCompatible || !settings.enabledProviders.includes(settings.provider)) || !settings.voice.trim())}
         voiceInUse={voiceInUse}
         notes={notes}
         onPlay={() => { if (((settings.savedCompatible || !settings.enabledProviders.includes(settings.provider)) && inventoryReady(document.identity.id) && !savedVoice) || !settings.voice.trim()) setVoicesOpen(true); else play(); }}
@@ -1041,7 +1075,8 @@ export function ReadingView({
         contents={contents}
         spineKnown={status.spineHrefs.length > 0}
         place={contentsPlace}
-        onGo={reading.goToSection}
+        pdf={pdfLayout ? { page: pdfPage, source: pdfLayout.source } : undefined}
+        onGo={pdf ? reading.bridge.browse : reading.goToSection}
         downloaded={downloaded}
       />
 

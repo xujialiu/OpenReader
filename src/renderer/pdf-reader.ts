@@ -1,0 +1,280 @@
+import type { PdfLayout, PdfRange } from '../core/document/pdf';
+import { pdfHit, pdfRanges } from '../core/document/pdf-layout';
+import { intersects, measurePdfHighlight, passageFor, selectionRanges, selectionText } from '../core/document/pdf-passage';
+import { pdfLocator } from '../core/document/pdf-position';
+import { HIGHLIGHT_PALETTE, type HighlightPaintMark } from '../core/document/saved-highlight';
+import type { Utterance } from '../core/segmenter';
+import { wordIndexAt } from './cursor';
+import { DEFAULT_HIGHLIGHT_COLOURS, toPicker, type HighlightColours } from './highlight-colours';
+import {
+  BLOCKS_MESSAGE, CONTENTS_PLACE_MESSAGE, DOCUMENT_MESSAGE, FOLLOWING_STATE_MESSAGE, HIGHLIGHT_GROUPS_MESSAGE,
+  SELECTION_MESSAGE, TAP_MESSAGE, type BlockRange, type HighlightMessage, type SpeakMessage, type WebViewMessage,
+} from './messages';
+
+export type PdfEvent =
+  | { kind: 'ready' | 'page'; page: number }
+  | { kind: 'error'; detail: string }
+  | { kind: 'tap'; page: number; offset: number; x: number; y: number }
+  | { kind: 'selection'; ranges: PdfRange[]; top: number; bottom: number }
+  | { kind: 'browse' };
+
+export interface PdfViewHandle { command(json: string): Promise<void> }
+
+export function skippedPages(pages: readonly number[]) {
+  const spans: string[] = [];
+  for (let i = 0; i < pages.length; i++) {
+    const from = pages[i];
+    while (pages[i + 1] === pages[i] + 1) i++;
+    spans.push(from === pages[i] ? String(from + 1) : (from + 1) + '–' + (pages[i] + 1));
+  }
+  return 'Skipped page' + (pages.length === 1 ? ' ' : 's ') + spans.join(', ');
+}
+
+/** One transport per mounted Document. The same ReaderBridge that owns
+ * Utterances and the audio clock drives a native PDF view instead of WebKit. */
+export class PdfReader {
+  private layout?: PdfLayout;
+  private view?: PdfViewHandle;
+  private receive?: (message: WebViewMessage) => void;
+  private notice?: (pages: number[]) => void;
+  private changed?: (page: number) => void;
+  private error?: (reason: string) => void;
+  private page = 0;
+  private following = true;
+  private top = 0;
+  private bottom = 0;
+  private linePosition = 0.5;
+  private sequence = 0;
+  private session = 1;
+  private generation = 0;
+  private activeSelection = '';
+  private marks: (HighlightPaintMark & { ranges: PdfRange[] })[] = [];
+  private colours = DEFAULT_HIGHLIGHT_COLOURS;
+  private cue?: SpeakMessage;
+  private timer?: ReturnType<typeof setTimeout>;
+  private sentence: PdfRange[] = [];
+  private word: PdfRange[] = [];
+  private lastSpoken?: { index: number; page: number };
+  private startingPage?: number;
+  private blockIndices = new Map<string, number>();
+
+  attach(view: PdfViewHandle, layout: PdfLayout, page: number, receive: (message: WebViewMessage) => void,
+    changed: (page: number) => void, notice: (pages: number[]) => void, error: (reason: string) => void) {
+    this.view = view;
+    this.layout = layout;
+    this.receive = receive;
+    this.changed = changed;
+    this.notice = notice;
+    this.error = error;
+    this.blockIndices = new Map(layout.blocks.map((block, i) => [block.id, i]));
+    this.page = page >= 0 && page < layout.source.pages.length ? page : 0;
+    receive({ type: DOCUMENT_MESSAGE, spine: 1, hrefs: ['document.pdf'] });
+    if (this.page) this.command({ kind: 'go', page: this.page });
+    receive({ type: BLOCKS_MESSAGE, sectionIndex: 0, section: 'document.pdf', sizes: null,
+      anchors: [...layout.anchors], blocks: layout.blocks });
+  }
+
+  detach() {
+    clearTimeout(this.timer);
+    this.view = undefined;
+    this.receive = undefined;
+    this.changed = this.error = this.notice = undefined;
+  }
+
+  private command(value: object) {
+    const view = this.view;
+    if (view) void view.command(JSON.stringify(value)).catch(e => {
+      if (view === this.view) this.error?.(String(e));
+    });
+  }
+
+  private ranges(spans: readonly BlockRange[]) {
+    return spans.flatMap(span => {
+      const block = this.blockIndices.get(span.block);
+      return !this.layout || block === undefined ? [] : pdfRanges(this.layout, block, span.start, span.end);
+    });
+  }
+
+  /** Test actual spans, since the page can start halfway through a Block. */
+  firstOnPage(utterances: readonly Utterance[]) {
+    const layout = this.layout;
+    if (!layout) return -1;
+    this.startingPage = this.page;
+    return utterances.findIndex(u => u.speakable && u.spans.some(span =>
+      (layout.pages[span.block]?.at(-1) ?? -1) >= this.page &&
+      pdfRanges(layout, span.block, span.start, span.end).some(r => r.page >= this.page)));
+  }
+
+  private reportGap(cue: SpeakMessage) {
+    if (!this.sentence.length || cue.durationMs <= 0) return;
+    const next = this.sentence[0].page;
+    const previous = this.lastSpoken;
+    const from = this.startingPage ?? (previous && previous.index + 1 === cue.utterance ? previous.page + 1 : next);
+    const skipped: number[] = [];
+    for (let p = from; p < next; p++) skipped.push(p);
+    for (let i = 1; i < this.sentence.length; i++) {
+      for (let p = this.sentence[i - 1].page + 1; p < this.sentence[i].page; p++) skipped.push(p);
+    }
+    if (skipped.length && previous?.index !== cue.utterance) this.notice?.(skipped);
+    this.startingPage = undefined;
+    this.lastSpoken = { index: cue.utterance, page: this.sentence.at(-1)!.page };
+  }
+
+  private follow(on: boolean) {
+    if (on === this.following) return;
+    this.following = on;
+    this.receive?.({ type: FOLLOWING_STATE_MESSAGE, following: on });
+  }
+
+  setColours(colours: HighlightColours) {
+    this.colours = colours;
+    if (this.sentence.length) this.paint(false);
+  }
+
+  private paint(follow = this.following) {
+    this.command({ kind: 'paint', sentence: this.sentence, word: this.word, follow,
+      sentenceColour: toPicker(this.colours.sentence), wordColour: toPicker(this.colours.word),
+      linePosition: this.linePosition });
+  }
+
+  /** Schedule only known boundaries. Each correction re-anchors the next
+   * wake to the audio graph, including rate changes and missed cues. */
+  private tick(origin: number, hold = false, first = false) {
+    clearTimeout(this.timer);
+    const words = this.cue?.words;
+    if (!words?.length) {
+      if (first) this.paint();
+      return;
+    }
+    const elapsed = performance.now() - origin;
+    const at = wordIndexAt(words, elapsed);
+    const ranges = at < 0 ? [] : this.ranges(words[at].ranges);
+    if (ranges.length) this.word = ranges;
+    if (first || ranges.length) this.paint();
+    const next = words[at + 1];
+    if (next && !hold) this.timer = setTimeout(() => this.tick(origin), Math.max(1, next.atMs - elapsed));
+  }
+
+  goToLocation = (target: string) => {
+    if (!this.layout) return;
+    const ranges = selectionRanges(target);
+    const fragment = target.split('#').at(-1) ?? '';
+    const outline = /^h\d+$/.test(fragment) ? this.layout.source.outline[Number(fragment.slice(1))] : null;
+    const page = ranges[0]?.page ?? pdfLocator(target)?.page ?? outline?.page ??
+      (/^p\d+$/.test(fragment) ? Number(fragment.slice(1)) : 0);
+    if (!this.layout.source.pages[page]) return;
+    this.page = page;
+    this.changed?.(page);
+    const anchor = this.layout.anchors.get(fragment);
+    if (outline && anchor !== undefined) {
+      const line = pdfRanges(this.layout, anchor, 0, 1)[0];
+      if (line?.page === page) ranges.push(line);
+    }
+    this.command({ kind: 'go', page, ranges });
+  };
+
+  send = (m: HighlightMessage) => {
+    const layout = this.layout;
+    switch (m.kind) {
+      case 'speak':
+        this.cue = m;
+        this.sentence = this.ranges(m.utteranceRanges);
+        this.word = [];
+        if (m.reveal) this.follow(true);
+        this.reportGap(m);
+        this.tick(performance.now(), false, true);
+        break;
+      case 'correct':
+        if (m.utterance === this.cue?.utterance) this.tick(performance.now() - m.elapsedMs, m.hold);
+        break;
+      case 'hold': clearTimeout(this.timer); break;
+      case 'clear':
+        clearTimeout(this.timer);
+        this.sentence = []; this.word = []; this.cue = undefined;
+        this.paint(false);
+        break;
+      case 'browse': this.follow(false); break;
+      case 'return': this.follow(true); this.paint(); break;
+      case 'followOnly': this.command({ kind: 'lock', locked: m.on }); break;
+      case 'following': this.linePosition = m.linePosition; break;
+      case 'inset':
+      case 'bar':
+        if (m.kind === 'inset') this.bottom = Math.max(m.bottomPx, m.openPx);
+        else this.top = m.reservedPx;
+        this.command({ kind: 'insets', top: this.top, bottom: this.bottom });
+        break;
+      case 'contentsPlace':
+        this.receive?.({ type: CONTENTS_PLACE_MESSAGE, request: m.request,
+          place: { sectionIndex: 0, block: layout?.anchors.get('p' + this.page) ?? null } });
+        break;
+      case 'savedHighlights':
+        if (!layout) break;
+        this.marks = m.marks.flatMap(mark => {
+          const ranges = selectionRanges(mark.cfi);
+          return ranges.length && selectionText(layout.source, ranges) === mark.text ? [{ ...mark, ranges }] : [];
+        });
+        this.command({ kind: 'marks', marks: this.marks.map(({ id, ranges, colour, hasNote }) =>
+          ({ id, ranges, colour: HIGHLIGHT_PALETTE[colour], hasNote })) });
+        break;
+      case 'measureHighlight': {
+        const group = layout && measurePdfHighlight(layout, m.passage, m.marks);
+        this.receive?.({ type: HIGHLIGHT_GROUPS_MESSAGE, request: m.request, groups: group ? [group] : [] });
+        break;
+      }
+      case 'lookup':
+        if (m.generation !== undefined) this.generation = m.generation;
+        if (m.close || m.enabled === false) {
+          this.session++;
+          this.activeSelection = '';
+          this.command({ kind: 'select', ranges: [] });
+        }
+        if (m.expand && m.expand.from === this.activeSelection) {
+          const ranges = selectionRanges(m.expand.to);
+          this.select(ranges, 0, 0);
+          this.command({ kind: 'select', ranges });
+        }
+        if (m.releaseBrowsing || m.resumeFollow) this.follow(true);
+        break;
+    }
+  };
+
+  private select(ranges: PdfRange[], top: number, bottom: number, tapped?: HighlightPaintMark) {
+    const passage = this.layout && passageFor(this.layout, ranges);
+    if (!passage) return;
+    const mark = tapped ?? this.marks.find(m => m.ranges.some(a => ranges.some(b => intersects(a, b))));
+    this.activeSelection = passage.cfi;
+    this.receive?.({
+      type: SELECTION_MESSAGE, text: passage.text, generation: this.generation, session: this.session,
+      location: { ...passage, top, bottom, inside: mark?.id ?? null },
+      multipleWords: /\S\s+\S/u.test(passage.text), selecting: false,
+      tappedMark: tapped ? tapped.hasNote ? 'note' : 'highlight' : undefined,
+    });
+  }
+
+  event(event: PdfEvent) {
+    if (!this.layout) return;
+    switch (event.kind) {
+      case 'page':
+        this.page = event.page;
+        this.changed?.(this.page);
+        break;
+      case 'browse': this.follow(false); break;
+      case 'tap': {
+        const mark = this.marks.find(m => m.ranges.some(r => r.page === event.page &&
+          r.start <= event.offset && event.offset < r.end));
+        if (mark) {
+          this.select(mark.ranges, event.y, event.y, mark);
+          this.command({ kind: 'select', ranges: mark.ranges });
+          break;
+        }
+        const hit = pdfHit(this.layout, event.page, event.offset);
+        if (hit) this.receive?.({ type: TAP_MESSAGE, block: this.layout.blocks[hit.block].id, offset: hit.offset,
+          touch: { sequence: ++this.sequence, time: performance.now() } });
+        break;
+      }
+      case 'selection':
+        if (event.ranges.length) this.select(event.ranges, event.top, event.bottom);
+        break;
+    }
+  }
+}
