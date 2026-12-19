@@ -32,7 +32,7 @@ export function pageLines(page: PdfPage, index: number): Line[] {
   return lines.sort((a, b) => middle(a) - middle(b) || a.x - b.x || a.start - b.start);
 }
 
-export function middle(line: Line): number {
+export function middle(line: PdfLine): number {
   return line.y + line.height / 2;
 }
 

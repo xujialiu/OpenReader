@@ -1,14 +1,12 @@
 import { continuesSentence, endsMidSentence } from '../segmenter/rejoin';
-import { isSpeakable } from '../segmenter/speakable';
-import type { PdfLayout, PdfRange, PdfRun, PdfSource } from './pdf';
+import type { PdfLayout, PdfRange, PdfSource } from './pdf';
+import { CAPTION, runningMargins, type SpokenLine, spokenLine } from './pdf-layout-filter';
 import { type Line, pageLines, readingOrder } from './pdf-layout-order';
 
-interface ReadingLine extends Line {
+interface ReadingLine extends SpokenLine {
   role: PdfLayout['blocks'][number]['role'];
-  runs: PdfRun[];
 }
 
-const CAPTION = /^(?:(?:fig(?:ure)?\.?|table|plate)\s*[A-Z]?\d+|[图圖表]\s*\d+)/iu;
 const LIST = /^(?:[•◦▪‣]|\d{1,3}[.)])\s+/u;
 
 function lineRole(line: Line, body: number, titles: Set<string>): ReadingLine['role'] {
@@ -30,7 +28,7 @@ function sameParagraph(a: ReadingLine, b: ReadingLine): boolean {
   if (!a.height || !b.height) return midSentence;
   const height = Math.max(a.height, b.height);
   const advance = b.y - a.y;
-  if (advance < height * 0.4 || advance > height * 2.1) return false;
+  if (advance < height * 0.4 || advance > height * 2) return false;
   if (b.x - a.x > height * 0.85 && !(midSentence && continuesSentence(b.text))) return false;
   if (midSentence) return true;
   // A short final line or extra leading separates paragraphs. A full line
@@ -42,7 +40,7 @@ const CJK_END = /[\p{Script=Han}\u3040-\u30ff，。、；：！？「『（]$/u;
 const CJK_START = /^[\p{Script=Han}\u3040-\u30ff，。、；：！？」』）]/u;
 
 function separator(a: string, b: string): string {
-  if (/[-‐‑\u00ad]$/u.test(a) || /^[,.;:!?%)\]]/u.test(b)) return '';
+  if (/[-‐‑]$/u.test(a) || /^[,.;:!?%)\]]/u.test(b)) return '';
   if (CJK_END.test(a) && CJK_START.test(b)) return '';
   return ' ';
 }
@@ -68,7 +66,7 @@ function append(layout: PdfLayout, line: ReadingLine, previous?: ReadingLine): n
       block.text = block.text.slice(0, -1);
       const last = runs[runs.length - 1];
       if (--last.end === last.start) runs.pop();
-    } else {
+    } else if (!previous.softBreak) {
       block.text += separator(previous.text, line.text);
     }
   }
@@ -78,12 +76,6 @@ function append(layout: PdfLayout, line: ReadingLine, previous?: ReadingLine): n
   }
   block.text += line.text;
   return index;
-}
-
-function readingLine(line: Line, role: ReadingLine['role']): ReadingLine | null {
-  if (!isSpeakable(line.text)) return null;
-  const { page, start, end } = line;
-  return { ...line, role, runs: [{ page, start, end, offset: 0 }] };
 }
 
 interface Destination {
@@ -111,16 +103,18 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
   };
   const outlines = source.pages.map(() => new Map<number, string>());
   source.outline.forEach(({ page, title }, i) => outlines[page]?.set(i, title.trim().toLowerCase()));
+  const inMargin = runningMargins(source);
   let previous: ReadingLine | undefined;
   for (const [page, data] of source.pages.entries()) {
-    const lines = pageLines(data, page);
+    const titles = new Set(outlines[page].values());
+    const lines = pageLines(data, page).filter(line => !inMargin(line, data, titles));
     const heights = lines.map(line => line.height).sort((a, b) => a - b);
     const body = heights[Math.floor((heights.length - 1) / 2)];
-    const titles = new Set(outlines[page].values());
     const destinations: Destination[] = [];
     for (const line of readingOrder(lines, data.width)) {
-      const next = readingLine(line, lineRole(line, body, titles));
-      if (!next) continue;
+      const spoken = spokenLine(line);
+      if (!spoken) continue;
+      const next = { ...spoken, role: lineRole(line, body, titles) };
       const block = append(layout, next, previous);
       destinations.push({ line, block });
       previous = next;

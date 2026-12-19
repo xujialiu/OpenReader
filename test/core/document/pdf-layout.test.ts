@@ -166,3 +166,57 @@ describe('PDF Reading order (#624)', () => {
     checkMapping(layout);
   });
 });
+
+describe('PDF speech exclusions (#624)', () => {
+  it('omits citations but preserves years, counts, units, uncertain brackets and the original punctuation', () => {
+    const paper = page(
+      ['In 2024, the dose was 5 mg [12].', 110],
+      ['12 patients [1, 3–5] stayed [6][7] for testing.', 145],
+      ['[8] This is [unclear] (2024) and covers 12 m².', 190],
+      ['Earlier work (Smith et al., 2020) agrees.', 236],
+    );
+    const layout = read(paper);
+    expect(layout.blocks.map(b => b.text)).toEqual([
+      'In 2024, the dose was 5 mg.',
+      '12 patients stayed for testing.',
+      'This is [unclear] (2024) and covers 12 m².',
+      'Earlier work agrees.',
+    ]);
+    expect(layout.blocks[2].cfi).toBe('pdf:1:0:' + paper.text.indexOf('This'));
+    expect(pdfRanges(layout, 0, 0, layout.blocks[0].text.length).map(r => paper.text.slice(r.start, r.end)))
+      .toEqual(['In 2024, the dose was 5 mg', '.']);
+    for (const citation of ['[12]', '[1, 3–5]', '[6]', '[7]', '[8]', '(Smith et al., 2020)']) {
+      expect(pdfHit(layout, 0, paper.text.indexOf(citation) + 1)).toBeNull();
+    }
+    checkMapping(layout);
+  });
+
+  it('removes discretionary hyphens in a word and at a wrap but keeps a nonbreaking hyphen', () => {
+    const paper = page(['A co\u00adordi\u00ad', 180], ['nated long‑term plan.', 196]);
+    const layout = read(paper);
+    expect(layout.blocks[0].text).toBe('A coordinated long‑term plan.');
+    expect(pdfHit(layout, 0, paper.text.indexOf('\u00ad'))).toBeNull();
+    checkMapping(layout);
+  });
+
+  it('removes running margins and page numbers while retaining headings, one-off lines and repeated body text', () => {
+    const pages = [1, 2].map(n => page(
+      ['Journal of Medicine ' + n, 24, 90, 360, 10],
+      ['Chapter ' + n, 63, 90, 360, 18],
+      ['Journal of Medicine', 150],
+      ['12 patients remained.', 175],
+      ['Copyright © The Authors', 745],
+      [n === 1 ? '– 1 –' : 'Page 2 of 2', 780],
+    ));
+    const layout = read(...pages, page(['A unique heading', 24], ['The end.', 130], ['iv', 765]));
+    expect(layout.blocks.map(b => b.text)).toEqual([
+      'Chapter 1', 'Journal of Medicine', '12 patients remained.',
+      'Chapter 2', 'Journal of Medicine', '12 patients remained.',
+      'A unique heading', 'The end.',
+    ]);
+    expect(pdfHit(layout, 0, 0)).toBeNull();
+    expect(pdfHit(layout, 1, pages[1].text.indexOf('Copyright'))).toBeNull();
+    expect(pdfHit(layout, 1, pages[1].text.lastIndexOf('Journal'))?.block).toBe(4);
+    checkMapping(layout);
+  });
+});
