@@ -908,3 +908,9 @@ sentence. It should move immediately. Remeasure coordinates after every move.
 
 The XCTest result confirms delivery of the gesture. The app log and cursor
 establish its effect. See [the touch timing pitfall](../pitfalls/simulators.md#double-taps-on-the-reading-page-555).
+
+## PDF range drags (#624)
+
+Use the synthetic four-page Night Sky or Field Notes on iPhone 17 Pro. Stage page 1 at full width with the top of the page just below the title bar, the Player expanded and the first line of page 2 visible above it. Start with no overlapping marks. Check the current Lookup service before selecting text. For Youdao use the Debug harness command `{"do":"breakfetch","host":"youdao.com","from":1}` and restore with `{"do":"unbreakfetch"}` after the probe.
+
+Run `bash test/manual-test/kit/run-probe.sh PdfRangeProbe UDID OUTPUT --mode columns -only-testing:testDrag` under the shared workflow. Use mode `pages` for the page break. Inspect the screenshot and Copy selected visibility in the test log. The XCTest stages the selection only. Touch Highlight, dismiss the drawer and inspect the saved text and geometry. Expect one mark from “A thin crescent moon” through “the path along the ridge” or from “A narrow beam” through “disappears into the mist”, without intervening paragraphs, page number or running header. A green XCTest alone cannot establish that result.

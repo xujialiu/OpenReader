@@ -99,6 +99,9 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- **Check PDF selection before touching Highlight (#624).** A drag into unrelated lines can overlap an existing Saved Highlight. Opening Highlight then showed that older Note and left its record unchanged. Repeat on an unmarked fixture and compare the drawer, saved text and range. A multiword selection can immediately invoke Translate. Block the configured lookup endpoint in the Debug harness first and restore fetch afterwards.
+- **Trace a PDF handoff through Preview (#624).** On iOS 27 a file URL opened Preview by default. Use its Share sheet to choose OpenReader and check the actual receiver. For a known duplicate verify the title and Location, then use Open existing document.
+
 - **Read back Page before Go in PDF Contents (#624).** On iOS 27, `axe type 3` returned while the sheet was expanding and the original 1 remained selected. Go submitted page 1. Wait for the number pad to settle, touch its 3 key and verify Page shows 3 before touching Go. Capture the expanded sheet again because Go moves up with the keyboard.
 
 - **Wait for the native sheet after Add note or Share (#624).** An early screenshot still showed Highlight or the reader menu while the next sheet was opening. Check for the Note editor or the PDF filename and size before acting again. After dismissing Share, verify the reader menu is gone too. A downward swipe on its handle dismissed it when outside touches left it visible.
