@@ -12,6 +12,9 @@ enum ReaderPdfSource {
     case locked = "This PDF requires a password."
     case restricted = "This PDF does not allow text extraction."
     case read = "This PDF could not be read."
+    case commenting = "This PDF does not allow highlights or notes."
+    case mark = "A saved highlight could not be matched to this PDF."
+    case write = "A separate copy of this PDF could not be saved."
 
     var errorDescription: String? { rawValue }
   }
@@ -63,6 +66,7 @@ enum ReaderPdfSource {
   private struct Line: Encodable {
     let start, end: Int
     let x, y, width, height: CGFloat
+    var bounds: CGRect { CGRect(x: x, y: y, width: width, height: height) }
 
     init(_ start: Int, _ end: Int, _ bounds: CGRect) {
       self.start = start
@@ -166,5 +170,102 @@ enum ReaderPdfSource {
       }
     }
     return result
+  }
+
+  private struct Mark: Decodable {
+    struct Span: Decodable {
+      let page, start, end: Int
+    }
+    let ranges: [Span]
+    let colour, text: String
+    let note: String?
+  }
+
+  static func export(_ uri: String, _ destination: String, _ marks: String) throws {
+    let document = try open(uri)
+    guard let source = document.documentURL, let target = URL(string: destination), target.isFileURL else {
+      throw Failure.write
+    }
+    let manager = FileManager.default
+    let exists = manager.fileExists(atPath: target.path)
+    if exists {
+      // Check identity as well as the path to catch aliases of the Library file.
+      guard let original = try? source.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier,
+            let output = try? target.resourceValues(forKeys: [.fileResourceIdentifierKey, .isRegularFileKey]),
+            output.isRegularFile == true, let file = output.fileResourceIdentifier, !original.isEqual(file)
+      else { throw Failure.write }
+    }
+    guard let highlights = try? JSONDecoder().decode([Mark].self, from: Data(marks.utf8)) else { throw Failure.mark }
+    guard highlights.isEmpty || document.allowsCommenting else { throw Failure.commenting }
+    for mark in highlights {
+      try autoreleasepool { try add(mark, to: document) }
+    }
+
+    // Publish only a complete copy, including when the caller created an empty destination.
+    let temporary = target.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".pdf")
+    defer { try? manager.removeItem(at: temporary) }
+    do {
+      if highlights.isEmpty {
+        try manager.copyItem(at: source, to: temporary)
+      } else if !document.write(to: temporary, withOptions: [.saveTextFromOCROption: false]) {
+        throw Failure.write
+      }
+      if exists {
+        _ = try manager.replaceItemAt(target, withItemAt: temporary)
+      } else {
+        try manager.moveItem(at: temporary, to: target)
+      }
+    } catch {
+      throw Failure.write
+    }
+  }
+
+  private static func add(_ mark: Mark, to document: PDFDocument) throws {
+    guard let first = mark.ranges.first, mark.colour.utf8.count == 7, mark.colour.first == "#",
+          mark.colour.dropFirst().allSatisfy(\.isHexDigit),
+          let rgb = UInt32(mark.colour.dropFirst(), radix: 16) else { throw Failure.mark }
+    var excerpt = ""
+    var byPage: [Int: [Line]] = [:]
+    for span in mark.ranges {
+      guard (0..<document.pageCount).contains(span.page), let page = document.page(at: span.page),
+            let text = page.string, span.start >= 0, span.end > span.start, span.end <= text.utf16.count
+      else { throw Failure.mark }
+      let range = NSRange(location: span.start, length: span.end - span.start)
+      guard let indices = Range(range, in: text) else { throw Failure.mark }
+      excerpt += text[indices]
+      let parts = lines(on: page, crop: Crop(page), text: text, range: range)
+      guard !parts.isEmpty else { throw Failure.mark }
+      byPage[span.page, default: []].append(contentsOf: parts)
+    }
+    // The selection can insert spaces or line breaks between source ranges.
+    guard excerpt.filter({ !$0.isWhitespace }) == mark.text.filter({ !$0.isWhitespace }) else {
+      throw Failure.mark
+    }
+    for (index, parts) in byPage {
+      guard let page = document.page(at: index) else { throw Failure.mark }
+      let toPage = Crop(page).transform.inverted()
+      let bounds = parts.reduce(CGRect.null) { $0.union($1.bounds) }.applying(toPage)
+      let highlight = PDFAnnotation(bounds: bounds, forType: .highlight, withProperties: nil)
+      highlight.userName = "OpenReader"
+      highlight.color = .init(red: CGFloat(rgb >> 16) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
+                              blue: CGFloat(rgb & 255) / 255, alpha: 1)
+      if index == first.page { highlight.contents = mark.note }
+
+      // One quad per visible run, in reading orientation and relative to the
+      // annotation. A passage crossing columns must leave the gutter unmarked.
+      let relative = toPage.concatenating(CGAffineTransform(translationX: -bounds.minX, y: -bounds.minY))
+      highlight.quadrilateralPoints = parts.flatMap { part in
+        let box = part.bounds
+        return [CGPoint(x: box.minX, y: box.minY), CGPoint(x: box.maxX, y: box.minY),
+                CGPoint(x: box.minX, y: box.maxY), CGPoint(x: box.maxX, y: box.maxY)].map { point in
+#if os(macOS)
+          NSValue(point: point.applying(relative))
+#else
+          NSValue(cgPoint: point.applying(relative))
+#endif
+        }
+      }
+      page.addAnnotation(highlight)
+    }
   }
 }
