@@ -1,0 +1,282 @@
+import PDFKit
+import UIKit
+
+// Keep PDFKit's interactive forms, automatic links and edit menu out of
+// the responder chain. Only PDFPage.draw paints the imported annotations.
+// The rendering queue owns a separate document from the one used for hits.
+final class ReaderPdfBook {
+  let document: PDFDocument
+  let pages: [ReaderPdfPage]
+  fileprivate let rendering: PDFDocument
+
+  init?(_ uri: String) {
+    guard let url = URL(string: uri), url.isFileURL,
+          let document = PDFDocument(url: url), !document.isLocked, document.allowsCopying,
+          document.pageCount > 0, let rendering = PDFDocument(url: url) else { return nil }
+    var pages: [ReaderPdfPage] = []
+    for index in 0..<document.pageCount {
+      guard let geometry = autoreleasepool(invoking: {
+        document.page(at: index).flatMap(ReaderPdfPage.init)
+      }) else { return nil }
+      pages.append(geometry)
+    }
+    self.document = document
+    self.rendering = rendering
+    self.pages = pages
+  }
+}
+
+struct ReaderPdfMark: Decodable {
+  let ranges: [ReaderPdfRange]
+  let colour: String
+  let hasNote: Bool
+}
+
+private struct Ink: Equatable {
+  enum Style { case saved, note, speech, selection }
+  let box: CGRect
+  let colour: UIColor
+  let style: Style
+}
+
+private extension UIColor {
+  convenience init?(pdfHex hex: String) {
+    guard hex.first == "#", hex.count == 7 || hex.count == 9,
+          let rgba = UInt32(hex.dropFirst() + (hex.count == 7 ? "ff" : ""), radix: 16) else { return nil }
+    self.init(red: CGFloat(rgba >> 24) / 255, green: CGFloat((rgba >> 16) & 255) / 255,
+              blue: CGFloat((rgba >> 8) & 255) / 255, alpha: CGFloat(rgba & 255) / 255)
+  }
+}
+
+// Retain the unmarked tile so a word change never re-renders the PDF.
+// Multiply preserves the ink even at full highlight opacity.
+private final class Tile: UIImageView {
+  var request: Operation?
+  var original: UIImage? { didSet { repaint() } }
+  var ink: [Ink] = [] { didSet { if ink != oldValue { repaint() } } }
+
+  private func repaint() {
+    guard let original else { return }
+    guard !ink.isEmpty else { image = original; return }
+    let format = UIGraphicsImageRendererFormat()
+    format.opaque = true
+    format.scale = original.scale
+    image = UIGraphicsImageRenderer(size: bounds.size, format: format).image { renderer in
+      original.draw(at: .zero)
+      let context = renderer.cgContext
+      context.translateBy(x: -frame.minX, y: -frame.minY)
+      context.setBlendMode(.multiply)
+      let speech = ink.filter { $0.style == .speech && $0.colour.cgColor.alpha > 0 }
+      for item in ink {
+        let box = item.box
+        item.colour.setFill()
+        if item.style == .saved || item.style == .note {
+          context.setAlpha(0.4)
+          context.fill(box)
+          context.setAlpha(1)
+          for spoken in speech {
+            let overlap = box.intersection(spoken.box)
+            if overlap.isEmpty { continue }
+            // Restore the original under speech, retaining the saved underline.
+            context.saveGState()
+            context.clip(to: overlap)
+            original.draw(at: frame.origin, blendMode: .copy, alpha: 1)
+            context.restoreGState()
+            context.fill(CGRect(x: overlap.minX, y: box.maxY - 1, width: overlap.width, height: 1))
+          }
+          if item.style == .note {
+            let side = min(8, box.height * 0.4, box.width)
+            context.move(to: CGPoint(x: box.maxX - side, y: box.minY))
+            context.addLine(to: CGPoint(x: box.maxX, y: box.minY + side))
+            context.addLine(to: CGPoint(x: box.maxX - side, y: box.minY + side))
+            context.fillPath()
+          }
+        } else {
+          context.fill(box)
+        }
+      }
+    }
+  }
+}
+
+final class ReaderPdfCanvas: UIView {
+  let book: ReaderPdfBook
+  let frames: [CGRect]
+  private let queue = OperationQueue()
+  private var tiles: [TileKey: Tile] = [:]
+  private var previousLevel: [Tile] = []
+  private var resolution: CGFloat = 0
+  private var marks: [Int: [ReaderPdfMark]] = [:]
+  private var saved: [Int: [Ink]] = [:]
+  private var speech: [Ink] = []
+  private var selection: [Ink] = []
+
+  private struct TileKey: Hashable {
+    let page: Int
+    let column: Int
+    let row: Int
+  }
+
+  init(book: ReaderPdfBook, width: CGFloat) {
+    self.book = book
+    var y: CGFloat = 0
+    frames = book.pages.map { page in
+      let frame = CGRect(x: 0, y: y, width: width, height: width * page.size.height / page.size.width)
+      y = frame.maxY + 8
+      return frame
+    }
+    super.init(frame: CGRect(x: 0, y: 0, width: width, height: y - 8))
+    queue.maxConcurrentOperationCount = 1
+    queue.qualityOfService = .userInitiated
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  func transform(_ page: Int) -> CGAffineTransform {
+    book.pages[page].placed(in: frames[page])
+  }
+
+  func page(at y: CGFloat) -> Int {
+    var lo = 0, hi = frames.count - 1
+    while lo < hi {
+      let mid = (lo + hi) / 2
+      if y < frames[mid].maxY { hi = mid } else { lo = mid + 1 }
+    }
+    return lo
+  }
+
+  func boxes(_ ranges: [ReaderPdfRange]) -> [CGRect] {
+    ranges.flatMap { range in
+      range.lines(in: book.document).map { $0.applying(transform(range.page)) }
+    }
+  }
+
+  func setMarks(_ all: [ReaderPdfMark]) {
+    marks.removeAll()
+    for mark in all {
+      for page in Set(mark.ranges.map(\.page)) { marks[page, default: []].append(mark) }
+    }
+    saved.removeAll()
+    repaint()
+  }
+
+  func marked(_ page: Int, _ offset: Int) -> Bool {
+    marks[page]?.contains { mark in
+      mark.ranges.contains { $0.page == page && $0.start <= offset && offset < $0.end }
+    } ?? false
+  }
+
+  func paint(sentence: [CGRect], word: [CGRect], sentenceColour: String, wordColour: String) {
+    let background = UIColor(pdfHex: sentenceColour) ?? .clear
+    let foreground = UIColor(pdfHex: wordColour) ?? .clear
+    speech = sentence.map { Ink(box: $0, colour: background, style: .speech) }
+      + word.map { Ink(box: $0, colour: foreground, style: .speech) }
+    repaint()
+  }
+
+  func select(_ boxes: [CGRect]) {
+    selection = boxes.map { Ink(box: $0, colour: tintColor.withAlphaComponent(0.28), style: .selection) }
+    repaint()
+  }
+
+  private func repaint() {
+    for (key, tile) in tiles { paint(tile, on: key.page) }
+  }
+
+  private func paint(_ tile: Tile, on index: Int) {
+    if saved[index] == nil {
+      var ink: [Ink] = []
+      for mark in marks[index] ?? [] {
+        guard let colour = UIColor(pdfHex: mark.colour) else { continue }
+        let lines = boxes(mark.ranges.filter { $0.page == index })
+        for (i, box) in lines.enumerated() {
+          let note = mark.hasNote && index == mark.ranges.last?.page && i == lines.count - 1
+          ink.append(Ink(box: box, colour: colour, style: note ? .note : .saved))
+        }
+      }
+      saved[index] = ink
+    }
+    tile.ink = ((saved[index] ?? []) + speech + selection).filter { tile.frame.intersects($0.box) }
+  }
+
+  // Only visible tiles and a small scroll margin are live. While pinching
+  // UIKit scales the previous level. Rasterize at the final zoom on release.
+  func display(_ visible: CGRect, scale: CGFloat, zooming: Bool) {
+    guard scale > 0, !visible.isEmpty else { return }
+    let area = visible.insetBy(dx: -32 / scale, dy: -64 / scale).intersection(bounds)
+    guard !area.isEmpty else { return }
+    if resolution == 0 || (!zooming && resolution != scale) {
+      for old in previousLevel { old.removeFromSuperview() }
+      previousLevel.removeAll()
+      for tile in tiles.values {
+        tile.request?.cancel()
+        if tile.image != nil && tile.frame.intersects(area) {
+          // Keep the previous level behind the fresh tiles until they arrive.
+          previousLevel.append(tile)
+        } else { tile.removeFromSuperview() }
+      }
+      tiles.removeAll()
+      resolution = scale
+    }
+    let step = 1024 / resolution
+    var visibleKeys = Set<TileKey>()
+    for index in page(at: area.minY)...page(at: area.maxY) {
+      let page = frames[index]
+      let clipped = page.intersection(area)
+      guard !clipped.isEmpty else { continue }
+      let top = Int((clipped.minY - page.minY) / step)
+      let bottom = Int((clipped.maxY - page.minY) / step)
+      for row in top...bottom {
+        for column in Int(clipped.minX / step)...Int(clipped.maxX / step) {
+          let key = TileKey(page: index, column: column, row: row)
+          visibleKeys.insert(key)
+          if tiles[key] != nil { continue }
+          let frame = CGRect(x: CGFloat(column) * step, y: page.minY + CGFloat(row) * step,
+                             width: step, height: step).intersection(page)
+          if frame.isEmpty { continue }
+          let tile = Tile(frame: frame)
+          tiles[key] = tile
+          addSubview(tile)
+          paint(tile, on: index)
+          render(tile, on: index)
+        }
+      }
+    }
+    for key in tiles.keys where !visibleKeys.contains(key) {
+      guard let tile = tiles.removeValue(forKey: key) else { continue }
+      tile.request?.cancel()
+      tile.removeFromSuperview()
+    }
+  }
+
+  private func render(_ tile: Tile, on index: Int) {
+    let frame = tile.frame
+    let pageFrame = frames[index]
+    let factor = pageFrame.width / book.pages[index].size.width
+    let format = UIGraphicsImageRendererFormat()
+    format.opaque = true
+    format.scale = resolution
+    let operation = BlockOperation { [weak self, weak tile, document = book.rendering] in
+      guard let page = document.page(at: index) else { return }
+      let image = UIGraphicsImageRenderer(size: frame.size, format: format).image { renderer in
+        UIColor.white.setFill()
+        renderer.fill(CGRect(origin: .zero, size: frame.size))
+        let context = renderer.cgContext
+        context.translateBy(x: -frame.minX, y: pageFrame.maxY - frame.minY)
+        context.scaleBy(x: factor, y: -factor)
+        page.draw(with: .cropBox, to: context)
+      }
+      DispatchQueue.main.async { [weak self, weak tile] in
+        guard let self, let tile else { return }
+        tile.original = image
+        if tiles.values.allSatisfy({ $0.original != nil }) {
+          for old in previousLevel { old.removeFromSuperview() }
+          previousLevel.removeAll()
+        }
+      }
+    }
+    tile.request = operation
+    queue.addOperation(operation)
+  }
+}
