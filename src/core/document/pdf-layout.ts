@@ -1,6 +1,9 @@
 import { continuesSentence, endsMidSentence } from '../segmenter/rejoin';
 import type { PdfLayout, PdfRange, PdfSource } from './pdf';
-import { CAPTION, runningMargins, type SpokenLine, spokenLine } from './pdf-layout-filter';
+import {
+  bibliography, bodyHeight, CAPTION, runningMargins, type SpokenLine, spokenLine,
+  withoutFootnotes, withoutTablesAndEquations,
+} from './pdf-layout-filter';
 import { type Line, pageLines, readingOrder } from './pdf-layout-order';
 
 interface ReadingLine extends SpokenLine {
@@ -104,17 +107,21 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
   const outlines = source.pages.map(() => new Map<number, string>());
   source.outline.forEach(({ page, title }, i) => outlines[page]?.set(i, title.trim().toLowerCase()));
   const inMargin = runningMargins(source);
+  const inBibliography = bibliography(source);
   let previous: ReadingLine | undefined;
   for (const [page, data] of source.pages.entries()) {
     const titles = new Set(outlines[page].values());
-    const lines = pageLines(data, page).filter(line => !inMargin(line, data, titles));
-    const heights = lines.map(line => line.height).sort((a, b) => a - b);
-    const body = heights[Math.floor((heights.length - 1) / 2)];
+    const visible = pageLines(data, page).filter(line => !inMargin(line, data, titles));
+    const lines = withoutTablesAndEquations(visible);
+    const body = bodyHeight(lines, data);
+    const ordered = withoutFootnotes(readingOrder(lines, data.width), data, body);
     const destinations: Destination[] = [];
-    for (const line of readingOrder(lines, data.width)) {
+    for (const [index, line] of ordered.entries()) {
+      const role = lineRole(line, body, titles);
+      if (inBibliography(line, role === 'heading', ordered[index + 1])) continue;
       const spoken = spokenLine(line);
       if (!spoken) continue;
-      const next = { ...spoken, role: lineRole(line, body, titles) };
+      const next = { ...spoken, role };
       const block = append(layout, next, previous);
       destinations.push({ line, block });
       previous = next;

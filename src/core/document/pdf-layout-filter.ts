@@ -80,3 +80,98 @@ export function runningMargins(source: PdfSource) {
     return repeated.has(key(edge, line.text, line.page));
   };
 }
+
+const NUMBER = /^[+−–-]?[$€£]?(?:\d+(?:[.,]\d+)*|\.\d+)%?$/u;
+const CELL_GAP = /\S(?:\t| {2,}|\|)\s*\S/u;
+
+function dataRow(text: string, cells = 1): boolean {
+  const fields = text.split(/[\s|]+/u).filter(Boolean);
+  const numbers = fields.filter(field => NUMBER.test(field)).length;
+  if (numbers < 2 || numbers < fields.length - 1) return false;
+  // "12 May 2024" can stand alone. Two numbers and a label need spacing
+  // evidence before counting them as three cells.
+  return numbers === fields.length || numbers > 2 || cells > 1 || CELL_GAP.test(text);
+}
+
+function equation(text: string): boolean {
+  if (!/[=≈≡≤≥∑∏∫√]/u.test(text)) return false;
+  // A relation embedded in a sentence is prose. Allow common functions
+  // alongside the short variable names of a displayed equation.
+  const rest = text.replace(/\b(?:sin|cos|tan|log|exp|lim|max|min|sqrt)\b/giu, '');
+  return !/\p{L}{4}/u.test(rest) && (rest.match(/\p{L}+/gu)?.length ?? 0) <= 8;
+}
+
+function labelsAbove(row: Line[], above: Line[]): boolean {
+  if (row[0].y - above[0].y > row[0].height * 2.2) return false;
+  if (above.some(cell => CAPTION.test(cell.text) || /[.!?。]$/u.test(cell.text))) return false;
+  if (above.length === 1) return CELL_GAP.test(above[0].text);
+  return row.length === above.length && row.every((cell, j) => Math.abs(cell.x - above[j].x) < cell.height * 2);
+}
+
+// PDFKit can give us one string per row or one per cell. Work on physical
+// rows before inferring columns so a grid of numbers cannot create a gutter.
+export function withoutTablesAndEquations(lines: Line[]): Line[] {
+  const rows: Line[][] = [];
+  for (const line of lines) {
+    const row = rows[rows.length - 1];
+    if (row && middle(line) - middle(row[0]) < line.height * 0.45) row.push(line);
+    else rows.push([line]);
+  }
+  const excluded = new Set<Line>();
+  for (const [i, row] of rows.entries()) {
+    const text = row.map(cell => cell.text).join(' ');
+    if (!CAPTION.test(text) && dataRow(text, row.length)) {
+      for (const cell of row) excluded.add(cell);
+      // A data row provides evidence for the labels directly above it.
+      const above = rows[i - 1];
+      if (above && labelsAbove(row, above)) {
+        for (const cell of above) excluded.add(cell);
+      }
+    } else {
+      for (const cell of row) {
+        if (!CAPTION.test(cell.text) && (equation(cell.text) || (row.length > 1 && dataRow(cell.text)))) {
+          excluded.add(cell);
+        }
+      }
+    }
+  }
+  return lines.filter(line => !excluded.has(line));
+}
+
+/** Keep small end matter out of the size estimate used to recognise it. */
+export function bodyHeight(lines: Line[], page: PdfPage): number {
+  const main = lines.filter(line => !CAPTION.test(line.text) &&
+    (middle(line) < page.height * 0.7 || !FOOTNOTE.test(line.text)));
+  const heights = (main.length ? main : lines).map(line => line.height).sort((a, b) => a - b);
+  return heights[Math.floor((heights.length - 1) / 2)] ?? 0;
+}
+
+const FOOTNOTE = /^(?:[⁰¹²³⁴⁵⁶⁷⁸⁹*†‡§]|\d{1,3}[.)]?\s|\[\d{1,3}\]\s*|footnote\b)/iu;
+
+export function withoutFootnotes(lines: Line[], page: PdfPage, body: number): Line[] {
+  let note: Line | undefined;
+  return lines.filter(line => {
+    const small = line.height > 0 && line.height < body * 0.9 && middle(line) > page.height * 0.7;
+    const continuation = note && note.column === line.column && line.y - note.y < line.height * 2.2;
+    note = small && !CAPTION.test(line.text) && (continuation || FOOTNOTE.test(line.text)) ? line : undefined;
+    return !note;
+  });
+}
+
+const REFERENCES = /^(?:\d+\.?\s*)?(?:references|bibliography|literature cited|works cited|参考文献|參考文獻)\s*[:：]?$/iu;
+const ENTRY = /^(?:\[\d+\]|\d+[.)、]\s*|\p{Lu}[\p{L}'’-]+,\s*\p{Lu})|(?:18|19|20)\d\d|doi:|https?:\/\//u;
+const AFTER_REFERENCES = /^(?:appendi(?:x|ces)|acknowledg(?:e)?ments?|supplement(?:ary)?|index|chapter)\b|^(?:附录|附錄|致谢|致謝)/iu;
+
+/** The bibliography may occupy both columns and continue on following pages. */
+export function bibliography(source: PdfSource) {
+  let inside = false;
+  return (line: Line, heading: boolean, following?: Line) => {
+    if (REFERENCES.test(line.text)) {
+      // A wrapped line can consist of just "references". Require heading
+      // geometry, an outline match or a following entry before skipping pages.
+      const next = following?.text ?? source.pages[line.page + 1]?.text.trimStart().slice(0, 256);
+      inside = heading || (next !== undefined && ENTRY.test(next));
+    } else if (heading || AFTER_REFERENCES.test(line.text)) inside = false;
+    return inside;
+  };
+}

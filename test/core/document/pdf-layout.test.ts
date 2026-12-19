@@ -219,4 +219,76 @@ describe('PDF speech exclusions (#624)', () => {
     expect(pdfHit(layout, 1, pages[1].text.lastIndexOf('Journal'))?.block).toBe(4);
     checkMapping(layout);
   });
+
+  it('leaves a footnote selectable but untappable between two halves of a sentence', () => {
+    const paper = page(
+      ['Stable results were seen.', 180],
+      ['Figure 3. The treatment arms.', 410, 40, 300, 9],
+      ['This finding was replicated', 632],
+      ['1. An explanation about the sample', 690, 40, 300, 9],
+      ['continues in smaller print.', 701, 40, 290, 9],
+      ['1', 776],
+    );
+    const layout = read(paper, page(['in 12 patients.', 103], ['12 patients agreed.', 723]));
+    expect(layout.blocks.map(b => b.text)).toEqual([
+      'Stable results were seen.', 'Figure 3. The treatment arms.',
+      'This finding was replicated in 12 patients.', '12 patients agreed.',
+    ]);
+    expect(layout.source.pages[0].text).toContain('An explanation');
+    expect(pdfHit(layout, 0, paper.text.indexOf('explanation'))).toBeNull();
+    expect(pdfHit(layout, 0, paper.text.indexOf('smaller'))).toBeNull();
+    expect(pdfHit(layout, 1, 0)?.block).toBe(2);
+    checkMapping(layout);
+  });
+
+  it('reads table and figure captions, skipping numerical grids and displayed equations only', () => {
+    const paper = page(
+      ['Table 1. Group scores', 126],
+      ['Group', 154, 48, 80], ['Mean', 154, 214, 42], ['SD', 154, 390, 24],
+      ['Control', 170, 48, 77], ['2.5', 170, 218, 30], ['0.3', 170, 390, 30],
+      ['Treated   3.1   0.4', 185],
+      ['Figure 2. A comparison', 300, 60, 480, 10],
+      ['The authors use E = mc² here.', 363],
+      ['E = mc²', 389, 210, 145],
+      ['x = a + b  (1)', 430, 224, 118],
+      ['In 2024, 12 patients received 5 mg.', 543],
+    );
+    const layout = read(paper);
+    expect(layout.blocks.map(b => b.text)).toEqual([
+      'Table 1. Group scores', 'Figure 2. A comparison',
+      'The authors use E = mc² here.', 'In 2024, 12 patients received 5 mg.',
+    ]);
+    expect(pdfHit(layout, 0, paper.text.indexOf('Mean'))).toBeNull();
+    expect(pdfHit(layout, 0, paper.text.indexOf('Treated'))).toBeNull();
+    expect(pdfHit(layout, 0, paper.text.lastIndexOf('mc'))).toBeNull();
+    checkMapping(layout);
+  });
+
+  it('omits a bibliography across pages and resumes at the appendix', () => {
+    const layout = read(
+      page(['The argument ends here.', 210], ['References', 254], ['[1] A. Author. Publication, 2001.', 300]),
+      page(['[2] B. Author. Publication, 2002.', 109]),
+      page(['[3] C. Author. Publication, 2003.', 102], ['Appendix A', 198, 40, 320, 18], ['An example.', 228]),
+    );
+    expect(layout.blocks.map(b => b.text)).toEqual(['The argument ends here.', 'Appendix A', 'An example.']);
+    expect(layout.anchors.get('p1')).toBe(1);
+    expect(layout.pages).toEqual([[0], [2], [2]]);
+    expect(pdfHit(layout, 1, 6)).toBeNull();
+    checkMapping(layout);
+  });
+
+  it('keeps an ambiguous date, a word wrapped alone and small print without a footnote marker', () => {
+    const layout = read(
+      page(
+        ['12 May 2024', 110],
+        ['The following', 186], ['references', 201], ['are useful.', 216],
+        ['Please retain this line.', 683, 40, 180, 9],
+      ),
+      page(['More discussion.', 104]),
+    );
+    expect(layout.blocks.map(b => b.text)).toEqual([
+      '12 May 2024', 'The following references are useful.', 'Please retain this line.', 'More discussion.',
+    ]);
+    checkMapping(layout);
+  });
 });
