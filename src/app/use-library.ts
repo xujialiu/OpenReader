@@ -46,8 +46,9 @@ import type { PositionsItem } from '../core/sync/positions-file';
 import { prepareReadingCopy, type EncodingChoice } from './text-import';
 import { identifyFile, indexImportContents, keepFile, keepRepackedFile } from './document';
 import { displayNames, forgetDisplayName, saveDisplayName } from './display-names';
-import { documentFile, migrateDocumentIds, readLibrary, thisDevice, writeLibrary, type LoadedLibrary } from './library';
+import { documentFile, migrateDocumentIds, readLibrary, thisDevice, withPdfSnapshot, writeLibrary, type KeepOptions, type LoadedLibrary } from './library';
 import { assertLibraryWritable } from './library-protection';
+import { sourceFormat } from './source-format';
 import { itemsOf, planAdoption, samePlace } from './sync-items';
 
 type LibraryOperation = 'import' | 'delete' | 'visit';
@@ -246,13 +247,8 @@ export function useLibrary(): Library {
 
   const stamp = useCallback(() => ({ at: Date.now(), device: deviceRef.current }), []);
 
-  const add = useCallback(
-    async (source: File, options: AddOptions): Promise<{ entry: LibraryEntry; duplicate: boolean } | null> => {
-      if (!readyRef.current) throw new Error('The Library is still loading. Try again.');
-      // Before identification, file replacement, names or Folder membership (#233).
-      assertLibraryWritable(loadedRef.current);
-      folders.writable();
-      const destination = options.folder === undefined ? folders.getSnapshot().tree.current : options.folder;
+  const register = useCallback(
+    async (source: File, options: AddOptions, keepOptions: KeepOptions, destination: FolderId | null): Promise<{ entry: LibraryEntry; duplicate: boolean } | null> => {
       const added = await identifyFile(source);
       if (added.sourceBytes && !await prepareReadingCopy(added, options.chooseEncoding)) return null;
       await indexImportContents(entriesRef.current, added, importContents.current);
@@ -267,13 +263,6 @@ export function useLibrary(): Library {
        * Its file is still kept over the one in the Library, which is how adding
        * a book again brings back a file that has gone (`openDocument`).
        */
-      const keepOptions = {
-        move: options.move,
-        onCleanupError: (error: unknown) => putReport({
-          text: `The book was saved. A temporary copy could not be removed: ${describe(error)}`,
-          operation: 'import',
-        }),
-      };
       const duplicate = () => {
         const entries = entriesRef.current;
         const exact = entries.find(one => one.id === added.identity.id);
@@ -330,8 +319,28 @@ export function useLibrary(): Library {
       if (entry.format === 'epub') importContents.current.set(entry.id, added.filesId);
       return { entry, duplicate: false };
     },
-    [commit, stamp, folders, putReport],
+    [commit, stamp, folders],
   );
+
+  const add = useCallback(async (source: File, options: AddOptions) => {
+    if (!readyRef.current) throw new Error('The Library is still loading. Try again.');
+    // Before identification, file replacement, names or Folder membership (#233).
+    assertLibraryWritable(loadedRef.current);
+    folders.writable();
+    const destination = options.folder === undefined ? folders.getSnapshot().tree.current : options.folder;
+    const place = (file: File, keep: KeepOptions) => register(file, options, keep, destination);
+    const keepOptions: KeepOptions = {
+      move: options.move,
+      onCleanupError: (error) => putReport({
+        text: `The book was saved. A temporary copy could not be removed: ${describe(error)}`,
+        operation: 'import',
+      }),
+    };
+    if (!options.move && sourceFormat(source.name) === 'pdf') {
+      return withPdfSnapshot(source, keepOptions, place);
+    }
+    return place(source, keepOptions);
+  }, [folders, putReport, register]);
 
   const change = useCallback(
     (id: DocumentId, how: (entry: LibraryEntry) => LibraryEntry) => {

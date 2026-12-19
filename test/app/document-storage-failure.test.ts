@@ -45,6 +45,7 @@ vi.mock('expo-file-system', () => {
     async base64() { return disk.files.get(this.uri); }
     writeSync(data: string | Uint8Array) { disk.files.set(this.uri, typeof data === 'string' ? data : Buffer.from(data).toString('latin1')); }
     delete() { if (disk.refusedCleanup === this.uri) throw new Error('Cleanup refused'); disk.files.delete(this.uri); }
+    async copy(to: File) { this.copySync(to); }
     copySync(to: File, options?: { overwrite?: boolean }) {
       if (options?.overwrite) disk.files.delete(to.uri);
       else if (to.exists) throw new Error('Destination exists');
@@ -74,7 +75,7 @@ vi.mock('expo-file-system', () => {
       disk.directories.delete(this.uri);
     }
   }
-  return { File, Directory, Paths: { document: { uri: 'file:///documents' } }, FileMode: { ReadOnly: 'r' } };
+  return { File, Directory, Paths: { document: { uri: 'file:///documents' }, cache: { uri: 'file:///cache' } }, FileMode: { ReadOnly: 'r' } };
 });
 vi.mock('../../modules/open-reader-offline', () => ({
   get offlineNative() {
@@ -261,7 +262,7 @@ describe('original PDF storage (#624)', () => {
     const read = vi.spyOn(paper, 'bytes');
     const handle = vi.spyOn(paper, 'open');
     await act(async () => { await importDocument(app.library, paper, { move: false, onSuccess: synced }, open); });
-    expect(disk.inspectPdf).toHaveBeenCalledExactlyOnceWith(paper.uri);
+    expect(disk.inspectPdf).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^file:\/\/\/cache\/\.import-.+\/Paper\.PDF$/));
     expect(read).not.toHaveBeenCalled();
     expect(handle).not.toHaveBeenCalled();
     expect(synced).toHaveBeenCalledOnce();
@@ -279,6 +280,32 @@ describe('original PDF storage (#624)', () => {
     expect(kept.exists).toBe(false);
     expect(disk.files.get(paper.uri)).toBe(bytes);
     expect(readLibrary().entries).toEqual([entry]);
+  });
+
+  it('keeps exactly the PDF inspected even when the external file changes during Keep Both', async () => {
+    disk.files.set('file:///documents/library.json', serializeLibrary([{ ...entry, title: 'Paper' }]));
+    const app = await mount();
+    await act(async () => {
+      const added = await app.library.add(paper, { move: false, nameTaken: async () => {
+        disk.files.set(paper.uri, 'Revised while the alert is open');
+        return true;
+      } });
+      expect(added?.entry.title).toBe('Paper 2');
+    });
+    expect(disk.files.get(paper.uri)).toBe('Revised while the alert is open');
+    expect(disk.files.get(documentFile(newId, 'pdf').uri)).toBe(bytes);
+    expectNoStaging();
+  });
+
+  it('removes the temporary PDF if Keep Both is cancelled', async () => {
+    disk.files.set('file:///documents/library.json', serializeLibrary([{ ...entry, title: 'Paper' }]));
+    const app = await mount();
+    await act(async () => {
+      expect(await app.library.add(paper, { move: false, nameTaken: async () => false })).toBeNull();
+    });
+    expect(disk.files.get(paper.uri)).toBe(bytes);
+    expect(documentFile(newId, 'pdf').exists).toBe(false);
+    expectNoStaging();
   });
 
   it('repairs a missing PDF under its existing name and position and registers an edited PDF separately', async () => {
@@ -320,11 +347,23 @@ describe('original PDF storage (#624)', () => {
     expectNoStaging();
   });
 
-  it('rolls back the PDF when registration fails', async () => {
+  it.each(['copy', 'replace'] as const)('preserves the external original and clears temporary files on %s failure', async failure => {
+    disk.failure = failure;
+    const app = await mount();
+    await act(async () => {
+      await expect(app.library.add(paper, { move: false })).rejects.toThrow(failure === 'copy' ? 'Source disconnected' : 'Replacement refused');
+    });
+    expect(disk.files.get(paper.uri)).toBe(bytes);
+    expect(documentFile(newId, 'pdf').exists).toBe(false);
+    expect(readLibrary().entries).toEqual([entry]);
+    expectNoStaging();
+  });
+
+  it.each([true, false])('rolls back the PDF when registration fails with move=%s', async move => {
     const app = await mount();
     disk.failLibrary = true;
     await act(async () => {
-      await expect(app.library.add(paper, { move: true })).rejects.toThrow('Library write refused');
+      await expect(app.library.add(paper, { move })).rejects.toThrow('Library write refused');
     });
     expect(disk.files.get(paper.uri)).toBe(bytes);
     expect(documentFile(newId, 'pdf').exists).toBe(false);

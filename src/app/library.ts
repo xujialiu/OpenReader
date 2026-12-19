@@ -136,6 +136,8 @@ export function documentFile(id: DocumentId, format: DocumentFormat): File {
 
 export interface KeepOptions {
   move: boolean;
+  /** An app-owned snapshot already copied by withPdfSnapshot. */
+  stagedPdf?: File;
   onCleanupError?(error: unknown): void;
 }
 
@@ -146,6 +148,40 @@ export function removeImportCopy(copy: File | Directory, options: KeepOptions): 
     if (!options.onCleanupError) throw error;
     options.onCleanupError(error);
   }
+}
+
+function stagingDirectory(parent: Directory): Directory {
+  const staging = new Directory(parent, `.import-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  staging.create();
+  return staging;
+}
+
+/** A Files URL opened in place can change during inspection or a name prompt.
+ * Inspect the exact bytes we will rename into the Library. Picker and Inbox
+ * copies already belong to the app. */
+export async function withPdfSnapshot<T>(
+  source: File, options: KeepOptions, add: (file: File, options: KeepOptions) => Promise<T | null>,
+): Promise<T | null> {
+  const staging = stagingDirectory(Paths.cache);
+  let result: T | null;
+  try {
+    const copy = new File(staging, source.name);
+    await source.copy(copy);
+    result = await add(copy, { ...options, move: false, stagedPdf: copy });
+  } catch (problem) {
+    discardFailedImport(staging, problem);
+  }
+  if (result === null) staging.delete();
+  else removeImportCopy(staging, options);
+  return result;
+}
+
+function discardFailedImport(staging: Directory, problem: unknown): never {
+  try { staging.delete(); }
+  catch (cleanup) {
+    throw new Error(`${describe(problem)} The temporary copy could not be removed: ${describe(cleanup)}`);
+  }
+  throw problem;
 }
 
 /**
@@ -165,9 +201,8 @@ export function keepDocument(id: DocumentId, format: DocumentFormat, source: Fil
   if (!offlineNative?.replaceFile) throw new Error('Atomic document storage is unavailable. The document was not added.');
 
   // A private directory reserves the name without ever overwriting another import.
-  const staging = new Directory(booksDirectory(), `.import-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-  staging.create();
-  const pending = new File(staging, destination.name);
+  const staging = stagingDirectory(booksDirectory());
+  const pending = source === options.stagedPdf ? source : new File(staging, destination.name);
   // A new entry can reattach previously unlisted bytes. Keep those bytes until
   // the Folder and Library both accept the entry (#309). A duplicate already
   // has an entry and takes the usual atomic replacement path.
@@ -177,15 +212,10 @@ export function keepDocument(id: DocumentId, format: DocumentFormat, source: Fil
     // Keep Expo's scoped access to a file handed over by Files. Even a move keeps
     // its source until the new file has been committed successfully.
     if (source instanceof Uint8Array) pending.writeSync(source);
-    else source.copySync(pending);
+    else if (source !== pending) source.copySync(pending);
     offlineNative.replaceFile(pending.uri, destination.uri);
   } catch (problem) {
-    try {
-      staging.delete();
-    } catch (cleanup) {
-      throw new Error(`${describe(problem)} The temporary copy could not be removed: ${describe(cleanup)}`);
-    }
-    throw problem;
+    discardFailedImport(staging, problem);
   }
   try {
     register?.();
