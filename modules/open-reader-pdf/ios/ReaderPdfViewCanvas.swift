@@ -3,26 +3,54 @@ import UIKit
 
 // Keep PDFKit's interactive forms, automatic links and edit menu out of
 // the responder chain. Only PDFPage.draw paints the imported annotations.
-// The rendering queue owns a separate document from the one used for hits.
+// The renderer owns a separate document from the one used for hits.
 final class ReaderPdfBook {
   let document: PDFDocument
   let pages: [ReaderPdfPage]
-  fileprivate let rendering: PDFDocument
+  fileprivate let renderer: PageRenderer
 
-  init?(_ uri: String) {
+  @concurrent static func load(_ uri: String) async -> sending ReaderPdfBook? {
+    ReaderPdfBook(uri)
+  }
+
+  private init?(_ uri: String) {
     guard let url = URL(string: uri), url.isFileURL,
           let document = PDFDocument(url: url), !document.isLocked, document.allowsCopying,
-          document.pageCount > 0, let rendering = PDFDocument(url: url) else { return nil }
+          document.pageCount > 0, let renderer = PageRenderer(url) else { return nil }
     var pages: [ReaderPdfPage] = []
     for index in 0..<document.pageCount {
-      guard let geometry = autoreleasepool(invoking: {
+      guard !Task.isCancelled, let geometry = autoreleasepool(invoking: {
         document.page(at: index).flatMap(ReaderPdfPage.init)
       }) else { return nil }
       pages.append(geometry)
     }
     self.document = document
-    self.rendering = rendering
+    self.renderer = renderer
     self.pages = pages
+  }
+}
+
+private actor PageRenderer {
+  private let document: PDFDocument
+
+  init?(_ url: URL) {
+    guard let pdf = PDFDocument(url: url) else { return nil }
+    document = pdf
+  }
+
+  func draw(page index: Int, pageFrame: CGRect, tile: CGRect, factor: CGFloat, resolution: CGFloat) -> UIImage? {
+    guard !Task.isCancelled, let page = document.page(at: index) else { return nil }
+    let format = UIGraphicsImageRendererFormat()
+    format.opaque = true
+    format.scale = resolution
+    return UIGraphicsImageRenderer(size: tile.size, format: format).image { renderer in
+      UIColor.white.setFill()
+      renderer.fill(CGRect(origin: .zero, size: tile.size))
+      let context = renderer.cgContext
+      context.translateBy(x: -tile.minX, y: pageFrame.maxY - tile.minY)
+      context.scaleBy(x: factor, y: -factor)
+      page.draw(with: .cropBox, to: context)
+    }
   }
 }
 
@@ -51,7 +79,8 @@ private extension UIColor {
 // Retain the unmarked tile so a word change never re-renders the PDF.
 // Multiply preserves the ink even at full highlight opacity.
 private final class Tile: UIImageView {
-  var request: Operation?
+  var request: Task<Void, Never>?
+  deinit { request?.cancel() }
   var original: UIImage? { didSet { repaint() } }
   var ink: [Ink] = [] { didSet { if ink != oldValue { repaint() } } }
 
@@ -102,7 +131,6 @@ private final class Tile: UIImageView {
 final class ReaderPdfCanvas: UIView {
   let book: ReaderPdfBook
   let frames: [CGRect]
-  private let queue = OperationQueue()
   private var tiles: [TileKey: Tile] = [:]
   private var previousLevel: [Tile] = []
   private var resolution: CGFloat = 0
@@ -126,8 +154,6 @@ final class ReaderPdfCanvas: UIView {
       return frame
     }
     super.init(frame: CGRect(x: 0, y: 0, width: width, height: y - 8))
-    queue.maxConcurrentOperationCount = 1
-    queue.qualityOfService = .userInitiated
   }
 
   @available(*, unavailable)
@@ -206,7 +232,9 @@ final class ReaderPdfCanvas: UIView {
     guard scale > 0, !visible.isEmpty else { return }
     let area = visible.insetBy(dx: -32 / scale, dy: -64 / scale).intersection(bounds)
     guard !area.isEmpty else { return }
-    if resolution == 0 || (!zooming && resolution != scale) {
+    // A pinch from maximum to minimum zoom must not allocate an entire
+    // page of maximum-resolution tiles before the fingers lift.
+    if resolution == 0 || resolution > 2 * scale || (!zooming && resolution != scale) {
       for old in previousLevel { old.removeFromSuperview() }
       previousLevel.removeAll()
       for tile in tiles.values {
@@ -254,29 +282,15 @@ final class ReaderPdfCanvas: UIView {
     let frame = tile.frame
     let pageFrame = frames[index]
     let factor = pageFrame.width / book.pages[index].size.width
-    let format = UIGraphicsImageRendererFormat()
-    format.opaque = true
-    format.scale = resolution
-    let operation = BlockOperation { [weak self, weak tile, document = book.rendering] in
-      guard let page = document.page(at: index) else { return }
-      let image = UIGraphicsImageRenderer(size: frame.size, format: format).image { renderer in
-        UIColor.white.setFill()
-        renderer.fill(CGRect(origin: .zero, size: frame.size))
-        let context = renderer.cgContext
-        context.translateBy(x: -frame.minX, y: pageFrame.maxY - frame.minY)
-        context.scaleBy(x: factor, y: -factor)
-        page.draw(with: .cropBox, to: context)
-      }
-      DispatchQueue.main.async { [weak self, weak tile] in
-        guard let self, let tile else { return }
-        tile.original = image
-        if tiles.values.allSatisfy({ $0.original != nil }) {
-          for old in previousLevel { old.removeFromSuperview() }
-          previousLevel.removeAll()
-        }
+    tile.request = Task { [weak self, weak tile, renderer = book.renderer, resolution] in
+      let image = await renderer.draw(page: index, pageFrame: pageFrame, tile: frame,
+                                      factor: factor, resolution: resolution)
+      guard let self, let tile, !Task.isCancelled else { return }
+      tile.original = image
+      if tiles.values.allSatisfy({ $0.original != nil }) {
+        for old in previousLevel { old.removeFromSuperview() }
+        previousLevel.removeAll()
       }
     }
-    tile.request = operation
-    queue.addOperation(operation)
   }
 }
