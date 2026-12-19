@@ -8,6 +8,8 @@ import { readHighlights } from '../../src/app/saved-highlight-store';
 
 const disk = vi.hoisted(() => new Map<string, Uint8Array>());
 const sheet = vi.hoisted(() => vi.fn());
+const exportPdf = vi.hoisted(() => vi.fn());
+vi.mock('/src/app/pdf', () => ({ exportPdf }));
 vi.mock('expo-sharing', () => ({ shareAsync: sheet }));
 vi.mock('../../src/app/document', () => ({ EPUB_MEDIA_TYPE: 'application/epub+zip' }));
 vi.mock('../../src/app/saved-highlight-store', () => ({ readHighlights: vi.fn() }));
@@ -63,9 +65,14 @@ const readingCopy = zipSync({
   'c.xhtml': strToU8('<html xmlns="http://www.w3.org/1999/xhtml"><head/><body><p>Keep this.</p></body></html>'),
 });
 const outbox = 'cache/share/Renamed - manuscript.';
+const pdf = { ...entry, format: 'pdf' as const };
+const keptPdf = 'library/' + id + '.pdf';
+const pdfBytes = strToU8('%PDF-1.7\nExisting annotation\n%%EOF');
 beforeEach(() => {
   sheet.mockReset();
+  exportPdf.mockReset();
   disk.clear();
+  disk.set(keptPdf, pdfBytes.slice());
   for (const [format, bytes] of Object.entries({ ...source, epub: readingCopy })) disk.set('library/' + id + '.' + format, bytes);
   vi.mocked(readHighlights).mockReset().mockReturnValue([{
     id: 1, section: 0, block: 0, endBlock: 0, offset: 0, text: 'Keep', colour: 'yellow',
@@ -96,6 +103,55 @@ it.each([true, false])('shares the byte-identical reading copy with no marks to 
   await shareDocument({ ...entry, format: 'md' }, includeHighlights, 'epub');
   expect(disk.get(outbox + 'epub')).toEqual(readingCopy);
   expect(readHighlights).toHaveBeenCalledTimes(includeHighlights ? 1 : 0);
+});
+
+it.each([true, false])('shares the original PDF bytes when there are no marks to include (setting %s)', async includeHighlights => {
+  if (includeHighlights) vi.mocked(readHighlights).mockReturnValue([]);
+  await shareDocument(pdf, includeHighlights);
+  expect(sheet).toHaveBeenCalledExactlyOnceWith(outbox + 'pdf', { mimeType: 'application/pdf', dialogTitle: title });
+  expect(disk.get(outbox + 'pdf')).toEqual(pdfBytes);
+  expect(readHighlights).toHaveBeenCalledTimes(includeHighlights ? 1 : 0);
+  expect(exportPdf).not.toHaveBeenCalled();
+});
+
+it('passes the saved marks to native PDF export, then shares only the annotated copy', async () => {
+  const marks = [{ id: 2, section: 0, block: 0, endBlock: 1, offset: 0, text: 'A passage', colour: 'blue' as const,
+    chapter: 'Paper', chapterKey: 'h0', cfi: 'pdf-range', note: 'My note', noteCreatedAt: 2 }];
+  vi.mocked(readHighlights).mockReturnValue(marks);
+  const annotated = strToU8('%PDF-1.7\nExisting annotation\nMy note\n%%EOF');
+  exportPdf.mockImplementationOnce(async (_uri: string, destination: string) => {
+    expect(disk.has(destination)).toBe(false);
+    await Promise.resolve();
+    expect(sheet).not.toHaveBeenCalled();
+    disk.set(destination, annotated);
+  });
+  await shareDocument(pdf, true);
+  expect(readHighlights).toHaveBeenCalledExactlyOnceWith(id);
+  expect(exportPdf).toHaveBeenCalledExactlyOnceWith(keptPdf, outbox + 'pdf', marks);
+  expect(sheet).toHaveBeenCalledExactlyOnceWith(outbox + 'pdf', { mimeType: 'application/pdf', dialogTitle: title });
+  expect(disk.get(outbox + 'pdf')).toEqual(annotated);
+  expect(disk.get(keptPdf)).toEqual(pdfBytes);
+  await shareDocument(pdf, false);
+  expect(disk.get(outbox + 'pdf')).toEqual(pdfBytes);
+  expect(exportPdf).toHaveBeenCalledOnce();
+});
+
+it('removes partial PDF output on failure and allows retry with the original', async () => {
+  exportPdf.mockImplementationOnce(async (_uri: string, destination: string) => {
+    disk.set(destination, strToU8('partial'));
+    throw new Error('Could not locate the passage.');
+  });
+  await expect(shareDocument(pdf, true)).rejects.toThrow('Could not locate the passage.');
+  expect(sheet).not.toHaveBeenCalled();
+  expect(disk.has(outbox + 'pdf')).toBe(false);
+  expect(disk.get(keptPdf)).toEqual(pdfBytes);
+  await shareDocument(pdf, false);
+  expect(disk.get(outbox + 'pdf')).toEqual(pdfBytes);
+});
+
+it('refuses to share a PDF as EPUB even if a file is present', async () => {
+  await expect(shareDocument(pdf, false, 'epub')).rejects.toThrow('cannot be shared in that format');
+  expect(sheet).not.toHaveBeenCalled();
 });
 
 it('allows a new format choice after the system share sheet fails', async () => {

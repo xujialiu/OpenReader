@@ -118,7 +118,7 @@ export function GeneralScreen() {
           onChoose={(drawerHeight) => setSettings((was) => ({ ...was, drawerHeight }))} />
       </SettingsGroup>
 
-      <SettingsGroup title="EPUB sharing">
+      <SettingsGroup title="EPUB and PDF sharing">
         <SwitchRow label="Include highlights and notes" value={settings.shareHighlights}
           onChange={(shareHighlights) => setSettings((was) => ({ ...was, shareHighlights }))} />
       </SettingsGroup>
