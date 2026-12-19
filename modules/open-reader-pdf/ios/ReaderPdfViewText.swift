@@ -66,12 +66,29 @@ struct ReaderPdfPage {
     let crop = page.bounds(for: .cropBox)
     let rotation = page.transform(for: .cropBox)
     size = crop.applying(rotation).size
-    guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return nil }
+    guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0,
+          (size.height / size.width).isFinite else { return nil }
     transform = rotation.concatenating(CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: size.height))
   }
 
   func placed(in frame: CGRect) -> CGAffineTransform {
     let scale = frame.width / size.width
     return transform.concatenating(CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: frame.minX, ty: frame.minY))
+  }
+
+  // Read the destination, never execute the annotation's action chain.
+  // The subtype key is "/Link", whereas PDFAnnotation.type returns "Link".
+  static func localLink(on page: PDFPage, at point: CGPoint) -> (page: Int, point: CGPoint)? {
+    guard let document = page.document, let link = page.annotation(at: point),
+          link.value(forAnnotationKey: .subtype) as? String == PDFAnnotationSubtype.link.rawValue,
+          let destination = (link.action as? PDFActionGoTo)?.destination ?? link.destination,
+          let target = destination.page, target.document === document else { return nil }
+    let number = document.index(for: target)
+    guard number >= 0, number < document.pageCount else { return nil }
+    let crop = target.bounds(for: .cropBox)
+    var anchor = destination.point
+    if anchor.x == kPDFDestinationUnspecifiedValue { anchor.x = crop.minX }
+    if anchor.y == kPDFDestinationUnspecifiedValue { anchor.y = crop.maxY }
+    return (number, anchor)
   }
 }
