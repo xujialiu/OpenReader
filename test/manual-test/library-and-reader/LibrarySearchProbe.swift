@@ -15,7 +15,7 @@ final class LibrarySearchProbe: XCTestCase {
     app.launch()
     // The fixture may live inside a Folder once matrix staging moved it;
     // wait for any Document row rather than the root fixture.
-    let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Not started.")).firstMatch
+    let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Not started · ")).firstMatch
     XCTAssertTrue(row.waitForExistence(timeout: 10), "a Document must be in the Library already")
     return app
   }
@@ -158,7 +158,7 @@ final class LibrarySearchProbe: XCTestCase {
   /// the first row to y 188; the app's field now exists only while searching.
   func testColdLibraryShowsNoSearchField() {
     let app = launch()
-    let documents = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Not started.")).allElementsBoundByIndex
+    let documents = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Not started · ")).allElementsBoundByIndex
     let folders = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Folder,")).allElementsBoundByIndex
     // Query order is not visual order: take the smallest frame y.
     guard let firstEntry = (documents + folders).filter({ $0.exists }).min(by: { $0.frame.minY < $1.frame.minY }) else {
@@ -219,7 +219,7 @@ final class LibrarySearchProbe: XCTestCase {
     let app = launch()
     let list = app.scrollViews.firstMatch
     XCTAssertTrue(list.waitForExistence(timeout: 5), "list must exist")
-    let initial = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Not started.")).allElementsBoundByIndex
+    let initial = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Not started · ")).allElementsBoundByIndex
       .filter { $0.exists && $0.frame.minY >= 60 }
     guard let initialTop = initial.min(by: { $0.frame.minY < $1.frame.minY }) else {
       XCTFail("the browse list must show Document rows")
@@ -234,7 +234,7 @@ final class LibrarySearchProbe: XCTestCase {
     var settledLabel = ""
     var settledY: CGFloat = -1
     for _ in 0..<(20) {
-      let rows = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Not started.")).allElementsBoundByIndex
+      let rows = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Not started · ")).allElementsBoundByIndex
         .filter { $0.exists && $0.frame.minY >= 60 }
       if let top = rows.min(by: { $0.frame.minY < $1.frame.minY }) {
         if top.label != initialLabel || abs(top.frame.minY - initialY) >= 8 {
@@ -254,7 +254,7 @@ final class LibrarySearchProbe: XCTestCase {
     }
     sleep(1)
     // Settle the momentum and cache the settled top identity.
-    let settled = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Not started.")).allElementsBoundByIndex
+    let settled = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Not started · ")).allElementsBoundByIndex
       .filter { $0.exists && $0.frame.minY >= 60 }
       .min(by: { $0.frame.minY < $1.frame.minY })
     guard let settledTop = settled else {
@@ -294,7 +294,7 @@ final class LibrarySearchProbe: XCTestCase {
     // Same identity back at the cached settled position.
     var restoredTop: XCUIElement? = nil
     for _ in 0..<(20) {
-      let rows = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Not started.")).allElementsBoundByIndex
+      let rows = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Not started · ")).allElementsBoundByIndex
         .filter { $0.exists && $0.frame.minY >= 0 && $0.label == settledLabel }
       if let top = rows.min(by: { $0.frame.minY < $1.frame.minY }) { restoredTop = top; break }
       usleep(300_000)
@@ -371,7 +371,7 @@ final class LibrarySearchProbe: XCTestCase {
 
   /// Document rows on screen, below the title bar.
   private func documentRows(_ app: XCUIApplication) -> [XCUIElement] {
-    app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Not started.")).allElementsBoundByIndex
+    app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Not started · ")).allElementsBoundByIndex
       .filter { $0.exists && $0.frame.minY >= 60 }
   }
 
@@ -410,7 +410,7 @@ final class LibrarySearchProbe: XCTestCase {
     var beforeY: CGFloat = -1
     for _ in 0..<(60) {
       let byTitle = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Scroll Diag")).allElementsBoundByIndex
-      let bySubtitle = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Not started.")).allElementsBoundByIndex
+      let bySubtitle = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Not started · ")).allElementsBoundByIndex
       let rows = (byTitle + bySubtitle).filter { $0.exists && $0.frame.minY >= 60 }
       if let top = rows.min(by: { $0.frame.minY < $1.frame.minY }) {
         topBefore = top
@@ -702,7 +702,7 @@ final class LibrarySearchProbe: XCTestCase {
     // The clear button shows only while the field is being edited, and the keyboard was put away for the drawers.
     if !app.buttons["Clear text"].exists { field.tap() }
     app.buttons["Clear text"].tap()
-    XCTAssertTrue(app.buttons["A Short Test of Reading Aloud, Not started."].waitForExistence(timeout: 5),
+    XCTAssertTrue(app.buttons["A Short Test of Reading Aloud, Not started · EPUB"].waitForExistence(timeout: 5),
                   "Empty input must show the original Folder's ordinary contents")
     closeButton(app).tap()
     XCTAssertTrue(app.navigationBars["Search Folder"].exists, "Cancel must keep the original Folder")
@@ -748,7 +748,7 @@ final class LibrarySearchProbe: XCTestCase {
   /// matrix) so the screenshots double as appearance evidence.
   func testHardwareCmdFAndEscape() {
     let app = launch()
-    let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Not started.")).firstMatch
+    let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Not started · ")).firstMatch
     XCTAssertTrue(row.waitForExistence(timeout: 10), "a Document must be in the Library")
     app.typeKey("f", modifierFlags: .command)
     let close = closeButton(app)
@@ -1195,7 +1195,7 @@ final class LibrarySearchProbe: XCTestCase {
     shot("matching-folder-name-no-result")
     XCTAssertEqual(query("12 of"), ["Scroll Diag 12 of 12, Library"], "a fragment from the middle of the name matches")
     app.buttons["Clear text"].tap()
-    XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Not started.")).firstMatch.waitForExistence(timeout: 5),
+    XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Not started · ")).firstMatch.waitForExistence(timeout: 5),
                   "an empty field shows the Folder's own list, with its excerpts")
     XCTAssertTrue(shown().isEmpty, "an empty field shows no search results (no Folder path lines)")
     closeButton(app).tap()
@@ -1208,7 +1208,7 @@ final class LibrarySearchProbe: XCTestCase {
   /// the value when empty.
   func testClearAndCancelRestoreOrdinaryPosition() {
     let app = launch()
-    let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Not started.")).firstMatch
+    let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Not started · ")).firstMatch
     XCTAssertTrue(row.waitForExistence(timeout: 10), "ordinary list must show a Document")
     let ordinaryY = row.frame.minY
     let ordinaryLabel = row.label
@@ -1256,7 +1256,7 @@ final class LibrarySearchProbe: XCTestCase {
     field = searchField(app)
     let value = field.value as? String ?? ""
     XCTAssertTrue(value.isEmpty || value == "Search Library", "Clear must empty the field; value '\(value)'")
-    let ordinaryAgain = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Not started.")).firstMatch
+    let ordinaryAgain = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Not started · ")).firstMatch
     XCTAssertTrue(ordinaryAgain.waitForExistence(timeout: 5), "An empty query must show the ordinary list again")
     XCTAssertTrue(field.isHittable, "Clear must leave the field revealed and available, not cancelled")
     shot("clear-restores-list")
@@ -1435,7 +1435,7 @@ final class LibrarySearchProbe: XCTestCase {
       dragSheetAway(app)
       if !app.navigationBars["Library"].exists, app.buttons["Cancel"].exists, app.buttons["Cancel"].isEnabled { app.buttons["Cancel"].tap() }
       if closeButton(app).exists, closeButton(app).isEnabled { closeButton(app).tap() }
-      let root = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", shared + ",", "Not started.")).allElementsBoundByIndex
+      let root = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", shared + ",", "Not started · ")).allElementsBoundByIndex
       if let namesake = root.first(where: { $0.exists }) {
         let actions = app.buttons.matching(NSPredicate(format: "label == %@", "Actions for " + shared)).allElementsBoundByIndex
           .first { abs($0.frame.midY - namesake.frame.midY) < 5 }

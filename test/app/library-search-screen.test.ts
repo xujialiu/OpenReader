@@ -165,24 +165,49 @@ async function open(at: string | null = 'inner', assertWritable = () => {}) {
   };
 }
 
+it.each(['epub', 'pdf', 'txt', 'md', 'mobi', 'azw', 'azw3'] as const)(
+  'shows the original %s format even when the Library name suggests another format (#625)', async format => {
+    entries[1] = { ...entries[1], title: 'Renamed.book', format };
+    const page = await open();
+    try {
+      expect(page.nodes('DocumentRow')[0].props.progress).toBe(`Not started · ${format.toUpperCase()}`);
+    } finally { await page.close(); }
+  },
+);
+
+it('keeps the missing-file recovery message instead of showing reading details (#625)', async () => {
+  files.documentFile.mockReturnValue({ exists: false });
+  const page = await open();
+  try {
+    expect(page.nodes('DocumentRow')[0].props.progress).toBe(
+      'The file for this book is not on this device any more. The place it was left is kept; add the book again to read it.');
+  } finally {
+    files.documentFile.mockReturnValue({ exists: true });
+    await page.close();
+  }
+});
+
 it('shows the adopted position’s time while its text is counted and omits an unknown legacy date', async () => {
   const stamp = { at: new Date(2026, 10, 24, 9, 5).getTime(), device: 'desktop' };
   const position = readingPositionAt(createLocator('epub', 'epubcfi(/6/2!/4/2)'), 'Read.', 0, 5, stamp);
-  entries[1] = { ...entries[1], position };
+  entries[1] = { ...entries[1], format: 'azw3', position };
   const page = await open();
   try {
     const subtitle = () => page.nodes('DocumentRow')[0].props.progress;
-    expect(subtitle()).toBe('2026/11/24 09:05');
+    expect(subtitle()).toBe('2026/11/24 09:05 · AZW3');
     readingProgress.value = 8;
     await page.update();
-    expect(subtitle()).toBe('8% · 2026/11/24 09:05');
+    expect(subtitle()).toBe('8% · 2026/11/24 09:05 · AZW3');
     readingProgress.value = 37;
     entries[1] = { ...entries[1], position: { ...position, stamp: { ...stamp, at: new Date(2026, 10, 25, 14, 8).getTime() } } };
     await page.update();
-    expect(subtitle()).toBe('37% · 2026/11/25 14:08');
+    expect(subtitle()).toBe('37% · 2026/11/25 14:08 · AZW3');
     entries[1] = { ...entries[1], position: { ...position, stamp: { at: 0, device: '' } } };
     await page.update();
-    expect(subtitle()).toBe('37%');
+    expect(subtitle()).toBe('37% · AZW3');
+    readingProgress.value = null;
+    await page.update();
+    expect(subtitle()).toBe('AZW3');
   } finally { await page.close(); }
 });
 
@@ -498,7 +523,7 @@ it('shows a PDF as present and forgets its layout on deletion without touching E
   vi.mocked(discardEpubPublication).mockClear();
   const page = await open(null);
   try {
-    expect(page.nodes('DocumentRow')[0].props.progress).toBe('Not started.');
+    expect(page.nodes('DocumentRow')[0].props.progress).toBe('Not started · PDF');
     expect(files.documentFile).toHaveBeenCalledWith(id, 'pdf');
     expect(files.documentFile).not.toHaveBeenCalledWith(id, 'epub');
     vi.mocked(requestInventory).mockResolvedValue(undefined);

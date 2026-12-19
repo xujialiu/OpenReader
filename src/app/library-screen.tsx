@@ -43,14 +43,15 @@ import { useRowSweep } from './use-sweep';
 function documentSubtitle(entry: LibraryEntry, present: boolean, path: string | undefined, percentage: number | null) {
   if (path !== undefined) return present ? path : `${path} · File not on this device`;
   if (!present) return 'The file for this book is not on this device any more. The place it was left is kept; add the book again to read it.';
-  if (!entry.position) return 'Not started.';
+  const format = entry.format.toUpperCase();
+  if (!entry.position) return `Not started · ${format}`;
   const at = entry.position.stamp.at;
   const saved = new Date(at);
   const two = (value: number) => String(value).padStart(2, '0');
   const date = at > 0 && Number.isFinite(saved.getTime())
     ? `${saved.getFullYear()}/${two(saved.getMonth() + 1)}/${two(saved.getDate())} ${two(saved.getHours())}:${two(saved.getMinutes())}`
     : '';
-  return [percentage === null ? '' : `${percentage}%`, date].filter(Boolean).join(' · ');
+  return [percentage === null ? '' : `${percentage}%`, date, format].filter(Boolean).join(' · ');
 }
 
 export function LibraryScreen({ navigation, route }: ScreenProps<'Library' | 'Folder'>) {

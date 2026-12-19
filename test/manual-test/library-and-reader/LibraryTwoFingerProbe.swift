@@ -142,7 +142,7 @@ final class LibraryTwoFingerProbe: XCTestCase {
     app.terminate(); app.launchArguments = []; app.launch()
     let actions = app.buttons["Library actions"]
     XCTAssertTrue(actions.waitForExistence(timeout: 10))
-    let browse = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ OR label CONTAINS %@", "Folder,", "Not started.")).allElementsBoundByIndex
+    let browse = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ OR label CONTAINS %@", "Folder,", "Not started · ")).allElementsBoundByIndex
       .filter { $0.exists && $0.frame.minY >= app.navigationBars.firstMatch.frame.maxY }
       .sorted { $0.frame.minY < $1.frame.minY }
     guard browse.count >= 3 else { XCTFail("Stage at least three visible root entries"); return }

@@ -138,7 +138,7 @@ final class DuoLibraryProbe: XCTestCase {
     ensureLibrary()
     XCTAssertNil(selectedCount(), "the Library must start outside selection mode")
     let rows = app.descendants(matching: .any)
-      .matching(NSPredicate(format: "label BEGINSWITH %@ OR label CONTAINS %@", "Folder,", "Not started."))
+      .matching(NSPredicate(format: "label BEGINSWITH %@ OR label CONTAINS %@", "Folder,", "Not started · "))
       .allElementsBoundByIndex
       .filter { $0.exists && $0.frame.minY >= app.navigationBars.firstMatch.frame.maxY }
       .sorted { $0.frame.minY < $1.frame.minY }

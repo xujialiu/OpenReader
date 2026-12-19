@@ -34,7 +34,7 @@ final class AppearanceProbe: XCTestCase {
     let close = app.buttons["Close Lookup"]
     if close.exists { close.tap(); sleep(1) }
 
-    let row = app.buttons["Word Boundaries for Lookup, Not started."]
+    let row = app.buttons["Word Boundaries for Lookup, Not started · EPUB"]
     guard row.waitForExistence(timeout: 10) else {
       XCTFail("Word Boundaries Library row missing")
       return
