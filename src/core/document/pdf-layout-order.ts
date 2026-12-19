@@ -36,24 +36,20 @@ export function middle(line: PdfLine): number {
   return line.y + line.height / 2;
 }
 
-// A short line at the left margin tells us little about the gutter. Look for
-// repeated right-column starts next to text on the left, allowing staggered
-// baselines. A full-width title above the columns contributes no evidence.
+// Project the left column onto the vertical axis. The right column must
+// overlap that interval, even when no individual lines share a baseline.
+// A spanning title contributes no evidence for either column.
 function gutter(lines: Line[], width: number): number | undefined {
+  const left = lines.filter(line => line.x < width * 0.35 && line.x + line.width < width * 0.67);
+  if (!left.length) return;
+  const top = middle(left[0]);
+  const bottom = middle(left[left.length - 1]);
+  const minEnd = left.reduce((end, line) => Math.min(end, line.x + line.width), width);
   const starts: number[] = [];
-  let first = 0;
-  for (const [i, right] of lines.entries()) {
-    if (right.x < width * 0.38 || right.x > width * 0.68) continue;
-    const y = middle(right);
-    const tolerance = right.height * 1.3;
-    while (first < i && middle(lines[first]) < y - tolerance) first++;
-    for (let j = first; j < lines.length && middle(lines[j]) <= y + tolerance; j++) {
-      const left = lines[j];
-      if (left.x < width * 0.35 && left.x + left.width <= right.x - width * 0.01) {
-        starts.push(right.x);
-        break;
-      }
-    }
+  for (const line of lines) {
+    if (line.x < width * 0.38 || line.x > width * 0.68 || line.x < minEnd + width * 0.01) continue;
+    const y = middle(line);
+    if (top - line.height <= y && y <= bottom + line.height) starts.push(line.x);
   }
   if (!starts.length) return;
   starts.sort((a, b) => a - b);

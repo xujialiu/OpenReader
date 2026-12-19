@@ -77,6 +77,24 @@ describe('PDF Reading order (#624)', () => {
     checkMapping(layout);
   });
 
+  it('uses overlapping column extents when widely spaced paragraphs have no matching baselines', () => {
+    const layout = read(
+      page(
+        ['Title above both columns', 25],
+        ['Left begins.', 100, 40, 225],
+        ['into the right column.', 120, 320, 210],
+        ['From the left', 140, 40, 225],
+        ['The sentence continues', 160, 320, 220],
+      ),
+      page(['on the next page.', 90]),
+    );
+    expect(layout.blocks.map(b => b.text)).toEqual([
+      'Title above both columns', 'Left begins.', 'From the left into the right column.',
+      'The sentence continues on the next page.',
+    ]);
+    checkMapping(layout);
+  });
+
   it('maps a broken word and the one shared Utterance to both pages, without charging its neighbours', () => {
     const a = page(['Only here. Cafe\u0301 🐳 inter-', 640]);
     const b = page(['national trade is steady. A new thought.', 110]);
