@@ -1,0 +1,25 @@
+---
+status: proposed
+---
+
+# Map the Reading to the original PDF pages
+
+The [PDF design](../design/0103-reading-pdfs.md) requires a tap on either half of a sentence across two pages to choose the same Utterance. It also allows a reader to select a footnote excluded from speech. Keep the original pages for display and selection. Derive one reading order locally for Reading and Download, with a mapping from the text of each Utterance back to its source ranges on those pages.
+
+## Why page boundaries cannot be speech boundaries
+
+The EPUB reading copies in [ADR 0097](0097-reading-txt-and-markdown.md) and [ADR 0098](0098-reading-kindle-files.md) let the renderer recover each Block from text nodes and an element CFI. A reflowed copy alone loses the relation to the lines the reader taps on the PDF. Assigning one EPUB section per PDF page would also split sentences. The existing join rule in `src/core/segmenter/rejoin.ts` rejects a change of section or section index.
+
+Keep page coordinates independent of magnification. Removing a repeated heading or joining a word broken across lines can leave one spoken range with several source ranges. A tap, Following and a Word Timing all need the same correspondence. In the absence of Word Timings, mark the Utterance under [ADR 0005](0005-word-level-highlighting-is-required.md). A Saved Highlight can span pages and include text outside the Reading, so its source ranges must survive independently of speech segmentation.
+
+Download uses the same Utterances as live Reading. Both pages touched by a sentence can require its Clip. The Download must count that dependency on each selected page while synthesizing and playing the sentence once. Removing one page releases only its own claim on shared audio.
+
+## Identity and resume
+
+Derive the Document Id from the original PDF bytes under a PDF-specific rule. An independent import must give the same result regardless of filename, extracted text, magnification or device. Persist OpenReader marks separately. Write them only to the copy prepared for Share when **Include highlights and notes** applies. Reimporting a changed copy gives it its own Document Id.
+
+A PDF Locator should identify a Block by its place on the original page. A [Text Anchor](0008-positions-are-cfis-verified-by-text.md) verifies the sentence, including any continuation over the page boundary. A failed match calls for a search by quotation and context. A tie stays unresolved. Keep the last page viewed local and separate from the stamped Reading Position.
+
+[ADR 0031](0031-positions-cross-products-by-document-id.md) and [section 6 of the shared specification](https://github.com/xujialiu/Zotero-OpenReader/blob/main/docs/spec/SYNC-FORMAT.md#61-shape) reserve `pdf`. Define the precise Document Id rule and Locator encoding there before emitting PDF positions. In `src/app/sync-items.ts`, position comparison and serialization currently apply EPUB CFI normalization. Validate PDF Locators in their own dialect and preserve unrecognized records across a sync. The carried `page=3` fixture in `test/core/sync/fixtures/xujialiu-positions.v1.carried.json` exercises preservation only.
+
+First-release interoperability covers independently imported PDFs on OpenReader devices. Zotero-OpenReader's attachment-based PDF positions remain separate. Neither a renderer choice nor a cross-product round trip has been verified for [issue 624](https://github.com/xujialiu/OpenReader/issues/624).

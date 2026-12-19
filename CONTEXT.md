@@ -19,7 +19,7 @@ _Avoid_: book, attachment, item, file, publication
 
 **Opening Time**:
 The wait from choosing to open a Document until the intended page is stable, readable and responds to scrolling.
-It shows the saved Reading Position or, for a Document without one, the original first page even when that page is a cover.
+The intended page holds the saved Reading Position. Without one, it is the last page viewed locally for a PDF when known, otherwise the first page, even if that page is a cover.
 _Avoid_: load time, startup time, time to first paint
 
 **Document Id**:
@@ -121,35 +121,30 @@ without a network connection.
 _Avoid_: downloaded book, audiobook export, document download
 
 **Download**:
-The preparation of one document's offline narration in one voice and, for Fish
-Audio, one Model, for the chapters the owner chose, worked through in the
-document's order. Each chapter in it is waiting its turn, being written, paused,
-failed or saved.
+The preparation of one Document's Offline Narration in one Voice and, for Fish
+Audio, one Model, in the Document's order. The owner chooses chapters, or
+pages for a PDF without usable Contents. Each selected part is waiting its
+turn, being written, paused, failed or saved.
 _Avoid_: task, job, queue
 
 **Downloaded**:
-Said of a chapter in a Download whose Offline Narration in that Voice and, for
-Fish Audio, that Model was complete when the app last cut it into Utterances:
-a Clip saved for every one of them, of the Speech Text the owner's settings
-make of it. An update that cuts sentences differently leaves a chapter
-Downloaded until it is Rechecked, and it stays Downloaded only if every
-sentence still has its Clip. A chapter with only some of them saved is not
-downloaded, and a part with nothing to speak never is. A chapter deleted from
-the Download is not downloaded, even while other chapters keep the Clips it
-shared with them. Downloaded in one Voice or Fish Audio Model says nothing
-about another.
+Said of a selected chapter or page with complete Offline Narration in one
+Voice and, for Fish Audio, one Model. Every Utterance has a saved Clip for
+the Speech Text the owner's settings produce. A change to sentence boundaries
+leaves the part Downloaded until Recheck confirms or removes that status.
+An empty, incomplete or deleted part never counts, even when another part
+keeps a shared Clip. Each Voice and Fish Audio Model counts separately.
 _Avoid_: offline, saved, cached, available offline
 
 **Recheck**:
-The app cutting a chapter with saved Clips into Utterances again after an
+The app cutting a chapter or page with saved Clips into Utterances again after an
 update changed how it cuts them, to see how many of them its saved Clips still
 cover. It sends nothing to a Provider and starts no Download.
 _Avoid_: revalidation, re-preparation, migration, invalidation
 
 **Sentences at once**:
-How many sentences a Download asks one Provider for at the same time, taken in
-the order of its chapters and carried past the end of one chapter into the
-next. Chosen per Provider.
+How many sentences a Download asks one Provider for at the same time, in
+reading order across chapter or page boundaries. Chosen per Provider.
 _Avoid_: concurrency, parallelism, threads, batch size
 
 **Word Timing**:
@@ -238,12 +233,14 @@ _Avoid_: bookmark, progress, location, savedPosition
 
 **Reading Progress**:
 How far through a Document its saved Reading Position lies, expressed as a
-percentage. It can decrease when the reader returns to an earlier sentence.
+percentage. For a PDF the measure is the text included in the Reading.
+It can decrease when the reader returns to an earlier sentence.
 _Avoid_: furthest read, completion rate
 
 **Browsing**:
 Moving the page to another part of a document without moving the reading,
-whether it plays or is paused.
+whether it plays or is paused. A PDF's last page viewed on this device is
+distinct from its Reading Position.
 _Avoid_: previewing, peeking, jumping, navigating
 
 **Skip**:
@@ -295,44 +292,40 @@ ends in a few random characters.
 _Avoid_: machine id, device id, host name
 
 **Appearance**:
-How the text of a document is set: which font it is shown in, its font size,
-its line spacing, its margins, whether it keeps its indents, its text
-alignment and its highlight colours. What a Word Lookup or Text Translation was
-asked about, and what it found, are set in the same font and font size, because
-they are read as part of the reading. The app's own words around them, its
-buttons, rows and notes, are not. It belongs to the owner rather than to a
-document, so one choice applies to every document; the font starts out
-following whatever the document itself asked for, and the font size, margins
-and text alignment never do.
+The owner's Highlight Colours for every Document and, for text that reflows,
+the font, Font Size, Line Spacing, Margins, indents and Text Alignment.
+The font starts out following the Document's choice. The font and Font
+Size also apply to the selection and result of a Word Lookup or Text
+Translation. Buttons and labels keep the app's type.
 _Avoid_: theme, style, typography, display settings, font settings
 
 **Font Size**:
-How big the body text of every document is shown. It is the owner's and never
-the document's, so body text is the same size in every document.
+The size the owner chooses for Body Text in every Document that reflows.
+Magnifying a fixed page changes how large the whole page looks.
 _Avoid_: scale, zoom, text size, percentage
 
 **Line Spacing**:
-The height of a line of prose on the reading page, including a figure caption,
+The height of a line of reflowable prose, including a figure caption,
 expressed as a multiple of the text's own font size or taken from the
 Document's typesetting.
 _Avoid_: paragraph spacing, leading
 
 **Margins**:
 The owner's chosen share of the available reading window's width left empty
-on each side of a document's body text, equal on both sides. A document's
+on each side of reflowable Body Text, equal on both sides. A document's
 internal indents, such as those on quotations and lists, come on top when Remove book indents is off.
 _Avoid_: padding, gutter, side space, inset, page margin
 
 **Remove book indents**:
-An Appearance choice for Documents on this device that brings indented
+An Appearance choice for reflowable text on this device that brings indented
 content out to the reader’s Margins and uses space between paragraphs to
 mark where the next one begins. Nested lists keep a small step between levels.
 _Avoid_: zero margins, flatten pages
 
 **Text Alignment**:
-How the lines of body text meet the margins: flush with both, or with the left
-one only. It is the owner's and never the document's; text a document centres
-or sets to the right is not body text, and keeps the place the document gave it.
+The owner's choice of setting reflowable Body Text flush with both Margins
+or with the left one only. Text a Document centres or sets to the right
+keeps the place the Document gave it.
 _Avoid_: alignment (on its own), justification, text-align, paragraph alignment
 
 **Highlight Colours**:
@@ -347,10 +340,9 @@ lighter as it must be to be read.
 _Avoid_: accent, system colour, tint, amber
 
 **Theme**:
-Whether the app is shown light or dark, including the document itself but not
-its highlight colours. It
-belongs to the owner rather than to a document and can defer to the phone's own
-setting, which is what it does until the owner says otherwise.
+The owner's choice of light or dark for the app and reflowable pages,
+following the phone's setting by default. PDF pages retain their original
+colours and Highlight Colours stay the same under either Theme.
 _Avoid_: appearance, dark mode, night mode, colour scheme, skin
 
 **Shared Settings**:
