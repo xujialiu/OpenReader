@@ -99,6 +99,10 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- **Read back Page before Go in PDF Contents (#624).** On iOS 27, `axe type 3` returned while the sheet was expanding and the original 1 remained selected. Go submitted page 1. Wait for the number pad to settle, touch its 3 key and verify Page shows 3 before touching Go. Capture the expanded sheet again because Go moves up with the keyboard.
+
+- **Wait for the native sheet after Add note or Share (#624).** An early screenshot still showed Highlight or the reader menu while the next sheet was opening. Check for the Note editor or the PDF filename and size before acting again. After dismissing Share, verify the reader menu is gone too. A downward swipe on its handle dismissed it when outside touches left it visible.
+
 - **Read playback through the harness while Lookup is open (#590).** `reading.cjs state` failed with “Reading handler evaluation failed” because Lookup replaces the Player that the script searches for. Send `say` during selection and check the timestamped Debug Log. Use the Player probe again after dismissal.
 
 - **Wait for the screen to settle (#590).** At 450 ms the highlighted General row was still visible during navigation. The page also coasted from sentence 24 to 27 after a swipe. Check the destination heading and compare the settled page immediately before lookup with the dismissed page.
