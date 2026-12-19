@@ -1,5 +1,5 @@
 import type { ChapterProgress } from './catalog';
-import { chapterTextCount, type DownloadTask, type NarrationPlan } from './model';
+import { chapterTextCount, isPdfPage, type DownloadTask, type NarrationPlan } from './model';
 import { GOES_ON } from './pausing';
 import { emptyChapters } from './completion';
 
@@ -75,6 +75,7 @@ export function continuedShown(batch: readonly ContinuedDownload[]): ContinuedSh
   const batchGoesOn = batch.some(({ task }) => goesOn(task));
   const documents: string[] = [];
   let total = 0;
+  let pages = 0;
   let done = 0;
   let part = 0;
   let finishedEmpty = batch.length > 0;
@@ -88,6 +89,7 @@ export function continuedShown(batch: readonly ContinuedDownload[]): ContinuedSh
     if (!counted.length) continue;
     if (!documents.includes(task.document)) documents.push(task.document);
     total += counted.length;
+    pages += counted.filter(isPdfPage).length;
     done += counted.filter(complete).length;
     // Every chapter being written counts its part (#311); a download writes several at a chapter's end.
     const writing = new Set((task.writing ?? []).filter((id) => counted.includes(id) && !complete(id)));
@@ -97,9 +99,10 @@ export function continuedShown(batch: readonly ContinuedDownload[]): ContinuedSh
       if (texts > 0) part += Math.min((saved.get(chapter.id)?.count ?? 0) / texts, 0.999);
     }
   }
+  const unit = !pages ? 'chapter' : pages === total ? 'page' : 'part';
   return {
     title: `Downloading ${documents.length} ${documents.length === 1 ? 'book' : 'books'}`,
-    subtitle: `${done} of ${total} ${total === 1 ? 'chapter' : 'chapters'}`,
+    subtitle: `${done} of ${total} ${unit}${total === 1 ? '' : 's'}`,
     // NSProgress needs a positive total even when the selection proved empty.
     completed: finishedEmpty ? UNITS : Math.floor((done + part) * UNITS),
     total: Math.max(total, 1) * UNITS,

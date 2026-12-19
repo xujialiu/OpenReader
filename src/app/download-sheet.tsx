@@ -3,7 +3,7 @@ import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'rea
 import { GestureDetector } from 'react-native-gesture-handler';
 import { recordingProvider, speechProvider } from '../core/providers/recording';
 import type { ReadingSpineItem } from '../core/document/contents';
-import { chapterTextCount, descendants, NETWORK_WAIT_MESSAGE, speaks, type Chapter, type DownloadTask, type OfflineVoice, type TaskState } from '../offline/model';
+import { chapterTextCount, descendants, isPdfPage, NETWORK_WAIT_MESSAGE, speaks, type Chapter, type DownloadTask, type OfflineVoice, type TaskState } from '../offline/model';
 import * as downloads from '../offline/runtime';
 import { inFishModel, withFishModel } from '../offline/narration-voice';
 import { useShell } from './routes';
@@ -24,13 +24,17 @@ import { TEXT } from './text-styles';
  * end of the same line, already says it (#56).
  */
 const STATE_LINE: Partial<Record<TaskState, string>> = {
-  preparing: 'Preparing selected chapter…', downloading: 'Downloading…', queued: 'Queued', waiting: NETWORK_WAIT_MESSAGE,
+  downloading: 'Downloading…', queued: 'Queued', waiting: NETWORK_WAIT_MESSAGE,
   blocked: 'Needs attention', interrupted: 'Interrupted · continues when available',
 };
 /** The two deletes share a row: each takes the row's height, and a little either side, to be pressed. */
 const DELETE_SLOP = { top: DRAWER.row.padding, bottom: DRAWER.row.padding, left: 8, right: 8 };
 const MARKER_WIDTH = 24;
-const stateLine = (task: DownloadTask) => task.state === 'done' ? chapterCount(task.failed.length, 'failed') : STATE_LINE[task.state];
+function stateLine(task: DownloadTask, unit: 'chapter' | 'page') {
+  if (task.state === 'preparing') return `Preparing selected ${unit}…`;
+  if (task.state === 'done') return chapterCount(task.failed.length, 'failed', unit);
+  return STATE_LINE[task.state];
+}
 
 /**
  * **Download**, and **Manage**, two pages of a Document's actions drawer
@@ -107,6 +111,7 @@ export function DownloadContent({ document, title, voice, playing, place, sample
   const savedOnly = !speechProvider(settings, choice.provider);
   const task = savedOnly ? undefined : tasks.find((t) => downloads.sameVoice(t.voice, choice));
   const chapters = useMemo(() => plan?.chapters ?? [], [plan]);
+  const unit = chapters.length && isPdfPage(chapters[0].id) ? 'page' : 'chapter';
   useEffect(()=>{
     const selectedVoice={provider:choice.provider,voice:choice.voice,label:choice.label,model:choice.model};
     if(plan)downloads.requestProgress(document,selectedVoice);
@@ -324,13 +329,13 @@ export function DownloadContent({ document, title, voice, playing, place, sample
       {downloads.downloadError() ? <Text style={styles.error}>{downloads.downloadError()}</Text> : null}
       {plan && !progressReady ? <Text style={styles.secondary}>Checking saved downloads…</Text> : null}
       {plan ? <View style={styles.line}>
-        <Text style={[styles.secondary, styles.grow]}>{manage ? `${downloads.formatBytes(keptBytes)} saved` : chapterCount(completed, 'downloaded')}</Text>
+        <Text style={[styles.secondary, styles.grow]}>{manage ? `${downloads.formatBytes(keptBytes)} saved` : chapterCount(completed, 'downloaded', unit)}</Text>
         {!manage && manageable ? <Pressable accessibilityRole="button" onPress={() => onManage(true)} hitSlop={8} style={styles.manage}>
           <Text style={link}>Manage downloads</Text><Icon name="next" color={accent.reading} size={16} strokeWidth={2} />
         </Pressable> : null}
       </View> : null}
       {status ? <View style={styles.line}>
-        <Text style={[styles.secondary, styles.grow]}>{stateLine(status)}{status.error ? `\n${status.error}` : ''}</Text>
+        <Text style={[styles.secondary, styles.grow]}>{stateLine(status, unit)}{status.error ? `\n${status.error}` : ''}</Text>
         {status.state === 'done' ? status.failed.length ? <Pressable accessibilityRole="button" hitSlop={8} onPress={() => downloads.toggleTask(status)}>
           <Text style={link}>Retry failed</Text>
         </Pressable> : null : <Pressable accessibilityRole="button" hitSlop={8} onPress={() => downloads.toggleTask(status)}>

@@ -192,8 +192,8 @@ export function listedInManage(chapters: readonly Chapter[], markers: ReadonlyMa
  * `N chapters failed` when a download ends with failures, in the number of
  * what they count: one chapter is `1 chapter downloaded` (#144).
  */
-export const chapterCount = (count: number, what: 'downloaded' | 'failed'): string =>
-  `${count} ${count === 1 ? 'chapter' : 'chapters'} ${what}`;
+export const chapterCount = (count: number, what: 'downloaded' | 'failed', unit: 'chapter' | 'page' = 'chapter'): string =>
+  `${count} ${unit}${count === 1 ? '' : 's'} ${what}`;
 
 /** A Voice as an entry of `Switch voice`'s menu: a Voice belongs to exactly one Provider (CONTEXT.md). */
 export const voiceKey = (voice: Pick<OfflineVoice, 'provider' | 'voice'>): string => `${voice.provider}/${voice.voice}`;
