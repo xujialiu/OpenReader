@@ -1,0 +1,271 @@
+import CryptoKit
+import Foundation
+import PDFKit
+
+/// The module runs these calls on one queue. Each opens its own PDFDocument,
+/// independent of the displayed pages and their transient selections.
+enum ReaderPdfSource {
+  static let queue = DispatchQueue(label: "openreader.pdf", qos: .userInitiated)
+
+  private enum Failure: String, LocalizedError {
+    case open = "This PDF could not be opened."
+    case locked = "This PDF requires a password."
+    case restricted = "This PDF does not allow text extraction."
+    case read = "This PDF could not be read."
+    case commenting = "This PDF does not allow highlights or notes."
+    case mark = "A saved highlight could not be matched to this PDF."
+    case write = "A separate copy of this PDF could not be saved."
+
+    var errorDescription: String? { rawValue }
+  }
+
+  private static func open(_ uri: String) throws -> PDFDocument {
+    guard let url = URL(string: uri), url.isFileURL, let document = PDFDocument(url: url) else {
+      throw Failure.open
+    }
+    guard !document.isLocked else { throw Failure.locked }
+    guard document.allowsCopying else { throw Failure.restricted }
+    guard document.pageCount > 0 else { throw Failure.open }
+    return document
+  }
+
+  static func inspect(_ uri: String) throws -> String {
+    guard let url = try open(uri).documentURL else { throw Failure.open }
+    do {
+      let file = try FileHandle(forReadingFrom: url)
+      defer { try? file.close() }
+      var hash = SHA256()
+      hash.update(data: Data("openreader-pdf-v1\n".utf8))
+      while let bytes = try autoreleasepool(invoking: { try file.read(upToCount: 256 * 1024) }), !bytes.isEmpty {
+        hash.update(data: bytes)
+      }
+      return "sha256:" + hash.finalize().map { String(format: "%02x", $0) }.joined()
+    } catch {
+      throw Failure.read
+    }
+  }
+
+  private struct Source: Encodable {
+    let pages: [Page]
+    let outline: [Entry]
+    let language: String?
+  }
+
+  private struct Entry: Encodable {
+    let title: String
+    let page, depth: Int
+    let y: CGFloat?
+  }
+
+  private struct Page: Encodable {
+    let text, label: String
+    let width, height: CGFloat
+    let lines: [Line]
+  }
+
+  private struct Line: Encodable {
+    let start, end: Int
+    let x, y, width, height: CGFloat
+    var bounds: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+
+    init(_ start: Int, _ end: Int, _ bounds: CGRect) {
+      self.start = start
+      self.end = end
+      x = bounds.minX
+      y = bounds.minY
+      width = bounds.width
+      height = bounds.height
+    }
+  }
+
+  static func extract(_ uri: String) throws -> String {
+    let document = try open(uri)
+    let pages = try (0..<document.pageCount).map { index in
+      try autoreleasepool {
+        guard let page = document.page(at: index) else { throw Failure.read }
+        let crop = Crop(page)
+        let text = page.string ?? ""
+        let range = NSRange(location: 0, length: text.utf16.count)
+        return Page(text: text, label: page.label ?? String(index + 1),
+                    width: crop.size.width, height: crop.size.height,
+                    lines: lines(on: page, crop: crop, text: text, range: range))
+      }
+    }
+    let source = Source(pages: pages, outline: outline(document), language: language(document))
+    guard let data = try? JSONEncoder().encode(source) else { throw Failure.read }
+    return String(decoding: data, as: UTF8.self)
+  }
+
+  /// PDFKit returns unrotated page coordinates. The layout uses points from
+  /// the top left of the rotated crop box, independent of view magnification.
+  private struct Crop {
+    let size: CGSize
+    let transform: CGAffineTransform
+
+    init(_ page: PDFPage) {
+      let rotation = page.transform(for: .cropBox)
+      let box = page.bounds(for: .cropBox).applying(rotation)
+      size = box.size
+      transform = rotation.concatenating(CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: -box.minX, ty: box.maxY))
+    }
+  }
+
+  private static func language(_ document: PDFDocument) -> String? {
+    var value: CGPDFStringRef?
+    guard let catalog = document.documentRef?.catalog,
+          CGPDFDictionaryGetString(catalog, "Lang", &value), let value,
+          let language = CGPDFStringCopyTextString(value) as String? else { return nil }
+    return language.isEmpty ? nil : language
+  }
+
+  private static func outline(_ document: PDFDocument) -> [Entry] {
+    guard let root = document.outlineRoot else { return [] }
+    var entries: [Entry] = []
+    var pending = [(root, -1)]
+    while let (item, depth) = pending.popLast() {
+      for i in (0..<item.numberOfChildren).reversed() {
+        if let child = item.child(at: i) { pending.append((child, depth + 1)) }
+      }
+      // destination also resolves local GoTo actions. Skip external links.
+      guard depth >= 0, let title = item.label?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !title.isEmpty, let destination = item.destination, let page = destination.page else { continue }
+      let index = document.index(for: page)
+      guard (0..<document.pageCount).contains(index) else { continue }
+      let crop = Crop(page)
+      let y = destination.point.applying(crop.transform).y
+      entries.append(Entry(title: title, page: index, depth: depth, y: y >= 0 && y <= crop.size.height ? y : nil))
+    }
+    return entries
+  }
+
+  private static let words = try! NSRegularExpression(pattern: #"\S+"#)
+
+  private static func lines(on page: PDFPage, crop: Crop, text: String, range: NSRange) -> [Line] {
+    guard range.length > 0, let selection = page.selection(for: range) else { return [] }
+    var result: [Line] = []
+    for line in selection.selectionsByLine() {
+      for i in 0..<line.numberOfTextRanges(on: page) {
+        let part = NSIntersectionRange(range, line.range(at: i, on: page))
+        guard part.length > 0 else { continue }
+        var start = 0, end = 0
+        var bounds = CGRect.null
+        // characterBounds(at:) can drift after inserted newlines and ligatures.
+        // Range selections use the same UTF-16 offsets as PDFPage.string.
+        for match in words.matches(in: text, range: part) {
+          guard let word = page.selection(for: match.range) else { continue }
+          let box = word.bounds(for: page).applying(crop.transform)
+          guard !box.isEmpty, !box.isInfinite else { continue }
+          // PDFKit can turn a whole column gutter into one space in a single
+          // line. Measure either direction from the last run of visible text.
+          let gap = max(box.minX - bounds.maxX, bounds.minX - box.maxX)
+          if !bounds.isNull && gap > max(bounds.height, box.height) {
+            result.append(Line(start, end, bounds))
+            bounds = .null
+          }
+          if bounds.isNull { start = match.range.location }
+          end = NSMaxRange(match.range)
+          bounds = bounds.union(box)
+        }
+        if !bounds.isNull { result.append(Line(start, end, bounds)) }
+      }
+    }
+    return result
+  }
+
+  private struct Mark: Decodable {
+    struct Span: Decodable {
+      let page, start, end: Int
+    }
+    let ranges: [Span]
+    let colour, text: String
+    let note: String?
+  }
+
+  static func export(_ uri: String, _ destination: String, _ marks: String) throws {
+    let document = try open(uri)
+    guard let source = document.documentURL, let target = URL(string: destination), target.isFileURL else {
+      throw Failure.write
+    }
+    let manager = FileManager.default
+    let exists = manager.fileExists(atPath: target.path)
+    if exists {
+      // Check identity as well as the path to catch aliases of the Library file.
+      guard let original = try? source.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier,
+            let output = try? target.resourceValues(forKeys: [.fileResourceIdentifierKey, .isRegularFileKey]),
+            output.isRegularFile == true, let file = output.fileResourceIdentifier, !original.isEqual(file)
+      else { throw Failure.write }
+    }
+    guard let highlights = try? JSONDecoder().decode([Mark].self, from: Data(marks.utf8)) else { throw Failure.mark }
+    guard highlights.isEmpty || document.allowsCommenting else { throw Failure.commenting }
+    for mark in highlights {
+      try autoreleasepool { try add(mark, to: document) }
+    }
+
+    // Publish only a complete copy, including when the caller created an empty destination.
+    let temporary = target.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".pdf")
+    defer { try? manager.removeItem(at: temporary) }
+    do {
+      if highlights.isEmpty {
+        try manager.copyItem(at: source, to: temporary)
+      } else if !document.write(to: temporary, withOptions: [.saveTextFromOCROption: false]) {
+        throw Failure.write
+      }
+      if exists {
+        _ = try manager.replaceItemAt(target, withItemAt: temporary)
+      } else {
+        try manager.moveItem(at: temporary, to: target)
+      }
+    } catch {
+      throw Failure.write
+    }
+  }
+
+  private static func add(_ mark: Mark, to document: PDFDocument) throws {
+    guard let first = mark.ranges.first, mark.colour.utf8.count == 7, mark.colour.first == "#",
+          mark.colour.dropFirst().allSatisfy(\.isHexDigit),
+          let rgb = UInt32(mark.colour.dropFirst(), radix: 16) else { throw Failure.mark }
+    var excerpt = ""
+    var byPage: [Int: [Line]] = [:]
+    for span in mark.ranges {
+      guard (0..<document.pageCount).contains(span.page), let page = document.page(at: span.page),
+            let text = page.string, span.start >= 0, span.end > span.start, span.end <= text.utf16.count
+      else { throw Failure.mark }
+      let range = NSRange(location: span.start, length: span.end - span.start)
+      guard let indices = Range(range, in: text) else { throw Failure.mark }
+      excerpt += text[indices]
+      let parts = lines(on: page, crop: Crop(page), text: text, range: range)
+      guard !parts.isEmpty else { throw Failure.mark }
+      byPage[span.page, default: []].append(contentsOf: parts)
+    }
+    // The selection can insert spaces or line breaks between source ranges.
+    guard excerpt.filter({ !$0.isWhitespace }) == mark.text.filter({ !$0.isWhitespace }) else {
+      throw Failure.mark
+    }
+    for (index, parts) in byPage {
+      guard let page = document.page(at: index) else { throw Failure.mark }
+      let toPage = Crop(page).transform.inverted()
+      let bounds = parts.reduce(CGRect.null) { $0.union($1.bounds) }.applying(toPage)
+      let highlight = PDFAnnotation(bounds: bounds, forType: .highlight, withProperties: nil)
+      highlight.userName = "OpenReader"
+      highlight.color = .init(red: CGFloat(rgb >> 16) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
+                              blue: CGFloat(rgb & 255) / 255, alpha: 1)
+      if index == first.page { highlight.contents = mark.note }
+
+      // One quad per visible run, in reading orientation and relative to the
+      // annotation. A passage crossing columns must leave the gutter unmarked.
+      let relative = toPage.concatenating(CGAffineTransform(translationX: -bounds.minX, y: -bounds.minY))
+      highlight.quadrilateralPoints = parts.flatMap { part in
+        let box = part.bounds
+        return [CGPoint(x: box.minX, y: box.minY), CGPoint(x: box.maxX, y: box.minY),
+                CGPoint(x: box.minX, y: box.maxY), CGPoint(x: box.maxX, y: box.maxY)].map { point in
+#if os(macOS)
+          NSValue(point: point.applying(relative))
+#else
+          NSValue(cgPoint: point.applying(relative))
+#endif
+        }
+      }
+      page.addAnnotation(highlight)
+    }
+  }
+}
