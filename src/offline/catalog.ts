@@ -1,4 +1,5 @@
 import { replaceFallback } from './plan-upgrade';
+import { PDF_REVISION } from './pdf-plan';
 /** Offline metadata queries. Audio files and platform APIs stay outside this module. */
 import type {
   Chapter,
@@ -49,6 +50,10 @@ export interface OfflineSummary {
 }
 export interface PreparedChapter extends Chapter {
   keys: string[];
+}
+export interface PdfPreparation {
+  sections: NarrationPlan['sections'];
+  replacing: boolean;
 }
 export interface AudioAddress {
   document: string;
@@ -135,6 +140,10 @@ export class OfflineCatalog {
            GROUP BY section HAVING MIN(prepared)=1 ORDER BY section));
         PRAGMA user_version = 3;`);
     });
+    // A changed PDF layout may add speech even to a formerly empty page.
+    // Keep the last counts and checks until the new layout commits.
+    await this.db.runAsync(`UPDATE chapters SET recheck=1 WHERE document IN
+      (SELECT document FROM plans WHERE json_extract(sections,'$[0].pdfRevision')<>?)`, PDF_REVISION);
   }
   private write<T>(run: (transaction: SqlSession) => Promise<T>): Promise<T> {
     const result = this.writes.then(async () => {
@@ -453,6 +462,7 @@ export class OfflineCatalog {
     document: string,
     section: number,
     chapters: PreparedChapter[],
+    pdf?: PdfPreparation,
   ) {
     if (
       chapters.some((chapter) => chapter.keys.length !== chapter.texts.length)
@@ -468,33 +478,26 @@ export class OfflineCatalog {
         LEFT JOIN clips c ON c.document=m.document AND c.voice=v.key AND c.key=m.clip_key AND c.state='ready'
         WHERE ch.document=? AND ch.section=? AND ch.recheck=1 AND ch.prepared=1 AND ch.text_count>0
         GROUP BY v.key,ch.id HAVING COUNT(c.key)=ch.text_count`, document, section);
-      const stored = await tx.getAllAsync<{ id: string }>(
-        "SELECT id FROM chapters WHERE document=? AND section=?", document, section);
-      // A preparation that started with the old section-only points can finish
-      // after navigation recovery. Its single answer cannot replace the split.
-      const fallback = `section-${section}`;
-      if (chapters.length === 1 && chapters[0].id === fallback && stored.some(c => c.id !== fallback)) return;
-      for (const chapter of stored) {
-        const content = chapters.find((c) => c.id === chapter.id);
-        await tx.runAsync(
-          `UPDATE chapters SET texts=?,text_count=?,prepared=1,recheck=0,title=CASE WHEN id LIKE 'section-%' THEN COALESCE(?,title) ELSE title END WHERE document=? AND id=?`,
-          JSON.stringify(content?.texts ?? []),
-          content?.texts.length ?? 0,
-          content?.title ?? null,
-          document,
-          chapter.id,
-        );
-        await tx.runAsync(
-          "DELETE FROM memberships WHERE document=? AND chapter=?",
-          document,
-          chapter.id,
-        );
-        await tx.runAsync(
-          "INSERT INTO memberships SELECT ?,?,CAST(key AS INTEGER),value FROM json_each(?)",
-          document,
-          chapter.id,
-          JSON.stringify(content?.keys ?? []),
-        );
+      if (pdf) {
+        // A PDF has a single section. Replace the whole layout together,
+        // including changed labels, formerly silent pages and new boundaries.
+        // A late Recheck cannot recreate a deleted Download.
+        if (pdf.replacing && !(await tx.getAllAsync('SELECT 1 FROM plans WHERE document=?', document)).length) return;
+        await tx.runAsync(`INSERT OR REPLACE INTO plans(document,version,sections,prepared_sections)
+          VALUES(?,2,?,'[0]')`, document, JSON.stringify(pdf.sections));
+        await tx.runAsync('DELETE FROM chapters WHERE document=?', document);
+        await tx.runAsync('DELETE FROM memberships WHERE document=?', document);
+        const rows = JSON.stringify(chapters.map(({ keys: _, ...row }) => row));
+        await tx.runAsync(`INSERT INTO chapters(document,id,ordinal,title,parent,depth,section,fragment,prepared,texts,text_count)
+          SELECT ?,value->>'id',key,value->>'title',value->>'parent',value->>'depth',0,value->>'fragment',
+            1,value->'texts',json_array_length(value,'$.texts') FROM json_each(?)`, document, rows);
+        // Keep the chapter id out of each array so SQLite never has to
+        // parse a long chapter's JSON again for every sentence in it.
+        const keys = Object.fromEntries(chapters.map(c => [c.id, c.keys]));
+        await tx.runAsync(`INSERT INTO memberships(document,chapter,ordinal,clip_key)
+          SELECT ?,c.key,k.key,k.value FROM json_each(?) c,json_each(c.value) k`, document, JSON.stringify(keys));
+      } else {
+        await this.saveRenderedSection(tx, document, section, chapters);
       }
       await tx.runAsync(`INSERT OR IGNORE INTO recheck_holds
         SELECT ch.document,json_extract(old.value,'$.voice'),ch.id
@@ -502,21 +505,51 @@ export class OfflineCatalog {
         LEFT JOIN memberships m ON m.document=ch.document AND m.chapter=ch.id
         LEFT JOIN clips c ON c.document=m.document AND c.voice=json_extract(old.value,'$.voice') AND c.key=m.clip_key AND c.state='ready'
         GROUP BY old.value HAVING ch.text_count>0 AND COUNT(c.key)<ch.text_count`, JSON.stringify(checked), document);
-      const [row] = await tx.getAllAsync<{ prepared_sections: string | null }>(
-        "SELECT prepared_sections FROM plans WHERE document=?",
-        document,
-      );
-      const sections: number[] = row?.prepared_sections
-        ? JSON.parse(row.prepared_sections)
-        : [];
-      await tx.runAsync(
-        "UPDATE plans SET prepared_sections=? WHERE document=?",
-        JSON.stringify(
-          [...new Set([...sections, section])].sort((a, b) => a - b),
-        ),
-        document,
-      );
     });
+  }
+  private async saveRenderedSection(tx: SqlSession, document: string, section: number, chapters: PreparedChapter[]) {
+    const stored = await tx.getAllAsync<{ id: string }>(
+      "SELECT id FROM chapters WHERE document=? AND section=?", document, section);
+    // A preparation that started with the old section-only points can finish
+    // after navigation recovery. Its single answer cannot replace the split.
+    const fallback = `section-${section}`;
+    if (chapters.length === 1 && chapters[0].id === fallback && stored.some(c => c.id !== fallback)) return;
+    for (const chapter of stored) {
+      const content = chapters.find((c) => c.id === chapter.id);
+      await tx.runAsync(
+        `UPDATE chapters SET texts=?,text_count=?,prepared=1,recheck=0,title=CASE WHEN id LIKE 'section-%' THEN COALESCE(?,title) ELSE title END WHERE document=? AND id=?`,
+        JSON.stringify(content?.texts ?? []),
+        content?.texts.length ?? 0,
+        content?.title ?? null,
+        document,
+        chapter.id,
+      );
+      await tx.runAsync(
+        "DELETE FROM memberships WHERE document=? AND chapter=?",
+        document,
+        chapter.id,
+      );
+      await tx.runAsync(
+        "INSERT INTO memberships SELECT ?,?,CAST(key AS INTEGER),value FROM json_each(?)",
+        document,
+        chapter.id,
+        JSON.stringify(content?.keys ?? []),
+      );
+    }
+    const [row] = await tx.getAllAsync<{ prepared_sections: string | null }>(
+      "SELECT prepared_sections FROM plans WHERE document=?",
+      document,
+    );
+    const sections: number[] = row?.prepared_sections
+      ? JSON.parse(row.prepared_sections)
+      : [];
+    await tx.runAsync(
+      "UPDATE plans SET prepared_sections=? WHERE document=?",
+      JSON.stringify(
+        [...new Set([...sections, section])].sort((a, b) => a - b),
+      ),
+      document,
+    );
   }
   /**
    * The bracket setting the membership keys were computed under (#25), or null
@@ -570,7 +603,7 @@ export class OfflineCatalog {
   async prepareAgain(walk: number, segmentation: number) {
     await this.write(async (tx) => {
       await tx.runAsync(
-        "UPDATE chapters SET recheck=1 WHERE prepared=1 AND section IS NOT NULL AND text_count>0",
+        "UPDATE chapters SET recheck=1 WHERE prepared=1 AND section IS NOT NULL AND (text_count>0 OR id LIKE 'pdf:%')",
       );
       await recordWalk(tx, walk);
       await recordSegmentation(tx, segmentation);

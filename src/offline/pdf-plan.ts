@@ -1,0 +1,82 @@
+import type { DocumentId } from '../core/document';
+import type { PdfLayout, PdfRange } from '../core/document/pdf';
+import { segmentNarration } from '../core/segmenter/sentencex';
+import type { Chapter, NarrationPlan } from './model';
+
+/** Raise when the PDF reading order, exclusions or coverage change. The
+ * shared sentence rules have their own SEGMENTATION revision. */
+export const PDF_REVISION = 1;
+
+type Ranges = (layout: PdfLayout, block: number, start: number, end: number) => PdfRange[];
+
+export async function readPdfPlan(id: DocumentId): Promise<NarrationPlan> {
+  const { loadPdf } = await import('../app/pdf');
+  const { pdfRanges } = await import('../core/document/pdf-layout');
+  return pdfPlan(await loadPdf(id), pdfRanges);
+}
+
+function chapter(fragment: string, title: string, parents: string[] = []): Chapter {
+  return {
+    id: `pdf:${fragment || 'front'}`, title, depth: parents.length, parent: parents.at(-1) ?? null,
+    section: 0, fragment, texts: [], prepared: true,
+  };
+}
+
+function contents(layout: PdfLayout) {
+  const parents: string[] = [];
+  const entries: { block: number; page: number; row: Chapter }[] = [];
+  layout.source.outline.forEach(({ title, page, depth }, i) => {
+    parents.length = Math.min(parents.length, depth);
+    const fragment = `h${i}`;
+    const block = layout.anchors.get(fragment);
+    if (!title.trim() || !layout.source.pages[page] || block === undefined || !layout.blocks[block]) return;
+    const row = chapter(fragment, title.trim(), parents);
+    entries.push({ block, page, row });
+    parents.push(row.id);
+  });
+  return entries;
+}
+
+/** A PDF is one continuous Reading. Selection boundaries determine membership
+ * only. A joined sentence contributes its full text once to every row it
+ * touches, even when a single Block contains sentences on different pages. */
+export function pdfPlan(layout: PdfLayout, ranges: Ranges): NarrationPlan {
+  const entries = contents(layout);
+  const front = chapter('', 'Part 1');
+  const chapters = entries.length ? entries.map(e => e.row) : layout.source.pages.map(({ label }, page) => {
+    const number = String(page + 1);
+    const extra = label.trim();
+    return chapter(`p${page}`, `Page ${number}${extra && extra !== number ? ` (${extra})` : ''}`);
+  });
+  // Preserve the Contents tree in the drawer, even if destinations were
+  // listed out of order. At a shared start the last (narrowest) row wins.
+  entries.sort((a, b) => a.block - b.block || a.page - b.page);
+  let at = -1;
+  for (const utterance of segmentNarration(layout.blocks, layout.language)) {
+    if (!utterance.speakable) continue;
+    const touched = new Set<Chapter>();
+    for (const { block, start, end } of utterance.spans) {
+      const pages = layout.pages[block];
+      const covered = pages.length === 1 ? pages : ranges(layout, block, start, end).map(r => r.page);
+      for (const page of covered) {
+        if (!entries.length) {
+          touched.add(chapters[page]);
+          continue;
+        }
+        while (at + 1 < entries.length) {
+          const next = entries[at + 1];
+          if (next.block > block || (next.block === block && next.page > page)) break;
+          at++;
+        }
+        touched.add(entries[at]?.row ?? front);
+      }
+    }
+    if (!touched.size) throw new Error('A sentence could not be located on the PDF pages.');
+    for (const row of touched) row.texts.push(utterance.text);
+  }
+  if (front.texts.length) chapters.unshift(front);
+  return {
+    version: 2, chapters, preparedSections: [0],
+    sections: [{ path: 'document.pdf', href: 'document.pdf', pdfRevision: PDF_REVISION }],
+  };
+}
