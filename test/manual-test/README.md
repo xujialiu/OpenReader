@@ -99,6 +99,8 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- **Check the execution plan separately from latency in a physical PDF layout benchmark (#636).** Xcode refused an Xcode-managed wildcard profile under manual signing. Automatic signing reused the development profile. The static ONNX Runtime 1.32.0 iOS framework also needed SQLite, zlib and Network at link time. Core ML rejected SAME_UPPER with ceil_mode on the published V4 MaxPool. Compare every output against the original before testing a compatible graph. ProfileComputePlan records planned device assignment but changes initialization costs. Disable it during timing and report the first call separately. Core Graphics and MuPDF rendered different margins, so an absolute x cutoff copied from the host missed a visible sidebar on the phone. Inspect the returned quadrilaterals in the phone render's own coordinates.
+
 - **Verify PDF probes after a Hermes exception (#626).** A missing `global` in a CDP expression opened a Debug overlay over Contents. Use `globalThis`, verify the installed probe value before reading it and dismiss the overlay before repeating the gesture. An outside touch left the Contents sheet partly open. Swipe its handle down and check the Reader tree before a sentence tap.
 
 - **Check PDF selection before touching Highlight (#624).** A drag into unrelated lines can overlap an existing Saved Highlight. Opening Highlight then showed that older Note and left its record unchanged. Repeat on an unmarked fixture and compare the drawer, saved text and range. A multiword selection can immediately invoke Translate. Block the configured lookup endpoint in the Debug harness first and restore fetch afterwards.
