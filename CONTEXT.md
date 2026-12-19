@@ -49,6 +49,16 @@ The text a document sets most of its characters in: its paragraphs, as against
 its headings, notes and small print.
 _Avoid_: running text, main text
 
+**PDF Reading Order**:
+The sequence of passages a PDF offers for Reading and Download, including
+headings and captions. A sentence can continue in another column or on another page.
+_Avoid_: Body Text, file order
+
+**PDF Selection Order**:
+The sequence of original passages between two selection endpoints on a PDF.
+It can include material outside the PDF Reading Order, such as a table or footnote.
+_Avoid_: speech order, file order
+
 **Utterance**:
 The unit of the document's text that becomes one synthesis request, in practice
 one sentence. The unit of caching, of prefetching and of resuming.
