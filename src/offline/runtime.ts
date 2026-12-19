@@ -1,7 +1,7 @@
 import { AppState, Platform } from "react-native";
 import { useSyncExternalStore } from "react";
 import { FileMode } from "expo-file-system";
-import { asDocumentId } from "../core/document";
+import { asDocumentId, type DocumentFormat } from "../core/document";
 import {
   readDocumentNavigation,
   type ChapterMetadata,
@@ -37,6 +37,7 @@ import {
   type AppSettings,
 } from "../app/settings";
 import {
+  isPdfPlan,
   navigationPlan,
   NETWORK_WAIT_MESSAGE,
   type Chapter,
@@ -44,6 +45,7 @@ import {
   type NarrationPlan,
   type OfflineVoice,
 } from "./model";
+import { readPdfPlan } from './pdf-plan';
 import { createScheduler, PreparationInterrupted } from "./scheduler";
 import { chaptersBySection, remapTask, sameSpine, sectionOnly } from './plan-upgrade';
 import type { CommitRemoval, OfflineRepository } from './repository';
@@ -759,6 +761,15 @@ async function prepareChapter(document: string, chapter: Chapter, task: Download
     const held = plan?.chapters.find((c) => c.id === chapter.id);
     if (!plan || !held) throw new Error('Chapter metadata was removed.');
     if (held.prepared !== false && !held.recheck) return;
+    if (isPdfPlan(plan)) {
+      try {
+        await preparePdf(document, plan);
+      } catch (error) {
+        if (!task && error instanceof PreparationInterrupted) throw new RecheckInterrupted();
+        throw error;
+      }
+      return;
+    }
     const started = Date.now();
     const which = `${shortId(document)} chapter ${chapter.id} (section ${section})`;
     if (task) debugLog("download", `preparing ${which}`);
@@ -831,6 +842,7 @@ const rechecks = createRechecks({
  * continued task's Live Activity covers: its title names none (#93).
  */
 const documentTitles = new Map<string, string>();
+const pdfDocuments = new Set<string>();
 /** Metadata only: summaries must not audit every audio file at launch. */
 async function logOfflineState(reason: string, document?: string, selected?: OfflineVoice): Promise<void> {
   if (!DEBUG_MODE) return;
@@ -855,11 +867,15 @@ function logDownload(action: string, task: DownloadTask, source: string) {
   if (DEBUG_MODE) debugLog('download', ...downloadActionLine(action, task, documentTitles.get(task.document) ?? '', source));
 }
 export function nameDocuments(
-  entries: readonly { id: string; title: string }[],
+  entries: readonly { id: string; title: string; format?: DocumentFormat }[],
 ): void {
   const added = entries.some(({ id }) => !documentTitles.has(id));
   documentTitles.clear();
-  for (const { id, title } of entries) documentTitles.set(id, title);
+  pdfDocuments.clear();
+  for (const { id, title, format } of entries) {
+    documentTitles.set(id, title);
+    if (format === 'pdf') pdfDocuments.add(id);
+  }
   if (added) rechecks.retry();
 }
 /** ADR 0053: the continued processing task a download away from the screen runs under. */
@@ -1560,6 +1576,36 @@ export async function removeDownloads(document: string): Promise<void> {
   }, commit);
   kick();
 }
+// Download and Recheck can ask for the same PDF while extraction is pending.
+// Neither request mounts the EPUB renderer, including before the Library has
+// reported the Document formats after a restart.
+const pdfJobs = new Map<string, Promise<NarrationPlan>>();
+function preparePdf(document: string, previous?: NarrationPlan): Promise<NarrationPlan> {
+  const pending = pdfJobs.get(document);
+  if (pending) return pending;
+  const job = (async () => {
+    const id = asDocumentId(document);
+    if (!id) throw new Error('Invalid document identity.');
+    const repository = await offlineRepository();
+    const next = await readPdfPlan(id);
+    if (previous && !foreground) throw new PreparationInterrupted();
+    const current = settings;
+    await repository.saveSection(document, 0, next.chapters, text => audioKey(downloadSpeech(text, current)),
+      { sections: next.sections, replacing: !!previous });
+    if (speechKeying(settings) !== speechKeying(current)) void ensureSpeechKeys(true);
+    await refreshRecheckHolds(document);
+    const plan = await repository.plan(document);
+    if (!plan || !isPdfPlan(plan)) throw new Error('PDF Download was removed.');
+    plans.set(document, plan);
+    for (const item of progressVoices.values()) if (item.document === document)
+      requestProgress(document, item.voice);
+    emit();
+    return plan;
+  })();
+  pdfJobs.set(document, job);
+  void job.finally(() => pdfJobs.delete(document)).catch(() => {});
+  return job;
+}
 function epubPlan(document: string): NarrationPlan {
   const id = asDocumentId(document);
   if (!id) throw new Error("Invalid document identity.");
@@ -1665,7 +1711,19 @@ async function loadPlan(
       if (retainedFallback.delete(document)) await chapterDeletion;
       const repository = await offlineRepository();
       let plan = await repository.plan(document);
-      if (plan && asDocumentId(document)) {
+      // The saved PDF section is authoritative on cold launch. A new
+      // Download uses the Library's format, never an EPUB navigation probe.
+      const requested = title !== undefined || indexing.get(document)?.state === 'preparing';
+      if (plan && isPdfPlan(plan)) {
+        plans.set(document, plan);
+        return plan;
+      }
+      const id = asDocumentId(document);
+      if (pdfDocuments.has(document) || (!plan && requested && id && !documentTitles.has(document) && documentFile(id, 'pdf').exists)) {
+        if (plan) throw new Error('Unexpected Download format for this PDF.');
+        return requested ? preparePdf(document) : null;
+      }
+      if (plan && id) {
         try {
           plan = await upgradePlan(document, plan, repository);
         } catch (error) {
@@ -1675,7 +1733,7 @@ async function loadPlan(
           debugLog('offline', `Retained Download navigation for ${shortId(document)}: ${describeProblem(error)}`);
           plan = await repository.plan(document);
         }
-      } else if (!plan && title) {
+      } else if (!plan && requested) {
         plan = epubPlan(document);
         await repository.savePlan(document, plan, true);
         plan = await repository.plan(document);
@@ -1690,16 +1748,22 @@ async function loadPlan(
 }
 export function requestPlan(document: string, title: string): void {
   if (indexing.get(document)?.state === "preparing") return;
-  if (plans.has(document)) {
+  const held = plans.get(document);
+  if (held && !isPdfPlan(held)) {
     // Keep the plan of a running pass stable. A later open of a stopped
     // Download can retry a renderer interruption or a failed transaction.
     if (!retainedFallback.has(document) || preparation?.document === document ||
       tasks.some(t => t.document === document && pausing.GOES_ON.includes(t.state))) return;
     plans.delete(document);
-  }
+  } else if (held && !held.chapters.some(c => c.recheck)) return;
   indexing.set(document, { title, state: "preparing", count: 0 });
   emit();
-  void loadPlan(document, title).then(
+  void loadPlan(document, title).then(plan => {
+    // Even an entirely silent PDF or a plan opened without saving any Clips
+    // can acquire selectable text. Background Recheck only visits saved audio.
+    if (plan && isPdfPlan(plan) && plan.chapters.some(c => c.recheck)) return preparePdf(document, plan);
+    return plan;
+  }).then(
     () => {
       indexing.delete(document);
       emit();

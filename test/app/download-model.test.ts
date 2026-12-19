@@ -158,6 +158,35 @@ it.each([false, true])('reopens Download after a deletion error only if the plan
   }
 });
 
+it('counts downloaded and failed PDF pages while omitting silent pages', async () => {
+  const voice: OfflineVoice = { provider: 'azure', voice: 'v', label: 'Voice' };
+  mock.chapters = [0, 1, 2, 3].map(i => ({
+    id: `pdf:p${i}`, title: `Page ${i + 1}`, depth: 0, parent: null, section: 0, fragment: `p${i}`,
+    texts: [], textCount: i === 1 ? 0 : 1, prepared: true,
+  }));
+  mock.tasks = [{ id: 'task', document: 'paper', voice, chapters: ['pdf:p3'], failed: ['pdf:p3'], state: 'done', error: null }];
+  mock.progress = new Map(mock.chapters.map(({ id }) => {
+    const complete = id === 'pdf:p0' || id === 'pdf:p2';
+    return [id, { count: Number(complete), complete }];
+  }));
+  let tree!: ReactTestRenderer;
+  try {
+    await act(async () => { tree = create(createElement(DownloadContent, {
+      document: 'paper', title: 'Report', voice, place: null, manage: false, onManage: vi.fn(), onSelectAll: vi.fn(),
+    })); });
+    const text = JSON.stringify(tree.toJSON());
+    expect(text).toContain('2 pages downloaded');
+    expect(text).toContain('1 page failed');
+    expect(text).toContain('Page 3, downloaded');
+    expect(text).not.toContain('Page 2');
+  } finally {
+    if (tree) await act(async () => tree.unmount());
+    mock.chapters = [];
+    mock.tasks = [];
+    mock.progress.clear();
+  }
+});
+
 it.each([false, true])('exposes chapter progress and independent volume controls with manage=%s', async (manage) => {
   const voice: OfflineVoice = { provider: 'azure', voice: 'v', label: 'Voice' };
   mock.chapters = [

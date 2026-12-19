@@ -248,6 +248,7 @@ export function createScheduler(deps: SchedulerDeps) {
     const { finished } = walk;
     const begun: Begun[] = [];
     const flights = new Set<Promise<void>>();
+    const writingText = new Map<string, Promise<void>>();
     let out = 0;
     let plan: NarrationPlan | null = null;
     // Set inside the callbacks below, so declared through `as` rather than narrowed to null here.
@@ -288,8 +289,13 @@ export function createScheduler(deps: SchedulerDeps) {
     }
     function launch(b: Begun, text: string) {
       out++; b.out++;
+      // Both pages can need the same cross-page sentence while the first
+      // write is still pending. Wait through its commit, then check storage:
+      // the first page could have been removed before its Clip was saved.
+      const previous = writingText.get(text);
       const flight = (async () => {
         try {
+          if (previous) await previous;
           if (await deps.exists(task, text)) return;
           // A text not sent leaves its chapter unfinished in this pass.
           if (!here(b.id) || !going() || b.stopped) { b.stopped = true; return; }
@@ -306,7 +312,11 @@ export function createScheduler(deps: SchedulerDeps) {
         finally { out--; b.out--; poke(); }
       })();
       flights.add(flight);
-      void flight.then(() => { flights.delete(flight); });
+      writingText.set(text, flight);
+      void flight.then(() => {
+        flights.delete(flight);
+        if (writingText.get(text) === flight) writingText.delete(text);
+      });
     }
     /** The next text to send, from the chapters begun in the order they were begun. */
     function take(): { b: Begun; text: string } | null {

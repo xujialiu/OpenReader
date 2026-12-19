@@ -14,10 +14,16 @@ export interface Chapter {
   textCount?: number;
   textsLoaded?: boolean;
 }
+type PlanSection = NonNullable<DocumentNavigation['sections'][number]> & {
+  /** Present on the single PDF section, including after a cold start before the Library loads. */
+  pdfRevision?: number;
+};
 export interface NarrationPlan {
   version: 2; chapters: Chapter[];
-  sections?: DocumentNavigation['sections']; preparedSections?: number[];
+  sections?: (PlanSection | null)[]; preparedSections?: number[];
 }
+export const isPdfPlan = (plan: NarrationPlan) => plan.sections?.[0]?.pdfRevision !== undefined;
+export const isPdfPage = (id: string) => id.startsWith('pdf:p');
 export interface OfflineVoice {
   provider: ProviderId; voice: string; label: string;
   /** Fish speech Model; absent in existing records means s2.1-pro-free (#229). */

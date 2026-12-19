@@ -5,6 +5,7 @@ import type {
   AudioAddress,
   StoredAudio,
   PendingWrite,
+  PdfPreparation,
   PreparedChapter,
 } from "./catalog";
 import type {
@@ -389,18 +390,20 @@ export class OfflineRepository {
    * Speech Text each one is saved under, which is what `keyOf` computes (#25).
    * Left out, a text is its own Speech Text.
    */
-  async saveSection(document: string, section: number, chapters: Chapter[], keyOf: (text: string) => string = audioKey) {
+  async saveSection(document: string, section: number, chapters: Chapter[], keyOf: (text: string) => string = audioKey,
+    pdf?: PdfPreparation) {
     const prepared: PreparedChapter[] = [];
+    let count = 0;
     for (const chapter of chapters) {
       const keys: string[] = [];
       for (let i = 0; i < chapter.texts.length; i++) {
         keys.push(keyOf(chapter.texts[i]));
-        if (i % 128 === 127)
+        if (++count % 128 === 0)
           await new Promise((resolve) => setTimeout(resolve, 0));
       }
       prepared.push({ ...chapter, keys });
     }
-    await this.catalog.saveSection(documentKey(document), section, prepared);
+    await this.catalog.saveSection(documentKey(document), section, prepared, pdf);
   }
   /**
    * Every prepared chapter's membership keys computed again from its stored

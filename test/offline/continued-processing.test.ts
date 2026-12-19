@@ -57,6 +57,14 @@ it('says chapter, not chapters, of a download of one', () => {
   expect(continuedShown([entry(download({ chapters: ['a'] }))]).subtitle).toBe('0 of 1 chapter');
 });
 
+it('counts PDF pages even before the plan is loaded, and uses parts for a mixed batch', () => {
+  const page = entry(download({ chapters: ['pdf:p2'] }), [], null);
+  const another = entry(download({ chapters: ['pdf:p4'] }), [{ id: 'pdf:p4', count: 1, complete: true }], null);
+  expect(continuedShown([page]).subtitle).toBe('0 of 1 page');
+  expect(continuedShown([page, another]).subtitle).toBe('1 of 2 pages');
+  expect(continuedShown([page, entry(download({ chapters: ['pdf:h0'] }))]).subtitle).toBe('0 of 2 parts');
+});
+
 it('counts only the chapters in the download, whatever else of the document is saved', () => {
   expect(continuedShown([entry(download({ chapters: ['b'] }), [{ id: 'a', count: 10, complete: true }])]))
     .toMatchObject({ subtitle: '0 of 1 chapter', completed: 0, total: 1000 });

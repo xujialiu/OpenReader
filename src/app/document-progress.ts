@@ -1,9 +1,10 @@
 import { Directory, File, FileMode, Paths } from 'expo-file-system';
 import { useEffect, useState } from 'react';
-import type { DocumentId, ReadingPosition } from '../core/document';
+import { readLocator, type DocumentId, type ReadingPosition } from '../core/document';
 import type { ArchiveBytes } from '../core/document/zip';
 import { indexReadingText, readingPercentage, type SectionLength } from '../renderer/reading-progress';
 import { documentFile } from './library';
+import { pdfReadingPercentage } from './pdf-progress';
 
 async function withBook<T>(id: DocumentId, read: (archive: ArchiveBytes) => Promise<T>): Promise<T> {
   const file = documentFile(id, 'epub');
@@ -60,9 +61,17 @@ export function useReadingPercentage(id: DocumentId, position: ReadingPosition |
     let current = true;
     const timer = setTimeout(async () => {
       try {
-        const sections = await indexFor(id);
-        if (!current) return;
-        const percent = await withBook(id, (archive) => readingPercentage(archive, sections, position, workSlice()));
+        let percent: number | null;
+        if (readLocator(position.locator, 'pdf') !== null) {
+          const { loadPdf } = await import('./pdf');
+          const layout = await loadPdf(id);
+          if (!current) return;
+          percent = pdfReadingPercentage(layout, position);
+        } else {
+          const sections = await indexFor(id);
+          if (!current) return;
+          percent = await withBook(id, (archive) => readingPercentage(archive, sections, position, workSlice()));
+        }
         if (current) setFound({ id, position, percent });
       } catch {
         if (current) setFound({ id, position, percent: null });
