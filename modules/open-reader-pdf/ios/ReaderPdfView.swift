@@ -1,0 +1,296 @@
+import ExpoModulesCore
+import PDFKit
+import UIKit
+
+private struct PdfViewCommand: Decodable {
+  enum Kind: String, Decodable { case go, paint, marks, select, insets, lock }
+  let kind: Kind
+  let page: Int?
+  let ranges: [ReaderPdfRange]?
+  let sentence, word: [ReaderPdfRange]?
+  let sentenceColour, wordColour: String?
+  let follow: Bool?
+  let linePosition: CGFloat?
+  let marks: [ReaderPdfMark]?
+  let top, bottom: CGFloat?
+  let locked: Bool?
+}
+
+// All viewport calculations use scroll content coordinates after zoom.
+struct ReaderPdfViewport {
+  let size: CGSize
+  let content: CGSize
+  let top: CGFloat
+  let bottom: CGFloat
+
+  var height: CGFloat { max(1, size.height - top - bottom) }
+
+  func clamped(_ point: CGPoint) -> CGPoint {
+    CGPoint(x: max(0, min(point.x, content.width - size.width)),
+            y: max(-top, min(point.y, content.height - size.height + bottom)))
+  }
+
+  func reveal(_ first: CGRect, position: CGFloat, through end: CGFloat?, from offset: CGPoint) -> CGPoint {
+    // Aim at the first line. If there are no Word Timings, also keep
+    // the rest above the Player where possible, showing the start first.
+    let target = top + min(1, max(0, position)) * height
+    let extent = max(first.maxY, end ?? first.maxY) - first.minY
+    let y = max(top, min(target - first.height / 2, top + height - extent))
+    var x = offset.x
+    if first.minX < x || first.maxX > x + size.width {
+      x = min(first.minX, first.midX - size.width / 2)
+    }
+    return clamped(CGPoint(x: x, y: first.minY - y))
+  }
+}
+
+extension UIScrollView {
+  var readerPdfViewport: ReaderPdfViewport {
+    ReaderPdfViewport(size: bounds.size, content: contentSize, top: contentInset.top, bottom: contentInset.bottom)
+  }
+}
+
+final class ReaderPdfView: ExpoView, UIScrollViewDelegate {
+  let onPdfEvent = EventDispatcher()
+
+  private let scroll = UIScrollView()
+  private let handles = ReaderPdfSelection()
+  private var uri: String?
+  private var loading: Task<Void, Never>?
+  private var opening: ReaderPdfBook?
+  private var canvas: ReaderPdfCanvas?
+  private var waiting: [PdfViewCommand] = []
+  private var current = 0
+  private var requestedPage: Int?
+  private var arranging = false
+  private var glidingTo: CGPoint?
+
+  required init(appContext: AppContext? = nil) {
+    super.init(appContext: appContext)
+    clipsToBounds = true
+    scroll.contentInsetAdjustmentBehavior = .never
+    scroll.automaticallyAdjustsScrollIndicatorInsets = false
+    scroll.delegate = self
+    addSubview(scroll)
+    addSubview(handles)
+    let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
+    let press = UILongPressGestureRecognizer(target: handles, action: #selector(ReaderPdfSelection.pressed))
+    tap.require(toFail: press)
+    scroll.addGestureRecognizer(press)
+    scroll.addGestureRecognizer(tap)
+    handles.changed = { [weak self] ranges, box in
+      self?.onPdfEvent(["kind": "selection", "ranges": ranges.map(\.event),
+                        "top": box.minY, "bottom": box.maxY])
+    }
+  }
+
+  func open(_ uri: String) {
+    guard self.uri != uri else { return }
+    self.uri = uri
+    opening = nil
+    waiting.removeAll()
+    handles.canvas = nil
+    canvas?.removeFromSuperview()
+    canvas = nil
+    current = 0
+    requestedPage = 0
+    stopGlide()
+    loading?.cancel()
+    loading = Task { [weak self] in
+      let book = await ReaderPdfBook.load(uri)
+      guard let self, !Task.isCancelled else { return }
+      guard let book else {
+        self.uri = nil
+        waiting.removeAll()
+        onPdfEvent(["kind": "error", "detail": "Could not open this PDF."])
+        return
+      }
+      opening = book
+      setNeedsLayout()
+    }
+  }
+
+  deinit { loading?.cancel() }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    guard !bounds.isEmpty else { return }
+    arranging = true
+    handles.frame = bounds
+    let previous = scroll.bounds.size
+    let anchor = canvas?.convert(CGPoint(x: previous.width / 2, y: scroll.contentInset.top), from: self)
+    scroll.frame = bounds
+    let first = opening != nil
+    if let book = opening {
+      opening = nil
+      let view = ReaderPdfCanvas(book: book, width: bounds.width)
+      canvas = view
+      handles.canvas = view
+      scroll.addSubview(view)
+      scroll.contentSize = view.bounds.size
+    }
+    if let canvas, first || previous != bounds.size {
+      let fit = bounds.width / canvas.bounds.width
+      let magnification = first ? 1 : scroll.zoomScale / scroll.minimumZoomScale
+      scroll.maximumZoomScale = max(scroll.maximumZoomScale, fit * 8)
+      scroll.minimumZoomScale = fit
+      scroll.maximumZoomScale = fit * 8
+      scroll.zoomScale = fit * magnification
+      let origin = CGPoint(x: 0, y: -scroll.contentInset.top)
+      if !first, let anchor {
+        let point = canvas.convert(anchor, to: scroll)
+        scroll.contentOffset = scroll.readerPdfViewport.clamped(CGPoint(x: point.x - bounds.midX, y: point.y + origin.y))
+      } else {
+        scroll.contentOffset = origin
+      }
+    }
+    arranging = false
+    refresh()
+    if first {
+      onPdfEvent(["kind": "ready", "page": current])
+      for command in waiting { apply(command) }
+      waiting.removeAll()
+    }
+  }
+
+  func command(_ json: String) {
+    guard let command = try? JSONDecoder().decode(PdfViewCommand.self, from: Data(json.utf8)) else { return }
+    if canvas != nil || command.kind == .insets || command.kind == .lock {
+      apply(command)
+    } else if uri != nil {
+      waiting.append(command)
+    }
+  }
+
+  private func apply(_ command: PdfViewCommand) {
+    switch command.kind {
+    case .insets:
+      guard let top = command.top, let bottom = command.bottom else { return }
+      let atStart = scroll.contentOffset.y <= -scroll.contentInset.top
+      let inset = UIEdgeInsets(top: max(0, top), left: 0, bottom: max(0, bottom), right: 0)
+      scroll.contentInset = inset
+      scroll.verticalScrollIndicatorInsets = inset
+      if atStart { scroll.contentOffset.y = -inset.top }
+    case .lock:
+      if let locked = command.locked { scroll.isScrollEnabled = !locked }
+    case .go:
+      guard let canvas, let page = command.page, canvas.frames.indices.contains(page) else { return }
+      if let first = command.ranges?.first, let box = canvas.boxes([first]).first {
+        requestedPage = first.page
+        reveal(box, position: 0.5, animate: false)
+      } else {
+        goToPage(page)
+      }
+    case .paint:
+      guard let canvas, let sentence = command.sentence, let word = command.word,
+            let sentenceColour = command.sentenceColour, let wordColour = command.wordColour else { return }
+      let lines = canvas.boxes(sentence)
+      let words = canvas.boxes(word)
+      canvas.paint(sentence: lines, word: words, sentenceColour: sentenceColour, wordColour: wordColour)
+      guard command.follow == true, let first = words.first ?? lines.first else { stopGlide(); return }
+      if !handles.isAdjusting && !scroll.isDragging && !scroll.isZooming && !scroll.isDecelerating {
+        requestedPage = nil
+        let end = words.isEmpty ? lines.map(\.maxY).max() : nil
+        reveal(first, position: command.linePosition ?? 0.5, animate: true, through: end)
+      }
+    case .marks:
+      if let marks = command.marks { canvas?.setMarks(marks) }
+    case .select:
+      if let ranges = command.ranges { handles.select(ranges) }
+    }
+  }
+
+  @objc private func tapped(_ tap: UITapGestureRecognizer) {
+    if handles.clear() { return }
+    guard let canvas else { return }
+    let location = tap.location(in: canvas)
+    let index = canvas.page(at: location.y)
+    guard canvas.frames[index].contains(location), let page = canvas.book.document.page(at: index) else { return }
+    let point = location.applying(canvas.transform(index).inverted())
+    let hit = ReaderPdfRange.hit(on: page, at: point)
+    if hit.map({ canvas.marked(index, $0.offset) }) != true, scroll.isScrollEnabled,
+       let destination = ReaderPdfPage.localLink(on: page, at: point) {
+      let number = destination.page
+      requestedPage = number
+      onPdfEvent(["kind": "browse"])
+      let anchor = destination.point.applying(canvas.transform(number))
+      if canvas.frames[number].contains(anchor) {
+        reveal(CGRect(origin: anchor, size: CGSize(width: 1, height: 1)), position: 0, animate: false)
+      } else {
+        goToPage(number)
+      }
+      return
+    }
+    guard let hit else { return }
+    let position = tap.location(in: self)
+    onPdfEvent(["kind": "tap", "page": index, "offset": hit.offset, "x": position.x, "y": position.y])
+  }
+
+  func viewForZooming(in scrollView: UIScrollView) -> UIView? { canvas }
+
+  func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+    glidingTo = nil
+    requestedPage = nil
+    onPdfEvent(["kind": "browse"])
+  }
+
+  func scrollViewDidScroll(_ scrollView: UIScrollView) { refresh() }
+  func scrollViewDidZoom(_ scrollView: UIScrollView) { refresh() }
+  func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) { refresh() }
+  func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) { glidingTo = nil }
+
+  func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) {
+    guard !arranging else { return }
+    glidingTo = nil
+    requestedPage = nil
+  }
+
+  private func refresh() {
+    guard !arranging, let canvas else { return }
+    canvas.display(canvas.convert(bounds, from: self), scale: traitCollection.displayScale * scroll.zoomScale,
+                   zooming: scroll.isZooming)
+    handles.setNeedsDisplay()
+    let viewport = scroll.readerPdfViewport
+    let y = canvas.convert(CGPoint(x: 0, y: viewport.top + viewport.height / 2), from: self).y
+    // A short landscape page can lie entirely above the midpoint after a
+    // page jump. Keep the explicitly chosen page until the next gesture.
+    let page = requestedPage ?? canvas.page(at: y)
+    if current != page {
+      current = page
+      onPdfEvent(["kind": "page", "page": page])
+    }
+  }
+
+  private func stopGlide() {
+    if glidingTo != nil {
+      scroll.setContentOffset(scroll.contentOffset, animated: false)
+      glidingTo = nil
+    }
+  }
+
+  private func goToPage(_ number: Int) {
+    guard let canvas else { return }
+    stopGlide()
+    requestedPage = number
+    let page = canvas.convert(canvas.frames[number], to: scroll)
+    let viewport = scroll.readerPdfViewport
+    scroll.contentOffset = viewport.clamped(CGPoint(x: 0, y: page.minY - viewport.top))
+    refresh()
+  }
+
+  private func reveal(_ box: CGRect, position: CGFloat, animate: Bool, through end: CGFloat? = nil) {
+    guard let canvas else { return }
+    let rect = canvas.convert(box, to: scroll)
+    let last = end.map { canvas.convert(CGPoint(x: 0, y: $0), to: scroll).y }
+    let viewport = scroll.readerPdfViewport
+    let from = scroll.contentOffset
+    let offset = viewport.reveal(rect, position: position, through: last, from: from)
+    let aim = glidingTo ?? from
+    if animate && abs(aim.x - offset.x) < 1 && abs(aim.y - offset.y) < 1 { return }
+    let glide = animate && !UIAccessibility.isReduceMotionEnabled
+      && abs(from.y - offset.y) < viewport.height && abs(from.x - offset.x) < viewport.size.width
+    glidingTo = glide ? offset : nil
+    scroll.setContentOffset(offset, animated: glide)
+    if !glide { refresh() }
+  }
+}
