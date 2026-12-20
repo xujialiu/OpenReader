@@ -4,7 +4,7 @@ import {
   bibliography, bodyHeight, CAPTION, numberedReferences, runningMargins, type SpokenLine, spokenLine,
   withoutFootnotes, orderedLines,
 } from './pdf-layout-filter';
-import { type Line, pageLines } from './pdf-layout-order';
+import { type Line, numberedTitleText, pageLines, uprightSource } from './pdf-layout-order';
 
 interface ReadingLine extends SpokenLine {
   role: PdfLayout['blocks'][number]['role'];
@@ -63,8 +63,14 @@ function wrapsTitle(line: Line, next: Line, body: number, titles: Set<string>) {
 // baseline. Much taller symbol boxes can enclose both neighbouring lines.
 // Check for a normal line advance at the bottom or centre of the box
 // and corroborate it with overlap or a word wrapping from the line above.
-function proseBounds(line: Line, before: Line | undefined, after: Line | undefined, body: number): Line {
+function proseBounds(line: Line, before: Line | undefined, after: Line | undefined, body: number,
+                     spellings: Set<string>): Line {
   if (!body || line.height <= body * 1.35 || line.diagramCaption || CAPTION.test(line.text)) return line;
+  // An inflated final fragment can be too short to establish a margin
+  // or overlap its neighbour. An attested word still connects their lines.
+  if ((before && printedWrap(before, line, spellings)) || (after && printedWrap(line, after, spellings))) {
+    return { ...line, height: body };
+  }
   // Require word evidence as well. Display capitals and isolated formula
   // symbols also have large boxes on title pages and in equations.
   if (!/[a-z]{3}/u.test(line.text) || /^https?:\/\//iu.test(line.text)) return line;
@@ -111,7 +117,21 @@ function bodyMargins(lines: Line[], body: number) {
   return margins;
 }
 
-function sameParagraph(a: ReadingLine, b: ReadingLine): boolean {
+// A short fragment beside an inset can be assigned a different column
+// from the wide line below. Require an overlapping, normally spaced pair
+// and the unbroken spelling elsewhere in the document.
+function printedWrap(a: Line, b: Line, spellings: Set<string>): boolean {
+  if (a.page !== b.page || a.x + a.width <= b.x || b.x + b.width <= a.x) return false;
+  const height = Math.min(a.height, b.height);
+  if (!height || b.y - a.y < height * 0.6 || b.y - a.y > height * 2) return false;
+  const start = /(\p{L}{2,})[-‐]$/u.exec(a.text);
+  const end = /^\p{Ll}\p{L}+/u.exec(b.text);
+  if (!start || !end) return false;
+  const left = spelling(start[1]), right = spelling(end[0]);
+  return spellings.has(left + right) || spellings.has(left + '-' + right);
+}
+
+function sameParagraph(a: ReadingLine, b: ReadingLine, spellings: Set<string>): boolean {
   if (b.titleContinuation || (a.byline && b.byline && a.page === b.page)) return true;
   if (a.role === 'heading' || b.role !== 'paragraph') return false;
   if (LIST.test(b.text) && !(/^[0-9]+\)/u.test(b.text) && a.text.lastIndexOf('(') > a.text.lastIndexOf(')'))) return false;
@@ -123,6 +143,7 @@ function sameParagraph(a: ReadingLine, b: ReadingLine): boolean {
   const height = Math.max(a.height, b.height);
   const advance = b.y - a.y;
   const wordWrap = /\p{L}[-‐‑]$/u.test(a.text) || a.softBreak;
+  if (wordWrap && a.column !== b.column && printedWrap(a, b, spellings)) return true;
   if (height && advance >= height * 0.6 && midSentence && continuesSentence(b.text)) {
     // The centered last line of a quotation or caption can fall entirely
     // on one side of a detected gutter.
@@ -196,7 +217,7 @@ function hyphenBreak(a: string, b: string, spellings: Set<string>): 'keep' | 're
 }
 
 function append(layout: PdfLayout, line: ReadingLine, spellings: Set<string>, previous?: ReadingLine): number {
-  if (!previous || !sameParagraph(previous, line)) {
+  if (!previous || !sameParagraph(previous, line, spellings)) {
     const first = line.runs[0];
     layout.blocks.push({
       id: 'b' + layout.blocks.length, section: 'document.pdf', sectionIndex: 0,
@@ -240,7 +261,7 @@ interface Destination {
 function numberedKey(text: string) {
   const parts = /^(\d+(?:\.\d+)*)\.?(?:\s*\|\s*|\s+)(.+)$/u.exec(headingText(text));
   if (!parts || !/\p{L}/u.test(parts[2])) return;
-  const words = parts[2].replace(/\s+/gu, '').replace(/&#x201[0-3];|[‐‑‒–]/gu, '-');
+  const words = numberedTitleText(parts[2]);
   return parts[1] + ' ' + words;
 }
 
@@ -442,6 +463,7 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
   const layout: PdfLayout = {
     source, language: source.language?.trim() || 'en', blocks: [], anchors, pages: [], runs: [],
   };
+  source = uprightSource(source);
   const silentHeadings = new Map<string, PdfRange>();
   const outlines = source.pages.map(() => new Map<number, string>());
   source.outline.forEach(({ page, title }, i) => {
@@ -455,7 +477,7 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
     const data = source.pages[page];
     if (!data?.text.trim()) return;
     const titles = new Set(outlines[page].values());
-    const visible = pageLines(data, page).filter(line => {
+    const visible = pageLines(data, page, titles).filter(line => {
       // The margin check uses the literal page spelling.
       if (titles.size && titles.has(headingText(line.text))) titles.add(line.text.toLowerCase());
       return !inMargin(line, data, titles);
@@ -485,7 +507,7 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
     let nextTitleLine: Line | undefined;
     for (const [index, original] of ordered.entries()) {
       const following = ordered[index + 1];
-      const line = proseBounds(original, previous?.page === page ? previous : undefined, following, body);
+      const line = proseBounds(original, previous?.page === page ? previous : undefined, following, body, spellings);
       // A drop capital encloses the next line vertically. Its bounding
       // box is neither a heading nor the line height for paragraph joins.
       const dropCap = following && body && line.height > body * 2 && line.column === following.column &&
