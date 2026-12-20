@@ -195,7 +195,53 @@ export function readingOrder(lines: Line[], width: number, table?: Set<Line>): L
   });
 }
 
+const FIGURE = /^fig(?:ure)?\.?\s*\d/iu;
+
+// Three plots may have a narrower gap between their captions than
+// ordinary text columns. Use the labels themselves as the margins,
+// stopping at a gap, a spanning line or the next caption.
+function captionStrip(lines: Line[], start: number, width: number) {
+  const titles = lines.slice(start, start + 3);
+  if (titles.length !== 3 || titles[0].x > width * 0.2 || titles[2].x < width * 0.58 ||
+      titles.some((l, i) => !FIGURE.test(l.text) ||
+        Math.abs(middle(l) - middle(titles[0])) > l.height * 0.4 ||
+        l.width < width * 0.15 || (i && titles[i - 1].x + titles[i - 1].width >= l.x))) return;
+  const columns = titles.map(l => [l]);
+  let end = start + 3;
+  for (; end < lines.length; end++) {
+    const line = lines[end];
+    if (/^(?:fig(?:ure)?|table)\.?\s*\d/iu.test(line.text)) break;
+    let i = titles.length - 1;
+    while (i >= 0 && line.x < titles[i].x - 1) i--;
+    if (i < 0 || (i < 2 && line.x + line.width >= titles[i + 1].x)) break;
+    const prev = columns[i].at(-1)!;
+    if (middle(line) - middle(prev) > prev.height * 1.8) break;
+    columns[i].push(line);
+  }
+  if (columns.some(col => col.length < 2)) return;
+  return { end, columns };
+}
+
 function orderColumns(lines: Line[], width: number, table?: Set<Line>): Line[] {
+  let start = 0;
+  const sections: Line[][] = [];
+  for (const [i, line] of lines.entries()) {
+    if (i < start || !FIGURE.test(line.text)) continue;
+    const strip = captionStrip(lines, i, width);
+    if (!strip) continue;
+    sections.push(orderSections(lines.slice(start, i), width, table));
+    for (const [j, column] of strip.columns.entries()) {
+      for (const part of column) part.column = j === 0 ? 'left' : j === 1 ? 'middle' : 'right';
+      sections.push(column);
+    }
+    start = strip.end;
+  }
+  if (!start) return orderSections(lines, width, table);
+  sections.push(orderSections(lines.slice(start), width, table));
+  return sections.flat();
+}
+
+function orderSections(lines: Line[], width: number, table?: Set<Line>): Line[] {
   // A bibliography can restart both columns below a clear gap even if
   // their margins don't change. The right column may begin a fraction
   // of a line above the heading on the left.

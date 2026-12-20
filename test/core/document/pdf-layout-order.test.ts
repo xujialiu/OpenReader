@@ -61,6 +61,27 @@ describe('Printed PDF line fragments (#644)', () => {
   });
 });
 
+describe('Adjacent figure captions (#667)', () => {
+  it('finishes each caption before the next one and resumes the ordinary columns below', () => {
+    const rows: Row[] = [
+      ['Fig. 1. West bank', 48, 308, 165, 7], ['Fig. 2. River', 219, 308, 174, 7],
+      ['Fig. 3. East bank', 399, 308, 165, 7], ['in the morning.', 48, 317, 155, 7],
+      ['at midday.', 219, 317, 160, 7], ['in the evening.', 399, 317, 140, 7],
+      ['Table 1. Daily readings.', 48, 340, 516, 7],
+      ['The walk began.', 48, 390, 252], ['At last.', 312, 390, 252],
+      ['We continued.', 48, 402, 252], ['We arrived.', 312, 402, 252],
+    ];
+    checkOrders(rows, [0, 3, 1, 4, 2, 5, 6, 7, 9, 8, 10], 612);
+  });
+
+  it('retains ordinary columns when one figure is mentioned beside another', () => {
+    checkOrders([
+      ['Fig. 1. The first view.', 48, 308, 252], ['Fig. 2. The second view.', 312, 308, 252],
+      ['Earlier conditions.', 48, 320, 252], ['Later conditions.', 312, 320, 252],
+    ], [0, 2, 1, 3], 612);
+  });
+});
+
 describe('Narrow left sidebar beside two PDF text columns (#659)', () => {
   const rows: Row[] = [
     ['A title across the two main columns', 146, 52, 340, 22],
