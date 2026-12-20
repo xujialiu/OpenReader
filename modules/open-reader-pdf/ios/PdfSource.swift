@@ -63,6 +63,7 @@ enum ReaderPdfSource {
     let width, height: CGFloat
     let lines: [Line]
     let insertions: [PdfInsertion]?
+    let allTextClipped: Bool?
   }
 
   private struct Citation: Encodable {
@@ -94,10 +95,11 @@ enum ReaderPdfSource {
         let text = page.string ?? ""
         let range = NSRange(location: 0, length: text.utf16.count)
         let analysis = PdfSpacing.analyze(page, text: text)
+        let measured = readingLines(on: page, crop: crop, text: text, range: range, origins: analysis?.origins ?? [])
         return Page(text: text, label: page.label ?? String(index + 1),
                     width: crop.size.width, height: crop.size.height,
-                    lines: readingLines(on: page, crop: crop, text: text, range: range, origins: analysis?.origins ?? []),
-                    insertions: analysis?.insertions)
+                    lines: measured.lines, insertions: analysis?.insertions,
+                    allTextClipped: measured.allTextClipped ? true : nil)
       }
     }
     let source = Source(pages: pages, outline: outline(document), language: language(document))
@@ -182,7 +184,7 @@ enum ReaderPdfSource {
   }
 
   private static func readingLines(on page: PDFPage, crop: Crop, text: String, range: NSRange,
-                                   origins: [PdfSpacing.Origin]) -> [Line] {
+                                   origins: [PdfSpacing.Origin]) -> (lines: [Line], allTextClipped: Bool) {
     // Use the raised link rectangle first. Embedded fonts sometimes
     // lose their baseline information while preserving the link.
     let links = page.annotations.compactMap { item -> CGRect? in
@@ -203,9 +205,19 @@ enum ReaderPdfSource {
       guard let string = page.attributedString, string.string.utf16.elementsEqual(text.utf16) else { return nil }
       return string
     }()
+    var omitted = IndexSet()
     var result = lines(on: page, crop: crop, text: text, range: range) { group in
-      guard !origins.isEmpty, let styled else { return false }
-      return clipped(group, by: origins, crop: crop, styled: styled)
+      guard !origins.isEmpty, let styled, clipped(group, by: origins, crop: crop, styled: styled) else { return false }
+      for line in group { omitted.insert(integersIn: line.start..<line.end) }
+      return true
+    }
+    // An empty list normally means that PDFKit could not supply bounds.
+    // Only disable source-order recovery if every word was accounted for.
+    if result.isEmpty {
+      let allClipped = !omitted.isEmpty && words.matches(in: text, range: range).allSatisfy {
+        omitted.contains(integersIn: $0.range.location..<NSMaxRange($0.range))
+      }
+      return ([], allClipped)
     }
     if !origins.isEmpty, let styled {
       for (i, line) in result.enumerated() {
@@ -258,7 +270,7 @@ enum ReaderPdfSource {
       }
       if !citations.isEmpty { result[i].citations = citations }
     }
-    return result
+    return (result, false)
   }
 
   // A superscript can be a separate PDFKit line with no baseline offset.

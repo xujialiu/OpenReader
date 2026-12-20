@@ -23,6 +23,7 @@ function physicalLines(page: PdfPage): PdfLine[] {
     }
     return unique;
   }
+  if (page.allTextClipped === true) return [];
   // A text layer with no usable bounds can still be read in source order.
   // Zero height distinguishes this case from a measured line in the margins.
   const lines: PdfLine[] = [];

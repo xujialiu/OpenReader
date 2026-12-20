@@ -393,4 +393,23 @@ if CommandLine.arguments.count > 2 {
     expect(clipCheck(612)).toBe(0);
     expect(clipCheck(280)).toBeGreaterThan(0);
   });
+
+  it('does not rebuild a fully clipped page from raw text, keeping the unmeasured fallback (#665)', () => {
+    writePage('/Art Do', fonts + ' /XObject << /Art 6 0 R >>', face,
+      stream('BT /F 12 Tf 35 580 Td (Hidden example.) Tj 0 -30 Td (Also hidden.) Tj ET',
+        '/Type /XObject /Subtype /Form /BBox [0 100 320 200] /Resources << ' + fonts + ' >>'));
+    const source = extract();
+    const clipped = source.pages[0];
+    expect(clipped.text).toContain('Hidden example.');
+    expect(clipped.lines).toEqual([]);
+    const unmeasured = { label: '2', text: 'Visible example.', width: 612, height: 783, lines: [] };
+    const mixed = { ...source, pages: [clipped, unmeasured] };
+    const layout = buildPdfLayout(mixed);
+    expect(layout.blocks.map(b => b.text)).toEqual(['Visible example.']);
+    expect(selectionOrder(mixed)[0]).toEqual([]);
+    expect(selectionText(mixed, selectionOrder(mixed)[1])).toBe('Visible example.');
+    expect(pdfPlan(layout, pdfRanges).chapters.map(c => c.texts)).toEqual([[], ['Visible example.']]);
+    expect(clipped).toMatchObject({ allTextClipped: true });
+    expect(buildPdfLayout(source).blocks).toEqual([]);
+  });
 });

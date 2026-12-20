@@ -34,6 +34,8 @@ export interface PdfPage {
   height: number;
   label: string;
   lines: PdfLine[];
+  /** Every non-whitespace source unit was measured outside its form clip. */
+  allTextClipped?: boolean;
   /** Text recovered from printed spacing, inserted before this original offset. */
   insertions?: { at: number; text: string }[];
 }
