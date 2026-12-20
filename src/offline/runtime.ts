@@ -731,13 +731,18 @@ const scheduler = createScheduler({
     ]);
     const epoch = deletionEpochs.get(key) ?? 0;
     const speech = downloadSpeech(text, settings);
-    const clip = await synthesize(task.document, task.voice, speech, settings, { atOnce: atOnce(task.voice) })
-      .catch((problem: unknown) => {
-        debugLog("download", `${shortId(task.document)} chapter ${chapter}: a sentence was not synthesized, ${describeProblem(problem)}`);
-        throw problem;
-      });
     const wanted = () => tasks.includes(task) && task.chapters.includes(chapter) &&
       !task.recheckHeld?.includes(chapter) && (deletionEpochs.get(key) ?? 0) === epoch;
+    // A pause withdraws demand up to dispatch. Keep replies already out,
+    // including a shared request another caller still needs (#594).
+    const canSend = () => wanted() && (task.state === 'downloading' || task.state === 'preparing') &&
+      !pausing.isPaused(task, chapter);
+    const clip = await synthesize(task.document, task.voice, speech, settings, { atOnce: atOnce(task.voice) }, canSend)
+      .catch((problem: unknown) => {
+        if (!(problem instanceof SupersededClip))
+          debugLog("download", `${shortId(task.document)} chapter ${chapter}: a sentence was not synthesized, ${describeProblem(problem)}`);
+        throw problem;
+      });
     if (!wanted()) return;
     if (!(await (await offlineRepository()).saveClip(task.document, task.voice, speech, clip, wanted))) return;
     await refresh(task.document, true);
