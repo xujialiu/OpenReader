@@ -45,9 +45,9 @@ import {
   type NarrationPlan,
   type OfflineVoice,
 } from "./model";
-import { readPdfPlan } from './pdf-plan';
+import { readPdfPlan, retainPdfChapterIds } from './pdf-plan';
 import { createScheduler, PreparationInterrupted } from "./scheduler";
-import { chaptersBySection, remapTask, sameSpine, sectionOnly } from './plan-upgrade';
+import { chaptersBySection, remapTask, retirePdfChapters, sameSpine, sectionOnly } from './plan-upgrade';
 import type { CommitRemoval, OfflineRepository } from './repository';
 import * as pausing from "./pausing";
 import { finishSelection, selectionComplete } from './completion';
@@ -720,6 +720,9 @@ const scheduler = createScheduler({
     ),
   prepare: async (task, chapter) => {
     await prepareChapter(task.document, chapter, task);
+    // Rechecking a PDF can retire this destination. The scheduler tests
+    // membership again before loading any text.
+    if (!task.chapters.includes(chapter.id)) return chapter;
     return planOf(task.document)!.chapters.find((c) => c.id === chapter.id)!;
   },
   fetch: async (task, text, chapter) => {
@@ -731,15 +734,31 @@ const scheduler = createScheduler({
     ]);
     const epoch = deletionEpochs.get(key) ?? 0;
     const speech = downloadSpeech(text, settings);
-    const clip = await synthesize(task.document, task.voice, speech, settings, { atOnce: atOnce(task.voice) })
-      .catch((problem: unknown) => {
-        debugLog("download", `${shortId(task.document)} chapter ${chapter}: a sentence was not synthesized, ${describeProblem(problem)}`);
-        throw problem;
-      });
     const wanted = () => tasks.includes(task) && task.chapters.includes(chapter) &&
       !task.recheckHeld?.includes(chapter) && (deletionEpochs.get(key) ?? 0) === epoch;
-    if (!wanted()) return;
-    if (!(await (await offlineRepository()).saveClip(task.document, task.voice, speech, clip, wanted))) return;
+    // A pause withdraws demand up to dispatch. Keep replies already out,
+    // including a shared request another caller still needs (#594).
+    const canSend = () => wanted() && (task.state === 'downloading' || task.state === 'preparing') &&
+      !pausing.isPaused(task, chapter);
+    const clip = await synthesize(task.document, task.voice, speech, settings, { atOnce: atOnce(task.voice) }, canSend)
+      .catch((problem: unknown) => {
+        if (!(problem instanceof SupersededClip))
+          debugLog("download", `${shortId(task.document)} chapter ${chapter}: a sentence was not synthesized, ${describeProblem(problem)}`);
+        throw problem;
+      });
+    const repository = await offlineRepository();
+    if (!wanted() || !(await repository.saveClip(task.document, task.voice, speech, clip, wanted))) {
+      // A PDF sentence can span several selected pages. If its first page
+      // went away during synthesis or the file write, another page can
+      // still own the paid reply. Even a Recheck hold forbids only new
+      // requests. Only a cancellation needs this lookup.
+      const plan = planOf(task.document);
+      if (!plan || !isPdfPlan(plan) || !tasks.includes(task)) return;
+      const owners = await repository.catalog.chaptersForClip(documentKey(task.document), audioKey(speech));
+      const retained = () => tasks.includes(task) && owners.some(id =>
+        id !== chapter && ownedChapters(task).includes(id));
+      if (!retained() || !(await repository.saveClip(task.document, task.voice, speech, clip, retained))) return;
+    }
     await refresh(task.document, true);
   },
   wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -1564,14 +1583,22 @@ export async function removeOtherVoiceDownloads(document: string, keep: OfflineV
   await (await offlineRepository()).removeOtherVoices(document, keep, () => refresh(document), commit);
   kick();
 }
+function detachPlanJobs(document: string) {
+  planJobs.delete(document);
+  pdfJobs.delete(document);
+  indexing.delete(document);
+}
 export async function removeDownloads(document: string): Promise<void> {
   const commit = await retireDownloads(document);
+  // Invalidate work already pending and any lookup begun during removal.
+  // A subsequent request must not join the old extraction.
+  detachPlanJobs(document);
   await (await offlineRepository()).removeDocument(document, () => {
     plans.delete(document);
+    detachPlanJobs(document);
     inventories.delete(document);
     savedVoiceSnapshots.delete(document);
     retainedFallback.delete(document);
-    indexing.delete(document);
     emit();
   }, commit);
   kick();
@@ -1583,18 +1610,32 @@ const pdfJobs = new Map<string, Promise<NarrationPlan>>();
 function preparePdf(document: string, previous?: NarrationPlan): Promise<NarrationPlan> {
   const pending = pdfJobs.get(document);
   if (pending) return pending;
-  const job = (async () => {
+  const currentJob = (): boolean => pdfJobs.get(document) === job;
+  const job: Promise<NarrationPlan> = (async () => {
     const id = asDocumentId(document);
     if (!id) throw new Error('Invalid document identity.');
     const repository = await offlineRepository();
     const next = await readPdfPlan(id);
-    if (previous && !foreground) throw new PreparationInterrupted();
+    if (!currentJob() || (previous && !foreground)) throw new PreparationInterrupted();
+    if (previous) retainPdfChapterIds(previous, next);
     const current = settings;
-    await repository.saveSection(document, 0, next.chapters, text => audioKey(downloadSpeech(text, current)),
-      { sections: next.sections, replacing: !!previous });
+    const kept = new Set(next.chapters.map(c => c.id));
+    const ids = previous?.chapters.map(c => c.id).filter(id => !kept.has(id));
+    const retired = ids?.length ? { taskDocument: document, ids } : undefined;
+    const save = () => repository.saveSection(document, 0, next.chapters, text => audioKey(downloadSpeech(text, current)),
+      { sections: next.sections, replacing: !!previous, retired, current: currentJob });
+    if (retired) {
+      // No task save may reintroduce the old IDs after the layout commits.
+      await withTaskState(async () => {
+        await save();
+        if (currentJob()) retirePdfChapters(tasks, document, retired.ids);
+      });
+    } else await save();
+    if (!currentJob()) throw new PreparationInterrupted();
     if (speechKeying(settings) !== speechKeying(current)) void ensureSpeechKeys(true);
     await refreshRecheckHolds(document);
     const plan = await repository.plan(document);
+    if (!currentJob()) throw new PreparationInterrupted();
     if (!plan || !isPdfPlan(plan)) throw new Error('PDF Download was removed.');
     plans.set(document, plan);
     for (const item of progressVoices.values()) if (item.document === document)
@@ -1603,7 +1644,7 @@ function preparePdf(document: string, previous?: NarrationPlan): Promise<Narrati
     return plan;
   })();
   pdfJobs.set(document, job);
-  void job.finally(() => pdfJobs.delete(document)).catch(() => {});
+  void job.finally(() => { if (currentJob()) pdfJobs.delete(document); }).catch(() => {});
   return job;
 }
 function epubPlan(document: string): NarrationPlan {
@@ -1705,12 +1746,14 @@ async function loadPlan(
 ): Promise<NarrationPlan | null> {
   if (plans.has(document)) return plans.get(document)!;
   if (!planJobs.has(document)) {
-    const job = (async () => {
+    const currentJob = (): boolean => planJobs.get(document) === job;
+    const job: Promise<NarrationPlan | null> = (async () => {
       // An explicit retry of a retained plan waits for deletions that took
       // their ownership decisions under the old IDs.
       if (retainedFallback.delete(document)) await chapterDeletion;
       const repository = await offlineRepository();
       let plan = await repository.plan(document);
+      if (!currentJob()) return null;
       // The saved PDF section is authoritative on cold launch. A new
       // Download uses the Library's format, never an EPUB navigation probe.
       const requested = title !== undefined || indexing.get(document)?.state === 'preparing';
@@ -1742,7 +1785,7 @@ async function loadPlan(
       return plan;
     })();
     planJobs.set(document, job);
-    void job.finally(() => planJobs.delete(document)).catch(() => {});
+    void job.finally(() => { if (currentJob()) planJobs.delete(document); }).catch(() => {});
   }
   return planJobs.get(document)!;
 }
@@ -1756,20 +1799,24 @@ export function requestPlan(document: string, title: string): void {
       tasks.some(t => t.document === document && pausing.GOES_ON.includes(t.state))) return;
     plans.delete(document);
   } else if (held && !held.chapters.some(c => c.recheck)) return;
-  indexing.set(document, { title, state: "preparing", count: 0 });
+  const request = { title, state: "preparing", count: 0 } as const;
+  indexing.set(document, request);
   emit();
   void loadPlan(document, title).then(plan => {
+    if (indexing.get(document) !== request) return null;
     // Even an entirely silent PDF or a plan opened without saving any Clips
     // can acquire selectable text. Background Recheck only visits saved audio.
     if (plan && isPdfPlan(plan) && plan.chapters.some(c => c.recheck)) return preparePdf(document, plan);
     return plan;
   }).then(
     () => {
+      if (indexing.get(document) !== request) return;
       indexing.delete(document);
       emit();
       kick();
     },
     (error) => {
+      if (indexing.get(document) !== request) return;
       indexing.set(document, {
         title,
         state: "failed",

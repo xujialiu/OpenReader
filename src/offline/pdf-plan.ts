@@ -15,25 +15,59 @@ export async function readPdfPlan(id: DocumentId): Promise<NarrationPlan> {
   return pdfPlan(await loadPdf(id), pdfRanges);
 }
 
-function chapter(fragment: string, title: string, parents: string[] = []): Chapter {
+type Ancestor = { id: string; depth: number };
+
+function chapter(fragment: string, title: string, parents: Ancestor[] = []): Chapter {
   return {
-    id: `pdf:${fragment || 'front'}`, title, depth: parents.length, parent: parents.at(-1) ?? null,
+    id: `pdf:${fragment || 'front'}`, title, depth: parents.length, parent: parents.at(-1)?.id ?? null,
     section: 0, fragment, texts: [], prepared: true,
   };
 }
 
+/** The native outline now trims NUL padding (#650). Dropping an all-padding
+ * title shifts every following Contents fragment. Keep the Download IDs the
+ * earlier selection and Recheck holds refer to, even across later Rechecks.
+ * Silent destinations still occupy their original ordinal in Contents. */
+export function retainPdfChapterIds(previous: NarrationPlan, next: NarrationPlan): void {
+  const prior = new Map<string, { id: string; title: string }>();
+  let removed = 0;
+  for (const { id, fragment, title } of previous.chapters) {
+    if (!fragment?.startsWith('h')) continue;
+    const visible = title.replace(/^[\s\u0000]+|[\s\u0000]+$/gu, '');
+    if (!visible) { removed++; continue; }
+    prior.set('h' + (Number(fragment.slice(1)) - removed), { id, title: visible });
+  }
+  const reserved = new Set(previous.chapters.map(c => c.id));
+  const ids = new Map<string, string>();
+  for (const row of next.chapters) {
+    if (!row.fragment?.startsWith('h')) continue;
+    const old = prior.get(row.fragment);
+    let id = row.id;
+    if (old?.title === row.title) id = old.id;
+    else {
+      // A newly spoken heading must never inherit another row's permission.
+      while (reserved.has(id)) id += '-new';
+    }
+    ids.set(row.id, id);
+    row.id = id;
+    if (row.parent) row.parent = ids.get(row.parent)!;
+  }
+}
+
 function contents(layout: PdfLayout) {
-  const parents: string[] = [];
+  const parents: Ancestor[] = [];
   const entries: { block: number; page: number; row: Chapter }[] = [];
   layout.source.outline.forEach(({ title, page, depth }, i) => {
-    parents.length = Math.min(parents.length, depth);
+    // Source levels can be missing or silent. Two siblings still have
+    // equal source depth even when their surviving parent is higher up.
+    while (parents.length && parents[parents.length - 1].depth >= depth) parents.pop();
     const fragment = `h${i}`;
     if (layout.silentHeadings?.has(fragment)) return;
     const block = layout.anchors.get(fragment);
     if (!title.trim() || !layout.source.pages[page] || block === undefined || !layout.blocks[block]) return;
     const row = chapter(fragment, title.trim(), parents);
     entries.push({ block, page, row });
-    parents.push(row.id);
+    parents.push({ id: row.id, depth });
   });
   return entries;
 }
