@@ -46,29 +46,64 @@ export interface TableRegion {
   description: Line[];
 }
 
+// Rotated rows run bottom-to-top. Repeated starts in separate rows
+// distinguish an aligned text grid from paragraphs of vertical prose.
+function alignedRows(cells: Line[], tolerance: number) {
+  const columns = new Map<number, Set<number>>();
+  const rows = new Set<number>();
+  for (let i = 0; i < cells.length; i++) {
+    const cell = cells[i];
+    if (i && Math.abs(cell.x - cells[i - 1].x) < tolerance / 2) rows.add(Math.round(cell.x / tolerance));
+    const key = Math.round((cell.y + cell.height) / tolerance);
+    const matches = columns.get(key) ?? new Set<number>();
+    matches.add(Math.round(cell.x / tolerance));
+    columns.set(key, matches);
+  }
+  return rows.size >= 3 && [...columns.values()].filter(matches => matches.size >= 3).length >= 2;
+}
+
 export function sidewaysTables(lines: Line[]): TableRegion[] {
   const vertical = lines.filter(l => l.width > 0 && l.height >= 2 * l.width)
     .sort((a, b) => a.x - b.x || b.y - a.y);
   const regions: TableRegion[] = [];
-  for (let i = 0; i < vertical.length; i++) {
-    const anchor = vertical[i];
-    if (!tableLabel(anchor.text)) continue;
-    // The caption and the grid run bottom-to-top along the page. The
-    // last line in the grid can be separated from the next rotated label.
-    const cells: Line[] = [];
-    const description: Line[] = [];
-    for (let j = i + 1; j < vertical.length; j++) {
-      const line = vertical[j];
-      if (line.x - vertical[j - 1].x > 4 * anchor.width || CAPTION.test(line.text)) break;
-      const offset = line.x - anchor.x;
-      const continuation = offset < anchor.width * 1.6 && !cells.length &&
-        anchor.text.length <= 12 && line.text.length > 30 && !/\d[.,]\d/u.test(line.text);
-      if (offset < anchor.width / 2 || continuation) description.push(line);
-      else cells.push(line);
-    }
-    if (cells.length >= 4 && cells.filter(l => /\d[.,]\d/u.test(l.text)).length >= 2) {
+  const claimed = new Set<Line>();
+  for (const [i, anchor] of vertical.entries()) {
+    if (claimed.has(anchor) || !(tableLabel(anchor.text) ||
+        /^table\s*\d+[a-z]?\s+(?:[–—-]|\(continued\))/iu.test(anchor.text))) continue;
+    for (const step of [1, -1]) {
+      const cells: Line[] = [], description: Line[] = [];
+      for (let j = i + step; j >= 0 && j < vertical.length; j += step) {
+        const line = vertical[j];
+        if (claimed.has(line) || Math.abs(line.x - vertical[j - step].x) > 4 * anchor.width ||
+            CAPTION.test(line.text)) break;
+        const offset = Math.abs(line.x - anchor.x);
+        const continuation = step === 1 && !description.length && !cells.length && offset < anchor.width * 2 &&
+          anchor.text.length <= 12 && line.text.length > 30 && !/\d[.,]\d/u.test(line.text) &&
+          (offset < anchor.width * 1.6 || line.width > anchor.width);
+        if (offset < anchor.width / 2 || continuation) description.push(line);
+        else cells.push(line);
+      }
+      if (cells.length < 4) continue;
+      if (step === -1) cells.reverse();
+      if (cells.filter(l => /\d[.,]\d/u.test(l.text)).length < 2 && !alignedRows(cells, anchor.width)) continue;
+      // A single letter or digit may be wider than it is tall. Include
+      // it only within the established band and at the grid's type size.
+      const left = cells[0].x, right = cells[cells.length - 1].x;
+      const top = cells.reduce((y, l) => Math.min(y, l.y), Infinity);
+      const bottom = cells.reduce((y, l) => Math.max(y, l.y + l.height), -Infinity);
+      const candidates = lines.filter(l => !claimed.has(l) && l.x >= left && l.x <= right &&
+        l.height < 2 * l.width && l.width > 0 && l.width < anchor.width * 1.6 && l.text.length <= 6);
+      const short = candidates.filter(l =>
+        (middle(l) >= top - anchor.width * 2 && middle(l) <= bottom + anchor.width * 2) ||
+        candidates.some(other => Math.abs(other.x - l.x) > anchor.width &&
+          Math.abs(other.y + other.height - l.y - l.height) < anchor.width));
+      if (short.length) {
+        cells.push(...short);
+        cells.sort((a, b) => a.x - b.x || b.y - a.y);
+      }
+      for (const line of [anchor, ...description, ...cells]) claimed.add(line);
       regions.push({ anchor, cells, description });
-      i += cells.length + description.length;
+      break;
     }
   }
   return regions;
@@ -168,8 +203,10 @@ function belowCaption(rows: Line[][], index: number, title: Line, width: number)
       last = cells.length + row.length;
       lastRow = i;
     } else if (previous.length && row.length === 1 &&
-        previous.slice(1).some(l => Math.abs(l.x - first.x) < title.height)) {
-      // Wrapped cells retain the data column's margin.
+        (previous.slice(1).some(l => Math.abs(l.x - first.x) < title.height * 1.4) ||
+          (/^\d+\.\s/u.test(previous[0].text) && first.x > previous[0].x &&
+            first.x - previous[0].x < title.height * 1.4 && first.x + first.width < previous[1].x))) {
+      // A wrapped cell can have a hanging indent in either column.
       if (support >= 2) {
         last = cells.length + 1;
         lastRow = i;
@@ -184,6 +221,7 @@ function belowCaption(rows: Line[][], index: number, title: Line, width: number)
   // explicit note syntax and stop at a new line of ordinary prose.
   let prior = cells[last - 1];
   let continuation = false;
+  let credit = false;
   for (let i = lastRow + 1; i < rows.length; i++) {
     const row = rows[i].filter(inside);
     if (!row.length) continue;
@@ -192,7 +230,16 @@ function belowCaption(rows: Line[][], index: number, title: Line, width: number)
         line.y - prior.y > Math.max(prior.height, title.height) * 2.6 ||
         Math.abs(line.x - title.x) > title.height * 2) break;
     const key = /^(?:[*†‡§¶]|[A-Za-z]{2,8}\s*=|[A-Z]{2,8}, [a-z].*;|Boldface values |Data are (?:mean|median))/u;
-    if (!key.test(line.text) && !(continuation && /^\p{Ll}/u.test(line.text))) break;
+    // A short note can share the small type and leading of a source
+    // attribution immediately beneath it, including a hanging indent.
+    const next = rows[i + 1]?.find(inside);
+    if (credit && /[.!?]$/u.test(prior.text) && line.x < title.x + title.height * 0.5 &&
+        !/^adapted from\b/iu.test(line.text)) break;
+    if (!credit && (/^adapted from\b/iu.test(line.text) ||
+        (next && /^adapted from\b/iu.test(next.text) && next.y - line.y < title.height * 1.5))) credit = true;
+    if (credit) {
+      if (line.height > title.height * 1.1 || line.y - prior.y > title.height * 1.8) break;
+    } else if (!key.test(line.text) && !(continuation && /^\p{Ll}/u.test(line.text))) break;
     continuation = !/[.!?。]$/u.test(line.text);
     cells.push(line);
     prior = line;
