@@ -511,7 +511,7 @@ export function withoutFootnotes(lines: Line[], page: PdfPage, body: number): Li
 
 const REFERENCES = /^(?:\d+\.?\s*)?(?:references|bibliography|literature cited|works cited|参考文献|參考文獻)\s*[:：]?$/iu;
 const ENTRY = /^(?:\[\d+\]|\d+[.)、]\s*|\p{Lu}[\p{L}'’-]+,\s*\p{Lu})|(?:18|19|20)\d\d|doi:|https?:\/\//u;
-const AFTER_REFERENCES = /^(?:appendi(?:x|ces)|acknowledg(?:e)?ments?|supplement(?:ary)?|index|chapter)\b|^(?:附录|附錄|致谢|致謝)/iu;
+const AFTER_REFERENCES = /^(?:appendi(?:x|ces)|acknowledg(?:e)?ments?|supplement(?:ary)?|chapter)\b|^index\s*[:.]?$|^(?:附录|附錄|致谢|致謝)/iu;
 
 // A reference title can contain a section word in a separate range.
 // A tall glyph can also inflate one box despite regular line spacing.
@@ -586,7 +586,7 @@ export function bibliography(source: PdfSource) {
       const section = heading && (!withinEntry(line, source.pages[line.page], previous, following) ||
         source.outline.some(o => o.page === line.page && o.title.trim().toLowerCase() === line.text.toLowerCase()));
       if (section || AFTER_REFERENCES.test(line.text) || startsBiography(line, previous, following) ||
-          /^(?:conflicts? of interest\s*:|©\s*\d{4}\s+by the authors\b)/iu.test(line.text) ||
+          /^(?:conflicts? of interest\s*:|©\s*\d{4}\s+by the authors\b|publisher['’]s\s*note)/iu.test(line.text) ||
           /^(?:fig(?:ure)?\.?|plate|table)\s*[a-z]?\d+[.:]?$/iu.test(line.text) ||
           (previous?.page !== line.page && opensWithQuote(line, source.pages[line.page]))) inside = false;
     }

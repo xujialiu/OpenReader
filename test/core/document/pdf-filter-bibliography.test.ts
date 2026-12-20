@@ -21,6 +21,19 @@ function references() {
 }
 
 describe('PDF bibliography boundaries (#646)', () => {
+  it.each(['index of coastal changes.', 'INDEX: a measure of wind.'])(
+    'keeps a wrapped citation beginning with %s and resumes at the standalone Index',
+    text => {
+      const p = page(['2. M. Bell (2012). A new', 122], [text, 133], ['3. Green, C. (2015). Tides.', 144],
+        ['Index', 174], ['Boats, 23.', 189]);
+      const q = page(['3. M. Rain (1986). Sea and sky.', 121], ['Publisher’snoteThe dates are approximate.', 150]);
+      const layout = buildPdfLayout({ pages: [references(), p, references(), q], outline: [] });
+      expect(layout.blocks.map(b => b.text).join(' ')).toBe(
+        'Index Boats, 23. Publisher’snoteThe dates are approximate.',
+      );
+    },
+  );
+
   it('keeps a split title on its reference baseline, and restarts at an actual heading', () => {
     const p = page(
       ['2. E. Hyde, 1994. A History of Printing.', 102],
