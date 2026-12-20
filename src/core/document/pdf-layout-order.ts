@@ -72,6 +72,14 @@ function gutter(lines: Line[], width: number): number | undefined {
   // over scattered byline fragments and short cells in a selectable table.
   const long = starts.filter(line => line.width >= width * 0.15);
   const margin = dominantMargin(long.length >= 2 ? long : starts, width);
+  // An indented text block can have a few isolated headings in the
+  // left margin. A sidebar needs consecutive lines of its own.
+  if (margin < width * 0.4 &&
+      lines.filter(l => l.width > width * 0.5 && Math.abs(l.x - margin) < width * 0.04).length >= 3) {
+    const side = left.filter(l => l.x + l.width < margin && l.width >= width * 0.05);
+    if (!side.some((l, i) => i > 0 && middle(l) > middle(side[i - 1]) + l.height * 0.5 &&
+        middle(l) - middle(side[i - 1]) < l.height * 2.2)) return;
+  }
   let best = margin;
   // Some bibliographies hang bare numbers beside their entries. Require
   // repeated labels on the same baseline as text at the established edge.
@@ -161,6 +169,28 @@ export function readingOrder(lines: Line[], width: number, table?: Set<Line>): L
 }
 
 function orderColumns(lines: Line[], width: number, table?: Set<Line>): Line[] {
+  // A bibliography can restart both columns below a clear gap even if
+  // their margins don't change. The right column may begin a fraction
+  // of a line above the heading on the left.
+  const heading = lines.findIndex(l => l.x < width * 0.25 && /^(?:references|bibliography)$/iu.test(l.text));
+  if (heading > 0) {
+    const title = lines[heading];
+    let start = heading;
+    while (start && middle(title) - middle(lines[start - 1]) < title.height * 0.65) start--;
+    const prev = lines[start - 1];
+    if (prev && middle(title) - middle(prev) > (prev.height + title.height) * 1.2) {
+      const below = lines.slice(start).filter(l => l !== title);
+      const columns = below.filter(l => l.height < prev.height && l.width > width * 0.2);
+      if (columns.filter(l => l.x + l.width <= width * 0.51).length >= 2 &&
+          columns.filter(l => l.x >= width * 0.49).length >= 2) {
+        return [...orderBands(lines.slice(0, start), width, table), title, ...orderBands(below, width, table)];
+      }
+    }
+  }
+  return orderBands(lines, width, table);
+}
+
+function orderBands(lines: Line[], width: number, table?: Set<Line>): Line[] {
   // A paper may switch from a narrow author column to two equal text
   // columns below the abstract. Re-estimate only across a clear gap.
   const bands: Line[][] = [];

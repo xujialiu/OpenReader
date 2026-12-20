@@ -61,6 +61,65 @@ describe('Printed PDF line fragments (#644)', () => {
   });
 });
 
+describe('Marginal headings above a two-column bibliography (#651)', () => {
+  const entries: Row[] = [
+    ['1. The valley. 2012.', 50, 260, 192, 8], ['4. The canal. 2017.', 262, 260, 192, 8],
+    ['2. The gorge. 2013.', 50, 270, 192, 8], ['5. The hill. 2018.', 262, 270, 192, 8],
+    ['3. The field. 2014.', 50, 280, 192, 8], ['6. The lake. 2019.', 262, 280, 192, 8],
+  ];
+
+  function checkSection(body: Row[], order: number[], rightStartsEarly = false) {
+    const lower = entries.slice();
+    if (rightStartsEarly) lower.splice(1, 0, ['A continuation.', 272, 237, 182, 8]);
+    const rows: Row[] = [...body, ['References', 50, 240, 64, 11], ...lower];
+    const source = paper(rows, 505);
+    const layout = buildPdfLayout(source);
+    const ids = (ranges: { start: number }[]) =>
+      ranges.map(r => source.pages[0].lines.findIndex(line => line.start === r.start));
+    const refs = rightStartsEarly ? [0, 3, 5, 1, 2, 4, 6] : [0, 2, 4, 1, 3, 5];
+    expect(ids(selectionOrder(source)[0])).toEqual([
+      ...order, body.length, ...refs.map(i => body.length + 1 + i),
+    ]);
+    expect(ids(layout.runs.flat())).toEqual(order);
+  }
+
+  it('keeps left-margin headings between the indented paragraphs that surround them', () => {
+    checkSection([
+      ['An opening paragraph.', 159, 100, 295], ['Its last line.', 159, 112, 143],
+      ['Summary', 51, 140, 71], ['Our findings.', 159, 140, 295],
+      ['Acknowledgments', 51, 168, 89], ['A thank you.', 159, 190, 295],
+      ['Additional thanks.', 159, 202, 242], ['More thanks.', 159, 214, 120],
+    ], [0, 1, 2, 3, 4, 5, 6, 7]);
+  });
+
+  it('finishes both upper columns before a separate smaller bibliography with the same gutter', () => {
+    checkSection([
+      ['The research team.', 50, 180, 192], ['Additional data.', 262, 180, 192],
+      ['The work was local.', 50, 192, 192], ['The study area.', 262, 192, 192],
+      ['Thanks.', 50, 204, 92], ['The maps are public.', 262, 204, 172],
+    ], [0, 2, 4, 1, 3, 5], true);
+  });
+
+  it('retains a real overlapping stack in a narrow left sidebar', () => {
+    checkOrders([
+      ['Project notes.', 52, 110, 96], ['The river.', 166, 110, 390],
+      ['How to cite.', 52, 122, 90], ['A report.', 166, 122, 340],
+      ['First edition.', 52, 134, 96], ['A summary.', 166, 134, 390],
+    ], [0, 2, 4, 1, 3, 5], 505);
+  });
+
+  it('leaves a continuing right column alone when References starts within the left one', () => {
+    const source = paper([
+      ['The last result.', 50, 210, 192], ['Second entry continued.', 262, 210, 192, 8],
+      ['Further remarks.', 50, 222, 192], ['The journal.', 262, 220, 168, 8],
+      ['References', 50, 240, 64, 11], ['Another source.', 262, 232, 192, 8],
+      ...entries,
+    ], 505);
+    expect(selectionOrder(source)[0].map(r => source.pages[0].lines.findIndex(l => l.start === r.start)))
+      .toEqual([0, 2, 4, 6, 8, 10, 1, 3, 5, 7, 9, 11]);
+  });
+});
+
 describe('Hanging numbers in PDF Selection Order (#648)', () => {
   it('keeps unpunctuated labels at the start of the right column with their entries', () => {
     checkOrders([
