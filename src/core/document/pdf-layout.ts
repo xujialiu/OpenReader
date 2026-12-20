@@ -245,6 +245,75 @@ function documentSpellings(source: PdfSource): Set<string> {
   return spellings;
 }
 
+const FIGURE = /^(?:fig(?:ure)?\.?|plate)\s*[a-z]?\d/iu;
+
+function separated(a: Line, b: Line) {
+  const advance = b.y - a.y;
+  return advance > Math.max(a.height, b.height) * 2 ||
+    (a.column !== b.column && advance > Math.max(a.height, b.height) * 1.5);
+}
+
+function figureEnd(lines: Line[], start: number) {
+  let end = start + 1;
+  for (; end < lines.length; end++) {
+    const last = lines[end - 1], line = lines[end];
+    if (line.y < last.y - last.height || separated(last, line) || CAPTION.test(line.text)) break;
+    // A short final caption line can sit wholly inside the left column
+    // even when the label and the preceding lines span the page.
+    if (line.column !== lines[start].column && !endsMidSentence(last.text) &&
+        line.y - last.y > last.height * 1.5) break;
+  }
+  return endsMidSentence(lines[end - 1].text) ? start : end;
+}
+
+// Keep floats on their own physical page. A figure before an unfinished
+// paragraph is safe to move only if that paragraph begins here too.
+function placeCaptions(lines: Line[], previous?: ReadingLine, next?: Line) {
+  if (!lines.length) return;
+  const unfinished = previous && previous.page + 1 === lines[0].page && endsMidSentence(previous.text);
+  if (next && /^[a-z]{2}/u.test(next.text)) {
+    let caption = lines.length - 1;
+    while (caption > 0 && !FIGURE.test(lines[caption].text)) caption--;
+    // The illustration can be a single object placeholder before its
+    // caption. Measure the gap to the nearest actual text.
+    const figure = lines[caption - 1]?.text === '\ufffc' ? caption - 1 : caption;
+    if (figure > 0 && separated(lines[figure - 1], lines[caption]) &&
+        endsMidSentence(lines[figure - 1].text) && figureEnd(lines, caption) === lines.length) {
+      let start = figure - 1;
+      while (start) {
+        const a = lines[start - 1], b = lines[start];
+        if (separated(a, b) || a.column !== b.column || (!endsMidSentence(a.text) && b.x - a.x > b.height * 0.6)) break;
+        start--;
+      }
+      const startsHere = start ? separated(lines[start - 1], lines[start]) || !endsMidSentence(lines[start - 1].text) : !unfinished;
+      if (startsHere && /^[A-Z][a-z]/u.test(lines[start].text) &&
+          !lines.slice(start, figure).some(line => CAPTION.test(line.text))) {
+        const group = lines.splice(figure);
+        lines.splice(start, 0, ...group);
+        return;
+      }
+    }
+  }
+  if (!unfinished) return;
+  // A caption at the top of the next page can occupy several tightly
+  // spaced lines before a gap and a return to lowercase body text.
+  const label = lines[0].text === '\ufffc' ? 1 : 0;
+  if (!lines[label]) return;
+  const figure = FIGURE.test(lines[label].text);
+  const first = figure ? figureEnd(lines, label) : lines.findIndex(line => !/^table\s*\d/iu.test(line.text));
+  if (first <= 0 || first >= lines.length || !continuesSentence(lines[first].text)) return;
+  if (figure && (previous.role !== 'paragraph' || !/^[a-z]{2}/u.test(lines[first].text))) return;
+  let end = first;
+  while (end < lines.length && endsMidSentence(lines[end].text)) {
+    if (figure && lines[end + 1] && separated(lines[end], lines[end + 1])) break;
+    end++;
+  }
+  if (end < lines.length) {
+    const group = lines.splice(0, first);
+    lines.splice(end + 1 - first, 0, ...group);
+  }
+}
+
 /** Build the one Block sequence used by both Reading and Download (ADR 0103). */
 export function buildPdfLayout(source: PdfSource): PdfLayout {
   const anchors = new Map<string, number>();
@@ -258,26 +327,24 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
   const inMargin = runningMargins(source);
   const inBibliography = bibliography(source);
   const references = numberedReferences(source);
-  let previous: ReadingLine | undefined;
-  for (const [page, data] of source.pages.entries()) {
-    if (!data.text.trim()) continue;
+  function prepare(page: number) {
+    const data = source.pages[page];
+    if (!data?.text.trim()) return;
     const titles = new Set(outlines[page].values());
     const visible = pageLines(data, page).filter(line => !inMargin(line, data, titles));
     const lines = orderedLines(visible, data);
     const body = bodyHeight(lines, data);
-    const ordered = withoutFootnotes(lines, data, body);
+    return { titles, body, ordered: withoutFootnotes(lines, data, body) };
+  }
+  let previous: ReadingLine | undefined;
+  let pending = prepare(0);
+  for (const [page, data] of source.pages.entries()) {
+    const current = pending;
+    pending = prepare(page + 1);
+    if (!current) continue;
+    const { titles, body, ordered } = current;
     const margins = bodyMargins(ordered, body);
-    // A table floated to the top of a page can interrupt a sentence from
-    // the previous page. Read its caption after the continuation.
-    const first = ordered.findIndex(line => !/^table\s*\d/iu.test(line.text));
-    if (first > 0 && previous && endsMidSentence(previous.text) && continuesSentence(ordered[first].text)) {
-      let end = first;
-      while (end < ordered.length && endsMidSentence(ordered[end].text)) end++;
-      if (end < ordered.length) {
-        const captions = ordered.splice(0, first);
-        ordered.splice(end + 1 - first, 0, ...captions);
-      }
-    }
+    placeCaptions(ordered, previous, pending?.ordered[0]);
     const destinations: Destination[] = [];
     let nextTitleLine: Line | undefined;
     for (const [index, original] of ordered.entries()) {
