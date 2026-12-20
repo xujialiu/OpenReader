@@ -1,5 +1,32 @@
 import PDFKit
 
+// The view and the extractor open separate PDFDocuments. Inspect a touched
+// page once and keep just the source boundaries, never a copy of its text.
+private final class ReaderPdfText {
+  private static var key: UInt8 = 0
+  private let breaks: [Int]
+
+  private init(_ page: PDFPage) {
+    let analysis = PdfSpacing.analyze(page, text: page.string ?? "")
+    breaks = analysis?.insertions?.compactMap { $0.text.contains(" ") ? $0.at : nil } ?? []
+  }
+
+  static func on(_ page: PDFPage) -> ReaderPdfText {
+    if let saved = objc_getAssociatedObject(page, &key) as? ReaderPdfText { return saved }
+    let result = ReaderPdfText(page)
+    objc_setAssociatedObject(page, &key, result, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    return result
+  }
+
+  func word(_ native: ReaderPdfRange, at offset: Int) -> ReaderPdfRange {
+    var start = native.start, end = native.end
+    for gap in breaks where start < gap && gap < end {
+      if gap <= offset { start = gap } else { end = gap }
+    }
+    return ReaderPdfRange(page: native.page, start: start, end: end)
+  }
+}
+
 struct ReaderPdfRange: Decodable, Equatable {
   let page: Int
   let start: Int
@@ -53,6 +80,11 @@ struct ReaderPdfRange: Decodable, Equatable {
   // characterIndex(at:) and characterBounds(at:) can count a surrogate pair
   // once. PDFSelection ranges, including the slices below, use NSString offsets.
   static func hit(on page: PDFPage, at point: CGPoint) -> (word: ReaderPdfRange, offset: Int)? {
+    guard let (word, offset) = nativeHit(on: page, at: point) else { return nil }
+    return (ReaderPdfText.on(page).word(word, at: offset), offset)
+  }
+
+  private static func nativeHit(on page: PDFPage, at point: CGPoint) -> (ReaderPdfRange, Int)? {
     let split = ReaderPdfSource.splitLines(on: page)
     for line in split {
       guard let offset = line.offset(at: point), let text = page.string,

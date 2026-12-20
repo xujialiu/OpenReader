@@ -92,4 +92,20 @@ describe.runIf(process.platform === 'darwin')('PDFKit point selections and Share
       expect(label[2]).toBeLessThan(20);
     }
   });
+
+  it('stops a long press at a recovered space but allows dragging across it (#692)', () => {
+    const { source, text, check } = open(pdf([
+      'BT /F 10 Tf 20 150 Td [(Red)-165(pine)-165(cone)] TJ 0 -30 Td (Greengrass) Tj ' +
+      '0 -30 Td (Don\\047t tell me. We\\222ll wait.) Tj ET',
+    ], '', fonts, [], 'Courier'));
+    const p = source.pages[0];
+    const pressed = check([[0, 23, 152], [0, 46, 152], [0, 77, 152], [0, 53, 122],
+      [0, 29, 92], [0, 119, 92]], [], [[0, 2]]);
+    expect(pressed.words.map(text)).toEqual(['Red', 'pine', 'cone', 'Greengrass', "Don't", 'We’ll']);
+    expect(text(pressed.selections[0])).toMatch(/^Red pine co/);
+    const [pine] = pressed.words[1];
+    expect(p.text.slice(pine.start, pine.end)).toBe('pine');
+    const shared = check([], [[pine]]);
+    expect(shared.annotations[0].bounds[0]).toBeCloseTo(shared.boxes[0][0][0]);
+  });
 });

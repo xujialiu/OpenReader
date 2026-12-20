@@ -36,14 +36,21 @@ export function selectionRanges(locator: string): PdfRange[] {
 }
 
 export function selectionText(source: PdfSource, ranges: readonly PdfRange[], original = false): string {
+  return excerpt(source, ranges, original ? 'original' : 'printed');
+}
+
+function excerpt(source: PdfSource, ranges: readonly PdfRange[], mode: 'original' | 'printed' | 'legacy'): string {
   const lines: string[] = [];
   for (const { page, start, end } of ranges) {
     const text = source.pages[page]?.text;
     if (!text || start < 0 || start >= end || end > text.length) return '';
     let part = text.slice(start, end);
-    if (!original) {
+    if (mode !== 'original') {
       for (const { at, text: extra } of (source.pages[page].insertions ?? []).slice().reverse()) {
         if (at > start && at < end) part = part.slice(0, at - start) + extra + part.slice(at - start);
+        // A recovered double letter and the following word break can
+        // share one offset. Only the letter belongs to the first word.
+        if (mode === 'printed' && at === end && extra.endsWith(' ')) part += extra.trimEnd();
       }
     }
     lines.push(part);
@@ -51,9 +58,10 @@ export function selectionText(source: PdfSource, ranges: readonly PdfRange[], or
   return lines.join('\n').trim();
 }
 
-// Marks made before spacing recovery store PDFKit's uncorrected excerpt.
+// Earlier marks stored the raw slice or just its interior insertions.
 export function matchesSelection(source: PdfSource, ranges: readonly PdfRange[], text: string) {
-  return selectionText(source, ranges) === text || selectionText(source, ranges, true) === text;
+  return selectionText(source, ranges) === text || selectionText(source, ranges, true) === text ||
+    excerpt(source, ranges, 'legacy') === text;
 }
 
 export function passageFor(layout: PdfLayout, ranges: readonly PdfRange[]): Passage | null {
