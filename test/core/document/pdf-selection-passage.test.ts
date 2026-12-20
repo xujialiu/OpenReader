@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import type { PdfSource } from '../../../src/core/document/pdf';
 import { buildPdfLayout } from '../../../src/core/document/pdf-layout';
-import { matchesSelection, selectionText } from '../../../src/core/document/pdf-passage';
+import { matchesSelection, measurePdfHighlight, passageFor, selectionRanges, selectionText } from '../../../src/core/document/pdf-passage';
 import { PdfReader } from '../../../src/renderer/pdf-reader';
 
 it('keeps the recovered final letter on the selected side of a printed gap (#692)', () => {
@@ -26,4 +26,27 @@ it('keeps the recovered final letter on the selected side of a printed gap (#692
   reader.event({ kind: 'selection', ranges: phrase, top: 20, bottom: 40 });
   expect(events.at(-1)).toMatchObject({ text: 'A small', multipleWords: true });
   reader.detach();
+});
+
+it('verifies both older PDF excerpts and exports the original slice when a ligature was a blank (#696)', () => {
+  const sheet = {
+    originalText: 'con nedair con nedair', text: 'conﬁnedair conﬁnedair', width: 300, height: 500, label: '1',
+    lines: [{ start: 0, end: 21, x: 50, y: 100, width: 105, height: 12 }],
+    insertions: [{ at: 7, text: ' ' }, { at: 18, text: ' ' }],
+  };
+  const source: PdfSource = { outline: [], pages: [sheet] };
+  const span = [{ page: 0, start: 11, end: 21 }];
+  expect(selectionText(source, span)).toBe('conﬁned air');
+  expect(selectionText(source, span, true)).toBe('con nedair');
+  expect(matchesSelection(source, span, 'con nedair')).toBe(true);
+  expect(matchesSelection(source, span, 'con ned air')).toBe(true);
+  expect(matchesSelection(source, span, 'conﬁned air')).toBe(true);
+  expect(matchesSelection(source, span, 'confined air')).toBe(false);
+  const layout = buildPdfLayout(source);
+  const passage = passageFor(layout, span)!;
+  const old = { ...passage, text: 'con ned air', id: 8, colour: 'pink' as const, hasNote: true };
+  const group = measurePdfHighlight(layout, passage, [old])!;
+  expect(group.members).toEqual([{ id: 8, cfi: old.cfi }]);
+  expect(selectionRanges(group.passage.cfi)).toEqual(span);
+  expect(group.passage.text).toBe('conﬁned air');
 });

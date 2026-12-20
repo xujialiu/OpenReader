@@ -42,11 +42,16 @@ export function selectionText(source: PdfSource, ranges: readonly PdfRange[], or
 function excerpt(source: PdfSource, ranges: readonly PdfRange[], mode: 'original' | 'printed' | 'legacy'): string {
   const lines: string[] = [];
   for (const { page, start, end } of ranges) {
-    const text = source.pages[page]?.text;
+    const sheet = source.pages[page];
+    if (!sheet) return '';
+    // Some PDFs supply a blank for a printed ligature. The verified
+    // replacement has the same length, but Share still sees PDFKit's text.
+    const text = mode !== 'printed' && 'originalText' in sheet && typeof sheet.originalText === 'string'
+      ? sheet.originalText : sheet.text;
     if (!text || start < 0 || start >= end || end > text.length) return '';
     let part = text.slice(start, end);
     if (mode !== 'original') {
-      for (const { at, text: extra } of (source.pages[page].insertions ?? []).slice().reverse()) {
+      for (const { at, text: extra } of (sheet.insertions ?? []).slice().reverse()) {
         if (at > start && at < end) part = part.slice(0, at - start) + extra + part.slice(at - start);
         // A recovered double letter and the following word break can
         // share one offset. Only the letter belongs to the first word.
