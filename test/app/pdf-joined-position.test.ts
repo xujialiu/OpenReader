@@ -79,6 +79,19 @@ it('does not count the following sentence twice when it supplies continuation co
   expect(resolve(page, saved(8, 'Then it ends.'))).toMatchObject(resumed);
 });
 
+it.each(['The gift was gone. When', 'The gift was gone when'])(
+  'checks the full number beyond the context limit for "%s…" (#682)', opening => {
+    const place = saved(0, opening + ' they got a key for Room 10');
+    // The 32-unit context ends at 10, in the middle of 107.
+    const ending = 'was gone. When they got a key for Room 107, they left.';
+    const changed = paper('The gift', ending);
+    expect(resolve(changed, place)).toMatchObject({ outcome: 'lost' });
+    expect(pdfReadingPercentage(changed, place)).toBeNull();
+    expect(resolve(paper('The gift', ending, place.anchor.exact), place))
+      .toMatchObject({ outcome: 'resumed', utterance: 2, agreement: 'exact', moved: 'text-disagreed' });
+  },
+);
+
 it('keeps older first-fragment positions and refuses a tied fallback', () => {
   const old = roundTrip(saved(2, 'The wind'));
   expect(resolve(winds, old)).toMatchObject({ ...resumed, moved: null });

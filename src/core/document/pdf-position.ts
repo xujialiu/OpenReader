@@ -1,5 +1,5 @@
 import type { Utterance } from '../segmenter';
-import { ANCHOR_CONTEXT, searchTextAnchor, type TextAnchor } from './anchor';
+import { searchTextAnchor, type TextAnchor } from './anchor';
 import { createLocator, readingPlaceAt, readLocator, type Place, type PlaceReader } from './position';
 
 /** The shared spec reserves "pdf" for a future cross-product dialect (ADR 0031).
@@ -24,8 +24,10 @@ function joinedText(utterance: Utterance, blocks: readonly PositionBlock[]) {
   for (const { block, start, end, textOffset } of utterance.spans) {
     if (blocks[block]?.text.slice(start, end) !== utterance.text.slice(textOffset, textOffset + end - start)) return null;
   }
+  // Only the stored anchor limits context. Truncating the searchable
+  // Block can make Room 10 look complete inside Room 107 (#682).
   return blocks[first.block].text.slice(0, first.start) + utterance.text
-    + blocks[last.block].text.slice(last.end, last.end + ANCHOR_CONTEXT);
+    + blocks[last.block].text.slice(last.end);
 }
 
 export function pdfReadingPlace(utterance: Utterance, blocks: readonly PositionBlock[]) {
