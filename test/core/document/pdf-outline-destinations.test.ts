@@ -54,3 +54,38 @@ describe('PDF outline destinations', () => {
     expect(destinations(targets(page, ['Overview', 'Overview', 'Overview']))).toEqual(Array(3).fill(first.start));
   });
 });
+
+describe('Numbered outline labels', () => {
+  it('uses the whole number and title even when a different column has the same height', () => {
+    const page = pageOf([
+      'The first column begins.', '3.14. Distant regions', 'The next survey starts.', 'The first column ends.',
+      'The second column begins.', '3.4. Distant regions', '3.5. Survey results', 'The next method follows.',
+    ]);
+    page.lines.forEach((line, i) => Object.assign(line, { x: i < 4 ? 40 : 320, y: 100 + (i % 4) * 18, width: 240 }));
+    const layout = targets(page, ['3.4 Distant regions', '3.5 Survey results'], [118, 136]);
+    expect(destinations(layout)).toEqual([page.lines[5].start, page.lines[6].start]);
+    expect(pdfPlan(layout, pdfRanges).chapters.slice(-2).map(row => row.texts.join(' ')))
+      .toEqual(['3.4. Distant regions', '3.5. Survey results The next method follows.']);
+  });
+
+  it('matches a separate number and tightly wrapped title while keeping original offsets', () => {
+    const page = pageOf(['A previous line.', '2.1', 'High‒altitude', 'flightand', 'navigation', 'The ascent begins.']);
+    Object.assign(page.lines[1], { width: 20 });
+    Object.assign(page.lines[2], { x: 80, y: 120, width: 320 });
+    page.lines[3].y = 134;
+    page.lines[4].y = 148;
+    const layout = targets(page, ['2.1 | High&#x2012;altitude flight and navigation'], [90]);
+    expect(destinations(layout)).toEqual([page.lines[1].start]);
+    const block = layout.anchors.get('h0')!;
+    expect(layout.blocks[block]).toMatchObject({ role: 'heading', text: '2.1 High‒altitude flightand navigation' });
+    expect(layout.runs[block].map(r => r.start)).toEqual(page.lines.slice(1, 5).map(l => l.start));
+    expect(layout.blocks[block + 1].text).toBe('The ascent begins.');
+  });
+
+  it('rejects a prefix inside prose, a different number and a title across a large gap', () => {
+    const page = pageOf(['First line.', '1.3. Wide fields attract birds.', '1.30. Wide fields', '1.3', 'Wide fields']);
+    const layout = targets(page, ['1.3 | Wide fields'], [90]);
+    expect(destinations(layout)).toEqual([0]);
+    expect(layout.blocks.some(b => b.role === 'heading')).toBe(false);
+  });
+});

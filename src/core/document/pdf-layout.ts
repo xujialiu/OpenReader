@@ -226,6 +226,49 @@ function append(layout: PdfLayout, line: ReadingLine, spellings: Set<string>, pr
 interface Destination {
   line: Line;
   block: number;
+  numbered?: string;
+}
+
+// Retain every component of the number. A final stop or vertical bar
+// before the title can appear in only one of the two text sources.
+function numberedKey(text: string) {
+  const parts = /^(\d+(?:\.\d+)*)\.?(?:\s*\|\s*|\s+)(.+)$/u.exec(text.toLowerCase());
+  if (!parts || !/\p{L}/u.test(parts[2])) return;
+  const words = parts[2].replace(/\s+/gu, '').replace(/&#x201[0-3];|[‐‑‒–]/gu, '-');
+  return parts[1] + ' ' + words;
+}
+
+function numberedHeadings(lines: Line[], titles: Set<string>) {
+  const keys = new Set<string>();
+  const starts = new Map<Line, string>();
+  const continuations = new Set<Line>();
+  for (const title of titles) {
+    const key = numberedKey(title);
+    if (key) keys.add(key);
+  }
+  if (!keys.size) return { starts, continuations };
+  const labels = [...keys];
+  for (const [i, first] of lines.entries()) {
+    if (!/^\d/u.test(first.text) || continuations.has(first)) continue;
+    // The number can be a separate fragment. Continue through tight
+    // wraps only while the printed prefix agrees with an outline label.
+    let text = first.text;
+    for (let j = i; j < lines.length; j++) {
+      if (j > i) {
+        const line = lines[j], previous = lines[j - 1];
+        if (line.column !== first.column || Math.abs(line.y - previous.y) > previous.height * 1.6) break;
+        text += ' ' + line.text;
+      }
+      const key = numberedKey(text);
+      if (j === i && !key) continue;
+      if (!key || !labels.some(label => label.startsWith(key))) break;
+      if (!keys.has(key)) continue;
+      starts.set(first, key);
+      for (let k = i + 1; k <= j; k++) continuations.add(lines[k]);
+      break;
+    }
+  }
+  return { starts, continuations };
 }
 
 function inlineTitle(text: string): string | undefined {
@@ -236,7 +279,7 @@ function outlineMatches(lines: Destination[], title: string): Destination[] {
   // Matching the actual heading distinguishes columns at the same height.
   const normalized = title.replace(/[‐‑]/gu, '-');
   const withoutNumber = normalized.replace(/^\d+\.\s+/u, '');
-  return lines.filter(({ line }, i) => {
+  const matches = lines.filter(({ line }, i) => {
     const text = line.text.toLowerCase();
     if (text === title || inlineTitle(text) === title) return true;
     const next = lines[i + 1];
@@ -244,6 +287,8 @@ function outlineMatches(lines: Destination[], title: string): Destination[] {
     const joined = titlePair(text, next.line.text.toLowerCase()).replace(/[‐‑]/gu, '-');
     return joined === normalized || joined === withoutNumber;
   });
+  const key = !matches.length && numberedKey(title);
+  return key ? lines.filter(line => line.numbered === key) : matches;
 }
 
 function nearestBlock(candidates: Destination[], y?: number): number | undefined {
@@ -414,6 +459,7 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
     const { titles, body, ordered } = current;
     const margins = bodyMargins(ordered, body);
     placeCaptions(ordered, previous, pending?.ordered[0]);
+    const numbered = numberedHeadings(ordered, titles);
     const destinations: Destination[] = [];
     let nextTitleLine: Line | undefined;
     for (const [index, original] of ordered.entries()) {
@@ -426,9 +472,10 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
         Math.abs(line.x + line.width - following.x - following.width) < body;
       const wrappedTitle = following && wrapsTitle(line, following, body, titles);
       const inline = inlineTitle(line.text.toLowerCase());
-      const titleContinuation = original === nextTitleLine;
+      const number = numbered.starts.get(original);
+      const titleContinuation = numbered.continuations.has(original) || (!number && original === nextTitleLine);
       nextTitleLine = wrappedTitle ? following : undefined;
-      const role = titleContinuation || wrappedTitle ? 'heading' : dropCap ? 'paragraph' : lineRole(line, body, titles, following);
+      const role = number || titleContinuation || wrappedTitle ? 'heading' : dropCap ? 'paragraph' : lineRole(line, body, titles, following);
       const section = role === 'heading' ||
         (body !== current.filterHeight && lineRole(original, current.filterHeight, titles) === 'heading');
       if (inBibliography(line, section, following)) {
@@ -469,7 +516,7 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
         next.x = following.x;
       }
       const block = append(layout, next, spellings, inline && titles.has(inline) ? undefined : previous);
-      destinations.push({ line: original, block });
+      destinations.push({ line: original, block, numbered: number });
       previous = next;
     }
     if (destinations.length) anchors.set('p' + page, destinations[0].block);
