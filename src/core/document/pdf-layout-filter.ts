@@ -153,6 +153,14 @@ function bookMargins(source: PdfSource) {
       group.push({ page: index, row, number: label.number });
       groups.set(key, group);
     }
+    // A repeated row label or a count can otherwise be lost to the
+    // running-head pass before selection has a chance to see the grid.
+    if (/\btable\s*\d/iu.test(page.text) && rows.some(r => r.length >= 2)) {
+      const all = physicalRows(pageLines(page, index));
+      const cells = new Set<Line>();
+      for (const i of all.keys()) measurementsAbove(all, i, cells);
+      if (cells.size) body.set(index, new Set([...body.get(index) ?? [], ...Array.from(cells, l => l.start)]));
+    }
   }
   const running = new Map<number, Set<number>>();
   for (const group of groups.values()) {
@@ -279,11 +287,38 @@ function numericGrid(rows: Line[][], caption: number, excluded: Set<Line>, step:
   }
 }
 
+// A narrower grid may sit above a full-width caption. Missing values
+// change the row lengths, but paired measurements keep a common margin.
+function measurementsAbove(rows: Line[][], caption: number, excluded: Set<Line>) {
+  const title = rows[caption][0];
+  if (!tableLabel(title.text) || !title.height) return;
+  let first = caption;
+  const values: Line[] = [];
+  for (let i = caption - 1; i >= 0; i--) {
+    const row = rows[i];
+    const above = rows[i - 1], below = rows[i + 1];
+    const group = row.length === 1 && above?.length > 1 && below.length > 1 &&
+      (above.length >= 3 || Math.abs(above[0].x - row[0].x) < title.height) &&
+      Math.abs(below[0].x - row[0].x) < title.height &&
+      row[0].y - above[0].y < title.height * 1.8;
+    if ((!group && row.length < 2) || below[0].y - row[0].y > title.height * 2.4 ||
+        row.some(l => l.text.length > 80 || CAPTION.test(l.text) ||
+          (/[.!?]$/u.test(l.text) && !(row.length >= 3 && l.text.length <= 5)))) break;
+    const value = row.slice(1).find(l => /^\d+(?:[.,]\d+)?\s*(?:±\s*\d|\(\d)/u.test(l.text));
+    if (value) values.push(value);
+    first = i;
+  }
+  values.sort((a, b) => a.x - b.x);
+  if (!values.some((l, i) => i >= 2 && l.x - values[i - 2].x < title.height)) return;
+  for (let i = first; i < caption; i++) for (const cell of rows[i]) excluded.add(cell);
+}
+
 // A caption plus consecutive rows of short cells is stronger evidence than
 // the numbers alone. This also covers tables of names and single counts.
 function captionedGrid(rows: Line[][], caption: number, excluded: Set<Line>) {
   const title = rows[caption][0];
   if (!tableLabel(title.text)) return;
+  measurementsAbove(rows, caption, excluded);
   numericGrid(rows, caption, excluded, 1);
   numericGrid(rows, caption, excluded, -1);
   let columns = 0;
