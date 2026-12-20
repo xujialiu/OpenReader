@@ -3,13 +3,16 @@ import type { PdfSource } from '../core/document/pdf';
 
 export function pdfNavigation(source: PdfSource): NavigationEntry[] {
   const entries: NavigationEntry[] = [];
-  const levels = [entries];
+  const parents: { depth: number; subitems: NavigationEntry[] }[] = [];
   source.outline.forEach(({ title, depth }, index) => {
-    levels.length = Math.min(levels.length, Math.max(1, depth + 1));
+    // PDFKit can omit an ancestor without a local destination. Siblings
+    // still have equal source depths, even across missing levels.
+    while (parents.length && parents.at(-1)!.depth >= depth) parents.pop();
     const subitems: NavigationEntry[] = [];
     const id = 'h' + index;
-    levels[levels.length - 1].push({ id, label: title, href: 'document.pdf#' + id, subitems });
-    levels.push(subitems);
+    const siblings = parents.at(-1)?.subitems ?? entries;
+    siblings.push({ id, label: title, href: 'document.pdf#' + id, subitems });
+    parents.push({ depth, subitems });
   });
   return entries;
 }

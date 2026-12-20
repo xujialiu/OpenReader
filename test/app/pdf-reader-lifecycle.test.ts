@@ -1,0 +1,331 @@
+import { createElement } from 'react';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_SETTINGS, type AppSettings } from '../../src/app/settings';
+import { useReading, type Reading } from '../../src/app/use-reading';
+import PdfView from '../../src/app/pdf-view';
+import { createLocator, readingPlaceAt, type DocumentId, type ReadingPlace } from '../../src/core/document';
+import type { PdfLayout } from '../../src/core/document/pdf';
+import { buildPdfLayout } from '../../src/core/document/pdf-layout';
+import { PdfReader, type PdfEvent } from '../../src/renderer/pdf-reader';
+
+const probe = vi.hoisted(() => ({
+  load: vi.fn<() => Promise<PdfLayout>>(),
+  read: vi.fn(() => 0),
+  starts: [] as number[],
+  cue: (_: number) => {},
+}));
+vi.mock('expo', () => ({ requireNativeView: () => 'NativePage' }));
+vi.mock('react-native', () => ({ useColorScheme: () => 'light' }));
+vi.mock('@epubjs-react-native/core', () => ({ useReader: () => ({ injectJavascript() {}, goToLocation() {}, changeTheme() {} }) }));
+vi.mock('../../src/app/pdf', () => ({
+  loadPdf: probe.load, readPdfPage: probe.read, keepPdfPage() {},
+  openPdfPageWriter: () => ({ save() {}, close() {} }),
+}));
+vi.mock('../../src/playback', async () => ({
+  ...(await vi.importActual<typeof import('../../src/playback/navigation')>('../../src/playback/navigation')),
+  createPlaybackEngine: ({ clock }: { clock: { onClip(cue: unknown): void } }) => {
+    let playing = false;
+    probe.cue = utterance => clock.onClip({ utterance, duration: 1, words: null, rate: 1 });
+    return {
+      load(_: unknown, from: number) { probe.starts.push(from); },
+      play() { playing = true; }, pause() { playing = false; },
+      seek() {}, stopAfter() {}, cancelVoiceSwitch() {}, dispose: async () => {},
+      snapshot: () => ({ playing, utterance: 0, rate: 1, queued: 0, fetching: 0 }),
+    };
+  },
+}));
+vi.mock('../../src/offline/runtime', () => ({
+  hasSavedVoice: () => false, inventoryReady: () => true,
+  offlineProvider: () => ({ capabilities: { wordTimestamps: false } }),
+}));
+vi.mock('../../src/now-playing', () => ({ lockScreenPosition() {}, restateNowPlaying() {} }));
+vi.mock('../../src/app/body-text-sizes', () => ({ readBodyTextSize: () => 16, writeBodyTextSize() {} }));
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+
+const id = ('sha256:' + 'c'.repeat(64)) as DocumentId;
+const settings: AppSettings = { ...DEFAULT_SETTINGS, provider: 'local', enabledProviders: ['local'], voice: 'test' };
+const layout = buildPdfLayout({
+  pages: ['First sentence.', '', 'Third page.', 'Another sentence begins', 'on the last page. More prose.', ''].map(text => ({
+    text, width: 500, height: 600, label: '', lines: text ?
+      [{ start: 0, end: text.length, x: 50, y: 80, width: 380, height: 12 }] : [],
+  })),
+  outline: [{ title: 'Later', depth: 0, page: 2 }],
+});
+
+let tree: ReactTestRenderer | undefined;
+afterEach(async () => {
+  await act(async () => { tree?.unmount(); });
+  tree = undefined;
+  probe.starts.length = 0;
+});
+
+async function mount(initial = 0, resume: ReadingPlace | null = null, doubleTapToChooseSentence = false) {
+  const pdf = new PdfReader();
+  const ready = vi.fn(), error = vi.fn(), onPage = vi.fn(), onSkip = vi.fn(), pointed = vi.fn();
+  const commands: { kind: string; page?: number; follow?: boolean }[] = [];
+  const view = { command: async (json: string) => { commands.push(JSON.parse(json)); } };
+  let resolve!: (layout: PdfLayout) => void;
+  probe.read.mockReturnValue(initial);
+  probe.load.mockReturnValue(new Promise(done => { resolve = done; }));
+  let reading!: Reading;
+  function Probe() {
+    reading = useReading({ ...settings, doubleTapToChooseSentence }, { hasKey: false, writtenAt: 0 }, resume, id,
+      undefined, undefined, undefined, pointed, undefined, pdf);
+    return createElement(PdfView, {
+      reader: pdf, id, uri: 'file:///sample.pdf', ready, error, onPage, onSkip,
+      opened: reading.opened, receive: reading.bridge.readerProps.onWebViewMessage,
+    });
+  }
+  await act(async () => { tree = create(createElement(Probe), { createNodeMock: () => view }); });
+  const native = tree!.root.find(node => !!node.props.onPdfEvent).props.onPdfEvent;
+  return {
+    ready, error, onPage, onSkip, pointed, commands,
+    event: (nativeEvent: PdfEvent) => act(async () => { native({ nativeEvent }); }),
+    load: () => act(async () => { resolve(layout); }),
+    press: (action: (reading: Reading) => void) => act(async () => { action(reading); }),
+    get status() { return reading.status; },
+  };
+}
+
+describe('PDF Reader and Reading', () => {
+  it('retains the page reached before text extraction', async () => {
+    const p = await mount(2);
+    await p.event({ kind: 'ready', page: 0 });
+    await p.event({ kind: 'browse' });
+    await p.event({ kind: 'page', page: 4 });
+    await p.load();
+    await p.press(r => r.play());
+    expect(probe.starts).toEqual([2]);
+    expect(p.commands.filter(c => c.kind === 'go')).toEqual([]);
+    expect(p.onPage).toHaveBeenLastCalledWith(4);
+  });
+
+  it('keeps a tap before text extraction', async () => {
+    const p = await mount();
+    await p.event({ kind: 'ready', page: 0 });
+    await p.event({ kind: 'page', page: 4 });
+    await p.event({ kind: 'tap', page: 4, offset: 20, x: 60, y: 84 });
+    await p.load();
+    expect(p.status.utterance).toBe(3);
+  });
+
+  it('does not replay a tap abandoned by a later drag', async () => {
+    const p = await mount();
+    await p.event({ kind: 'ready', page: 0 });
+    await p.event({ kind: 'tap', page: 0, offset: 4, x: 60, y: 84 });
+    await p.event({ kind: 'browse' });
+    await p.event({ kind: 'page', page: 2 });
+    await p.load();
+    expect(p.status.utterance).toBeNull();
+    expect(p.status.following).toBe(false);
+    expect(p.pointed).not.toHaveBeenCalled();
+  });
+
+  it('observes Double-tap timing even when taps wait for the same layout', async () => {
+    const p = await mount(0, null, true);
+    const now = vi.spyOn(performance, 'now');
+    try {
+      await p.event({ kind: 'ready', page: 0 });
+      now.mockReturnValue(100);
+      await p.event({ kind: 'tap', page: 0, offset: 2, x: 60, y: 84 });
+      now.mockReturnValue(3000);
+      await p.event({ kind: 'tap', page: 0, offset: 3, x: 60, y: 84 });
+      await p.load();
+      expect(p.status.utterance).toBeNull();
+      await p.event({ kind: 'tap', page: 0, offset: 4, x: 60, y: 84 });
+      expect(p.status.utterance).toBe(0);
+    } finally { now.mockRestore(); }
+  });
+
+  it('reopens the saved page once when text arrives first', async () => {
+    const p = await mount(4);
+    await p.load();
+    expect(p.ready).not.toHaveBeenCalled();
+    await p.event({ kind: 'ready', page: 0 });
+    await p.event({ kind: 'ready', page: 0 });
+    expect(p.ready).toHaveBeenCalledOnce();
+    expect(p.commands.filter(c => c.kind === 'go')).toEqual([{ kind: 'go', page: 4 }]);
+    await p.press(r => r.play());
+    expect(probe.starts).toEqual([2]);
+  });
+
+  it('gives the saved Reading Position precedence over the browsing page', async () => {
+    const block = layout.blocks[1];
+    const p = await mount(4, readingPlaceAt(createLocator('pdf', block.cfi), block.text, 0, block.text.length));
+    await p.event({ kind: 'ready', page: 0 });
+    await p.load();
+    expect(p.status.utterance).toBe(1);
+    await p.press(r => r.play());
+    expect(probe.starts).toEqual([1]);
+  });
+
+  it('ignores a late layout and native events after leaving', async () => {
+    const p = await mount();
+    await p.event({ kind: 'ready', page: 0 });
+    await act(async () => { tree!.unmount(); tree = undefined; });
+    await p.load();
+    await p.event({ kind: 'error', detail: 'Closed' });
+    await p.event({ kind: 'page', page: 4 });
+    expect(p.error).not.toHaveBeenCalled();
+    expect(p.ready).not.toHaveBeenCalled();
+    expect(p.onPage).not.toHaveBeenCalled();
+  });
+
+  it('resolves a saved sentence without undoing a more recent drag', async () => {
+    const block = layout.blocks[1];
+    const p = await mount(2, readingPlaceAt(createLocator('pdf', block.cfi), block.text, 0, block.text.length));
+    await p.event({ kind: 'ready', page: 0 });
+    await p.event({ kind: 'browse' });
+    await p.event({ kind: 'page', page: 4 });
+    await p.load();
+    expect(p.status.utterance).toBe(1);
+    expect(p.status.following).toBe(false);
+    expect(p.commands.at(-1)).toMatchObject({ kind: 'paint', follow: false });
+    await p.press(r => r.play());
+    expect(probe.starts).toEqual([1]);
+  });
+
+  it.each(['Contents', 'drag'])('keeps %s Browsing through a delayed first Clip', async action => {
+    const p = await mount();
+    await p.load();
+    await p.event({ kind: 'ready', page: 0 });
+    await p.press(r => r.play());
+    if (action === 'Contents') await p.press(r => r.bridge.browse(0, 'h0'));
+    else await p.event({ kind: 'browse' });
+    await p.event({ kind: 'page', page: 2 });
+    expect(p.status.following).toBe(false);
+    await p.press(() => probe.cue(0));
+    expect(p.status.following).toBe(false);
+    expect(p.status.utterance).toBe(0);
+    expect(p.commands.at(-1)).toMatchObject({ kind: 'paint', follow: false });
+    await p.press(r => r.returnToReading());
+    expect(p.status.following).toBe(true);
+    expect(p.commands.at(-1)).toMatchObject({ kind: 'paint', follow: true });
+  });
+
+  it('still follows on Play after Browsing and on an explicit tap', async () => {
+    const p = await mount();
+    await p.load();
+    await p.event({ kind: 'ready', page: 0 });
+    await p.press(r => r.bridge.browse(0, 'p2'));
+    await p.press(r => r.play());
+    await p.press(() => probe.cue(1));
+    expect(probe.starts).toEqual([1]);
+    expect(p.status.following).toBe(true);
+    await p.event({ kind: 'browse' });
+    await p.event({ kind: 'tap', page: 4, offset: 20, x: 60, y: 84 });
+    expect(p.status.utterance).toBe(3);
+    expect(p.status.following).toBe(true);
+  });
+
+  it('does not count readable pages as skipped when a tap supersedes the first Play', async () => {
+    const p = await mount();
+    await p.load();
+    await p.event({ kind: 'ready', page: 0 });
+    await p.press(r => r.play());
+    await p.event({ kind: 'tap', page: 4, offset: 20, x: 60, y: 84 });
+    await p.press(() => probe.cue(3));
+    expect(p.onSkip).not.toHaveBeenCalled();
+  });
+
+  it('does not announce a gap crossed by explicitly choosing the next sentence', async () => {
+    const p = await mount();
+    await p.load();
+    await p.event({ kind: 'ready', page: 0 });
+    await p.press(r => r.play());
+    await p.press(() => probe.cue(0));
+    await p.event({ kind: 'tap', page: 2, offset: 2, x: 60, y: 84 });
+    await p.press(() => probe.cue(1));
+    expect(p.onSkip).not.toHaveBeenCalled();
+  });
+
+  it.each([0, 1])('reports the unreadable page once from physical page index %i', async initial => {
+    const p = await mount(initial);
+    await p.load();
+    await p.event({ kind: 'ready', page: 0 });
+    await p.press(r => r.play());
+    expect(probe.starts).toEqual([initial]);
+    if (!initial) await p.press(() => probe.cue(0));
+    await p.press(() => probe.cue(1));
+    await p.press(() => probe.cue(1));
+    expect(p.onSkip.mock.calls).toEqual([[[1]]]);
+  });
+
+  it('does not wrap to the cover from a trailing empty page', async () => {
+    const p = await mount(5);
+    await p.load();
+    await p.event({ kind: 'ready', page: 0 });
+    await p.press(r => r.play());
+    expect(probe.starts).toEqual([]);
+    expect(p.status.note).toBe('No readable text from this page onward.');
+    await p.press(r => r.bridge.browse(0, 'p2'));
+    await p.press(r => r.play());
+    expect(probe.starts).toEqual([1]);
+  });
+
+  it('opens the latest Saved Highlight chosen during loading while keeping the saved sentence', async () => {
+    const block = layout.blocks[1];
+    const p = await mount(2, readingPlaceAt(createLocator('pdf', block.cfi), block.text, 0, block.text.length));
+    await p.press(r => r.bridge.browse(0, '', 'pdf-selection:1:0.0.5'));
+    await p.event({ kind: 'ready', page: 0 });
+    await p.press(r => r.bridge.browse(0, '', 'pdf-selection:1:4.18.22'));
+    await p.load();
+    expect(p.commands.filter(c => c.kind === 'go')).toEqual([
+      { kind: 'go', page: 4, ranges: [{ page: 4, start: 18, end: 22 }] },
+    ]);
+    expect(p.status.following).toBe(false);
+    expect(p.status.utterance).toBe(1);
+    await p.press(r => r.play());
+    expect(probe.starts).toEqual([1]);
+  });
+
+  it('lets a later drag supersede a pending Saved Highlight', async () => {
+    const p = await mount();
+    await p.press(r => r.bridge.browse(0, '', 'pdf-selection:1:4.18.22'));
+    await p.event({ kind: 'ready', page: 0 });
+    await p.event({ kind: 'browse' });
+    await p.event({ kind: 'page', page: 2 });
+    await p.load();
+    expect(p.status.following).toBe(false);
+    expect(p.commands.filter(c => c.kind === 'go')).toEqual([]);
+    await p.press(r => r.play());
+    expect(probe.starts).toEqual([1]);
+  });
+
+  const missing = readingPlaceAt(createLocator('pdf', 'pdf:1:2:0'), 'Missing text.', 0, 13);
+
+  it('uses the browsed page when there is no verifiable saved sentence', async () => {
+    const p = await mount(2, missing);
+    await p.load();
+    await p.event({ kind: 'ready', page: 0 });
+    await p.press(r => r.bridge.browse(0, 'p4'));
+    await p.press(r => r.play());
+    expect(probe.starts).toEqual([2]);
+    expect(p.status.resumeNeedsAttention).toBe(true);
+  });
+
+  it('keeps searching forward from the current page after a failed resume and an empty tail', async () => {
+    const p = await mount(5, missing);
+    await p.load();
+    await p.event({ kind: 'ready', page: 0 });
+    await p.press(r => r.play());
+    expect(probe.starts).toEqual([]);
+    expect(p.status.note).toBe('No readable text from this page onward.');
+    await p.press(r => r.bridge.browse(0, 'p1'));
+    await p.press(r => r.play());
+    expect(probe.starts).toEqual([1]);
+    expect(p.status.resumeNeedsAttention).toBe(true);
+  });
+
+  it('preserves an explicitly selected sentence after an unverified adoption', async () => {
+    const p = await mount();
+    await p.load();
+    await p.event({ kind: 'ready', page: 0 });
+    await p.event({ kind: 'tap', page: 2, offset: 3, x: 60, y: 84 });
+    await p.press(r => { r.resumeAt(missing); });
+    await p.press(r => r.bridge.browse(0, 'p4'));
+    await p.press(r => r.play());
+    expect(probe.starts).toEqual([1]);
+  });
+});

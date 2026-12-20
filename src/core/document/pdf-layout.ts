@@ -18,9 +18,15 @@ function centeredOver(line: Line, next: Line, body: number) {
   return Math.abs(line.x + line.width / 2 - next.x - next.width / 2) < body * 0.5;
 }
 
+// A heading can use a one-unit ligature where the outline uses letters.
+// Expand only for comparison. The printed text keeps its UTF-16 offsets.
+function headingText(text: string) {
+  return text.toLowerCase().replace(/[\ufb00-\ufb06]/gu, glyph => glyph.normalize('NFKC'));
+}
+
 function lineRole(line: Line, body: number, titles: Set<string>, next?: Line): ReadingLine['role'] {
   if (line.diagramCaption || CAPTION.test(line.text)) return 'other';
-  if (titles.has(line.text.toLowerCase()) || (body && !line.citations?.length && line.height > body * 1.35)) return 'heading';
+  if (titles.has(headingText(line.text)) || (body && !line.citations?.length && line.height > body * 1.35)) return 'heading';
   // A centered subheading can be only a point larger than body type.
   if (next && body && line.height > 1.05 * Math.max(body, next.height) && line.x - next.x > 2 * body &&
       next.y - line.y >= line.height * 1.35 && centeredOver(line, next, body) &&
@@ -36,7 +42,7 @@ function titlePair(first: string, second: string) {
 }
 
 function wrapsTitle(line: Line, next: Line, body: number, titles: Set<string>) {
-  const first = line.text.toLowerCase(), second = next.text.toLowerCase();
+  const first = headingText(line.text), second = headingText(next.text);
   if (titles.size) {
     const pair = titlePair(first, second);
     if (titles.has(pair) || titles.has(pair.replace(/[‐‑]/gu, '-'))) return true;
@@ -226,31 +232,117 @@ function append(layout: PdfLayout, line: ReadingLine, spellings: Set<string>, pr
 interface Destination {
   line: Line;
   block: number;
+  numbered?: string;
+}
+
+// Retain every component of the number. A final stop or vertical bar
+// before the title can appear in only one of the two text sources.
+function numberedKey(text: string) {
+  const parts = /^(\d+(?:\.\d+)*)\.?(?:\s*\|\s*|\s+)(.+)$/u.exec(headingText(text));
+  if (!parts || !/\p{L}/u.test(parts[2])) return;
+  const words = parts[2].replace(/\s+/gu, '').replace(/&#x201[0-3];|[‐‑‒–]/gu, '-');
+  return parts[1] + ' ' + words;
+}
+
+function numberedHeadings(lines: Line[], titles: Set<string>) {
+  const keys = new Set<string>();
+  const starts = new Map<Line, string>();
+  const continuations = new Set<Line>();
+  for (const title of titles) {
+    const key = numberedKey(title);
+    if (key) keys.add(key);
+  }
+  if (!keys.size) return { starts, continuations };
+  const labels = [...keys];
+  for (const [i, first] of lines.entries()) {
+    if (!/^\d/u.test(first.text) || continuations.has(first)) continue;
+    // The number can be a separate fragment. Continue through tight
+    // wraps only while the printed prefix agrees with an outline label.
+    let text = first.text;
+    for (let j = i; j < lines.length; j++) {
+      if (j > i) {
+        const line = lines[j], previous = lines[j - 1];
+        if (line.column !== first.column || Math.abs(line.y - previous.y) > previous.height * 1.6) break;
+        text += ' ' + line.text;
+      }
+      const key = numberedKey(text);
+      if (j === i && !key) continue;
+      if (!key || !labels.some(label => label.startsWith(key))) break;
+      if (!keys.has(key)) continue;
+      starts.set(first, key);
+      for (let k = i + 1; k <= j; k++) continuations.add(lines[k]);
+      break;
+    }
+  }
+  return { starts, continuations };
 }
 
 function inlineTitle(text: string): string | undefined {
   return /^(.+?)[.:]\s/u.exec(text)?.[1];
 }
 
-function outlineBlock(lines: Destination[], title: string, y?: number): number | undefined {
+function outlineMatches(lines: Destination[], title: string): Destination[] {
   // Matching the actual heading distinguishes columns at the same height.
   const normalized = title.replace(/[‐‑]/gu, '-');
   const withoutNumber = normalized.replace(/^\d+\.\s+/u, '');
   const matches = lines.filter(({ line }, i) => {
-    const text = line.text.toLowerCase();
+    const text = headingText(line.text);
     if (text === title || inlineTitle(text) === title) return true;
     const next = lines[i + 1];
     if (!next || text.length >= title.length) return false;
-    const joined = titlePair(text, next.line.text.toLowerCase()).replace(/[‐‑]/gu, '-');
+    const joined = titlePair(text, headingText(next.line.text)).replace(/[‐‑]/gu, '-');
     return joined === normalized || joined === withoutNumber;
   });
-  const candidates = matches.length ? matches : lines;
+  const key = !matches.length && numberedKey(title);
+  return key ? lines.filter(line => line.numbered === key) : matches;
+}
+
+function nearestBlock(candidates: Destination[], y?: number): number | undefined {
   if (y === undefined) return candidates[0]?.block;
   let best: Destination | undefined;
   for (const candidate of candidates) {
     if (!best || Math.abs(candidate.line.y - y) < Math.abs(best.line.y - y)) best = candidate;
   }
   return best?.block;
+}
+
+function anchorOutline(anchors: Map<string, number>, outline: PdfSource['outline'],
+  titles: Map<number, string>, lines: Destination[]) {
+  const groups = new Map<string, { indices: number[]; matches: Destination[] }>();
+  let previousUnique: { index: number; block: number } | undefined;
+  const preceding = new Map<number, { index: number; block: number }>();
+  for (const [i, title] of titles) {
+    if (anchors.has('h' + i)) continue; // Silent destination already recorded.
+    const group = groups.get(title) ?? { indices: [], matches: outlineMatches(lines, title) };
+    groups.set(title, group);
+    group.indices.push(i);
+    if (group.matches.length === 1) previousUnique = { index: i, block: group.matches[0].block };
+    else if (previousUnique !== undefined) preceding.set(i, previousUnique);
+  }
+  for (const [title, { indices, matches }] of groups) {
+    // A prose line beginning "Overview. ..." can share a page with the
+    // actual Overview heading. Keep coordinate and repeated-entry choices.
+    if (indices.length === 1 && matches.length > 1 && !outline[indices[0]].y) {
+      const full = matches.filter(({ line }) => headingText(line.text) === title);
+      if (full.length === 1 && matches.every(m => m === full[0] || inlineTitle(headingText(m.line.text)) === title)) {
+        anchors.set('h' + indices[0], full[0].block);
+        continue;
+      }
+    }
+    // Page-only destinations often all have y=0. Distinguish repeats only
+    // when every pair brackets a uniquely matched intervening section.
+    // Otherwise two bookmarks may intentionally name the same passage.
+    const ordered = indices.length > 1 && indices.length === matches.length && indices.every((i, n) => {
+      if (outline[i].y) return false;
+      const between = preceding.get(i);
+      return n === 0 || (between !== undefined && indices[n - 1] < between.index &&
+        matches[n - 1].block < between.block && between.block < matches[n].block);
+    });
+    indices.forEach((i, n) => {
+      const block = ordered ? matches[n].block : nearestBlock(matches.length ? matches : lines, outline[i].y);
+      if (block !== undefined) anchors.set('h' + i, block);
+    });
+  }
 }
 
 function documentSpellings(source: PdfSource): Set<string> {
@@ -352,7 +444,9 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
   };
   const silentHeadings = new Map<string, PdfRange>();
   const outlines = source.pages.map(() => new Map<number, string>());
-  source.outline.forEach(({ page, title }, i) => outlines[page]?.set(i, title.trim().replace(/[\s\u0080-\u009f]+/gu, ' ').toLowerCase()));
+  source.outline.forEach(({ page, title }, i) => {
+    outlines[page]?.set(i, headingText(title.trim().replace(/[\s\u0080-\u009f]+/gu, ' ')));
+  });
   const spellings = documentSpellings(source);
   const inMargin = runningMargins(source);
   const inBibliography = bibliography(source);
@@ -361,7 +455,11 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
     const data = source.pages[page];
     if (!data?.text.trim()) return;
     const titles = new Set(outlines[page].values());
-    const visible = pageLines(data, page).filter(line => !inMargin(line, data, titles));
+    const visible = pageLines(data, page).filter(line => {
+      // The margin check uses the literal page spelling.
+      if (titles.size && titles.has(headingText(line.text))) titles.add(line.text.toLowerCase());
+      return !inMargin(line, data, titles);
+    });
     const lines = orderedLines(visible, data);
     const body = bodyHeight(lines, data);
     const ordered = withoutFootnotes(lines, data, body);
@@ -382,6 +480,7 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
     const { titles, body, ordered } = current;
     const margins = bodyMargins(ordered, body);
     placeCaptions(ordered, previous, pending?.ordered[0]);
+    const numbered = numberedHeadings(ordered, titles);
     const destinations: Destination[] = [];
     let nextTitleLine: Line | undefined;
     for (const [index, original] of ordered.entries()) {
@@ -393,15 +492,16 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
         following.y > line.y && following.y < line.y + line.height && following.x > line.x &&
         Math.abs(line.x + line.width - following.x - following.width) < body;
       const wrappedTitle = following && wrapsTitle(line, following, body, titles);
-      const inline = inlineTitle(line.text.toLowerCase());
-      const titleContinuation = original === nextTitleLine;
+      const inline = inlineTitle(headingText(line.text));
+      const number = numbered.starts.get(original);
+      const titleContinuation = numbered.continuations.has(original) || (!number && original === nextTitleLine);
       nextTitleLine = wrappedTitle ? following : undefined;
-      const role = titleContinuation || wrappedTitle ? 'heading' : dropCap ? 'paragraph' : lineRole(line, body, titles, following);
+      const role = number || titleContinuation || wrappedTitle ? 'heading' : dropCap ? 'paragraph' : lineRole(line, body, titles, following);
       const section = role === 'heading' ||
         (body !== current.filterHeight && lineRole(original, current.filterHeight, titles) === 'heading');
       if (inBibliography(line, section, following)) {
         for (const [i, title] of outlines[page]) {
-          if (line.text.toLowerCase() !== title) continue;
+          if (headingText(line.text) !== title) continue;
           silentHeadings.set('h' + i, { page, start: line.start, end: line.end });
           anchors.set('h' + i, layout.blocks.length);
         }
@@ -437,15 +537,11 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
         next.x = following.x;
       }
       const block = append(layout, next, spellings, inline && titles.has(inline) ? undefined : previous);
-      destinations.push({ line: original, block });
+      destinations.push({ line: original, block, numbered: number });
       previous = next;
     }
     if (destinations.length) anchors.set('p' + page, destinations[0].block);
-    for (const [i, title] of outlines[page]) {
-      if (silentHeadings.has('h' + i)) continue;
-      const block = outlineBlock(destinations, title, source.outline[i].y);
-      if (block !== undefined) anchors.set('h' + i, block);
-    }
+    anchorOutline(anchors, source.outline, outlines[page], destinations);
   }
   // On an empty page Play looks forward. After the last readable page the
   // one-past-end ordinal leaves no sentence to play.

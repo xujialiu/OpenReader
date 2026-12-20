@@ -1463,8 +1463,11 @@ export function useReading(
 
   /** A or M (#71). Rare — a drag, a Contents row, M — so it can be state. */
   const handleFollowing = useCallback((following: boolean) => {
+    // PDF page entry, outline taps and drags all bypass goToSection.
+    // A later first Clip must respect that newer Browsing gesture.
+    if (pdf && !following) revealCue.current = false;
     setStatus((was) => (was.following === following ? was : { ...was, following }));
-  }, []);
+  }, [pdf]);
 
   /**
    * Where a section's Contents fragments start (#212): what tells apart the
@@ -1728,7 +1731,9 @@ export function useReading(
       setStatus((was) => ({ ...was, playing: true, buffering: true, note: null }));
       return;
     }
-    if (pdf && unreadRef.current && !pending) {
+    // A completed but unresolved PDF resume has no starting sentence.
+    // Keep an existing local cursor if a later Sync adoption failed.
+    if (pdf && ((!pending && unreadRef.current) || (resumeLostRef.current && atRef.current === null))) {
       const first = pdf.firstOnPage(loadedRef.current);
       if (first < 0) {
         playIntent.current = false;
