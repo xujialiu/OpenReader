@@ -154,7 +154,7 @@ final class PdfSpacing {
         return
       }
       state.positioned(Array(UnsafeBufferPointer(start: data, count: CGPDFStringGetLength(value))),
-                       adjustment: 0, firstBreak: nil)
+                       adjustment: 0, breaks: [])
     }
     CGPDFOperatorTableSetCallback(table, "TJ") { scanner, info in
       guard let info else { return }
@@ -334,18 +334,21 @@ final class PdfSpacing {
 
   // Compare the next horizontal text origin with the end of the prior
   // word. Td moves relative to the line origin, not the last glyph.
-  private func positioned(_ bytes: [UInt8], adjustment: CGFloat, firstBreak: Int?) {
+  private func positioned(_ bytes: [UInt8], adjustment: CGFloat, breaks: Set<Int>) {
     defer { matrix = nil }
     let size = style.size
     guard let matrix, size > 0, style.horizontalScale == 100, abs(style.spacing) < 0.05 * size,
-          !bytes.isEmpty, bytes.count <= 48
+          !bytes.isEmpty, bytes.count <= 48, breaks.count * 2 < bytes.count
     else { finishWords(); return }
     let codes = differences
     // A publisher can draw a literal space in its own font. The next
     // origin still has to confirm the gap between the two words.
     if bytes == [32], codes[32] == nil { return }
     var word = ""
-    for byte in bytes.prefix(firstBreak ?? bytes.count) {
+    // A positioned array can itself contain several words. Keep the
+    // entire matching context on both sides of the matrix change.
+    for (index, byte) in bytes.enumerated() {
+      if breaks.contains(index) { word += "( ?)" }
       if let glyph = codes[byte] { word += Self.pattern(for: glyph) }
       else if (33...126).contains(byte) { word += Self.pattern(for: String(UnicodeScalar(byte))) }
       else { finishWords(); return }
@@ -355,8 +358,8 @@ final class PdfSpacing {
         !(0.15...0.65).contains((matrix.x - prior.end) / em) || positionedWords.count >= 48 {
       finishWords()
     }
-    positionedWords.append((word, firstBreak ?? bytes.count))
-    guard firstBreak == nil, let advance = advance(bytes, adjustment: adjustment)
+    positionedWords.append((word, bytes.count))
+    guard let advance = advance(bytes, adjustment: adjustment)
     else { finishWords(); return }
     previous = (matrix.x + advance * em, matrix.y, em)
   }
@@ -422,7 +425,7 @@ final class PdfSpacing {
       breaks.formUnion(compressed.keys)
     }
     let origin = matrix
-    positioned(bytes, adjustment: totalAdjustment, firstBreak: breaks.min())
+    positioned(bytes, adjustment: totalAdjustment, breaks: breaks)
     complete = true
     // A single unadjusted string can use uniform letter spacing for
     // emphasis. Its internal gaps provide no word-boundary evidence.

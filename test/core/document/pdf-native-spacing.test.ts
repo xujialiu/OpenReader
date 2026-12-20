@@ -235,4 +235,15 @@ if CommandLine.arguments.count > 2 {
     ]);
     expect(edits('Afternoonlight ABCDEFGHIJ Goldsmithworks')).toEqual([]);
   });
+
+  it('uses both positioned arrays to identify the compact occurrence (#647)', () => {
+    const widths = '500 '.repeat(91);
+    const font = '<< /Type /Font /Subtype /Type1 /BaseFont /Courier /FirstChar 32 /LastChar 122 /Widths [' + widths + '] >>';
+    writePage('BT /F 10 Tf 1 0 0 1 20 120 Tm [(Read)-200(in)] TJ ' +
+      '1 0 0 1 54 120 Tm [(Section)-200(1)] TJ ET', fonts, font);
+    expect(edits('ReadinSection1 then in Section 2')).toEqual([
+      { at: 4, text: ' ' }, { at: 6, text: ' ' }, { at: 13, text: ' ' },
+    ]);
+    expect(edits('ReadinSection1 ReadinSection1')).toEqual([]);
+  });
 });
