@@ -1,12 +1,14 @@
 import { requireNativeModule } from 'expo';
 import { File, Paths } from 'expo-file-system';
 import { offlineNative } from '../../modules/open-reader-offline';
-import { asDocumentId, type DocumentId } from '../core/document';
+import { asDocumentId, type DocumentId, type ReadingPosition } from '../core/document';
 import type { PdfLayout, PdfSource } from '../core/document/pdf';
 import { buildPdfLayout } from '../core/document/pdf-layout';
+import { publishPdfBlocks } from '../core/document/pdf-narration';
 import { matchesSelection, selectionRanges, selectionText } from '../core/document/pdf-passage';
 import { HIGHLIGHT_PALETTE, type SavedHighlight } from '../core/document/saved-highlight';
 import { documentFile } from './library';
+import { pdfReadingPercentage } from './pdf-progress';
 
 interface PdfFiles {
   inspect(uri: string): Promise<string>;
@@ -24,23 +26,110 @@ export async function inspectPdf(uri: string): Promise<DocumentId> {
 
 // Concurrent callers share one extraction. Retain only the most recent layout
 // after completion so visiting a Library never pins all of its text in memory.
-const pending = new Map<DocumentId, Promise<PdfLayout>>();
-let last: { id: DocumentId; layout: PdfLayout } | undefined;
+interface Extraction {
+  start(): void;
+  work: Promise<PdfLayout>;
+  foreground: boolean;
+  view?: AbortSignal;
+  consumers: Set<AbortSignal | undefined>;
+}
 
-export function loadPdf(id: DocumentId): Promise<PdfLayout> {
-  if (last?.id === id) return Promise.resolve(last.layout);
-  const held = pending.get(id);
-  if (held) return held;
-  const uri = documentFile(id, 'pdf').uri;
-  const work = native().extract(uri).then(json => {
+const pending = new Map<DocumentId, Extraction>();
+let last: { id: DocumentId; layout: PdfLayout; view?: AbortSignal } | undefined;
+
+// PDFKit runs extraction on a serial queue. Submit just one Library check
+// at a time so a Reader or Download can go next, even for a waiting row.
+const waiting = new Set<Extraction>();
+let checking: Extraction | undefined;
+
+function advance() {
+  if (checking) return;
+  checking = waiting.values().next().value;
+  if (checking) {
+    waiting.delete(checking);
+    checking.start();
+  }
+}
+
+function release(job: Extraction) {
+  if (waiting.delete(job)) job.start(); // Settle a cancelled row without opening the file.
+  if (checking === job) {
+    checking = undefined;
+    advance();
+  }
+}
+
+function extraction(id: DocumentId): Extraction {
+  let start!: () => void;
+  const ready = new Promise<void>(resolve => { start = resolve; });
+  const consumers = new Set<AbortSignal | undefined>();
+  function requireConsumer() {
+    if (pending.get(id) !== job || !consumers.size) throw new Error('PDF load cancelled.');
+  }
+  const work = ready.then(async () => {
+    requireConsumer();
+    const json = await native().extract(documentFile(id, 'pdf').uri);
+    requireConsumer();
     const layout = buildPdfLayout(JSON.parse(json) as PdfSource);
-    if (pending.get(id) === work) last = { id, layout };
+    publishPdfBlocks(layout.blocks);
+    // Checking a different Library row should not evict the book in use.
+    if (job.foreground || !last?.view || last.view.aborted) last = { id, layout, view: job.view };
     return layout;
   }).finally(() => {
-    if (pending.get(id) === work) pending.delete(id);
+    if (pending.get(id) === job) pending.delete(id);
+    release(job);
   });
-  pending.set(id, work);
-  return work;
+  const job: Extraction = { start, work, consumers, foreground: false };
+  return job;
+}
+
+export function loadPdf(id: DocumentId, { signal, progress = false }: {
+  signal?: AbortSignal; progress?: boolean;
+} = {}): Promise<PdfLayout> {
+  if (signal?.aborted) return Promise.reject(new Error('PDF load cancelled.'));
+  if (last?.id === id) {
+    if (!progress && signal) last.view = signal;
+    return Promise.resolve(last.layout);
+  }
+  const job = pending.get(id) ?? extraction(id);
+  if (!pending.has(id)) {
+    pending.set(id, job);
+    waiting.add(job);
+  }
+  // A Download has no view lifetime. It keeps a shared request alive
+  // even after all of the attached views have gone away.
+  if (!progress) {
+    job.foreground = true;
+    if (signal) job.view = signal;
+  }
+  job.consumers.add(signal);
+  if (signal) {
+    const cancel = () => {
+      job.consumers.delete(signal);
+      if (!job.consumers.size && waiting.delete(job)) job.start();
+    };
+    signal.addEventListener('abort', cancel, { once: true });
+    const clear = () => signal.removeEventListener('abort', cancel);
+    void job.work.then(clear, clear);
+  }
+  if (!progress && waiting.delete(job)) job.start();
+  advance();
+  return job.work;
+}
+
+// A move or rename preserves the position object. A new sentence or Sync
+// replaces it. Keep one verified number per Document, never a second layout.
+const percentages = new Map<DocumentId, { saved?: { position: ReadingPosition; percent: number } }>();
+
+export async function pdfProgress(id: DocumentId, position: ReadingPosition, signal: AbortSignal) {
+  const state = percentages.get(id) ?? {};
+  if (state.saved?.position === position) return state.saved.percent;
+  percentages.set(id, state);
+  const layout = await loadPdf(id, { signal, progress: true });
+  if (signal.aborted || percentages.get(id) !== state) return null;
+  const percent = pdfReadingPercentage(layout, position);
+  if (percent !== null) state.saved = { position, percent };
+  return percent;
 }
 
 function localPage(id: DocumentId) {
@@ -78,7 +167,10 @@ export function openPdfPageWriter(id: DocumentId) {
 
 export function forgetPdf(id: DocumentId) {
   pageWriters.delete(id);
+  percentages.delete(id);
+  const job = pending.get(id);
   pending.delete(id);
+  if (job) release(job);
   if (last?.id === id) last = undefined;
   const file = localPage(id);
   try { if (file.exists) file.delete(); } catch { /* Best-effort removal of view state. */ }

@@ -1,12 +1,12 @@
 import type { ReadingPlace } from '../core/document';
 import type { PdfLayout } from '../core/document/pdf';
-import { segmentNarration } from '../core/segmenter/sentencex';
+import { pdfNarration } from '../core/document/pdf-narration';
 import { resolveResume } from '../renderer/cursor';
 
 /** Measure the sentence the Reading would resume, once in reading order even
  * when several pages claim its Clip. Use the same non-space weight as EPUB. */
 export function pdfReadingPercentage(layout: PdfLayout, place: ReadingPlace): number | null {
-  const utterances = segmentNarration(layout.blocks, layout.language);
+  const utterances = pdfNarration(layout.blocks, layout.language);
   const found = resolveResume(place, utterances, layout.blocks, { spine: 1, reported: new Set([0]) });
   if (found.outcome !== 'resumed' || found.agreement !== 'exact' || !utterances[found.utterance]?.speakable) return null;
 

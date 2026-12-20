@@ -52,6 +52,9 @@ export function withSection(index: BlockIndex, message: BlocksMessage): BlockInd
   if (existing && sameBlocks(existing, message.blocks)) return index;
   const sections = new Map(index.sections);
   sections.set(message.sectionIndex, message.blocks);
+  // A complete PDF publishes a single immutable section. Keep its array
+  // identity so the Reader can use the same segmentation as Download.
+  if (sections.size === 1 && Object.isFrozen(message.blocks)) return { sections, blocks: message.blocks };
   const order = [...sections.keys()].sort((a, b) => a - b);
   const blocks: ReportedBlock[] = [];
   for (const section of order) blocks.push(...sections.get(section)!);

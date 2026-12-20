@@ -61,17 +61,18 @@ export default function PdfView({ id, uri, reader, receive, opened, ready, onPag
 
   useEffect(() => {
     active.current = true;
-    let live = true;
+    const controller = new AbortController();
     writer.current = openPdfPageWriter(id);
     const page = readPdfPage(id);
-    void loadPdf(id).then(data => {
-      if (!live) return;
+    void loadPdf(id, { signal: controller.signal }).then(data => {
+      if (controller.signal.aborted) return;
       layout.current = data;
       initial.current = data.source.pages[page] ? page : 0;
       install();
-    }).catch(e => { if (live) error(e instanceof Error ? e.message : String(e)); });
+    }).catch(e => { if (!controller.signal.aborted) error(e instanceof Error ? e.message : String(e)); });
     return () => {
-      active.current = live = false;
+      active.current = false;
+      controller.abort();
       reader.detach();
       if (save.current) clearTimeout(save.current);
       writer.current?.close(current.current);

@@ -1,6 +1,6 @@
 import type { DocumentId } from '../core/document';
 import type { PdfLayout, PdfRange } from '../core/document/pdf';
-import { segmentNarration } from '../core/segmenter/sentencex';
+import { pdfNarration } from '../core/document/pdf-narration';
 import type { Chapter, NarrationPlan } from './model';
 
 /** Raise when the PDF reading order, exclusions or coverage change. The
@@ -87,7 +87,7 @@ export function pdfPlan(layout: PdfLayout, ranges: Ranges): NarrationPlan {
   // listed out of order. At a shared start the last (narrowest) row wins.
   entries.sort((a, b) => a.block - b.block || a.page - b.page);
   let at = -1;
-  for (const utterance of segmentNarration(layout.blocks, layout.language)) {
+  for (const utterance of pdfNarration(layout.blocks, layout.language)) {
     if (!utterance.speakable) continue;
     const touched = new Set<Chapter>();
     for (const { block, start, end } of utterance.spans) {

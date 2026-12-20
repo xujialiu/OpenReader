@@ -37,6 +37,7 @@ import { recordingProvider } from '../core/providers/recording';
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { PdfReader } from '../renderer/pdf-reader';
+import { pdfNarration } from '../core/document/pdf-narration';
 import { pdfReadingPlace } from '../core/document/pdf-position';
 import { useColorScheme } from 'react-native';
 
@@ -1352,7 +1353,7 @@ export function useReading(
   const handleBlocks = useCallback(
     (reported: readonly ReportedBlock[], section: RenderedSection) => {
       chapterStopRef.current = null;
-      const next = segmentDocument(reported, languageRef.current);
+      const next = pdf ? pdfNarration(reported, languageRef.current) : segmentDocument(reported, languageRef.current);
       // Both, and the very array `onBlocks` gave us: `UtteranceSpan.block` is an
       // index into it, and passing a copy is how the two get out of step.
       bridgeRef.current?.setUtterances(next, reported);
@@ -1437,7 +1438,7 @@ export function useReading(
       const pending = pendingSkipRef.current;
       if (pending?.section === section.index) skip(pending.target);
     },
-    [adopt, walkForward, tryResume, seekTo, followRow, revealPendingPlace, stopWaitingIfArrived, skip],
+    [adopt, walkForward, tryResume, seekTo, followRow, revealPendingPlace, stopWaitingIfArrived, skip, pdf],
   );
 
   const handleTextError = useCallback((section: number, detail: string) => {
