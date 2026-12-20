@@ -63,11 +63,15 @@ final class PdfGripProbe: XCTestCase {
     let from = point(contact.from)
     capture("before")
     print("PDF contact \(mode)")
-    if grip || contact.action == .span {
+    switch contact.action {
+    case .start, .end:
       let to = point(try XCTUnwrap(contact.to))
-      from.press(forDuration: grip ? 0.15 : 0.8, thenDragTo: to,
+      from.press(forDuration: 0.15, thenDragTo: to,
                  withVelocity: XCUIGestureVelocity(120), thenHoldForDuration: 0.2)
-    } else {
+    case .span:
+      // Match PdfRangeProbe. Holding near the Player scrolls the endpoint.
+      from.press(forDuration: 0.8, thenDragTo: point(try XCTUnwrap(contact.to)))
+    case .word, .blank:
       XCTAssertNil(contact.to)
       from.press(forDuration: 0.8)
     }
