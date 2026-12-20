@@ -133,3 +133,15 @@ it('measures only a timed word in Continuous and updates live without leaving Br
   expect(latest().follow).toBe(false);
   reader.detach();
 });
+
+it.each([
+  { on: true, linksAsText: true },
+  { on: true, linksAsText: false },
+  { on: false, linksAsText: true },
+  { on: false, linksAsText: false },
+])('separates swipe lock $on from PDF text-link handling $linksAsText', ({ on, linksAsText }) => {
+  const { reader, latest } = mounted();
+  reader.send({ kind: 'followOnly', on, linksAsText });
+  expect(latest()).toEqual({ kind: 'lock', locked: on, linksAsText });
+  reader.detach();
+});

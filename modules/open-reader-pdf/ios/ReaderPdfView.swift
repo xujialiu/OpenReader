@@ -15,7 +15,7 @@ private struct PdfViewCommand: Decodable {
   let linePosition: CGFloat?
   let marks: [ReaderPdfMark]?
   let top, bottom, openBottom: CGFloat?
-  let locked: Bool?
+  let locked, linksAsText: Bool?
 }
 
 // All viewport calculations use scroll content coordinates after zoom.
@@ -105,6 +105,7 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate {
   private var glidingTo: CGPoint?
   private var following: ReaderPdfTarget?
   private var openBottom: CGFloat?
+  private var linksAsText = false
 
   required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
@@ -136,6 +137,8 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate {
     canvas = nil
     current = 0
     following = nil
+    linksAsText = false
+    scroll.isScrollEnabled = true
     requestedPage = 0
     stopGlide()
     loading?.cancel()
@@ -219,6 +222,7 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate {
       follow(animate: false)
     case .lock:
       if let locked = command.locked { scroll.isScrollEnabled = !locked }
+      linksAsText = command.linksAsText == true
     case .hold:
       stopGlide()
     case .place:
@@ -280,7 +284,7 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate {
     guard canvas.frames[index].contains(location), let page = canvas.book.document.page(at: index) else { return }
     let point = location.applying(canvas.transform(index).inverted())
     let hit = ReaderPdfRange.hit(on: page, at: point)
-    if hit.map({ canvas.marked(index, $0.offset) }) != true, scroll.isScrollEnabled,
+    if hit.map({ linksAsText || canvas.marked(index, $0.offset) }) != true,
        let destination = ReaderPdfPage.localLink(on: page, at: point) {
       let number = destination.page
       following = nil

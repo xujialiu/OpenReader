@@ -296,7 +296,7 @@ export class PdfReader {
       case 'browse': this.follow(false); break;
       case 'doubleTap': this.doubleTap = m.on; break;
       case 'return': this.follow(true); this.paint(); break;
-      case 'followOnly': this.command({ kind: 'lock', locked: m.on }); break;
+      case 'followOnly': this.command({ kind: 'lock', locked: m.on, linksAsText: m.linksAsText }); break;
       case 'following':
         if (this.linePosition !== m.linePosition || this.continuous !== (m.scrolling === 'continuous')) {
           this.linePosition = m.linePosition;
