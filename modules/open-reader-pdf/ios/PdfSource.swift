@@ -405,6 +405,19 @@ enum ReaderPdfSource {
     return result
   }
 
+  // A clipped form leaves the hidden words in PDFPage.string. Keep the
+  // extractor's actual visible intervals, including running margins that
+  // do not appear in the ordered passage. An empty result is meaningful.
+  static func visibleLines(on page: PDFPage, text: String, origins: [PdfSpacing.Origin])
+    -> [(range: NSRange, bounds: CGRect)]? {
+    guard !origins.isEmpty else { return nil }
+    let crop = Crop(page)
+    let range = NSRange(location: 0, length: text.utf16.count)
+    let retained = readingLines(on: page, crop: crop, text: text, range: range, origins: origins)
+    return retained.map { (NSRange(location: $0.start, length: $0.end - $0.start),
+                           $0.bounds.applying(crop.transform.inverted())) }
+  }
+
   // PDFKit still returns the fused line when painting a subrange, and
   // selectionForWord can return the separator over the entire left column.
   // Keep the correction with this PDFPage. Export opens its own document.

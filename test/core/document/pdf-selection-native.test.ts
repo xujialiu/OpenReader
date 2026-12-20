@@ -108,4 +108,34 @@ describe.runIf(process.platform === 'darwin')('PDFKit point selections and Share
     const shared = check([], [[pine]]);
     expect(shared.annotations[0].bounds[0]).toBeCloseTo(shared.boxes[0][0][0]);
   });
+
+  it('keeps hidden words out of point hits and drags while allowing printed margins (#693)', () => {
+    const { order, text, check } = open(pdf([
+      'BT /F 12 Tf 35 580 Td (The ship returned.) Tj 0 -40 Td (The ship returned.) Tj ET ' +
+      'BT /F 10 Tf 303 19 Td (12) Tj ET q 1 0 0 1 30 100 cm .9 0 0 .9 0 0 cm /Figure Do Q',
+    ], '', fonts + ' /XObject << /Figure 6 0 R >>', [
+      stream('BT /F 10 Tf 20 650 Td (Hidden introduction.) Tj 0 -120 Td (The ship returned.) Tj ' +
+        '0 -380 Td (Shown in the figure.) Tj ET',
+      '/Type /XObject /Subtype /Form /BBox [0 100 320 200] /Resources << ' + fonts + ' >>'),
+    ]));
+    expect(text(order)).toBe('The ship returned.\nThe ship returned.\nShown in the figure.');
+    const result = check([[0, 51, 687], [0, 68, 579], [0, 62, 583], [0, 66, 543], [0, 306, 21]],
+      [[order[0]], [order[1]]], [[2, 0], [2, 3], [2, 4]]);
+    expect(result.words.map(text)).toEqual(['', 'ship', 'ship', 'ship', '12']);
+    expect(result.words[1]).toEqual(result.words[2]);
+    expect(result.words[3]).not.toEqual(result.words[2]);
+    expect(text(result.selections[0])).not.toContain('Hidden');
+    expect(text(result.selections[1])).toMatch(/^ship returned\.\nThe s/);
+    expect(text(result.selections[2]).match(/returned/g)).toHaveLength(2);
+    expect(result.annotations.map(a => a.bounds[1])).toEqual(result.boxes.map(([box]) => expect.closeTo(box[1], 1)));
+  });
+
+  it('leaves a fully clipped page without a native selection target (#693)', () => {
+    const { check } = open(pdf(['q 1 0 0 1 30 100 cm .9 0 0 .9 0 0 cm /Figure Do Q'], '',
+      fonts + ' /XObject << /Figure 6 0 R >>', [
+        stream('BT /F 10 Tf 20 650 Td (Hidden introduction.) Tj ET',
+          '/Type /XObject /Subtype /Form /BBox [0 100 320 200] /Resources << ' + fonts + ' >>'),
+      ]));
+    expect(check([[0, 51, 687]], []).words).toEqual([[]]);
+  });
 });

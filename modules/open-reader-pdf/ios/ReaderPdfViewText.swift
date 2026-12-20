@@ -5,10 +5,13 @@ import PDFKit
 private final class ReaderPdfText {
   private static var key: UInt8 = 0
   private let breaks: [Int]
+  let visible: [(range: NSRange, bounds: CGRect)]?
 
   private init(_ page: PDFPage) {
-    let analysis = PdfSpacing.analyze(page, text: page.string ?? "")
+    let text = page.string ?? ""
+    let analysis = PdfSpacing.analyze(page, text: text)
     breaks = analysis?.insertions?.compactMap { $0.text.contains(" ") ? $0.at : nil } ?? []
+    visible = ReaderPdfSource.visibleLines(on: page, text: text, origins: analysis?.origins ?? [])
   }
 
   static func on(_ page: PDFPage) -> ReaderPdfText {
@@ -24,6 +27,14 @@ private final class ReaderPdfText {
       if gap <= offset { start = gap } else { end = gap }
     }
     return ReaderPdfRange(page: native.page, start: start, end: end)
+  }
+
+  func retained(_ span: NSRange) -> [NSRange] {
+    guard let visible else { return [span] }
+    return visible.compactMap { line in
+      let part = NSIntersectionRange(span, line.range)
+      return part.length > 0 ? part : nil
+    }
   }
 }
 
@@ -65,11 +76,13 @@ struct ReaderPdfRange: Decodable, Equatable {
       for i in 0..<selection.numberOfTextRanges(on: page) {
         let range = selection.range(at: i, on: page)
         guard range.location < text.length, range.length <= text.length - range.location else { continue }
-        // PDFKit can include the newline after a word in its range.
-        let first = text.rangeOfCharacter(from: .whitespacesAndNewlines.inverted, options: [], range: range)
-        guard first.location != NSNotFound else { continue }
-        let last = text.rangeOfCharacter(from: .whitespacesAndNewlines.inverted, options: .backwards, range: range)
-        result.append(ReaderPdfRange(page: index, start: first.location, end: NSMaxRange(last)))
+        for part in ReaderPdfText.on(page).retained(range) {
+          // PDFKit can include the newline after a word in its range.
+          let first = text.rangeOfCharacter(from: .whitespacesAndNewlines.inverted, options: [], range: part)
+          guard first.location != NSNotFound else { continue }
+          let last = text.rangeOfCharacter(from: .whitespacesAndNewlines.inverted, options: .backwards, range: part)
+          result.append(ReaderPdfRange(page: index, start: first.location, end: NSMaxRange(last)))
+        }
       }
     }
     return result
@@ -80,8 +93,24 @@ struct ReaderPdfRange: Decodable, Equatable {
   // characterIndex(at:) and characterBounds(at:) can count a surrogate pair
   // once. PDFSelection ranges, including the slices below, use NSString offsets.
   static func hit(on page: PDFPage, at point: CGPoint) -> (word: ReaderPdfRange, offset: Int)? {
-    guard let (word, offset) = nativeHit(on: page, at: point) else { return nil }
-    return (ReaderPdfText.on(page).word(word, at: offset), offset)
+    let info = ReaderPdfText.on(page)
+    if let (word, offset) = nativeHit(on: page, at: point) {
+      return (info.word(word, at: offset), offset)
+    }
+    // PDFKit can prefer an invisible word over a printed one underneath.
+    // Require a real character box in a retained line at the same point.
+    guard let visible = info.visible, let text = page.string as NSString?,
+          let index = page.document?.index(for: page) else { return nil }
+    for line in visible where line.bounds.contains(point) {
+      for match in words.matches(in: text as String, range: line.range) {
+        guard page.selection(for: match.range)?.bounds(for: page).contains(point) == true else { continue }
+        let word = ReaderPdfRange(page: index, start: match.range.location, end: NSMaxRange(match.range))
+        if let offset = word.offset(on: page, at: point, text: text) {
+          return (info.word(word, at: offset), offset)
+        }
+      }
+    }
+    return nil
   }
 
   private static func nativeHit(on page: PDFPage, at point: CGPoint) -> (ReaderPdfRange, Int)? {
@@ -96,11 +125,16 @@ struct ReaderPdfRange: Decodable, Equatable {
     guard let selection = page.selectionForWord(at: point),
           let word = ranges(of: selection).first, let text = page.string as NSString?,
           !split.contains(where: { NSLocationInRange(word.start, $0.range) }) else { return nil }
-    var offset = word.start
-    while offset < word.end {
+    guard let offset = word.offset(on: page, at: point, text: text) else { return nil }
+    return (word, offset)
+  }
+
+  private func offset(on page: PDFPage, at point: CGPoint, text: NSString) -> Int? {
+    var offset = start
+    while offset < end {
       let character = text.rangeOfComposedCharacterSequence(at: offset)
       if let box = page.selection(for: character)?.bounds(for: page), box.contains(point) {
-        return (word, offset)
+        return offset
       }
       offset = NSMaxRange(character)
     }
