@@ -71,10 +71,56 @@ function gutter(lines: Line[], width: number): number | undefined {
   // the most consistent margin, allowing for indents. Prefer lines of text
   // over scattered byline fragments and short cells in a selectable table.
   const long = starts.filter(line => line.width >= width * 0.15);
-  let best = dominantMargin(long.length >= 2 ? long : starts, width);
-  for (const line of starts) {
-    if (line.x < best && best - line.x <= width * 0.03 && /^\d+[.)]$/u.test(line.text)) best = line.x;
+  const margin = dominantMargin(long.length >= 2 ? long : starts, width);
+  // An indented text block can have a few isolated headings in the
+  // left margin. A sidebar needs consecutive lines of its own.
+  if (margin < width * 0.4 &&
+      lines.filter(l => l.width > width * 0.5 && Math.abs(l.x - margin) < width * 0.04).length >= 3) {
+    const side = left.filter(l => l.x + l.width < margin && l.width >= width * 0.05);
+    if (!side.some((l, i) => i > 0 && middle(l) > middle(side[i - 1]) + l.height * 0.5 &&
+        middle(l) - middle(side[i - 1]) < l.height * 2.2)) return;
   }
+  let best = margin;
+  if (margin > width * 0.6) {
+    // Text wrapped around a portrait can outnumber the full lines
+    // above and below it. Look for a shared outer edge and a clear
+    // central gutter before moving the start of the right column.
+    const outer = long.filter(l => Math.abs(l.x - margin) < width * 0.03)
+      .reduce((end, l) => Math.max(end, l.x + l.width), 0);
+    const full = long.filter(l => l.x >= width * 0.49 && l.x < width * 0.56 &&
+      Math.abs(l.x + l.width - outer) < width * 0.02);
+    const edge = dominantMargin(full, width);
+    const facing = left.filter(l => l.x + l.width > width * 0.41 && l.x + l.width <= edge - width * 0.01);
+    if (full.length >= 3 && facing.length >= 3 &&
+        long.some(l => Math.abs(l.x - margin) < width * 0.03 &&
+          middle(l) > middle(facing[0]) && middle(l) < middle(facing.at(-1)!)) &&
+        !left.some(l => l.x + l.width > edge && l.x + l.width < margin)) best = edge;
+  }
+  // Short index terms and numbered Contents entries can hang outside
+  // a stack of indented lines. Check that the earlier edge is clear.
+  const numbered = starts.filter(l => l.x >= width * 0.48 && l.x < best && best - l.x <= width * 0.06 &&
+    /^[1-9]\d{0,2}[.)]\d?(?:$|\s.*[a-z]{2})/i.test(l.text)).length >= 3;
+  const terms = starts.filter(l => l.x < best - width * 0.01 && (
+    (best - l.x <= width * 0.03 && l.width < width * 0.15 && /[a-z]{2}/i.test(l.text)) ||
+    (numbered && best - l.x <= width * 0.06 && l.x >= width * 0.48 && /^(?:\d+[.)]|[a-z]{2})/i.test(l.text))));
+  if (terms.length >= 3 && left.filter(l => l.x < width * 0.2 && l.width > width * 0.15).length >= 3) {
+    const edge = terms.reduce((x, l) => Math.min(x, l.x), best);
+    if (terms.filter(l => Math.abs(l.x - edge) < width * 0.005).length >= 3 &&
+        !left.some(l => l.x + l.width > edge - width * 0.01 && l.x + l.width < best)) best = edge;
+  }
+  // Some bibliographies hang bare numbers beside their entries. Require
+  // repeated labels on the same baseline as text at the established edge.
+  const labels: Line[] = [];
+  for (const [i, line] of starts.entries()) {
+    if (line.x >= margin || margin - line.x > width * 0.03) continue;
+    if (/^\d+[.)]$/u.test(line.text)) best = Math.min(best, line.x);
+    const next = starts[i + 1];
+    if (/^\d{1,3}$/u.test(line.text) && next && Math.abs(next.x - margin) <= width * 0.01 &&
+        Math.abs(middle(line) - middle(next)) < line.height * 0.4 &&
+        next.x >= line.x + line.width - 1 && next.x - line.x - line.width < line.height &&
+        /[a-z]{2}/i.test(next.text)) labels.push(line);
+  }
+  if (labels.length >= 2) for (const label of labels) best = Math.min(best, label.x);
   return best - width * 0.01;
 }
 
@@ -110,24 +156,138 @@ function threeColumns(lines: Line[], width: number, minimum = 3): number[] | und
   return cuts;
 }
 
+function adjacentFragments(a: Line, b: Line, width: number) {
+  const height = Math.min(a.height, b.height);
+  const gap = b.x - (a.x + a.width);
+  // Cap the gap independently of height. An oversized line box can
+  // otherwise bridge a real column gutter.
+  return a.column === b.column && gap >= -1 && gap <= Math.min(height / 2, width * 0.012) &&
+    Math.max(a.height, b.height) < height * 1.35 && Math.abs(middle(a) - middle(b)) < height * 0.4 &&
+    /[a-z]{2}/i.test(a.text) && /[a-z]{2}/i.test(b.text);
+}
+
 /** Lines that span the gutter divide the page into independent pairs of columns. */
 export function readingOrder(lines: Line[], width: number, table?: Set<Line>): Line[] {
+  // A font change can give the rest of a printed line a new left edge.
+  // Count the combined width when looking for gutters, then restore the
+  // individual ranges so taps and selections still use the page offsets.
+  const joined: Line[] = [];
+  const fragments = new Map<Line, Line[]>();
+  for (let i = 0; i < lines.length; i++) {
+    const start = i;
+    const first = lines[i];
+    while (i + 1 < lines.length && !table?.has(lines[i]) && !table?.has(lines[i + 1]) &&
+        adjacentFragments(lines[i], lines[i + 1], width)) i++;
+    if (i === start) joined.push(first);
+    else {
+      const group = { ...first, width: lines[i].x + lines[i].width - first.x };
+      fragments.set(group, lines.slice(start, i + 1));
+      joined.push(group);
+    }
+  }
+  const ordered = orderColumns(joined, width, table);
+  if (!fragments.size) return ordered;
+  return ordered.flatMap(line => {
+    const parts = fragments.get(line);
+    if (!parts) return [line];
+    for (const part of parts) part.column = line.column;
+    return parts;
+  });
+}
+
+const FIGURE = /^fig(?:ure)?\.?\s*\d/iu;
+
+// Three plots may have a narrower gap between their captions than
+// ordinary text columns. Use the labels themselves as the margins,
+// stopping at a gap, a spanning line or the next caption.
+function captionStrip(lines: Line[], start: number, width: number) {
+  const titles = lines.slice(start, start + 3);
+  if (titles.length !== 3 || titles[0].x > width * 0.2 || titles[2].x < width * 0.58 ||
+      titles.some((l, i) => !FIGURE.test(l.text) ||
+        Math.abs(middle(l) - middle(titles[0])) > l.height * 0.4 ||
+        l.width < width * 0.15 || (i && titles[i - 1].x + titles[i - 1].width >= l.x))) return;
+  const columns = titles.map(l => [l]);
+  let end = start + 3;
+  for (; end < lines.length; end++) {
+    const line = lines[end];
+    if (/^(?:fig(?:ure)?|table)\.?\s*\d/iu.test(line.text)) break;
+    let i = titles.length - 1;
+    while (i >= 0 && line.x < titles[i].x - 1) i--;
+    if (i < 0 || (i < 2 && line.x + line.width >= titles[i + 1].x)) break;
+    const prev = columns[i].at(-1)!;
+    if (middle(line) - middle(prev) > prev.height * 1.8) break;
+    columns[i].push(line);
+  }
+  if (columns.some(col => col.length < 2)) return;
+  return { end, columns };
+}
+
+function orderColumns(lines: Line[], width: number, table?: Set<Line>): Line[] {
+  let start = 0;
+  const sections: Line[][] = [];
+  for (const [i, line] of lines.entries()) {
+    if (i < start || !FIGURE.test(line.text)) continue;
+    const strip = captionStrip(lines, i, width);
+    if (!strip) continue;
+    sections.push(orderSections(lines.slice(start, i), width, table));
+    for (const [j, column] of strip.columns.entries()) {
+      for (const part of column) part.column = j === 0 ? 'left' : j === 1 ? 'middle' : 'right';
+      sections.push(column);
+    }
+    start = strip.end;
+  }
+  if (!start) return orderSections(lines, width, table);
+  sections.push(orderSections(lines.slice(start), width, table));
+  return sections.flat();
+}
+
+function orderSections(lines: Line[], width: number, table?: Set<Line>): Line[] {
+  // A bibliography can restart both columns below a clear gap even if
+  // their margins don't change. The right column may begin a fraction
+  // of a line above the heading on the left.
+  const heading = lines.findIndex(l => l.x < width * 0.25 && /^(?:references|bibliography)$/iu.test(l.text));
+  if (heading > 0) {
+    const title = lines[heading];
+    let start = heading;
+    while (start && middle(title) - middle(lines[start - 1]) < title.height * 0.65) start--;
+    const prev = lines[start - 1];
+    if (prev && middle(title) - middle(prev) > (prev.height + title.height) * 1.2) {
+      const below = lines.slice(start).filter(l => l !== title);
+      const columns = below.filter(l => l.height < prev.height && l.width > width * 0.2);
+      if (columns.filter(l => l.x + l.width <= width * 0.51).length >= 2 &&
+          columns.filter(l => l.x >= width * 0.49).length >= 2) {
+        return [...orderBands(lines.slice(0, start), width, table), title, ...orderBands(below, width, table)];
+      }
+    }
+  }
+  return orderBands(lines, width, table);
+}
+
+function orderBands(lines: Line[], width: number, table?: Set<Line>): Line[] {
   // A paper may switch from a narrow author column to two equal text
   // columns below the abstract. Re-estimate only across a clear gap.
   const bands: Line[][] = [];
-  let start = 0;
-  for (let i = 1; i < lines.length; i++) {
+  // Work upwards so a short paragraph after a modest gap stays with
+  // the preceding columns. A new pair needs three lines on each side.
+  let end = lines.length, count = 0;
+  for (let i = lines.length - 1; i > 0; i--) {
     const prev = lines[i - 1], next = lines[i];
     // Measure the gap in both type sizes. A change to smaller print
     // can separate a compact author section from wider body columns.
     const height = (prev.height + next.height) / 2;
-    if (next.y - prev.y <= height * 3.5 || !next.height) continue;
-    bands.push(lines.slice(start, i));
-    start = i;
+    if (next.width >= width * 0.15) count++;
+    if (!next.height || next.y - prev.y <= height * (count >= 6 ? 2.1 : 3.5)) continue;
+    bands.push(lines.slice(i, end));
+    end = i;
+    count = 0;
   }
   if (!bands.length) return orderBand(lines, width, table);
-  bands.push(lines.slice(start));
+  bands.push(lines.slice(0, end));
+  bands.reverse();
   const cuts = new Map<Line[], number[]>();
+  const prose = lines.filter(l => !table?.has(l));
+  const overall = gutter(prose, width);
+  let interrupted = false;
   const margins = bands.map(band => {
     const substantial = band.filter(l => !table?.has(l) && l.width >= width * 0.15);
     // Two overlapping lines per column suffice within a separated
@@ -138,10 +298,19 @@ export function readingOrder(lines: Line[], width: number, table?: Set<Line>): L
       return three[0];
     }
     const edge = gutter(substantial, width);
-    if (edge && substantial.filter(l => l.x >= edge).length >= 3 &&
-        substantial.filter(l => l.x + l.width <= edge).length >= 3) return edge;
+    if (!edge) return;
+    const left = substantial.filter(l => l.x + l.width <= edge);
+    const right = substantial.filter(l => l.x >= edge);
+    if (left.length < 3 || right.length < 3) return;
+    // An isolated caption or the labels in a figure may have no
+    // counterpart across the page. Reassess the two prose columns if
+    // those labels would put the page-wide cut through either stack.
+    if (band !== bands[0] && middle(left[0]) < middle(right.at(-1)!) && middle(right[0]) < middle(left.at(-1)!) &&
+        (!overall || left.filter(l => l.x + l.width > overall).length >= 3 ||
+          right.filter(l => l.x < overall - width * 0.05).length >= 3)) interrupted = true;
+    return edge;
   }).filter((edge): edge is number => edge !== undefined);
-  if (margins.some(edge => Math.abs(edge - margins[0]) > width * 0.07)) {
+  if (interrupted || margins.some(edge => Math.abs(edge - margins[0]) > width * 0.07)) {
     return bands.flatMap(band => orderBand(band, width, table, cuts.get(band)));
   }
   return orderBand(lines, width, table);
@@ -163,12 +332,88 @@ function pairedGutter(lines: Line[], width: number): number | undefined {
   if (left.filter(l => l.x + l.width <= split).length >= 3) return split;
 }
 
+function overlappingStacks(...stacks: Line[][]) {
+  if (stacks.some(stack => stack.length < 3)) return false;
+  const top = Math.max(...stacks.map(stack => stack[0].y));
+  const bottom = Math.min(...stacks.map(stack => stack.at(-1)!.y + stack.at(-1)!.height));
+  return stacks.every(stack => stack.filter(l => middle(l) >= top && middle(l) <= bottom).length >= 3);
+}
+
+function smallerType(side: Line[], body: Line[]) {
+  const typical = (lines: Line[]) => lines.map(l => l.height).sort((a, b) => a - b)[Math.floor(lines.length / 2)];
+  return typical(side) < typical(body) * 0.9;
+}
+
+// A narrow left sidebar can share a page with one or two text columns.
+// Their title and byline often begin at the same margin as the abstract.
+function leftSidebar(lines: Line[], width: number, split?: number) {
+  const paired = split && split >= width * 0.53 && split <= width * 0.68;
+  const body = lines.filter(l => l.x >= width * 0.2 && l.x < width * 0.3 &&
+    (paired ? l.width >= width * 0.2 && l.x + l.width <= split : l.width >= width * 0.5));
+  if (body.length < 3) return;
+  const edge = dominantMargin(body, width) - width * 0.01;
+  const side = lines.filter(l => l.width >= width * 0.05 && l.x + l.width <= edge &&
+    /[a-z]{2}/i.test(l.text));
+  if (side.length < 4) return;
+  let cuts: number[] | undefined;
+  if (paired) {
+    // An inset can also indent the top of the right column.
+    const right = lines.filter(l => l.x >= split - width * 0.03 && l.width >= width * 0.2);
+    if (!overlappingStacks(side, body, right)) return;
+    const outer = right.reduce((x, l) => Math.min(x, l.x), width);
+    const boundary = outer < split && right.filter(l => l.x <= outer + width * 0.01).length >= 3
+      ? outer - width * 0.01 : split;
+    cuts = [edge, boundary];
+  } else if (!overlappingStacks(side, body) || !smallerType(side, body) ||
+      lines.filter(l => l.x >= width * 0.45 && l.width > width * 0.23).length >= 3) return;
+  const first = side.find((l, i) => (paired || middle(l) >= body[0].y) &&
+    side[i + 1] && middle(side[i + 1]) - middle(l) < l.height * 2.5);
+  if (!first) return;
+  // A sidebar may begin alongside a paragraph already in progress.
+  // Keep that paragraph together, stopping at the gap after the byline.
+  let start = middle(first) - first.height;
+  for (let i = lines.indexOf(first) - 1; i >= 0; i--) {
+    const line = lines[i];
+    const next = lines[i + 1];
+    if (middle(next) - middle(line) > Math.min(1.1 * (next.height + line.height), next.height * 2.5)) break;
+    start = Math.min(start, middle(line));
+  }
+  return { edge, cuts, start };
+}
+
+// An outside strip can also run to the right of both prose columns.
+function rightSidebar(lines: Line[], width: number, split: number) {
+  if (split < width * 0.38 || split > width * 0.5) return;
+  const side = lines.filter(l => l.x >= width * 0.78 && l.width >= width * 0.05 && /[a-z]{2}/i.test(l.text));
+  if (side.length < 4) return;
+  const edge = dominantMargin(side, width) - width * 0.01;
+  const first = lines.filter(l => l.width >= width * 0.25 && l.x + l.width <= split);
+  const next = lines.filter(l => l.x >= split && l.width >= width * 0.25 && l.x + l.width <= edge);
+  if (!overlappingStacks(first, next, side) || !smallerType(side, next)) return;
+  return { edge, start: middle(next[0]) - next[0].height };
+}
+
 function orderBand(lines: Line[], width: number, table?: Set<Line>, bandCuts?: number[]): Line[] {
   const prose = table?.size ? lines.filter(line => !table.has(line)) : lines;
   const cuts = bandCuts ?? threeColumns(prose, width);
   const paired = cuts ? undefined : pairedGutter(prose, width);
   const split = cuts?.[0] ?? paired ?? gutter(prose, width);
+  const sidebar = !cuts && !paired && leftSidebar(prose, width, split);
+  if (sidebar) {
+    const start = lines.findIndex(l => middle(l) >= sidebar.start);
+    return [...lines.slice(0, start), ...orderStacks(lines.slice(start), width, sidebar.edge, table, sidebar.cuts)];
+  }
   if (split === undefined) return lines;
+  const outside = !cuts && !paired && rightSidebar(prose, width, split);
+  if (outside) {
+    const start = lines.findIndex(l => middle(l) >= outside.start);
+    return [...orderStacks(lines.slice(0, start), width, outside.edge, table),
+      ...orderStacks(lines.slice(start), width, split, table, [split, outside.edge])];
+  }
+  return orderStacks(lines, width, split, table, cuts, !!paired);
+}
+
+function orderStacks(lines: Line[], width: number, split: number, table?: Set<Line>, cuts?: number[], paired = false) {
   const result: Line[] = [];
   const centre: Line[] = [];
   const right: Line[] = [];
