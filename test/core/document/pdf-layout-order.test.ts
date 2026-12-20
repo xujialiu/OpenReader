@@ -82,6 +82,32 @@ describe('Narrow left sidebar beside two PDF text columns (#659)', () => {
     checkOrders([...rows, ['Findings', 42, 152, 85, 9]],
       [0, 1, 2, 4, 10, 6, 8, 3, 5, 7, 9]);
   });
+
+  it('keeps a right-hand sidebar out of words wrapping within the second column', () => {
+    const source = paper([
+      ['A wide opening title', 42, 60, 420, 22],
+      ['First line.', 42, 150, 214], ['The trans-', 268, 150, 214],
+      ['Contact us.', 492, 150, 58, 8], ['Office hours.', 492, 158, 65, 8],
+      ['Next line.', 42, 162, 214], ['port service.', 268, 162, 214],
+      ['Weekdays.', 492, 166, 66, 8], ['Open daily.', 492, 174, 63, 8],
+      ['Last line.', 42, 174, 214], ['The train.', 268, 174, 214],
+    ]);
+    const layout = buildPdfLayout(source);
+    expect(layout.blocks.map(b => b.text).join(' ')).toContain('The transport service.');
+    expect(selectionOrder(source)[0].map(r => source.pages[0].lines.findIndex(l => l.start === r.start)))
+      .toEqual([0, 1, 5, 9, 2, 6, 10, 3, 4, 7, 8]);
+  });
+
+  it('finishes a right-aligned left sidebar separately from the wide abstract beside it', () => {
+    checkOrders([
+      ['The long title.', 176, 80, 330, 20], ['The authors.', 176, 110, 290],
+      ['The opening.', 176, 160, 374], ['The next line.', 176, 174, 374],
+      ['The survey.', 176, 188, 374], ['The findings.', 176, 202, 374],
+      ['The conclusion.', 176, 216, 374], ['A final word.', 176, 230, 374],
+      ['Edited by', 121, 186, 38, 7], ['J. Brown', 90, 196, 69, 7],
+      ['The team.', 75, 206, 84, 7], ['Last year.', 99, 216, 60, 7],
+    ], [0, 1, 8, 9, 10, 11, 2, 3, 4, 5, 6, 7]);
+  });
 });
 
 describe('Column changes below floats and abstracts (#655)', () => {

@@ -286,50 +286,88 @@ function pairedGutter(lines: Line[], width: number): number | undefined {
   if (left.filter(l => l.x + l.width <= split).length >= 3) return split;
 }
 
-// A narrow left sidebar can share a page with two ordinary text columns.
+function overlappingStacks(...stacks: Line[][]) {
+  if (stacks.some(stack => stack.length < 3)) return false;
+  const top = Math.max(...stacks.map(stack => stack[0].y));
+  const bottom = Math.min(...stacks.map(stack => stack.at(-1)!.y + stack.at(-1)!.height));
+  return stacks.every(stack => stack.filter(l => middle(l) >= top && middle(l) <= bottom).length >= 3);
+}
+
+function smallerType(side: Line[], body: Line[]) {
+  const typical = (lines: Line[]) => lines.map(l => l.height).sort((a, b) => a - b)[Math.floor(lines.length / 2)];
+  return typical(side) < typical(body) * 0.9;
+}
+
+// A narrow left sidebar can share a page with one or two text columns.
 // Their title and byline often begin at the same margin as the abstract.
-function leftSidebar(lines: Line[], width: number, split: number) {
-  if (split < width * 0.53 || split > width * 0.68) return;
+function leftSidebar(lines: Line[], width: number, split?: number) {
+  const paired = split && split >= width * 0.53 && split <= width * 0.68;
   const body = lines.filter(l => l.x >= width * 0.2 && l.x < width * 0.3 &&
-    l.width >= width * 0.2 && l.x + l.width <= split);
+    (paired ? l.width >= width * 0.2 && l.x + l.width <= split : l.width >= width * 0.5));
   if (body.length < 3) return;
   const edge = dominantMargin(body, width) - width * 0.01;
-  const side = lines.filter(l => l.x < width * 0.15 && l.width >= width * 0.05 && l.x + l.width <= edge &&
+  const side = lines.filter(l => l.width >= width * 0.05 && l.x + l.width <= edge &&
     /[a-z]{2}/i.test(l.text));
-  // An inset can also indent the top of the right column.
-  const right = lines.filter(l => l.x >= split - width * 0.03 && l.width >= width * 0.2);
-  if (side.length < 4 || right.length < 3) return;
-  const stacks = [side, body, right];
-  const top = Math.max(...stacks.map(stack => middle(stack[0])));
-  const bottom = Math.min(...stacks.map(stack => middle(stack.at(-1)!)));
-  if (stacks.some(stack => stack.filter(l => middle(l) >= top && middle(l) <= bottom).length < 3)) return;
-  const first = side.find((l, i) => side[i + 1] && middle(side[i + 1]) - middle(l) < l.height * 2.5);
+  if (side.length < 4) return;
+  let cuts: number[] | undefined;
+  if (paired) {
+    // An inset can also indent the top of the right column.
+    const right = lines.filter(l => l.x >= split - width * 0.03 && l.width >= width * 0.2);
+    if (!overlappingStacks(side, body, right)) return;
+    const outer = right.reduce((x, l) => Math.min(x, l.x), width);
+    const boundary = outer < split && right.filter(l => l.x <= outer + width * 0.01).length >= 3
+      ? outer - width * 0.01 : split;
+    cuts = [edge, boundary];
+  } else if (!overlappingStacks(side, body) || !smallerType(side, body) ||
+      lines.filter(l => l.x >= width * 0.45 && l.width > width * 0.23).length >= 3) return;
+  const first = side.find((l, i) => (paired || middle(l) >= body[0].y) &&
+    side[i + 1] && middle(side[i + 1]) - middle(l) < l.height * 2.5);
   if (!first) return;
-  const outer = right.reduce((x, l) => Math.min(x, l.x), width);
-  const boundary = outer < split && right.filter(l => l.x <= outer + width * 0.01).length >= 3
-    ? outer - width * 0.01 : split;
   // A sidebar may begin alongside a paragraph already in progress.
   // Keep that paragraph together, stopping at the gap after the byline.
   let start = middle(first) - first.height;
   for (let i = lines.indexOf(first) - 1; i >= 0; i--) {
     const line = lines[i];
-    if (start - middle(line) > 2 * first.height) break;
+    const next = lines[i + 1];
+    if (middle(next) - middle(line) > 1.1 * (next.height + line.height)) break;
     start = Math.min(start, middle(line));
   }
-  return { edge, right: boundary, start };
+  return { edge, cuts, start };
+}
+
+// An outside strip can also run to the right of both prose columns.
+function rightSidebar(lines: Line[], width: number, split: number) {
+  if (split < width * 0.38 || split > width * 0.5) return;
+  const side = lines.filter(l => l.x >= width * 0.78 && l.width >= width * 0.05 && /[a-z]{2}/i.test(l.text));
+  if (side.length < 4) return;
+  const edge = dominantMargin(side, width) - width * 0.01;
+  const first = lines.filter(l => l.width >= width * 0.25 && l.x + l.width <= split);
+  const next = lines.filter(l => l.x >= split && l.width >= width * 0.25 && l.x + l.width <= edge);
+  if (!overlappingStacks(first, next, side) || !smallerType(side, next)) return;
+  return { edge, start: middle(next[0]) - next[0].height };
 }
 
 function orderBand(lines: Line[], width: number, table?: Set<Line>, bandCuts?: number[]): Line[] {
   const prose = table?.size ? lines.filter(line => !table.has(line)) : lines;
-  let cuts = bandCuts ?? threeColumns(prose, width);
+  const cuts = bandCuts ?? threeColumns(prose, width);
   const paired = cuts ? undefined : pairedGutter(prose, width);
-  let split = cuts?.[0] ?? paired ?? gutter(prose, width);
-  if (split === undefined) return lines;
+  const split = cuts?.[0] ?? paired ?? gutter(prose, width);
   const sidebar = !cuts && !paired && leftSidebar(prose, width, split);
   if (sidebar) {
-    cuts = [sidebar.edge, sidebar.right];
-    split = sidebar.edge;
+    const start = lines.findIndex(l => middle(l) >= sidebar.start);
+    return [...lines.slice(0, start), ...orderStacks(lines.slice(start), width, sidebar.edge, table, sidebar.cuts)];
   }
+  if (split === undefined) return lines;
+  const outside = !cuts && !paired && rightSidebar(prose, width, split);
+  if (outside) {
+    const start = lines.findIndex(l => middle(l) >= outside.start);
+    return [...orderStacks(lines.slice(0, start), width, outside.edge, table),
+      ...orderStacks(lines.slice(start), width, split, table, [split, outside.edge])];
+  }
+  return orderStacks(lines, width, split, table, cuts, !!paired);
+}
+
+function orderStacks(lines: Line[], width: number, split: number, table?: Set<Line>, cuts?: number[], paired = false) {
   const result: Line[] = [];
   const centre: Line[] = [];
   const right: Line[] = [];
@@ -342,7 +380,7 @@ function orderBand(lines: Line[], width: number, table?: Set<Line>, bandCuts?: n
   for (const line of lines) {
     const previous = result.at(-1);
     // A spanning line can have a separate trailing fragment on its baseline.
-    if (table?.has(line) || (sidebar && middle(line) < sidebar.start)) {
+    if (table?.has(line)) {
       flush();
       result.push(line);
     } else if (line.x >= split && previous?.column === 'full' &&
