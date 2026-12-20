@@ -1,4 +1,35 @@
-import type { PdfLine, PdfPage } from './pdf';
+import type { PdfLine, PdfPage, PdfSource } from './pdf';
+
+type OrientedPage = PdfPage & { textRotation?: 90 | 180 | 270 };
+
+// The displayed rectangles remain authoritative for gestures. Estimate
+// margins, columns and paragraph breaks with the text baseline upright.
+function uprightPage(page: OrientedPage): PdfPage {
+  if (!page.textRotation) return page;
+  const { textRotation, width, height, ...rest } = page;
+  const lines = page.lines.map(line => {
+    const right = line.x + line.width, bottom = line.y + line.height;
+    if (textRotation === 180) return { ...line, x: width - right, y: height - bottom };
+    const x = textRotation === 90 ? line.y : height - bottom;
+    const y = textRotation === 90 ? width - right : line.x;
+    return { ...line, x, y, width: line.height, height: line.width };
+  });
+  const size = textRotation === 180 ? { width, height } : { width: height, height: width };
+  return { ...rest, ...size, lines };
+}
+
+export function uprightSource(source: PdfSource): PdfSource {
+  const pages = source.pages.map(uprightPage);
+  if (pages.every((page, i) => page === source.pages[i])) return source;
+  const outline = source.outline.map(entry => {
+    const page: OrientedPage | undefined = source.pages[entry.page];
+    if (!page?.textRotation || entry.y === undefined) return entry;
+    // After a quarter turn the displayed y measures distance along
+    // the line. It cannot identify the closest baseline.
+    return { ...entry, y: page.textRotation === 180 ? page.height - entry.y : undefined };
+  });
+  return { ...source, pages, outline };
+}
 
 export interface Line extends PdfLine {
   page: number;

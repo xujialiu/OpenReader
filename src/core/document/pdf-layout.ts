@@ -4,7 +4,7 @@ import {
   bibliography, bodyHeight, CAPTION, numberedReferences, runningMargins, type SpokenLine, spokenLine,
   withoutFootnotes, orderedLines,
 } from './pdf-layout-filter';
-import { type Line, pageLines } from './pdf-layout-order';
+import { type Line, pageLines, uprightSource } from './pdf-layout-order';
 
 interface ReadingLine extends SpokenLine {
   role: PdfLayout['blocks'][number]['role'];
@@ -350,6 +350,7 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
   const layout: PdfLayout = {
     source, language: source.language?.trim() || 'en', blocks: [], anchors, pages: [], runs: [],
   };
+  source = uprightSource(source);
   const silentHeadings = new Map<string, PdfRange>();
   const outlines = source.pages.map(() => new Map<number, string>());
   source.outline.forEach(({ page, title }, i) => outlines[page]?.set(i, title.trim().replace(/[\s\u0080-\u009f]+/gu, ' ').toLowerCase()));
