@@ -133,4 +133,58 @@ describe('PDF notes and numbered prose (#660)', () => {
     const layout = buildPdfLayout({ pages: [p], outline: [] });
     for (const line of p.lines.slice(5)) expect(pdfHit(layout, 0, line.start)).toBeNull();
   });
+
+  it.each(['7', '8', '9'])('checks measured call %s against the linked notes as a group', call => {
+    const p = page(
+      ['The first tool7 was useful.', 130], ['The other tool8 was smaller.', 210],
+      ['The results9 follow.', 625], ['7.', 710, 45, 10], ['https://example.org/a', 710, 65, 100],
+      ['8.', 725, 45, 10], ['https://example.org/b', 725, 65, 100],
+    );
+    const at = p.text.indexOf(call);
+    p.lines[Number(call) - 7].citations = [{ start: at, end: at + 1 }];
+    const source = { pages: [p], outline: [] };
+    const layout = buildPdfLayout(source);
+    const audible = call === '9';
+    for (const line of p.lines.slice(3)) expect(!!pdfHit(layout, 0, line.start)).toBe(audible);
+    expect(pdfPlan(layout, pdfRanges).chapters[0].texts.join(' ').includes('https')).toBe(audible);
+    expect(pdfHit(layout, 0, p.lines[2].start)).not.toBeNull();
+    expect(selectionOrder(source)[0].map(r => r.start)).toEqual(p.lines.map(l => l.start));
+  });
+
+  it('keeps a count and the measurements that follow when tall rows inflate the median', () => {
+    const p = page(
+      ...Array.from({ length: 6 }, (_, i): Row => ['Readings for group ' + i, 100 + i * 32, 85, 275, 18]),
+      ['21 out of the 30 samples had missing values.', 670, 62, 460, 13],
+      ['The first estimate was 3.5, and the next was 8.1.', 686, 45, 477, 13],
+      ['The remaining counts were 1,200 and 7,', 702, 45, 477, 13],
+      ['as verified when the results arrived.', 718, 45, 430, 13],
+      ['2. A note beneath the review.', 758, 45, 200, 10],
+    );
+    const source = { pages: [p], outline: [] };
+    const layout = buildPdfLayout(source);
+    for (const line of p.lines.slice(6, 10)) expect(pdfHit(layout, 0, line.start)).not.toBeNull();
+    expect(pdfHit(layout, 0, p.lines[10].start)).toBeNull();
+    const prose = p.text.split('\n').slice(6, 10).join(' ');
+    expect(pdfPlan(layout, pdfRanges).chapters[0].texts.join(' ')).toContain(prose);
+    expect(selectionOrder(source)[0].map(r => r.start)).toEqual(p.lines.map(l => l.start));
+  });
+
+  it.each([true, false])('checks overlapping formula boxes against a measured note call (%s)', called => {
+    const p = page(
+      ['The first result1 is below.', 120], ['The second result follows.', 160],
+      ['We looked again.', 310], ['The counts rose.', 470], ['The proof ends.', 640],
+      ['1The value is defined by F(x) =', 700, 61, 181, 36],
+      ['with x greater than zero.', 700, 45, 197, 39],
+      ['n', 700, 251, 4, 36], ['0 f(t). The sum is taken over all integers', 708, 248, 275, 10],
+    );
+    const at = p.text.indexOf('1');
+    if (called) p.lines[0].citations = [{ start: at, end: at + 1 }];
+    const source = { pages: [p], outline: [] };
+    const layout = buildPdfLayout(source);
+    expect(pdfHit(layout, 0, p.lines[4].start)).not.toBeNull();
+    for (const line of p.lines.slice(5, called ? 9 : 8)) expect(!!pdfHit(layout, 0, line.start)).toBe(!called);
+    expect(pdfPlan(layout, pdfRanges).chapters[0].texts.join(' ').includes('defined')).toBe(!called);
+    const ordered = selectionOrder(source)[0];
+    for (const line of p.lines) expect(ordered.some(r => r.start === line.start)).toBe(true);
+  });
 });
