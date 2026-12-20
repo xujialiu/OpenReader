@@ -1,4 +1,5 @@
 import { openDatabaseSync, type SQLiteDatabase } from 'expo-sqlite';
+import { intersects, selectionRanges } from '../core/document/pdf-passage';
 import type { HighlightColour, HighlightGroup, Passage, SavedHighlight } from '../core/document/saved-highlight';
 
 let database: SQLiteDatabase | undefined;
@@ -90,7 +91,20 @@ export function joinHighlights(document: string, group: HighlightGroup, action: 
     const colour = action.kind === 'save'
       ? action.colour ?? connection.getFirstSync<{ colour: HighlightColour }>('SELECT colour FROM pen')?.colour ?? 'yellow'
       : target!.colour;
-    const writing = affected.filter(row => row.note !== null);
+    let writing = affected.filter(row => row.note !== null);
+    // The source offsets of an older PDF Note still locate its words,
+    // even when a silent line was filed under an earlier speech Block.
+    if (writing.length > 1 && cfi.startsWith('pdf-selection:')) {
+      const union = selectionRanges(cfi);
+      const positions = writing.map(row => {
+        const first = selectionRanges(row.cfi)[0];
+        return { row, index: first ? union.findIndex(r => intersects(first, r)) : -1, offset: first?.start ?? 0 };
+      });
+      if (positions.every(p => p.index >= 0)) {
+        positions.sort((a, b) => a.index - b.index || a.offset - b.offset);
+        writing = positions.map(p => p.row);
+      }
+    }
     const note = writing.length ? writing.map(row => row.note).join('\n\n') : null;
     const created = writing[0]?.noteCreatedAt ?? null;
     for (const row of affected) {

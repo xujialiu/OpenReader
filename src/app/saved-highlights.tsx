@@ -2,6 +2,7 @@ import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNod
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
 import { currentRow, type Contents } from '../core/document/contents';
+import { intersects, selectionRanges } from '../core/document/pdf-passage';
 import { HIGHLIGHT_PALETTE, highlightPaintMark, type HighlightColour, type HighlightGroup, type Passage, type SavedHighlight } from '../core/document/saved-highlight';
 import type { ReaderBridge } from '../renderer/reader-bridge';
 import { INK, useBorders } from './controls';
@@ -119,6 +120,12 @@ function HighlightsList({ marks, close, browse, recolour, remove, undo, overlay 
 }
 
 function sharesBlock(a: Passage, b: Passage) {
+  if (a.cfi.startsWith('pdf-selection:')) {
+    // Earlier PDF marks use speech Blocks, which exclude silent passages
+    // and can change independently of the original PDF offsets.
+    const ranges = selectionRanges(a.cfi);
+    return selectionRanges(b.cfi).some(r => ranges.some(s => intersects(r, s)));
+  }
   return a.section === b.section && a.block <= b.endBlock && b.block <= a.endBlock;
 }
 
@@ -180,11 +187,11 @@ export function SavedHighlights({ document, lookup, bridge, contents, anchors, l
   const exact = location && marks.find((mark) => mark.cfi === location.cfi);
   const active = (location && marks.find((mark) => mark.id === location.inside)) || exact;
   const rowAt = (section: number, block: number) => currentRow(contents, { sectionIndex: section, block, anchorsBySection: anchors })?.row;
-  const first = location && rowAt(location.section, location.block);
   const pdfPage = location?.cfi.match(/^pdf-selection:1:(\d+)\./)?.[1];
+  const first = location && pdfPage === undefined ? rowAt(location.section, location.block) : undefined;
   const crossesChapter = !!location && pdfPage === undefined && first !== rowAt(location.section, location.endBlock);
-  const chapter = pdfPage !== undefined ? `Page ${Number(pdfPage) + 1}` : first === undefined ? `Section ${(location?.section ?? 0) + 1}` : contents.rows[first].label;
-  const chapterKey = pdfPage !== undefined ? `pdf-page-${pdfPage}` : first === undefined ? `section-${location?.section}` : `chapter-${first}`;
+  const chapter = first === undefined ? `Section ${(location?.section ?? 0) + 1}` : contents.rows[first].label;
+  const chapterKey = first === undefined ? `section-${location?.section}` : `chapter-${first}`;
   const edit = lookup.selection?.highlight;
   const edited = edit && marks.find((mark) => mark.id === edit.id);
   const selecting = lookup.selection?.selecting;
@@ -202,14 +209,17 @@ export function SavedHighlights({ document, lookup, bridge, contents, anchors, l
     pendingWrite.current?.();
     try {
       const snapshot = readHighlights(document).filter(row => row.section === passage.section);
-      // A different Block span cannot intersect this selection. Include every
-      // mark in the section if a candidate exists, to pick up old overlap chains.
+      // Include every mark in the section if a candidate exists, to pick
+      // up old overlap chains.
       const others = snapshot.filter(row => row.id !== moving?.id);
       const finish = (group: HighlightGroup | null) => {
         try {
           if (!group) throw new Error('The selected passage could not be located.');
-          const action = moving ? { kind: 'move' as const, mark: moving, chapter, chapterKey }
-            : { kind: 'save' as const, chapter, chapterKey, colour };
+          const page = selectionRanges(group.passage.cfi)[0]?.page;
+          const place = page === undefined ? { chapter, chapterKey }
+            : { chapter: 'Page ' + (page + 1), chapterKey: 'pdf-page-' + page };
+          const action = moving ? { kind: 'move' as const, mark: moving, ...place }
+            : { kind: 'save' as const, ...place, colour };
           const id = joinHighlights(document, group, action, snapshot);
           if (id === null) throw new Error('The highlights changed. Select the passage again.');
           setRemoved(null);

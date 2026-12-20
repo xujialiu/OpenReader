@@ -2,7 +2,6 @@ import type { HighlightGroup, HighlightPaintMark, Passage } from './saved-highli
 import type { PdfLayout, PdfRange, PdfSource } from './pdf';
 import { runningMargins, orderedLines } from './pdf-layout-filter';
 import { pageLines } from './pdf-layout-order';
-import { pdfHit } from './pdf-layout';
 
 // Selection follows the columns even for tables and footnotes excluded from
 // speech. Suppress only running matter between the two selected endpoints.
@@ -74,12 +73,19 @@ export function passageFor(layout: PdfLayout, ranges: readonly PdfRange[]): Pass
   if (!text) return null;
   const first = ranges[0];
   const last = ranges[ranges.length - 1];
-  const from = pdfHit(layout, first.page, first.start);
-  const to = pdfHit(layout, last.page, last.end - 1);
-  const block = from?.block ?? layout.anchors.get('p' + first.page) ?? 0;
+  // Highlights sort by (block, offset). A PDF passage can start or end
+  // outside any spoken Block, even on a completely silent page. Use the
+  // page and the position within its ordered lines for that sort key.
+  let preceding = 0, offset = first.start;
+  for (const line of selectionOrder(layout.source)[first.page]) {
+    if (line.start <= first.start && first.start < line.end) {
+      offset = preceding + first.start - line.start;
+      break;
+    }
+    preceding += line.end - line.start + 1;
+  }
   return {
-    section: 0, block, offset: from?.offset ?? first.start, text,
-    endBlock: to?.block ?? layout.anchors.get('p' + last.page) ?? block,
+    section: 0, block: first.page, offset, text, endBlock: last.page,
     cfi: 'pdf-selection:1:' + ranges.map(r => [r.page, r.start, r.end].join('.')).join(','),
   };
 }
