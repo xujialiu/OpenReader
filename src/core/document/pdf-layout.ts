@@ -313,7 +313,16 @@ function anchorOutline(layout: PdfLayout, titles: Map<number, string>, lines: De
     if (group.matches.length === 1) previousUnique = { index: i, block: group.matches[0].block };
     else if (previousUnique !== undefined) preceding.set(i, previousUnique);
   }
-  for (const { indices, matches } of groups.values()) {
+  for (const [title, { indices, matches }] of groups) {
+    // A prose line beginning "Overview. ..." can share a page with the
+    // actual Overview heading. Keep coordinate and repeated-entry choices.
+    if (indices.length === 1 && matches.length > 1 && !outline[indices[0]].y) {
+      const full = matches.filter(({ line }) => line.text.toLowerCase() === title);
+      if (full.length === 1 && matches.every(m => m === full[0] || inlineTitle(m.line.text.toLowerCase()) === title)) {
+        layout.anchors.set('h' + indices[0], full[0].block);
+        continue;
+      }
+    }
     // Page-only destinations often all have y=0. Distinguish repeats only
     // when every pair brackets a uniquely matched intervening section.
     // Otherwise two bookmarks may intentionally name the same passage.

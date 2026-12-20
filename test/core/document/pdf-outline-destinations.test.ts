@@ -89,3 +89,23 @@ describe('Numbered outline labels', () => {
     expect(layout.blocks.some(b => b.role === 'heading')).toBe(false);
   });
 });
+
+describe('A full PDF heading and an inline prefix on one page', () => {
+  const page = pageOf(['Field survey. The morning was calm.', 'More examples.', 'Field survey', 'Birds arrived.']);
+  page.lines[2].height = 17;
+
+  it.each([undefined, 0])('selects the standalone section when y is %s', y => {
+    const layout = targets(page, ['Field survey'], y === undefined ? [] : [y]);
+    expect(destinations(layout)).toEqual([page.lines[2].start]);
+    expect(pdfPlan(layout, pdfRanges).chapters.map(ch => ch.texts.join(' '))).toEqual([
+      'Field survey. The morning was calm. More examples.', 'Field survey Birds arrived.',
+    ]);
+  });
+
+  it('honours coordinates naming the inline entry and two separate headings', () => {
+    const [first, , last] = page.lines;
+    expect(destinations(targets(page, ['Field survey'], [first.y]))).toEqual([first.start]);
+    expect(destinations(targets(page, ['Field survey', 'Field survey'], [first.y, last.y])))
+      .toEqual([first.start, last.start]);
+  });
+});
