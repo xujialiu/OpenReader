@@ -244,6 +244,27 @@ function belowCaption(rows: Line[][], index: number, title: Line, width: number)
     cells.push(line);
     prior = line;
   }
+  // A narrow caption can run down the side of the grid. Its first
+  // line ends inside a word and the following lines share its margin
+  // and measure, while aligned measurements recur to their right.
+  if (title.width < width * 0.25 && /\p{L}[-‐]$/u.test(title.text)) {
+    const side: Line[] = [];
+    let previous = title;
+    for (let i = index + 1; i < rows.length; i++) {
+      const line = rows[i].find(l => Math.abs(l.x - title.x) < title.height * 0.5);
+      if (!line) continue;
+      if (line.width > title.width + title.height || Math.abs(line.height - title.height) > title.height * 0.2 ||
+          line.y - previous.y > title.height * 1.6 || CAPTION.test(line.text)) break;
+      side.push(line);
+      previous = line;
+    }
+    if (side.length >= 3 && /^\p{Ll}/u.test(side[0].text) &&
+        side.slice(0, 3).every(l => cells.includes(l) && l.width > title.width * 0.85) &&
+        cells.filter(l => l.x > title.x + title.width && /^\d+[.,]\d/u.test(l.text)).length >= 4) {
+      const caption = new Set(side);
+      return { anchor: title, cells: cells.filter(l => !caption.has(l)), description: side };
+    }
+  }
   return { anchor: title, cells, description };
 }
 
