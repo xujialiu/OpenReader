@@ -99,7 +99,8 @@ export class PdfReader {
   private blockIndices = new Map<string, number>();
 
   attach(view: PdfViewHandle, layout: PdfLayout, page: number, receive: (message: WebViewMessage) => void,
-    changed: (page: number) => void, notice: (pages: number[]) => void, error: (reason: string) => void, restore = true) {
+    changed: (page: number) => void, notice: (pages: number[]) => void, error: (reason: string) => void,
+    restore = true, openingPage = 0) {
     this.view = view;
     this.layout = layout;
     this.receive = receive;
@@ -113,13 +114,19 @@ export class PdfReader {
     this.pendingBrowse = undefined;
     this.following = true; // DOCUMENT_MESSAGE resets the bridge to Following.
     receive({ type: DOCUMENT_MESSAGE, spine: 1, hrefs: ['document.pdf'] });
-    if (restore && !target && this.page) this.command({ kind: 'go', page: this.page });
     // Reporting Blocks can synchronously reveal a saved sentence. Resolve
     // that cursor without moving a page already browsed during extraction.
     this.openingBrowse = !restore || !!target;
     receive({ type: BLOCKS_MESSAGE, sectionIndex: 0, section: 'document.pdf', sizes: null,
       anchors: [...layout.anchors], blocks: layout.blocks });
     this.openingBrowse = false;
+    // Native may already have opened the local page. A verified Reading
+    // Position reveals its own sentence during the Blocks report.
+    if (restore && !target) {
+      if (this.sentence.length) this.page = this.sentence[0].page;
+      else if (this.page !== openingPage) this.command({ kind: 'go', page: this.page });
+      changed(this.page);
+    }
     if (!restore || target) this.follow(false);
     if (target) this.goToLocation(target);
     for (const { event, time } of this.pendingTaps) this.event(event, time);

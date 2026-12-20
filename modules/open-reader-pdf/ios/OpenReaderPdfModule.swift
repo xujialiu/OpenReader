@@ -23,6 +23,9 @@ public final class OpenReaderPdfModule: Module {
       Prop("uri") { (view: ReaderPdfView, uri: String) in
         view.open(uri)
       }
+      Prop("initialPage", 0) { (view: ReaderPdfView, page: Int) in
+        view.initialPage = page
+      }
       AsyncFunction("command") { (view: ReaderPdfView, json: String) in
         view.command(json)
       }

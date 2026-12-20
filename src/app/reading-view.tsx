@@ -1014,7 +1014,7 @@ export function ReadingView({
       <View style={styles.document} onLayout={measure}>
         {size && pdf ? (
           <Suspense fallback={<Waiting words={`Opening ${document.title}…`} />}>
-            <PdfView uri={document.packageUri} reader={pdf} id={document.identity.id}
+            <PdfView uri={document.packageUri} reader={pdf} id={document.identity.id} hasPosition={!!position || !!adopted}
               onSkip={rememberSkip} onPage={setPdfPage} error={setDisplayError} ready={setPdfLayout}
               opened={reading.opened} receive={reading.bridge.readerProps.onWebViewMessage} />
           </Suspense>
