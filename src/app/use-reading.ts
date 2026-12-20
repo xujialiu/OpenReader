@@ -1724,7 +1724,9 @@ export function useReading(
       setStatus((was) => ({ ...was, playing: true, buffering: true, note: null }));
       return;
     }
-    if (pdf && unreadRef.current && !pending) {
+    // A completed but unresolved PDF resume has no starting sentence.
+    // Keep an existing local cursor if a later Sync adoption failed.
+    if (pdf && ((!pending && unreadRef.current) || (resumeLostRef.current && atRef.current === null))) {
       const first = pdf.firstOnPage(loadedRef.current);
       if (first < 0) {
         playIntent.current = false;

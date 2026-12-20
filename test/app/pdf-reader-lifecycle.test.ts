@@ -292,4 +292,40 @@ describe('PDF Reader and Reading', () => {
     await p.press(r => r.play());
     expect(probe.starts).toEqual([1]);
   });
+
+  const missing = readingPlaceAt(createLocator('pdf', 'pdf:1:2:0'), 'Missing text.', 0, 13);
+
+  it('uses the browsed page when there is no verifiable saved sentence', async () => {
+    const p = await mount(2, missing);
+    await p.load();
+    await p.event({ kind: 'ready', page: 0 });
+    await p.press(r => r.bridge.browse(0, 'p4'));
+    await p.press(r => r.play());
+    expect(probe.starts).toEqual([2]);
+    expect(p.status.resumeNeedsAttention).toBe(true);
+  });
+
+  it('keeps searching forward from the current page after a failed resume and an empty tail', async () => {
+    const p = await mount(5, missing);
+    await p.load();
+    await p.event({ kind: 'ready', page: 0 });
+    await p.press(r => r.play());
+    expect(probe.starts).toEqual([]);
+    expect(p.status.note).toBe('No readable text from this page onward.');
+    await p.press(r => r.bridge.browse(0, 'p1'));
+    await p.press(r => r.play());
+    expect(probe.starts).toEqual([1]);
+    expect(p.status.resumeNeedsAttention).toBe(true);
+  });
+
+  it('preserves an explicitly selected sentence after an unverified adoption', async () => {
+    const p = await mount();
+    await p.load();
+    await p.event({ kind: 'ready', page: 0 });
+    await p.event({ kind: 'tap', page: 2, offset: 3, x: 60, y: 84 });
+    await p.press(r => { r.resumeAt(missing); });
+    await p.press(r => r.bridge.browse(0, 'p4'));
+    await p.press(r => r.play());
+    expect(probe.starts).toEqual([1]);
+  });
 });
