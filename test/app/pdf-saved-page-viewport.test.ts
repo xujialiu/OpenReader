@@ -6,6 +6,8 @@ import { expect, it } from 'vitest';
 // supplies already scaled frames and counts writes, including redundant ones.
 it.runIf(process.platform === 'darwin')('aligns the chosen PDF page through late measurements until a newer choice (#728)', () => {
   const source = readFileSync('modules/open-reader-pdf/ios/ReaderPdfView.swift', 'utf8');
+  const module = readFileSync('modules/open-reader-pdf/ios/OpenReaderPdfModule.swift', 'utf8');
+  const setters = module.slice(module.indexOf('Prop("uri"'), module.indexOf('AsyncFunction("command"'));
   function part(start: string, end: string) {
     const from = source.indexOf(start);
     return source.slice(from, source.indexOf(end, from));
@@ -37,7 +39,9 @@ struct PdfViewCommand {
   var top: CGFloat?, bottom: CGFloat?, openBottom: CGFloat?, page: Int?, ranges: [Range]?
 }
 ${part('struct ReaderPdfViewport', 'final class ReaderPdfView')}
-class Probe {
+class ReaderPdfView {
+  var initialPage = 0, uri: String?
+  func open(_ uri: String) { self.uri = uri }
   let scroll = UIScrollView(), canvas: Canvas? = Canvas()
   var handles = (isAdjusting: false, visible: false)
   ${part('private var current', 'required init')}
@@ -63,9 +67,32 @@ class Probe {
   func open(_ page: Int) { goToPage(page) }
 }
 func check(_ ok: Bool, _ label: String) { if !ok { print(label) } }
+// Bind the Expo props in either order. No imperative command reaches this view.
+struct ReaderPdfInsets { let top, bottom: CGFloat; let openBottom: CGFloat? }
+var source: (ReaderPdfView, String) -> Void = { _,_ in }
+var initial: (ReaderPdfView, Int) -> Void = { _,_ in }
+var measurements: (ReaderPdfView, ReaderPdfInsets) -> Void = { _,_ in }
+func Prop(_ key: String, _ set: @escaping (ReaderPdfView, String) -> Void) { source = set }
+func Prop(_ key: String, _ fallback: Int, _ set: @escaping (ReaderPdfView, Int) -> Void) { initial = set }
+func Prop(_ key: String, _ set: @escaping (ReaderPdfView, ReaderPdfInsets) -> Void) {
+  if key == "initialInsets" { measurements = set }
+}
+${setters}
+for sourceFirst in [true, false] {
+  for page in 1...2 {
+    let view = ReaderPdfView()
+    if sourceFirst { source(view, "book") }
+    initial(view, page)
+    measurements(view, ReaderPdfInsets(top: 48, bottom: 176, openBottom: 128.5))
+    if !sourceFirst { source(view, "book") }
+    check(view.uri == "book", "source bound")
+    view.open(view.initialPage)
+    check(view.scroll.contentOffset.y == (page == 1 ? 1202 : 2876), "first frame page \\(page)")
+  }
+}
 for page in 0...2 {
   for top: CGFloat in [29.5, 66, 93] {
-    let early = Probe(), late = Probe()
+    let early = ReaderPdfView(), late = ReaderPdfView()
     early.inset(top)
     early.open(page)
     late.open(page)
@@ -78,7 +105,7 @@ for page in 0...2 {
     check(late.scroll.writes == writes, "duplicate inset page \\(page)")
   }
 }
-let view = Probe()
+let view = ReaderPdfView()
 view.open(1)
 view.scroll.contentOffset.x = 170
 view.inset(45)
