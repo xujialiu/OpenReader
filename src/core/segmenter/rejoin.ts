@@ -112,6 +112,8 @@ export interface Block {
   lineBreaks?: readonly number[];
   /** UTF-16 offset just after a floated initial in the original paragraph. */
   dropCapEnd?: number;
+  /** UTF-16 offset just after the final dot of a verified section number. */
+  headingNumberEnd?: number;
   /**
    * Which part of the document this Block belongs to — for EPUB, the spine
    * item. Two Blocks in different sections are never joined: the last sentence
