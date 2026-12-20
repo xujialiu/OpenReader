@@ -10,12 +10,13 @@ struct PdfInsertion: Encodable {
 
 /// Some typesetters set large character spacing (Tc) and cancel it with a
 /// positive TJ adjustment between letters of the same word. PDFKit can lose
-/// both spaces and a repeated glyph in those runs. Only use the unencoded
-/// ASCII subset when the content stream also matches the page text.
+/// both spaces and a repeated glyph in those runs. Check the printed
+/// boundaries against the page text before adding any characters.
 final class PdfSpacing {
   private var spacing: CGFloat = 0
   private var size: CGFloat = 0
   private var font: String?
+  private var encodings: [String: [UInt8: String]] = [:]
   private var matrix: (x: CGFloat, y: CGFloat, scale: CGFloat)?
   private var previous: (word: String, end: CGFloat, y: CGFloat, em: CGFloat)?
   private var corrections: [Int: String] = [:]
@@ -148,6 +149,53 @@ final class PdfSpacing {
     }
   }
 
+  private var face: CGPDFDictionaryRef? {
+    var value: CGPDFDictionaryRef?
+    guard let font, let object = CGPDFContentStreamGetResource(stream, "Font", font),
+          CGPDFObjectGetValue(object, .dictionary, &value) else { return nil }
+    return value
+  }
+
+  // A simple font can move even ASCII letters and digits to other byte
+  // codes. These names are only for matching, never replacement text.
+  private static let glyphs = [
+    "zero": "0", "one": "1", "two": "2", "three": "3", "four": "4",
+    "five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9",
+    "period": ".", "colon": ":", "semicolon": ";", "comma": ",", "slash": "/",
+    "parenleft": "(", "parenright": ")", "quoteright": "’", "quoteleft": "‘",
+    "hyphen": "-", "endash": "–", "emdash": "—", "minus": "−", "percent": "%",
+    "fi": "fi", "fl": "fl", "ff": "ff", "ffi": "ffi", "ffl": "ffl",
+    "uniFB00": "ff", "uniFB01": "fi", "uniFB02": "fl", "uniFB03": "ffi", "uniFB04": "ffl",
+  ]
+  private static let ligatures = ["ff": "ﬀ", "fi": "ﬁ", "fl": "ﬂ", "ffi": "ﬃ", "ffl": "ﬄ"]
+
+  private var differences: [UInt8: String] {
+    guard let font else { return [:] }
+    if let known = encodings[font] { return known }
+    var result: [UInt8: String] = [:]
+    defer { encodings[font] = result }
+    var encoding: CGPDFDictionaryRef?
+    var codes: CGPDFArrayRef?
+    guard let face, CGPDFDictionaryGetDictionary(face, "Encoding", &encoding), let encoding,
+          CGPDFDictionaryGetArray(encoding, "Differences", &codes), let codes,
+          CGPDFArrayGetCount(codes) <= 512 else { return [:] }
+    var code = -1
+    for i in 0..<CGPDFArrayGetCount(codes) {
+      if CGPDFArrayGetInteger(codes, i, &code) { continue }
+      var name: UnsafePointer<CChar>?
+      guard let byte = UInt8(exactly: code), CGPDFArrayGetName(codes, i, &name), let name else { break }
+      let glyph = String(String(cString: name).prefix { $0 != "." })
+      let parts = glyph.split(separator: "_")
+      if (1...3).contains(parts.count), parts.allSatisfy({ $0.count == 1 && $0.first!.isASCII && $0.first!.isLetter }) {
+        result[byte] = parts.joined()
+      } else {
+        result[byte] = Self.glyphs[glyph]
+      }
+      code += 1
+    }
+    return result
+  }
+
   // Negative TJ adjustments are ordinary word gaps. A line can already
   // contain some spaces, or a font code expanded by PDFKit into a ligature.
   // Match the surrounding literal text once. Keep PDFKit's decoding of
@@ -156,9 +204,16 @@ final class PdfSpacing {
     guard breaks.count >= 2, bytes.count >= 10, breaks.count < 48, breaks.count < bytes.count - 1 else { return }
     var pattern = ""
     var unknown = 0
+    let codes = differences
     for (i, byte) in bytes.enumerated() {
       if breaks.contains(i) { pattern += "( ?)" }
-      if (33...126).contains(byte) {
+      if let mapped = codes[byte] {
+        if let ligature = Self.ligatures[mapped] {
+          pattern += "(?:" + mapped + "|" + ligature + ")"
+        } else {
+          pattern += NSRegularExpression.escapedPattern(for: mapped)
+        }
+      } else if (33...126).contains(byte) {
         pattern += NSRegularExpression.escapedPattern(for: String(UnicodeScalar(byte)))
       } else {
         unknown += 1
@@ -204,13 +259,10 @@ final class PdfSpacing {
         corrections[range.location + prior.word.count] = " "
       }
     }
-    guard prefix.count == bytes.count, bytes.count <= 48, let font else { return }
-    var face: CGPDFDictionaryRef?
+    guard prefix.count == bytes.count, bytes.count <= 48, let face else { return }
     var first: CGPDFInteger = 0
     var widths: CGPDFArrayRef?
-    guard let object = CGPDFContentStreamGetResource(stream, "Font", font),
-          CGPDFObjectGetValue(object, .dictionary, &face), let face,
-          CGPDFDictionaryGetInteger(face, "FirstChar", &first), (0...255).contains(first),
+    guard CGPDFDictionaryGetInteger(face, "FirstChar", &first), (0...255).contains(first),
           CGPDFDictionaryGetArray(face, "Widths", &widths), let widths else { return }
     var advance = -adjustment
     for byte in bytes {

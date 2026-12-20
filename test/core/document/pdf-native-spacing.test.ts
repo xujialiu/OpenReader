@@ -81,4 +81,20 @@ if CommandLine.arguments.count > 2 {
       }
     });
   });
+
+  it('checks encoded punctuation, digits and an expanded ligature before inserting spaces (#643)', () => {
+    const font = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica ' +
+      '/Encoding << /Differences [2 /two.lin /zero.lin /five.lin /T_h 39 /quoteright] >> >>';
+    writePage("BT /F 10 Tf 20 150 Td [(\\005e)-220(mill's)-220(\\002\\003\\002\\004)-220(report)] TJ ET", fonts, font);
+    const text = 'Themill’s2025report';
+    expect(edits('🌱 ' + text)).toEqual([
+      { at: 6, text: ' ' }, { at: 12, text: ' ' }, { at: 16, text: ' ' },
+    ]);
+    expect(edits('Themill’s2026report')).toEqual([]);
+    expect(edits(text + '\n' + text)).toEqual([]);
+    writePage('BT /F 10 Tf 20 150 Td [(An)-200(e\\006cient)-215(route)] TJ ET', fonts,
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /Differences [6 /f_f_i] >> >>');
+    expect(edits('Aneﬃcientroute')).toEqual([{ at: 2, text: ' ' }, { at: 9, text: ' ' }]);
+    expect(edits('Anefficientroute')).toEqual([{ at: 2, text: ' ' }, { at: 11, text: ' ' }]);
+  });
 });
