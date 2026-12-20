@@ -23,6 +23,7 @@ export type PdfEvent =
   | { kind: 'browse' };
 
 export interface PdfViewHandle { command(json: string): Promise<void> }
+export interface PdfInsets { readonly top: number; readonly bottom: number; readonly openBottom?: number }
 
 /** Keep only lines intersecting the visible part of the original page.
  * Their PDF offsets need not follow Reading order, especially in columns. */
@@ -98,8 +99,11 @@ export class PdfReader {
   private start?: { index: number; page: number };
   private blockIndices = new Map<string, number>();
 
-  // The canvas can display the saved page before text extraction finishes.
-  // Replay measurements made before mount and keep them live until attach.
+  get insets(): PdfInsets {
+    return { top: this.top, bottom: this.bottom, openBottom: this.openBottom };
+  }
+
+  // Keep measurements live until attach.
   mount(view: PdfViewHandle) {
     this.view = view;
     if (this.top || this.bottom) this.sendInsets();
@@ -161,7 +165,7 @@ export class PdfReader {
   }
 
   private sendInsets() {
-    this.command({ kind: 'insets', top: this.top, bottom: this.bottom, openBottom: this.openBottom });
+    this.command({ kind: 'insets', ...this.insets });
   }
 
   private command(value: { kind: string; [key: string]: unknown }) {

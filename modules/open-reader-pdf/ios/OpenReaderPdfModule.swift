@@ -1,6 +1,12 @@
 import ExpoModulesCore
 import Foundation
 
+private struct ReaderPdfInsets: Record {
+  @Field var top: CGFloat = 0
+  @Field var bottom: CGFloat = 0
+  @Field var openBottom: CGFloat?
+}
+
 public final class OpenReaderPdfModule: Module {
 
   public func definition() -> ModuleDefinition {
@@ -25,6 +31,9 @@ public final class OpenReaderPdfModule: Module {
       }
       Prop("initialPage", 0) { (view: ReaderPdfView, page: Int) in
         view.initialPage = page
+      }
+      Prop("initialInsets") { (view: ReaderPdfView, insets: ReaderPdfInsets) in
+        view.setInsets(top: insets.top, bottom: insets.bottom, openBottom: insets.openBottom)
       }
       AsyncFunction("command") { (view: ReaderPdfView, json: String) in
         view.command(json)

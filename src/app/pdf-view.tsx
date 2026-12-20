@@ -1,14 +1,15 @@
 import { requireNativeView } from 'expo';
-import { useEffect, useLayoutEffect, useRef, useState, type Ref } from 'react';
+import { useCallback, useEffect, useRef, useState, type Ref } from 'react';
 import type { NativeSyntheticEvent, ViewProps } from 'react-native';
 import type { DocumentId } from '../core/document';
 import type { PdfLayout } from '../core/document/pdf';
-import type { PdfEvent, PdfReader, PdfViewHandle } from '../renderer/pdf-reader';
+import type { PdfEvent, PdfInsets, PdfReader, PdfViewHandle } from '../renderer/pdf-reader';
 import { loadPdf, openPdfPageWriter, readPdfPage } from './pdf';
 
 interface PdfProps extends ViewProps {
   uri: string;
   initialPage: number;
+  initialInsets: PdfInsets;
   ref: Ref<PdfViewHandle>;
   onPdfEvent(event: NativeSyntheticEvent<PdfEvent>): void;
 }
@@ -31,6 +32,9 @@ interface Props {
 export default function PdfView({ id, uri, hasPosition, reader, receive, opened, ready, onPage, onSkip, error }: Props) {
   const view = useRef<PdfViewHandle>(null);
   const [localPage] = useState(() => readPdfPage(id));
+  // Native can lay out the saved page before a command sent at mount
+  // reaches the view. Bind the known measurements with the opening props.
+  const [initialInsets, setInitialInsets] = useState(() => reader.insets);
   const openingPage = useRef<number | null>(null);
   const installed = useRef(false);
   const active = useRef(true);
@@ -60,9 +64,14 @@ export default function PdfView({ id, uri, hasPosition, reader, receive, opened,
     ready(data);
   }
 
-  useLayoutEffect(() => {
-    if (view.current) reader.mount(view.current);
-    return () => reader.detach();
+  const bind = useCallback((handle: PdfViewHandle | null) => {
+    view.current = handle;
+    if (!handle) return reader.detach();
+    reader.mount(handle);
+    // A measurement can also arrive between the first render and mount.
+    const now = reader.insets;
+    setInitialInsets(first => first.top === now.top && first.bottom === now.bottom && first.openBottom === now.openBottom
+      ? first : now);
   }, [reader]);
 
   useEffect(() => {
@@ -86,7 +95,8 @@ export default function PdfView({ id, uri, hasPosition, reader, receive, opened,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reader, id]);
 
-  return <NativePage ref={view} uri={uri} initialPage={hasPosition ? 0 : localPage} style={{ flex: 1 }} onPdfEvent={({ nativeEvent }) => {
+  return <NativePage ref={bind} uri={uri} initialPage={hasPosition ? 0 : localPage}
+    initialInsets={initialInsets} style={{ flex: 1 }} onPdfEvent={({ nativeEvent }) => {
     if (!active.current) return;
     if (nativeEvent.kind === 'error') error(nativeEvent.detail);
     else if (nativeEvent.kind === 'ready') {

@@ -225,20 +225,7 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate {
     switch command.kind {
     case .insets:
       guard let top = command.top, let bottom = command.bottom else { return }
-      let inset = UIEdgeInsets(top: max(0, top), left: 0, bottom: max(0, bottom), right: 0)
-      guard inset != scroll.contentInset || openBottom != command.openBottom else { return }
-      openBottom = command.openBottom
-      let page = alignedPage
-      let atStart = canFollow && scroll.contentOffset.y <= -scroll.contentInset.top
-      scroll.contentInset = inset
-      scroll.verticalScrollIndicatorInsets = inset
-      if let page, let canvas {
-        let y = scroll.readerPdfViewport.pageOrigin(canvas.convert(page, to: scroll)).y
-        if scroll.contentOffset.y != y { scroll.contentOffset.y = y }
-      } else if atStart {
-        scroll.contentOffset.y = -inset.top
-      }
-      follow(animate: false)
+      setInsets(top: top, bottom: bottom, openBottom: command.openBottom)
     case .lock:
       if let locked = command.locked { scroll.isScrollEnabled = !locked }
       linksAsText = command.linksAsText == true
@@ -380,6 +367,25 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate {
     let page = canvas.convert(canvas.frames[number], to: scroll)
     scroll.contentOffset = scroll.readerPdfViewport.pageOrigin(page)
     refresh()
+  }
+
+  // The opening prop can arrive before or after the URI. Keep its geometry
+  // on the scroll view so the first layout and live updates use one origin.
+  func setInsets(top: CGFloat, bottom: CGFloat, openBottom: CGFloat?) {
+    let inset = UIEdgeInsets(top: max(0, top), left: 0, bottom: max(0, bottom), right: 0)
+    guard inset != scroll.contentInset || self.openBottom != openBottom else { return }
+    self.openBottom = openBottom
+    let page = alignedPage
+    let atStart = canFollow && scroll.contentOffset.y <= -scroll.contentInset.top
+    scroll.contentInset = inset
+    scroll.verticalScrollIndicatorInsets = inset
+    if let page, let canvas {
+      let y = scroll.readerPdfViewport.pageOrigin(canvas.convert(page, to: scroll)).y
+      if scroll.contentOffset.y != y { scroll.contentOffset.y = y }
+    } else if atStart {
+      scroll.contentOffset.y = -inset.top
+    }
+    follow(animate: false)
   }
 
   // The bar and Player can be measured after the first page jump. A short

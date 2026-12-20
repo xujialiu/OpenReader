@@ -27,25 +27,52 @@ async function unmount() {
 }
 afterEach(unmount);
 
-async function mount(reader: PdfReader) {
+async function mount(reader: PdfReader, missMountCommand = false, beforeMount?: () => void) {
   let resolve!: (data: typeof layout) => void;
   load.mockReturnValueOnce(new Promise(done => { resolve = done; }));
   const commands: { kind: string }[] = [];
   const onPage = vi.fn(), ready = vi.fn();
+  const command = vi.fn(async (json: string) => {
+    if (missMountCommand) { missMountCommand = false; return; }
+    commands.push(JSON.parse(json));
+  });
   await act(async () => {
     tree = create(createElement(PdfView, {
       reader, id: asDocumentId('sha256:' + 'a'.repeat(64))!, uri: 'file:///sun.pdf',
       onPage, ready, onSkip: vi.fn(), opened: vi.fn(), receive: vi.fn(), error: vi.fn(),
-    }), { createNodeMock: () => ({ command: async (json: string) => { commands.push(JSON.parse(json)); } }) });
+    }), { createNodeMock: () => { beforeMount?.(); return { command }; } });
   });
   const native = tree!.root.find(node => !!node.props.onPdfEvent).props;
   expect(native.initialPage).toBe(1);
   return {
-    commands, onPage, ready,
+    native, command, commands, onPage, ready,
     event: (nativeEvent: PdfEvent) => act(async () => { native.onPdfEvent({ nativeEvent }); }),
     text: () => act(async () => { resolve(layout); }),
   };
 }
+
+it.each(['before render', 'before mount'])('binds measurements taken %s even if the mount command is lost (#728)', async when => {
+  const reader = new PdfReader();
+  function measure() {
+    reader.send({ kind: 'bar', coveredPx: 48, reservedPx: 48 });
+    reader.send({ kind: 'inset', bottomPx: 176, openPx: 128.5 });
+  }
+  if (when === 'before render') measure();
+  const p = await mount(reader, true, when === 'before mount' ? measure : undefined);
+  expect(p.command).toHaveBeenCalledOnce();
+  expect(p.commands).toEqual([]);
+  expect(p.native).toMatchObject({
+    uri: 'file:///sun.pdf', initialPage: 1,
+    initialInsets: { top: 48, bottom: 176, openBottom: 128.5 },
+  });
+  await p.event({ kind: 'ready', page: 1 });
+  expect(p.ready).not.toHaveBeenCalled();
+  await p.event({ kind: 'browse' });
+  await p.event({ kind: 'page', page: 2 });
+  await p.text();
+  expect(p.onPage).toHaveBeenLastCalledWith(2);
+  expect(p.commands.some(c => c.kind === 'go')).toBe(false);
+});
 
 it.each([true, false])('sends only measurements to the opening PDF, native first = %s (#728)', async nativeFirst => {
   const reader = new PdfReader();
