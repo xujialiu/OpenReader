@@ -573,7 +573,7 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
       const role = number || titleContinuation || wrappedTitle ? 'heading' : dropCap ? 'paragraph' : lineRole(line, body, titles, following);
       const section = role === 'heading' ||
         (body !== current.filterHeight && lineRole(original, current.filterHeight, titles) === 'heading');
-      if (inBibliography(line, section, following)) {
+      if (inBibliography(line, section, following, number !== undefined)) {
         for (const [i, title] of outlines[page]) {
           if (headingText(line.text) !== title) continue;
           silentHeadings.set('h' + i, { page, start: line.start, end: line.end });

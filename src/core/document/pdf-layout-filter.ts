@@ -601,6 +601,12 @@ function withinEntry(line: Line, page: PdfPage, previous?: Line, following?: Lin
   // At the page break we can lose the preceding baseline or even get
   // the chapter tab in the same box. Require citation syntax and a series.
   const entry = /^(?:\d{1,4}\s+)?(\d{1,4})\.(?:\s|$)/u.exec(line.text);
+  // A new section can happen to take the next reference number (#719).
+  // A large heading after a clear gap need not belong to that series.
+  if (entry && nearby(previous) && line.height > previous.height * 1.35 && line.y - previous.y > line.height * 2.5) {
+    const title = line.text.slice(entry[0].length);
+    if (/\p{L}{3}/u.test(title) && !ENTRY.test(title)) return false;
+  }
   const wrapped = nearby(previous) && middle(line) > middle(previous) &&
     middle(line) - middle(previous) < line.height * 1.3;
   const continued = nearby(following) && /^\p{Ll}/u.test(line.text) &&
@@ -652,7 +658,7 @@ function opensWithQuote(line: Line, page: PdfPage) {
 export function bibliography(source: PdfSource) {
   let inside = false;
   let last: Line | undefined;
-  return (line: Line, heading: boolean, following?: Line) => {
+  return (line: Line, heading: boolean, following?: Line, numberedHeading = false) => {
     const previous = last;
     last = line;
     if (REFERENCES.test(line.text)) {
@@ -661,7 +667,7 @@ export function bibliography(source: PdfSource) {
       const next = following?.text ?? source.pages[line.page + 1]?.text.trimStart().slice(0, 256);
       inside = heading || (next !== undefined && ENTRY.test(next));
     } else if (inside) {
-      const section = heading && (!withinEntry(line, source.pages[line.page], previous, following) ||
+      const section = heading && (numberedHeading || !withinEntry(line, source.pages[line.page], previous, following) ||
         source.outline.some(o => o.page === line.page && o.title.trim().toLowerCase() === line.text.toLowerCase()));
       if (section || AFTER_REFERENCES.test(line.text) || startsBiography(line, previous, following) ||
           /^(?:conflicts? of interest\s*:|©\s*\d{4}\s+by the authors\b|publisher['’]s\s*note)/iu.test(line.text) ||

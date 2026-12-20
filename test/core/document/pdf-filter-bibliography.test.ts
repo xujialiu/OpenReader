@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import type { PdfPage } from '../../../src/core/document/pdf';
-import { buildPdfLayout, pdfHit } from '../../../src/core/document/pdf-layout';
+import { buildPdfLayout, pdfHit, pdfRanges } from '../../../src/core/document/pdf-layout';
 import { selectionOrder, selectionText } from '../../../src/core/document/pdf-passage';
+import { pdfPlan } from '../../../src/offline/pdf-plan';
 
 type Row = [string, number, number?, number?, number?];
 
@@ -21,6 +22,41 @@ function references() {
 }
 
 describe('PDF bibliography boundaries (#646)', () => {
+  it.each([
+    ['3 The Coast', 320], ['3. The Coast', 320], ['3 | The Coast', 222], ['', 320],
+  ] as const)('resumes after numbered references at a new section with outline “%s” (#719)', (title, y) => {
+    const p = page(
+      ['The first part ends.', 100], ['References', 160, 16],
+      ['1. Lee et al. Papers of the North.', 190], ['2. King et al. The Southern Sea.', 205],
+      ['3. The Coast', y, 20], ['The water rose.', 395], ['The weather improved.', 425],
+    );
+    const source = { language: 'en', pages: [p, page(['We went home.', 105])],
+      outline: title ? [{ page: 0, title, depth: 0, y }] : [] };
+    const layout = buildPdfLayout(source);
+    const section = ['3. The Coast', 'The water rose.', 'The weather improved.', 'We went home.'];
+    expect(layout.blocks.map(b => b.text)).toEqual(['The first part ends.', ...section]);
+    expect(pdfHit(layout, 0, p.text.indexOf('King'))).toBeNull();
+    expect(pdfHit(layout, 0, p.text.indexOf('The Coast'))).toMatchObject({ block: 1 });
+    expect(selectionText(source, selectionOrder(source)[0])).toBe(p.text.trim());
+    if (title) {
+      expect(layout.anchors.get('h0')).toBe(1);
+      expect(pdfPlan(layout, pdfRanges).chapters.map(c => c.texts)).toEqual([['The first part ends.'], section]);
+    }
+  });
+
+  it.each([220, 280])('keeps a tall third reference at y=%i silent before a verified fourth section (#719)', y => {
+    const p = page(
+      ['References', 160, 16], ['1. Lee et al. Papers of the North.', 190],
+      ['2. King et al. The Southern Sea.', 205], ['3. Vale, J. The Coast. 1998.', y, 15],
+      ['4. Our Findings', 325, 20], ['The wind had turned.', 365], ['We saw land.', 400],
+    );
+    const layout = buildPdfLayout({ pages: [p], language: 'en', outline: [{ page: 0, title: '4 Our Findings', depth: 0 }] });
+    expect(pdfHit(layout, 0, p.text.indexOf('Vale'))).toBeNull();
+    expect(pdfPlan(layout, pdfRanges).chapters.map(c => c.texts)).toEqual([
+      ['4. Our Findings', 'The wind had turned.', 'We saw land.'],
+    ]);
+  });
+
   it.each(['index of coastal changes.', 'INDEX: a measure of wind.'])(
     'keeps a wrapped citation beginning with %s and resumes at the standalone Index',
     text => {
