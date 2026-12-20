@@ -1,10 +1,8 @@
 import type { PdfLine, PdfPage, PdfSource } from './pdf';
 
-type OrientedPage = PdfPage & { textRotation?: 90 | 180 | 270 };
-
 // The displayed rectangles remain authoritative for gestures. Estimate
 // margins, columns and paragraph breaks with the text baseline upright.
-function uprightPage(page: OrientedPage): PdfPage {
+function uprightPage(page: PdfPage): PdfPage {
   if (!page.textRotation) return page;
   const { textRotation, width, height, ...rest } = page;
   const lines = page.lines.map(line => {
@@ -22,7 +20,7 @@ export function uprightSource(source: PdfSource): PdfSource {
   const pages = source.pages.map(uprightPage);
   if (pages.every((page, i) => page === source.pages[i])) return source;
   const outline = source.outline.map(entry => {
-    const page: OrientedPage | undefined = source.pages[entry.page];
+    const page: PdfPage | undefined = source.pages[entry.page];
     if (!page?.textRotation || entry.y === undefined) return entry;
     // After a quarter turn the displayed y measures distance along
     // the line. It cannot identify the closest baseline.

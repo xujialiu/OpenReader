@@ -61,7 +61,7 @@ describe('Measured text direction on a rotated PDF page (#697)', () => {
   });
 
   it('projects outline heights for repeated headings and retains silent source offsets', () => {
-    const data: PdfPage & { textRotation: 180 } = {
+    const data: PdfPage = {
       textRotation: 180, label: '1', text: '', width: 378, height: 668, lines: [],
     };
     for (const [i, text] of ['Report', 'A survey.', 'Report', 'An update.', 'References', '1. Lake, 2020.'].entries()) {
