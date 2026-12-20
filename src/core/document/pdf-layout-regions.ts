@@ -269,10 +269,57 @@ function belowCaption(rows: Line[][], index: number, title: Line, width: number)
   return { anchor: title, cells, description };
 }
 
+const APPENDIX_TABLE = /^table\s+[a-z]\.\d+[:.]\s/iu;
+
+// Stacked panels can share a long caption above the grid (#725). Each
+// panel repeats the percentile headings. Count measurements, not ranges:
+// PDFKit can put several values into the same selection on one row.
+function stackedMeasurements(rows: Line[][], index: number, title: Line): TableRegion | undefined {
+  if (rows[index].length !== 1 || !APPENDIX_TABLE.test(title.text)) return;
+  const description: Line[] = [];
+  let start = index + 1;
+  const h = title.height;
+  while (rows[start]?.length === 1) {
+    const line = rows[start][0];
+    if (Math.abs(line.x - title.x) > h || line.y - rows[start - 1][0].y > h * 1.8 ||
+        !/^\p{Ll}/u.test(line.text)) break;
+    description.push(line);
+    start++;
+  }
+  function inset(i: number) {
+    return rows[i] && rows[i][0].y - rows[i - 1][0].y < h * 3.5 &&
+      rows[i].every(l => l.x > title.x + h && l.x + l.width < title.x + title.width - h &&
+        l.width < title.width * 0.6 && !CAPTION.test(l.text));
+  }
+  let panels = 0, end = start;
+  while (inset(end)) {
+    let header = end;
+    // A few inset labels can precede the headings. Do not scan past a
+    // paragraph or sweep it into the next panel.
+    while (header - end < 4 && inset(header) && rows[header].length <= 2 &&
+        rows[header].every(l => l.text.length <= 40 && !measurementCount(l))) header++;
+    const labels = rows[header];
+    if (!inset(header) || labels.length < 3 || !labels.every(l => /^\d+%$/u.test(l.text))) break;
+    const first = header + 1;
+    let next = first;
+    while (inset(next)) {
+      const [label, ...values] = rows[next];
+      if (!values.length || !/\p{L}/u.test(label.text) ||
+          Math.abs(label.x - rows[first][0].x) > h || Math.abs(values[0].x - rows[first][1].x) > h ||
+          values.reduce((n, line) => n + measurementCount(line), 0) !== labels.length) break;
+      next++;
+    }
+    if (next - first < 3) break;
+    panels++;
+    end = next;
+  }
+  if (panels >= 2) return { anchor: title, cells: rows.slice(start, end).flat(), description };
+}
+
 // Two appendix tables can end at different heights. Work up from each
 // caption inside its own width, checking the facing edges of the cells.
 function aboveAppendixCaption(rows: Line[][], index: number, title: Line): TableRegion | undefined {
-  if (!/^table\s+[a-z]\.\d+[:.]\s/iu.test(title.text)) return;
+  if (!APPENDIX_TABLE.test(title.text)) return;
   const grid: Line[][] = [];
   let previous = title;
   for (let i = index - 1; i >= 0; i--) {
@@ -299,7 +346,7 @@ export function tableRegions(rows: Line[][], width: number): TableRegion[] {
       const next = row[j + 1];
       const split = /^table$/iu.test(title.text) && next && next.x - title.x - title.width < 2 * title.height &&
         /^\d+[.:](?:\s|$)/u.test(next.text);
-      const region = aboveAppendixCaption(rows, i, title) ??
+      const region = aboveAppendixCaption(rows, i, title) ?? stackedMeasurements(rows, i, title) ??
         (split || tableLabel(title.text) ? belowCaption(rows, i, title, width) : undefined);
       if (region && ![...region.description, ...region.cells].some(l => used.has(l))) {
         used.add(region.anchor);
