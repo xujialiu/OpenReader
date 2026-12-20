@@ -448,11 +448,19 @@ function withinEntry(line: Line, page: PdfPage, previous?: Line, following?: Lin
   // At the page break we can lose the preceding baseline or even get
   // the chapter tab in the same box. Require citation syntax and a series.
   const entry = /^(?:\d{1,4}\s+)?(\d{1,4})\.(?:\s|$)/u.exec(line.text);
-  if (entry) {
-    const text = page.text.slice(line.start, line.end + 900);
-    const next = Array.from(text.matchAll(/^(\d{1,4})\.(?:\s|$)/gmu), m => Number(m[1]));
-    if (/\b(?:18|19|20)\d\d\s*[,;:)]\s*\d|\bdoi:|\bet al\./iu.test(text) &&
-        next.includes(Number(entry[1]) + 1) && next.includes(Number(entry[1]) + 2)) return true;
+  const wrapped = nearby(previous) && middle(line) > middle(previous) &&
+    middle(line) - middle(previous) < line.height * 1.3;
+  const continued = nearby(following) && /^\p{Ll}/u.test(line.text) &&
+    middle(following) - middle(line) < line.height * 1.3;
+  if (entry || wrapped || continued) {
+    const text = page.text.slice(Math.max(0, line.start - 900), line.end + 900);
+    if (/\b(?:18|19|20)\d\d\s*[,;:)]\s*\d|\bdoi:|\bet al\./iu.test(text)) {
+      const numbers = new Set(Array.from(text.matchAll(/^(?:\d{1,4} )?(\d{1,4})\.(?:\s|$)/gmu), m => Number(m[1])));
+      for (const n of numbers) {
+        if (entry && Math.abs(n - Number(entry[1])) > 1) continue;
+        if (numbers.has(n - 1) && numbers.has(n + 1)) return true;
+      }
+    }
   }
   if (nearby(previous) && Math.abs(middle(line) - middle(previous)) < previous.height * 0.4 &&
       Math.abs(line.x - previous.x - previous.width) < previous.height * 2.5) return true;

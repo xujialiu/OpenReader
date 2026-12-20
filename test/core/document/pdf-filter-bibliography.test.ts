@@ -67,6 +67,22 @@ describe('PDF bibliography boundaries (#646)', () => {
     );
   });
 
+  it('keeps consecutive tall lines within the last numbered entry and stops at a gap', () => {
+    const p = page(
+      ['21. Lane, C. The lake.', 52], ['Travel Reports 1985;1:1.', 63],
+      ['22. Rain, C. The hill.', 75], ['23. Moon, J. Harbour lights. Maritime Review 1988;1:12.', 90],
+      ['24. Wood, F. and Bell, J. The view from the cliffs', 102],
+      ['of the southern counties. Coast 1998;15:48–53.', 111, 12],
+      ['25. Lane, R. The changing wind.', 123, 12],
+      ['A journal of exploration', 135, 12],
+      ['2012;1:24–27.', 147, 12],
+      ['The last word', 195, 15],
+      ['We knew the tides.', 218],
+    );
+    const layout = buildPdfLayout({ pages: [references(), p], outline: [] });
+    expect(layout.blocks.map(b => b.text).join(' ')).toBe('The last word We knew the tides.');
+  });
+
   it('resumes at separate biographical prose even without a section title', () => {
     const p = page(
       ['2. Bell, M. (2001).', 105],
