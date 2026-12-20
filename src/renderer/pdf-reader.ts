@@ -41,10 +41,13 @@ export class PdfReader {
   private error?: (reason: string) => void;
   private page = 0;
   private following = true;
+  private openingBrowse = false;
   private top = 0;
   private bottom = 0;
   private linePosition = 0.5;
   private sequence = 0;
+  private doubleTap = false;
+  private pendingTaps: { event: Extract<PdfEvent, { kind: 'tap' }>; time: number }[] = [];
   private session = 1;
   private generation = 0;
   private activeSelection = '';
@@ -59,7 +62,7 @@ export class PdfReader {
   private blockIndices = new Map<string, number>();
 
   attach(view: PdfViewHandle, layout: PdfLayout, page: number, receive: (message: WebViewMessage) => void,
-    changed: (page: number) => void, notice: (pages: number[]) => void, error: (reason: string) => void) {
+    changed: (page: number) => void, notice: (pages: number[]) => void, error: (reason: string) => void, restore = true) {
     this.view = view;
     this.layout = layout;
     this.receive = receive;
@@ -70,13 +73,29 @@ export class PdfReader {
     this.page = page >= 0 && page < layout.source.pages.length ? page : 0;
     this.command({ kind: 'order', ranges: selectionOrder(layout.source).flat() });
     receive({ type: DOCUMENT_MESSAGE, spine: 1, hrefs: ['document.pdf'] });
-    if (this.page) this.command({ kind: 'go', page: this.page });
+    if (restore && this.page) this.command({ kind: 'go', page: this.page });
+    // Reporting Blocks can synchronously reveal a saved sentence. Resolve
+    // that cursor without moving a page already browsed during extraction.
+    this.openingBrowse = !restore;
     receive({ type: BLOCKS_MESSAGE, sectionIndex: 0, section: 'document.pdf', sizes: null,
       anchors: [...layout.anchors], blocks: layout.blocks });
+    this.openingBrowse = false;
+    if (!restore) this.follow(false);
+    for (const { event, time } of this.pendingTaps) this.event(event, time);
+    this.pendingTaps = [];
   }
 
   detach() {
     clearTimeout(this.timer);
+    this.layout = undefined;
+    this.blockIndices.clear();
+    this.pendingTaps = [];
+    this.activeSelection = '';
+    this.marks = [];
+    this.cue = this.lastSpoken = this.startingPage = undefined;
+    this.sentence = [];
+    this.word = [];
+    this.following = true;
     this.view = undefined;
     this.receive = undefined;
     this.changed = this.error = this.notice = undefined;
@@ -132,7 +151,7 @@ export class PdfReader {
     if (this.sentence.length) this.paint(false);
   }
 
-  private paint(follow = this.following) {
+  private paint(follow = this.following && !this.openingBrowse) {
     this.command({ kind: 'paint', sentence: this.sentence, word: this.word, follow,
       sentenceColour: toPicker(this.colours.sentence), wordColour: toPicker(this.colours.word),
       linePosition: this.linePosition });
@@ -195,6 +214,7 @@ export class PdfReader {
         this.paint(false);
         break;
       case 'browse': this.follow(false); break;
+      case 'doubleTap': this.doubleTap = m.on; break;
       case 'return': this.follow(true); this.paint(); break;
       case 'followOnly': this.command({ kind: 'lock', locked: m.on }); break;
       case 'following': this.linePosition = m.linePosition; break;
@@ -252,8 +272,16 @@ export class PdfReader {
     });
   }
 
-  event(event: PdfEvent) {
-    if (!this.layout) return;
+  event(event: PdfEvent, time = performance.now()) {
+    if (!this.layout) {
+      // Keep only the latest choice. Preserve the original time so two
+      // taps separated by a long extraction cannot become a double tap.
+      if (event.kind === 'tap') {
+        this.pendingTaps.push({ event, time });
+        this.pendingTaps = this.pendingTaps.slice(this.doubleTap ? -2 : -1);
+      } else if (event.kind === 'browse' || event.kind === 'selection' || event.kind === 'page') this.pendingTaps = [];
+      return;
+    }
     switch (event.kind) {
       case 'page':
         this.page = event.page;
@@ -270,7 +298,7 @@ export class PdfReader {
         }
         const hit = pdfHit(this.layout, event.page, event.offset);
         if (hit) this.receive?.({ type: TAP_MESSAGE, block: this.layout.blocks[hit.block].id, offset: hit.offset,
-          touch: { sequence: ++this.sequence, time: performance.now() } });
+          touch: { sequence: ++this.sequence, time } });
         break;
       }
       case 'selection':
