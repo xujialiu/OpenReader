@@ -4,7 +4,6 @@ import { readLocator, type DocumentId, type ReadingPosition } from '../core/docu
 import type { ArchiveBytes } from '../core/document/zip';
 import { indexReadingText, readingPercentage, type SectionLength } from '../renderer/reading-progress';
 import { documentFile } from './library';
-import { pdfReadingPercentage } from './pdf-progress';
 
 async function withBook<T>(id: DocumentId, read: (archive: ArchiveBytes) => Promise<T>): Promise<T> {
   const file = documentFile(id, 'epub');
@@ -64,12 +63,10 @@ export function useReadingPercentage(id: DocumentId, position: ReadingPosition |
       try {
         let percent: number | null;
         if (readLocator(position.locator, 'pdf') !== null) {
-          const { loadPdf } = await import('./pdf');
+          const { pdfProgress } = await import('./pdf');
           if (!current) return;
           controller = new AbortController();
-          const layout = await loadPdf(id, { signal: controller.signal, progress: true });
-          if (!current) return;
-          percent = pdfReadingPercentage(layout, position);
+          percent = await pdfProgress(id, position, controller.signal);
         } else {
           const sections = await indexFor(id);
           if (!current) return;

@@ -32,17 +32,17 @@ const json = JSON.stringify({
 const position = readingPositionAt(createLocator('pdf', 'pdf:1:1:0'), text, 0, text.length, { at: 10, device: 'phone' });
 const mounted = new Set<ReactTestRenderer>();
 
-function Row({ id }: { id: DocumentId }) {
-  return String(useReadingPercentage(id, position));
+function Row({ id, saved }: { id: DocumentId; saved: typeof position | null }) {
+  return String(useReadingPercentage(id, saved));
 }
 
-async function mount(id: DocumentId, view = false) {
+async function mount(id: DocumentId, view = false, saved: typeof position | null = position) {
   let tree!: ReactTestRenderer;
   await act(async () => {
     tree = create(view ? createElement(PdfView, {
       id, uri: id, reader: new PdfReader(), receive: vi.fn(), ready: vi.fn(), opened: vi.fn(),
       onPage: vi.fn(), onSkip: vi.fn(), error: vi.fn(),
-    }) : createElement(Row, { id }));
+    }) : createElement(Row, { id, saved }));
     mounted.add(tree);
   });
   await act(async () => {
@@ -51,6 +51,13 @@ async function mount(id: DocumentId, view = false) {
   });
   return {
     value: () => tree.toJSON(),
+    update: async (next: typeof position | null) => {
+      await act(async () => { tree.update(createElement(Row, { id, saved: next })); });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.dynamicImportSettled();
+      });
+    },
     leave: () => act(async () => { tree.unmount(); mounted.delete(tree); }),
   };
 }
@@ -172,4 +179,48 @@ it('an invalidated reply cannot publish a layout after removal and immediate rei
   expect(old.value()).toBe('null');
   expect(calls()).toEqual([a, a]);
   expect(buildPdfLayout).toHaveBeenCalledOnce();
+});
+
+it('reuses a verified result on return but checks a new position even with the same Stamp (#709)', async () => {
+  for (const id of [a, b, a, b, b]) {
+    const row = await mount(id);
+    expect(row.value()).toBe('50');
+    await row.leave();
+  }
+  expect(calls()).toEqual([a, b]);
+  const changed = readingPositionAt(createLocator('pdf', 'pdf:1:0:0'), text, 0, text.length, position.stamp);
+  const current = await mount(a, false, changed);
+  expect(current.value()).toBe('0');
+  await current.update(null);
+  expect(current.value()).toBe('null');
+  await current.update(position);
+  expect(current.value()).toBe('50');
+  const stale = readingPositionAt(position.locator, 'Gone.', 0, 5, position.stamp);
+  await current.update(stale);
+  expect(current.value()).toBe('null');
+});
+
+it('keeps a foreground layout available while other Library rows are measured', async () => {
+  const view = await mount(a, true);
+  const open = await loadPdf(a);
+  expect((await mount(b)).value()).toBe('50');
+  expect(await loadPdf(a)).toBe(open);
+  expect(calls()).toEqual([a, b]);
+  await view.leave();
+  expect((await mount(c)).value()).toBe('50');
+  await loadPdf(c);
+  expect(calls()).toEqual([a, b, c]);
+});
+
+it('clears a verified percentage when the Document is removed and retries after refusal', async () => {
+  const original = await mount(a);
+  expect(original.value()).toBe('50');
+  await original.leave();
+  forgetPdf(a);
+  extract.mockRejectedValueOnce(new Error('File unavailable'));
+  const failed = await mount(a);
+  expect(failed.value()).toBe('null');
+  await failed.leave();
+  expect((await mount(a)).value()).toBe('50');
+  expect(calls()).toEqual([a, a, a]);
 });

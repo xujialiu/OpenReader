@@ -284,7 +284,7 @@ export function LibraryScreen({ navigation, route }: ScreenProps<'Library' | 'Fo
       renderItem={({ item }) => item.kind === 'folder'
         ? <FolderRow title={item.folder.name} summary={folderSummary(counts.get(item.folder.id)?.documents ?? 0, counts.get(item.folder.id)?.folders ?? 0)} disabled={selectionLocked} selected={selection.active ? selectedKeys.has(targetKey(rowTarget(item))) : undefined}
           onPress={sweep.guard(() => selection.active ? selection.toggle(rowTarget(item)) : navigation.push('Folder', { id: item.folder.id }))} onActions={() => setFolderActions(item.folder.id)} />
-        : <LibraryDocument entry={item.entry} present={present.has(item.entry.id)} disabled={selectionLocked}
+        : <LibraryDocument entry={item.entry} focused={focused} present={present.has(item.entry.id)} disabled={selectionLocked}
           path={searching ? folderPath(tree, tree.documents[item.entry.id] ?? null) : undefined}
           selected={selection.active ? selectedKeys.has(targetKey(rowTarget(item))) : undefined}
           onPress={sweep.guard(() => {
@@ -334,9 +334,10 @@ export function LibraryScreen({ navigation, route }: ScreenProps<'Library' | 'Fo
   </View>;
 }
 function rowTarget(row: Row): LibraryTarget { return { kind: row.kind, id: row.kind === 'folder' ? row.folder.id : row.entry.id }; }
-function LibraryDocument({ entry, present, path, onPress, onActions, disabled, selected }: { entry: LibraryEntry; present: boolean; path?: string; onPress(): void; onActions(): void; disabled?: boolean; selected?: boolean }) {
+function LibraryDocument({ entry, focused, present, path, onPress, onActions, disabled, selected }: { entry: LibraryEntry; focused: boolean; present: boolean; path?: string; onPress(): void; onActions(): void; disabled?: boolean; selected?: boolean }) {
   const cover = useDocumentCover(entry);
-  const percentage = useReadingPercentage(entry.id, present && path === undefined ? entry.position : null);
+  const measure = present && path === undefined && (focused || entry.format !== 'pdf');
+  const percentage = useReadingPercentage(entry.id, measure ? entry.position : null);
   const progress = documentSubtitle(entry, present, path, percentage);
   return <DocumentRow title={entry.title} progress={progress} cover={cover} onPress={onPress} onLongPress={onActions} onActions={onActions} disabled={disabled} selected={selected} />;
 }
