@@ -20,6 +20,7 @@ function centeredOver(line: Line, next: Line, body: number) {
 
 function lineRole(line: Line, body: number, titles: Set<string>, next?: Line): ReadingLine['role'] {
   if (line.diagramCaption || CAPTION.test(line.text)) return 'other';
+  if (line.captionAfter !== undefined) return 'paragraph';
   if (titles.has(headingText(line.text)) || (body && !line.citations?.length && line.height > body * 1.35)) return 'heading';
   // A centered subheading can be only a point larger than body type.
   if (next && body && line.height > 1.05 * Math.max(body, next.height) && line.x - next.x > 2 * body &&
@@ -193,6 +194,8 @@ function printedWrap(a: Line, b: Line, spellings: Set<string>, page?: PdfPage): 
 }
 
 function sameParagraph(a: ReadingLine, b: ReadingLine, spellings: Set<string>): boolean {
+  // A short caption ending can fit wholly in one inferred column.
+  if (a.page === b.page && b.captionAfter === a.start) return true;
   if (b.titleContinuation || (a.byline && b.byline && a.page === b.page)) return true;
   // A parenthesis can wrap at "(vege-" before "table 1, ...".
   // Only override the caption when the PDF also spells the whole word.

@@ -1,4 +1,5 @@
 import { isSpeakable } from '../segmenter/speakable';
+import { endsMidSentence } from '../segmenter/rejoin';
 import type { PdfLine, PdfPage, PdfRange, PdfRun, PdfSource } from './pdf';
 import { type Line, middle, pageLines, readingOrder } from './pdf-layout-order';
 import {
@@ -215,6 +216,18 @@ export function headingText(text: string) {
   return text.toLowerCase().replace(/[\ufb00-\ufb06]/gu, glyph => glyph.normalize('NFKC'));
 }
 
+// Two tables often repeat the same explanation after different labels.
+// Follow a full-width caption into the bottom margin only while its type,
+// left edge and line spacing agree. An ending can be much shorter.
+function continuesCaption(previous: Line, line: Line, page: PdfPage) {
+  if (previous.y < page.height * 0.8 || previous.width < page.width * 0.6 ||
+      (previous.captionAfter === undefined && !tableLabel(previous.text)) || !endsMidSentence(previous.text)) return false;
+  const height = previous.height;
+  return Math.abs(line.x - previous.x) < height * 0.5 && Math.abs(line.height - height) < height * 0.15 &&
+    line.y - previous.y >= height && line.y - previous.y <= height * 1.8 &&
+    (previous.captionAfter === undefined ? /^\p{Ll}/u : /^\p{L}/u).test(line.text) && !CAPTION.test(line.text);
+}
+
 /** A heading identified by the outline belongs in both Reading and
  * selection even when a running head repeats it on other pages. */
 export function separateMargins(source: PdfSource) {
@@ -226,7 +239,11 @@ export function separateMargins(source: PdfSource) {
   function content(page: number, outside?: PdfRange[]) {
     const data = source.pages[page];
     const titles = new Set(outlines[page].values());
-    const visible = pageLines(data, page, titles).filter(line => {
+    const visible = pageLines(data, page, titles).filter((line, i, all) => {
+      if (i && margin(line, data) === 'bottom' && continuesCaption(all[i - 1], line, data)) {
+        line.captionAfter = all[i - 1].start;
+        return true;
+      }
       if (!inMargin(line, data, titles)) return true;
       outside?.push({ page, start: line.start, end: line.end });
       return false;
