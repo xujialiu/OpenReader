@@ -71,10 +71,21 @@ function gutter(lines: Line[], width: number): number | undefined {
   // the most consistent margin, allowing for indents. Prefer lines of text
   // over scattered byline fragments and short cells in a selectable table.
   const long = starts.filter(line => line.width >= width * 0.15);
-  let best = dominantMargin(long.length >= 2 ? long : starts, width);
-  for (const line of starts) {
-    if (line.x < best && best - line.x <= width * 0.03 && /^\d+[.)]$/u.test(line.text)) best = line.x;
+  const margin = dominantMargin(long.length >= 2 ? long : starts, width);
+  let best = margin;
+  // Some bibliographies hang bare numbers beside their entries. Require
+  // repeated labels on the same baseline as text at the established edge.
+  const labels: Line[] = [];
+  for (const [i, line] of starts.entries()) {
+    if (line.x >= margin || margin - line.x > width * 0.03) continue;
+    if (/^\d+[.)]$/u.test(line.text)) best = Math.min(best, line.x);
+    const next = starts[i + 1];
+    if (/^\d{1,3}$/u.test(line.text) && next && Math.abs(next.x - margin) <= width * 0.01 &&
+        Math.abs(middle(line) - middle(next)) < line.height * 0.4 &&
+        next.x >= line.x + line.width - 1 && next.x - line.x - line.width < line.height &&
+        /[a-z]{2}/i.test(next.text)) labels.push(line);
   }
+  if (labels.length >= 2) for (const label of labels) best = Math.min(best, label.x);
   return best - width * 0.01;
 }
 

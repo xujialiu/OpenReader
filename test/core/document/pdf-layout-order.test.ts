@@ -60,3 +60,21 @@ describe('Printed PDF line fragments (#644)', () => {
     ], [0, 2, 1, 3]);
   });
 });
+
+describe('Hanging numbers in PDF Selection Order (#648)', () => {
+  it('keeps unpunctuated labels at the start of the right column with their entries', () => {
+    checkOrders([
+      ['The orchard paths.', 52, 200, 228], ['14', 307, 200, 7], ['The southern track.', 319, 200, 208],
+      ['Paths beside the river.', 52, 210, 199], ['The old ford.', 319, 210, 145],
+      ['The eastern ridge.', 52, 220, 225], ['15', 307, 220, 7], ['The northern trail.', 319, 220, 222],
+      ['A map of the lake.', 52, 230, 210], ['The wooded hills.', 319, 230, 178],
+    ], [0, 3, 5, 8, 1, 2, 4, 6, 7, 9]);
+  });
+
+  it('does not shift the margin for an isolated measurement at the end of a line', () => {
+    checkOrders([
+      ['This trail measures', 52, 200, 248], ['12', 302, 200, 9], ['The other trail.', 319, 200, 208],
+      ['miles from the lake.', 52, 212, 227], ['Further north.', 319, 212, 205],
+    ], [0, 1, 3, 2, 4]);
+  });
+});
