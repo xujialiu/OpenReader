@@ -98,6 +98,13 @@ export class PdfReader {
   private start?: { index: number; page: number };
   private blockIndices = new Map<string, number>();
 
+  // The canvas can display the saved page before text extraction finishes.
+  // Replay measurements made before mount and keep them live until attach.
+  mount(view: PdfViewHandle) {
+    this.view = view;
+    if (this.top || this.bottom) this.sendInsets();
+  }
+
   attach(view: PdfViewHandle, layout: PdfLayout, page: number, receive: (message: WebViewMessage) => void,
     changed: (page: number) => void, notice: (pages: number[]) => void, error: (reason: string) => void,
     restore = true, openingPage = 0) {
@@ -153,7 +160,12 @@ export class PdfReader {
     this.changed = this.error = this.notice = undefined;
   }
 
-  private command(value: object) {
+  private sendInsets() {
+    this.command({ kind: 'insets', top: this.top, bottom: this.bottom, openBottom: this.openBottom });
+  }
+
+  private command(value: { kind: string; [key: string]: unknown }) {
+    if (!this.layout && value.kind !== 'insets') return;
     const view = this.view;
     if (view) void view.command(JSON.stringify(value)).catch(e => {
       if (view === this.view) this.error?.(String(e));
@@ -317,7 +329,7 @@ export class PdfReader {
           this.bottom = Math.max(m.bottomPx, m.openPx);
           this.openBottom = m.openPx || undefined;
         } else this.top = m.reservedPx;
-        this.command({ kind: 'insets', top: this.top, bottom: this.bottom, openBottom: this.openBottom });
+        this.sendInsets();
         break;
       case 'contentsPlace':
         this.contentsRequest = m.request;

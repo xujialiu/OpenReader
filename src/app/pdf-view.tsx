@@ -1,5 +1,5 @@
 import { requireNativeView } from 'expo';
-import { useEffect, useRef, useState, type Ref } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import type { NativeSyntheticEvent, ViewProps } from 'react-native';
 import type { DocumentId } from '../core/document';
 import type { PdfLayout } from '../core/document/pdf';
@@ -60,6 +60,11 @@ export default function PdfView({ id, uri, hasPosition, reader, receive, opened,
     ready(data);
   }
 
+  useLayoutEffect(() => {
+    if (view.current) reader.mount(view.current);
+    return () => reader.detach();
+  }, [reader]);
+
   useEffect(() => {
     active.current = true;
     const controller = new AbortController();
@@ -72,7 +77,6 @@ export default function PdfView({ id, uri, hasPosition, reader, receive, opened,
     return () => {
       active.current = false;
       controller.abort();
-      reader.detach();
       if (save.current) clearTimeout(save.current);
       writer.current?.close(current.current);
       writer.current = null;
