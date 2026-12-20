@@ -59,12 +59,15 @@ export function useReadingPercentage(id: DocumentId, position: ReadingPosition |
   useEffect(() => {
     if (!position) return;
     let current = true;
+    let controller: AbortController | undefined;
     const timer = setTimeout(async () => {
       try {
         let percent: number | null;
         if (readLocator(position.locator, 'pdf') !== null) {
           const { loadPdf } = await import('./pdf');
-          const layout = await loadPdf(id);
+          if (!current) return;
+          controller = new AbortController();
+          const layout = await loadPdf(id, { signal: controller.signal, progress: true });
           if (!current) return;
           percent = pdfReadingPercentage(layout, position);
         } else {
@@ -77,7 +80,7 @@ export function useReadingPercentage(id: DocumentId, position: ReadingPosition |
         if (current) setFound({ id, position, percent: null });
       }
     }, 0);
-    return () => { current = false; clearTimeout(timer); };
+    return () => { current = false; controller?.abort(); clearTimeout(timer); };
   }, [id, position]);
   return found?.id === id && found.position === position ? found.percent : null;
 }

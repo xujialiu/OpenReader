@@ -24,23 +24,84 @@ export async function inspectPdf(uri: string): Promise<DocumentId> {
 
 // Concurrent callers share one extraction. Retain only the most recent layout
 // after completion so visiting a Library never pins all of its text in memory.
-const pending = new Map<DocumentId, Promise<PdfLayout>>();
+interface Extraction {
+  start(): void;
+  work: Promise<PdfLayout>;
+  consumers: Set<AbortSignal | undefined>;
+}
+
+const pending = new Map<DocumentId, Extraction>();
 let last: { id: DocumentId; layout: PdfLayout } | undefined;
 
-export function loadPdf(id: DocumentId): Promise<PdfLayout> {
-  if (last?.id === id) return Promise.resolve(last.layout);
-  const held = pending.get(id);
-  if (held) return held;
-  const uri = documentFile(id, 'pdf').uri;
-  const work = native().extract(uri).then(json => {
+// PDFKit runs extraction on a serial queue. Submit just one Library check
+// at a time so a Reader or Download can go next, even for a waiting row.
+const waiting = new Set<Extraction>();
+let checking: Extraction | undefined;
+
+function advance() {
+  if (checking) return;
+  checking = waiting.values().next().value;
+  if (checking) {
+    waiting.delete(checking);
+    checking.start();
+  }
+}
+
+function release(job: Extraction) {
+  if (waiting.delete(job)) job.start(); // Settle a cancelled row without opening the file.
+  if (checking === job) {
+    checking = undefined;
+    advance();
+  }
+}
+
+function extraction(id: DocumentId): Extraction {
+  let start!: () => void;
+  const ready = new Promise<void>(resolve => { start = resolve; });
+  const consumers = new Set<AbortSignal | undefined>();
+  function requireConsumer() {
+    if (pending.get(id) !== job || !consumers.size) throw new Error('PDF load cancelled.');
+  }
+  const work = ready.then(async () => {
+    requireConsumer();
+    const json = await native().extract(documentFile(id, 'pdf').uri);
+    requireConsumer();
     const layout = buildPdfLayout(JSON.parse(json) as PdfSource);
-    if (pending.get(id) === work) last = { id, layout };
+    last = { id, layout };
     return layout;
   }).finally(() => {
-    if (pending.get(id) === work) pending.delete(id);
+    if (pending.get(id) === job) pending.delete(id);
+    release(job);
   });
-  pending.set(id, work);
-  return work;
+  const job = { start, work, consumers };
+  return job;
+}
+
+export function loadPdf(id: DocumentId, { signal, progress = false }: {
+  signal?: AbortSignal; progress?: boolean;
+} = {}): Promise<PdfLayout> {
+  if (signal?.aborted) return Promise.reject(new Error('PDF load cancelled.'));
+  if (last?.id === id) return Promise.resolve(last.layout);
+  const job = pending.get(id) ?? extraction(id);
+  if (!pending.has(id)) {
+    pending.set(id, job);
+    waiting.add(job);
+  }
+  // A Download has no view lifetime. It keeps a shared request alive
+  // even after all of the attached views have gone away.
+  job.consumers.add(signal);
+  if (signal) {
+    const cancel = () => {
+      job.consumers.delete(signal);
+      if (!job.consumers.size && waiting.delete(job)) job.start();
+    };
+    signal.addEventListener('abort', cancel, { once: true });
+    const clear = () => signal.removeEventListener('abort', cancel);
+    void job.work.then(clear, clear);
+  }
+  if (!progress && waiting.delete(job)) job.start();
+  advance();
+  return job.work;
 }
 
 function localPage(id: DocumentId) {
@@ -78,7 +139,9 @@ export function openPdfPageWriter(id: DocumentId) {
 
 export function forgetPdf(id: DocumentId) {
   pageWriters.delete(id);
+  const job = pending.get(id);
   pending.delete(id);
+  if (job) release(job);
   if (last?.id === id) last = undefined;
   const file = localPage(id);
   try { if (file.exists) file.delete(); } catch { /* Best-effort removal of view state. */ }
