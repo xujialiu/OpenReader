@@ -3,9 +3,10 @@ import PDFKit
 import UIKit
 
 private struct PdfViewCommand: Decodable {
-  enum Kind: String, Decodable { case go, paint, marks, select, insets, lock, order }
+  enum Kind: String, Decodable { case go, paint, marks, select, insets, lock, order, place }
   let kind: Kind
   let page: Int?
+  let request: Int?
   let ranges: [ReaderPdfRange]?
   let sentence, word: [ReaderPdfRange]?
   let sentenceColour, wordColour: String?
@@ -24,6 +25,10 @@ struct ReaderPdfViewport {
   let bottom: CGFloat
 
   var height: CGFloat { max(1, size.height - top - bottom) }
+
+  func visible(from offset: CGPoint) -> CGRect {
+    CGRect(x: offset.x, y: offset.y + top, width: size.width, height: height)
+  }
 
   func clamped(_ point: CGPoint) -> CGPoint {
     CGPoint(x: max(0, min(point.x, content.width - size.width)),
@@ -174,6 +179,19 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate {
       if atStart { scroll.contentOffset.y = -inset.top }
     case .lock:
       if let locked = command.locked { scroll.isScrollEnabled = !locked }
+    case .place:
+      guard let canvas, let request = command.request else { return }
+      var event: [String: Any] = ["kind": "place", "request": request, "page": current]
+      let visible = scroll.readerPdfViewport.visible(from: scroll.contentOffset)
+      let frame = canvas.frames[current]
+      let part = canvas.convert(visible, from: scroll).intersection(frame)
+      if !part.isEmpty {
+        // Crop-relative, top down, after page rotation, as in PdfSource.
+        let scale = canvas.book.pages[current].size.width / frame.width
+        event["bounds"] = ["x": (part.minX - frame.minX) * scale, "y": (part.minY - frame.minY) * scale,
+                           "width": part.width * scale, "height": part.height * scale]
+      }
+      onPdfEvent(event)
     case .go:
       guard let canvas, let page = command.page, canvas.frames.indices.contains(page) else { return }
       if let first = command.ranges?.first, let box = canvas.boxes([first]).first {

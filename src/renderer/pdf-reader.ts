@@ -11,14 +11,40 @@ import {
   SELECTION_MESSAGE, TAP_MESSAGE, type BlockRange, type HighlightMessage, type SpeakMessage, type WebViewMessage,
 } from './messages';
 
+interface PageBounds { x: number; y: number; width: number; height: number }
+
 export type PdfEvent =
   | { kind: 'ready' | 'page'; page: number }
+  | { kind: 'place'; request: number; page: number; bounds?: PageBounds }
   | { kind: 'error'; detail: string }
   | { kind: 'tap'; page: number; offset: number; x: number; y: number }
   | { kind: 'selection'; ranges: PdfRange[]; top: number; bottom: number }
   | { kind: 'browse' };
 
 export interface PdfViewHandle { command(json: string): Promise<void> }
+
+/** Keep only lines intersecting the visible part of the original page.
+ * Their PDF offsets need not follow Reading order, especially in columns. */
+function visibleBlock(layout: PdfLayout, page: number, bounds?: PageBounds) {
+  const fallback = layout.anchors.get('p' + page) ?? null;
+  const data = layout.source.pages[page];
+  if (!bounds || !data) return fallback;
+  const visible = data.lines.filter(line =>
+    line.y + line.height > bounds.y && line.y < bounds.y + bounds.height &&
+    line.x + line.width > bounds.x && line.x < bounds.x + bounds.width);
+  const inView = (range: PdfRange) => range.page === page &&
+    visible.some(line => line.start < range.end && line.end > range.start);
+  let first: number | undefined;
+  for (const [key, range] of layout.silentHeadings ?? []) {
+    const block = layout.anchors.get(key);
+    if (block !== undefined && (first === undefined || block < first) && inView(range)) first = block;
+  }
+  if (fallback !== null) for (let i = fallback; i < (first ?? layout.runs.length); i++) {
+    if (layout.pages[i][0] > page) break;
+    if (layout.runs[i].some(inView)) return i;
+  }
+  return first ?? fallback;
+}
 
 export function skippedPages(pages: readonly number[], source?: readonly PdfPage[]) {
   function display(page: number) {
@@ -45,6 +71,7 @@ export class PdfReader {
   private changed?: (page: number) => void;
   private error?: (reason: string) => void;
   private page = 0;
+  private contentsRequest?: number;
   private following = true;
   private openingBrowse = false;
   private top = 0;
@@ -88,11 +115,13 @@ export class PdfReader {
     if (!restore) this.follow(false);
     for (const { event, time } of this.pendingTaps) this.event(event, time);
     this.pendingTaps = [];
+    if (this.contentsRequest !== undefined) this.command({ kind: 'place', request: this.contentsRequest });
   }
 
   detach() {
     clearTimeout(this.timer);
     this.layout = undefined;
+    this.contentsRequest = undefined;
     this.blockIndices.clear();
     this.pendingTaps = [];
     this.activeSelection = '';
@@ -242,8 +271,8 @@ export class PdfReader {
         this.command({ kind: 'insets', top: this.top, bottom: this.bottom });
         break;
       case 'contentsPlace':
-        this.receive?.({ type: CONTENTS_PLACE_MESSAGE, request: m.request,
-          place: { sectionIndex: 0, block: layout?.anchors.get('p' + this.page) ?? null } });
+        this.contentsRequest = m.request;
+        this.command({ kind: 'place', request: m.request });
         break;
       case 'savedHighlights':
         if (!layout) break;
@@ -300,6 +329,12 @@ export class PdfReader {
       return;
     }
     switch (event.kind) {
+      case 'place':
+        if (event.request !== this.contentsRequest) return;
+        this.contentsRequest = undefined;
+        this.receive?.({ type: CONTENTS_PLACE_MESSAGE, request: event.request,
+          place: { sectionIndex: 0, block: visibleBlock(this.layout, event.page, event.bounds) } });
+        break;
       case 'page':
         this.page = event.page;
         this.changed?.(this.page);
