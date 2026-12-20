@@ -1,6 +1,6 @@
 import type { PdfLayout, PdfPage, PdfRange } from '../core/document/pdf';
 import { pdfHit, pdfRanges } from '../core/document/pdf-layout';
-import { intersects, measurePdfHighlight, passageFor, selectionOrder, selectionRanges, matchesSelection } from '../core/document/pdf-passage';
+import { intersects, measurePdfHighlight, passageFor, selectionMargins, selectionOrder, selectionRanges, matchesSelection } from '../core/document/pdf-passage';
 import { pdfLocator } from '../core/document/pdf-position';
 import { HIGHLIGHT_PALETTE, type HighlightPaintMark } from '../core/document/saved-highlight';
 import type { Utterance } from '../core/segmenter';
@@ -108,7 +108,7 @@ export class PdfReader {
     this.error = error;
     this.blockIndices = new Map(layout.blocks.map((block, i) => [block.id, i]));
     this.page = page >= 0 && page < layout.source.pages.length ? page : 0;
-    this.command({ kind: 'order', ranges: selectionOrder(layout.source).flat() });
+    this.command({ kind: 'order', ranges: selectionOrder(layout.source).flat(), margins: selectionMargins(layout.source) });
     const target = this.pendingBrowse;
     this.pendingBrowse = undefined;
     this.following = true; // DOCUMENT_MESSAGE resets the bridge to Following.

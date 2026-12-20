@@ -8,6 +8,7 @@ private struct PdfViewCommand: Decodable {
   let page: Int?
   let request: Int?
   let ranges: [ReaderPdfRange]?
+  let margins: [ReaderPdfRange]?
   let sentence, word: [ReaderPdfRange]?
   let line: ReaderPdfRange?
   let sentenceColour, wordColour: String?
@@ -270,7 +271,7 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate {
     case .marks:
       if let marks = command.marks { canvas?.setMarks(marks) }
     case .order:
-      if let lines = command.ranges { handles.order = ReaderPdfOrder(lines) }
+      if let lines = command.ranges { handles.order = ReaderPdfOrder(lines, margins: command.margins ?? []) }
     case .select:
       if let ranges = command.ranges { handles.select(ranges) }
     }
@@ -283,7 +284,7 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate {
     let index = canvas.page(at: location.y)
     guard canvas.frames[index].contains(location), let page = canvas.book.document.page(at: index) else { return }
     let point = location.applying(canvas.transform(index).inverted())
-    let hit = ReaderPdfRange.hit(on: page, at: point)
+    let hit = handles.order.hit(on: page, at: point)
     if hit.map({ linksAsText || canvas.marked(index, $0.offset) }) != true,
        let destination = ReaderPdfPage.localLink(on: page, at: point) {
       let number = destination.page

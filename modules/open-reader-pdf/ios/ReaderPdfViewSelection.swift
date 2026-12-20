@@ -10,7 +10,9 @@ final class ReaderPdfSelection: UIView {
   var changed: (([ReaderPdfRange], CGRect) -> Void)?
   private var ranges: [ReaderPdfRange] = []
   private var boxes: [CGRect] = []
-  private var fixed: (page: PDFPage, point: CGPoint)?
+  private var firstAxis = ReaderPdfSource.Axis.right
+  private var lastAxis = ReaderPdfSource.Axis.right
+  private var fixed: (range: ReaderPdfRange, start: Bool, point: CGPoint)?
   private var dragOrigin: CGPoint = .zero
   private var finger: CGPoint = .zero
   private var pressing = false
@@ -35,6 +37,10 @@ final class ReaderPdfSelection: UIView {
     let boxes = canvas?.boxes(ranges) ?? []
     self.ranges = boxes.isEmpty ? [] : ranges
     self.boxes = boxes
+    if let document = canvas?.book.document, let first = ranges.first, let last = ranges.last {
+      firstAxis = first.axis(in: document)
+      lastAxis = first == last ? firstAxis : last.axis(in: document)
+    }
     canvas?.select(boxes)
     setNeedsDisplay()
   }
@@ -53,23 +59,34 @@ final class ReaderPdfSelection: UIView {
 
   private struct Grip {
     let first: Bool
-    let line: CGRect
-    var x: CGFloat { first ? line.minX : line.maxX }
-    var centre: CGPoint { CGPoint(x: x, y: first ? line.minY - 5 : line.maxY + 5) }
+    let edge: (top: CGPoint, bottom: CGPoint)
+    var middle: CGPoint {
+      CGPoint(x: (edge.top.x + edge.bottom.x) / 2, y: (edge.top.y + edge.bottom.y) / 2)
+    }
+    var centre: CGPoint {
+      let tip = first ? edge.top : edge.bottom
+      let dx = tip.x - middle.x, dy = tip.y - middle.y
+      let scale = 5 / max(hypot(dx, dy), 0.1)
+      return CGPoint(x: tip.x + dx * scale, y: tip.y + dy * scale)
+    }
     func distance(to point: CGPoint) -> CGFloat { hypot(point.x - centre.x, point.y - centre.y) }
   }
 
   private var grips: [Grip] {
     guard let canvas, let start = boxes.first, let end = boxes.last else { return [] }
-    return [Grip(first: true, line: convert(start, from: canvas)),
-            Grip(first: false, line: convert(end, from: canvas))]
+    return [Grip(first: true, edge: firstAxis.edge(convert(start, from: canvas), start: true)),
+            Grip(first: false, edge: lastAxis.edge(convert(end, from: canvas), start: false))]
   }
 
   override func draw(_ rect: CGRect) {
-    tintColor.setFill()
+    tintColor.set()
     for grip in grips {
-      UIRectFill(CGRect(x: grip.x - 1, y: grip.line.minY, width: 2, height: grip.line.height))
-      UIBezierPath(ovalIn: CGRect(x: grip.x - 5, y: grip.centre.y - 5, width: 10, height: 10)).fill()
+      let bar = UIBezierPath()
+      bar.move(to: grip.edge.top)
+      bar.addLine(to: grip.edge.bottom)
+      bar.lineWidth = 2
+      bar.stroke()
+      UIBezierPath(ovalIn: CGRect(x: grip.centre.x - 5, y: grip.centre.y - 5, width: 10, height: 10)).fill()
     }
   }
 
@@ -85,7 +102,7 @@ final class ReaderPdfSelection: UIView {
       let local = gesture.location(in: canvas)
       let index = canvas.page(at: local.y)
       guard canvas.frames[index].contains(local), let page = canvas.book.document.page(at: index),
-            let hit = ReaderPdfRange.hit(on: page, at: local.applying(canvas.transform(index).inverted())) else { return }
+            let hit = order.hit(on: page, at: local.applying(canvas.transform(index).inverted())) else { return }
       select([hit.word])
       pressing = true
       dragOrigin = point
@@ -93,7 +110,15 @@ final class ReaderPdfSelection: UIView {
       guard pressing else { return }
       if fixed == nil {
         guard hypot(point.x - dragOrigin.x, point.y - dragOrigin.y) > 8 else { return }
-        anchor(start: point.y > dragOrigin.y + 6 || (point.y >= dragOrigin.y - 6 && point.x > dragOrigin.x))
+        let x = point.x - dragOrigin.x, y = point.y - dragOrigin.y
+        let (along, down): (CGFloat, CGFloat)
+        switch firstAxis {
+        case .right: (along, down) = (x, y)
+        case .down: (along, down) = (y, -x)
+        case .left: (along, down) = (-x, -y)
+        case .up: (along, down) = (-y, x)
+        }
+        anchor(start: down > 6 || (down >= -6 && along > 0))
       }
       move(to: point)
     case .ended, .cancelled, .failed:
@@ -112,7 +137,7 @@ final class ReaderPdfSelection: UIView {
       let initial = CGPoint(x: point.x - delta.x, y: point.y - delta.y)
       guard let grip = grips.min(by: { $0.distance(to: initial) < $1.distance(to: initial) }) else { return }
       anchor(start: !grip.first)
-      dragOrigin = CGPoint(x: grip.x, y: grip.line.midY)
+      dragOrigin = grip.middle
       fallthrough
     case .changed:
       move(to: CGPoint(x: dragOrigin.x + delta.x, y: dragOrigin.y + delta.y))
@@ -126,10 +151,9 @@ final class ReaderPdfSelection: UIView {
 
   private func anchor(start: Bool) {
     guard let canvas, let range = start ? ranges.first : ranges.last,
-          let box = start ? boxes.first : boxes.last,
-          let page = canvas.book.document.page(at: range.page) else { return }
-    let x = start ? box.minX + 0.1 : box.maxX - 0.1
-    fixed = (page, CGPoint(x: x, y: box.midY).applying(canvas.transform(range.page).inverted()))
+          let box = start ? boxes.first : boxes.last else { return }
+    let point = (start ? firstAxis : lastAxis).anchor(box, start: start)
+    fixed = (range, start, point.applying(canvas.transform(range.page).inverted()))
   }
 
   private func move(to point: CGPoint) {
@@ -155,8 +179,8 @@ final class ReaderPdfSelection: UIView {
     let document = canvas.book.document
     guard let page = document.page(at: index) else { return }
     let point = local.applying(canvas.transform(index).inverted())
-    guard let native = document.selection(from: fixed.page, at: fixed.point, to: page, at: point) else { return }
-    let next = order.selection(ReaderPdfRange.ranges(of: native), in: document)
+    let next = order.drag(from: fixed.range, start: fixed.start, at: fixed.point,
+                          to: page, at: point, in: document, pressing: pressing)
     if !next.isEmpty, next != ranges { update(next) }
   }
 
