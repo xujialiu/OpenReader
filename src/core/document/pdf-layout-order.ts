@@ -375,7 +375,7 @@ function leftSidebar(lines: Line[], width: number, split?: number) {
   for (let i = lines.indexOf(first) - 1; i >= 0; i--) {
     const line = lines[i];
     const next = lines[i + 1];
-    if (middle(next) - middle(line) > 1.1 * (next.height + line.height)) break;
+    if (middle(next) - middle(line) > Math.min(1.1 * (next.height + line.height), next.height * 2.5)) break;
     start = Math.min(start, middle(line));
   }
   return { edge, cuts, start };

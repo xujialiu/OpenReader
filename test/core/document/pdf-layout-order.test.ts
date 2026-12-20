@@ -99,6 +99,13 @@ describe('Narrow left sidebar beside two PDF text columns (#659)', () => {
     ], [0, 1, 10, 11, 12, 13, 2, 4, 6, 8, 3, 5, 7, 9]);
   });
 
+  it('keeps a taller byline above a sidebar beginning in smaller print', () => {
+    checkOrders([rows[0], ['A short byline', 146, 98, 175, 17], ...rows.slice(2),
+      ['First note.', 42, 130, 85, 9], ['Another note.', 42, 140, 90, 9],
+      ['Further details.', 42, 150, 84, 9], ['Last word.', 42, 160, 76, 9],
+    ], [0, 1, 10, 11, 12, 13, 2, 4, 6, 8, 3, 5, 7, 9]);
+  });
+
   it('leaves an isolated heading at the start of its paragraph', () => {
     checkOrders([...rows, ['Findings', 42, 152, 85, 9]],
       [0, 1, 2, 4, 10, 6, 8, 3, 5, 7, 9]);
