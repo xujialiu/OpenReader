@@ -34,6 +34,8 @@ export interface Line extends PdfLine {
   text: string;
   byline?: boolean;
   diagramCaption?: boolean;
+  /** Source start of the caption line immediately above this continuation. */
+  captionAfter?: number;
   marginHeading?: number;
   column: 'left' | 'middle' | 'right' | 'full';
 }

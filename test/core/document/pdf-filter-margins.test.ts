@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { PdfPage } from '../../../src/core/document/pdf';
 import { buildPdfLayout, pdfHit, pdfRanges } from '../../../src/core/document/pdf-layout';
 import { selectionOrder, selectionText } from '../../../src/core/document/pdf-passage';
+import { pdfPlan } from '../../../src/offline/pdf-plan';
 
 type Row = [string, number, number, number, number?];
 
@@ -91,5 +92,38 @@ describe('Running matter in books (#642)', () => {
     for (const [i, p] of pages.entries()) {
       for (const l of p.lines) expect(pdfHit(layout, i, l.start)).not.toBeNull();
     }
+  });
+
+  it('keeps repeated continuations and short endings of bottom captions above a real footer', () => {
+    const pages = [1, 2].map(n => page(n,
+      ['North', 36, 170, 135, 7], ['South', 220, 170, 135, 7],
+      ['East', 36, 180, 135, 7], ['West', 220, 180, 135, 7],
+      ['Outside', 36, 190, 135, 7], ['Inside', 220, 190, 135, 7],
+      ['Table ' + n + ': Coastal measurements. All of', 36, 518, 328, 11],
+      ['the values are adjusted for the strong currents in', 36, 535, 328, 11],
+      ['Winter Harbour.', 36, 552, 80, 11],
+      ['Annual survey', 36, 570, 100, 11],
+    ));
+    const source = { pages, outline: [] };
+    const layout = buildPdfLayout(source);
+    const plan = pdfPlan(layout, pdfRanges);
+    for (const [i, p] of pages.entries()) {
+      const caption = p.text.split('\n').slice(6, 9);
+      const block = pdfHit(layout, i, p.lines[6].start)!.block;
+      expect(layout.blocks[block].text).toBe(caption.join(' '));
+      expect(plan.chapters[i].texts.join(' ')).toContain(caption.join(' '));
+      expect(selectionText(source, selectionOrder(source)[i])).toMatch(caption.join('\n'));
+      expect(pdfHit(layout, i, p.lines[9].start)).toBeNull();
+      expect(selectionOrder(source)[i].some(r => r.start === p.lines[9].start)).toBe(false);
+    }
+  });
+
+  it('does not extend a lower caption into a detached or differently aligned footer', () => {
+    const pages = [1, 2].map(n => page(n,
+      ['Table ' + n + ': A caption ending without punctuation', 36, 516, 328],
+      ['a separate footer', 65, 533, 200], ['the last line', 36, 563, 180],
+    ));
+    const source = { pages, outline: [] };
+    for (const order of selectionOrder(source)) expect(order).toHaveLength(1);
   });
 });
