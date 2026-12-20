@@ -1081,7 +1081,7 @@ export function ReadingView({
       /> : null}
 
       <SavedHighlights key={document.identity.id} document={document.identity.id} bridge={reading.bridge} lookup={lookup} contents={contents}
-        anchors={status.anchors} listOpen={!!highlightList} closeList={closeHighlights}
+        pdf={pdfLayout?.source} anchors={status.anchors} listOpen={!!highlightList} closeList={closeHighlights}
         renderLookup={(highlight) => <LookupDrawer {...highlight}
           lookup={lookup} service={settings.lookup.service} onScreenChange={setLookupOnScreen}
           onService={(service) => setSettings((was) => ({ ...was, lookup: { ...was.lookup, service } }))} />} />
