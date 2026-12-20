@@ -22,6 +22,36 @@ function chapter(fragment: string, title: string, parents: string[] = []): Chapt
   };
 }
 
+/** The native outline now trims NUL padding (#650). Dropping an all-padding
+ * title shifts every following Contents fragment. Keep the Download IDs the
+ * earlier selection and Recheck holds refer to, even across later Rechecks.
+ * Silent destinations still occupy their original ordinal in Contents. */
+export function retainPdfChapterIds(previous: NarrationPlan, next: NarrationPlan): void {
+  const prior = new Map<string, { id: string; title: string }>();
+  let removed = 0;
+  for (const { id, fragment, title } of previous.chapters) {
+    if (!fragment?.startsWith('h')) continue;
+    const visible = title.replace(/^[\s\u0000]+|[\s\u0000]+$/gu, '');
+    if (!visible) { removed++; continue; }
+    prior.set('h' + (Number(fragment.slice(1)) - removed), { id, title: visible });
+  }
+  const reserved = new Set(previous.chapters.map(c => c.id));
+  const ids = new Map<string, string>();
+  for (const row of next.chapters) {
+    if (!row.fragment?.startsWith('h')) continue;
+    const old = prior.get(row.fragment);
+    let id = row.id;
+    if (old?.title === row.title) id = old.id;
+    else {
+      // A newly spoken heading must never inherit another row's permission.
+      while (reserved.has(id)) id += '-new';
+    }
+    ids.set(row.id, id);
+    row.id = id;
+    if (row.parent) row.parent = ids.get(row.parent)!;
+  }
+}
+
 function contents(layout: PdfLayout) {
   const parents: string[] = [];
   const entries: { block: number; page: number; row: Chapter }[] = [];

@@ -251,3 +251,72 @@ it('commits retirement with the PDF replacement and leaves its saved Clip playab
   expect(sent()).toEqual(['Earlier text.']);
   expect(runtime.planOf(id)?.chapters.map(c => c.id)).toEqual(['pdf:h0', 'pdf:h2']);
 });
+
+function padded(cleaned: boolean, repeated = false) {
+  const layout = buildPdfLayout({
+    pages: pages('Cover.', 'We watch the sun rise.', 'We watch the sun set.'),
+    outline: [
+      { page: 0, depth: 0, title: '\0' },
+      { page: 1, depth: 0, title: cleaned ? 'Daylight' : 'Daylight\0' },
+      { page: 2, depth: 1, title: repeated ? 'Daylight' : 'Evening' },
+    ].slice(cleaned ? 1 : 0),
+  });
+  return layout;
+}
+
+it.each([false, true])('continues only the earlier selected PDF heading after padding removal, duplicate title %s (#670)', async repeated => {
+  host.load.mockResolvedValue(padded(false, repeated));
+  await open();
+  await store.catalog.saveTasks([{
+    id: 'journal', document: id, voice, state: 'interrupted', error: null, failed: [], chapters: ['pdf:h1'],
+  }]);
+  host.load.mockResolvedValue(padded(true, repeated));
+  await store.catalog.recordSegmentation(0);
+  await restart();
+  await until(() => expect(task().state).toBe('done'));
+  expect(sent()).toEqual(['We watch the sun rise.']);
+  await store.catalog.recordSegmentation(0);
+  await restart();
+  await open();
+  const entries = runtime.planOf(id)!.chapters;
+  const day = entries.find(c => c.fragment === 'h0')!;
+  const evening = entries.find(c => c.fragment === 'h1')!;
+  expect(evening.parent).toBe(day.id);
+  expect(runtime.chapterProgress(id, voice).get(day.id)?.complete).toBe(true);
+  expect(runtime.chapterProgress(id, voice).get(evening.id)?.complete).toBe(false);
+  expect(await playback('We watch the sun rise.')).toEqual(clip);
+  expect(sent()).toEqual(['We watch the sun rise.']);
+  await runtime.enqueue(id, voice, [evening.id]);
+  await until(() => expect(task().state).toBe('done'));
+  expect(sent()).toEqual(['We watch the sun rise.', 'We watch the sun set.']);
+});
+
+it('retires a padding-only selection without transferring it to the next PDF chapter (#670)', async () => {
+  host.load.mockResolvedValue(padded(false));
+  await open();
+  await store.catalog.saveTasks([{
+    id: 'journal', document: id, voice, state: 'interrupted', error: null, failed: [], chapters: ['pdf:h0'],
+  }]);
+  host.load.mockResolvedValue(padded(true));
+  await store.catalog.recordSegmentation(0);
+  await restart();
+  await until(() => expect(task().state).toBe('done'));
+  expect(task().chapters).toEqual([]);
+  expect(sent()).toEqual([]);
+});
+
+it('keeps saved coverage on the same child when its parent moves to the previous outline ordinal (#670)', async () => {
+  host.load.mockResolvedValue(padded(false));
+  await open();
+  await runtime.enqueue(id, voice, ['pdf:h2']);
+  await until(() => expect(task().state).toBe('done'));
+  host.load.mockResolvedValue(padded(true));
+  await store.catalog.recordSegmentation(0);
+  await restart();
+  await open();
+  const child = runtime.planOf(id)!.chapters.find(c => c.fragment === 'h1')!;
+  expect(child.id).toBe('pdf:h2');
+  expect(runtime.chapterProgress(id, voice).get(child.id)?.complete).toBe(true);
+  expect(await playback('We watch the sun set.')).toEqual(clip);
+  expect(sent()).toEqual(['We watch the sun set.']);
+});
