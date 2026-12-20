@@ -1,7 +1,7 @@
 import type { HighlightGroup, HighlightPaintMark, Passage } from './saved-highlight';
 import type { PdfLayout, PdfRange, PdfSource } from './pdf';
 import { runningMargins, orderedLines } from './pdf-layout-filter';
-import { pageLines } from './pdf-layout-order';
+import { pageLines, uprightSource } from './pdf-layout-order';
 
 // Selection follows the columns even for tables and footnotes excluded from
 // speech. Suppress only running matter between the two selected endpoints.
@@ -11,19 +11,21 @@ const margins = new WeakMap<PdfRange[][], PdfRange[]>();
 export function selectionOrder(source: PdfSource): PdfRange[][] {
   const saved = orders.get(source);
   if (saved) return saved;
+  const original = source;
+  source = uprightSource(source);
   const margin = runningMargins(source);
   const outside: PdfRange[] = [];
   const titles = source.pages.map(() => new Set<string>());
   for (const { page, title } of source.outline) titles[page]?.add(title.trim().toLowerCase());
   const result = source.pages.map((page, index) => {
-    const lines = pageLines(page, index).filter(line => {
+    const lines = pageLines(page, index, titles[index]).filter(line => {
       if (!margin(line, page, titles[index])) return true;
       outside.push({ page: index, start: line.start, end: line.end });
       return false;
     });
     return orderedLines(lines, page, true).map(({ page, start, end }) => ({ page, start, end }));
   });
-  orders.set(source, result);
+  orders.set(original, result);
   margins.set(result, outside);
   return result;
 }
