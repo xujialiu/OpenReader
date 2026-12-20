@@ -109,3 +109,62 @@ describe('English PDF paragraphs (#641)', () => {
     ]);
   });
 });
+
+describe('Oversized PDF prose lines (#645)', () => {
+  it('keeps the rest of a broken word on a line enlarged by a raised number', () => {
+    const p = page(
+      ['We followed the wooded path', 32, 240, 10.6, 90],
+      ['until we found the missing com-', 32, 240, 10.6, 101.5],
+      ['pass.¹', 32, 31, 14.4, 109.2],
+      ['We turned east.', 43, 92, 10.6, 124.5],
+    );
+    const layout = read(p);
+    expect(layout.blocks.map(b => b.text)).toEqual([
+      'We followed the wooded path until we found the missing compass.¹', 'We turned east.',
+    ]);
+    expect(pdfHit(layout, 0, p.text.indexOf('-'))).toBeNull();
+    expect(p.lines[2].height).toBe(14.4);
+    checkRanges(layout);
+  });
+
+  it('follows the centres of successive overlapping boxes with regular body spacing', () => {
+    const layout = read(page(
+      ['At dawn the temperature', 32, 240, 9.5, 70],
+      ['fell below 3 °C and', 32, 240, 9.5, 83],
+      ['the first ice covered a sur-', 32, 240, 42.6, 79.45],
+      ['face of about 10 m² in the', 32, 240, 42.6, 92.45],
+      ['shade of the mountain.', 32, 124, 9.5, 122],
+      ['We waited.', 42, 88, 9.5, 135],
+    ));
+    expect(narration(layout)).toEqual([
+      'At dawn the temperature fell below 3 °C and the first ice covered a surface of about 10 m² in the shade of the mountain.',
+      'We waited.',
+    ]);
+    checkRanges(layout);
+  });
+
+  it('keeps a separate larger heading and an explicitly outlined overlapping title', () => {
+    const p = page(
+      ['Our path ended.', 32, 186, 10.6, 75],
+      ['The Return Journey', 32, 200, 14.4, 90],
+      ['We returned by boat.', 32, 147, 10.6, 112],
+      ['A New Beginning', 32, 178, 14.4, 119.7],
+      ['We started again.', 32, 163, 10.6, 136],
+    );
+    const layout = buildPdfLayout({
+      pages: [p], outline: [{ title: 'A New Beginning', page: 0, depth: 0 }],
+    });
+    expect(layout.blocks.filter(b => b.role === 'heading').map(b => b.text)).toEqual([
+      'The Return Journey', 'A New Beginning',
+    ]);
+  });
+
+  it('does not flatten display lettering on a title page', () => {
+    const layout = read(page(
+      ['Proceedings of the', 32, 200, 14, 100],
+      ['RIVER SURVEY', 32, 256, 29, 111],
+      ['Autumn meeting', 32, 158, 14, 160],
+    ));
+    expect(layout.blocks[1]).toMatchObject({ text: 'RIVER SURVEY', role: 'heading' });
+  });
+});

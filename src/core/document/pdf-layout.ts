@@ -23,6 +23,35 @@ function lineRole(line: Line, body: number, titles: Set<string>): ReadingLine['r
   return 'paragraph';
 }
 
+// Raised text can extend a PDFKit selection upward without moving the
+// baseline. Much taller symbol boxes can enclose both neighbouring lines.
+// Check for a normal line advance at the bottom or centre of the box
+// and corroborate it with overlap or a word wrapping from the line above.
+function proseBounds(line: Line, before: Line | undefined, after: Line | undefined, body: number): Line {
+  if (!body || line.height <= body * 1.35 || line.diagramCaption || CAPTION.test(line.text)) return line;
+  // Require word evidence as well. Display capitals and isolated formula
+  // symbols also have large boxes on title pages and in equations.
+  if (!/[a-z]{3}/u.test(line.text) || /^https?:\/\//iu.test(line.text)) return line;
+  const tall = line.height > 2 * body;
+  const y = line.y + (line.height - body) * (tall ? 0.5 : 1);
+  for (const adjacent of [before, after]) {
+    if (!adjacent || adjacent.column !== line.column || adjacent.width < body * 8 || Math.abs(adjacent.x - line.x) > body * 1.8 ||
+        Math.abs(adjacent.height - body) > body * 0.2) continue;
+    const advance = adjacent === before ? y - adjacent.y : adjacent.y - y;
+    if (advance < body * 0.7 || advance > body * 2) continue;
+    const continuation = adjacent === before && endsMidSentence(adjacent.text);
+    const lower = continuation && /^\p{Ll}/u.test(line.text);
+    const wrapped = lower && /\p{L}[-‐]$/u.test(adjacent.text);
+    const overlap = Math.min(adjacent.y + adjacent.height, line.y + line.height) - Math.max(adjacent.y, line.y);
+    if (tall && overlap < body * 0.5) continue;
+    if (!wrapped && overlap < body * (lower ? -0.1 : 0.05)) continue;
+    if (!tall && !continuation && !/[-‐]$/u.test(line.text)) continue;
+    if (line.width < body * 8 && !lower) continue;
+    return { ...line, y, height: body };
+  }
+  return line;
+}
+
 // Two successive one-line paragraphs can start at exactly the same x.
 // Find a repeated left edge in substantial body lines in their own column.
 function bodyMargins(lines: Line[], body: number) {
@@ -197,8 +226,9 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
       }
     }
     const destinations: Destination[] = [];
-    for (const [index, line] of ordered.entries()) {
+    for (const [index, original] of ordered.entries()) {
       const following = ordered[index + 1];
+      const line = proseBounds(original, previous?.page === page ? previous : undefined, following, body);
       // A drop capital encloses the next line vertically. Its bounding
       // box is neither a heading nor the line height for paragraph joins.
       const dropCap = following && body && line.height > body * 2 && line.column === following.column &&
@@ -238,7 +268,7 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
         next.x = following.x;
       }
       const block = append(layout, next, compounds, inline && titles.has(inline) ? undefined : previous);
-      destinations.push({ line, block });
+      destinations.push({ line: original, block });
       previous = next;
     }
     if (destinations.length) anchors.set('p' + page, destinations[0].block);
