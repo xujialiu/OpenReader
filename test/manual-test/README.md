@@ -99,6 +99,8 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- **Use the PDF Document Id returned by HX (#627).** After a successful import, searching `library.json` for the raw file SHA256 found no entry. `PdfSource.inspect` hashes the UTF-8 prefix `openreader-pdf-v1\n` followed by the file bytes. Read the `HX added` Id, compare the Library PDF with the input using `cmp`, and open the returned Id.
+
 - **Use complete PDF context when checking running margins (#628, #638).** A page-only replay included three extra lines. Repeating with the surrounding pages restored the expected 65 Reading lines and 121 selection ranges. A delayed Inbox receipt also left only the command in the log. Match the Library Document Id and stored bytes before retrying an import. If a MobileBuildMCP element reference has expired after a snapshot, use the reference from the latest snapshot.
 
 - **Check PDF order only after the Reader reports the loaded count (#637).** An early walk returned no Utterances at `known=0`. Repeat after the count is available. Supply the real `pdfRanges` callback to `pdfPlan` so a cross-page span has coverage. If MobileBuildMCP refuses `snapshot_ui` despite the explicit simulator ID, set the same ID in `session_set_defaults` and verify the target again.
