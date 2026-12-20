@@ -8,7 +8,8 @@ afterEach(() => vi.useRealTimers());
 function mounted() {
   const reader = new PdfReader();
   const layout = buildPdfLayout({
-    pages: [{ label: '', text: 'The word begins.', lines: [], width: 480, height: 800 }],
+    pages: [{ label: '', text: 'The word begins.', width: 480, height: 800,
+      lines: [{ start: 0, end: 16, x: 40, y: 90, width: 260, height: 14 }] }],
     outline: [],
   });
   const command = vi.fn(async (_json: string) => {});
@@ -106,6 +107,29 @@ it.each(['drag', 'hold', 'clear', 'new cue'])('ignores a delayed visible reply a
   if (action === 'new cue') reader.send({ ...cue, utterance: 1, words: null });
   reader.event({ kind: 'recover', request });
   expect(received.at(-1)).toMatchObject({ following: false });
+  expect(latest().follow).toBe(false);
+  reader.detach();
+});
+
+it('measures only a timed word in Continuous and updates live without leaving Browsing', () => {
+  const { reader, cue, latest } = mounted();
+  const continuous = { kind: 'following', linePosition: 0.5, scrolling: 'continuous' } as const;
+  const timed = { ...cue, words: [{ atMs: 0, ranges: [{ block: 'b0', start: 4, end: 8 }] }] };
+  reader.send(timed);
+  expect(latest().line).toBeUndefined();
+  reader.send(continuous);
+  expect(latest().line).toEqual({ page: 0, start: 0, end: 16 });
+  reader.send({ kind: 'hold' });
+  expect(latest()).toEqual({ kind: 'hold' });
+  reader.send({ ...cue, words: null });
+  expect(latest().line).toBeUndefined();
+  reader.send(timed);
+  reader.send({ ...continuous, scrolling: 'line' });
+  expect(latest().line).toBeUndefined();
+  reader.event({ kind: 'browse' });
+  reader.send(continuous);
+  reader.send(timed);
+  expect(latest().line).toBeUndefined();
   expect(latest().follow).toBe(false);
   reader.detach();
 });

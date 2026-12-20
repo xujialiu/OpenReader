@@ -80,6 +80,7 @@ export class PdfReader {
   private bottom = 0;
   private openBottom?: number;
   private linePosition = 0.5;
+  private continuous = false;
   private sequence = 0;
   private doubleTap = false;
   private pendingTaps: { event: Extract<PdfEvent, { kind: 'tap' }>; time: number }[] = [];
@@ -200,7 +201,11 @@ export class PdfReader {
   }
 
   private paint(follow = this.following && !this.openingBrowse, request?: number) {
+    const word = this.word[0];
+    const line = this.continuous && follow && word ? this.layout?.source.pages[word.page]?.lines
+      .find(l => l.start <= word.start && word.start < l.end) : undefined;
     this.command({ kind: 'paint', sentence: this.sentence, word: this.word, follow, request,
+      line: line ? { page: word.page, start: line.start, end: line.end } : undefined,
       sentenceColour: toPicker(this.colours.sentence), wordColour: toPicker(this.colours.word),
       linePosition: this.linePosition });
   }
@@ -262,7 +267,11 @@ export class PdfReader {
       case 'correct':
         if (m.utterance === this.cue?.utterance) this.tick(performance.now() - m.elapsedMs, m.hold);
         break;
-      case 'hold': this.recovery++; clearTimeout(this.timer); break;
+      case 'hold':
+        this.recovery++;
+        clearTimeout(this.timer);
+        if (this.continuous && this.following && this.word.length) this.command({ kind: 'hold' });
+        break;
       case 'clear':
         this.recovery++;
         clearTimeout(this.timer);
@@ -275,8 +284,9 @@ export class PdfReader {
       case 'return': this.follow(true); this.paint(); break;
       case 'followOnly': this.command({ kind: 'lock', locked: m.on }); break;
       case 'following':
-        if (this.linePosition !== m.linePosition) {
+        if (this.linePosition !== m.linePosition || this.continuous !== (m.scrolling === 'continuous')) {
           this.linePosition = m.linePosition;
+          this.continuous = m.scrolling === 'continuous';
           if (this.following && this.sentence.length) this.paint();
         }
         break;

@@ -60,3 +60,21 @@ for point in [CGPoint(x: 300, y: 420), CGPoint(x: 0, y: 420), CGPoint(x: 400, y:
 `);
   expect(lines).toEqual(['true', 'false', 'false', 'false', 'false']);
 }, 30_000);
+
+it.runIf(process.platform === 'darwin')('uses the measured prefix in either direction at the active scale', () => {
+  const lines = viewport(`
+let view = ReaderPdfViewport(size: CGSize(width: 320, height: 700),
+    content: CGSize(width: 640, height: 5000), top: 50, bottom: 150)
+let full = CGRect(x: 60, y: 640, width: 200, height: 20)
+let left = CGRect(x: 60, y: 640, width: 50, height: 20)
+let right = CGRect(x: 210, y: 640, width: 50, height: 20)
+for (word, prefix) in [(left.offsetBy(dx: 50, dy: 0), [left]), (right.offsetBy(dx: -50, dy: 0), [right]),
+                       (left, []), (left, [right, left]), (left, [left.offsetBy(dx: 0, dy: 30)])] {
+  let share = ReaderPdfTarget.progress(word: word, line: [full], prefix: prefix)
+  let box = word.applying(CGAffineTransform(scaleX: 2, y: 2))
+  let offset = view.reveal(box, position: 0.5, passage: box, from: .zero, progress: share)
+  print(box.midY - offset.y)
+}
+`);
+  expect(lines).toEqual(['290.0', '290.0', '300.0', '300.0', '300.0']);
+}, 30_000);
