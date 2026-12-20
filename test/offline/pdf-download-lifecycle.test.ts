@@ -491,3 +491,44 @@ it('does not resave a shared reply after removing the entire Download (#668)', a
   expect(payloads()).toEqual([]);
   expect(sent()).toEqual(['Start here.', 'The river flows north.']);
 });
+
+it.each([true, false])('reuses a paid shared reply for a prior Recheck hold only if retained, kept %s (#668)', async kept => {
+  host.load.mockResolvedValue(buildPdfLayout({ outline: [], pages: pages('Start here.', 'We arrive.') }));
+  await open();
+  await runtime.enqueue(id, voice, [second]);
+  await until(() => expect(task().state).toBe('done'));
+  host.load.mockResolvedValue(buildPdfLayout({
+    outline: [], pages: pages('Start here. The river', 'flows north. We arrive.'),
+  }));
+  await store.catalog.recordSegmentation(SEGMENTATION - 1);
+  await restart();
+  await open();
+  expect(task().recheckHeld).toEqual([second]);
+  expect(sent()).toEqual(['We arrive.']);
+  const shared = 'The river flows north.';
+  const gate = Promise.withResolvers<void>();
+  host.send.mockImplementation(async text => {
+    if (text === shared) await gate.promise;
+    return clip;
+  });
+  await runtime.enqueue(id, voice, [first]);
+  await until(() => expect(host.send).toHaveBeenCalledTimes(3));
+  const current = task();
+  expect(current.chapters).toEqual([first]);
+  runtime.toggleTask(current);
+  await runtime.deleteDownloaded(id, voice, kept ? [first] : [first, second]);
+  gate.resolve();
+  await until(() => expect(current.writing).toEqual([]));
+  await restart();
+  await open();
+  expect(sent()).toEqual(['We arrive.', 'Start here.', shared]);
+  if (kept) {
+    expect(task().recheckHeld).toEqual([second]);
+    expect(runtime.chapterProgress(id, voice).get(second)).toMatchObject({ count: 2, complete: true });
+    expect(await playback(shared)).toEqual(clip);
+    expect(host.send).toHaveBeenCalledTimes(3);
+  } else {
+    expect(runtime.downloadTasks(id)).toEqual([]);
+    expect(payloads()).toEqual([]);
+  }
+});
