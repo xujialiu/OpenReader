@@ -183,6 +183,39 @@ describe('Oversized PDF prose lines (#645)', () => {
     ]);
     checkRanges(layout);
   });
+
+  it('keeps ordinary body type after numerous small chart labels', () => {
+    const labels = Array.from({ length: 12 }, (_, i): Row => ['Region ' + (i + 1), 32, 48, 5, 65 + i * 7]);
+    const layout = read(page(
+      ...labels,
+      ['The walk', 32, 104, 16, 167],
+      ['The crew walked through a large for-', 47, 225, 10, 192],
+      ['est before reaching the outer boundary', 32, 240, 10, 204],
+      ['of the quiet village, where they saw', 32, 240, 10, 216],
+      ['a family waiting for them near the old', 32, 240, 10, 228],
+      ['ferry landing on the eastern side of the', 32, 240, 10, 240],
+      ['river crossing that led them into town.', 32, 221, 10, 252],
+      ['Figure 5. The trail to a small vil-', 32, 240, 10, 367],
+      ['lage.', 32, 27, 10, 379],
+    ));
+    expect(layout.blocks.slice(-3).map(b => b.role)).toEqual(['heading', 'paragraph', 'other']);
+    expect(layout.blocks.at(-2)?.text).toContain('large forest before');
+    expect(layout.blocks.at(-1)?.text).toBe('Figure 5. The trail to a small village.');
+    checkRanges(layout);
+  });
+
+  it('does not extend bibliography filtering over a later set of plates', () => {
+    const labels = Array.from({ length: 12 }, (_, i): Row => ['District ' + (i + 1), 32, 48, 5, 201 + i * 7]);
+    const prose = Array.from({ length: 6 }, (_, i): Row => [
+      'The routes shown include minor roads.', 32, 240, 10, 98 + i * 12,
+    ]);
+    const layout = read(
+      page(['References'], ['1. North, J. A map.']),
+      page(['Maps and charts', 32, 132, 10, 60], ['Figure 5. The road network.', 32, 174, 10, 86], ...prose, ...labels),
+    );
+    expect(layout.blocks.some(b => b.text.includes('Figure 5. The road network.'))).toBe(true);
+    expect(layout.blocks.some(b => b.text.includes('North, J.'))).toBe(false);
+  });
 });
 
 describe('PDF display headings (#649)', () => {

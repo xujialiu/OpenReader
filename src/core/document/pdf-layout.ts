@@ -364,7 +364,14 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
     const visible = pageLines(data, page).filter(line => !inMargin(line, data, titles));
     const lines = orderedLines(visible, data);
     const body = bodyHeight(lines, data);
-    return { titles, body, ordered: withoutFootnotes(lines, data, body) };
+    const ordered = withoutFootnotes(lines, data, body);
+    // Small chart labels can outnumber the body lines below a figure.
+    // Require a run of substantial prose before overriding the estimate
+    // for heading and paragraph decisions. Filtering keeps its own scale.
+    const prose = ordered.filter(line => line.text.length >= 35 && line.width > body * 12 && /[a-z]{3}/u.test(line.text));
+    const typical = prose.length >= 6 ? bodyHeight(prose, data) : body;
+    const readingHeight = typical > body * 1.35 && typical <= body * 2.1 ? typical : body;
+    return { titles, body: readingHeight, filterHeight: body, ordered };
   }
   let previous: ReadingLine | undefined;
   let pending = prepare(0);
@@ -390,7 +397,9 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
       const titleContinuation = original === nextTitleLine;
       nextTitleLine = wrappedTitle ? following : undefined;
       const role = titleContinuation || wrappedTitle ? 'heading' : dropCap ? 'paragraph' : lineRole(line, body, titles, following);
-      if (inBibliography(line, role === 'heading', following)) {
+      const section = role === 'heading' ||
+        (body !== current.filterHeight && lineRole(original, current.filterHeight, titles) === 'heading');
+      if (inBibliography(line, section, following)) {
         for (const [i, title] of outlines[page]) {
           if (line.text.toLowerCase() !== title) continue;
           silentHeadings.set('h' + i, { page, start: line.start, end: line.end });
