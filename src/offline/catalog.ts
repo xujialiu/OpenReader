@@ -226,14 +226,17 @@ export class OfflineCatalog {
       document,
     );
     if (!row) return null;
+    // A text result can stop at the first NUL. Quote the complete title
+    // in SQLite so a padded PDF label cannot look like an empty one (#670).
     const chapters = await this.db.getAllAsync<Chapter>(
-      `SELECT id,title,parent,depth,section,fragment,prepared,recheck,text_count AS textCount FROM chapters WHERE document=? ORDER BY ordinal`,
+      `SELECT id,json_quote(title) AS title,parent,depth,section,fragment,prepared,recheck,text_count AS textCount FROM chapters WHERE document=? ORDER BY ordinal`,
       document,
     );
     return {
       version: row.version,
       chapters: chapters.map((c) => ({
         ...c,
+        title: JSON.parse(c.title),
         prepared: !!c.prepared,
         recheck: !!c.recheck,
         texts: [],
@@ -274,13 +277,14 @@ export class OfflineCatalog {
     const [row] = await this.db.getAllAsync<
       Omit<Chapter, "texts"> & { texts: string }
     >(
-      "SELECT id,title,parent,depth,section,fragment,prepared,recheck,text_count AS textCount,texts FROM chapters WHERE document=? AND id=?",
+      "SELECT id,json_quote(title) AS title,parent,depth,section,fragment,prepared,recheck,text_count AS textCount,texts FROM chapters WHERE document=? AND id=?",
       document,
       id,
     );
     return row
       ? {
           ...row,
+          title: JSON.parse(row.title),
           prepared: !!row.prepared,
           recheck: !!row.recheck,
           texts: JSON.parse(row.texts),

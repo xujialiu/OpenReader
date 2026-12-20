@@ -9,12 +9,16 @@ export const PDF_REVISION = 7;
 
 type Ranges = (layout: PdfLayout, block: number, start: number, end: number) => PdfRange[];
 
-export async function readPdfPlan(id: DocumentId): Promise<NarrationPlan> {
+export async function readPdfPlan(id: DocumentId, previous?: NarrationPlan): Promise<NarrationPlan> {
   const { loadPdf } = await import('../app/pdf');
   const { pdfRanges } = await import('../core/document/pdf-layout');
-  return pdfPlan(await loadPdf(id), pdfRanges);
+  const layout = await loadPdf(id);
+  const next = pdfPlan(layout, pdfRanges);
+  if (previous) retainPdfChapterIds(previous, next, layout.source.outline);
+  return next;
 }
 
+type Outline = readonly { title: string }[];
 type Ancestor = { id: string; depth: number };
 
 function chapter(fragment: string, title: string, parents: Ancestor[] = []): Chapter {
@@ -24,26 +28,64 @@ function chapter(fragment: string, title: string, parents: Ancestor[] = []): Cha
   };
 }
 
-/** The native outline now trims NUL padding (#650). Dropping an all-padding
- * title shifts every following Contents fragment. Keep the Download IDs the
- * earlier selection and Recheck holds refer to, even across later Rechecks.
- * Silent destinations still occupy their original ordinal in Contents. */
-export function retainPdfChapterIds(previous: NarrationPlan, next: NarrationPlan): void {
-  const prior = new Map<string, { id: string; title: string }>();
+/** An old Download can omit a silent destination altogether. Before #650
+ * each such gap might also hide an all-padding label that has now gone.
+ * Bound the possible positions from both directions in the full Contents,
+ * so repeated titles cannot inherit another chapter's permission (#670). */
+function matchingHeadings(previous: NarrationPlan, outline: Outline) {
+  const titles = outline.map(entry => entry.title.trim());
+  const rows: { id: string; ordinal: number; positions: number[] }[] = [];
+  const mayShift = (previous.sections?.[0]?.pdfRevision ?? 0) < 7;
   let removed = 0;
   for (const { id, fragment, title } of previous.chapters) {
     if (!fragment?.startsWith('h')) continue;
     const visible = title.replace(/^[\s\u0000]+|[\s\u0000]+$/gu, '');
     if (!visible) { removed++; continue; }
-    prior.set('h' + (Number(fragment.slice(1)) - removed), { id, title: visible });
+    const ordinal = Number(fragment.slice(1)) - removed;
+    // Consecutive labels stay consecutive. At a gap, anywhere from none
+    // to all of its old entries may still be present.
+    const before = rows.at(-1) ?? { ordinal: -1, positions: [-1] };
+    const distance = ordinal - before.ordinal;
+    const positions: number[] = [];
+    const first = mayShift ? before.positions[0] + 1 : ordinal;
+    const last = Math.min(titles.length - 1, before.positions.at(-1)! + distance);
+    let at = 0;
+    for (let i = first; i <= last; i++) {
+      if (titles[i] !== visible) continue;
+      while (before.positions[at] < i - distance) at++;
+      if (before.positions[at] < i) positions.push(i);
+    }
+    if (positions.length) rows.push({ id, ordinal, positions });
   }
+  const prior = new Map<string, string>();
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i], after = rows[i + 1];
+    // A candidate must also admit the rest of the outline. Keep ambiguous
+    // positions for the preceding row's check, but grant none of them the ID.
+    if (after) {
+      const distance = after.ordinal - row.ordinal;
+      let at = 0;
+      row.positions = row.positions.filter(position => {
+        while (at < after.positions.length && after.positions[at] <= position) at++;
+        return at < after.positions.length && after.positions[at] <= position + distance;
+      });
+    }
+    if (row.positions.length === 1) prior.set('h' + row.positions[0], row.id);
+  }
+  return prior;
+}
+
+/** Keep durable Download ownership and Recheck holds on verified destinations.
+ * Contents and parent lookup still use the current outline order. */
+export function retainPdfChapterIds(previous: NarrationPlan, next: NarrationPlan, outline: Outline): void {
+  const prior = matchingHeadings(previous, outline);
   const reserved = new Set(previous.chapters.map(c => c.id));
   const ids = new Map<string, string>();
   for (const row of next.chapters) {
     if (!row.fragment?.startsWith('h')) continue;
     const old = prior.get(row.fragment);
     let id = row.id;
-    if (old?.title === row.title) id = old.id;
+    if (old) id = old;
     else {
       // A newly spoken heading must never inherit another row's permission.
       while (reserved.has(id)) id += '-new';
