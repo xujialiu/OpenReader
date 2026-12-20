@@ -30,6 +30,8 @@ export interface PdfLine {
 
 export interface PdfPage {
   text: string;
+  /** Unmodified PDFKit text when a verified same-length glyph correction changed text. */
+  originalText?: string;
   width: number;
   height: number;
   label: string;

@@ -23,6 +23,8 @@ final class PdfSpacing {
   struct Analysis {
     let insertions: [PdfInsertion]?
     let origins: [Origin]
+    /// One-for-one spelling corrections in the original UTF-16 coordinates.
+    let alignedText: String?
   }
 
   private struct TextState {
@@ -197,7 +199,7 @@ final class PdfSpacing {
       return !clip.contains(origin.point) && !clip.contains(page.bounds(for: .cropBox))
     }
     return Analysis(insertions: insertions.isEmpty ? nil : insertions,
-                    origins: clipped && state.origins.count < 8192 ? state.origins : [])
+                    origins: clipped && state.origins.count < 8192 ? state.origins : [], alignedText: nil)
   }
 
   private func scan() -> Bool {
