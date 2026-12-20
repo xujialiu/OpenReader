@@ -503,6 +503,8 @@ What has gone wrong before, and what fixed it, one file per area. Before using a
 
 ### PDF verification (#639)
 
+**A Swift view property was missing from the symbol check (#728).** The first filter searched for literal type names in mangled symbols. Pipe `xcrun nm` through `xcrun swift-demangle` before filtering for the view property and setter. Check both the signed product and installed Debug dylib.
+
 **Metro’s lazy entry omitted `openPdfPageWriter`.** Fetch the live script URL again with only `lazy=true` changed to `lazy=false`. Verify the exact Settings footer and initialized exports via CDP on the same PID. The role lookup failed because Metro resolves `src/build/variant.ts` to `src/build/variants/debug.ts` for Debug. Read the writer from `src/app/pdf.ts`. Querying `pdf-progress.ts` returned `undefined`.
 
 **A guarded phase ran no actions** when sourcing a `sed` process substitution. The cause is unknown. Source a regular file in Bash and verify the action log. A directory name collision with the kit stopped setup. Use distinct phase outputs and keep each XCTest run’s `ManualMode`, matching `test-*.log` and raw `.xcresult` together.
