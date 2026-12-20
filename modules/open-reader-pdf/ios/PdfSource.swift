@@ -528,8 +528,9 @@ enum ReaderPdfSource {
     let crop = Crop(page)
     let range = NSRange(location: 0, length: text.utf16.count)
     let retained = readingLines(on: page, crop: crop, text: text, range: range, origins: origins)
-    return retained.map { (NSRange(location: $0.start, length: $0.end - $0.start),
-                           $0.bounds.applying(crop.transform.inverted())) }
+    guard retained.allTextClipped || !retained.lines.isEmpty else { return nil }
+    return retained.lines.map { (NSRange(location: $0.start, length: $0.end - $0.start),
+                                 $0.bounds.applying(crop.transform.inverted())) }
   }
 
   // PDFKit still returns the fused line when painting a subrange, and
