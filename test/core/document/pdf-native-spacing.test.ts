@@ -435,6 +435,9 @@ if CommandLine.arguments.count > 2 {
       'BT /F 10 Tf 70 160 Td (A pro) Tj /G 10 Tf 30 0 Td (\\001) Tj /F 10 Tf 6 0 Td (le is printed.) Tj ET ' +
       'BT /F 10 Tf 70 120 Td (A pro le is printed.) Tj ET' });
     expect(repeated.pages[0].text).toBe('A proﬁle is printed.\nA pro le is printed.');
+    const [first, second] = buildPdfLayout(repeated).blocks;
+    expect(first.pdfOriginalText).toBe(second.text);
+    expect(second.pdfOriginalText).toBeUndefined();
 
     for (const options of [
       { unicode: '0020' }, { unicode: 'FB02' }, { glyph: 'space' },

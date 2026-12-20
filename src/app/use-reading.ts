@@ -737,12 +737,22 @@ export function useReading(
     const next = utterance.spans[1];
     const end = next?.block === span.block ? next.end : span.end;
     const place = readingPlaceAt(createLocator(dialect, pdf ? block.cfi : canonicalCfi(block.cfi)), block.text, span.start, end);
-    if (!pdf || utterance.spans.at(-1)?.block === span.block) return place;
+    if (!pdf) return place;
+    const joined = utterance.spans.at(-1)?.block !== span.block;
     // An older PDF save quoted only the first Block. Resuming that very
     // sentence must not turn a longer quotation into a newer Stamp (#682).
     const held = reachedRef.current.place;
-    if (held && samePlace(held, place, 'pdf')) return held;
-    return pdfReadingPlace(utterance, loadedBlocksRef.current);
+    if (held && readLocator(held.locator, 'pdf') === block.cfi) {
+      if (joined && samePlace(held, place, 'pdf')) return held;
+      // An older position may also use the original PDFKit blank (#696).
+      if (block.pdfOriginalText && samePlace(held,
+        readingPlaceAt(place.locator, block.pdfOriginalText, span.start, end), 'pdf')) return held;
+      if (joined && utterance.spans.some(span => loadedBlocksRef.current[span.block]?.pdfOriginalText)) {
+        const original = pdfReadingPlace(utterance, loadedBlocksRef.current, 'original');
+        if (original && samePlace(held, original, 'pdf')) return held;
+      }
+    }
+    return joined ? pdfReadingPlace(utterance, loadedBlocksRef.current) : place;
   }, [dialect, pdf]);
 
   /**

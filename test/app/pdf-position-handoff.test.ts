@@ -241,6 +241,21 @@ it('restoring and choosing the same legacy fragment keeps its adopted Stamp', as
   expect(host.entries[0].position!.stamp.at).toBeGreaterThan(old.stamp.at);
 });
 
+it('keeps the adopted Stamp when a verified PDF ligature restores a blank (#696)', async () => {
+  const page = { ...blocks[0], text: 'A proﬁle is printed.', pdfOriginalText: 'A pro le is printed.' };
+  await act(async () => { host.page!.onBlocks([page, blocks[1]], { index: 0, href: 'document.pdf', spine: 1 }); });
+  const old = { ...incoming(0), anchor: { prefix: '', exact: page.pdfOriginalText, suffix: '' } };
+  folder = serializePositionsFile([old]);
+  await act(async () => { await sync.flush('foreground'); });
+  expect(host.shown).toHaveBeenLastCalledWith(0);
+  await act(async () => { host.page!.onTap(0); });
+  expect(host.entries[0].position?.stamp).toEqual(old.stamp);
+  await act(async () => { host.page!.onTap(1); });
+  await act(async () => { host.page!.onTap(0); });
+  expect(host.entries[0].position?.anchor.exact).toBe(page.text);
+  expect(host.entries[0].position!.stamp.at).toBeGreaterThan(old.stamp.at);
+});
+
 it.each([
   ['pdf', 'page=3'],
   ['openreader-pdf-v2', 'pdf:2:4:0'],

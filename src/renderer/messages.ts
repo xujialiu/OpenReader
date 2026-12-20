@@ -76,6 +76,8 @@ export const PROBE_MESSAGE = 'openreader:probe';
  * (#192); no sentence or word starts or ends on it.
  */
 export interface ReportedBlock extends Block {
+  /** Alternative PDFKit spelling for a verified one-unit ligature. */
+  pdfOriginalText?: string;
   /** Inline image descriptions at UTF-16 offsets in spoken text, for matching desktop quotations. */
   images?: readonly { at: number; text: string }[];
   /**
@@ -837,6 +839,8 @@ function isReportedBlock(value: unknown): value is ReportedBlock {
     typeof value.id === 'string' &&
     typeof value.text === 'string' &&
     (value.role === 'paragraph' || value.role === 'heading' || value.role === 'other') &&
+    (value.pdfOriginalText === undefined || (typeof value.pdfOriginalText === 'string' &&
+      value.pdfOriginalText.length === value.text.length)) &&
     (value.item === undefined || isIndex(value.item)) &&
     (value.dropCapEnd === undefined || (isIndex(value.dropCapEnd) && value.dropCapEnd > 0 && value.dropCapEnd <= value.text.length)) &&
     (value.headingNumberEnd === undefined || (isIndex(value.headingNumberEnd) &&

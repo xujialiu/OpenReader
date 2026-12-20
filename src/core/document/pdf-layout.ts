@@ -498,6 +498,25 @@ function placeCaptions(lines: Line[], previous?: ReadingLine, next?: Line) {
   }
 }
 
+// Retain the earlier spelling for position verification only. The runs
+// already account for omissions, inserted spaces and line-break hyphens.
+function retainPdfKitSpelling(layout: PdfLayout) {
+  if (!layout.source.pages.some(page => page.originalText !== undefined)) return;
+  for (const [index, block] of layout.blocks.entries()) {
+    let original = '', from = 0;
+    for (const { page, start, end, offset } of layout.runs[index]) {
+      const raw = layout.source.pages[page].originalText;
+      if (!raw) continue;
+      const slice = block.text.slice(offset, offset + end - start);
+      const before = slice.replace(/[ﬁﬂ]/gu, (glyph, at) => raw[start + at] === ' ' ? ' ' : glyph);
+      if (before === slice) continue;
+      original += block.text.slice(from, offset) + before;
+      from = offset + slice.length;
+    }
+    if (from) block.pdfOriginalText = original + block.text.slice(from);
+  }
+}
+
 /** Build the one Block sequence used by both Reading and Download (ADR 0103). */
 export function buildPdfLayout(source: PdfSource): PdfLayout {
   const anchors = new Map<string, number>();
@@ -619,6 +638,7 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
     if (!anchors.has('h' + i)) anchors.set('h' + i, anchors.get('p' + page) ?? layout.blocks.length);
   });
   if (silentHeadings.size) layout.silentHeadings = silentHeadings;
+  retainPdfKitSpelling(layout);
   return layout;
 }
 
