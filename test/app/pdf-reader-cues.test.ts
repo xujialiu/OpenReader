@@ -16,7 +16,7 @@ function mounted() {
   reader.attach({ command }, layout, 0, m => received.push(m), () => {}, () => {}, () => {});
   const cue: SpeakMessage = {
     kind: 'speak', utterance: 0, reveal: false, recover: true, durationMs: 1000,
-    utteranceRanges: [{ block: 'b0', start: 0, end: 16 }],
+    utteranceRanges: [{ block: 'b0', start: 0, end: 16, text: 'The word begins.' }],
     words: [{ atMs: 100, ranges: [{ block: 'b0', start: 0, end: 3 }] }],
   };
   return { reader, cue, received, command, latest: () => JSON.parse(command.mock.calls.at(-1)![0]) };
@@ -49,5 +49,14 @@ it('restores the untimed lead-in after an early clock correction and honours a h
   reader.send({ ...correction, hold: true });
   vi.advanceTimersByTime(500);
   expect(latest()).toEqual(initial);
+  reader.detach();
+});
+
+it('holds the last word for a timing without a source range', () => {
+  vi.useFakeTimers();
+  const { reader, cue, latest } = mounted();
+  reader.send({ ...cue, words: [...cue.words!, { atMs: 200, ranges: [] }] });
+  vi.advanceTimersByTime(220);
+  expect(latest().word).toEqual([{ page: 0, start: 0, end: 3 }]);
   reader.detach();
 });
