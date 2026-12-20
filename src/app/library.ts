@@ -136,8 +136,8 @@ export function documentFile(id: DocumentId, format: DocumentFormat): File {
 
 export interface KeepOptions {
   move: boolean;
-  /** An app-owned snapshot already copied by withPdfSnapshot. */
-  stagedPdf?: File;
+  /** The inspected snapshot and the incoming file whose ownership `move` describes. */
+  stagedPdf?: { copy: File; source: File };
   onCleanupError?(error: unknown): void;
 }
 
@@ -156,9 +156,8 @@ function stagingDirectory(parent: Directory): Directory {
   return staging;
 }
 
-/** A Files URL opened in place can change during inspection or a name prompt.
- * Inspect the exact bytes we will rename into the Library. Picker and Inbox
- * copies already belong to the app. */
+/** Even an Inbox path can change during inspection or a name prompt (#678).
+ * Inspect the exact bytes we will rename into the Library. */
 export async function withPdfSnapshot<T>(
   source: File, options: KeepOptions, add: (file: File, options: KeepOptions) => Promise<T | null>,
 ): Promise<T | null> {
@@ -167,7 +166,7 @@ export async function withPdfSnapshot<T>(
   try {
     const copy = new File(staging, source.name);
     await source.copy(copy);
-    result = await add(copy, { ...options, move: false, stagedPdf: copy });
+    result = await add(copy, { ...options, stagedPdf: { copy, source } });
   } catch (problem) {
     discardFailedImport(staging, problem);
   }
@@ -202,7 +201,8 @@ export function keepDocument(id: DocumentId, format: DocumentFormat, source: Fil
 
   // A private directory reserves the name without ever overwriting another import.
   const staging = stagingDirectory(booksDirectory());
-  const pending = source === options.stagedPdf ? source : new File(staging, destination.name);
+  const snapshot = source === options.stagedPdf?.copy ? options.stagedPdf : undefined;
+  const pending = snapshot?.copy ?? new File(staging, destination.name);
   // A new entry can reattach previously unlisted bytes. Keep those bytes until
   // the Folder and Library both accept the entry (#309). A duplicate already
   // has an entry and takes the usual atomic replacement path.
@@ -230,7 +230,8 @@ export function keepDocument(id: DocumentId, format: DocumentFormat, source: Fil
     throw problem;
   }
   removeImportCopy(staging, options);
-  if (options.move && !(source instanceof Uint8Array)) removeImportCopy(source, options);
+  const incoming = snapshot?.source ?? source;
+  if (options.move && !(incoming instanceof Uint8Array) && incoming.uri !== destination.uri) removeImportCopy(incoming, options);
   return destination;
 }
 

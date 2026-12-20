@@ -179,6 +179,7 @@ export function useLibrary(): Library {
   const [device, setDevice] = useState('');
 
   const entriesRef = useRef<readonly LibraryEntry[]>([]);
+  const unsaved = useRef(false);
   /**
    * What the file said when it was read, kept for the whole session.
    *
@@ -239,8 +240,10 @@ export function useLibrary(): Library {
     setEntries(next);
     try {
       if (!durable) writeLibrary(next, loadedRef.current);
+      unsaved.current = false;
       setWriteNote(null);
     } catch (problem) {
+      unsaved.current = true;
       setWriteNote(`${describe(problem)} The Library on screen and the file on disk have stopped agreeing.`);
     }
   }, []);
@@ -336,7 +339,7 @@ export function useLibrary(): Library {
         operation: 'import',
       }),
     };
-    if (!options.move && sourceFormat(source.name) === 'pdf') {
+    if (sourceFormat(source.name) === 'pdf') {
       return withPdfSnapshot(source, keepOptions, place);
     }
     return place(source, keepOptions);
@@ -353,17 +356,20 @@ export function useLibrary(): Library {
 
   const reached = useCallback(
     (id: DocumentId, place: ReadingPlace) => {
-      // The sentence the entry already holds: nothing moved, nothing is written,
-      // and the Stamp it carries — the desktop's, when the place came from
-      // there — stands (`samePlace`).
+      // A failed local save can leave the same place in memory alone. Retry
+      // that catalogue at stop or leave without advancing its Stamp (#674).
       const held = entriesRef.current.find((one) => one.id === id);
-      if (held?.position && samePlace(held.position, place, held.format)) return;
+      if (!held) return;
+      if (held.position && samePlace(held.position, place, held.format)) {
+        if (unsaved.current) commit(was => was);
+        return;
+      }
       change(id, (entry) => ({
         ...entry,
         position: stampPlace(place, nextStamp(Date.now(), deviceRef.current, entry.position?.stamp)),
       }));
     },
-    [change],
+    [change, commit],
   );
 
   const positionsItems = useCallback(() => itemsOf(entriesRef.current, deviceRef.current), []);
@@ -382,7 +388,9 @@ export function useLibrary(): Library {
       const now = Date.now();
       setAdoptedAt((was) => {
         const next = { ...was };
-        for (const id of plan.adopted) next[id] = now;
+        // The Reader observes this event once per change. Two adoptions
+        // within one clock tick still carry distinct positions (#673).
+        for (const id of plan.adopted) next[id] = Math.max(now, (was[id] ?? 0) + 1);
         return next;
       });
       return plan.adopted;

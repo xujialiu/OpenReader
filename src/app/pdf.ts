@@ -1,5 +1,6 @@
 import { requireNativeModule } from 'expo';
 import { File, Paths } from 'expo-file-system';
+import { offlineNative } from '../../modules/open-reader-offline';
 import { asDocumentId, type DocumentId } from '../core/document';
 import type { PdfLayout, PdfSource } from '../core/document/pdf';
 import { buildPdfLayout } from '../core/document/pdf-layout';
@@ -55,11 +56,28 @@ export function readPdfPage(id: DocumentId): number {
   return 0;
 }
 
-export function keepPdfPage(id: DocumentId, page: number) {
-  try { localPage(id).writeSync(String(page)); } catch { /* Browsing remains available. */ }
+// A timer or final flush can outlive removal and even a new view of the
+// same original. Only the last view opened for that PDF may save (#677).
+const pageWriters = new Map<DocumentId, symbol>();
+
+export function openPdfPageWriter(id: DocumentId) {
+  const token = Symbol();
+  pageWriters.set(id, token);
+  function save(page: number) {
+    if (pageWriters.get(id) !== token || !Number.isSafeInteger(page) || page < 0) return;
+    try { offlineNative?.writeJson(localPage(id).uri, String(page)); } catch { /* Keep the previous page. */ }
+  }
+  return {
+    save,
+    close(page: number | null) {
+      if (page !== null) save(page);
+      if (pageWriters.get(id) === token) pageWriters.delete(id);
+    },
+  };
 }
 
 export function forgetPdf(id: DocumentId) {
+  pageWriters.delete(id);
   pending.delete(id);
   if (last?.id === id) last = undefined;
   const file = localPage(id);
