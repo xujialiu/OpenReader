@@ -1,5 +1,5 @@
 import { continuesSentence, endsMidSentence } from '../segmenter/rejoin';
-import type { PdfLayout, PdfRange, PdfSource } from './pdf';
+import type { PdfLayout, PdfPage, PdfRange, PdfSource } from './pdf';
 import {
   bibliography, bodyHeight, CAPTION, numberedReferences, runningMargins, type SpokenLine, spokenLine,
   withoutFootnotes, orderedLines,
@@ -61,10 +61,29 @@ function wrapsTitle(line: Line, next: Line, body: number, titles: Set<string>, c
 
 // A raised symbol can enlarge a numbered item's first line, sometimes
 // split into two native selections. The next line hangs under the text.
-function hangingItems(lines: Line[], body: number) {
+function bodyFragments(lines: Line[], body: number) {
   const items = new Map<Line, Line['column']>();
   if (!body) return items;
   for (const [i, first] of lines.entries()) {
+    // Inline symbols can divide both lines of a paragraph. Compare
+    // the outer edges of the complete rows, not just the two fragments
+    // containing the word, which may have no horizontal overlap.
+    const lower = lines[i + 1];
+    if (lower && first.height > body * 1.35 && /\p{Ll}{2}[-‐]$/u.test(first.text) &&
+        /^\p{Ll}{2}/u.test(lower.text) && lower.column === first.column &&
+        lower.y - first.y > body * 0.7 && lower.y - first.y < body * 1.8) {
+      let from = i, to = i + 1;
+      while (from && lines[from - 1].column === first.column &&
+          Math.abs(lines[from - 1].y - first.y) < body * 0.4 &&
+          Math.abs(lines[from].x - lines[from - 1].x - lines[from - 1].width) < body * 1.5) from--;
+      while (lines[to + 1]?.column === first.column && Math.abs(lines[to + 1].y - lower.y) < body * 0.4 &&
+          Math.abs(lines[to + 1].x - lines[to].x - lines[to].width) < body * 1.5) to++;
+      const edge = first.x + first.width;
+      if (from < i && Math.abs(lines[from].x - lower.x) < body &&
+          Math.abs(lines[to].x + lines[to].width - edge) < body && edge - lower.x > body * 14) {
+        for (let j = from; j <= to; j++) items.set(lines[j], first.column);
+      }
+    }
     if (first.height <= body * 1.35 || !/^\d{1,3}[.)]\s/u.test(first.text) ||
         first.width < body * 12 || !/[a-z]{3}/u.test(first.text)) continue;
     let last = first;
@@ -89,15 +108,15 @@ function hangingItems(lines: Line[], body: number) {
 // Check for a normal line advance at the bottom or centre of the box
 // and corroborate it with overlap or a word wrapping from the line above.
 function proseBounds(line: Line, before: Line | undefined, after: Line | undefined, body: number,
-                     spellings: Set<string>): Line {
+                     spellings: Set<string>, page: PdfPage): Line {
   if (!body || line.height <= body * 1.35 || line.diagramCaption || CAPTION.test(line.text)) return line;
   // An inflated final fragment can be too short to establish a margin
   // or overlap its neighbour. An attested word still connects their lines.
-  if (after && printedWrap(line, after, spellings)) {
+  if (after && printedWrap(line, after, spellings, page)) {
     const y = after.y - line.y > body * 2.25 ? after.y - body : line.y;
     return { ...line, y, height: body };
   }
-  if (before && printedWrap(before, line, spellings)) return { ...line, height: body };
+  if (before && printedWrap(before, line, spellings, page)) return { ...line, height: body };
   // Require word evidence as well. Display capitals and isolated formula
   // symbols also have large boxes on title pages and in equations.
   if (!/[a-z]{3}/u.test(line.text) || /^https?:\/\//iu.test(line.text)) return line;
@@ -147,13 +166,18 @@ function bodyMargins(lines: Line[], body: number) {
 // A short fragment beside an inset can be assigned a different column
 // from the wide line below. Require an overlapping, normally spaced pair
 // with either spelling evidence or substantive prose at a shared margin.
-function printedWrap(a: Line, b: Line, spellings: Set<string>): boolean {
+function printedWrap(a: Line, b: Line, spellings: Set<string>, page?: PdfPage): boolean {
+  if (!/[-‐]$/u.test(a.text)) return false;
   if (a.page !== b.page || a.x + a.width <= b.x || b.x + b.width <= a.x) return false;
   const height = Math.min(a.height, b.height);
   const advance = b.y - a.y;
   if (!height || advance < height * 0.6) return false;
-  const start = /(\p{L}{2,})[-‐]$/u.exec(a.text);
-  const end = /^\p{Ll}\p{L}+/u.exec(b.text);
+  // Measure the same words as Reading. A missing space in the page
+  // string can otherwise make the continuation include the next word.
+  const printed = (line: Line) => page?.insertions?.length && !('runs' in line)
+    ? spokenLine(line, page, 0)?.text ?? line.text : line.text;
+  const start = /(\p{L}{2,})[-‐]$/u.exec(printed(a));
+  const end = /^\p{Ll}\p{L}+/u.exec(printed(b));
   if (!start || !end) return false;
   const left = spelling(start[1]), right = spelling(end[0]);
   const attested = spellings.has(left + right) || spellings.has(left + '-' + right);
@@ -550,14 +574,14 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
     const margins = bodyMargins(ordered, body);
     placeCaptions(ordered, previous, pending?.ordered[0]);
     const numbered = numberedHeadings(ordered, titles);
-    const items = hangingItems(ordered, body);
+    const items = bodyFragments(ordered, body);
     const destinations: Destination[] = [];
     let nextTitleLine: Line | undefined;
     for (const [index, original] of ordered.entries()) {
       const following = ordered[index + 1];
       const item = items.get(original);
       const line = item ? { ...original, column: item, height: body } :
-        proseBounds(original, previous?.page === page ? previous : undefined, following, body, spellings);
+        proseBounds(original, previous?.page === page ? previous : undefined, following, body, spellings, data);
       // A drop capital encloses the next line vertically. Its bounding
       // box is neither a heading nor the line height for paragraph joins.
       const dropCap = following && body && line.height > body * 2 && line.column === following.column &&
@@ -565,7 +589,7 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
         Math.abs(line.x + line.width - following.x - following.width) < body;
       const after = ordered[index + 2];
       const wrappedTitle = following && wrapsTitle(line, following, body, titles,
-        !!after && line.height > body * 1.35 && printedWrap(following, after, spellings));
+        !!after && line.height > body * 1.35 && printedWrap(following, after, spellings, data));
       const inline = inlineTitle(headingText(line.text));
       const number = numbered.starts.get(original);
       const titleContinuation = numbered.continuations.has(original) || (!number && original === nextTitleLine);

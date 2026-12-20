@@ -74,9 +74,14 @@ export function spokenLine(line: Line, data: PdfPage, references: number): Spoke
     spoken += data.text.slice(cursor, end);
     citation = false;
   }
-  const omissions = Array.from(text.matchAll(OMIT), match => ({
-    start: match.index, end: match.index + match[0].length,
-  }));
+  const omissions = [];
+  for (const match of text.matchAll(OMIT)) {
+    const start = match.index, end = start + match[0].length;
+    // A numeric array can continue a paired assignment on the next line.
+    if (match[0].startsWith('[') && (/=\s*$/u.test(text.slice(0, start)) ||
+        (start === 0 && /^\s*;\s*\p{L}+\s*=\s*\[/u.test(text.slice(end))))) continue;
+    omissions.push({ start, end });
+  }
   if (references) omissions.push(...flatMarkers(text, references));
   for (const range of line.citations ?? []) {
     omissions.push({ start: range.start - line.start, end: range.end - line.start });
@@ -260,6 +265,7 @@ function dataRow(text: string, cells = 1): boolean {
 
 function equation(text: string): boolean {
   if (!/[=≈≡≤≥∑∏∫√]/u.test(text)) return false;
+  if (/\)\.\s+\p{Lu}\p{Ll}/u.test(text)) return false;
   // A relation embedded in a sentence is prose. Allow common functions
   // alongside the short variable names of a displayed equation.
   const rest = text.replace(/\b(?:sin|cos|tan|log|exp|lim|max|min|sqrt)\b/giu, '');

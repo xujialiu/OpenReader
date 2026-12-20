@@ -297,6 +297,29 @@ export function sideDiagrams(rows: Line[][], width: number) {
   const claimed = new Set<Line>();
   for (const [i, row] of rows.entries()) {
     for (const title of row) {
+      // A narrow chart nested in the right column can sit beside
+      // continuing prose. Bound it where the full column resumes.
+      if (title.x > width * 0.67 && title.width < width * 0.25 && title.height &&
+          /^fig(?:ure)?\.?\s*\d/iu.test(title.text)) {
+        const labels: Line[][] = [];
+        let prose = 0;
+        for (let j = i - 1; j >= 0; j--) {
+          const above = rows[j];
+          if (middle(rows[j + 1][0]) - middle(above[0]) > title.height * 3) break;
+          const right = above.filter(l => l.x + l.width > title.x);
+          if (right.some(l => l.x < title.x - title.height || l.width > width * 0.12 ||
+              l.height > title.height * 1.5 || l.text.length > 20 || CAPTION.test(l.text) || claimed.has(l))) break;
+          if (above.some(l => l.x > width * 0.45 && l.width > width * 0.15 &&
+              l.x + l.width <= title.x && l.text.length >= 20 && l.height > title.height)) prose++;
+          if (right.length) labels.push(right);
+        }
+        if (prose >= 4 && labels.length >= 4) {
+          const cells = labels.reverse().flat();
+          for (const cell of cells) claimed.add(cell);
+          diagrams.set(title, cells);
+        }
+        continue;
+      }
       if (claimed.has(title) || !/^[图圖](?:\s|\d)/u.test(title.text) || !title.height ||
           title.x < width * 0.3 || title.x >= width * 0.5) continue;
       const left = title.x - title.height;

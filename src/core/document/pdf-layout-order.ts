@@ -301,16 +301,60 @@ export function readingOrder(lines: Line[], width: number, table?: Set<Line>): L
     }
   }
   const ordered = orderColumns(joined, width, table);
-  if (!fragments.size) return ordered;
-  return ordered.flatMap(line => {
+  const result = !fragments.size ? ordered : ordered.flatMap(line => {
     const parts = fragments.get(line);
     if (!parts) return [line];
     for (const part of parts) part.column = line.column;
     return parts;
   });
+  // Taller inline selections can sort after their own word end. A
+  // detached label beside a narrow inset can cause the same inversion.
+  for (let i = 0; i + 2 < result.length; i++) {
+    const end = result[i];
+    if (!end.height || !/\p{L}{2}[-‐]$/u.test(end.text) || table?.has(end)) continue;
+    let j = i + 1;
+    while (j < result.length && result[j].x + result[j].width <= end.x + 1 &&
+        (result[j].column === end.column || result[j].column === 'full') && !table?.has(result[j])) j++;
+    const next = result[j];
+    if (!next || j === i + 1 || (next.column !== end.column && next.column !== 'full') || !/^\p{Ll}/u.test(next.text) ||
+        Math.abs(next.x + next.width - end.x - end.width) > end.height ||
+        next.y - end.y < end.height * 0.5 || next.y - end.y > end.height * 1.8) continue;
+    const between = result.slice(i + 1, j);
+    const inline = between.every(l => Math.abs(middle(l) - middle(end)) < end.height * 0.5);
+    const label = between.length === 1 && between[0].height < end.height && between[0].width < end.width &&
+      Math.abs(between[0].y - next.y) < end.height * 0.4 && Math.abs(end.x - next.x) < end.height * 0.5;
+    if (inline || label) {
+      end.column = next.column;
+      result.splice(i, j - i, ...between, end);
+      i = j - 1;
+    }
+  }
+  return result;
 }
 
 const FIGURE = /^fig(?:ure)?\.?\s*\d/iu;
+
+// A single caption can run across two columns. A split word and
+// matching first and last baselines establish the whole caption band.
+function pairedCaption(lines: Line[], start: number, width: number) {
+  const first = lines[start], next = lines[start + 1];
+  if (start && middle(first) - middle(lines[start - 1]) < first.height * 1.8) return;
+  if (!next || first.x > width * 0.2 || first.width < width * 0.3 || first.x + first.width > next.x ||
+      next.x < width * 0.45 || next.width < width * 0.3 || !/^\p{Ll}/u.test(next.text) ||
+      Math.abs(middle(first) - middle(next)) > first.height * 0.4) return;
+  const left = [first], right = [next];
+  let end = start + 2;
+  for (; end < lines.length; end++) {
+    const line = lines[end];
+    if (middle(line) - middle(lines[end - 1]) > first.height * 1.7 || FIGURE.test(line.text)) break;
+    if (line.x >= next.x - first.height) right.push(line);
+    else if (line.x + line.width <= next.x) left.push(line);
+    else return;
+  }
+  if (left.length < 2 || right.length < 2 || !/\p{L}[-‐]$/u.test(left.at(-1)!.text) ||
+      Math.abs(middle(left.at(-1)!) - middle(right.at(-1)!)) > first.height * 0.5) return;
+  return { end, columns: [left, right] };
+}
 
 // Three plots may have a narrower gap between their captions than
 // ordinary text columns. Use the labels themselves as the margins,
@@ -342,11 +386,11 @@ function orderColumns(lines: Line[], width: number, table?: Set<Line>): Line[] {
   const sections: Line[][] = [];
   for (const [i, line] of lines.entries()) {
     if (i < start || !FIGURE.test(line.text)) continue;
-    const strip = captionStrip(lines, i, width);
+    const strip = captionStrip(lines, i, width) ?? pairedCaption(lines, i, width);
     if (!strip) continue;
     sections.push(orderSections(lines.slice(start, i), width, table));
     for (const [j, column] of strip.columns.entries()) {
-      for (const part of column) part.column = j === 0 ? 'left' : j === 1 ? 'middle' : 'right';
+      for (const part of column) part.column = j === 0 ? 'left' : j === strip.columns.length - 1 ? 'right' : 'middle';
       sections.push(column);
     }
     start = strip.end;
@@ -591,6 +635,12 @@ function orderStacks(lines: Line[], width: number, split: number, table?: Set<Li
       right.push(line);
     } else if (line.x + line.width <= split) {
       line.column = 'left';
+      result.push(line);
+    } else if (cuts && line.x + line.width <= cuts[1]) {
+      // A note spanning only the first two columns leaves the third
+      // stack intact, just as a span on the right leaves the first.
+      for (const pending of centre) result.push(pending);
+      centre.length = 0;
       result.push(line);
     } else {
       flush();
