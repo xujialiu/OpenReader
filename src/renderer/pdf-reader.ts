@@ -27,9 +27,9 @@ export interface PdfViewHandle { command(json: string): Promise<void> }
 /** Keep only lines intersecting the visible part of the original page.
  * Their PDF offsets need not follow Reading order, especially in columns. */
 function visibleBlock(layout: PdfLayout, page: number, bounds?: PageBounds) {
-  const fallback = layout.anchors.get('p' + page) ?? null;
+  const pageStart = layout.anchors.get('p' + page) ?? null;
   const data = layout.source.pages[page];
-  if (!bounds || !data) return fallback;
+  if (!bounds || !data) return pageStart;
   const visible = data.lines.filter(line =>
     line.y + line.height > bounds.y && line.y < bounds.y + bounds.height &&
     line.x + line.width > bounds.x && line.x < bounds.x + bounds.width);
@@ -40,11 +40,11 @@ function visibleBlock(layout: PdfLayout, page: number, bounds?: PageBounds) {
     const block = layout.anchors.get(key);
     if (block !== undefined && (first === undefined || block < first) && inView(range)) first = block;
   }
-  if (fallback !== null) for (let i = fallback; i < (first ?? layout.runs.length); i++) {
+  if (pageStart !== null) for (let i = pageStart; i < (first ?? layout.runs.length); i++) {
     if (layout.pages[i][0] > page) break;
     if (layout.runs[i].some(inView)) return i;
   }
-  return first ?? fallback;
+  return first ?? pageStart;
 }
 
 export function skippedPages(pages: readonly number[], source?: readonly PdfPage[]) {
