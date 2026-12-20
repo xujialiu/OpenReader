@@ -285,4 +285,26 @@ if CommandLine.arguments.count > 2 {
     expect(visible).toHaveLength(2);
     expect(visible.every(l => Math.abs(l.x - 35) < 0.1)).toBe(true);
   });
+
+  it('preserves the visible prefix of a line that ends inside a clipped form (#665)', () => {
+    function fixture(top: number) {
+      writePage('BT /F 10 Tf 76 402 Td (Ship afloat.) Tj ET /Art Do',
+        fonts + ' /XObject << /Art 6 0 R >>', face,
+        stream('BT /F 7 Tf 105 401 Td (Printed caption at the top) Tj 0 -250 Td (Visible figures.) Tj ET',
+          '/Type /XObject /Subtype /Form /BBox [0 10 450 ' + top + '] /Resources << ' + fonts + ' >>'));
+      return extract();
+    }
+    const source = fixture(180);
+    const page = source.pages[0];
+    expect(page.text).toContain('Ship afloat.Printed caption at the top');
+    expect(page.lines[0]).toMatchObject({ start: 0, end: 12 });
+    expect(page.lines[0].width).toBeLessThan(65);
+    expect(selectionText(source, selectionOrder(source)[0])).toBe('Ship afloat.\nVisible figures.');
+    const layout = buildPdfLayout(source);
+    expect(layout.blocks.map(b => b.text).join(' ')).toBe('Ship afloat. Visible figures.');
+    expect(pdfRanges(layout, 0, 0, 12)).toEqual([{ page: 0, start: 0, end: 12 }]);
+
+    const visible = fixture(500);
+    expect(selectionText(visible, selectionOrder(visible)[0])).toContain('Ship afloat. Printed caption at the top');
+  });
 });

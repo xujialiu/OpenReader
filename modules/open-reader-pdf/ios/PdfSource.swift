@@ -206,6 +206,13 @@ enum ReaderPdfSource {
       guard !origins.isEmpty, let styled else { return false }
       return clipped(group, by: origins, crop: crop, styled: styled)
     }
+    if !origins.isEmpty, let styled {
+      for (i, line) in result.enumerated() {
+        if let prefix = visiblePrefix(line, on: page, crop: crop, styled: styled, origins: origins) {
+          result[i] = prefix
+        }
+      }
+    }
     let width = crop.size.width
     if result.contains(where: { $0.width > width && $0.x < 0 }), let styled {
       result = result.flatMap { line in
@@ -273,6 +280,40 @@ enum ReaderPdfSource {
       }
     }
     return confirmed
+  }
+
+  // A clipped form can start inside the last word of a visible line.
+  // Require a separate run of smaller type and the entire literal suffix
+  // at the position where the form starts. Keep the original offsets.
+  private static func visiblePrefix(_ line: Line, on page: PDFPage, crop: Crop, styled: NSAttributedString,
+                                    origins: [PdfSpacing.Origin]) -> Line? {
+    guard line.end - line.start > 8, let first = metrics(line.start, in: styled),
+          let last = metrics(line.end - 1, in: styled), last.size < first.size * 0.9 else { return nil }
+    let box = line.bounds.applying(crop.transform.inverted())
+    let runs = origins.filter { origin in
+      guard let clip = origin.clip else { return false }
+      return origin.literal != nil && !clip.intersects(box) && box.contains(origin.point) &&
+        abs(origin.size - last.size) < 0.01
+    }
+    guard let start = runs.first, runs.count <= 32,
+          runs.allSatisfy({ $0.clip == start.clip && abs($0.point.y - start.point.y) < 0.03 }) else { return nil }
+    let suffix = runs.compactMap(\.literal).joined().trimmingCharacters(in: .whitespaces)
+    let split = line.end - suffix.utf16.count
+    guard suffix.utf16.count >= 8, split > line.start,
+          (styled.string as NSString).substring(with: NSRange(location: split, length: suffix.utf16.count)) == suffix,
+          let previous = metrics(split - 1, in: styled), previous.size > last.size / 0.9,
+          let glyph = page.selection(for: NSRange(location: split, length: 1))?.bounds(for: page),
+          glyph.insetBy(dx: -last.size * 0.4, dy: 0).contains(start.point),
+          !origins.contains(where: { origin in
+            origin.clip == nil && abs(origin.size - last.size) < 0.01 && glyph.contains(origin.point)
+          }) else { return nil }
+    for index in split..<line.end {
+      guard let type = metrics(index, in: styled), abs(type.size - last.size) < 0.01 else { return nil }
+    }
+    let range = NSRange(location: line.start, length: split - line.start)
+    guard let visible = page.selection(for: range)?.bounds(for: page), !visible.isEmpty, !visible.isInfinite
+    else { return nil }
+    return Line(line.start, split, visible.applying(crop.transform))
   }
 
   // A PDF tab can jump from the right margin back to the left column.

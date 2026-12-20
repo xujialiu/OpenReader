@@ -17,6 +17,7 @@ final class PdfSpacing {
     let point: CGPoint
     let size: CGFloat
     let clip: CGRect?
+    var literal: String?
   }
 
   struct Analysis {
@@ -413,12 +414,19 @@ final class PdfSpacing {
 
   // Compare the next horizontal text origin with the end of the prior
   // word. Td moves relative to the line origin, not the last glyph.
-  private func positioned(_ bytes: [UInt8], adjustment: CGFloat, breaks: Set<Int>) {
+  private func positioned(_ bytes: [UInt8], adjustment: CGFloat, breaks: Set<Int>, firstColumn: Int? = nil) {
     defer { matrix = nil }
     let size = style.size
     if let matrix, let transform = style.transform, size > 0, !bytes.isEmpty, origins.count < 8192 {
       let point = CGPoint(x: matrix.x, y: matrix.y).applying(transform)
-      origins.append(Origin(point: point, size: size * matrix.vertical * transform.d, clip: clip))
+      var origin = Origin(point: point, size: size * matrix.vertical * transform.d, clip: clip)
+      if let clip, !clip.contains(point) {
+        let run = bytes.prefix(firstColumn ?? bytes.count)
+        if run.allSatisfy({ (32...126).contains($0) }) {
+          origin.literal = String(decoding: run, as: UTF8.self)
+        }
+      }
+      origins.append(origin)
     }
     guard let matrix, matrix.scale == matrix.vertical, size > 0,
           style.horizontalScale == 100, abs(style.spacing) < 0.05 * size,
@@ -489,6 +497,7 @@ final class PdfSpacing {
     var bytes: [UInt8] = []
     var breaks = Set<Int>()
     var compressed: [Int: CGFloat] = [:]
+    var firstColumn: Int?
     var adjustment: CGFloat = 0
     var compensated = 0
     for i in 0..<count {
@@ -508,6 +517,7 @@ final class PdfSpacing {
           let gap = spacing / size - adjustment
           // One array can span several columns of a clipped form.
           // Record the next origin after a wide horizontal move too.
+          if gap > 0.75 && firstColumn == nil { firstColumn = bytes.count }
           if gap > 0.75, clip != nil, let matrix, let transform = style.transform,
              style.horizontalScale == 100, origins.count < 8192,
              let dx = advance(bytes, adjustment: totalAdjustment) {
@@ -530,7 +540,7 @@ final class PdfSpacing {
       breaks.formUnion(compressed.keys)
     }
     let origin = matrix
-    positioned(bytes, adjustment: totalAdjustment, breaks: breaks)
+    positioned(bytes, adjustment: totalAdjustment, breaks: breaks, firstColumn: firstColumn)
     complete = true
     // A single unadjusted string can use uniform letter spacing for
     // emphasis. Its internal gaps provide no word-boundary evidence.
