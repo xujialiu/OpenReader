@@ -482,22 +482,33 @@ export function ReadingView({
    * writes.
    */
   const status = reading.status;
-  const positionRef = useRef<ReadingPlace | null>(null);
+  const positionRef = useRef<(() => void) | null>(null);
   const onReachedRef = useRef(onReached);
   useEffect(() => {
     onReachedRef.current = onReached;
   }, [onReached]);
   const writtenAtRef = useRef(0);
+  const { current } = library;
+  const documentId = document.identity.id;
+  const rememberPosition = useCallback((place: ReadingPlace) => {
+    // Sync can commit before its adoption reaches this view, even in the
+    // render that unmounts it. A rename or shelf reorder keeps the position
+    // object. A new position retires this particular stop/leave write (#673).
+    const saved = current(documentId)?.position;
+    positionRef.current = () => {
+      if (saved !== undefined && current(documentId)?.position === saved) onReachedRef.current(place);
+    };
+  }, [current, documentId]);
 
   useEffect(() => {
     pointedRef.current = (place) => {
       // Explicit paused choices bypass the speech throttle, but retain the
       // same writeback snapshot for stops/leave. No new sync moment (#367).
-      positionRef.current = place;
       writtenAtRef.current = Date.now();
       onReachedRef.current(place, 'paused-choice');
+      rememberPosition(place);
     };
-  }, []);
+  }, [rememberPosition]);
 
   useEffect(() => {
     speechRef.current = (place) => {
@@ -505,14 +516,16 @@ export function ReadingView({
       // Utterance that Play later starts, so an effect on status.utterance would
       // both write the tap and miss that actual start. Null is a remote adoption:
       // its true Stamp already lives in the Library and retires local writeback.
-      positionRef.current = place;
+      positionRef.current = null;
       if (!place) return;
       const now = Date.now();
-      if (now - writtenAtRef.current < POSITION_INTERVAL_MS) return;
-      writtenAtRef.current = now;
-      onReachedRef.current(place);
+      if (now - writtenAtRef.current >= POSITION_INTERVAL_MS) {
+        writtenAtRef.current = now;
+        onReachedRef.current(place);
+      }
+      rememberPosition(place);
     };
-  }, []);
+  }, [rememberPosition]);
 
   const syncRef = useRef(sync);
   useEffect(() => {
@@ -531,9 +544,8 @@ export function ReadingView({
   useEffect(() => {
     stoppedRef.current = (place) => {
       if (place) {
-        positionRef.current = place;
         writtenAtRef.current = Date.now();
-        onReachedRef.current(place);
+        positionRef.current?.();
       }
       syncRef.current.poke('pause');
     };
@@ -546,7 +558,7 @@ export function ReadingView({
       // is deleted (#68); going back while it plays does not unmount this view.
       // useReading's earlier cleanup has already retired this writeback if a
       // newer adopted place was still kept (#249), without seeking the dying page.
-      if (positionRef.current) onReachedRef.current(positionRef.current);
+      positionRef.current?.();
       syncRef.current.poke('leave');
     },
     [],

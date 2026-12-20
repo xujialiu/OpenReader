@@ -382,7 +382,9 @@ export function useLibrary(): Library {
       const now = Date.now();
       setAdoptedAt((was) => {
         const next = { ...was };
-        for (const id of plan.adopted) next[id] = now;
+        // The Reader observes this event once per change. Two adoptions
+        // within one clock tick still carry distinct positions (#673).
+        for (const id of plan.adopted) next[id] = Math.max(now, (was[id] ?? 0) + 1);
         return next;
       });
       return plan.adopted;
