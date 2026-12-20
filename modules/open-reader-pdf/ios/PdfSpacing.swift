@@ -388,6 +388,7 @@ final class PdfSpacing {
     var totalAdjustment: CGFloat = 0
     var bytes: [UInt8] = []
     var breaks = Set<Int>()
+    var compressed: [Int: CGFloat] = [:]
     var adjustment: CGFloat = 0
     var compensated = 0
     for i in 0..<count {
@@ -406,11 +407,19 @@ final class PdfSpacing {
         if !bytes.isEmpty {
           let gap = spacing / size - adjustment
           if gap > 0.15 { breaks.insert(bytes.count) }
+          else if adjustment < -0.15 && gap >= 0.125 { compressed[bytes.count] = gap }
           else if abs(gap) < 0.06 { compensated += 1 }
         }
         bytes.append(data[j])
         adjustment = 0
       }
+    }
+    // With negative tracking the same word adjustment can yield less
+    // than 0.15 em. Require a repeated, consistent gap and substantially
+    // more ordinary letter advances. Never promote isolated kerning.
+    if breaks.isEmpty, compressed.count >= 3, compensated >= 2 * compressed.count,
+       let low = compressed.values.min(), let high = compressed.values.max(), high - low < 0.005 {
+      breaks.formUnion(compressed.keys)
     }
     let origin = matrix
     positioned(bytes, adjustment: totalAdjustment, firstBreak: breaks.min())

@@ -221,4 +221,15 @@ if CommandLine.arguments.count > 2 {
     expect(spoken).toContain('Rate.4Open and 7e12 remain.');
     expect(selectionText(source, selectionOrder(source)[0])).toContain('Proof.12e15');
   });
+
+  it('recognizes repeated word adjustments under slight negative tracking (#658)', () => {
+    writePage('BT /F 10 Tf 20 160 Td -0.167 Tc [(Three)-156.9(birds)-156.9(flew)-157(away.)] TJ ' +
+      '0 -30 Td [(After)-156.9(noonlight)] TJ ' +
+      '0 -30 Td [(A)-156.9(B)-156.9(C)-156.9(D)-156.9(E)-156.9(F)-156.9(G)-156.9(H)-156.9(I)-156.9(J)] TJ ' +
+      '0 -30 Td [(Gold)-155(sm)-161(ith)-169(works)] TJ ET');
+    expect(edits('Threebirdsflewaway.')).toEqual([
+      { at: 5, text: ' ' }, { at: 10, text: ' ' }, { at: 14, text: ' ' },
+    ]);
+    expect(edits('Afternoonlight ABCDEFGHIJ Goldsmithworks')).toEqual([]);
+  });
 });
