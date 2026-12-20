@@ -105,7 +105,21 @@ function bodyMargins(lines: Line[], body: number) {
   return margins;
 }
 
-function sameParagraph(a: ReadingLine, b: ReadingLine): boolean {
+// A short fragment beside an inset can be assigned a different column
+// from the wide line below. Require an overlapping, normally spaced pair
+// and the unbroken spelling elsewhere in the document.
+function printedWrap(a: Line, b: Line, spellings: Set<string>): boolean {
+  if (a.page !== b.page || a.x + a.width <= b.x || b.x + b.width <= a.x) return false;
+  const height = Math.min(a.height, b.height);
+  if (!height || b.y - a.y < height * 0.6 || b.y - a.y > height * 2) return false;
+  const start = /(\p{L}{2,})[-‐]$/u.exec(a.text);
+  const end = /^\p{Ll}\p{L}+/u.exec(b.text);
+  if (!start || !end) return false;
+  const left = spelling(start[1]), right = spelling(end[0]);
+  return spellings.has(left + right) || spellings.has(left + '-' + right);
+}
+
+function sameParagraph(a: ReadingLine, b: ReadingLine, spellings: Set<string>): boolean {
   if (b.titleContinuation || (a.byline && b.byline && a.page === b.page)) return true;
   if (a.role === 'heading' || b.role !== 'paragraph') return false;
   if (LIST.test(b.text) && !(/^[0-9]+\)/u.test(b.text) && a.text.lastIndexOf('(') > a.text.lastIndexOf(')'))) return false;
@@ -117,6 +131,7 @@ function sameParagraph(a: ReadingLine, b: ReadingLine): boolean {
   const height = Math.max(a.height, b.height);
   const advance = b.y - a.y;
   const wordWrap = /\p{L}[-‐‑]$/u.test(a.text) || a.softBreak;
+  if (wordWrap && a.column !== b.column && printedWrap(a, b, spellings)) return true;
   if (height && advance >= height * 0.6 && midSentence && continuesSentence(b.text)) {
     // The centered last line of a quotation or caption can fall entirely
     // on one side of a detected gutter.
@@ -190,7 +205,7 @@ function hyphenBreak(a: string, b: string, spellings: Set<string>): 'keep' | 're
 }
 
 function append(layout: PdfLayout, line: ReadingLine, spellings: Set<string>, previous?: ReadingLine): number {
-  if (!previous || !sameParagraph(previous, line)) {
+  if (!previous || !sameParagraph(previous, line, spellings)) {
     const first = line.runs[0];
     layout.blocks.push({
       id: 'b' + layout.blocks.length, section: 'document.pdf', sectionIndex: 0,
