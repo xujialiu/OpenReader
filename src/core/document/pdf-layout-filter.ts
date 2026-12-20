@@ -203,7 +203,8 @@ export function runningMargins(source: PdfSource) {
     if (!edge || body.get(line.page)?.has(line.start)) return false;
     if (PAGE_NUMBER.test(line.text) || /^\|\s*\d+\s*of\s*\d+$/iu.test(line.text) ||
         (edge === 'bottom' && /^e\d{3,6}$/u.test(line.text))) return true;
-    if (CAPTION.test(line.text) || SECTION.test(line.text)) return false;
+    if (CAPTION.test(line.text) || SECTION.test(line.text) ||
+        (edge === 'bottom' && NOTE_NUMBER.test(line.text))) return false;
     return repeated.has(key(edge, line.text, line.page));
   };
 }
@@ -411,6 +412,69 @@ function markAffiliations(lines: Line[], page: PdfPage) {
   }
 }
 
+const NOTE_NUMBER = /^\d{1,3}\.$/u;
+const ITEM = /^(\d{1,3})[.)]\s/u;
+
+function beside(left: Line, right: Line) {
+  const gap = right.x - left.x - left.width;
+  return Math.abs(middle(left) - middle(right)) < left.height * 0.4 &&
+    gap >= -1 && gap < left.height * 2;
+}
+
+// The page median can be inflated by mixed fonts and raised characters.
+// Do not drop the next item of a list already in progress at the same margin.
+function continuesList(lines: Line[], index: number) {
+  const line = lines[index];
+  const number = ITEM.exec(line.text);
+  if (!number) {
+    const prev = lines[index - 1];
+    return prev && /^\d+\s/u.test(line.text) && ITEM.test(prev.text) && prev.column === line.column &&
+      line.x > prev.x && line.x - prev.x < line.height * 2.5 && line.y - prev.y < line.height * 2;
+  }
+  for (let i = index - 1; i >= 0; i--) {
+    const prior = lines[i];
+    if (line.y < prior.y || lines[i + 1].y - prior.y > line.height * 4) break;
+    const item = ITEM.exec(prior.text);
+    if (item) return Number(number[1]) === Number(item[1]) + 1 && Math.abs(prior.x - line.x) < line.height &&
+      !/\bet al\./iu.test(prior.text) && (middle(lines[i + 1]) - middle(prior) > line.height * 0.5 ||
+        beside(prior, lines[i + 1]));
+  }
+  return false;
+}
+
+// A detached marker and its text can be assigned different columns.
+// Follow the hanging indent only within a separated run at the foot.
+function detachedNotes(lines: Line[], page: PdfPage, body: number, notes: Set<Line>) {
+  const lower = lines.filter(l => l.y > page.height * 0.7).sort((a, b) => middle(a) - middle(b) || a.x - b.x);
+  const foot = physicalRows(lower).flat();
+  for (let i = 0; i + 1 < foot.length; i++) {
+    const marker = foot[i], first = foot[i + 1], prev = foot[i - 1];
+    if (marker.y < page.height * 0.8 || !NOTE_NUMBER.test(marker.text) || !beside(marker, first) ||
+        (prev && marker.y - prev.y < body * 2.3) || first.height > body * 1.05) continue;
+    const group = [marker, first];
+    for (let j = i + 2; j < foot.length; j++) {
+      const line = foot[j], last = foot[j - 1];
+      if (beside(last, line)) {
+        group.push(line);
+        continue;
+      }
+      if (middle(line) - middle(last) > body * 1.8 || line.height > body * 1.05 || CAPTION.test(line.text)) break;
+      if (Math.abs(line.x - first.x) > body * 0.5 &&
+          !(/^\d{1,3}\./u.test(line.text) && Math.abs(line.x - marker.x) < body * 0.5)) break;
+      group.push(line);
+    }
+    // Links can inflate the whole note. Check for a matching raised
+    // number in the prose, or a URL inside the indented group.
+    const number = marker.text.slice(0, -1);
+    const callout = new RegExp('[.!?,)]' + number + '(?:\\s|$)', 'u');
+    if (group.some(l => l.height < body * 0.9 || /https?:\/\//u.test(l.text)) ||
+        lines.some(l => l.y < marker.y && (callout.test(l.text) || (l.text === number && l.height < marker.height * 0.8)))) {
+      for (const line of group) notes.add(line);
+      i += group.length - 1;
+    }
+  }
+}
+
 export function withoutFootnotes(lines: Line[], page: PdfPage, body: number): Line[] {
   // Affiliation notes often begin with a raised number that inflates the
   // line bounds. Require a separate full-width numbered group at the foot.
@@ -419,6 +483,7 @@ export function withoutFootnotes(lines: Line[], page: PdfPage, body: number): Li
     i > 0 && line.y - lines[i - 1].y > body * 3);
   if (affiliations >= 0) markAffiliations(lines, page);
   const notes = authorNotes(lines, page, body);
+  detachedNotes(lines, page, body, notes);
   let note: Line | undefined;
   let inAffiliations = false;
   return lines.filter((line, index) => {
@@ -429,8 +494,12 @@ export function withoutFootnotes(lines: Line[], page: PdfPage, body: number): Li
     }
     if (inAffiliations || notes.has(line)) return false;
     const small = line.height > 0 && line.height < body * 0.9 && middle(line) > page.height * 0.7;
+    const prev = lines[index - 1];
     const continuation = note && note.column === line.column && line.y - note.y < line.height * 2.2;
-    note = small && !CAPTION.test(line.text) && (continuation || FOOTNOTE.test(line.text)) ? line : undefined;
+    const inline = prev && /^\d/u.test(line.text) && beside(prev, line) &&
+      prev.text.lastIndexOf('(') > prev.text.lastIndexOf(')');
+    note = small && !CAPTION.test(line.text) && (continuation ||
+      (FOOTNOTE.test(line.text) && !inline && !continuesList(lines, index))) ? line : undefined;
     return !note;
   });
 }
