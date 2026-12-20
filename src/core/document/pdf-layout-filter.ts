@@ -438,17 +438,75 @@ const REFERENCES = /^(?:\d+\.?\s*)?(?:references|bibliography|literature cited|w
 const ENTRY = /^(?:\[\d+\]|\d+[.)、]\s*|\p{Lu}[\p{L}'’-]+,\s*\p{Lu})|(?:18|19|20)\d\d|doi:|https?:\/\//u;
 const AFTER_REFERENCES = /^(?:appendi(?:x|ces)|acknowledg(?:e)?ments?|supplement(?:ary)?|index|chapter)\b|^(?:附录|附錄|致谢|致謝)/iu;
 
+// A reference title can contain a section word in a separate range.
+// A tall glyph can also inflate one box despite regular line spacing.
+function withinEntry(line: Line, page: PdfPage, previous?: Line, following?: Line) {
+  function nearby(other: Line | undefined): other is Line {
+    return !!other && other.page === line.page && other.column === line.column && other.height > 0;
+  }
+  if (!line.height) return false;
+  // At the page break we can lose the preceding baseline or even get
+  // the chapter tab in the same box. Require citation syntax and a series.
+  const entry = /^(?:\d{1,4}\s+)?(\d{1,4})\.(?:\s|$)/u.exec(line.text);
+  if (entry) {
+    const text = page.text.slice(line.start, line.end + 900);
+    const next = Array.from(text.matchAll(/^(\d{1,4})\.(?:\s|$)/gmu), m => Number(m[1]));
+    if (/\b(?:18|19|20)\d\d\s*[,;:)]\s*\d|\bdoi:|\bet al\./iu.test(text) &&
+        next.includes(Number(entry[1]) + 1) && next.includes(Number(entry[1]) + 2)) return true;
+  }
+  if (nearby(previous) && Math.abs(middle(line) - middle(previous)) < previous.height * 0.4 &&
+      Math.abs(line.x - previous.x - previous.width) < previous.height * 2.5) return true;
+  if (!nearby(previous) || !nearby(following) || line.text.length < 36 ||
+      line.height < Math.max(previous.height, following.height) * 1.25) return false;
+  const height = Math.min(previous.height, following.height);
+  const before = middle(line) - middle(previous), after = middle(following) - middle(line);
+  return Math.abs(line.x - previous.x) < height * 2.5 && Math.abs(line.x - following.x) < height * 2.5 &&
+    before > height * 0.8 && after > height * 0.8 && Math.max(before, after) < height * 1.8;
+}
+
+// Books sometimes follow the final entry with a portrait and a
+// biography. A name alone is common inside the bibliography too.
+function startsBiography(line: Line, previous?: Line, following?: Line) {
+  if (!previous || !line.height || (line.page === previous.page && line.column === previous.column &&
+      line.y - previous.y < line.height * 2.5)) return false;
+  const beside = following && following.page === line.page && following.column === line.column &&
+    Math.abs(middle(following) - middle(line)) < line.height * 0.4 &&
+    Math.abs(following.x - line.x - line.width) < line.height;
+  const text = beside ? line.text + ' ' + following.text : line.text;
+  return /^(?:\p{Lu}[\p{L}'’-]+ ){1,3}\p{Lu}[\p{L}'’-]+(?: (?:is|was|received|holds) |, (?:Master|Doctor|Professor) of )/u.test(text);
+}
+
+// A new chapter can open with an attributed quotation above its title.
+function opensWithQuote(line: Line, page: PdfPage) {
+  if (!line.height || line.y > page.height * 0.2 || ENTRY.test(line.text)) return false;
+  const opening = pageLines(page, line.page).filter(l => l.y >= line.y && l.y < page.height * 0.35);
+  const title = opening.findIndex(l => l.height > line.height * 2.5 && /\p{L}{3}/u.test(l.text));
+  if (title < 2 || title > 6) return false;
+  const credit = opening[title - 1];
+  return /^[\p{Pd}\p{So}]\s*\p{Lu}/u.test(credit.text) && opening[title].y - credit.y > line.height * 2 &&
+    opening.slice(0, title).every(l => !ENTRY.test(l.text));
+}
+
 /** The bibliography may occupy both columns and continue on following pages. */
 export function bibliography(source: PdfSource) {
   let inside = false;
+  let last: Line | undefined;
   return (line: Line, heading: boolean, following?: Line) => {
+    const previous = last;
+    last = line;
     if (REFERENCES.test(line.text)) {
       // A wrapped line can consist of just "references". Require heading
       // geometry, an outline match or a following entry before skipping pages.
       const next = following?.text ?? source.pages[line.page + 1]?.text.trimStart().slice(0, 256);
       inside = heading || (next !== undefined && ENTRY.test(next));
-    } else if (heading || AFTER_REFERENCES.test(line.text) ||
-        /^(?:fig(?:ure)?\.?|plate|table)\s*[a-z]?\d+[.:]?$/iu.test(line.text)) inside = false;
+    } else if (inside) {
+      const section = heading && (!withinEntry(line, source.pages[line.page], previous, following) ||
+        source.outline.some(o => o.page === line.page && o.title.trim().toLowerCase() === line.text.toLowerCase()));
+      if (section || AFTER_REFERENCES.test(line.text) || startsBiography(line, previous, following) ||
+          /^(?:conflicts? of interest\s*:|©\s*\d{4}\s+by the authors\b)/iu.test(line.text) ||
+          /^(?:fig(?:ure)?\.?|plate|table)\s*[a-z]?\d+[.:]?$/iu.test(line.text) ||
+          (previous?.page !== line.page && opensWithQuote(line, source.pages[line.page]))) inside = false;
+    }
     return inside;
   };
 }
