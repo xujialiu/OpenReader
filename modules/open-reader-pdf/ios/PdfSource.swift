@@ -60,6 +60,7 @@ enum ReaderPdfSource {
 
   private struct Page: Encodable {
     let text, label: String
+    let originalText: String?
     let width, height: CGFloat
     let lines: [Line]
     let insertions: [PdfInsertion]?
@@ -96,7 +97,8 @@ enum ReaderPdfSource {
         let range = NSRange(location: 0, length: text.utf16.count)
         let analysis = PdfSpacing.analyze(page, text: text)
         let measured = readingLines(on: page, crop: crop, text: text, range: range, origins: analysis?.origins ?? [])
-        return Page(text: text, label: page.label ?? String(index + 1),
+        return Page(text: analysis?.alignedText ?? text, label: page.label ?? String(index + 1),
+                    originalText: analysis?.alignedText == nil ? nil : text,
                     width: crop.size.width, height: crop.size.height,
                     lines: measured.lines, insertions: analysis?.insertions,
                     allTextClipped: measured.allTextClipped ? true : nil)
