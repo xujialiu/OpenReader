@@ -452,6 +452,7 @@ final class PdfSpacing {
     }
     guard pairs.count <= 12 else { return }
     var candidates: [(match: NSTextCheckingResult, edits: [String], missing: Bool)] = []
+    var intact = IndexSet()
     for missing in [-1] + pairs {
       var pattern = ""
       var edits: [String] = []
@@ -463,9 +464,11 @@ final class PdfSpacing {
       guard let regex = try? NSRegularExpression(pattern: pattern) else { return }
       for match in regex.matches(in: text as String, range: NSRange(location: 0, length: text.length)) {
         // A shorter prefix of the intact run is not a second occurrence.
-        if missing >= 0, candidates.contains(where: {
-          !$0.missing && NSIntersectionRange($0.match.range, match.range) == match.range
-        }) { continue }
+        let span = match.range.location..<NSMaxRange(match.range)
+        if missing < 0 {
+          intact.insert(integersIn: span)
+          if (1..<match.numberOfRanges).allSatisfy({ match.range(at: $0).length > 0 }) { continue }
+        } else if intact.contains(integersIn: span) { continue }
         guard candidates.count < 16 else { return }
         candidates.append((match, edits, missing >= 0))
       }

@@ -155,6 +155,9 @@ if CommandLine.arguments.count > 2 {
     expect(edits('All day was rain\nAlldaywasrain')).toEqual([
       { at: 20, text: ' ' }, { at: 23, text: ' ' }, { at: 26, text: ' ' },
     ]);
+    expect(edits('Alldaywasrain\n' + 'All day was rain\n'.repeat(20))).toEqual([
+      { at: 3, text: ' ' }, { at: 6, text: ' ' }, { at: 9, text: ' ' },
+    ]);
   });
 
   it('locates the collapsed copy of a short phrase by its printed bounds (#652)', () => {
