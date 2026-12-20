@@ -1,4 +1,4 @@
-import type { PdfLayout, PdfRange } from '../core/document/pdf';
+import type { PdfLayout, PdfPage, PdfRange } from '../core/document/pdf';
 import { pdfHit, pdfRanges } from '../core/document/pdf-layout';
 import { intersects, measurePdfHighlight, passageFor, selectionOrder, selectionRanges, matchesSelection } from '../core/document/pdf-passage';
 import { pdfLocator } from '../core/document/pdf-position';
@@ -11,8 +11,12 @@ import {
   SELECTION_MESSAGE, TAP_MESSAGE, type BlockRange, type HighlightMessage, type SpeakMessage, type WebViewMessage,
 } from './messages';
 
+interface PageBounds { x: number; y: number; width: number; height: number }
+
 export type PdfEvent =
   | { kind: 'ready' | 'page'; page: number }
+  | { kind: 'place'; request: number; page: number; bounds?: PageBounds }
+  | { kind: 'recover'; request: number }
   | { kind: 'error'; detail: string }
   | { kind: 'tap'; page: number; offset: number; x: number; y: number }
   | { kind: 'selection'; ranges: PdfRange[]; top: number; bottom: number }
@@ -20,12 +24,40 @@ export type PdfEvent =
 
 export interface PdfViewHandle { command(json: string): Promise<void> }
 
-export function skippedPages(pages: readonly number[]) {
+/** Keep only lines intersecting the visible part of the original page.
+ * Their PDF offsets need not follow Reading order, especially in columns. */
+function visibleBlock(layout: PdfLayout, page: number, bounds?: PageBounds) {
+  const fallback = layout.anchors.get('p' + page) ?? null;
+  const data = layout.source.pages[page];
+  if (!bounds || !data) return fallback;
+  const visible = data.lines.filter(line =>
+    line.y + line.height > bounds.y && line.y < bounds.y + bounds.height &&
+    line.x + line.width > bounds.x && line.x < bounds.x + bounds.width);
+  const inView = (range: PdfRange) => range.page === page &&
+    visible.some(line => line.start < range.end && line.end > range.start);
+  let first: number | undefined;
+  for (const [key, range] of layout.silentHeadings ?? []) {
+    const block = layout.anchors.get(key);
+    if (block !== undefined && (first === undefined || block < first) && inView(range)) first = block;
+  }
+  if (fallback !== null) for (let i = fallback; i < (first ?? layout.runs.length); i++) {
+    if (layout.pages[i][0] > page) break;
+    if (layout.runs[i].some(inView)) return i;
+  }
+  return first ?? fallback;
+}
+
+export function skippedPages(pages: readonly number[], source?: readonly PdfPage[]) {
+  function display(page: number) {
+    const number = String(page + 1);
+    const label = source?.[page]?.label.trim();
+    return label && label !== number ? number + ' (' + label + ')' : number;
+  }
   const spans: string[] = [];
   for (let i = 0; i < pages.length; i++) {
     const from = pages[i];
     while (pages[i + 1] === pages[i] + 1) i++;
-    spans.push(from === pages[i] ? String(from + 1) : (from + 1) + '–' + (pages[i] + 1));
+    spans.push(from === pages[i] ? display(from) : display(from) + '–' + display(pages[i]));
   }
   return 'Skipped page' + (pages.length === 1 ? ' ' : 's ') + spans.join(', ');
 }
@@ -40,11 +72,19 @@ export class PdfReader {
   private changed?: (page: number) => void;
   private error?: (reason: string) => void;
   private page = 0;
+  private contentsRequest?: number;
   private following = true;
+  private recovery = 0;
+  private openingBrowse = false;
   private top = 0;
   private bottom = 0;
+  private openBottom?: number;
   private linePosition = 0.5;
+  private continuous = false;
   private sequence = 0;
+  private doubleTap = false;
+  private pendingTaps: { event: Extract<PdfEvent, { kind: 'tap' }>; time: number }[] = [];
+  private pendingBrowse?: string;
   private session = 1;
   private generation = 0;
   private activeSelection = '';
@@ -55,11 +95,11 @@ export class PdfReader {
   private sentence: PdfRange[] = [];
   private word: PdfRange[] = [];
   private lastSpoken?: { index: number; page: number };
-  private startingPage?: number;
+  private start?: { index: number; page: number };
   private blockIndices = new Map<string, number>();
 
   attach(view: PdfViewHandle, layout: PdfLayout, page: number, receive: (message: WebViewMessage) => void,
-    changed: (page: number) => void, notice: (pages: number[]) => void, error: (reason: string) => void) {
+    changed: (page: number) => void, notice: (pages: number[]) => void, error: (reason: string) => void, restore = true) {
     this.view = view;
     this.layout = layout;
     this.receive = receive;
@@ -69,14 +109,38 @@ export class PdfReader {
     this.blockIndices = new Map(layout.blocks.map((block, i) => [block.id, i]));
     this.page = page >= 0 && page < layout.source.pages.length ? page : 0;
     this.command({ kind: 'order', ranges: selectionOrder(layout.source).flat() });
+    const target = this.pendingBrowse;
+    this.pendingBrowse = undefined;
+    this.following = true; // DOCUMENT_MESSAGE resets the bridge to Following.
     receive({ type: DOCUMENT_MESSAGE, spine: 1, hrefs: ['document.pdf'] });
-    if (this.page) this.command({ kind: 'go', page: this.page });
+    if (restore && !target && this.page) this.command({ kind: 'go', page: this.page });
+    // Reporting Blocks can synchronously reveal a saved sentence. Resolve
+    // that cursor without moving a page already browsed during extraction.
+    this.openingBrowse = !restore || !!target;
     receive({ type: BLOCKS_MESSAGE, sectionIndex: 0, section: 'document.pdf', sizes: null,
       anchors: [...layout.anchors], blocks: layout.blocks });
+    this.openingBrowse = false;
+    if (!restore || target) this.follow(false);
+    if (target) this.goToLocation(target);
+    for (const { event, time } of this.pendingTaps) this.event(event, time);
+    this.pendingTaps = [];
+    if (this.contentsRequest !== undefined) this.command({ kind: 'place', request: this.contentsRequest });
   }
 
   detach() {
     clearTimeout(this.timer);
+    this.layout = undefined;
+    this.contentsRequest = undefined;
+    this.blockIndices.clear();
+    this.pendingTaps = [];
+    this.pendingBrowse = undefined;
+    this.activeSelection = '';
+    this.marks = [];
+    this.cue = this.lastSpoken = this.start = undefined;
+    this.sentence = [];
+    this.word = [];
+    this.following = true;
+    this.recovery++;
     this.view = undefined;
     this.receive = undefined;
     this.changed = this.error = this.notice = undefined;
@@ -100,28 +164,38 @@ export class PdfReader {
   firstOnPage(utterances: readonly Utterance[]) {
     const layout = this.layout;
     if (!layout) return -1;
-    this.startingPage = this.page;
-    return utterances.findIndex(u => u.speakable && u.spans.some(span =>
+    const index = utterances.findIndex(u => u.speakable && u.spans.some(span =>
       (layout.pages[span.block]?.at(-1) ?? -1) >= this.page &&
       pdfRanges(layout, span.block, span.start, span.end).some(r => r.page >= this.page)));
+    this.start = index < 0 ? undefined : { index, page: this.page };
+    return index;
   }
 
   private reportGap(cue: SpeakMessage) {
-    if (!this.sentence.length || cue.durationMs <= 0) return;
+    // A zero-duration reveal points the cursor before a Clip arrives.
+    // A different choice cancels the search from the initial page and
+    // breaks continuous Reading, even if it points just one sentence on.
+    if (cue.durationMs <= 0 && cue.reveal) {
+      this.lastSpoken = undefined;
+      if (this.start?.index !== cue.utterance) this.start = undefined;
+    }
+    if (!this.sentence.length || cue.durationMs <= 0 || (!cue.reveal && !cue.recover)) return;
     const next = this.sentence[0].page;
     const previous = this.lastSpoken;
-    const from = this.startingPage ?? (previous && previous.index + 1 === cue.utterance ? previous.page + 1 : next);
+    const from = this.start?.index === cue.utterance ? this.start.page :
+      previous && previous.index + 1 === cue.utterance ? previous.page + 1 : next;
     const skipped: number[] = [];
     for (let p = from; p < next; p++) skipped.push(p);
     for (let i = 1; i < this.sentence.length; i++) {
       for (let p = this.sentence[i - 1].page + 1; p < this.sentence[i].page; p++) skipped.push(p);
     }
     if (skipped.length && previous?.index !== cue.utterance) this.notice?.(skipped);
-    this.startingPage = undefined;
+    this.start = undefined;
     this.lastSpoken = { index: cue.utterance, page: this.sentence.at(-1)!.page };
   }
 
   private follow(on: boolean) {
+    this.recovery++;
     if (on === this.following) return;
     this.following = on;
     this.receive?.({ type: FOLLOWING_STATE_MESSAGE, following: on });
@@ -129,36 +203,50 @@ export class PdfReader {
 
   setColours(colours: HighlightColours) {
     this.colours = colours;
-    if (this.sentence.length) this.paint(false);
+    if (this.sentence.length) this.paint();
   }
 
-  private paint(follow = this.following) {
-    this.command({ kind: 'paint', sentence: this.sentence, word: this.word, follow,
+  private paint(follow = this.following && !this.openingBrowse, request?: number) {
+    const word = this.word[0];
+    const line = this.continuous && follow && word ? this.layout?.source.pages[word.page]?.lines
+      .find(l => l.start <= word.start && word.start < l.end) : undefined;
+    this.command({ kind: 'paint', sentence: this.sentence, word: this.word, follow, request,
+      line: line ? { page: word.page, start: line.start, end: line.end } : undefined,
       sentenceColour: toPicker(this.colours.sentence), wordColour: toPicker(this.colours.word),
       linePosition: this.linePosition });
   }
 
   /** Schedule only known boundaries. Each correction re-anchors the next
    * wake to the audio graph, including rate changes and missed cues. */
-  private tick(origin: number, hold = false, first = false) {
+  private tick(origin: number, hold = false, first = false, request?: number) {
     clearTimeout(this.timer);
     const words = this.cue?.words;
     if (!words?.length) {
-      if (first) this.paint();
+      if (first) this.paint(undefined, request);
       return;
     }
     const elapsed = performance.now() - origin;
     const at = wordIndexAt(words, elapsed);
     const ranges = at < 0 ? [] : this.ranges(words[at].ranges);
-    if (ranges.length) this.word = ranges;
-    if (first || ranges.length) this.paint();
+    if (first || ranges.length || (at < 0 && this.word.length)) {
+      this.word = ranges;
+      this.paint(undefined, request);
+    }
     const next = words[at + 1];
     if (next && !hold) this.timer = setTimeout(() => this.tick(origin), Math.max(1, next.atMs - elapsed));
   }
 
   goToLocation = (target: string) => {
-    if (!this.layout) return;
     const ranges = selectionRanges(target);
+    if (!this.layout) {
+      // Highlights is available before the PDF text arrives. A pending
+      // resume locator is resolved by the Blocks report itself.
+      if (!this.following && ranges.length) {
+        this.pendingBrowse = target;
+        this.pendingTaps = [];
+      }
+      return;
+    }
     const fragment = target.split('#').at(-1) ?? '';
     const outline = /^h\d+$/.test(fragment) ? this.layout.source.outline[Number(fragment.slice(1))] : null;
     const page = ranges[0]?.page ?? pdfLocator(target)?.page ?? outline?.page ??
@@ -177,36 +265,56 @@ export class PdfReader {
   send = (m: HighlightMessage) => {
     const layout = this.layout;
     switch (m.kind) {
-      case 'speak':
+      case 'speak': {
         this.cue = m;
         this.sentence = this.ranges(m.utteranceRanges);
         this.word = [];
         if (m.reveal) this.follow(true);
+        // Only a newly spoken sentence can recover Following. Ask native
+        // once, while it is painting the first cue, never at a word tick.
+        const recover = !this.following && m.recover && m.durationMs > 0 && this.lastSpoken?.index !== m.utterance;
+        this.recovery++;
         this.reportGap(m);
-        this.tick(performance.now(), false, true);
+        this.tick(performance.now(), false, true, recover ? this.recovery : undefined);
         break;
+      }
       case 'correct':
         if (m.utterance === this.cue?.utterance) this.tick(performance.now() - m.elapsedMs, m.hold);
         break;
-      case 'hold': clearTimeout(this.timer); break;
-      case 'clear':
+      case 'hold':
+        this.recovery++;
         clearTimeout(this.timer);
+        if (this.continuous && this.following && this.word.length) this.command({ kind: 'hold' });
+        break;
+      case 'clear':
+        this.recovery++;
+        clearTimeout(this.timer);
+        this.start = this.lastSpoken = undefined;
         this.sentence = []; this.word = []; this.cue = undefined;
         this.paint(false);
         break;
       case 'browse': this.follow(false); break;
+      case 'doubleTap': this.doubleTap = m.on; break;
       case 'return': this.follow(true); this.paint(); break;
-      case 'followOnly': this.command({ kind: 'lock', locked: m.on }); break;
-      case 'following': this.linePosition = m.linePosition; break;
+      case 'followOnly': this.command({ kind: 'lock', locked: m.on, linksAsText: m.linksAsText }); break;
+      case 'following':
+        if (this.linePosition !== m.linePosition || this.continuous !== (m.scrolling === 'continuous')) {
+          this.linePosition = m.linePosition;
+          this.continuous = m.scrolling === 'continuous';
+          if (this.following && this.sentence.length) this.paint();
+        }
+        break;
       case 'inset':
       case 'bar':
-        if (m.kind === 'inset') this.bottom = Math.max(m.bottomPx, m.openPx);
-        else this.top = m.reservedPx;
-        this.command({ kind: 'insets', top: this.top, bottom: this.bottom });
+        if (m.kind === 'inset') {
+          this.bottom = Math.max(m.bottomPx, m.openPx);
+          this.openBottom = m.openPx || undefined;
+        } else this.top = m.reservedPx;
+        this.command({ kind: 'insets', top: this.top, bottom: this.bottom, openBottom: this.openBottom });
         break;
       case 'contentsPlace':
-        this.receive?.({ type: CONTENTS_PLACE_MESSAGE, request: m.request,
-          place: { sectionIndex: 0, block: layout?.anchors.get('p' + this.page) ?? null } });
+        this.contentsRequest = m.request;
+        this.command({ kind: 'place', request: m.request });
         break;
       case 'savedHighlights':
         if (!layout) break;
@@ -252,9 +360,30 @@ export class PdfReader {
     });
   }
 
-  event(event: PdfEvent) {
-    if (!this.layout) return;
+  event(event: PdfEvent, time = performance.now()) {
+    if (!this.layout) {
+      if (event.kind === 'browse' || event.kind === 'tap' || event.kind === 'selection') this.pendingBrowse = undefined;
+      // Keep only the latest choice. Preserve the original time so two
+      // taps separated by a long extraction cannot become a double tap.
+      if (event.kind === 'tap') {
+        this.pendingTaps.push({ event, time });
+        this.pendingTaps = this.pendingTaps.slice(this.doubleTap ? -2 : -1);
+      } else if (event.kind === 'browse' || event.kind === 'selection' || event.kind === 'page') this.pendingTaps = [];
+      return;
+    }
     switch (event.kind) {
+      case 'recover':
+        if (!this.following && event.request === this.recovery) {
+          this.follow(true);
+          this.paint();
+        }
+        break;
+      case 'place':
+        if (event.request !== this.contentsRequest) return;
+        this.contentsRequest = undefined;
+        this.receive?.({ type: CONTENTS_PLACE_MESSAGE, request: event.request,
+          place: { sectionIndex: 0, block: visibleBlock(this.layout, event.page, event.bounds) } });
+        break;
       case 'page':
         this.page = event.page;
         this.changed?.(this.page);
@@ -270,7 +399,7 @@ export class PdfReader {
         }
         const hit = pdfHit(this.layout, event.page, event.offset);
         if (hit) this.receive?.({ type: TAP_MESSAGE, block: this.layout.blocks[hit.block].id, offset: hit.offset,
-          touch: { sequence: ++this.sequence, time: performance.now() } });
+          touch: { sequence: ++this.sequence, time } });
         break;
       }
       case 'selection':

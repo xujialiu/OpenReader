@@ -800,7 +800,8 @@ export function ReadingView({
     const subscription = AppState.addEventListener('change', state => setForeground(state === 'active'));
     return () => subscription.remove();
   }, [pdf]);
-  const skipNotice = skipped.length && foreground && shown && !hidePlayer && !collapsed ? skippedPages(skipped) : null;
+  const skipNotice = skipped.length && foreground && shown && !hidePlayer && !collapsed
+    ? skippedPages(skipped, pdfLayout?.source.pages) : null;
   useEffect(() => {
     if (!skipNotice) return;
     const timer = setTimeout(() => setSkipped([]), 5000);

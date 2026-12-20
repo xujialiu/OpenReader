@@ -1,0 +1,147 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import { buildPdfLayout } from '../../src/core/document/pdf-layout';
+import { type SpeakMessage, type WebViewMessage } from '../../src/renderer/messages';
+import { PdfReader, skippedPages } from '../../src/renderer/pdf-reader';
+
+afterEach(() => vi.useRealTimers());
+
+function mounted() {
+  const reader = new PdfReader();
+  const layout = buildPdfLayout({
+    pages: [{ label: '', text: 'The word begins.', width: 480, height: 800,
+      lines: [{ start: 0, end: 16, x: 40, y: 90, width: 260, height: 14 }] }],
+    outline: [],
+  });
+  const command = vi.fn(async (_json: string) => {});
+  const received: WebViewMessage[] = [];
+  reader.attach({ command }, layout, 0, m => received.push(m), () => {}, () => {}, () => {});
+  const cue: SpeakMessage = {
+    kind: 'speak', utterance: 0, reveal: false, recover: true, durationMs: 1000,
+    utteranceRanges: [{ block: 'b0', start: 0, end: 16, text: 'The word begins.' }],
+    words: [{ atMs: 100, ranges: [{ block: 'b0', start: 0, end: 3 }] }],
+  };
+  return { reader, cue, received, command, latest: () => JSON.parse(command.mock.calls.at(-1)![0]) };
+}
+
+it('counts physical pages and adds distinct PDF labels without duplicating numbers', () => {
+  const pages = ['1', 'ii', 'iii', '4', '5', '6', ' 7 ', '1'].map(label =>
+    ({ label, text: '', width: 500, height: 600, lines: [] }));
+  expect(skippedPages([1], pages)).toBe('Skipped page 2 (ii)');
+  expect(skippedPages([0], pages)).toBe('Skipped page 1');
+  expect(skippedPages([1, 2, 7], pages)).toBe('Skipped pages 2 (ii)–3 (iii), 8 (1)');
+  expect(skippedPages([3, 4, 5, 6], pages)).toBe('Skipped pages 4–7');
+});
+
+it('restores the untimed lead-in after an early clock correction and honours a hold', () => {
+  vi.useFakeTimers();
+  const { reader, cue, latest } = mounted();
+  reader.send(cue);
+  const initial = latest();
+  expect(initial.word).toEqual([]);
+  vi.advanceTimersByTime(110);
+  expect(latest().word).toEqual([{ page: 0, start: 0, end: 3 }]);
+  const correction = { kind: 'correct' as const, elapsedMs: 30, utterance: 0, word: -1, hold: false };
+  reader.send({ ...correction, utterance: 1 });
+  expect(latest().word).toHaveLength(1);
+  reader.send(correction);
+  expect(latest()).toEqual(initial);
+  vi.advanceTimersByTime(70);
+  expect(latest().word).toHaveLength(1);
+  reader.send({ ...correction, hold: true });
+  vi.advanceTimersByTime(500);
+  expect(latest()).toEqual(initial);
+  reader.detach();
+});
+
+it('holds the last word for a timing without a source range', () => {
+  vi.useFakeTimers();
+  const { reader, cue, latest } = mounted();
+  reader.send({ ...cue, words: [...cue.words!, { atMs: 200, ranges: [] }] });
+  vi.advanceTimersByTime(220);
+  expect(latest().word).toEqual([{ page: 0, start: 0, end: 3 }]);
+  reader.detach();
+});
+
+it('moves an active PDF cue when Line Position changes and leaves Browsing alone', () => {
+  const { reader, cue, latest, command } = mounted();
+  reader.send({ ...cue, words: null });
+  reader.send({ kind: 'following', linePosition: 0.8, scrolling: 'line' });
+  expect(latest()).toMatchObject({ kind: 'paint', follow: true, linePosition: 0.8 });
+  reader.event({ kind: 'browse' });
+  const count = command.mock.calls.length;
+  reader.send({ kind: 'following', linePosition: 0.2, scrolling: 'line' });
+  expect(command.mock.calls).toHaveLength(count);
+  reader.send({ kind: 'return' });
+  expect(latest()).toMatchObject({ kind: 'paint', follow: true, linePosition: 0.2 });
+  reader.detach();
+});
+
+it('asks once at a new sentence and resumes only when its beginning is visible', () => {
+  vi.useFakeTimers();
+  const { reader, cue, latest, received } = mounted();
+  reader.event({ kind: 'browse' });
+  reader.send(cue);
+  const first = latest();
+  expect(first).toMatchObject({ kind: 'paint', follow: false, request: expect.any(Number) });
+  vi.advanceTimersByTime(120);
+  expect(latest().request).toBeUndefined();
+  expect(latest().follow).toBe(false);
+  reader.event({ kind: 'recover', request: first.request });
+  expect(received.at(-1)).toMatchObject({ following: true });
+  expect(latest()).toMatchObject({ follow: true, word: [{ page: 0, start: 0, end: 3 }] });
+  reader.event({ kind: 'browse' });
+  reader.send(cue); // Speed change within the same sentence.
+  expect(latest().request).toBeUndefined();
+  reader.detach();
+});
+
+it.each(['drag', 'hold', 'clear', 'new cue'])('ignores a delayed visible reply after %s', action => {
+  const { reader, cue, latest, received } = mounted();
+  reader.event({ kind: 'browse' });
+  reader.send({ ...cue, words: null });
+  const request = latest().request;
+  expect(request).toEqual(expect.any(Number));
+  if (action === 'drag') reader.event({ kind: 'browse' });
+  if (action === 'hold') reader.send({ kind: 'hold' });
+  if (action === 'clear') reader.send({ kind: 'clear' });
+  if (action === 'new cue') reader.send({ ...cue, utterance: 1, words: null });
+  reader.event({ kind: 'recover', request });
+  expect(received.at(-1)).toMatchObject({ following: false });
+  expect(latest().follow).toBe(false);
+  reader.detach();
+});
+
+it('measures only a timed word in Continuous and updates live without leaving Browsing', () => {
+  const { reader, cue, latest } = mounted();
+  const continuous = { kind: 'following', linePosition: 0.5, scrolling: 'continuous' } as const;
+  const timed = { ...cue, words: [{ atMs: 0, ranges: [{ block: 'b0', start: 4, end: 8 }] }] };
+  reader.send(timed);
+  expect(latest().line).toBeUndefined();
+  reader.send(continuous);
+  expect(latest().line).toEqual({ page: 0, start: 0, end: 16 });
+  reader.send({ kind: 'hold' });
+  expect(latest()).toEqual({ kind: 'hold' });
+  reader.send({ ...cue, words: null });
+  expect(latest().line).toBeUndefined();
+  reader.send(timed);
+  reader.send({ ...continuous, scrolling: 'line' });
+  expect(latest().line).toBeUndefined();
+  reader.event({ kind: 'browse' });
+  reader.send(continuous);
+  reader.send(timed);
+  expect(latest().line).toBeUndefined();
+  expect(latest().follow).toBe(false);
+  reader.detach();
+});
+
+it.each([
+  { on: true, linksAsText: true },
+  { on: true, linksAsText: false },
+  { on: false, linksAsText: true },
+  { on: false, linksAsText: false },
+])('separates swipe lock $on from PDF text-link handling $linksAsText', ({ on, linksAsText }) => {
+  const { reader, latest } = mounted();
+  reader.send({ kind: 'followOnly', on, linksAsText });
+  expect(latest()).toEqual({ kind: 'lock', locked: on, linksAsText });
+  reader.detach();
+});

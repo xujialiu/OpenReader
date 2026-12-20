@@ -29,6 +29,7 @@ interface Props {
 export default function PdfView({ id, uri, reader, receive, opened, ready, onPage, onSkip, error }: Props) {
   const view = useRef<PdfViewHandle>(null);
   const initialized = useRef(false);
+  const installed = useRef(false);
   const active = useRef(true);
   const initial = useRef<number | null>(null);
   const current = useRef<number | null>(null);
@@ -49,10 +50,12 @@ export default function PdfView({ id, uri, reader, receive, opened, ready, onPag
     if (!view.current || !active.current || !initialized.current || !layout.current) return;
     const data = layout.current;
     layout.current = null;
-    const page = initial.current ?? 0;
+    installed.current = true;
+    const restore = current.current === null;
+    const page = current.current ?? initial.current ?? 0;
     opened(data.language);
     changed(page);
-    reader.attach(view.current, data, page, receive, changed, onSkip, error);
+    reader.attach(view.current, data, page, receive, changed, onSkip, error, restore);
     ready(data);
   }
 
@@ -80,10 +83,19 @@ export default function PdfView({ id, uri, reader, receive, opened, ready, onPag
   }, [reader, id]);
 
   return <NativePage ref={view} uri={uri} style={{ flex: 1 }} onPdfEvent={({ nativeEvent }) => {
+    if (!active.current) return;
     if (nativeEvent.kind === 'error') error(nativeEvent.detail);
     else if (nativeEvent.kind === 'ready') {
       initialized.current = true;
       install();
-    } else reader.event(nativeEvent);
+    } else {
+      // The canvas can already be interactive while loadPdf is pending.
+      // A drag within the opening page need not emit a page change.
+      if (!installed.current && initialized.current) {
+        if (nativeEvent.kind === 'page') changed(nativeEvent.page);
+        if (nativeEvent.kind === 'browse' && current.current === null) changed(0);
+      }
+      reader.event(nativeEvent);
+    }
   }} />;
 }
