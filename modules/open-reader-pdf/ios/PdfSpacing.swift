@@ -333,15 +333,25 @@ final class PdfSpacing {
     ligatureMaps[font] = [:]
     var mapping: CGPDFStreamRef?
     var inherited: CGPDFObjectRef?
+    var length: CGPDFInteger = 0
     var format = CGPDFDataFormat.raw
     guard let face, CGPDFDictionaryGetStream(face, "ToUnicode", &mapping), let mapping,
           let dict = CGPDFStreamGetDictionary(mapping),
+          CGPDFDictionaryGetInteger(dict, "Length", &length), (1...8192).contains(length),
           !CGPDFDictionaryGetObject(dict, "UseCMap", &inherited),
           let data = CGPDFStreamCopyData(mapping, &format) as Data?, format == .raw, data.count <= 8192,
           let map = String(data: data, encoding: .ascii),
           !map.contains("usecmap"), !map.contains("beginbfrange") else { return [:] }
-    let tokens = map.replacingOccurrences(of: "><", with: "> <").split(whereSeparator: \.isWhitespace)
-    guard let begin = tokens.firstIndex(of: "beginbfchar"), begin > 0,
+    let tokens = map.replacingOccurrences(of: "><", with: "> <").split(whereSeparator: \.isNewline)
+      .flatMap { $0.prefix { $0 != "%" }.split(whereSeparator: \.isWhitespace) }
+    func code(_ token: Substring) -> UInt8? {
+      guard token.count == 4, token.first == "<", token.last == ">" else { return nil }
+      return UInt8(token.dropFirst().dropLast(), radix: 16)
+    }
+    guard let space = tokens.firstIndex(of: "begincodespacerange"), space > 0,
+          tokens[space - 1] == "1", tokens.firstIndex(of: "endcodespacerange") == space + 3,
+          let low = code(tokens[space + 1]), let high = code(tokens[space + 2]), low <= high,
+          let begin = tokens.firstIndex(of: "beginbfchar"), begin > space + 3,
           begin == tokens.lastIndex(of: "beginbfchar"), let count = Int(tokens[begin - 1]),
           (1...64).contains(count), tokens.firstIndex(of: "endbfchar") == begin + count * 2 + 1
     else { return [:] }
@@ -349,8 +359,7 @@ final class PdfSpacing {
     var seen = Set<UInt8>()
     for i in 0..<count {
       let key = tokens[begin + 1 + 2 * i], value = tokens[begin + 2 + 2 * i]
-      guard key.count == 4, key.first == "<", key.last == ">",
-            let byte = UInt8(key.dropFirst().dropLast(), radix: 16), seen.insert(byte).inserted else { return [:] }
+      guard let byte = code(key), (low...high).contains(byte), seen.insert(byte).inserted else { return [:] }
       if value.uppercased() == "<FB01>" { result[byte] = "ﬁ" }
       if value.uppercased() == "<FB02>" { result[byte] = "ﬂ" }
     }
