@@ -194,6 +194,36 @@ enum ReaderPdfSource {
   private static let number = try! NSRegularExpression(pattern: #"\d+"#)
   private static let sentenceEnd = try! NSRegularExpression(pattern: #"\p{L}{2}[.!?]$"#)
   private static let beforeCapital = try! NSRegularExpression(pattern: #"(?:\p{L}{2}|\))[.!?]([1-9]\d{0,2})(?=[A-Z])"#)
+  private static let inlineNote = try! NSRegularExpression(
+    pattern: #"(?:[a-z]{3}|[a-z]{2}\))([1-9]\d{0,2})(?=[a-z]{2}|[\s,.;:])"#
+  )
+
+  // Some typesetters link just the insertion point before a footnote.
+  // PDFKit resolves the destination to a page, losing its original name.
+  private static func footnoteLinks(on page: PDFPage) -> [CGRect] {
+    var items: CGPDFArrayRef?
+    guard let dictionary = page.pageRef?.dictionary,
+          CGPDFDictionaryGetArray(dictionary, "Annots", &items), let items,
+          CGPDFArrayGetCount(items) <= 2048 else { return [] }
+    return (0..<CGPDFArrayGetCount(items)).compactMap { index in
+      var item: CGPDFDictionaryRef?, action: CGPDFDictionaryRef?
+      var kind: UnsafePointer<CChar>?, subtype: UnsafePointer<CChar>?
+      var target: CGPDFStringRef?, rect: CGPDFArrayRef?
+      guard CGPDFArrayGetDictionary(items, index, &item), let item,
+            CGPDFDictionaryGetName(item, "Subtype", &subtype), let subtype, String(cString: subtype) == "Link",
+            CGPDFDictionaryGetDictionary(item, "A", &action), let action,
+            CGPDFDictionaryGetName(action, "S", &kind), let kind, String(cString: kind) == "GoTo",
+            CGPDFDictionaryGetString(action, "D", &target), let target, CGPDFStringGetLength(target) <= 64,
+            let name = CGPDFStringCopyTextString(target) as String?,
+            name.range(of: #"^H?footnote[.:-]\d+$"#, options: [.regularExpression, .caseInsensitive]) != nil,
+            CGPDFDictionaryGetArray(item, "Rect", &rect), let rect else { return nil }
+      var x: CGFloat = 0, y: CGFloat = 0, right: CGFloat = 0, top: CGFloat = 0
+      guard CGPDFArrayGetNumber(rect, 0, &x), CGPDFArrayGetNumber(rect, 1, &y),
+            CGPDFArrayGetNumber(rect, 2, &right), CGPDFArrayGetNumber(rect, 3, &top),
+            right > x, top > y else { return nil }
+      return CGRect(x: x, y: y, width: right - x, height: top - y)
+    }
+  }
 
   // PDFKit can give every character on the line the same box. For unlinked
   // references check the actual type size and baseline throughout the marker.
@@ -234,6 +264,13 @@ enum ReaderPdfSource {
         link.minX <= box.midX && link.maxX >= box.midX &&
           link.intersects(box) && link.height < box.height * 0.85 &&
           link.maxY < box.maxY - box.height * 0.15
+      }
+    }
+    lazy var notes = footnoteLinks(on: page)
+    func linkedNote(_ digits: NSRange) -> Bool {
+      guard !notes.isEmpty, let box = page.selection(for: digits)?.bounds(for: page) else { return false }
+      return notes.contains { link in
+        link.intersects(box) && link.width < box.height * 0.4 && abs(link.midX - box.minX) < box.height * 0.05
       }
     }
     // Read attributes only for a candidate whose position needs checking.
@@ -293,13 +330,19 @@ enum ReaderPdfSource {
               raisedLink(at: match.range.location) != nil else { continue }
         citations.append(Citation(start: match.range.location, end: NSMaxRange(match.range)))
       }
-      for match in unlinked.matches(in: text, range: span) + beforeCapital.matches(in: text, range: span) {
+      let inline = links.isEmpty ? [] : inlineNote.matches(in: text, range: span)
+      for match in unlinked.matches(in: text, range: span) + beforeCapital.matches(in: text, range: span) + inline {
         let digits = match.range(at: 1)
         guard !citations.contains(where: { $0.start <= digits.location && $0.end > digits.location }),
+              match.regularExpression !== inlineNote || linkedNote(digits),
               let styled, raised(digits, in: styled) else { continue }
-        if match.regularExpression === beforeCapital {
+        if match.regularExpression === beforeCapital || match.regularExpression === inlineNote {
+          // A space following the marker can still carry its raised font.
+          let end = NSMaxRange(digits)
+          let following = (text as NSString).rangeOfCharacter(from: .whitespacesAndNewlines.inverted,
+            range: NSRange(location: end, length: line.end - end))
           guard let base = metrics(digits.location - 1, in: styled),
-                let next = metrics(NSMaxRange(digits), in: styled),
+                following.location != NSNotFound, let next = metrics(following.location, in: styled),
                 next.size >= base.size * 0.9, abs(next.baseline - base.baseline) < base.size * 0.1 else { continue }
         }
         citations.append(Citation(start: digits.location, end: NSMaxRange(digits)))
