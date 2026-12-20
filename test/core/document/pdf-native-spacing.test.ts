@@ -145,4 +145,28 @@ if CommandLine.arguments.count > 2 {
     expect(layout.blocks[layout.anchors.get('h1')!].text).toBe('Lake Road');
     expect(pdfPlan(layout, pdfRanges).chapters.map(c => c.title)).toEqual(titles);
   });
+
+  it('recovers a collapsed pair even when PDFKit kept some spaces (#652)', () => {
+    writePage('BT /F 10 Tf 4 Tc 20 120 Td [(A)400(l)400(ld)400(a)400(yw)400(a)400(sr)400(a)400(i)400(n)] TJ ET');
+    expect(edits('Al daywas rain')).toEqual([{ at: 2, text: 'l' }, { at: 6, text: ' ' }]);
+    expect(edits('All daywas rain')).toEqual([{ at: 7, text: ' ' }]);
+    expect(edits('Al daywas rain\nAl daywas rain')).toEqual([]);
+    expect(edits('Al daywas wind')).toEqual([]);
+    expect(edits('All day was rain\nAlldaywasrain')).toEqual([
+      { at: 20, text: ' ' }, { at: 23, text: ' ' }, { at: 26, text: ' ' },
+    ]);
+  });
+
+  it('locates the collapsed copy of a short phrase by its printed bounds (#652)', () => {
+    const widths = Array.from({ length: 58 }, (_, i) => i + 65 === 108 ? 250 : 500).join(' ');
+    const font = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FirstChar 65 /LastChar 122 /Widths [' + widths + '] >>';
+    writePage('BT /F 1 Tf 10 0 0 10 20 155 Tm .44 Tc [(M)440(yb)440(e)440(l)440(l)440(s)] TJ ET ' +
+      'BT /F 10 Tf 0 Tc 20 110 Td (Mybells) Tj ET BT /F 10 Tf 20 65 Td (Mybels) Tj ET', fonts, font);
+    const source = extract();
+    const [first, second, third] = source.pages[0].lines;
+    const raw = source.pages[0].text;
+    expect(raw.slice(first.start, first.end)).toMatch(/^My ?bell?s$/u);
+    const text = selectionText(source, [first, second, third].map(l => ({ page: 0, start: l.start, end: l.end })));
+    expect(text.replace(/\s+/gu, ' ')).toBe('My bells Mybells Mybels');
+  });
 });

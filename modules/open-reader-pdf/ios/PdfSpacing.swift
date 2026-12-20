@@ -19,6 +19,7 @@ final class PdfSpacing {
     var font: String?
     var horizontalScale: CGFloat = 100
     var wordSpacing: CGFloat = 0
+    var transformed = false
   }
 
   private var style = TextState()
@@ -117,7 +118,13 @@ final class PdfSpacing {
       let state = Unmanaged<PdfSpacing>.fromOpaque(info).takeUnretainedValue()
       CGPDFScannerPopNumber(scanner, &state.style.wordSpacing)
     }
-    for op in ["ET", "T*", "'", "\"", "cm"] {
+    CGPDFOperatorTableSetCallback(table, "cm") { _, info in
+      guard let info else { return }
+      let state = Unmanaged<PdfSpacing>.fromOpaque(info).takeUnretainedValue()
+      state.resetPosition()
+      state.style.transformed = true
+    }
+    for op in ["ET", "T*", "'", "\""] {
       CGPDFOperatorTableSetCallback(table, op) { _, info in
         guard let info else { return }
         let state = Unmanaged<PdfSpacing>.fromOpaque(info).takeUnretainedValue()
@@ -349,21 +356,27 @@ final class PdfSpacing {
       finishWords()
     }
     positionedWords.append((word, firstBreak ?? bytes.count))
+    guard firstBreak == nil, let advance = advance(bytes, adjustment: adjustment)
+    else { finishWords(); return }
+    previous = (matrix.x + advance * em, matrix.y, em)
+  }
+
+  private func advance(_ bytes: [UInt8], adjustment: CGFloat) -> CGFloat? {
     var first: CGPDFInteger = 0
     var widths: CGPDFArrayRef?
-    guard firstBreak == nil, let face,
+    guard let face,
           CGPDFDictionaryGetInteger(face, "FirstChar", &first), (0...255).contains(first),
-          CGPDFDictionaryGetArray(face, "Widths", &widths), let widths else { finishWords(); return }
+          CGPDFDictionaryGetArray(face, "Widths", &widths), let widths else { return nil }
     var advance = -adjustment
     for byte in bytes {
       var width: CGPDFReal = 0
       let i = Int(byte) - first
       guard i >= 0, i < CGPDFArrayGetCount(widths), CGPDFArrayGetNumber(widths, i, &width),
-            width > 0 else { finishWords(); return }
-      advance += width / 1000 + style.spacing / size
-      if byte == 32 { advance += style.wordSpacing / size }
+            width > 0 else { return nil }
+      advance += width / 1000 + style.spacing / style.size
+      if byte == 32 { advance += style.wordSpacing / style.size }
     }
-    previous = (matrix.x + advance * em, matrix.y, em)
+    return advance
   }
 
   private func inspect(_ array: CGPDFArrayRef) {
@@ -399,6 +412,7 @@ final class PdfSpacing {
         adjustment = 0
       }
     }
+    let origin = matrix
     positioned(bytes, adjustment: totalAdjustment, firstBreak: breaks.min())
     complete = true
     // A single unadjusted string can use uniform letter spacing for
@@ -408,32 +422,75 @@ final class PdfSpacing {
       ordinaryGaps(bytes, breaks)
       return
     }
-    guard !breaks.isEmpty, compensated >= 2, compensated >= breaks.count,
-          bytes.allSatisfy({ (33...126).contains($0) }) else { return }
-    let compact = String(decoding: bytes, as: UTF8.self)
-    var range = text.range(of: compact, options: .literal)
-    var missing: Int?
-    // PDFKit coalesces adjacent copies of one glyph in tightly kerned runs.
-    if range.location == NSNotFound && bytes.count >= 12 {
-      for i in 1..<bytes.count where bytes[i] == bytes[i-1] {
-        var shorter = bytes
-        shorter.remove(at: i)
-        range = text.range(of: String(decoding: shorter, as: UTF8.self), options: .literal)
-        if range.location != NSNotFound { missing = i; break }
+    guard !breaks.isEmpty, compensated >= 2, compensated >= breaks.count else { return }
+    compensatedGaps(bytes, breaks, origin, totalAdjustment - adjustment)
+  }
+
+  // A compensated run can contain both surviving spaces and one collapsed
+  // pair. Try one omission at a time and let captures locate the original
+  // UTF-16 boundaries, even immediately before an existing space.
+  private func compensatedGaps(_ bytes: [UInt8], _ breaks: Set<Int>, _ origin: Matrix?, _ adjustment: CGFloat) {
+    let codes = differences
+    var glyphs: [String] = []
+    for byte in bytes {
+      if let glyph = codes[byte] { glyphs.append(glyph) }
+      else if (33...126).contains(byte) { glyphs.append(String(UnicodeScalar(byte))) }
+      else { return }
+    }
+    let pairs = (1..<(bytes.count - 1)).filter {
+      bytes[$0] == bytes[$0 - 1] && !breaks.contains($0) &&
+        glyphs[$0].count == 1 && glyphs[$0].first!.isLetter
+    }
+    guard pairs.count <= 12 else { return }
+    var candidates: [(match: NSTextCheckingResult, edits: [String], missing: Bool)] = []
+    for missing in [-1] + pairs {
+      var pattern = ""
+      var edits: [String] = []
+      for (index, glyph) in glyphs.enumerated() {
+        if breaks.contains(index) { pattern += "( ?)"; edits.append(" ") }
+        if index == missing { pattern += "()"; edits.append(glyph) }
+        else { pattern += Self.pattern(for: glyph) }
+      }
+      guard let regex = try? NSRegularExpression(pattern: pattern) else { return }
+      for match in regex.matches(in: text as String, range: NSRange(location: 0, length: text.length)) {
+        // A shorter prefix of the intact run is not a second occurrence.
+        if missing >= 0, candidates.contains(where: {
+          !$0.missing && NSIntersectionRange($0.match.range, match.range) == match.range
+        }) { continue }
+        guard candidates.count < 16 else { return }
+        candidates.append((match, edits, missing >= 0))
       }
     }
-    guard range.location != NSNotFound else { return }
-    let end = NSMaxRange(range)
-    let rest = NSRange(location: end, length: text.length - end)
-    guard text.range(of: text.substring(with: range), options: .literal, range: rest).location == NSNotFound else { return }
-    if let missing { corrections[range.location + missing] = String(UnicodeScalar(bytes[missing])) }
-    for split in breaks {
-      let offset = split - (missing.map { $0 < split ? 1 : 0 } ?? 0)
-      corrections[range.location + offset, default: ""] += " "
+    // Keep the unique compact match even if other copies already have
+    // spaces. A competing dropped-letter match still needs geometry.
+    if !candidates.contains(where: { $0.missing }) {
+      let compact = candidates.filter { $0.match.range.length == bytes.count }
+      if compact.count == 1 { candidates = compact }
     }
+    // A different occurrence may still have both letters. For short or
+    // repeated candidates require both horizontal edges and the baseline.
+    if candidates.count > 1 || (bytes.count < 12 && candidates.first?.missing == true) {
+      guard let origin, depth == 0, !style.transformed, style.horizontalScale == 100,
+            let width = advance(bytes, adjustment: adjustment) else { return }
+      let em = origin.scale * style.size
+      let right = origin.x + em * (width - style.spacing / style.size)
+      candidates = candidates.filter {
+        guard let box = page.selection(for: $0.match.range)?.bounds(for: page) else { return false }
+        return abs(box.minX - origin.x) < em * 0.12 && abs(box.maxX - right) < em * 0.12 &&
+          box.minY <= origin.y && origin.y <= box.maxY
+      }
+    }
+    guard candidates.count == 1, let candidate = candidates.first else { return }
+    var additions: [Int: String] = [:]
+    for (index, edit) in candidate.edits.enumerated() {
+      let range = candidate.match.range(at: index + 1)
+      if range.length == 0 { additions[range.location, default: ""] += edit }
+    }
+    corrections.merge(additions) { old, new in old == " " ? new : old }
+    let end = NSMaxRange(candidate.match.range)
     // A following ligature can use its own font and text operator. Check
     // the last selection for the wide advance before adding a trailing gap.
-    if spacing > size * 0.5, breaks.count >= 2, end < text.length,
+    if style.spacing > style.size * 0.5, breaks.count >= 2, end < text.length,
        (97...122).contains(text.character(at: end)),
        let box = page.selection(for: NSRange(location: end - 1, length: 1))?.bounds(for: page),
        box.width > box.height * 0.75 {
