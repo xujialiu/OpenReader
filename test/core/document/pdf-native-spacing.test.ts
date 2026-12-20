@@ -3,9 +3,11 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { pdfNavigation } from '../../../src/app/pdf-navigation';
 import type { PdfSource } from '../../../src/core/document/pdf';
-import { buildPdfLayout } from '../../../src/core/document/pdf-layout';
+import { buildPdfLayout, pdfRanges } from '../../../src/core/document/pdf-layout';
 import { selectionOrder, selectionText } from '../../../src/core/document/pdf-passage';
+import { pdfPlan } from '../../../src/offline/pdf-plan';
 
 const face = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>';
 const fonts = '/Font << /F 4 0 R >>';
@@ -14,7 +16,7 @@ function stream(text: string, fields = '') {
   return '<< ' + fields + ' /Length ' + text.length + ' >>\nstream\n' + text + '\nendstream';
 }
 
-describe.runIf(process.platform === 'darwin')('PDF content stream spacing', () => {
+describe.runIf(process.platform === 'darwin')('PDF content streams and outline labels', () => {
   let tmp: string;
   beforeAll(() => {
     tmp = mkdtempSync(join(tmpdir(), 'pdf-operators-'));
@@ -36,12 +38,15 @@ if CommandLine.arguments.count > 2 {
   }, 30000);
 
   function writePage(body: string, resources = fonts, font = face, ...extra: string[]) {
-    const objects = [
+    writePdf([
       '<< /Type /Catalog /Pages 2 0 R >>',
       '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
       '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 200] /Resources << ' + resources + ' >> /Contents 5 0 R >>',
       font, stream(body), ...extra,
-    ];
+    ]);
+  }
+
+  function writePdf(objects: string[]) {
     let pdf = '%PDF-1.4\n';
     let table = 'xref\n0 ' + (objects.length + 1) + '\n0000000000 65535 f \n';
     for (const [i, object] of objects.entries()) {
@@ -117,5 +122,27 @@ if CommandLine.arguments.count > 2 {
     ]);
     expect(edits('amilddayinMay\namilddayinMay')).toEqual([]);
     expect(edits('raincoatshop SKY')).toEqual([]);
+  });
+
+  it('removes outline NUL padding before matching headings and planning chapters (#650)', () => {
+    const padded = Buffer.from('\ufeffLake Road \0\0', 'utf16le').swap16().toString('hex');
+    writePdf([
+      '<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 200] /Resources << ' + fonts + ' >> /Contents 5 0 R >>',
+      face,
+      stream('BT /F 11 Tf 20 165 Td (Blue  Bay) Tj 0 -20 Td (The water rose.) Tj ' +
+        '0 -40 Td (Lake Road) Tj 0 -20 Td (The path turned inland.) Tj ET'),
+      '<< /Type /Outlines /Count 2 /First 7 0 R /Last 8 0 R >>',
+      '<< /Parent 6 0 R /Next 8 0 R /Dest [3 0 R /Fit] /Title (Blue  Bay) >>',
+      '<< /Parent 6 0 R /Prev 7 0 R /Dest [3 0 R /Fit] /Title <' + padded + '> >>',
+    ]);
+    const source = extract();
+    const titles = ['Blue  Bay', 'Lake Road'];
+    expect(source.outline.map(x => x.title)).toEqual(titles);
+    expect(pdfNavigation(source).map(x => x.label)).toEqual(titles);
+    const layout = buildPdfLayout(source);
+    expect(layout.blocks[layout.anchors.get('h1')!].text).toBe('Lake Road');
+    expect(pdfPlan(layout, pdfRanges).chapters.map(c => c.title)).toEqual(titles);
   });
 });

@@ -128,6 +128,8 @@ enum ReaderPdfSource {
 
   private static func outline(_ document: PDFDocument) -> [Entry] {
     guard let root = document.outlineRoot else { return [] }
+    // A fixed-width title can end in NULs that survive whitespace trimming.
+    let padding = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\0"))
     var entries: [Entry] = []
     var pending = [(root, -1)]
     while let (item, depth) = pending.popLast() {
@@ -135,7 +137,7 @@ enum ReaderPdfSource {
         if let child = item.child(at: i) { pending.append((child, depth + 1)) }
       }
       // destination also resolves local GoTo actions. Skip external links.
-      guard depth >= 0, let title = item.label?.trimmingCharacters(in: .whitespacesAndNewlines),
+      guard depth >= 0, let title = item.label?.trimmingCharacters(in: padding),
             !title.isEmpty, let destination = item.destination, let page = destination.page else { continue }
       let index = document.index(for: page)
       guard (0..<document.pageCount).contains(index) else { continue }
