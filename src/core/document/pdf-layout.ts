@@ -98,6 +98,18 @@ function sameParagraph(a: ReadingLine, b: ReadingLine): boolean {
   // Only moving from left to right resets the margins within a page. A line
   // that spans both columns (often the title) introduces a separate Block.
   if (a.page !== b.page) return b.page === a.page + 1 && midSentence && a.role === 'paragraph';
+  const height = Math.max(a.height, b.height);
+  const advance = b.y - a.y;
+  const wordWrap = /\p{L}[-‐‑]$/u.test(a.text) || a.softBreak;
+  if (height && advance >= height * 0.6 && midSentence && continuesSentence(b.text)) {
+    // The centered last line of a quotation or caption can fall entirely
+    // on one side of a detected gutter.
+    if (advance <= 2 * height && b.width < a.width && centeredOver(a, b, height)) return true;
+    if (wordWrap && advance <= height * 2.25) {
+      if (a.column === b.column && Math.abs(a.x - b.x) < height * 2) return true;
+      if (a.column === 'full' && b.column === 'left' && b.x < a.x) return true;
+    }
+  }
   if (a.column === 'full' && b.column === 'left' && midSentence && continuesSentence(b.text) &&
       b.y - a.y <= Math.max(a.height, b.height) * 2 && Math.abs(b.x - a.x) < b.height) return true;
   if (a.column !== b.column) {
@@ -106,8 +118,6 @@ function sameParagraph(a: ReadingLine, b: ReadingLine): boolean {
     return forward && midSentence && a.role === 'paragraph';
   }
   if (!a.height || !b.height) return midSentence;
-  const height = Math.max(a.height, b.height);
-  const advance = b.y - a.y;
   if (Math.abs(advance) < height * 0.4 && b.x >= a.x + a.width - 1 &&
       b.x - a.x - a.width < height * 1.5) return true;
   if (advance < height * 0.4 || advance > height * 2) return false;
@@ -381,6 +391,13 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
         continue;
       }
       const spoken = spokenLine(line, data, references);
+      // A small inline object can occupy the gap between two text runs.
+      // Extend only the line used to measure the next fragment.
+      if (!spoken && line.text === '\ufffc' && previous?.page === page && line.width <= 2 * previous.height &&
+          Math.abs(line.y - previous.y) < previous.height * 0.4 &&
+          Math.abs(line.x - previous.x - previous.width) < previous.height * 0.5) {
+        previous.width = line.x + line.width - previous.x;
+      }
       if (!spoken) continue;
       const left = margins.get(line.column) ?? (line.column === 'left' ? margins.get('full') : undefined);
       const inset = line.x - (left ?? line.x);

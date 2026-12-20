@@ -426,3 +426,60 @@ describe('Personal titles across PDF breaks (#661)', () => {
     expect(read(page(['It was May.']), page(['Lake House.'])).blocks).toHaveLength(2);
   });
 });
+
+describe('Physical PDF wraps (#663)', () => {
+  it('rejoins a double-spaced word at its original offsets', () => {
+    const p = page(
+      ['Our route through the coun-', 47, 225, 8.5, 100],
+      ['tryside took all morning.', 32, 240, 8.5, 118],
+    );
+    const layout = read(p);
+    expect(narration(layout)).toEqual(['Our route through the countryside took all morning.']);
+    expect(pdfHit(layout, 0, p.text.indexOf('-'))).toBeNull();
+    checkRanges(layout);
+  });
+
+  it('keeps a narrower centered final line directly under the first', () => {
+    const layout = read(page(
+      ['Preface.', 32, 60, 10, 56],
+      ['All beginnings are uncer-', 32, 256, 10, 90],
+      ['tain.', 148, 24, 10, 102],
+      ['The day continued', 32, 256, 10, 150],
+      ['until dusk.', 32, 58, 10, 162],
+    ));
+    expect(narration(layout)).toEqual(['Preface.', 'All beginnings are uncertain.', 'The day continued until dusk.']);
+    checkRanges(layout);
+  });
+
+  it('does not separate the parts of a caption when its final line is centered', () => {
+    const layout = read(page(
+      ['Earlier text.', 32, 60, 10, 56],
+      ['Figure 8. A view of the road from the', 32, 256, 10, 90],
+      ['other side.', 133, 54, 10, 102],
+      ['The day continued', 32, 256, 10, 150],
+      ['until dusk.', 32, 58, 10, 162],
+    ));
+    expect(layout.blocks[1].text).toBe('Figure 8. A view of the road from the other side.');
+  });
+
+  it('reads both parts of a line around an inline object and finishes its last word', () => {
+    const p = page(
+      ['A short note.', 32, 60, 10, 56],
+      ['We marked the first', 32, 177, 10, 94],
+      ['\ufffc', 211, 14, 7, 95],
+      ['route care-', 227, 64, 10, 94],
+      ['fully.', 32, 42, 10, 106],
+      ['Another note.', 32, 69, 10, 170],
+    );
+    const layout = read(p);
+    expect(narration(layout)).toEqual(['A short note.', 'We marked the first route carefully.', 'Another note.']);
+    expect(pdfHit(layout, 0, p.text.indexOf('\ufffc'))).toBeNull();
+    checkRanges(layout);
+  });
+
+  it('keeps a real gap and a title separate from an unfinished body line', () => {
+    expect(read(page(['Heading-', 32, 210, 10, 90], ['new text', 32, 200, 10, 129])).blocks).toHaveLength(2);
+    const layout = read(page(['Previous text.'], ['An open line-'], ['introduction']));
+    expect(layout.blocks.at(-1)).toMatchObject({ role: 'heading', text: 'introduction' });
+  });
+});
