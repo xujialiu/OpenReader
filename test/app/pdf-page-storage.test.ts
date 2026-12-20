@@ -1,13 +1,14 @@
 import { createElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { asDocumentId } from '../../src/core/document';
-import { forgetPdf, readPdfPage } from '../../src/app/pdf';
+import { asDocumentId, createLocator, readingPositionAt } from '../../src/core/document';
+import { useReadingPercentage } from '../../src/app/document-progress';
+import { forgetPdf, loadPdf, readPdfPage } from '../../src/app/pdf';
 import PdfView from '../../src/app/pdf-view';
 import { PdfReader } from '../../src/renderer/pdf-reader';
 
 const disk = vi.hoisted(() => ({
-  files: new Map<string, string>(), full: false,
+  files: new Map<string, string>(), full: false, extract: vi.fn(),
   source: JSON.stringify({
     outline: [],
     pages: Array.from({ length: 15 }, (_, index) => ({
@@ -27,7 +28,7 @@ vi.mock('../../modules/open-reader-offline', () => ({
 }));
 vi.mock('expo', () => ({
   requireNativeView: () => 'NativePage',
-  requireNativeModule: () => ({ extract: async () => disk.source }),
+  requireNativeModule: () => ({ extract: disk.extract }),
 }));
 vi.mock('expo-file-system', () => ({
   Paths: { document: 'file:///fixture' },
@@ -75,6 +76,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   disk.files.clear();
   disk.full = false;
+  disk.extract.mockReset().mockResolvedValue(disk.source);
 });
 afterEach(async () => {
   await act(async () => { for (const tree of open) tree.unmount(); });
@@ -135,4 +137,42 @@ it('a refused save preserves the last page and allows a retry on leave', async (
   disk.full = false;
   await first.close();
   expect((await mount()).initial).toBe(12);
+});
+
+it('a late extraction after removal cannot overwrite a fresh layout or Reading Progress (#639)', async () => {
+  let finish!: (text: string) => void;
+  disk.extract.mockReturnValueOnce(new Promise<string>(resolve => { finish = resolve; }));
+  const position = (page: number) => readingPositionAt(createLocator('pdf', 'pdf:1:' + page + ':0'),
+    'An entry.', 0, 9, { at: page + 1, device: 'tablet' });
+  function Result(_props: { value: number | null }) { return null; }
+  function Row({ saved }: { saved: ReturnType<typeof position> }) {
+    const value = useReadingPercentage(id, saved);
+    return createElement(Result, { value });
+  }
+  async function show(page: number) {
+    let tree!: ReactTestRenderer;
+    await act(async () => { tree = create(createElement(Row, { saved: position(page) })); open.add(tree); });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.dynamicImportSettled();
+    });
+    return tree;
+  }
+  const old = await show(3);
+  expect(disk.extract).toHaveBeenCalledOnce();
+  expect(old.root.findByType(Result).props.value).toBeNull();
+  await act(async () => { old.unmount(); open.delete(old); });
+  forgetPdf(id);
+  const next = await show(9);
+  expect(next.root.findByType(Result).props.value).toBe(60);
+  const fresh = await loadPdf(id);
+  await act(async () => { finish(JSON.stringify({ outline: [], pages: [] })); });
+  expect(next.root.findByType(Result).props.value).toBe(60);
+  expect(await loadPdf(id)).toBe(fresh);
+  expect(disk.extract).toHaveBeenCalledTimes(2);
+});
+
+it.each(['-1', '1.5', 'invalid', '15'])('falls back to the first page for a stale saved index %s', async value => {
+  disk.files.set('file:///fixture/pdf-page-' + id.slice(7), value);
+  expect((await mount()).initial).toBe(0);
 });

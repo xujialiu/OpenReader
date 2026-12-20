@@ -240,3 +240,46 @@ it('restoring and choosing the same legacy fragment keeps its adopted Stamp', as
   expect(host.entries[0].position?.anchor.exact).toBe('The wind was very light.');
   expect(host.entries[0].position!.stamp.at).toBeGreaterThan(old.stamp.at);
 });
+
+it.each([
+  ['pdf', 'page=3'],
+  ['openreader-pdf-v2', 'pdf:2:4:0'],
+  ['openreader-pdf-v1', 'pdf:1:04:0'],
+  ['openreader-pdf-v1', 'pdf:1:4:-1'],
+  ['openreader-pdf-v1', 'pdf:1:4:9007199254740992'],
+])('Sync carries %s with Locator %s without applying it (#639)', async (format, locator) => {
+  const local = host.entries[0].position;
+  const opaque = { ...incoming(4), format, locator };
+  const other = { ...incoming(3), id: 'sha256:' + 'd'.repeat(64) };
+  folder = serializePositionsFile([opaque, other]);
+  await act(async () => {
+    expect((await sync.flush('foreground'))?.adopted).toEqual([]);
+  });
+  expect(host.entries[0].position).toBe(local);
+  expect(folder).toBe(serializePositionsFile([opaque, other]));
+
+  // An unrelated local edit forces an upload containing the opaque record.
+  const peer = { ...opaque, id: 'sha256:' + 'c'.repeat(64) };
+  folder = serializePositionsFile([peer, other]);
+  await act(async () => { expect((await sync.flush('foreground'))?.uploaded).toBe(true); });
+  expect(folder).toBe(serializePositionsFile([...host.shell.library.positionsItems(), peer, other]));
+});
+
+it('merges the latest local position when a download races a newer paused choice (#639)', async () => {
+  const [old] = host.shell.library.positionsItems();
+  let complete!: (text: string) => void;
+  const received = new Promise<string>(resolve => { complete = resolve; });
+  const race = createPositionsTransport({
+    enabled: () => true, now: Date.now, report: vi.fn(),
+    local: () => host.shell.library.positionsItems(),
+    adopt: rows => host.shell.library.adopt(rows),
+    client: async () => ({ download: () => received, upload: async (_, text) => { folder = text; } }),
+  });
+  const pending = race.flush('foreground');
+  await act(async () => { host.page!.onTap(4); });
+  complete(serializePositionsFile([old]));
+  expect((await pending)?.adopted).toEqual([]);
+  const [latest] = host.shell.library.positionsItems();
+  expect(latest.locator).toBe(blocks[4].cfi);
+  expect(folder).toBe(serializePositionsFile([latest]));
+});
