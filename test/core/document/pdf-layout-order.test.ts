@@ -210,6 +210,16 @@ describe('Hanging numbers in PDF Selection Order (#648)', () => {
     checkOrders(rows, [0, 2, 4, 6, 8, 10, 1, 3, 5, 7, 9, 11], 486);
   });
 
+  it('includes the wider hanging indent of numbered Contents entries', () => {
+    const rows: Row[] = [];
+    for (const y of [120, 156, 192]) {
+      rows.push(['Mountain walks.', 54, y, 238], ['112.', 312, y, 18], ['A long walk.', 336, y, 190],
+        ['The old pass.', 78, y + 12, 212], ['Details of the route.', 336, y + 12, 178],
+        ['The new pass.', 78, y + 24, 210], ['Alternative routes.', 336, y + 24, 160]);
+    }
+    checkOrders(rows, [0, 3, 5, 7, 10, 12, 14, 17, 19, 1, 2, 4, 6, 8, 9, 11, 13, 15, 16, 18, 20], 612);
+  });
+
   it('keeps the outer column intact when most of it wraps around portraits', () => {
     const rows: Row[] = [];
     for (let i = 0; i < 8; i++) {

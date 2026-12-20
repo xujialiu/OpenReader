@@ -96,11 +96,15 @@ function gutter(lines: Line[], width: number): number | undefined {
           middle(l) > middle(facing[0]) && middle(l) < middle(facing.at(-1)!)) &&
         !left.some(l => l.x + l.width > edge && l.x + l.width < margin)) best = edge;
   }
-  // Short index terms can hang just outside a stack of indented lines.
-  const terms = starts.filter(l => l.x < best - width * 0.01 && best - l.x <= width * 0.03 &&
-    l.width < width * 0.15 && /[a-z]{2}/i.test(l.text));
+  // Short index terms and numbered Contents entries can hang outside
+  // a stack of indented lines. Check that the earlier edge is clear.
+  const numbered = starts.filter(l => l.x >= width * 0.48 && l.x < best && best - l.x <= width * 0.06 &&
+    /^[1-9]\d{0,2}[.)]\d?(?:$|\s.*[a-z]{2})/i.test(l.text)).length >= 3;
+  const terms = starts.filter(l => l.x < best - width * 0.01 && (
+    (best - l.x <= width * 0.03 && l.width < width * 0.15 && /[a-z]{2}/i.test(l.text)) ||
+    (numbered && best - l.x <= width * 0.06 && l.x >= width * 0.48 && /^(?:\d+[.)]|[a-z]{2})/i.test(l.text))));
   if (terms.length >= 3 && left.filter(l => l.x < width * 0.2 && l.width > width * 0.15).length >= 3) {
-    const edge = dominantMargin(terms, width);
+    const edge = terms.reduce((x, l) => Math.min(x, l.x), best);
     if (terms.filter(l => Math.abs(l.x - edge) < width * 0.005).length >= 3 &&
         !left.some(l => l.x + l.width > edge - width * 0.01 && l.x + l.width < best)) best = edge;
   }
