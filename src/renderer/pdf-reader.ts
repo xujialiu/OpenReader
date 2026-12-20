@@ -84,6 +84,7 @@ export class PdfReader {
   private sequence = 0;
   private doubleTap = false;
   private pendingTaps: { event: Extract<PdfEvent, { kind: 'tap' }>; time: number }[] = [];
+  private pendingBrowse?: string;
   private session = 1;
   private generation = 0;
   private activeSelection = '';
@@ -108,15 +109,19 @@ export class PdfReader {
     this.blockIndices = new Map(layout.blocks.map((block, i) => [block.id, i]));
     this.page = page >= 0 && page < layout.source.pages.length ? page : 0;
     this.command({ kind: 'order', ranges: selectionOrder(layout.source).flat() });
+    const target = this.pendingBrowse;
+    this.pendingBrowse = undefined;
+    this.following = true; // DOCUMENT_MESSAGE resets the bridge to Following.
     receive({ type: DOCUMENT_MESSAGE, spine: 1, hrefs: ['document.pdf'] });
-    if (restore && this.page) this.command({ kind: 'go', page: this.page });
+    if (restore && !target && this.page) this.command({ kind: 'go', page: this.page });
     // Reporting Blocks can synchronously reveal a saved sentence. Resolve
     // that cursor without moving a page already browsed during extraction.
-    this.openingBrowse = !restore;
+    this.openingBrowse = !restore || !!target;
     receive({ type: BLOCKS_MESSAGE, sectionIndex: 0, section: 'document.pdf', sizes: null,
       anchors: [...layout.anchors], blocks: layout.blocks });
     this.openingBrowse = false;
-    if (!restore) this.follow(false);
+    if (!restore || target) this.follow(false);
+    if (target) this.goToLocation(target);
     for (const { event, time } of this.pendingTaps) this.event(event, time);
     this.pendingTaps = [];
     if (this.contentsRequest !== undefined) this.command({ kind: 'place', request: this.contentsRequest });
@@ -128,6 +133,7 @@ export class PdfReader {
     this.contentsRequest = undefined;
     this.blockIndices.clear();
     this.pendingTaps = [];
+    this.pendingBrowse = undefined;
     this.activeSelection = '';
     this.marks = [];
     this.cue = this.lastSpoken = this.start = undefined;
@@ -231,8 +237,16 @@ export class PdfReader {
   }
 
   goToLocation = (target: string) => {
-    if (!this.layout) return;
     const ranges = selectionRanges(target);
+    if (!this.layout) {
+      // Highlights is available before the PDF text arrives. A pending
+      // resume locator is resolved by the Blocks report itself.
+      if (!this.following && ranges.length) {
+        this.pendingBrowse = target;
+        this.pendingTaps = [];
+      }
+      return;
+    }
     const fragment = target.split('#').at(-1) ?? '';
     const outline = /^h\d+$/.test(fragment) ? this.layout.source.outline[Number(fragment.slice(1))] : null;
     const page = ranges[0]?.page ?? pdfLocator(target)?.page ?? outline?.page ??
@@ -348,6 +362,7 @@ export class PdfReader {
 
   event(event: PdfEvent, time = performance.now()) {
     if (!this.layout) {
+      if (event.kind === 'browse' || event.kind === 'tap' || event.kind === 'selection') this.pendingBrowse = undefined;
       // Keep only the latest choice. Preserve the original time so two
       // taps separated by a long extraction cannot become a double tap.
       if (event.kind === 'tap') {

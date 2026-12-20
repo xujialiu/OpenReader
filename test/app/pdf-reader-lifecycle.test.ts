@@ -263,4 +263,33 @@ describe('PDF Reader and Reading', () => {
     await p.press(r => r.play());
     expect(probe.starts).toEqual([1]);
   });
+
+  it('opens the latest Saved Highlight chosen during loading while keeping the saved sentence', async () => {
+    const block = layout.blocks[1];
+    const p = await mount(2, readingPlaceAt(createLocator('pdf', block.cfi), block.text, 0, block.text.length));
+    await p.press(r => r.bridge.browse(0, '', 'pdf-selection:1:0.0.5'));
+    await p.event({ kind: 'ready', page: 0 });
+    await p.press(r => r.bridge.browse(0, '', 'pdf-selection:1:4.18.22'));
+    await p.load();
+    expect(p.commands.filter(c => c.kind === 'go')).toEqual([
+      { kind: 'go', page: 4, ranges: [{ page: 4, start: 18, end: 22 }] },
+    ]);
+    expect(p.status.following).toBe(false);
+    expect(p.status.utterance).toBe(1);
+    await p.press(r => r.play());
+    expect(probe.starts).toEqual([1]);
+  });
+
+  it('lets a later drag supersede a pending Saved Highlight', async () => {
+    const p = await mount();
+    await p.press(r => r.bridge.browse(0, '', 'pdf-selection:1:4.18.22'));
+    await p.event({ kind: 'ready', page: 0 });
+    await p.event({ kind: 'browse' });
+    await p.event({ kind: 'page', page: 2 });
+    await p.load();
+    expect(p.status.following).toBe(false);
+    expect(p.commands.filter(c => c.kind === 'go')).toEqual([]);
+    await p.press(r => r.play());
+    expect(probe.starts).toEqual([1]);
+  });
 });
