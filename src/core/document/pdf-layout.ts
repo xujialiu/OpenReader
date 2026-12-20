@@ -1,10 +1,10 @@
 import { continuesSentence, endsMidSentence } from '../segmenter/rejoin';
 import type { PdfLayout, PdfRange, PdfSource } from './pdf';
 import {
-  bibliography, bodyHeight, CAPTION, numberedReferences, runningMargins, type SpokenLine, spokenLine,
+  bibliography, bodyHeight, CAPTION, headingText, numberedReferences, separateMargins, type SpokenLine, spokenLine,
   withoutFootnotes, orderedLines,
 } from './pdf-layout-filter';
-import { type Line, numberedTitleText, pageLines, uprightSource } from './pdf-layout-order';
+import { type Line, numberedTitleText, uprightSource } from './pdf-layout-order';
 
 interface ReadingLine extends SpokenLine {
   role: PdfLayout['blocks'][number]['role'];
@@ -16,12 +16,6 @@ const LIST = /^(?:[•◦▪‣]|\d{1,3}[.)])\s+/u;
 
 function centeredOver(line: Line, next: Line, body: number) {
   return Math.abs(line.x + line.width / 2 - next.x - next.width / 2) < body * 0.5;
-}
-
-// A heading can use a one-unit ligature where the outline uses letters.
-// Expand only for comparison. The printed text keeps its UTF-16 offsets.
-function headingText(text: string) {
-  return text.toLowerCase().replace(/[\ufb00-\ufb06]/gu, glyph => glyph.normalize('NFKC'));
 }
 
 function lineRole(line: Line, body: number, titles: Set<string>, next?: Line): ReadingLine['role'] {
@@ -512,23 +506,14 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
   };
   source = uprightSource(source);
   const silentHeadings = new Map<string, PdfRange>();
-  const outlines = source.pages.map(() => new Map<number, string>());
-  source.outline.forEach(({ page, title }, i) => {
-    outlines[page]?.set(i, headingText(title.trim().replace(/[\s\u0080-\u009f]+/gu, ' ')));
-  });
+  const { outlines, content } = separateMargins(source);
   const spellings = documentSpellings(source);
-  const inMargin = runningMargins(source);
   const inBibliography = bibliography(source);
   const references = numberedReferences(source);
   function prepare(page: number) {
     const data = source.pages[page];
     if (!data?.text.trim()) return;
-    const titles = new Set(outlines[page].values());
-    const visible = pageLines(data, page, titles).filter(line => {
-      // The margin check uses the literal page spelling.
-      if (titles.size && titles.has(headingText(line.text))) titles.add(line.text.toLowerCase());
-      return !inMargin(line, data, titles);
-    });
+    const { titles, visible } = content(page);
     const lines = orderedLines(visible, data);
     const body = bodyHeight(lines, data);
     const ordered = withoutFootnotes(lines, data, body);

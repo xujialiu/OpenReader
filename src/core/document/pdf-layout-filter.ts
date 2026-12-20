@@ -1,5 +1,5 @@
 import { isSpeakable } from '../segmenter/speakable';
-import type { PdfLine, PdfPage, PdfRun, PdfSource } from './pdf';
+import type { PdfLine, PdfPage, PdfRange, PdfRun, PdfSource } from './pdf';
 import { type Line, middle, pageLines, readingOrder } from './pdf-layout-order';
 import {
   authorNotes, CAPTION, markWideTables, sideDiagrams, sidewaysTables, tableLabel, tableRegions,
@@ -205,9 +205,35 @@ function bookMargins(source: PdfSource) {
   return { running, body };
 }
 
+// Expand ligatures only for comparison. Keep the page's original offsets.
+export function headingText(text: string) {
+  return text.toLowerCase().replace(/[\ufb00-\ufb06]/gu, glyph => glyph.normalize('NFKC'));
+}
+
+/** A heading identified by the outline belongs in both Reading and
+ * selection even when a running head repeats it on other pages. */
+export function separateMargins(source: PdfSource) {
+  const outlines = source.pages.map(() => new Map<number, string>());
+  source.outline.forEach(({ page, title }, i) => {
+    outlines[page]?.set(i, headingText(title.trim().replace(/[\s\u0080-\u009f]+/gu, ' ')));
+  });
+  const inMargin = runningMargins(source);
+  function content(page: number, outside?: PdfRange[]) {
+    const data = source.pages[page];
+    const titles = new Set(outlines[page].values());
+    const visible = pageLines(data, page, titles).filter(line => {
+      if (!inMargin(line, data, titles)) return true;
+      outside?.push({ page, start: line.start, end: line.end });
+      return false;
+    });
+    return { titles, visible };
+  }
+  return { outlines, content };
+}
+
 // Count a running head only once per page. The same words in the body, or
 // in an outlined heading, retain their own ranges.
-export function runningMargins(source: PdfSource) {
+function runningMargins(source: PdfSource) {
   const { running, body } = bookMargins(source);
   const first = new Map<string, number>();
   const repeated = new Set<string>();
@@ -234,7 +260,7 @@ export function runningMargins(source: PdfSource) {
     if (line.height > 3 * line.width && (line.x + line.width < page.width * 0.05 ||
         line.x > page.width * 0.95) && /^[\d\p{P}]+$/u.test(line.text)) return true;
     const edge = margin(line, page);
-    if (line.marginHeading !== undefined || titles.has(line.text.toLowerCase())) return false;
+    if (line.marginHeading !== undefined || (titles.size && titles.has(headingText(line.text)))) return false;
     if (edge === 'side' && line.page === 0 && PREPRINT.test(line.text)) return true;
     if (running.get(line.page)?.has(line.start)) return true;
     if (!edge || body.get(line.page)?.has(line.start)) return false;
