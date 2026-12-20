@@ -23,13 +23,13 @@ print(String(decoding: try JSONEncoder().encode(edits), as: UTF8.self))
 
   // Supply the collapsed PDFKit string so the test is independent of the
   // installed system's handling of the space-only font.
-  function edits(body: string, text: string, encoding = '/WinAnsiEncoding') {
+  function edits(body: string, text: string, encoding = '/WinAnsiEncoding', spaceFont = 'Helvetica') {
     const objects = [
       '<< /Type /Catalog /Pages 2 0 R >>',
       '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
       '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 200] /Resources << /Font << /F 4 0 R /S 5 0 R /G 7 0 R >> >> /Contents 6 0 R >>',
       '<< /Type /Font /Subtype /Type1 /BaseFont /Courier /FirstChar 32 /LastChar 122 /Widths [' + '600 '.repeat(91) + '] >>',
-      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FirstChar 32 /LastChar 32 /Widths [278] /Encoding ' + encoding + ' >>',
+      '<< /Type /Font /Subtype /Type1 /BaseFont /' + spaceFont + ' /FirstChar 32 /LastChar 32 /Widths [278] /Encoding ' + encoding + ' >>',
       '<< /Length ' + body.length + ' >>\nstream\n' + body + '\nendstream',
       '<< /Type /Font /Subtype /Type1 /BaseFont /Symbol /FirstChar 100 /LastChar 100 /Widths [494] /Encoding << /Differences [100 /delta] >> >>',
     ];
@@ -96,5 +96,23 @@ print(String(decoding: try JSONEncoder().encode(edits), as: UTF8.self))
     expect(edits(body, 'Givenδi')).toEqual([{ at: 5, text: ' ' }]);
     expect(edits(body.replace('32.6', '30'), 'Givenδi')).toEqual([]);
     expect(edits(body.replaceAll('260', '0'), 'Givenδi')).toEqual([]);
+  });
+
+  it('checks a separately drawn space across tagged text objects (#724)', () => {
+    const left = '/P BMC BT /F 10 Tf 20 160 Td (Before) Tj /S 6 Tf 36 0 Td ( ) Tj ET EMC ';
+    const right = '/Formula BMC BT /F 10 Tf 57.7 160 Td (x) Tj ET EMC';
+    // This space-only font has no metrics for PDFKit to select.
+    const check = (body: string, text = 'Beforex') => edits(body, text, '/WinAnsiEncoding', 'SyntheticBlank');
+    expect(check(left + right)).toEqual([{ at: 6, text: ' ' }]);
+    const middle = right.replace(' ET', ' /S 6 Tf 6 0 Td ( ) Tj ET') +
+      ' /P BMC BT /F 10 Tf 65.4 160 Td (and) Tj /S 6 Tf 18 0 Td ( ) Tj ET EMC ';
+    expect(check(left + middle + right.replace('57.7', '85.1').replace('(x)', '(y)'), 'Beforexandy'))
+      .toEqual([6, 7, 10].map(at => ({ at, text: ' ' })));
+    expect(check(left + right.replace('57.7', '56.1'))).toEqual([]);
+    expect(check(left + right.replace('160', '140'))).toEqual([]);
+    expect(check(left + '1 0 0 1 0.1 0 cm ' + right)).toEqual([]);
+    expect(check(left + right.replace('(x)', '(.)'), 'Before.')).toEqual([]);
+    expect(check(left + right, 'Beforey')).toEqual([]);
+    expect(edits(left + right, 'Before x')).toEqual([]);
   });
 });
