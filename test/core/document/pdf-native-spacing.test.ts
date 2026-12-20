@@ -1,0 +1,84 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { beforeAll, describe, expect, it } from 'vitest';
+import type { PdfSource } from '../../../src/core/document/pdf';
+import { buildPdfLayout } from '../../../src/core/document/pdf-layout';
+import { selectionOrder, selectionText } from '../../../src/core/document/pdf-passage';
+
+const face = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>';
+const fonts = '/Font << /F 4 0 R >>';
+
+function stream(text: string, fields = '') {
+  return '<< ' + fields + ' /Length ' + text.length + ' >>\nstream\n' + text + '\nendstream';
+}
+
+describe.runIf(process.platform === 'darwin')('PDF content stream spacing', () => {
+  let tmp: string;
+  beforeAll(() => {
+    tmp = mkdtempSync(join(tmpdir(), 'pdf-operators-'));
+    const main = join(tmp, 'main.swift');
+    writeFileSync(main, `
+import PDFKit
+let url = URL(fileURLWithPath: CommandLine.arguments[1])
+if CommandLine.arguments.count > 2 {
+  let doc = PDFDocument(url: url)!
+  let page = doc.page(at: 0)!
+  let edits = PdfSpacing.insertions(on: page, text: CommandLine.arguments[2]) ?? []
+  print(String(decoding: try JSONEncoder().encode(edits), as: UTF8.self))
+} else {
+  print(try ReaderPdfSource.extract(url.absoluteString))
+}
+`);
+    execFileSync('swiftc', ['modules/open-reader-pdf/ios/PdfSpacing.swift', 'modules/open-reader-pdf/ios/PdfSource.swift', main, '-o', join(tmp, 'read')]);
+    return () => rmSync(tmp, { recursive: true, force: true });
+  }, 30000);
+
+  function writePage(body: string, resources = fonts, font = face, ...extra: string[]) {
+    const objects = [
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 200] /Resources << ' + resources + ' >> /Contents 5 0 R >>',
+      font, stream(body), ...extra,
+    ];
+    let pdf = '%PDF-1.4\n';
+    let table = 'xref\n0 ' + (objects.length + 1) + '\n0000000000 65535 f \n';
+    for (const [i, object] of objects.entries()) {
+      table += String(pdf.length).padStart(10, '0') + ' 00000 n \n';
+      pdf += (i + 1) + ' 0 obj\n' + object + '\nendobj\n';
+    }
+    writeFileSync(join(tmp, 'test.pdf'), pdf + table + 'trailer\n<< /Size ' + (objects.length + 1) +
+      ' /Root 1 0 R >>\nstartxref\n' + pdf.length + '\n%%EOF\n');
+  }
+
+  function extract(): PdfSource {
+    return JSON.parse(execFileSync(join(tmp, 'read'), [join(tmp, 'test.pdf')], { encoding: 'utf8' }));
+  }
+
+  function edits(text: string) {
+    return JSON.parse(execFileSync(join(tmp, 'read'), [join(tmp, 'test.pdf'), text], { encoding: 'utf8' }));
+  }
+
+  it('reads the invoked form while keeping page text and offsets separate (#640)', () => {
+    const form = '/Type /XObject /Subtype /Form /BBox [0 0 400 200] /Resources << ' + fonts + ' >>';
+    writePage('q /Body Do Q BT /F 10 Tf 20 100 Td [(Clear)-185(winter)-185(sky.)] TJ ET',
+      fonts + ' /XObject << /Body 6 0 R /Unused 7 0 R >>', face,
+      stream('BT /F 10 Tf 20 150 Td [(Clouds)-185(move)-185(east.)] TJ ET', form),
+      stream('BT /F 10 Tf 20 100 Td [(Clear)-185(win)-185(tersky.)] TJ ET', form));
+    expect(edits('Cloudsmoveeast.\nClearwintersky.')).toEqual([
+      { at: 6, text: ' ' }, { at: 10, text: ' ' }, { at: 21, text: ' ' }, { at: 27, text: ' ' },
+    ]);
+    const source = extract();
+    const layout = buildPdfLayout(source);
+    const spoken = layout.blocks.map(b => b.text).join(' ');
+    expect(spoken).toContain('Clouds move east.');
+    expect(spoken).toContain('Clear winter sky.');
+    expect(selectionText(source, selectionOrder(source)[0])).toContain('Clouds move east.');
+    layout.runs.forEach((runs, i) => {
+      for (const { start, end, offset } of runs) {
+        expect(layout.blocks[i].text.slice(offset, offset + end - start)).toBe(source.pages[0].text.slice(start, end));
+      }
+    });
+  });
+});

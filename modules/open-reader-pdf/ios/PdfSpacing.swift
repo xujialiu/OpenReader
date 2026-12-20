@@ -21,10 +21,16 @@ final class PdfSpacing {
   private var corrections: [Int: String] = [:]
   private let text: NSString
   private let page: PDFPage
+  private let stream: CGPDFContentStreamRef
+  private let table: CGPDFOperatorTableRef
+  private var visited: Set<CGPDFStreamRef> = []
+  private var depth = 0
 
-  private init(_ page: PDFPage, _ text: NSString) {
+  private init(_ page: PDFPage, _ text: NSString, _ stream: CGPDFContentStreamRef, _ table: CGPDFOperatorTableRef) {
     self.page = page
     self.text = text
+    self.stream = stream
+    self.table = table
   }
 
   static func insertions(on page: PDFPage, text: String) -> [PdfInsertion]? {
@@ -32,7 +38,14 @@ final class PdfSpacing {
     defer { CGPDFOperatorTableRelease(table) }
     let stream = CGPDFContentStreamCreateWithPage(ref)
     defer { CGPDFContentStreamRelease(stream) }
-    let state = PdfSpacing(page, text as NSString)
+    let state = PdfSpacing(page, text as NSString, stream, table)
+    CGPDFOperatorTableSetCallback(table, "Do") { scanner, info in
+      guard let info else { return }
+      let state = Unmanaged<PdfSpacing>.fromOpaque(info).takeUnretainedValue()
+      var name: UnsafePointer<CChar>?
+      guard CGPDFScannerPopName(scanner, &name), let name else { return }
+      state.inspectForm(name)
+    }
     CGPDFOperatorTableSetCallback(table, "Tf") { scanner, info in
       guard let info else { return }
       let state = Unmanaged<PdfSpacing>.fromOpaque(info).takeUnretainedValue()
@@ -84,12 +97,38 @@ final class PdfSpacing {
             CGPDFScannerPopArray(scanner, &array), let array else { return }
       state.inspect(array)
     }
-    let scanner = CGPDFScannerCreate(stream, table, Unmanaged.passUnretained(state).toOpaque())
-    defer { CGPDFScannerRelease(scanner) }
-    guard CGPDFScannerScan(scanner) else { return nil }
+    guard state.scan() else { return nil }
     state.punctuationSpaces()
     return state.corrections.isEmpty ? nil : state.corrections.sorted { $0.key < $1.key }
       .map { PdfInsertion(at: $0.key, text: $0.value) }
+  }
+
+  private func scan() -> Bool {
+    let scanner = CGPDFScannerCreate(stream, table, Unmanaged.passUnretained(self).toOpaque())
+    defer { CGPDFScannerRelease(scanner) }
+    return CGPDFScannerScan(scanner)
+  }
+
+  // A whole page can be painted by a single form. Its font names and
+  // text matrices are local. Never follow image data or cycles of forms.
+  private func inspectForm(_ name: UnsafePointer<CChar>) {
+    var form: CGPDFStreamRef?
+    var kind: UnsafePointer<CChar>?
+    var resources: CGPDFDictionaryRef?
+    guard depth < 8, visited.count < 64,
+          let object = CGPDFContentStreamGetResource(stream, "XObject", name),
+          CGPDFObjectGetValue(object, .stream, &form), let form,
+          let dict = CGPDFStreamGetDictionary(form),
+          CGPDFDictionaryGetName(dict, "Subtype", &kind), let kind, String(cString: kind) == "Form",
+          CGPDFDictionaryGetDictionary(dict, "Resources", &resources), let resources,
+          visited.insert(form).inserted else { return }
+    let content = CGPDFContentStreamCreateWithStream(form, resources, stream)
+    defer { CGPDFContentStreamRelease(content) }
+    let child = PdfSpacing(page, text, content, table)
+    child.depth = depth + 1
+    child.visited = visited
+    if child.scan() { corrections.merge(child.corrections) { old, _ in old } }
+    visited = child.visited
   }
 
   // At a change of font PDFKit can give a wide punctuation advance to
@@ -165,14 +204,12 @@ final class PdfSpacing {
         corrections[range.location + prior.word.count] = " "
       }
     }
-    guard prefix.count == bytes.count, bytes.count <= 48, let font,
-          let dict = page.pageRef?.dictionary else { return }
-    var resources, fonts, face: CGPDFDictionaryRef?
+    guard prefix.count == bytes.count, bytes.count <= 48, let font else { return }
+    var face: CGPDFDictionaryRef?
     var first: CGPDFInteger = 0
     var widths: CGPDFArrayRef?
-    guard CGPDFDictionaryGetDictionary(dict, "Resources", &resources), let resources,
-          CGPDFDictionaryGetDictionary(resources, "Font", &fonts), let fonts,
-          CGPDFDictionaryGetDictionary(fonts, font, &face), let face,
+    guard let object = CGPDFContentStreamGetResource(stream, "Font", font),
+          CGPDFObjectGetValue(object, .dictionary, &face), let face,
           CGPDFDictionaryGetInteger(face, "FirstChar", &first), (0...255).contains(first),
           CGPDFDictionaryGetArray(face, "Widths", &widths), let widths else { return }
     var advance = -adjustment
