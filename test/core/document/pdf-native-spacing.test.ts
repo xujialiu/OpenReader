@@ -343,4 +343,15 @@ if CommandLine.arguments.count > 2 {
     const lines = [...source.pages[0].lines].sort((a, b) => a.y - b.y);
     expect(lines.map(l => selectionText(source, [{ ...l, page: 0 }]))).toEqual(['Red pine cone', 'Redpinecone']);
   });
+
+  it('recognizes tight clusters alongside wider printed gaps (#658)', () => {
+    writePage('BT /F 10 Tf 20 160 Td -0.26 Tc [(River)-146(banks)-146(with)-146(green)-146(fields.)] TJ ' +
+      '0 -20 Td -0.13 Tc [(Compare)-160(results)-160(at)-160(n)-264(=)-264(42)-160(days.)] TJ ' +
+      '0 -20 Td 0 Tc [(Narrow)-107(coastal)-113(water)-114(routes.)] TJ ' +
+      '0 -20 Td [(Mountain)-110(forest)-124(valley)-140(paths.)] TJ ET');
+    expect(edits('Riverbankswithgreenfields.').map((v: { at: number }) => v.at)).toEqual([5, 10, 14, 19]);
+    expect(edits('Compareresultsatn = 42days.').map((v: { at: number }) => v.at)).toEqual([7, 14, 16, 22]);
+    expect(edits('Narrowcoastalwaterroutes.').map((v: { at: number }) => v.at)).toEqual([6, 13, 18]);
+    expect(edits('Mountainforestvalleypaths.')).toEqual([]);
+  });
 });

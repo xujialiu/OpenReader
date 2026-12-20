@@ -508,6 +508,7 @@ final class PdfSpacing {
     var bytes: [UInt8] = []
     var breaks = Set<Int>()
     var compressed: [Int: CGFloat] = [:]
+    var tight: [Int: CGFloat] = [:]
     var firstColumn: Int?
     var adjustment: CGFloat = 0
     var compensated = 0
@@ -536,7 +537,10 @@ final class PdfSpacing {
             origins.append(Origin(point: point, size: size * matrix.vertical * transform.d, clip: clip))
           }
           if gap > 0.15 { breaks.insert(bytes.count) }
-          else if adjustment < -0.15 && gap >= 0.125 { compressed[bytes.count] = gap }
+          else if gap >= 0.105 && adjustment < -0.10 {
+            if adjustment < -0.15 && gap >= 0.125 { compressed[bytes.count] = gap }
+            tight[bytes.count] = gap
+          }
           else if abs(gap) < 0.06 { compensated += 1 }
         }
         bytes.append(data[j])
@@ -549,6 +553,13 @@ final class PdfSpacing {
     if breaks.isEmpty, compressed.count >= 3, compensated >= 2 * compressed.count,
        let low = compressed.values.min(), let high = compressed.values.max(), high - low < 0.005 {
       breaks.formUnion(compressed.keys)
+    } else if bytes.count >= 24, tight.count >= 3, tight.count > breaks.count,
+              compensated >= 2 * (tight.count + breaks.count), abs(spacing) <= size * 0.03,
+              let low = tight.values.min(), let high = tight.values.max(), high - low < 0.008,
+              bytes.filter({ (97...122).contains($0) }).count >= bytes.count / 2 {
+      // Narrow prose can also contain wider spaces around symbols.
+      // Require long, predominantly lowercase text for this weaker signal.
+      breaks.formUnion(tight.keys)
     }
     let origin = matrix
     positioned(bytes, adjustment: totalAdjustment, breaks: breaks, firstColumn: firstColumn)
