@@ -17,6 +17,36 @@ function page(rows: Row[]): PdfPage {
   return data;
 }
 
+describe('Inflated boxes at a printed word break (#645)', () => {
+  const body: Row[] = [
+    ['The lighthouse stands on a reef.', 46, 100, 242, 8],
+    ['The water was calm.', 46, 111, 130, 8],
+    ['The wind picked up.', 46, 122, 128, 8],
+    ['We made for the shore.', 46, 133, 150, 8],
+  ];
+
+  it('does not promote a short final fragment enlarged by an inline symbol to a heading', () => {
+    const data = page([...body, ['We slept in the light-', 46, 144, 242, 8], ['house.', 46, 154, 38, 15]]);
+    const layout = buildPdfLayout({ pages: [data], outline: [] });
+    expect(layout.blocks.at(-1)?.text).toContain('the lighthouse.');
+    expect(layout.blocks.at(-1)?.role).toBe('paragraph');
+    expect(data.lines.at(-1)?.height).toBe(15);
+  });
+
+  it('keeps a word divided after a raised line even when the two boxes do not touch', () => {
+    const data = page([...body, ['At noon we left the light-', 46, 147, 242, 12], ['house behind.', 46, 161, 70, 8]]);
+    const layout = buildPdfLayout({ pages: [data], outline: [] });
+    expect(layout.blocks.at(-1)?.text).toContain('the lighthouse behind.');
+    expect(layout.blocks.at(-1)?.role).toBe('paragraph');
+  });
+
+  it('keeps an explicit heading separate even when its opening completes a familiar word', () => {
+    const data = page([...body, ['The old light-', 46, 144, 242, 8], ['house rules', 46, 154, 80, 15]]);
+    const layout = buildPdfLayout({ pages: [data], outline: [{ title: 'house rules', page: 0, depth: 0 }] });
+    expect(layout.blocks.at(-1)).toMatchObject({ text: 'house rules', role: 'heading' });
+  });
+});
+
 describe('Printed words across an inferred column change (#701)', () => {
   const start: Row[] = [
     ['Notes', 40, 100, 90], ['The lighthouse is a well-known place.', 300, 100, 250],

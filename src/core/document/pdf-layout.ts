@@ -57,8 +57,14 @@ function wrapsTitle(line: Line, next: Line, body: number, titles: Set<string>) {
 // baseline. Much taller symbol boxes can enclose both neighbouring lines.
 // Check for a normal line advance at the bottom or centre of the box
 // and corroborate it with overlap or a word wrapping from the line above.
-function proseBounds(line: Line, before: Line | undefined, after: Line | undefined, body: number): Line {
+function proseBounds(line: Line, before: Line | undefined, after: Line | undefined, body: number,
+                     spellings: Set<string>): Line {
   if (!body || line.height <= body * 1.35 || line.diagramCaption || CAPTION.test(line.text)) return line;
+  // An inflated final fragment can be too short to establish a margin
+  // or overlap its neighbour. An attested word still connects their lines.
+  if ((before && printedWrap(before, line, spellings)) || (after && printedWrap(line, after, spellings))) {
+    return { ...line, height: body };
+  }
   // Require word evidence as well. Display capitals and isolated formula
   // symbols also have large boxes on title pages and in equations.
   if (!/[a-z]{3}/u.test(line.text) || /^https?:\/\//iu.test(line.text)) return line;
@@ -402,7 +408,7 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
     let nextTitleLine: Line | undefined;
     for (const [index, original] of ordered.entries()) {
       const following = ordered[index + 1];
-      const line = proseBounds(original, previous?.page === page ? previous : undefined, following, body);
+      const line = proseBounds(original, previous?.page === page ? previous : undefined, following, body, spellings);
       // A drop capital encloses the next line vertically. Its bounding
       // box is neither a heading nor the line height for paragraph joins.
       const dropCap = following && body && line.height > body * 2 && line.column === following.column &&
