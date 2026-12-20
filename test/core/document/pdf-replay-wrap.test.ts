@@ -87,6 +87,24 @@ describe('Inflated boxes at a printed word break (#645)', () => {
     const layout = buildPdfLayout({ pages: [data], outline: [] });
     expect(layout.blocks.at(-1)?.text).toContain('the distant lighthouse above');
   });
+
+  it('uses aligned margins and regular center spacing for a single occurrence', () => {
+    const data = page([...body,
+      ['The sailors studied the distant coast through a tele-', 46, 162, 244, 12],
+      ['scope borrowed from the captain.', 46, 179, 134, 8],
+    ]);
+    const layout = buildPdfLayout({ pages: [data], outline: [] });
+    expect(layout.blocks.at(-1)?.text).toContain('telescope borrowed');
+  });
+
+  it('preserves an explicit path hyphen at an inflated URL wrap', () => {
+    const data = page([...body,
+      ['For the records visit https://example.org/old-', 46, 155, 244, 8],
+      ['bay/data.pdf today.', 54, 166, 152, 14],
+    ]);
+    const layout = buildPdfLayout({ pages: [data], outline: [] });
+    expect(layout.blocks.at(-1)?.text).toContain('https://example.org/old-bay/data.pdf');
+  });
 });
 
 describe('A word ending that resembles a table caption (#712)', () => {

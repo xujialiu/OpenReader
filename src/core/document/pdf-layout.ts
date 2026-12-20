@@ -144,16 +144,23 @@ function bodyMargins(lines: Line[], body: number) {
 
 // A short fragment beside an inset can be assigned a different column
 // from the wide line below. Require an overlapping, normally spaced pair
-// and the unbroken spelling elsewhere in the document.
+// with either spelling evidence or substantive prose at a shared margin.
 function printedWrap(a: Line, b: Line, spellings: Set<string>): boolean {
   if (a.page !== b.page || a.x + a.width <= b.x || b.x + b.width <= a.x) return false;
   const height = Math.min(a.height, b.height);
-  if (!height || b.y - a.y < height * 0.6 || b.y - a.y > height * 2) return false;
+  const advance = b.y - a.y;
+  if (!height || advance < height * 0.6 || advance > height * 2.25) return false;
   const start = /(\p{L}{2,})[-‐]$/u.exec(a.text);
   const end = /^\p{Ll}\p{L}+/u.exec(b.text);
   if (!start || !end) return false;
   const left = spelling(start[1]), right = spelling(end[0]);
-  return spellings.has(left + right) || spellings.has(left + '-' + right);
+  if (spellings.has(left + right) || spellings.has(left + '-' + right)) return true;
+  if (CAPTION.test(b.text)) return false;
+  if (Math.abs(a.x - b.x) > 1.6 * height && Math.abs(a.x + a.width - b.x - b.width) > height) return false;
+  if (/https?:\/\/\S+[-‐]$/iu.test(a.text) && /^\p{Ll}+\/\S/u.test(b.text)) return true;
+  const centers = advance + (b.height - a.height) / 2;
+  return centers > height * 0.7 && centers < height * 2 && left.length >= 4 && right.length >= 4 &&
+    Math.max(a.width, b.width) > height * 16 && /\b[a-z]{2,}\s+[a-z]{2,}\b/iu.test(a.text + ' ' + b.text);
 }
 
 function sameParagraph(a: ReadingLine, b: ReadingLine, spellings: Set<string>): boolean {
