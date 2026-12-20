@@ -185,4 +185,37 @@ describe('PDF Reader and Reading', () => {
     await p.press(r => r.play());
     expect(probe.starts).toEqual([1]);
   });
+
+  it.each(['Contents', 'drag'])('keeps %s Browsing through a delayed first Clip', async action => {
+    const p = await mount();
+    await p.load();
+    await p.event({ kind: 'ready', page: 0 });
+    await p.press(r => r.play());
+    if (action === 'Contents') await p.press(r => r.bridge.browse(0, 'h0'));
+    else await p.event({ kind: 'browse' });
+    await p.event({ kind: 'page', page: 2 });
+    expect(p.status.following).toBe(false);
+    await p.press(() => probe.cue(0));
+    expect(p.status.following).toBe(false);
+    expect(p.status.utterance).toBe(0);
+    expect(p.commands.at(-1)).toMatchObject({ kind: 'paint', follow: false });
+    await p.press(r => r.returnToReading());
+    expect(p.status.following).toBe(true);
+    expect(p.commands.at(-1)).toMatchObject({ kind: 'paint', follow: true });
+  });
+
+  it('still follows on Play after Browsing and on an explicit tap', async () => {
+    const p = await mount();
+    await p.load();
+    await p.event({ kind: 'ready', page: 0 });
+    await p.press(r => r.bridge.browse(0, 'p2'));
+    await p.press(r => r.play());
+    await p.press(() => probe.cue(1));
+    expect(probe.starts).toEqual([1]);
+    expect(p.status.following).toBe(true);
+    await p.event({ kind: 'browse' });
+    await p.event({ kind: 'tap', page: 4, offset: 20, x: 60, y: 84 });
+    expect(p.status.utterance).toBe(3);
+    expect(p.status.following).toBe(true);
+  });
 });

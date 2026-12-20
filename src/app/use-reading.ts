@@ -1456,8 +1456,11 @@ export function useReading(
 
   /** A or M (#71). Rare — a drag, a Contents row, M — so it can be state. */
   const handleFollowing = useCallback((following: boolean) => {
+    // PDF page entry, outline taps and drags all bypass goToSection.
+    // A later first Clip must respect that newer Browsing gesture.
+    if (pdf && !following) revealCue.current = false;
     setStatus((was) => (was.following === following ? was : { ...was, following }));
-  }, []);
+  }, [pdf]);
 
   /**
    * Where a section's Contents fragments start (#212): what tells apart the
