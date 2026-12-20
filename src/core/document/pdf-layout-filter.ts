@@ -1,6 +1,6 @@
 import { isSpeakable } from '../segmenter/speakable';
 import type { PdfLine, PdfPage, PdfRun, PdfSource } from './pdf';
-import { type Line, middle, readingOrder } from './pdf-layout-order';
+import { type Line, middle, pageLines, readingOrder } from './pdf-layout-order';
 import {
   authorNotes, CAPTION, markWideTables, sideDiagrams, sidewaysTables, tableLabel, tableRegions,
 } from './pdf-layout-regions';
@@ -103,9 +103,76 @@ function margin(line: PdfLine, page: PdfPage) {
   if (position > 0.89) return 'bottom';
 }
 
+// Printed page numbers need not agree with PDF labels. A title and
+// number can share a range, or sit at opposite ends of a running head.
+function numberedRow(row: Line[], width: number) {
+  const first = row[0], last = row[row.length - 1];
+  if (row.some(l => CAPTION.test(l.text))) return;
+  if (row.length === 1) {
+    const parts = first.text.split(/\s+([/•|])\s+/u);
+    if (parts.length !== 3) return;
+    const leading = PAGE_NUMBER.test(parts[0]);
+    const number = leading ? parts[0] : parts[2];
+    if (!PAGE_NUMBER.test(number) || !/\p{L}/u.test(leading ? parts[2] : parts[0])) return;
+    const edge = leading ? first.x : first.x + first.width;
+    return { number, pattern: parts[1] + Math.round(edge) };
+  }
+  // A broken font mapping can leave control characters among the digits.
+  const folio = [first, last].find(l => /^[\d\p{Cc}]{1,5}$/u.test(l.text));
+  if (!folio || last.x + last.width - first.x < width * 0.3 || !row.some(l => /\p{L}/u.test(l.text))) return;
+  return { number: folio.text, pattern: row.map(l => l === folio ? '#' : l.text).join('\n') };
+}
+
+function bookMargins(source: PdfSource) {
+  const body = new Map<number, Set<number>>();
+  const groups = new Map<string, { page: number; row: Line[]; number: string }[]>();
+  for (const [index, page] of source.pages.entries()) {
+    const lines = page.lines.filter(l => middle(l) < page.height * 0.2 || middle(l) > page.height * 0.75);
+    if (!lines.length) continue;
+    const rows = physicalRows(pageLines({ ...page, lines }, index));
+    for (const top of [true, false]) {
+      const row = top ? rows[0] : rows.at(-1);
+      if (!row?.[0].height) continue;
+      const y = middle(row[0]), height = row[0].height;
+      if (top ? y > page.height * 0.11 : y < page.height * 0.83) continue;
+      const next = top ? rows[1] : rows.at(-2);
+      if (next && Math.abs(middle(next[0]) - y) < height * 1.7) continue;
+      const label = numberedRow(row, page.width);
+      // The first line of prose can repeat below a separate running head.
+      // A section number next to its heading is not a second page number.
+      if (top && next && margin(next[0], page) === 'top' &&
+          (label || row.some(l => PAGE_NUMBER.test(l.text))) &&
+          (next.length === 1 || (next.length === 2 && /^\d{1,3}$/u.test(next[0].text) &&
+            next[1].x - next[0].x - next[0].width < next[0].height * 2)) &&
+          /\p{L}{3}/u.test(next.at(-1)!.text)) {
+        body.set(index, new Set(next.map(l => l.start)));
+      }
+      if (!label) continue;
+      const key = [page.width, Math.round(y), Math.round(height), label.pattern].join(':');
+      const group = groups.get(key) ?? [];
+      group.push({ page: index, row, number: label.number });
+      groups.set(key, group);
+    }
+  }
+  const running = new Map<number, Set<number>>();
+  for (const group of groups.values()) {
+    // Require recurrence and numbers advancing with the physical pages.
+    if (group.length < 3) continue;
+    const offsets = group.map(g => Number(g.number) - g.page).filter(Number.isFinite);
+    if (new Set(offsets).size === offsets.length) continue;
+    for (const { page, row } of group) {
+      const starts = running.get(page) ?? new Set<number>();
+      for (const line of row) starts.add(line.start);
+      running.set(page, starts);
+    }
+  }
+  return { running, body };
+}
+
 // Count a running head only once per page. The same words in the body, or
 // in an outlined heading, retain their own ranges.
 export function runningMargins(source: PdfSource) {
+  const { running, body } = bookMargins(source);
   const first = new Map<string, number>();
   const repeated = new Set<string>();
   function key(edge: string, text: string, page: number) {
@@ -131,7 +198,9 @@ export function runningMargins(source: PdfSource) {
     if (line.height > 3 * line.width && (line.x + line.width < page.width * 0.05 ||
         line.x > page.width * 0.95) && /^[\d\p{P}]+$/u.test(line.text)) return true;
     const edge = margin(line, page);
-    if (!edge || titles.has(line.text.toLowerCase())) return false;
+    if (titles.has(line.text.toLowerCase())) return false;
+    if (running.get(line.page)?.has(line.start)) return true;
+    if (!edge || body.get(line.page)?.has(line.start)) return false;
     if (PAGE_NUMBER.test(line.text) || (edge === 'bottom' && /^e\d{3,6}$/u.test(line.text))) return true;
     if (CAPTION.test(line.text) || SECTION.test(line.text)) return false;
     return repeated.has(key(edge, line.text, line.page));
