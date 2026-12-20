@@ -41,13 +41,28 @@ final class PdfSpacing {
   private var saved: [TextState] = []
   private var excessSaves = 0
   private var encodings: [String: [UInt8: String]] = [:]
+  private var greekLetters: [String: [UInt8: String]] = [:]
   private var ligatureMaps: [String: [UInt8: String]] = [:]
   private var replacements: [Int: String] = [:]
   private typealias Matrix = (x: CGFloat, y: CGFloat, scale: CGFloat, vertical: CGFloat)
   private var lineMatrix: Matrix?
   private var matrix: Matrix?
-  private var previous: (start: CGFloat, end: CGFloat, y: CGFloat, em: CGFloat)?
-  private var positionedWords: [(pattern: String, length: Int)] = []
+  private struct PositionedWord {
+    let pattern: String
+    let length: Int
+    let x: CGFloat
+    let end: CGFloat?
+    let y: CGFloat
+    let em: CGFloat
+    let narrow: Bool
+  }
+  private var positionedWords: [PositionedWord] = []
+  private var spaceOrigin: CGFloat?
+  // A separately drawn space supplies an origin directly. An inferred
+  // gap also has to match a known word advance in the preceding array.
+  private typealias ProseGap = (expected: CGFloat?, end: CGFloat, y: CGFloat, em: CGFloat, pattern: String)
+  private var proseGap: ProseGap?
+  private var trailingSpace: ProseGap?
   private var corrections: [Int: String] = [:]
   private var clip: CGRect?
   private var origins: [Origin] = []
@@ -81,6 +96,7 @@ final class PdfSpacing {
       let state = Unmanaged<PdfSpacing>.fromOpaque(info).takeUnretainedValue()
       var name: UnsafePointer<CChar>?
       guard CGPDFScannerPopName(scanner, &name), let name else { return }
+      state.trailingSpace = nil
       state.inspectForm(name)
     }
     CGPDFOperatorTableSetCallback(table, "Tf") { scanner, info in
@@ -98,7 +114,9 @@ final class PdfSpacing {
     CGPDFOperatorTableSetCallback(table, "BT") { _, info in
       guard let info else { return }
       let state = Unmanaged<PdfSpacing>.fromOpaque(info).takeUnretainedValue()
+      let space = state.trailingSpace
       state.resetPosition()
+      state.proseGap = space
       state.lineMatrix = (0, 0, 1, 1)
       state.matrix = state.lineMatrix
     }
@@ -156,7 +174,16 @@ final class PdfSpacing {
       state.style.transform = CGAffineTransform(a: m.scale, b: 0, c: 0, d: m.vertical, tx: m.x, ty: m.y)
         .concatenating(t)
     }
-    for op in ["ET", "'", "\""] {
+    CGPDFOperatorTableSetCallback(table, "ET") { _, info in
+      guard let info else { return }
+      let state = Unmanaged<PdfSpacing>.fromOpaque(info).takeUnretainedValue()
+      // A tagged inline expression can start a new text object after
+      // the space. Carry only its evidence, never the old text matrix.
+      let space = state.drawnSpace
+      state.resetPosition()
+      state.trailingSpace = space
+    }
+    for op in ["'", "\""] {
       CGPDFOperatorTableSetCallback(table, op) { _, info in
         guard let info else { return }
         let state = Unmanaged<PdfSpacing>.fromOpaque(info).takeUnretainedValue()
@@ -324,6 +351,12 @@ final class PdfSpacing {
     "uniFB00": "ff", "uniFB01": "fi", "uniFB02": "fl", "uniFB03": "ffi", "uniFB04": "ffl",
   ]
   private static let ligatures = ["ff": "ﬀ", "fi": "ﬁ", "fl": "ﬂ", "ffi": "ﬃ", "ffl": "ﬄ"]
+  private static let greek = [
+    "alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "epsilon": "ε", "zeta": "ζ",
+    "eta": "η", "theta": "θ", "iota": "ι", "kappa": "κ", "lambda": "λ", "mu": "μ",
+    "nu": "ν", "xi": "ξ", "omicron": "ο", "pi": "π", "rho": "ρ", "sigma": "σ",
+    "tau": "τ", "upsilon": "υ", "phi": "φ", "chi": "χ", "psi": "ψ", "omega": "ω",
+  ]
 
   // Accept only a small, explicit one-byte bfchar map. Encoding alone
   // cannot disambiguate a glyph from a real space. Do not interpret
@@ -410,6 +443,7 @@ final class PdfSpacing {
         result[byte] = parts.joined()
       } else {
         result[byte] = Self.glyphs[glyph]
+        if let letter = Self.greek[glyph] { greekLetters[font, default: [:]][byte] = letter }
       }
       code += 1
     }
@@ -442,15 +476,16 @@ final class PdfSpacing {
     }
   }
 
+  @discardableResult
   private func applyGaps(_ pattern: String, compactLength: Int, useLineContext: Bool = true,
-                         locate: (NSRange) -> Bool) {
-    guard let regex = try? NSRegularExpression(pattern: pattern) else { return }
+                         locate: (NSRange) -> Bool) -> Bool {
+    guard let regex = try? NSRegularExpression(pattern: pattern) else { return false }
     var matches = regex.matches(in: text as String, range: NSRange(location: 0, length: text.length))
     if matches.count > 1 {
-      guard matches.count <= 16 else { return }
+      guard matches.count <= 16 else { return false }
       let placed = matches.filter { locate($0.range) }
       if !placed.isEmpty || !useLineContext { matches = placed }
-      if !useLineContext && matches.count != 1 { return }
+      if !useLineContext && matches.count != 1 { return false }
     }
     // The same words can occur inside a long line and again as a
     // separate line. Require full-line context or one still-joined prefix.
@@ -460,14 +495,16 @@ final class PdfSpacing {
       return line.location == $0.range.location &&
         (joined.count == 1 || text.substring(with: line).trimmingCharacters(in: .newlines).utf16.count == $0.range.length)
     }
-    guard candidates.count == 1, let match = candidates.first else { return }
+    guard candidates.count == 1, let match = candidates.first else { return false }
     for i in 1..<match.numberOfRanges where match.range(at: i).length == 0 {
       corrections[match.range(at: i).location] = " "
     }
+    return true
   }
 
   private func resetPosition() {
     finishWords()
+    trailingSpace = nil
     lineMatrix = nil
     matrix = nil
   }
@@ -477,16 +514,84 @@ final class PdfSpacing {
   private func finishWords() {
     defer {
       positionedWords.removeAll(keepingCapacity: true)
-      previous = nil
+      spaceOrigin = nil
+      proseGap = nil
     }
-    guard positionedWords.count >= 2 else { return }
-    let length = positionedWords.reduce(0) { $0 + $1.length }
-    guard length >= 8, positionedWords.filter({ $0.length >= 2 }).count >= 2 else { return }
-    let pattern = positionedWords.map(\.pattern).joined(separator: "( ?)")
-    applyGaps(pattern, compactLength: length, useLineContext: false) { range in
-      guard let previous else { return false }
-      return located(range, left: previous.start, right: previous.end, baseline: previous.y, em: previous.em)
+    guard positionedWords.count >= 2, !matchWords(positionedWords[...]) else { return }
+    // A mismatch across a narrow space must not discard the evidence
+    // for the independently positioned phrases on either side.
+    var start = 0
+    for i in positionedWords.indices where positionedWords[i].narrow {
+      _ = matchWords(positionedWords[start..<i])
+      start = i
     }
+    if start > 0 { _ = matchWords(positionedWords[start...]) }
+  }
+
+  private func matchWords(_ words: ArraySlice<PositionedWord>) -> Bool {
+    guard words.count >= 2, let first = words.first, let last = words.last else { return false }
+    let length = words.reduce(0) { $0 + $1.length }
+    guard length >= 8, words.filter({ $0.length >= 2 }).count >= 2 else { return false }
+    let pattern = words.map(\.pattern).joined(separator: "( ?)")
+    return applyGaps(pattern, compactLength: length, useLineContext: false) { range in
+      guard let end = last.end else { return false }
+      return located(range, left: first.x, right: end, baseline: last.y, em: last.em)
+    }
+  }
+
+  private var drawnSpace: ProseGap? {
+    guard let spaceOrigin, let last = positionedWords.last else { return nil }
+    if positionedWords.allSatisfy({ $0.length == 1 }) {
+      return (nil, spaceOrigin, last.y, last.em, last.pattern)
+    }
+    return (nil, spaceOrigin, last.y, last.em, positionedWords.map(\.pattern).joined(separator: "( ?)"))
+  }
+
+  // PDFKit divides a missing space between adjacent selections. Require
+  // the exact text and a selection edge at the measured midpoint.
+  private func confirmedGap(_ prior: ProseGap, before letter: String, bytes: [UInt8], at matrix: Matrix, em: CGFloat) -> Bool {
+    guard abs(em - prior.em) < em * 0.01, abs(matrix.y - prior.y) < em * 0.01,
+          let width = advance([bytes[0]], adjustment: 0), let transform = style.transform, sameOffsets
+    else { return false }
+    let gap = (matrix.x - prior.end) / em
+    guard (0.125...0.55).contains(gap) else { return false }
+    if let expected = prior.expected, abs(expected - gap) >= 0.01 { return false }
+    let word = bytes.count >= 3 && letter.first?.isASCII == true &&
+      bytes[1...2].allSatisfy { (97...122).contains($0) }
+    let suffix = word ? "(?=" + String(decoding: bytes[1...2], as: UTF8.self) + ")" : ""
+    guard let regex = try? NSRegularExpression(pattern: prior.pattern + letter + suffix) else { return false }
+    let matches = regex.matches(in: text as String, range: NSRange(location: 0, length: text.length))
+    guard matches.count <= 16 else { return false }
+    let placed = matches.filter { match in
+      let glyph = NSRange(location: NSMaxRange(match.range) - 1, length: 1)
+      guard let box = page.selection(for: glyph)?.bounds(for: page).applying(transform.inverted()) else { return false }
+      return box.minY <= matrix.y && matrix.y <= box.maxY &&
+        abs(box.minX - (prior.end + matrix.x) / 2) < em * 0.025 &&
+        abs(box.maxX - (matrix.x + em * (width - style.spacing / style.size))) < em * 0.25
+    }
+    guard placed.count == 1, let match = placed.first else { return false }
+    let offset = NSMaxRange(match.range) - 1
+    let prefix = text.substring(with: match.range).dropLast()
+    guard let last = prefix.last, last.isLetter || last.isNumber || ".,)]".contains(last) else { return false }
+    let lower = prefix.filter { $0.isASCII && $0.isLowercase }.count
+    guard lower >= 4 || (prior.expected == nil && (word || lower >= 3)) else { return false }
+    for i in 1..<match.numberOfRanges where match.range(at: i).length == 0 {
+      corrections[match.range(at: i).location] = " "
+    }
+    corrections[offset] = " "
+    return true
+  }
+
+  private func positionedPattern(_ bytes: [UInt8], _ breaks: Set<Int>) -> String? {
+    let codes = differences
+    var word = ""
+    for (index, byte) in bytes.enumerated() {
+      if breaks.contains(index) { word += "( ?)" }
+      if let glyph = codes[byte] { word += Self.pattern(for: glyph) }
+      else if (33...126).contains(byte) { word += Self.pattern(for: String(UnicodeScalar(byte))) }
+      else { return nil }
+    }
+    return word
   }
 
   // Compare the next horizontal text origin with the end of the prior
@@ -509,32 +614,72 @@ final class PdfSpacing {
       }
       origins.append(origin)
     }
+    // Check the first glyph across a tag even if tracking or a following
+    // symbol prevents measuring the rest of this new text object.
+    if let prior = proseGap, prior.expected == nil, let matrix, matrix.scale == matrix.vertical,
+       style.horizontalScale == 100, size > 0, let font = style.font, let byte = bytes.first {
+      let ascii = byte < 128 ? String(UnicodeScalar(byte)) : nil
+      if let mapped = differences[byte] ?? greekLetters[font]?[byte] ?? ascii,
+         mapped.count == 1, mapped.first?.isLetter == true {
+        _ = confirmedGap(prior, before: mapped, bytes: bytes, at: matrix, em: matrix.scale * size)
+      }
+      proseGap = nil
+    }
+    // Negative Tc can kern a two-letter word. The last Tc advances
+    // the pen after its final glyph, beyond the measured word width.
+    let kernedPair = spaceOrigin != nil && bytes.count == 2 && adjustment == 0 &&
+      style.spacing <= -0.05 * size && style.spacing >= -0.10 * size &&
+      ((65...90).contains(bytes[0]) || (97...122).contains(bytes[0])) && (97...122).contains(bytes[1])
     guard let matrix, matrix.scale == matrix.vertical, size > 0,
-          style.horizontalScale == 100, abs(style.spacing) < 0.05 * size,
+          style.horizontalScale == 100, abs(style.spacing) < 0.05 * size || kernedPair,
           !bytes.isEmpty, bytes.count <= 48, breaks.count * 2 < bytes.count
     else { finishWords(); return }
     let codes = differences
-    // A publisher can draw a literal space in its own font. The next
-    // origin still has to confirm the gap between the two words.
-    if bytes == [32], codes[32] == nil { return }
-    var word = ""
-    // A positioned array can itself contain several words. Keep the
-    // entire matching context on both sides of the matrix change.
-    for (index, byte) in bytes.enumerated() {
-      if breaks.contains(index) { word += "( ?)" }
-      if let glyph = codes[byte] { word += Self.pattern(for: glyph) }
-      else if (33...126).contains(byte) { word += Self.pattern(for: String(UnicodeScalar(byte))) }
-      else { finishWords(); return }
+    // A separately drawn space can overlap the following word. Its
+    // origin, unlike its nominal width, marks the end of the last glyph
+    // even when the final character advance includes tracking.
+    if bytes == [32], codes[32] == nil {
+      spaceOrigin = nil
+      proseGap = nil
+      var encoding: UnsafePointer<CChar>?
+      var mapping: CGPDFObjectRef?
+      if let prior = positionedWords.last, let end = prior.end, abs(matrix.y - prior.y) < prior.em * 0.01,
+         abs(matrix.x - end) < prior.em * 0.03, adjustment == 0,
+         let face, CGPDFDictionaryGetName(face, "Encoding", &encoding), let encoding,
+         String(cString: encoding) == "WinAnsiEncoding",
+         !CGPDFDictionaryGetObject(face, "ToUnicode", &mapping) {
+        spaceOrigin = matrix.x
+      }
+      return
     }
     let em = matrix.scale * size
-    if let prior = previous, abs(matrix.y - prior.y) >= em * 0.05 || abs(em - prior.em) >= em * 0.05 ||
-        !(0.15...0.65).contains((matrix.x - prior.end) / em) || positionedWords.count >= 48 {
-      finishWords()
+    var variable: String?
+    if bytes.count == 1, adjustment == 0, style.spacing == 0, let font = style.font,
+       let letter = greekLetters[font]?[bytes[0]], let prior = proseGap ?? drawnSpace,
+       confirmedGap(prior, before: letter, bytes: bytes, at: matrix, em: em) {
+      variable = letter
     }
-    positionedWords.append((word, bytes.count))
-    guard let advance = advance(bytes, adjustment: adjustment)
-    else { previous = nil; finishWords(); return }
-    previous = (previous?.start ?? matrix.x, matrix.x + advance * em, matrix.y, em)
+    proseGap = nil
+    defer { spaceOrigin = nil }
+    // A positioned array can itself contain several words. Keep the
+    // entire matching context on both sides of the matrix change.
+    guard let word = variable ?? positionedPattern(bytes, breaks) else { finishWords(); return }
+    var narrow = false
+    if let prior = positionedWords.last, let end = prior.end {
+      let gap = (matrix.x - end) / em
+      narrow = gap < 0.15 && spaceOrigin.map { (matrix.x - $0) / em >= 0.125 } == true
+      if abs(matrix.y - prior.y) >= em * 0.05 || abs(em - prior.em) >= em * 0.05 ||
+          (!narrow && !(0.15...0.65).contains(gap)) || positionedWords.count >= 48 {
+        finishWords()
+        narrow = false
+      }
+    }
+    let end = advance(bytes, adjustment: adjustment).map {
+      matrix.x + ($0 - (kernedPair ? style.spacing / size : 0)) * em
+    }
+    positionedWords.append(PositionedWord(pattern: word, length: bytes.count, x: matrix.x, end: end,
+                                           y: matrix.y, em: em, narrow: narrow))
+    if end == nil { finishWords() }
   }
 
   private func advance(_ bytes: [UInt8], adjustment: CGFloat) -> CGFloat? {
@@ -585,6 +730,8 @@ final class PdfSpacing {
     var tight: [Int: CGFloat] = [:]
     var firstColumn: Int?
     var wordGap: CGFloat = 0
+    var smallestGap = CGFloat.infinity
+    var largestGap: CGFloat = 0
     var adjustment: CGFloat = 0
     var compensated = 0
     for i in 0..<count {
@@ -613,6 +760,8 @@ final class PdfSpacing {
           }
           if gap > 0.15 {
             wordGap = gap
+            smallestGap = min(smallestGap, gap)
+            largestGap = max(largestGap, gap)
             breaks.insert(bytes.count)
           }
           else if gap >= 0.105 && adjustment < -0.10 {
@@ -642,6 +791,20 @@ final class PdfSpacing {
     let origin = matrix
     positioned(bytes, adjustment: totalAdjustment, breaks: breaks, firstColumn: firstColumn)
     complete = true
+    if let word = positionedWords.last, let end = word.end, bytes.count >= 6, (0.18...0.55).contains(wordGap),
+       largestGap - smallestGap < 0.01, abs(spacing) < size * 0.01, adjustment == 0 {
+      proseGap = (wordGap, end, word.y, word.em, word.pattern)
+    } else if let origin, origin.scale == origin.vertical, style.horizontalScale == 100,
+              (0.18...0.55).contains(spacing / size), (5...48).contains(bytes.count),
+              compensated + breaks.count == bytes.count - 1, adjustment == 0,
+              breaks.count <= 1, breaks.isEmpty || abs(wordGap - spacing / size) < 0.01,
+              let pattern = positionedPattern(bytes, breaks),
+              let width = advance(bytes, adjustment: totalAdjustment) {
+      // The final Tc is the word gap when TJ cancels it inside the word.
+      let em = origin.scale * size
+      proseGap = (spacing / size, origin.x + (width - spacing / size) * em,
+                  origin.y, em, pattern)
+    }
     // A single unadjusted string can use uniform letter spacing for
     // emphasis. Its internal gaps provide no word-boundary evidence.
     guard count >= 3 else { return }
