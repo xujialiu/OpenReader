@@ -301,13 +301,35 @@ export function readingOrder(lines: Line[], width: number, table?: Set<Line>): L
     }
   }
   const ordered = orderColumns(joined, width, table);
-  if (!fragments.size) return ordered;
-  return ordered.flatMap(line => {
+  const result = !fragments.size ? ordered : ordered.flatMap(line => {
     const parts = fragments.get(line);
     if (!parts) return [line];
     for (const part of parts) part.column = line.column;
     return parts;
   });
+  // Taller inline selections can sort after their own word end. A
+  // detached label beside a narrow inset can cause the same inversion.
+  for (let i = 0; i + 2 < result.length; i++) {
+    const end = result[i];
+    if (!end.height || !/\p{L}{2}[-‐]$/u.test(end.text) || table?.has(end)) continue;
+    let j = i + 1;
+    while (j < result.length && result[j].x + result[j].width <= end.x + 1 &&
+        (result[j].column === end.column || result[j].column === 'full') && !table?.has(result[j])) j++;
+    const next = result[j];
+    if (!next || j === i + 1 || (next.column !== end.column && next.column !== 'full') || !/^\p{Ll}/u.test(next.text) ||
+        Math.abs(next.x + next.width - end.x - end.width) > end.height ||
+        next.y - end.y < end.height * 0.5 || next.y - end.y > end.height * 1.8) continue;
+    const between = result.slice(i + 1, j);
+    const inline = between.every(l => Math.abs(middle(l) - middle(end)) < end.height * 0.5);
+    const label = between.length === 1 && between[0].height < end.height && between[0].width < end.width &&
+      Math.abs(between[0].y - next.y) < end.height * 0.4 && Math.abs(end.x - next.x) < end.height * 0.5;
+    if (inline || label) {
+      end.column = next.column;
+      result.splice(i, j - i, ...between, end);
+      i = j - 1;
+    }
+  }
+  return result;
 }
 
 const FIGURE = /^fig(?:ure)?\.?\s*\d/iu;

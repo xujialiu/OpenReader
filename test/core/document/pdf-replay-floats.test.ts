@@ -99,3 +99,39 @@ it('keeps small chart labels out of a word beside the chart (#717)', () => {
   expect(text).not.toContain('Rise');
   expect(selectionOrder(data)[0]).toHaveLength(rows.length);
 });
+
+it('keeps an isolated smaller label beside a text inset from breaking a wrapped word (#717)', () => {
+  const data = paper([
+    ['The crew made a note about the temperature.', 72, 603, 228, 8],
+    ['They inspected the', 192, 615, 108, 8],
+    ['falling temper-', 192, 626, 108, 8],
+    ['Date of survey', 72, 638, 75, 7],
+    ['ature that morning.', 192, 638, 108, 8],
+    ['It was still cold.', 192, 649, 108, 8],
+    ['Everyone wore gloves.', 72, 660, 228, 8],
+    ['The next column.', 312, 603, 228, 8],
+    ['Another survey.', 312, 615, 228, 8],
+    ['The final result.', 312, 626, 228, 8],
+    ['More figures.', 312, 638, 228, 8],
+    ['A brief account.', 312, 649, 228, 8],
+    ['The end.', 312, 660, 228, 8],
+  ]);
+  const starts = selectionOrder(data)[0].map(r => r.start);
+  expect(starts.indexOf(data.pages[0].lines[4].start)).toBe(starts.indexOf(data.pages[0].lines[2].start) + 1);
+  expect(buildPdfLayout(data).blocks.map(b => b.text).join(' ')).toContain('falling temperature');
+});
+
+it('keeps an enlarged left fragment before the word end on its baseline (#717)', () => {
+  const data = paper([
+    ['The temperature rose.', 141, 90, 193, 10],
+    ['After', 141, 106, 32, 37],
+    ['a further rise in temper-', 180, 113, 154, 18],
+    ['ature the snow melted.', 141, 126, 193, 10],
+    ['We left.', 141, 138, 75, 10],
+    ['A different observation.', 347, 90, 193, 9],
+    ['The second day.', 347, 114, 193, 9],
+    ['The light returned.', 347, 126, 193, 9],
+  ]);
+  expect(selectionOrder(data)[0].map(r => r.start)).toEqual(data.pages[0].lines.map(l => l.start));
+  expect(buildPdfLayout(data).blocks.map(b => b.text).join(' ')).toContain('rise in temperature');
+});
