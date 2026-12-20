@@ -75,4 +75,16 @@ describe.runIf(process.platform === 'darwin')('inline PDF footnotes', () => {
       row(440, '(Grass\\)) Tj /F 8 Tf 4 Ts (4 ) Tj 0 Ts /F 12 Tf (grows.) Tj'), [link(440)]);
     check(afterBracket, 'Grass)4 grows.', 'Grass) grows.', '4');
   });
+
+  it('requires a matching lower note for a raised digit after a mixed-case name (#727)', () => {
+    const body = 'BT /F 12 Tf 20 440 Td (ABay) Tj /F 7 Tf 4 Ts (3) Tj 0 Ts /F 12 Tf ( has birds.) Tj ET ' +
+      'BT /F 12 Tf 20 400 Td (Area m) Tj /F 7 Tf 4 Ts (3) Tj 0 Ts /F 12 Tf ( per box.) Tj ET ' +
+      'BT /F 12 Tf 20 360 Td (ABay3 has fish.) Tj ET ' +
+      'BT /F 12 Tf 20 320 Td (AShip) Tj /F 7 Tf 4 Ts (8) Tj 0 Ts /F 12 Tf ( is ready.) Tj ET ';
+    const note = 'BT /F 9 Tf 20 45 Td (3. A small harbour.) Tj ET';
+    check(extract(body + note), 'ABay3 has birds.', 'ABay has birds.', '3');
+    for (const text of [body, body + note.replace('3.', '4.'), body + note.replace('20 45', '20 280')]) {
+      expect(extract(text).pages[0].lines.flatMap(line => line.citations ?? [])).toEqual([]);
+    }
+  });
 });

@@ -197,6 +197,9 @@ enum ReaderPdfSource {
   private static let inlineNote = try! NSRegularExpression(
     pattern: #"(?:[a-z]{3}|[a-z]{2}\))([1-9]\d{0,2})(?=[a-z]{2}|[\s,.;:])"#
   )
+  private static let mixedCaseNote = try! NSRegularExpression(
+    pattern: #"\b[A-Z][A-Za-z]*[A-Z][a-z]{2,3}([1-9]\d{0,2})(?= +[a-z]{2})"#
+  )
 
   // Some typesetters link just the insertion point before a footnote.
   // PDFKit resolves the destination to a page, losing its original name.
@@ -331,12 +334,17 @@ enum ReaderPdfSource {
         citations.append(Citation(start: match.range.location, end: NSMaxRange(match.range)))
       }
       let inline = links.isEmpty ? [] : inlineNote.matches(in: text, range: span)
-      for match in unlinked.matches(in: text, range: span) + beforeCapital.matches(in: text, range: span) + inline {
+      let mixed = mixedCaseNote.matches(in: text, range: span)
+      for match in unlinked.matches(in: text, range: span) + beforeCapital.matches(in: text, range: span) + inline + mixed {
         let digits = match.range(at: 1)
         guard !citations.contains(where: { $0.start <= digits.location && $0.end > digits.location }),
               match.regularExpression !== inlineNote || linkedNote(digits),
               let styled, raised(digits, in: styled) else { continue }
-        if match.regularExpression === beforeCapital || match.regularExpression === inlineNote {
+        if match.regularExpression === mixedCaseNote {
+          let label = (text as NSString).substring(with: digits)
+          guard hasNote(label, below: line, among: result, text: text, height: crop.size.height) else { continue }
+        }
+        if match.regularExpression !== unlinked {
           // A space following the marker can still carry its raised font.
           let end = NSMaxRange(digits)
           let following = (text as NSString).rangeOfCharacter(from: .whitespacesAndNewlines.inverted,
@@ -363,9 +371,14 @@ enum ReaderPdfSource {
         abs(marker.x - line.bounds.maxX) < line.height * 0.15 &&
         sentenceEnd.firstMatch(in: text, range: NSRange(location: line.start, length: line.end - line.start)) != nil
     }) else { return false }
-    return lines.contains { note in
+    return hasNote(label, below: body, among: lines, text: text, height: height, minimum: marker.height)
+  }
+
+  private static func hasNote(_ label: String, below body: Line, among lines: [Line],
+                              text: String, height: CGFloat, minimum: CGFloat = 0) -> Bool {
+    lines.contains { note in
       guard note.y > max(height * 0.78, body.bounds.maxY), note.height < body.height * 0.95,
-            note.height >= marker.height else { return false }
+            note.height >= minimum else { return false }
       let prefix = (text as NSString).substring(with: NSRange(location: note.start, length: min(5, note.end - note.start)))
       return prefix == label + "." || prefix.hasPrefix(label + ". ")
     }
