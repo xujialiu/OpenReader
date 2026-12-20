@@ -312,6 +312,27 @@ export function readingOrder(lines: Line[], width: number, table?: Set<Line>): L
 
 const FIGURE = /^fig(?:ure)?\.?\s*\d/iu;
 
+// A single caption can run across two columns. A split word and
+// matching first and last baselines establish the whole caption band.
+function pairedCaption(lines: Line[], start: number, width: number) {
+  const first = lines[start], next = lines[start + 1];
+  if (!next || first.x > width * 0.2 || first.width < width * 0.3 || first.x + first.width > next.x ||
+      next.x < width * 0.45 || next.width < width * 0.3 || !/^\p{Ll}/u.test(next.text) ||
+      Math.abs(middle(first) - middle(next)) > first.height * 0.4) return;
+  const left = [first], right = [next];
+  let end = start + 2;
+  for (; end < lines.length; end++) {
+    const line = lines[end];
+    if (middle(line) - middle(lines[end - 1]) > first.height * 1.7 || FIGURE.test(line.text)) break;
+    if (line.x >= next.x - first.height) right.push(line);
+    else if (line.x + line.width <= next.x) left.push(line);
+    else return;
+  }
+  if (left.length < 2 || right.length < 2 || !/\p{L}[-‐]$/u.test(left.at(-1)!.text) ||
+      Math.abs(middle(left.at(-1)!) - middle(right.at(-1)!)) > first.height * 0.5) return;
+  return { end, columns: [left, right] };
+}
+
 // Three plots may have a narrower gap between their captions than
 // ordinary text columns. Use the labels themselves as the margins,
 // stopping at a gap, a spanning line or the next caption.
@@ -342,11 +363,11 @@ function orderColumns(lines: Line[], width: number, table?: Set<Line>): Line[] {
   const sections: Line[][] = [];
   for (const [i, line] of lines.entries()) {
     if (i < start || !FIGURE.test(line.text)) continue;
-    const strip = captionStrip(lines, i, width);
+    const strip = captionStrip(lines, i, width) ?? pairedCaption(lines, i, width);
     if (!strip) continue;
     sections.push(orderSections(lines.slice(start, i), width, table));
     for (const [j, column] of strip.columns.entries()) {
-      for (const part of column) part.column = j === 0 ? 'left' : j === 1 ? 'middle' : 'right';
+      for (const part of column) part.column = j === 0 ? 'left' : j === strip.columns.length - 1 ? 'right' : 'middle';
       sections.push(column);
     }
     start = strip.end;

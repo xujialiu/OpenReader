@@ -31,3 +31,29 @@ it('keeps inline arrays and the next sentence but omits a standalone equation an
   expect(pdfHit(layout, 0, data.pages[0].lines[2].start)).not.toBeNull();
   expect(selectionOrder(data)[0]).toHaveLength(5);
 });
+
+it('finishes both sides of one figure caption before the body resumes (#716)', () => {
+  const data = paper([
+    ['Fig. 2. The old road crosses', 51, 520, 238],
+    ['a small stream near the water-', 51, 530, 238],
+    ['fall before reaching the mill', 306, 520, 238],
+    ['where the', 306, 530, 59], ['trail ends.', 383, 530, 81],
+    ['A second survey began.', 51, 562, 238],
+    ['We used the same map.', 51, 575, 238],
+    ['The weather was fair.', 306, 562, 238],
+    ['All crossings were safe.', 306, 575, 238],
+  ]);
+  const layout = buildPdfLayout(data);
+  expect(layout.blocks.map(b => b.text).join(' ')).toContain('waterfall before reaching the mill where the trail ends.');
+  expect(selectionOrder(data)[0].map(r => r.start)).toEqual(data.pages[0].lines.map(l => l.start));
+});
+
+it('keeps independently labelled figures separate', () => {
+  const data = paper([
+    ['Fig. 2. Western trail', 51, 520, 238], ['at high tide.', 51, 530, 238],
+    ['Fig. 3. Eastern trail', 306, 520, 238], ['at sunset.', 306, 530, 238],
+  ]);
+  expect(buildPdfLayout(data).blocks.map(b => b.text)).toEqual([
+    'Fig. 2. Western trail at high tide.', 'Fig. 3. Eastern trail at sunset.',
+  ]);
+});
