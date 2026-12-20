@@ -76,9 +76,9 @@ describe('Running matter in books (#642)', () => {
   });
 
   it('recognises the divider attached to a page count between columns', () => {
-    const p = page(1, ['| 3of28', 320, 20, 49, 15], ['We saw 3 of 28 examples.', 45, 90, 210]);
+    const p = page(1, ['| 3of28', 320, 20, 49, 15], ['|x|', 45, 50, 14], ['We saw 3 of 28 examples.', 45, 90, 210]);
     expect(buildPdfLayout({ pages: [p], outline: [] }).blocks.map(b => b.text)).toEqual([
-      'We saw 3 of 28 examples.',
+      '|x|', 'We saw 3 of 28 examples.',
     ]);
   });
 
