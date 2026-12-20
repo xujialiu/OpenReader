@@ -1,6 +1,8 @@
+import { setImmediate } from 'node:timers/promises';
 import { describe, expect, it, vi } from 'vitest';
 import { SynthesisError } from '../../src/core/providers/errors';
 import type { DownloadTask, NarrationPlan } from '../../src/offline/model';
+import { resumeAll } from '../../src/offline/pausing';
 import { createScheduler, type SchedulerDeps } from '../../src/offline/scheduler';
 
 function fixture(over: Partial<SchedulerDeps> = {}) {
@@ -15,6 +17,63 @@ function fixture(over: Partial<SchedulerDeps> = {}) {
     connected: () => true, allowed: () => true, exists: (_, text) => saved.has(text), fetch, wait: async () => {}, ...over };
   return { task, tasks, plan, saved, fetch, changed, completed, deps, scheduler: createScheduler(deps) };
 }
+
+describe('mixed failures while a Download loses connectivity (#617)', () => {
+  async function pendingPair() {
+    let online = true;
+    const f = fixture({ concurrency: () => 2, connected: () => online });
+    f.task.chapters.push('two');
+    f.plan.chapters.push({ id: 'two', title: 'Two', depth: 0, parent: null, texts: ['Two.'], prepared: true });
+    const first = Promise.withResolvers<void>(), second = Promise.withResolvers<void>();
+    f.fetch.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const pass = f.scheduler.run();
+    await setImmediate();
+    expect(f.fetch).toHaveBeenCalledTimes(2);
+    online = false;
+    await f.scheduler.run();
+    return { ...f, first, second, pass, reconnect() {
+      online = true;
+      if (f.task.state === 'waiting') f.task.state = 'queued';
+      return f.scheduler.run();
+    } };
+  }
+
+  it.each([
+    ['rate-limit', 'auth'], ['unknown', 'write'], ['auth', 'rate-limit'], ['write', 'unknown'],
+    ['network', 'auth'],
+  ] as const)('keeps the blocker after %s then %s, including early reconnect', async (a, b) => {
+    const refusal = (kind: typeof a | typeof b) => kind === 'write' ? new Error('Disk full') : new SynthesisError(kind);
+    for (const early of [false, true]) {
+      const f = await pendingPair();
+      f.first.reject(refusal(a));
+      await setImmediate();
+      if (early) await f.reconnect();
+      f.second.reject(refusal(b));
+      await f.pass;
+      if (!early) await f.reconnect();
+      expect(f.fetch).toHaveBeenCalledTimes(2);
+      expect(f.task).toMatchObject({ state: 'blocked', error: [a, b].includes('auth') ? 'auth' : 'Disk full', writing: [] });
+      resumeAll(f.task);
+      await f.scheduler.run();
+      expect(f.task.state).toBe('done');
+      expect(f.fetch).toHaveBeenCalledTimes(4);
+    }
+  });
+
+  it.each(['pause', 'remove', 'hold'])('checks each remaining blocker after %s during drain', async action => {
+    const f = await pendingPair();
+    f.first.reject(new SynthesisError('auth'));
+    await setImmediate();
+    if (action === 'pause') f.task.paused = ['one'];
+    if (action === 'remove') f.task.chapters = ['two'];
+    if (action === 'hold') f.task.recheckHeld = ['one'];
+    f.second.reject(new Error('Disk full'));
+    await f.pass;
+    await f.reconnect();
+    expect(f.task).toMatchObject({ state: 'blocked', error: 'Disk full', writing: [] });
+    expect(f.fetch).toHaveBeenCalledTimes(2);
+  });
+});
 
 describe('a store failure cannot leave a Download running without a pass (#253)', () => {
   it.each(['initial plan', 'completed chapters', 'window plan'] as const)('blocks and explicitly resumes after a failed %s read', async (where) => {
