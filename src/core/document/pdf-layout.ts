@@ -41,13 +41,13 @@ function titlePair(first: string, second: string) {
   return first + (/[-‐‑]$/u.test(first) ? '' : ' ') + second;
 }
 
-function wrapsTitle(line: Line, next: Line, body: number, titles: Set<string>) {
+function wrapsTitle(line: Line, next: Line, body: number, titles: Set<string>, continuesWord: boolean) {
   const first = headingText(line.text), second = headingText(next.text);
   if (titles.size) {
     const pair = titlePair(first, second);
     if (titles.has(pair) || titles.has(pair.replace(/[‐‑]/gu, '-'))) return true;
   }
-  if (!body || line.height <= body * 1.35 || Math.abs(next.height - line.height) > body * 0.1 ||
+  if (continuesWord || !body || line.height <= body * 1.35 || Math.abs(next.height - line.height) > body * 0.1 ||
       line.byline || next.byline || CAPTION.test(line.text) || CAPTION.test(next.text) ||
       titles.has(first) || titles.has(second) || !endsMidSentence(line.text)) return false;
   const leading = (next.y - line.y) / line.height;
@@ -57,6 +57,31 @@ function wrapsTitle(line: Line, next: Line, body: number, titles: Set<string>) {
   if (centeredOver(line, next, body) && /\b(?:and|of|the|to|for|in|on|with|a)$/iu.test(line.text)) return true;
   return Math.abs(next.x - line.x) < body * 0.3 && line.width > 14 * body &&
     /[a-z]{3}/iu.test(line.text) && (next.width < line.width * 0.8 || continuesSentence(next.text));
+}
+
+// A raised symbol can enlarge a numbered item's first line, sometimes
+// split into two native selections. The next line hangs under the text.
+function hangingItems(lines: Line[], body: number) {
+  const items = new Map<Line, Line['column']>();
+  if (!body) return items;
+  for (const [i, first] of lines.entries()) {
+    if (first.height <= body * 1.35 || !/^\d{1,3}[.)]\s/u.test(first.text) ||
+        first.width < body * 12 || !/[a-z]{3}/u.test(first.text)) continue;
+    let last = first;
+    const part = lines[i + 1];
+    if (part && part.column === first.column && Math.abs(part.y - first.y) < body * 0.3 &&
+        part.x >= first.x + first.width - 1 && part.x - first.x - first.width < body * 1.5 &&
+        continuesSentence(part.text)) last = part;
+    const next = lines[i + (last === first ? 1 : 2)];
+    if (!next || !endsMidSentence(last.text) || !continuesSentence(next.text) ||
+        next.x - first.x < body * 0.6 || next.x - first.x > body * 2.5 ||
+        next.x + next.width > last.x + last.width + body ||
+        next.y - first.y < body * 0.8 || next.y - first.y > body * 1.9 || next.height > body * 1.35) continue;
+    items.set(first, first.column);
+    items.set(last, first.column);
+    items.set(next, first.column);
+  }
+  return items;
 }
 
 // Raised text can extend a PDFKit selection upward without moving the
@@ -503,17 +528,22 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
     const margins = bodyMargins(ordered, body);
     placeCaptions(ordered, previous, pending?.ordered[0]);
     const numbered = numberedHeadings(ordered, titles);
+    const items = hangingItems(ordered, body);
     const destinations: Destination[] = [];
     let nextTitleLine: Line | undefined;
     for (const [index, original] of ordered.entries()) {
       const following = ordered[index + 1];
-      const line = proseBounds(original, previous?.page === page ? previous : undefined, following, body, spellings);
+      const item = items.get(original);
+      const line = item ? { ...original, column: item, height: body } :
+        proseBounds(original, previous?.page === page ? previous : undefined, following, body, spellings);
       // A drop capital encloses the next line vertically. Its bounding
       // box is neither a heading nor the line height for paragraph joins.
       const dropCap = following && body && line.height > body * 2 && line.column === following.column &&
         following.y > line.y && following.y < line.y + line.height && following.x > line.x &&
         Math.abs(line.x + line.width - following.x - following.width) < body;
-      const wrappedTitle = following && wrapsTitle(line, following, body, titles);
+      const after = ordered[index + 2];
+      const wrappedTitle = following && wrapsTitle(line, following, body, titles,
+        !!after && line.height > body * 1.35 && printedWrap(following, after, spellings));
       const inline = inlineTitle(headingText(line.text));
       const number = numbered.starts.get(original);
       const titleContinuation = numbered.continuations.has(original) || (!number && original === nextTitleLine);

@@ -45,6 +45,48 @@ describe('Inflated boxes at a printed word break (#645)', () => {
     const layout = buildPdfLayout({ pages: [data], outline: [{ title: 'house rules', page: 0, depth: 0 }] });
     expect(layout.blocks.at(-1)).toMatchObject({ text: 'house rules', role: 'heading' });
   });
+
+  it('keeps a numbered item with its hanging continuation despite the large type box', () => {
+    const data = page([...body,
+      ['5. Pour the clear liquid into the bottle and wait for the', 164, 172, 290, 19.7],
+      ['colour to change.', 177, 186, 91],
+      ['6. Close the bottle.', 164, 202, 132],
+    ]);
+    const layout = buildPdfLayout({ pages: [data], outline: [] });
+    expect(layout.blocks.at(-2)).toMatchObject({
+      role: 'paragraph', text: '5. Pour the clear liquid into the bottle and wait for the colour to change.',
+    });
+  });
+
+  it('keeps separate selections on the same printed baseline inside the list item', () => {
+    const data = page([...body,
+      ['1. Mix the grains and leave them to rest in the', 164, 172, 244, 18],
+      ['dry bowl', 418, 172, 35, 18],
+      ['overnight.', 177, 185, 100],
+      ['2. Stir the mixture until the grains are completely coated.', 164, 201, 290],
+    ]);
+    const layout = buildPdfLayout({ pages: [data], outline: [] });
+    expect(selectionOrder(layout.source)[0].slice(-4).map(r => r.start)).toEqual(data.lines.slice(-4).map(l => l.start));
+    expect(layout.blocks.at(-2)).toMatchObject({
+      role: 'paragraph', text: '1. Mix the grains and leave them to rest in the dry bowl overnight.',
+    });
+  });
+
+  it('does not join an actual numbered title to its lower-case subtitle', () => {
+    const data = page([...body, ['7. Winter days', 46, 170, 210, 17], ['a field diary', 56, 185, 80]]);
+    const layout = buildPdfLayout({ pages: [data], outline: [{ title: '7. Winter days', page: 0, depth: 0 }] });
+    expect(layout.blocks.at(-2)).toMatchObject({ role: 'heading', text: '7. Winter days' });
+  });
+
+  it('keeps two tall lines ending with a word break out of a display title', () => {
+    const data = page([...body,
+      ['They were still on the open sea when', 46, 156, 244, 13],
+      ['they caught sight of the distant light-', 46, 168, 182, 13],
+      ['house above the cliff.', 46, 181, 155, 9],
+    ]);
+    const layout = buildPdfLayout({ pages: [data], outline: [] });
+    expect(layout.blocks.at(-1)?.text).toContain('the distant lighthouse above');
+  });
 });
 
 describe('Printed words across an inferred column change (#701)', () => {
