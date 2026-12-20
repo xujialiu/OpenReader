@@ -307,4 +307,22 @@ if CommandLine.arguments.count > 2 {
     const visible = fixture(500);
     expect(selectionText(visible, selectionOrder(visible)[0])).toContain('Ship afloat. Printed caption at the top');
   });
+
+  it('marks a detached raised number only next to prose with a matching note (#683)', () => {
+    writePage('BT /F 10 Tf 76 402 Td (Ship afloat.) Tj ET BT /F 6 Tf 148 409 Td (1) Tj ET ' +
+      'BT /F 10 Tf 76 350 Td (The forecast.) Tj ET BT /F 6 Tf 154 357 Td (2) Tj ET ' +
+      'BT /F 10 Tf 76 300 Td (Area 20 cm) Tj ET BT /F 6 Tf 136 307 Td (1) Tj ET ' +
+      'BT /F 10 Tf 76 250 Td (Time elapsed.) Tj ET BT /F 6 Tf 180 250 Td (1) Tj ET ' +
+      'BT /F 8 Tf 76 75 Td (1. The note.) Tj ET', fonts, '<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>');
+    const source = extract();
+    const page = source.pages[0];
+    const marker = page.lines.find(l => l.x === 148)!;
+    expect(marker).toBeDefined();
+    const { start, end } = marker;
+    expect(page.lines.flatMap(l => l.citations ?? [])).toEqual([{ start, end }]);
+    expect(selectionText(source, [{ page: 0, start, end }])).toBe('1');
+    const layout = buildPdfLayout(source);
+    expect(layout.runs.flat().some(r => r.start <= start && r.end > start)).toBe(false);
+    expect(layout.blocks.map(b => b.text).join(' ')).toContain('Ship afloat.');
+  });
 });

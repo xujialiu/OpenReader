@@ -154,6 +154,7 @@ enum ReaderPdfSource {
     pattern: #"(?:(?:\p{L}{2}|\))[.,;:] ?)([1-9]\d{0,2}(?:,[1-9]\d{0,2})*\p{L}[1-9]\d{0,2}(?:[,\p{L}][1-9]\d{0,2})*)(?=$|[\s,;:.)])"#
   )
   private static let number = try! NSRegularExpression(pattern: #"\d+"#)
+  private static let sentenceEnd = try! NSRegularExpression(pattern: #"\p{L}{2}[.!?]$"#)
   private static let beforeCapital = try! NSRegularExpression(pattern: #"(?:\p{L}{2}|\))[.!?]([1-9]\d{0,2})(?=[A-Z])"#)
 
   // PDFKit can give every character on the line the same box. For unlinked
@@ -222,6 +223,11 @@ enum ReaderPdfSource {
     for (i, line) in result.enumerated() {
       let span = NSRange(location: line.start, length: line.end - line.start)
       var citations: [Citation] = []
+      if span.length <= 3, number.firstMatch(in: text, range: span)?.range == span,
+         detachedMarker(line, among: result, text: text, height: crop.size.height) {
+        result[i].citations = [Citation(start: line.start, end: line.end)]
+        continue
+      }
       // A font may decode a range dash as a letter. Require independent
       // raised links on every number and check the separator's type too.
       if links.count >= 2 {
@@ -253,6 +259,25 @@ enum ReaderPdfSource {
       if !citations.isEmpty { result[i].citations = citations }
     }
     return result
+  }
+
+  // A superscript can be a separate PDFKit line with no baseline offset.
+  // Require punctuation on the adjoining prose and a matching note below.
+  private static func detachedMarker(_ marker: Line, among lines: [Line], text: String, height: CGFloat) -> Bool {
+    let label = (text as NSString).substring(with: NSRange(location: marker.start, length: marker.end - marker.start))
+    guard !label.hasPrefix("0"), let body = lines.first(where: { line in
+      let adjacent = abs(line.end - marker.start) <= 2 || abs(marker.end - line.start) <= 2
+      return adjacent && marker.height < line.height * 0.8 &&
+        marker.y < line.y && marker.bounds.maxY > line.y &&
+        abs(marker.x - line.bounds.maxX) < line.height * 0.15 &&
+        sentenceEnd.firstMatch(in: text, range: NSRange(location: line.start, length: line.end - line.start)) != nil
+    }) else { return false }
+    return lines.contains { note in
+      guard note.y > max(height * 0.78, body.bounds.maxY), note.height < body.height * 0.95,
+            note.height >= marker.height else { return false }
+      let prefix = (text as NSString).substring(with: NSRange(location: note.start, length: min(5, note.end - note.start)))
+      return prefix == label + "." || prefix.hasPrefix(label + ". ")
+    }
   }
 
   // An embedded figure can paint an entire earlier page through a small
