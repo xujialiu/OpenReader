@@ -60,3 +60,17 @@ it('holds the last word for a timing without a source range', () => {
   expect(latest().word).toEqual([{ page: 0, start: 0, end: 3 }]);
   reader.detach();
 });
+
+it('moves an active PDF cue when Line Position changes and leaves Browsing alone', () => {
+  const { reader, cue, latest, command } = mounted();
+  reader.send({ ...cue, words: null });
+  reader.send({ kind: 'following', linePosition: 0.8, scrolling: 'line' });
+  expect(latest()).toMatchObject({ kind: 'paint', follow: true, linePosition: 0.8 });
+  reader.event({ kind: 'browse' });
+  const count = command.mock.calls.length;
+  reader.send({ kind: 'following', linePosition: 0.2, scrolling: 'line' });
+  expect(command.mock.calls).toHaveLength(count);
+  reader.send({ kind: 'return' });
+  expect(latest()).toMatchObject({ kind: 'paint', follow: true, linePosition: 0.2 });
+  reader.detach();
+});

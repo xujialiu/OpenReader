@@ -76,6 +76,7 @@ export class PdfReader {
   private openingBrowse = false;
   private top = 0;
   private bottom = 0;
+  private openBottom?: number;
   private linePosition = 0.5;
   private sequence = 0;
   private doubleTap = false;
@@ -191,7 +192,7 @@ export class PdfReader {
 
   setColours(colours: HighlightColours) {
     this.colours = colours;
-    if (this.sentence.length) this.paint(false);
+    if (this.sentence.length) this.paint();
   }
 
   private paint(follow = this.following && !this.openingBrowse) {
@@ -263,12 +264,19 @@ export class PdfReader {
       case 'doubleTap': this.doubleTap = m.on; break;
       case 'return': this.follow(true); this.paint(); break;
       case 'followOnly': this.command({ kind: 'lock', locked: m.on }); break;
-      case 'following': this.linePosition = m.linePosition; break;
+      case 'following':
+        if (this.linePosition !== m.linePosition) {
+          this.linePosition = m.linePosition;
+          if (this.following && this.sentence.length) this.paint();
+        }
+        break;
       case 'inset':
       case 'bar':
-        if (m.kind === 'inset') this.bottom = Math.max(m.bottomPx, m.openPx);
-        else this.top = m.reservedPx;
-        this.command({ kind: 'insets', top: this.top, bottom: this.bottom });
+        if (m.kind === 'inset') {
+          this.bottom = Math.max(m.bottomPx, m.openPx);
+          this.openBottom = m.openPx || undefined;
+        } else this.top = m.reservedPx;
+        this.command({ kind: 'insets', top: this.top, bottom: this.bottom, openBottom: this.openBottom });
         break;
       case 'contentsPlace':
         this.contentsRequest = m.request;
