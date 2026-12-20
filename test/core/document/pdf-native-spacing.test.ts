@@ -333,4 +333,14 @@ if CommandLine.arguments.count > 2 {
     expect(edits('“Newpaths.”“Next.”')).toEqual([{ at: 4, text: ' ' }, { at: 11, text: ' ' }]);
     expect(edits('“Newpaths.””Next.”')).toEqual([]);
   });
+
+  it('keeps an unspaced label separate from a positioned phrase at another location (#664)', () => {
+    const font = '<< /Type /Font /Subtype /Type1 /BaseFont /Courier /FirstChar 65 /LastChar 122 /Widths [' +
+      '600 '.repeat(58) + '] >>';
+    writePage('q 10 0 0 10 20 240 cm BT /F 1 Tf 0 0 Td (Red) Tj 1.965 0 Td (pine) Tj ' +
+      '2.565 0 Td (cone) Tj ET Q BT /F 10 Tf 20 200 Td (Redpinecone) Tj ET', fonts, font);
+    const source = extract();
+    const lines = [...source.pages[0].lines].sort((a, b) => a.y - b.y);
+    expect(lines.map(l => selectionText(source, [{ ...l, page: 0 }]))).toEqual(['Red pine cone', 'Redpinecone']);
+  });
 });

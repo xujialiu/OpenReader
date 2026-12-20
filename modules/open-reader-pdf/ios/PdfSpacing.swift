@@ -42,13 +42,14 @@ final class PdfSpacing {
   private typealias Matrix = (x: CGFloat, y: CGFloat, scale: CGFloat, vertical: CGFloat)
   private var lineMatrix: Matrix?
   private var matrix: Matrix?
-  private var previous: (end: CGFloat, y: CGFloat, em: CGFloat)?
+  private var previous: (start: CGFloat, end: CGFloat, y: CGFloat, em: CGFloat)?
   private var positionedWords: [(pattern: String, length: Int)] = []
   private var corrections: [Int: String] = [:]
   private var clip: CGRect?
   private var origins: [Origin] = []
   private let text: NSString
   private let page: PDFPage
+  private lazy var sameOffsets = page.string?.utf16.elementsEqual((text as String).utf16) == true
   private let stream: CGPDFContentStreamRef
   private let table: CGPDFOperatorTableRef
   private var visited: Set<CGPDFStreamRef> = []
@@ -371,13 +372,15 @@ final class PdfSpacing {
     }
   }
 
-  private func applyGaps(_ pattern: String, compactLength: Int, locate: ((NSRange) -> Bool)? = nil) {
+  private func applyGaps(_ pattern: String, compactLength: Int, useLineContext: Bool = true,
+                         locate: (NSRange) -> Bool) {
     guard let regex = try? NSRegularExpression(pattern: pattern) else { return }
     var matches = regex.matches(in: text as String, range: NSRange(location: 0, length: text.length))
     if matches.count > 1 {
-      guard let locate, matches.count <= 16 else { return }
+      guard matches.count <= 16 else { return }
       let placed = matches.filter { locate($0.range) }
-      if !placed.isEmpty { matches = placed }
+      if !placed.isEmpty || !useLineContext { matches = placed }
+      if !useLineContext && matches.count != 1 { return }
     }
     // The same words can occur inside a long line and again as a
     // separate line. Require full-line context or one still-joined prefix.
@@ -410,7 +413,10 @@ final class PdfSpacing {
     let length = positionedWords.reduce(0) { $0 + $1.length }
     guard length >= 8, positionedWords.filter({ $0.length >= 2 }).count >= 2 else { return }
     let pattern = positionedWords.map(\.pattern).joined(separator: "( ?)")
-    applyGaps(pattern, compactLength: length)
+    applyGaps(pattern, compactLength: length, useLineContext: false) { range in
+      guard let previous else { return false }
+      return located(range, left: previous.start, right: previous.end, baseline: previous.y, em: previous.em)
+    }
   }
 
   // Compare the next horizontal text origin with the end of the prior
@@ -453,8 +459,8 @@ final class PdfSpacing {
     }
     positionedWords.append((word, bytes.count))
     guard let advance = advance(bytes, adjustment: adjustment)
-    else { finishWords(); return }
-    previous = (matrix.x + advance * em, matrix.y, em)
+    else { previous = nil; finishWords(); return }
+    previous = (previous?.start ?? matrix.x, matrix.x + advance * em, matrix.y, em)
   }
 
   private func advance(_ bytes: [UInt8], adjustment: CGFloat) -> CGFloat? {
@@ -478,12 +484,16 @@ final class PdfSpacing {
   // The text matrix identifies a particular occurrence only when the
   // baseline and both measured edges agree with its PDFKit selection.
   private func located(_ range: NSRange, _ bytes: [UInt8], _ origin: Matrix?, _ adjustment: CGFloat) -> Bool {
-    guard let origin, let transform = style.transform, style.horizontalScale == 100,
-          let width = advance(bytes, adjustment: adjustment),
-          let box = page.selection(for: range)?.bounds(for: page) else { return false }
-    let em = origin.scale * style.size * transform.a
-    let left = origin.x * transform.a + transform.tx, baseline = origin.y * transform.d + transform.ty
-    let right = left + em * (width - style.spacing / style.size)
+    guard let origin, style.horizontalScale == 100,
+          let width = advance(bytes, adjustment: adjustment) else { return false }
+    let em = origin.scale * style.size
+    let right = origin.x + em * (width - style.spacing / style.size)
+    return located(range, left: origin.x, right: right, baseline: origin.y, em: em)
+  }
+
+  private func located(_ range: NSRange, left: CGFloat, right: CGFloat, baseline: CGFloat, em: CGFloat) -> Bool {
+    guard sameOffsets, let transform = style.transform,
+          let box = page.selection(for: range)?.bounds(for: page).applying(transform.inverted()) else { return false }
     return abs(box.minX - left) < em * 0.12 && abs(box.maxX - right) < em * 0.12 &&
       box.minY <= baseline && baseline <= box.maxY
   }
