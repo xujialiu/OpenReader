@@ -253,9 +253,9 @@ export function createScheduler(deps: SchedulerDeps) {
     const writingText = new Map<string, Promise<void>>();
     let out = 0;
     let plan: NarrationPlan | null = null;
-    // Set inside the callbacks below, so declared through `as` rather than narrowed to null here.
-    /** The first failure that stops the whole window, and the chapter it came from. */
-    let halt = null as { chapter: string; error: unknown } | null;
+    // A chapter can be paused or removed before the other replies arrive.
+    // Keep each stop until we know which ones still apply (#617).
+    const stops: { chapter: string; error: unknown }[] = [];
     /** The plan could not be read: thrown once nothing is out, as the single loop let it through. */
     let unreadable = null as { error: unknown } | null;
     /** No chapter was left to begin when last looked; looked at again when `run` is called or a chapter ends unfinished. */
@@ -274,7 +274,7 @@ export function createScheduler(deps: SchedulerDeps) {
     // storage failure arrives, or while the rest of the window drains (#617).
     const canRecord = (id: string, error: unknown) => selected(id) && (active(task) ||
       (blocks(error) && (task.state === 'waiting' || task.state === 'queued') && deps.tasks().includes(task)));
-    const going = () => active(task) && deps.allowed() && !halt && !unreadable;
+    const going = () => active(task) && deps.allowed() && !stops.length && !unreadable;
     const width = () => Math.max(1, Math.floor(deps.concurrency?.(task) ?? 1) || 1);
     /** Every chapter being written, for the drawer and the Live Activity; replaced, never changed in place. */
     const publish = () => { task.writing = begun.map((b) => b.id); };
@@ -287,11 +287,11 @@ export function createScheduler(deps: SchedulerDeps) {
       // Reconnect only requeues waiting Downloads. Mark a lost connection
       // now, before a later reply can outlast the outage (#523). The window
       // still drains every outstanding request before the next pass.
-      if (!online && !halt && error instanceof SynthesisError && (error.kind === 'network' || error.kind === 'local-server-down')) {
+      if (!online && !stops.length && error instanceof SynthesisError && (error.kind === 'network' || error.kind === 'local-server-down')) {
         task.state = 'waiting';
         return;
       }
-      if (!online || blocks(error)) halt ??= { chapter: b.id, error };
+      if (!online || blocks(error)) stops.push({ chapter: b.id, error });
       else b.error ??= error;
     }
     function launch(b: Begun, text: string) {
@@ -367,13 +367,13 @@ export function createScheduler(deps: SchedulerDeps) {
         if (!begun.includes(b)) { begun.push(b); publish(); }
         prepareAhead();
       } catch (error) {
-        if (!active(task) || !here(b.id)) return;
+        if (!canRecord(b.id, error)) return;
         if (error instanceof PreparationInterrupted) {
           // Back already: the next look asks again. Otherwise wait for the app, which queues the task again on its return.
           if (!foreground()) away = true;
           return;
         }
-        halt ??= { chapter: b.id, error };
+        stops.push({ chapter: b.id, error });
       } finally {
         b.preparing = false;
         if (b.texts === null) b.stopped = true;
@@ -398,11 +398,12 @@ export function createScheduler(deps: SchedulerDeps) {
         await settle();
         if (out === 0 && !beginning) {
           if (unreadable) throw unreadable.error;
-          if (halt) {
-            const { chapter, error } = halt;
-            halt = null;
-            // A pause or removal while the other requests drained still wins.
-            if (canRecord(chapter, error)) await record(task, chapter, error);
+          if (stops.length) {
+            // An offline Provider error must not hide a refusal or a failed
+            // write that requires an explicit resume, in either reply order.
+            const current = stops.splice(0).filter(stop => canRecord(stop.chapter, stop.error));
+            const stop = current.find(stop => blocks(stop.error)) ?? current[0];
+            if (stop) await record(task, stop.chapter, stop.error);
             continue;
           }
         }
