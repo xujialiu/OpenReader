@@ -32,6 +32,8 @@ export interface PdfPage {
   text: string;
   /** Unmodified PDFKit text when a verified same-length glyph correction changed text. */
   originalText?: string;
+  /** Measured clockwise baseline in displayed crop coordinates. Omitted for upright or uncertain text. */
+  textRotation?: 90 | 180 | 270;
   width: number;
   height: number;
   label: string;

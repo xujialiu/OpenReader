@@ -62,6 +62,7 @@ enum ReaderPdfSource {
     let text, label: String
     let originalText: String?
     let width, height: CGFloat
+    let textRotation: Int?
     let lines: [Line]
     let insertions: [PdfInsertion]?
     let allTextClipped: Bool?
@@ -100,6 +101,7 @@ enum ReaderPdfSource {
         return Page(text: analysis?.alignedText ?? text, label: page.label ?? String(index + 1),
                     originalText: analysis?.alignedText == nil ? nil : text,
                     width: crop.size.width, height: crop.size.height,
+                    textRotation: textRotation(on: page, crop: crop, text: text, lines: measured.lines),
                     lines: measured.lines, insertions: analysis?.insertions,
                     allTextClipped: measured.allTextClipped ? true : nil)
       }
@@ -129,6 +131,38 @@ enum ReaderPdfSource {
           CGPDFDictionaryGetString(catalog, "Lang", &value), let value,
           let language = CGPDFStringCopyTextString(value) as String? else { return nil }
     return language.isEmpty ? nil : language
+  }
+
+  private static let english = try! NSRegularExpression(pattern: #"[A-Za-z]{2,}"#)
+
+  // /Rotate also occurs on landscape pages whose text is already upright.
+  // Measure separated letters in original UTF-16 ranges after applying the
+  // displayed crop transform. A mixed page has no single reading direction.
+  private static func textRotation(on page: PDFPage, crop: Crop, text: String, lines: [Line]) -> Int? {
+    func center(_ index: Int) -> CGPoint? {
+      guard let box = page.selection(for: NSRange(location: index, length: 1))?.bounds(for: page),
+            !box.isEmpty, !box.isInfinite else { return nil }
+      return CGPoint(x: box.midX, y: box.midY).applying(crop.transform)
+    }
+    var angle: Int?
+    var count = 0
+    for line in lines where line.end - line.start >= 10 {
+      let range = NSRange(location: line.start, length: line.end - line.start)
+      let words = english.matches(in: text, range: range)
+      guard words.count >= 2, words.reduce(0, { $0 + $1.range.length }) >= 8,
+            let first = words.first, let last = words.last else { continue }
+      guard let start = center(first.range.location), let end = center(NSMaxRange(last.range) - 1) else { return nil }
+      let dx = end.x - start.x, dy = end.y - start.y
+      guard max(abs(dx), abs(dy)) > max(line.width, line.height) * 0.5 else { return nil }
+      let direction: Int
+      if abs(dy) > abs(dx) * 5 { direction = dy > 0 ? 90 : 270 }
+      else if -dx > abs(dy) * 5 { direction = 180 }
+      else { return nil }
+      if let angle, angle != direction { return nil }
+      angle = direction
+      count += 1
+    }
+    return count >= 2 ? angle : nil
   }
 
   private static func outline(_ document: PDFDocument) -> [Entry] {

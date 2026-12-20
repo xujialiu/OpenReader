@@ -444,4 +444,37 @@ if CommandLine.arguments.count > 2 {
       expect(fixture(options).pages[0].originalText).toBeUndefined();
     }
   });
+
+  it('measures displayed text direction independently of page rotation and source order (#697)', () => {
+    function extractTurned(rotation: number, content: string, landscape = false) {
+      const box = landscape ? '620 420' : '420 620';
+      writePdf([
+        '<< /Type /Catalog /Pages 2 0 R >>',
+        '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+        '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 640 640] /CropBox [20 20 ' + box + '] ' +
+          '/Rotate ' + rotation + ' /Resources << ' + fonts + ' >> /Contents 5 0 R >>',
+        face, stream(content),
+      ]);
+      return extract().pages[0];
+    }
+    const normal = 'BT /F 12 Tf 60 220 Td (The second line ends here.) Tj ' +
+      '0 24 Td (The first line is longer than the second.) Tj ET';
+    const turned = 'BT /F 12 Tf 0 1 -1 0 340 80 Tm (Vertical sample text.) Tj ' +
+      '0 -24 Td (Another printed line.) Tj ET';
+    for (const angle of [0, 90, 180, 270]) {
+      const page = extractTurned(angle, normal);
+      expect(page.textRotation).toBe(angle || undefined);
+      expect(page.lines).toHaveLength(2);
+      expect(page.lines.map(l => page.text.slice(l.start, l.end)).sort()).toEqual([
+        'The first line is longer than the second.', 'The second line ends here.',
+      ]);
+      const sideways = angle === 90 || angle === 270;
+      expect([page.width, page.height]).toEqual(sideways ? [600, 400] : [400, 600]);
+      expect(page.lines.every(l => l.height > l.width)).toBe(sideways);
+    }
+    expect(extractTurned(90, turned).textRotation).toBeUndefined();
+    expect(extractTurned(0, turned).textRotation).toBe(270);
+    expect(extractTurned(0, normal, true).textRotation).toBeUndefined();
+    expect(extractTurned(90, normal + ' ' + turned).textRotation).toBeUndefined();
+  });
 });
