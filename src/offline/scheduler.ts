@@ -1,4 +1,5 @@
 import { SynthesisError } from '../core/providers/errors';
+import { SupersededClip } from '../playback/synthesis-demand';
 import type { Chapter, DownloadTask, NarrationPlan } from './model';
 import { finishSelection, selectionComplete } from './completion';
 
@@ -184,6 +185,7 @@ export function createScheduler(deps: SchedulerDeps) {
   }
   /** Failures that stop the whole download rather than one chapter: no chapter failed (#109). */
   const STOPS_ALL: readonly string[] = ['auth', 'no-key', 'quota', 'declined'];
+  const blocks = (error: unknown) => !(error instanceof SynthesisError) || STOPS_ALL.includes(error.kind);
   /**
    * What happens to a task when a failure is met: a lost connection makes it
    * wait for the network, a key, quota, refusal or anything that is not a
@@ -191,11 +193,11 @@ export function createScheduler(deps: SchedulerDeps) {
    * provider failure fails the chapter it came from.
    */
   async function record(task: DownloadTask, chapter: string, error: unknown) {
-    if (!deps.connected()) {
+    if (!deps.connected() && !blocks(error)) {
       task.state = 'waiting';
     } else {
       task.error = error instanceof Error ? error.message : String(error);
-      if (!(error instanceof SynthesisError) || STOPS_ALL.includes(error.kind)) task.state = 'blocked';
+      if (blocks(error)) task.state = 'blocked';
       else if (!task.failed.includes(chapter)) task.failed.push(chapter);
     }
     await deps.changed();
@@ -266,7 +268,12 @@ export function createScheduler(deps: SchedulerDeps) {
     nudge = () => { ended = false; away = false; poke(); };
 
     /** Still a chapter of this download that may be written: the task runs, and the chapter is in it and not paused. */
-    const here = (id: string) => active(task) && task.chapters.includes(id) && !task.paused?.includes(id) && !task.recheckHeld?.includes(id);
+    const selected = (id: string) => task.chapters.includes(id) && !task.paused?.includes(id) && !task.recheckHeld?.includes(id);
+    const here = (id: string) => active(task) && selected(id);
+    // Connectivity can change the state before an outstanding refusal or
+    // storage failure arrives, or while the rest of the window drains (#617).
+    const canRecord = (id: string, error: unknown) => selected(id) && (active(task) ||
+      (blocks(error) && (task.state === 'waiting' || task.state === 'queued') && deps.tasks().includes(task)));
     const going = () => active(task) && deps.allowed() && !halt && !unreadable;
     const width = () => Math.max(1, Math.floor(deps.concurrency?.(task) ?? 1) || 1);
     /** Every chapter being written, for the drawer and the Live Activity; replaced, never changed in place. */
@@ -275,7 +282,7 @@ export function createScheduler(deps: SchedulerDeps) {
     function fail(b: Begun, error: unknown) {
       b.stopped = true;
       // Paused or removed while its request was out: that failure is no longer this chapter's to record (#56).
-      if (!active(task) || !here(b.id)) return;
+      if (error instanceof SupersededClip || !canRecord(b.id, error)) return;
       const online = deps.connected();
       // Reconnect only requeues waiting Downloads. Mark a lost connection
       // now, before a later reply can outlast the outage (#523). The window
@@ -284,7 +291,7 @@ export function createScheduler(deps: SchedulerDeps) {
         task.state = 'waiting';
         return;
       }
-      if (!online || !(error instanceof SynthesisError) || STOPS_ALL.includes(error.kind)) halt ??= { chapter: b.id, error };
+      if (!online || blocks(error)) halt ??= { chapter: b.id, error };
       else b.error ??= error;
     }
     function launch(b: Begun, text: string) {
@@ -394,9 +401,8 @@ export function createScheduler(deps: SchedulerDeps) {
           if (halt) {
             const { chapter, error } = halt;
             halt = null;
-            if (!active(task)) break;
-            // Paused or removed while it was met: not its to record, and the next chapter meets it again if it lasts.
-            if (here(chapter)) await record(task, chapter, error);
+            // A pause or removal while the other requests drained still wins.
+            if (canRecord(chapter, error)) await record(task, chapter, error);
             continue;
           }
         }

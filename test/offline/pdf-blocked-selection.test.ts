@@ -13,6 +13,7 @@ import { type AudioFiles, OfflineRepository } from '../../src/offline/repository
 import { testCatalog } from './sqlite';
 
 const host = vi.hoisted(() => ({
+  connectivity: (_event: { connected: boolean }) => {},
   repo: null as OfflineRepository | null,
   send: vi.fn<(text: string) => Promise<SynthesisResult>>(),
   plan: vi.fn<typeof import('../../src/offline/pdf-plan').readPdfPlan>(),
@@ -22,7 +23,13 @@ vi.mock('react-native', () => ({
   Platform: { OS: 'ios' },
 }));
 vi.mock('expo-file-system', () => ({ FileMode: { ReadOnly: 'r' } }));
-vi.mock('../../modules/open-reader-offline', () => ({ offlineNative: null }));
+vi.mock('../../modules/open-reader-offline', () => ({ offlineNative: {
+  addListener(name: string, listener: typeof host.connectivity) {
+    if (name === 'connectivity') host.connectivity = listener;
+    return { remove() {} };
+  },
+  endBackground: async () => {}, submitContinued: async () => false,
+} }));
 vi.mock('../../src/app/library', () => ({ documentFile: () => { throw new Error('Unexpected EPUB'); } }));
 vi.mock('../../src/keys/store', () => ({
   readProviderKey: async () => ({ outcome: 'found', secret: 'fixture' }),
@@ -61,6 +68,12 @@ const current = () => pdfPlan(buildPdfLayout({
     lines: [{ x: 60, y: 100, height: 12, width: 300, start: 0, end: text.length }],
   })),
 }), pdfRanges);
+function earlierPlan() {
+  const prior = current();
+  prior.sections![0]!.pdfRevision = 6;
+  prior.chapters[0].texts = ['It was calm.', 'I knew—Mr.', 'Vale had arrived.'];
+  return prior;
+}
 let folder: string;
 let store: ReturnType<typeof testCatalog>;
 let runtime: typeof import('../../src/offline/runtime');
@@ -74,7 +87,7 @@ async function close() {
   await setImmediate();
   store.close();
 }
-async function open() {
+async function open(width = 1) {
   if (stop) await close();
   vi.resetModules();
   store = testCatalog({ path: join(folder, 'catalog.sqlite') });
@@ -85,7 +98,7 @@ async function open() {
   (await import('../../src/app/consent')).configureConsent({ kept: () => true, keep: () => {}, ask: async () => true });
   runtime.configureDownloads({
     ...DEFAULT_SETTINGS, provider: voice.provider, enabledProviders: [voice.provider], voice: voice.voice,
-    sentencesAtOnce: { ...DEFAULT_SETTINGS.sentencesAtOnce, speechify: 1 },
+    sentencesAtOnce: { ...DEFAULT_SETTINGS.sentencesAtOnce, speechify: width },
   });
   stop = runtime.startDownloads();
   await until(() => expect(runtime.downloadsReady()).toBe(true));
@@ -111,10 +124,7 @@ it.each(['credential refusal', 'write failure', 'credential refusal before Reche
     if (reason === 'credential refusal before Recheck') {
       // Return the earlier PDF plan on first preparation. Reopening SQLite
       // will Recheck it with the current layout and English boundaries.
-      const prior = current();
-      prior.sections![0]!.pdfRevision = 6;
-      prior.chapters[0].texts = ['It was calm.', 'I knew—Mr.', 'Vale had arrived.'];
-      host.plan.mockResolvedValueOnce(prior);
+      host.plan.mockResolvedValueOnce(earlierPlan());
     }
     await open();
     if (reason === 'write failure') {
@@ -153,4 +163,56 @@ it('continues an interrupted page without requiring a new selection (#711)', asy
   await open();
   await until(() => expect(task().state).toBe('done'));
   expect(sent()).toEqual(['It was calm.', missing]);
+});
+
+it.each([
+  { width: 1, failure: 'auth' },
+  { width: 2, failure: 'auth' },
+  { width: 2, failure: 'early reconnect' },
+  { width: 1, failure: 'write' },
+  { width: 1, failure: 'network' },
+  { width: 2, failure: 'paused' },
+  { width: 2, failure: 'removed' },
+])('handles $failure during a connectivity change with $width at once after PDF Recheck (#617)', async ({ width, failure }) => {
+  host.plan.mockResolvedValueOnce(earlierPlan());
+  await open();
+  await host.repo!.saveClip(id, voice, 'It was calm.', clip, () => true);
+  await store.catalog.recordSegmentation(11);
+  await store.catalog.saveTasks([{
+    id: 'work', document: id, voice, chapters: [first], state: 'interrupted', failed: [], error: null,
+  }]);
+  const reply = Promise.withResolvers<never>();
+  write.mockClear();
+  if (failure === 'write') write.mockReturnValueOnce(reply.promise);
+  else host.send.mockReturnValueOnce(reply.promise);
+  await open(width);
+  const { SynthesisError } = await import('../../src/core/providers/errors');
+  await until(() => expect(failure === 'write' ? write : host.send).toHaveBeenCalledOnce());
+  expect(sent()).toEqual([missing]);
+  const active = task();
+  host.connectivity({ connected: false });
+  if (width === 2) await until(() => expect(active.state).toBe('waiting'));
+  if (failure === 'early reconnect') host.connectivity({ connected: true });
+  if (failure === 'paused') runtime.toggleTask(active);
+  if (failure === 'removed') await runtime.deleteDownloaded(id, voice, [first]);
+  reply.reject(failure === 'write' ? new Error('Write refused') : new SynthesisError(failure === 'network' ? 'network' : 'auth'));
+  if (failure !== 'early reconnect') {
+    await until(() => expect(active.writing).toEqual([]));
+    host.connectivity({ connected: true });
+  }
+  if (failure === 'removed') {
+    expect(runtime.downloadTasks(id)).toEqual([]);
+    expect(sent()).toEqual([missing]);
+    return;
+  }
+  await until(() => expect(['done', 'blocked', 'paused']).toContain(task().state));
+  if (failure !== 'network') {
+    expect(sent()).toEqual([missing]);
+    expect(task().state).toBe(failure === 'paused' ? 'paused' : 'blocked');
+    expect(write).toHaveBeenCalledTimes(failure === 'write' ? 1 : 0);
+    runtime.toggleTask(task());
+    await until(() => expect(task().state).toBe('done'));
+  }
+  expect(sent()).toEqual(failure === 'write' ? [missing] : [missing, missing]);
+  expect((await host.repo!.progress(id, voice))[0].complete).toBe(true);
 });
