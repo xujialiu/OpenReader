@@ -604,8 +604,13 @@ final class PdfSpacing {
       }
       proseGap = nil
     }
+    // Negative Tc can kern a two-letter word. The last Tc advances
+    // the pen after its final glyph, beyond the measured word width.
+    let kernedPair = spaceOrigin != nil && bytes.count == 2 && adjustment == 0 &&
+      style.spacing <= -0.05 * size && style.spacing >= -0.10 * size &&
+      ((65...90).contains(bytes[0]) || (97...122).contains(bytes[0])) && (97...122).contains(bytes[1])
     guard let matrix, matrix.scale == matrix.vertical, size > 0,
-          style.horizontalScale == 100, abs(style.spacing) < 0.05 * size,
+          style.horizontalScale == 100, abs(style.spacing) < 0.05 * size || kernedPair,
           !bytes.isEmpty, bytes.count <= 48, breaks.count * 2 < bytes.count
     else { finishWords(); return }
     let codes = differences
@@ -646,7 +651,8 @@ final class PdfSpacing {
     positionedWords.append((word, bytes.count))
     guard let advance = advance(bytes, adjustment: adjustment)
     else { previous = nil; finishWords(); return }
-    previous = (previous?.start ?? matrix.x, matrix.x + advance * em, matrix.y, em)
+    let width = kernedPair ? advance - style.spacing / size : advance
+    previous = (previous?.start ?? matrix.x, matrix.x + width * em, matrix.y, em)
   }
 
   private func advance(_ bytes: [UInt8], adjustment: CGFloat) -> CGFloat? {

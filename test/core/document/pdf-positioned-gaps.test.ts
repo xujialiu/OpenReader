@@ -68,6 +68,14 @@ print(String(decoding: try JSONEncoder().encode(edits), as: UTF8.self))
     expect(edits('BT 20 90 Td ' + tracked + ' ET', 'TELESCOPE')).toEqual([]);
   });
 
+  it('measures a kerned pair at its final glyph before the next drawn space (#721)', () => {
+    const pair = 'BT /F 10 Tf 20 90 Td (Birds) Tj /S 6 Tf 30 0 Td ( ) Tj ' +
+      '/F 10 Tf 1.4 0 Td -0.7 Tc (go) Tj 0 Tc /S 6 Tf 11.3 0 Td ( ) Tj /F 10 Tf 1.4 0 Td (home) Tj ET';
+    expect(edits(pair, 'Birdsgohome')).toEqual([{ at: 5, text: ' ' }, { at: 7, text: ' ' }]);
+    expect(edits(pair.replace('(go)', '(GO)'), 'BirdsGOhome')).toEqual([]);
+    expect(edits(pair.replaceAll('( ) Tj', ''), 'Birdsgohome')).toEqual([]);
+  });
+
   it('separates a verified Greek variable from prose while keeping its subscript attached (#722)', () => {
     const row = 'BT /F 10 Tf 20 80 Td [(Look)-241(above)-241(for)] TJ ' +
       '/G 10 Tf 79.23 0 Td (d) Tj /F 6 Tf 4.94 -1.5 Td (i) Tj ET';
