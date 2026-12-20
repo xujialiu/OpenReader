@@ -56,3 +56,16 @@ it('keeps an actual column of short row labels silent', () => {
   }
   expect(buildPdfLayout(source(rows)).blocks.map(b => b.text)).toEqual(['Table 4: Temperatures']);
 });
+
+it('finishes a wide abstract and its sidebar before two columns with a narrower gutter (#659)', () => {
+  const rows: Row[] = [['Winter on the coast', 51, 76, 477, 20], ['A. Bell', 51, 136, 380, 14]];
+  for (let i = 0; i < 6; i++) rows.push(['The field party made observations each morning.', 60, 186 + i * 13, 305, 10]);
+  for (let i = 0; i < 9; i++) rows.push(['Results of the survey.', 394, 177 + i * 11, 153]);
+  for (const x of [51, 306]) {
+    for (let i = 0; i < 12; i++) rows.push(['The water froze at sunrise.', x, 282 + i * 11, 241]);
+  }
+  const data = source(rows);
+  const starts = data.pages[0].lines.map(l => l.start);
+  expect(selectionOrder(data)[0].map(r => r.start)).toEqual(starts);
+  expect(buildPdfLayout(data).runs.flat().map(r => r.start)).toEqual(starts);
+});

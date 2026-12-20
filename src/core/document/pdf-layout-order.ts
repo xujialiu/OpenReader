@@ -508,6 +508,29 @@ function rightSidebar(lines: Line[], width: number, split: number) {
   return { edge, start: middle(next[0]) - next[0].height };
 }
 
+// An abstract can extend across the later gutter. The sidebar ends
+// just as regular columns start, without a page-wide vertical gap.
+function abstractSidebar(lines: Line[], width: number, split: number) {
+  if (lines[0]?.page !== 0 || split < width * 0.4 || split > width * 0.56) return;
+  const wide = lines.filter(l => l.x < width * 0.2 && l.width > width * 0.44 &&
+    l.x + l.width > split + width * 0.05 && l.x + l.width < width * 0.7);
+  if (wide.length < 3) return;
+  const end = wide.at(-1)!;
+  const side = lines.filter(l => l.x > width * 0.58 && l.width > width * 0.15 &&
+    middle(l) >= wide[0].y - l.height && middle(l) <= middle(end) + l.height);
+  if (!overlappingStacks(wide, side)) return;
+  const edge = dominantMargin(side, width) - width * 0.01;
+  if (wide.some(l => l.x + l.width >= edge)) return;
+  const below = lines.filter(l => l.y > end.y && Math.abs(l.x - split) < width * 0.04 && l.width > width * 0.25);
+  if (below.length < 3 || below[0].y - end.y > end.height * 8) return;
+  let last = middle(end);
+  for (const line of lines) {
+    if (line.x >= edge && middle(line) < middle(below[0])) last = Math.max(last, middle(line));
+  }
+  const at = lines.find(l => middle(l) > last) ?? below[0];
+  return { edge, at };
+}
+
 function orderBand(lines: Line[], width: number, table?: Set<Line>, bandCuts?: number[]): Line[] {
   const prose = table?.size ? lines.filter(line => !table.has(line)) : lines;
   const cuts = bandCuts ?? threeColumns(prose, width);
@@ -519,6 +542,12 @@ function orderBand(lines: Line[], width: number, table?: Set<Line>, bandCuts?: n
     return [...lines.slice(0, start), ...orderStacks(lines.slice(start), width, sidebar.edge, table, sidebar.cuts)];
   }
   if (split === undefined) return lines;
+  const abstract = !cuts && !paired && abstractSidebar(prose, width, split);
+  if (abstract) {
+    const at = lines.indexOf(abstract.at);
+    return [...orderStacks(lines.slice(0, at), width, abstract.edge, table),
+      ...orderStacks(lines.slice(at), width, split, table)];
+  }
   const outside = !cuts && !paired && rightSidebar(prose, width, split);
   if (outside) {
     const start = lines.findIndex(l => middle(l) >= outside.start);
