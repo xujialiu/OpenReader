@@ -1,11 +1,67 @@
-import type { PdfLine, PdfPage } from './pdf';
+import type { PdfLine, PdfPage, PdfSource } from './pdf';
+
+// The displayed rectangles remain authoritative for gestures. Estimate
+// margins, columns and paragraph breaks with the text baseline upright.
+function uprightPage(page: PdfPage): PdfPage {
+  if (!page.textRotation) return page;
+  const { textRotation, width, height, ...rest } = page;
+  const lines = page.lines.map(line => {
+    const right = line.x + line.width, bottom = line.y + line.height;
+    if (textRotation === 180) return { ...line, x: width - right, y: height - bottom };
+    const x = textRotation === 90 ? line.y : height - bottom;
+    const y = textRotation === 90 ? width - right : line.x;
+    return { ...line, x, y, width: line.height, height: line.width };
+  });
+  const size = textRotation === 180 ? { width, height } : { width: height, height: width };
+  return { ...rest, ...size, lines };
+}
+
+export function uprightSource(source: PdfSource): PdfSource {
+  const pages = source.pages.map(uprightPage);
+  if (pages.every((page, i) => page === source.pages[i])) return source;
+  const outline = source.outline.map(entry => {
+    const page: PdfPage | undefined = source.pages[entry.page];
+    if (!page?.textRotation || entry.y === undefined) return entry;
+    // After a quarter turn the displayed y measures distance along
+    // the line. It cannot identify the closest baseline.
+    return { ...entry, y: page.textRotation === 180 ? page.height - entry.y : undefined };
+  });
+  return { ...source, pages, outline };
+}
 
 export interface Line extends PdfLine {
   page: number;
   text: string;
   byline?: boolean;
   diagramCaption?: boolean;
+  marginHeading?: number;
   column: 'left' | 'middle' | 'right' | 'full';
+}
+
+// Some figures embed nonprinting encoded elements in boxes measured in
+// millionths of a point. A selection can include a visible letter too.
+// Require both the complete payload and physically implausible density.
+const ENCODED = /<([a-z][\w.-]*) [\w.-]+="[a-z0-9+/=]+">[a-z0-9+/=]{256,}<\/\1>/giu;
+
+function visibleIntervals(line: PdfLine, text: string): PdfLine | PdfLine[] {
+  const { start, end, width, height } = line;
+  if (end - start < 256 || !(width > 0 && height > 0) || Math.max(width, height) >= (end - start) * 0.01) {
+    return line;
+  }
+  const parts: PdfLine[] = [];
+  let from = start;
+  function keep(to: number) {
+    if (from >= to) return;
+    const citations = line.citations?.filter(r => r.start >= from && r.end <= to);
+    parts.push({ ...line, start: from, end: to, citations });
+  }
+  for (const match of text.slice(start, end).matchAll(ENCODED)) {
+    keep(start + match.index);
+    from = start + match.index + match[0].length;
+  }
+  if (from === start) return line;
+  keep(end);
+  return parts;
 }
 
 function physicalLines(page: PdfPage): PdfLine[] {
@@ -14,7 +70,8 @@ function physicalLines(page: PdfPage): PdfLine[] {
     // each offset once, even when a suffix arrived first (#638).
     const unique: PdfLine[] = [];
     let end = 0;
-    for (const line of [...page.lines].sort((a, b) => a.start - b.start || b.end - a.end)) {
+    const lines = page.lines.flatMap(line => visibleIntervals(line, page.text));
+    for (const line of lines.sort((a, b) => a.start - b.start || b.end - a.end)) {
       if (line.end <= end) continue;
       unique.push(line.start >= end ? line : {
         ...line, start: end, citations: line.citations?.filter(range => range.start >= end),
@@ -36,7 +93,7 @@ function physicalLines(page: PdfPage): PdfLine[] {
   return lines;
 }
 
-export function pageLines(page: PdfPage, index: number): Line[] {
+export function pageLines(page: PdfPage, index: number, titles?: Set<string>): Line[] {
   const lines: Line[] = [];
   for (const line of physicalLines(page)) {
     const raw = page.text.slice(line.start, line.end);
@@ -45,7 +102,44 @@ export function pageLines(page: PdfPage, index: number): Line[] {
     const start = line.start + raw.length - raw.trimStart().length;
     lines.push({ ...line, page: index, start, end: start + text.length, text, column: 'full' });
   }
-  return lines.sort((a, b) => middle(a) - middle(b) || a.x - b.x || a.start - b.start);
+  lines.sort((a, b) => middle(a) - middle(b) || a.x - b.x || a.start - b.start);
+  if (titles?.size) markMarginHeadings(lines, page.width, titles);
+  return lines;
+}
+
+// Compare the printed words with the outline only. The trademark and
+// original punctuation stay in Reading and in selectable source ranges.
+export function numberedTitleText(text: string) {
+  return text.replace(/[\s™]+/gu, '').replace(/&#x201[0-3];|[‐‑‒–]/gu, '-');
+}
+
+// A narrow stack of numbered headings can look like a separate column.
+// Require the whole title in the page outline, including the number, and
+// a body column beside the stack. A running head stands above both.
+function markMarginHeadings(lines: Line[], width: number, titles: Set<string>) {
+  const body = lines.filter(l => l.x >= width * 0.25 && l.x < width * 0.42 && l.width > width * 0.25);
+  const wide = body.filter(l => l.width > width * 0.45);
+  if (wide.length < 2) return;
+  const edge = dominantMargin(wide, width);
+  const left = lines.filter(l => l.x + l.width <= edge);
+  const key = (text: string) => numberedTitleText(text).normalize('NFKC').toLowerCase();
+  const labels = Array.from(titles, key);
+  for (const [i, first] of left.entries()) {
+    if (!/^\d+(?:\.\d+)*\.?(?:\s|$)/u.test(first.text) || first.x > width * 0.2 || !first.height) continue;
+    let text = '';
+    for (let j = i; j < left.length; j++) {
+      const line = left[j];
+      if (j > i && middle(line) - middle(left[j - 1]) > first.height * 1.8) break;
+      text += key(line.text);
+      if (!labels.some(title => title.startsWith(text))) break;
+      if (!labels.includes(text) || !/\p{L}/u.test(text)) continue;
+      if (body.some(l => Math.abs(l.x - edge) < width * 0.05 && middle(l) >= middle(first) - first.height &&
+          middle(l) <= middle(line) + first.height * 2.8)) {
+        for (let k = i; k <= j; k++) left[k].marginHeading = first.start;
+      }
+      break;
+    }
+  }
 }
 
 export function middle(line: PdfLine): number {
@@ -169,6 +263,22 @@ function adjacentFragments(a: Line, b: Line, width: number) {
 
 /** Lines that span the gutter divide the page into independent pairs of columns. */
 export function readingOrder(lines: Line[], width: number, table?: Set<Line>): Line[] {
+  if (lines.some(l => l.marginHeading !== undefined)) {
+    const headings = new Map<number, Line[]>();
+    for (const line of lines) {
+      if (line.marginHeading === undefined) continue;
+      const group = headings.get(line.marginHeading) ?? [];
+      group.push(line);
+      headings.set(line.marginHeading, group);
+    }
+    const ordered = readingOrder(lines.filter(l => l.marginHeading === undefined), width, table);
+    for (const group of headings.values()) {
+      const first = group[0];
+      const at = ordered.findIndex(l => middle(l) >= middle(first) - first.height * 0.6);
+      ordered.splice(at < 0 ? ordered.length : at, 0, ...group);
+    }
+    return ordered;
+  }
   // A font change can give the rest of a printed line a new left edge.
   // Count the combined width when looking for gutters, then restore the
   // individual ranges so taps and selections still use the page offsets.
