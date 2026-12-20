@@ -1,4 +1,4 @@
-import type { PdfLayout, PdfRange } from '../core/document/pdf';
+import type { PdfLayout, PdfPage, PdfRange } from '../core/document/pdf';
 import { pdfHit, pdfRanges } from '../core/document/pdf-layout';
 import { intersects, measurePdfHighlight, passageFor, selectionOrder, selectionRanges, matchesSelection } from '../core/document/pdf-passage';
 import { pdfLocator } from '../core/document/pdf-position';
@@ -20,12 +20,17 @@ export type PdfEvent =
 
 export interface PdfViewHandle { command(json: string): Promise<void> }
 
-export function skippedPages(pages: readonly number[]) {
+export function skippedPages(pages: readonly number[], source?: readonly PdfPage[]) {
+  function display(page: number) {
+    const number = String(page + 1);
+    const label = source?.[page]?.label.trim();
+    return label && label !== number ? number + ' (' + label + ')' : number;
+  }
   const spans: string[] = [];
   for (let i = 0; i < pages.length; i++) {
     const from = pages[i];
     while (pages[i + 1] === pages[i] + 1) i++;
-    spans.push(from === pages[i] ? String(from + 1) : (from + 1) + '–' + (pages[i] + 1));
+    spans.push(from === pages[i] ? display(from) : display(from) + '–' + display(pages[i]));
   }
   return 'Skipped page' + (pages.length === 1 ? ' ' : 's ') + spans.join(', ');
 }
@@ -58,7 +63,7 @@ export class PdfReader {
   private sentence: PdfRange[] = [];
   private word: PdfRange[] = [];
   private lastSpoken?: { index: number; page: number };
-  private startingPage?: number;
+  private start?: { index: number; page: number };
   private blockIndices = new Map<string, number>();
 
   attach(view: PdfViewHandle, layout: PdfLayout, page: number, receive: (message: WebViewMessage) => void,
@@ -92,7 +97,7 @@ export class PdfReader {
     this.pendingTaps = [];
     this.activeSelection = '';
     this.marks = [];
-    this.cue = this.lastSpoken = this.startingPage = undefined;
+    this.cue = this.lastSpoken = this.start = undefined;
     this.sentence = [];
     this.word = [];
     this.following = true;
@@ -119,24 +124,33 @@ export class PdfReader {
   firstOnPage(utterances: readonly Utterance[]) {
     const layout = this.layout;
     if (!layout) return -1;
-    this.startingPage = this.page;
-    return utterances.findIndex(u => u.speakable && u.spans.some(span =>
+    const index = utterances.findIndex(u => u.speakable && u.spans.some(span =>
       (layout.pages[span.block]?.at(-1) ?? -1) >= this.page &&
       pdfRanges(layout, span.block, span.start, span.end).some(r => r.page >= this.page)));
+    this.start = index < 0 ? undefined : { index, page: this.page };
+    return index;
   }
 
   private reportGap(cue: SpeakMessage) {
-    if (!this.sentence.length || cue.durationMs <= 0) return;
+    // A zero-duration reveal points the cursor before a Clip arrives.
+    // A different choice cancels the search from the initial page and
+    // breaks continuous Reading, even if it points just one sentence on.
+    if (cue.durationMs <= 0 && cue.reveal) {
+      this.lastSpoken = undefined;
+      if (this.start?.index !== cue.utterance) this.start = undefined;
+    }
+    if (!this.sentence.length || cue.durationMs <= 0 || (!cue.reveal && !cue.recover)) return;
     const next = this.sentence[0].page;
     const previous = this.lastSpoken;
-    const from = this.startingPage ?? (previous && previous.index + 1 === cue.utterance ? previous.page + 1 : next);
+    const from = this.start?.index === cue.utterance ? this.start.page :
+      previous && previous.index + 1 === cue.utterance ? previous.page + 1 : next;
     const skipped: number[] = [];
     for (let p = from; p < next; p++) skipped.push(p);
     for (let i = 1; i < this.sentence.length; i++) {
       for (let p = this.sentence[i - 1].page + 1; p < this.sentence[i].page; p++) skipped.push(p);
     }
     if (skipped.length && previous?.index !== cue.utterance) this.notice?.(skipped);
-    this.startingPage = undefined;
+    this.start = undefined;
     this.lastSpoken = { index: cue.utterance, page: this.sentence.at(-1)!.page };
   }
 
@@ -210,6 +224,7 @@ export class PdfReader {
       case 'hold': clearTimeout(this.timer); break;
       case 'clear':
         clearTimeout(this.timer);
+        this.start = this.lastSpoken = undefined;
         this.sentence = []; this.word = []; this.cue = undefined;
         this.paint(false);
         break;

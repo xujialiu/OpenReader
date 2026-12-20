@@ -218,4 +218,49 @@ describe('PDF Reader and Reading', () => {
     expect(p.status.utterance).toBe(3);
     expect(p.status.following).toBe(true);
   });
+
+  it('does not count readable pages as skipped when a tap supersedes the first Play', async () => {
+    const p = await mount();
+    await p.load();
+    await p.event({ kind: 'ready', page: 0 });
+    await p.press(r => r.play());
+    await p.event({ kind: 'tap', page: 4, offset: 20, x: 60, y: 84 });
+    await p.press(() => probe.cue(3));
+    expect(p.onSkip).not.toHaveBeenCalled();
+  });
+
+  it('does not announce a gap crossed by explicitly choosing the next sentence', async () => {
+    const p = await mount();
+    await p.load();
+    await p.event({ kind: 'ready', page: 0 });
+    await p.press(r => r.play());
+    await p.press(() => probe.cue(0));
+    await p.event({ kind: 'tap', page: 2, offset: 2, x: 60, y: 84 });
+    await p.press(() => probe.cue(1));
+    expect(p.onSkip).not.toHaveBeenCalled();
+  });
+
+  it.each([0, 1])('reports the unreadable page once from physical page index %i', async initial => {
+    const p = await mount(initial);
+    await p.load();
+    await p.event({ kind: 'ready', page: 0 });
+    await p.press(r => r.play());
+    expect(probe.starts).toEqual([initial]);
+    if (!initial) await p.press(() => probe.cue(0));
+    await p.press(() => probe.cue(1));
+    await p.press(() => probe.cue(1));
+    expect(p.onSkip.mock.calls).toEqual([[[1]]]);
+  });
+
+  it('does not wrap to the cover from a trailing empty page', async () => {
+    const p = await mount(5);
+    await p.load();
+    await p.event({ kind: 'ready', page: 0 });
+    await p.press(r => r.play());
+    expect(probe.starts).toEqual([]);
+    expect(p.status.note).toBe('No readable text from this page onward.');
+    await p.press(r => r.bridge.browse(0, 'p2'));
+    await p.press(r => r.play());
+    expect(probe.starts).toEqual([1]);
+  });
 });
