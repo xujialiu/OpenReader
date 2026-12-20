@@ -93,10 +93,11 @@ enum ReaderPdfSource {
         let crop = Crop(page)
         let text = page.string ?? ""
         let range = NSRange(location: 0, length: text.utf16.count)
+        let analysis = PdfSpacing.analyze(page, text: text)
         return Page(text: text, label: page.label ?? String(index + 1),
                     width: crop.size.width, height: crop.size.height,
-                    lines: readingLines(on: page, crop: crop, text: text, range: range),
-                    insertions: PdfSpacing.insertions(on: page, text: text))
+                    lines: readingLines(on: page, crop: crop, text: text, range: range, origins: analysis?.origins ?? []),
+                    insertions: analysis?.insertions)
       }
     }
     let source = Source(pages: pages, outline: outline(document), language: language(document))
@@ -179,8 +180,8 @@ enum ReaderPdfSource {
     return true
   }
 
-  private static func readingLines(on page: PDFPage, crop: Crop, text: String, range: NSRange) -> [Line] {
-    var result = lines(on: page, crop: crop, text: text, range: range)
+  private static func readingLines(on page: PDFPage, crop: Crop, text: String, range: NSRange,
+                                   origins: [PdfSpacing.Origin]) -> [Line] {
     // Use the raised link rectangle first. Embedded fonts sometimes
     // lose their baseline information while preserving the link.
     let links = page.annotations.compactMap { item -> CGRect? in
@@ -201,6 +202,10 @@ enum ReaderPdfSource {
       guard let string = page.attributedString, string.string.utf16.elementsEqual(text.utf16) else { return nil }
       return string
     }()
+    var result = lines(on: page, crop: crop, text: text, range: range) { group in
+      guard !origins.isEmpty, let styled else { return false }
+      return clipped(group, by: origins, crop: crop, styled: styled)
+    }
     let width = crop.size.width
     if result.contains(where: { $0.width > width && $0.x < 0 }), let styled {
       result = result.flatMap { line in
@@ -241,6 +246,33 @@ enum ReaderPdfSource {
       if !citations.isEmpty { result[i].citations = citations }
     }
     return result
+  }
+
+  // An embedded figure can paint an entire earlier page through a small
+  // clip. PDFKit still selects text outside the clip. Match a text origin
+  // in the original PDFKit line (before a wide gutter splits its cells).
+  // A competing visible origin or any overlap with the clip keeps it.
+  private static func clipped(_ group: ArraySlice<Line>, by origins: [PdfSpacing.Origin],
+                              crop: Crop, styled: NSAttributedString) -> Bool {
+    let inverse = crop.transform.inverted()
+    let bounds = group.reduce(CGRect.null) { $0.union($1.bounds) }.applying(inverse)
+    var confirmed = false
+    for line in group {
+      guard let font = metrics(line.start, in: styled) else { return false }
+      let box = line.bounds.applying(inverse)
+      for origin in origins where origin.point.y >= box.minY && origin.point.y <= box.maxY {
+        // At a crop edge PDFKit can return just the last few glyphs, or
+        // a sliver of a line whose baseline is itself outside the page.
+        let point = origin.point.applying(crop.transform)
+        let outside = (line.x < 0 && point.x < line.x && line.x - point.x < 2 * font.size) ||
+          (point.y < 0 && line.bounds.maxY < line.height * 0.3) ||
+          (point.y > crop.size.height && line.y > crop.size.height - line.height * 0.3)
+        guard outside || abs(origin.point.x - box.minX) < 0.03 else { continue }
+        guard let clip = origin.clip, !clip.intersects(bounds) else { return false }
+        if abs(origin.size - font.size) < 0.01 { confirmed = true }
+      }
+    }
+    return confirmed
   }
 
   // A PDF tab can jump from the right margin back to the left column.
@@ -332,13 +364,15 @@ enum ReaderPdfSource {
 
   private static let words = try! NSRegularExpression(pattern: #"\S+"#)
 
-  private static func lines(on page: PDFPage, crop: Crop, text: String, range: NSRange) -> [Line] {
+  private static func lines(on page: PDFPage, crop: Crop, text: String, range: NSRange,
+                            omit: ((ArraySlice<Line>) -> Bool)? = nil) -> [Line] {
     guard range.length > 0, let selection = page.selection(for: range) else { return [] }
     var result: [Line] = []
     for line in selection.selectionsByLine() {
       for i in 0..<line.numberOfTextRanges(on: page) {
         let part = NSIntersectionRange(range, line.range(at: i, on: page))
         guard part.length > 0 else { continue }
+        let startIndex = result.count
         var start = 0, end = 0
         var bounds = CGRect.null
         // characterBounds(at:) can drift after inserted newlines and ligatures.
@@ -362,6 +396,9 @@ enum ReaderPdfSource {
           let span = NSRange(location: start, length: end - start)
           let rect = horizontalBounds(bounds, range: span, on: page, crop: crop, text: text)
           result.append(Line(start, end, rect))
+        }
+        if result.count > startIndex, omit?(result[startIndex...]) == true {
+          result.removeSubrange(startIndex...)
         }
       }
     }

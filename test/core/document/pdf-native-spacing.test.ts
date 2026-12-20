@@ -258,9 +258,31 @@ if CommandLine.arguments.count > 2 {
     const source = extract();
     const page = source.pages[0];
     expect(page.lines).toHaveLength(3);
-    const lines = page.lines.toSorted((a, b) => a.y - b.y);
+    const lines = [...page.lines].sort((a, b) => a.y - b.y);
     expect(lines.map(l => selectionText(source, [{ ...l, page: 0 }]))).toEqual([
       'Red pine cone', 'Red pine cone', 'Redpinecone',
     ]);
+  });
+
+  it('excludes text clipped by its own figure, preserving visible repetitions (#665)', () => {
+    writePage('BT /F 12 Tf 35 580 Td (The ship returned.) Tj 0 -40 Td (The ship returned.) Tj ET ' +
+      'q 1 0 0 1 30 100 cm .9 0 0 .9 0 0 cm /Figure Do Q',
+      fonts + ' /XObject << /Figure 6 0 R >>', face,
+      stream('BT /F 10 Tf 20 650 Td (Hidden introduction.) Tj 0 -120 Td (The ship returned.) Tj ' +
+        '0 -380 Td (Shown in the figure.) Tj ET',
+      '/Type /XObject /Subtype /Form /BBox [0 100 320 200] /Resources << ' + fonts + ' >>'));
+    const source = extract();
+    const page = source.pages[0];
+    const layout = buildPdfLayout(source);
+    const selected = selectionText(source, selectionOrder(source)[0]);
+    const spoken = layout.blocks.map(b => b.text).join(' ');
+    for (const text of [selected, spoken]) {
+      expect(text).not.toContain('Hidden introduction.');
+      expect(text.match(/The ship returned\./gu)).toHaveLength(2);
+      expect(text).toContain('Shown in the figure.');
+    }
+    const visible = page.lines.filter(l => page.text.slice(l.start, l.end) === 'The ship returned.');
+    expect(visible).toHaveLength(2);
+    expect(visible.every(l => Math.abs(l.x - 35) < 0.1)).toBe(true);
   });
 });

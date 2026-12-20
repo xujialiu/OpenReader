@@ -13,6 +13,17 @@ struct PdfInsertion: Encodable {
 /// both spaces and a repeated glyph in those runs. Check the printed
 /// boundaries against the page text before adding any characters.
 final class PdfSpacing {
+  struct Origin {
+    let point: CGPoint
+    let size: CGFloat
+    let clip: CGRect?
+  }
+
+  struct Analysis {
+    let insertions: [PdfInsertion]?
+    let origins: [Origin]
+  }
+
   private struct TextState {
     var spacing: CGFloat = 0
     var size: CGFloat = 0
@@ -20,19 +31,21 @@ final class PdfSpacing {
     var horizontalScale: CGFloat = 100
     var wordSpacing: CGFloat = 0
     var leading: CGFloat = 0
-    var translation: CGPoint? = .zero
+    var transform: CGAffineTransform? = .identity
   }
 
   private var style = TextState()
   private var saved: [TextState] = []
   private var excessSaves = 0
   private var encodings: [String: [UInt8: String]] = [:]
-  private typealias Matrix = (x: CGFloat, y: CGFloat, scale: CGFloat)
+  private typealias Matrix = (x: CGFloat, y: CGFloat, scale: CGFloat, vertical: CGFloat)
   private var lineMatrix: Matrix?
   private var matrix: Matrix?
   private var previous: (end: CGFloat, y: CGFloat, em: CGFloat)?
   private var positionedWords: [(pattern: String, length: Int)] = []
   private var corrections: [Int: String] = [:]
+  private var clip: CGRect?
+  private var origins: [Origin] = []
   private let text: NSString
   private let page: PDFPage
   private let stream: CGPDFContentStreamRef
@@ -48,6 +61,10 @@ final class PdfSpacing {
   }
 
   static func insertions(on page: PDFPage, text: String) -> [PdfInsertion]? {
+    analyze(page, text: text)?.insertions
+  }
+
+  static func analyze(_ page: PDFPage, text: String) -> Analysis? {
     guard !text.isEmpty, let ref = page.pageRef, let table = CGPDFOperatorTableCreate() else { return nil }
     defer { CGPDFOperatorTableRelease(table) }
     let stream = CGPDFContentStreamCreateWithPage(ref)
@@ -76,7 +93,7 @@ final class PdfSpacing {
       guard let info else { return }
       let state = Unmanaged<PdfSpacing>.fromOpaque(info).takeUnretainedValue()
       state.resetPosition()
-      state.lineMatrix = (0, 0, 1)
+      state.lineMatrix = (0, 0, 1, 1)
       state.matrix = state.lineMatrix
     }
     CGPDFOperatorTableSetCallback(table, "Td") { scanner, info in
@@ -128,9 +145,10 @@ final class PdfSpacing {
       guard let info else { return }
       let state = Unmanaged<PdfSpacing>.fromOpaque(info).takeUnretainedValue()
       state.resetPosition()
-      guard let m = PdfSpacing.readMatrix(scanner), m.scale == 1, let t = state.style.translation
-      else { state.style.translation = nil; return }
-      state.style.translation = CGPoint(x: t.x + m.x, y: t.y + m.y)
+      guard let m = PdfSpacing.readMatrix(scanner), let t = state.style.transform
+      else { state.style.transform = nil; return }
+      state.style.transform = CGAffineTransform(a: m.scale, b: 0, c: 0, d: m.vertical, tx: m.x, ty: m.y)
+        .concatenating(t)
     }
     for op in ["ET", "'", "\""] {
       CGPDFOperatorTableSetCallback(table, op) { _, info in
@@ -168,8 +186,14 @@ final class PdfSpacing {
     }
     guard state.scan() else { return nil }
     state.punctuationSpaces()
-    return state.corrections.isEmpty ? nil : state.corrections.sorted { $0.key < $1.key }
+    let insertions = state.corrections.sorted { $0.key < $1.key }
       .map { PdfInsertion(at: $0.key, text: $0.value) }
+    let clipped = state.origins.contains { origin in
+      guard let clip = origin.clip else { return false }
+      return !clip.contains(origin.point)
+    }
+    return Analysis(insertions: insertions.isEmpty ? nil : insertions,
+                    origins: clipped && state.origins.count < 8192 ? state.origins : [])
   }
 
   private func scan() -> Bool {
@@ -186,8 +210,8 @@ final class PdfSpacing {
     guard CGPDFScannerPopNumber(scanner, &y), CGPDFScannerPopNumber(scanner, &x),
           CGPDFScannerPopNumber(scanner, &d), CGPDFScannerPopNumber(scanner, &c),
           CGPDFScannerPopNumber(scanner, &b), CGPDFScannerPopNumber(scanner, &a),
-          a > 0, b == 0, c == 0, d == a else { return nil }
-    return (x, y, a)
+          a > 0, b == 0, c == 0, d > 0 else { return nil }
+    return (x, y, a, d)
   }
 
   private func move(_ scanner: CGPDFScannerRef, setLeading: Bool) {
@@ -202,7 +226,7 @@ final class PdfSpacing {
 
   private func moveLine(x: CGFloat, y: CGFloat) {
     guard let base = lineMatrix else { resetPosition(); return }
-    lineMatrix = (base.x + x * base.scale, base.y + y * base.scale, base.scale)
+    lineMatrix = (base.x + x * base.scale, base.y + y * base.vertical, base.scale, base.vertical)
     matrix = lineMatrix
   }
 
@@ -222,18 +246,30 @@ final class PdfSpacing {
     let content = CGPDFContentStreamCreateWithStream(form, resources, stream)
     defer { CGPDFContentStreamRelease(content) }
     let child = PdfSpacing(page, text, content, table)
-    child.style.translation = style.translation
+    child.style.transform = style.transform
     var formMatrix: CGPDFArrayRef?
     if CGPDFDictionaryGetArray(dict, "Matrix", &formMatrix), let formMatrix {
       let identity: [CGFloat] = [1, 0, 0, 1, 0, 0]
       for (i, expected) in identity.enumerated() {
         var value: CGPDFReal = 0
-        if !CGPDFArrayGetNumber(formMatrix, i, &value) || value != expected { child.style.translation = nil }
+        if !CGPDFArrayGetNumber(formMatrix, i, &value) || value != expected { child.style.transform = nil }
       }
+    }
+    var bbox: CGPDFArrayRef?
+    var x: CGPDFReal = 0, y: CGPDFReal = 0, right: CGPDFReal = 0, top: CGPDFReal = 0
+    if let transform = child.style.transform,
+       CGPDFDictionaryGetArray(dict, "BBox", &bbox), let bbox,
+       CGPDFArrayGetNumber(bbox, 0, &x), CGPDFArrayGetNumber(bbox, 1, &y),
+       CGPDFArrayGetNumber(bbox, 2, &right), CGPDFArrayGetNumber(bbox, 3, &top),
+       right > x, top > y {
+      child.clip = CGRect(x: x, y: y, width: right - x, height: top - y).applying(transform)
     }
     child.depth = depth + 1
     child.visited = visited
-    if child.scan() { corrections.merge(child.corrections) { old, _ in old } }
+    if child.scan() {
+      corrections.merge(child.corrections) { old, _ in old }
+      origins.append(contentsOf: child.origins.prefix(8192 - origins.count))
+    }
     visited = child.visited
   }
 
@@ -380,7 +416,12 @@ final class PdfSpacing {
   private func positioned(_ bytes: [UInt8], adjustment: CGFloat, breaks: Set<Int>) {
     defer { matrix = nil }
     let size = style.size
-    guard let matrix, size > 0, style.horizontalScale == 100, abs(style.spacing) < 0.05 * size,
+    if let matrix, let transform = style.transform, size > 0, !bytes.isEmpty, origins.count < 8192 {
+      let point = CGPoint(x: matrix.x, y: matrix.y).applying(transform)
+      origins.append(Origin(point: point, size: size * matrix.vertical * transform.d, clip: clip))
+    }
+    guard let matrix, matrix.scale == matrix.vertical, size > 0,
+          style.horizontalScale == 100, abs(style.spacing) < 0.05 * size,
           !bytes.isEmpty, bytes.count <= 48, breaks.count * 2 < bytes.count
     else { finishWords(); return }
     let codes = differences
@@ -428,11 +469,11 @@ final class PdfSpacing {
   // The text matrix identifies a particular occurrence only when the
   // baseline and both measured edges agree with its PDFKit selection.
   private func located(_ range: NSRange, _ bytes: [UInt8], _ origin: Matrix?, _ adjustment: CGFloat) -> Bool {
-    guard let origin, let shift = style.translation, style.horizontalScale == 100,
+    guard let origin, let transform = style.transform, style.horizontalScale == 100,
           let width = advance(bytes, adjustment: adjustment),
           let box = page.selection(for: range)?.bounds(for: page) else { return false }
-    let em = origin.scale * style.size
-    let left = origin.x + shift.x, baseline = origin.y + shift.y
+    let em = origin.scale * style.size * transform.a
+    let left = origin.x * transform.a + transform.tx, baseline = origin.y * transform.d + transform.ty
     let right = left + em * (width - style.spacing / style.size)
     return abs(box.minX - left) < em * 0.12 && abs(box.maxX - right) < em * 0.12 &&
       box.minY <= baseline && baseline <= box.maxY
@@ -465,6 +506,14 @@ final class PdfSpacing {
         guard bytes.count < 256 else { return }
         if !bytes.isEmpty {
           let gap = spacing / size - adjustment
+          // One array can span several columns of a clipped form.
+          // Record the next origin after a wide horizontal move too.
+          if gap > 0.75, clip != nil, let matrix, let transform = style.transform,
+             style.horizontalScale == 100, origins.count < 8192,
+             let dx = advance(bytes, adjustment: totalAdjustment) {
+            let point = CGPoint(x: matrix.x + dx * size * matrix.scale, y: matrix.y).applying(transform)
+            origins.append(Origin(point: point, size: size * matrix.vertical * transform.d, clip: clip))
+          }
           if gap > 0.15 { breaks.insert(bytes.count) }
           else if adjustment < -0.15 && gap >= 0.125 { compressed[bytes.count] = gap }
           else if abs(gap) < 0.06 { compensated += 1 }
