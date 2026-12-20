@@ -37,6 +37,7 @@ import { recordingProvider } from '../core/providers/recording';
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { PdfReader } from '../renderer/pdf-reader';
+import { pdfReadingPlace } from '../core/document/pdf-position';
 import { useColorScheme } from 'react-native';
 
 import { asDocumentId, createLocator, readLocator, readingPlaceAt, type ReadingPlace } from '../core/document';
@@ -734,7 +735,13 @@ export function useReading(
     // in the Document's spelling, including the space skipped for speech.
     const next = utterance.spans[1];
     const end = next?.block === span.block ? next.end : span.end;
-    return readingPlaceAt(createLocator(dialect, pdf ? block.cfi : canonicalCfi(block.cfi)), block.text, span.start, end);
+    const place = readingPlaceAt(createLocator(dialect, pdf ? block.cfi : canonicalCfi(block.cfi)), block.text, span.start, end);
+    if (!pdf || utterance.spans.at(-1)?.block === span.block) return place;
+    // An older PDF save quoted only the first Block. Resuming that very
+    // sentence must not turn a longer quotation into a newer Stamp (#682).
+    const held = reachedRef.current.place;
+    if (held && samePlace(held, place, 'pdf')) return held;
+    return pdfReadingPlace(utterance, loadedBlocksRef.current);
   }, [dialect, pdf]);
 
   /**
