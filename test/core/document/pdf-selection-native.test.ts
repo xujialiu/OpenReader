@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { PdfRange, PdfSource } from '../../../src/core/document/pdf';
-import { selectionOrder, selectionText } from '../../../src/core/document/pdf-passage';
+import { selectionMargins, selectionOrder, selectionText } from '../../../src/core/document/pdf-passage';
 import { ligaturePdf } from './pdf-ligature-fixture';
 
 const fonts = '/Font << /F 3 0 R >>';
@@ -54,14 +54,16 @@ describe.runIf(process.platform === 'darwin')('PDFKit point selections and Share
     const source = run(null) as PdfSource;
     const order = selectionOrder(source).flat();
     const text = (ranges: PdfRange[]) => selectionText(source, ranges);
-    function check(points: Point[], ranges: PdfRange[][], drags: [number, number, ('backward' | 'press')?][] = []) {
+    function check(points: Point[], ranges: PdfRange[][], drags: [number, number, ('backward' | 'press')?][] = [],
+      margins: PdfRange[] = selectionMargins(source)) {
       const marks = ranges.map((spans, i) => ({ ranges: spans, text: selectionText(source, spans, true),
         colour: '#ffc64c', note: i === 0 ? 'A note' : undefined }));
-      const output = run({ points, order, marks,
+      const output = run({ points, order, marks, margins,
         drags: drags.map(([from, to, direction]) => ({ from, to, start: direction === undefined, press: direction === 'press' })) });
       expect(readFileSync(file, 'utf8')).toBe(data);
       if (!marks.length) expect(readFileSync(join(dir, 'output.pdf'), 'utf8')).toBe(data);
       return output as { words: PdfRange[][]; offsets: number[]; selections: PdfRange[][]; boxes: Box[][];
+        pending: number[]; fallback: PdfRange[];
         imported: string[]; annotations: { page: number; bounds: Box; quads: Box[]; note?: string; dx: number; dy: number }[] };
     }
     return { source, order, text, check };
@@ -141,6 +143,28 @@ describe.runIf(process.platform === 'darwin')('PDFKit point selections and Share
       ]));
     expect(check([[0, 51, 687]], []).words).toEqual([[]]);
     expect(order).toEqual([]);
+  });
+
+  it('filters hits and raw drag fallback through retained intervals, including a mixed line (#704)', () => {
+    const { source, order, text, check } = open(pdf([
+      'BT /F 10 Tf 40 720 Td (HiddenX) Tj 0 -40 Td (Body here.) Tj ET ' +
+      'BT /F 2 Tf 40 650 Td (Small) Tj ET BT /F 0.001 Tf 40 620 Td (Tiny) Tj ET',
+    ], '', fonts, [], 'Courier'));
+    const raw = source.pages[0].text;
+    // Isolate the native consumer from classification: only X survives
+    // the first line and the microscopic range is omitted entirely.
+    const span = (word: string) => ({ page: 0, start: raw.indexOf(word), end: raw.indexOf(word) + word.length });
+    order.splice(0, order.length, span('X'), span('Body here.'), span('Small'));
+    const result = check([[0, 43, 722], [0, 79, 722], [0, 43, 682], [0, 41, 650.5], [0, 40.0003, 620.0002]], []);
+    expect(result.words.map(text)).toEqual(['', 'X', 'Body', 'Small', '']);
+    expect(result.pending[2]).toBe(span('Body').start);
+    expect(result.pending[3]).toBeGreaterThanOrEqual(span('Small').start);
+    expect(result.pending[4]).toBe(-1);
+    expect(text(result.fallback)).toBe('X\nBody here.\nSmall');
+    order.length = 0;
+    const blank = check([[0, 43, 682]], []);
+    expect(blank.words).toEqual([[]]);
+    expect(blank.fallback).toEqual([]);
   });
 
   it('can press either half or the verified ligature without swallowing a genuine space (#696)', () => {

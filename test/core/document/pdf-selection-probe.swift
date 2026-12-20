@@ -7,6 +7,7 @@ enum SelectionProbe {
   struct Request: Decodable {
     let points: [[Double]]
     let order: [ReaderPdfRange]
+    let margins: [ReaderPdfRange]
     let drags: [Drag]
     struct Drag: Decodable { let from, to: Int; let start, press: Bool }
     let marks: [Mark]
@@ -26,9 +27,12 @@ enum SelectionProbe {
     }
     let request = try JSONDecoder().decode(Request.self, from: input)
     let document = PDFDocument(url: url)!
-    let order = ReaderPdfOrder(request.order)
+    let order = ReaderPdfOrder(request.order, margins: request.margins)
     let points = request.points.map { (document.page(at: Int($0[0]))!, CGPoint(x: $0[1], y: $0[2])) }
-    let hits = points.map { ReaderPdfRange.hit(on: $0.0, at: $0.1) }
+    let hits = points.map { order.hit(on: $0.0, at: $0.1) }
+    let pending = points.map { ReaderPdfOrder().hit(on: $0.0, at: $0.1)?.offset ?? -1 }
+    let fallback = document.page(at: 0)!.selection(for: NSRange(location: 0, length: document.page(at: 0)!.numberOfCharacters))
+      .map { order.ranges(of: $0).map(\.event) } ?? []
     let selections = request.drags.map { drag -> [[String: Int]] in
       guard let fixed = hits[drag.from]?.word, let rect = fixed.lines(in: document).first else { return [] }
       let start = drag.start
@@ -64,7 +68,8 @@ enum SelectionProbe {
     }
     let result: [String: Any] = ["words": hits.map { $0.map { [$0.word.event] } ?? [] },
                                  "offsets": hits.map { $0?.offset ?? -1 }, "boxes": boxes,
-                                 "selections": selections, "annotations": annotations, "imported": imported]
+                                 "selections": selections, "annotations": annotations, "imported": imported,
+                                 "pending": pending, "fallback": fallback]
     print(String(decoding: try JSONSerialization.data(withJSONObject: result), as: UTF8.self))
   }
 }

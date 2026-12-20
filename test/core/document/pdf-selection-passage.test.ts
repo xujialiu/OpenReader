@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import type { PdfSource } from '../../../src/core/document/pdf';
+import type { PdfRange, PdfSource } from '../../../src/core/document/pdf';
 import { buildPdfLayout } from '../../../src/core/document/pdf-layout';
 import { matchesSelection, measurePdfHighlight, passageFor, selectionRanges, selectionText } from '../../../src/core/document/pdf-passage';
 import { PdfReader } from '../../../src/renderer/pdf-reader';
@@ -49,4 +49,21 @@ it('verifies both older PDF excerpts and exports the original slice when a ligat
   expect(group.members).toEqual([{ id: 8, cfi: old.cfi }]);
   expect(selectionRanges(group.passage.cfi)).toEqual(span);
   expect(group.passage.text).toBe('conﬁned air');
+});
+
+it('sends visible running text separately from order and keeps an entirely clipped page empty (#704)', () => {
+  const paper = { originalText: 'A pro le\nFull text.', text: 'A proﬁle\nFull text.', width: 400, height: 600, label: '1',
+    lines: [{ start: 0, end: 8, x: 25, y: 12, width: 62, height: 10 },
+      { start: 9, end: 19, x: 25, y: 160, width: 70, height: 12 }] };
+  const source: PdfSource = { outline: [], pages: [paper, { ...paper, label: '2' },
+    { ...paper, label: '3', lines: [], allTextClipped: true }] };
+  const commands: { kind: string; margins: PdfRange[]; ranges: PdfRange[] }[] = [];
+  const reader = new PdfReader();
+  reader.attach({ command: async json => { commands.push(JSON.parse(json)); } }, buildPdfLayout(source), 0,
+    () => {}, () => {}, () => {}, error => { throw new Error(error); });
+  const order = commands.find(c => c.kind === 'order')!;
+  expect(order.margins.map(r => r.page)).toEqual([0, 1]);
+  expect(selectionText(source, order.margins)).toBe('A proﬁle\nA proﬁle');
+  expect(selectionText(source, order.ranges)).toBe('Full text.\nFull text.');
+  reader.detach();
 });

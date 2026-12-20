@@ -102,7 +102,7 @@ final class ReaderPdfSelection: UIView {
       let local = gesture.location(in: canvas)
       let index = canvas.page(at: local.y)
       guard canvas.frames[index].contains(local), let page = canvas.book.document.page(at: index),
-            let hit = ReaderPdfRange.hit(on: page, at: local.applying(canvas.transform(index).inverted())) else { return }
+            let hit = order.hit(on: page, at: local.applying(canvas.transform(index).inverted())) else { return }
       select([hit.word])
       pressing = true
       dragOrigin = point

@@ -219,9 +219,41 @@ struct ReaderPdfPage {
 /// two touched characters, then walk the intervening lines in visual order.
 struct ReaderPdfOrder {
   private let pages: [Int: [ReaderPdfRange]]
+  private let margins: [Int: [ReaderPdfRange]]
+  private let ready: Bool
 
-  init(_ lines: [ReaderPdfRange] = []) {
-    pages = Dictionary(grouping: lines, by: \.page)
+  init(_ lines: [ReaderPdfRange]? = nil, margins: [ReaderPdfRange] = []) {
+    ready = lines != nil
+    pages = Dictionary(grouping: lines ?? [], by: \.page)
+    self.margins = Dictionary(grouping: margins, by: \.page)
+  }
+
+  func hit(on page: PDFPage, at point: CGPoint) -> (word: ReaderPdfRange, offset: Int)? {
+    guard let hit = ReaderPdfRange.hit(on: page, at: point) else { return nil }
+    if !ready {
+      // Taps can be queued while the source loads. Defer subpixel
+      // targets until the layout pass tells us which ones are printed.
+      let span = NSRange(location: hit.offset, length: 1)
+      guard let box = page.selection(for: span)?.bounds(for: page), min(box.width, box.height) >= 0.01 else { return nil }
+      return hit
+    }
+    let word = hit.word
+    let contains = { (line: ReaderPdfRange) in line.start <= hit.offset && hit.offset < line.end }
+    guard let line = pages[word.page]?.first(where: contains) ?? margins[word.page]?.first(where: contains) else { return nil }
+    return (ReaderPdfRange(page: word.page, start: max(word.start, line.start), end: min(word.end, line.end)), hit.offset)
+  }
+
+  // A drag ending in whitespace can return one raw PDFKit range across
+  // the page. Only retain printed intervals, including deliberate margins.
+  func ranges(of selection: PDFSelection) -> [ReaderPdfRange] {
+    guard ready else { return [] }
+    return ReaderPdfRange.ranges(of: selection).flatMap { raw in
+      let lines = (pages[raw.page] ?? []) + (margins[raw.page] ?? [])
+      return lines.compactMap { line -> ReaderPdfRange? in
+        let start = max(raw.start, line.start), end = min(raw.end, line.end)
+        return start < end ? ReaderPdfRange(page: raw.page, start: start, end: end) : nil
+      }.sorted { $0.start < $1.start }
+    }
   }
 
   private struct Endpoint {
@@ -260,12 +292,12 @@ struct ReaderPdfOrder {
             to page: PDFPage, at point: CGPoint, in document: PDFDocument, pressing: Bool = false) -> [ReaderPdfRange] {
     guard let source = document.page(at: fixed.page) else { return [] }
     let offset = start ? fixed.start : fixed.end - 1
-    let hit = ReaderPdfRange.hit(on: page, at: point)
+    let hit = hit(on: page, at: point)
     var destination = hit.flatMap { endpoint($0.word.page, $0.offset, in: document) }
     var pin = endpoint(fixed.page, offset, in: document)
     if pin == nil || destination == nil {
       guard let native = document.selection(from: source, at: anchor, to: page, at: point) else { return [] }
-      let ranges = ReaderPdfRange.ranges(of: native)
+      let ranges = ranges(of: native)
       // A deliberate selection in a running header must remain selectable.
       guard let pin, let first = ranges.first, let last = ranges.last else { return ranges }
       let leading = first.page != fixed.page ||

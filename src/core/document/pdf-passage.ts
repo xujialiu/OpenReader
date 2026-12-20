@@ -6,19 +6,32 @@ import { pageLines } from './pdf-layout-order';
 // Selection follows the columns even for tables and footnotes excluded from
 // speech. Suppress only running matter between the two selected endpoints.
 const orders = new WeakMap<PdfSource, PdfRange[][]>();
+const margins = new WeakMap<PdfRange[][], PdfRange[]>();
 
 export function selectionOrder(source: PdfSource): PdfRange[][] {
   const saved = orders.get(source);
   if (saved) return saved;
   const margin = runningMargins(source);
+  const outside: PdfRange[] = [];
   const titles = source.pages.map(() => new Set<string>());
   for (const { page, title } of source.outline) titles[page]?.add(title.trim().toLowerCase());
   const result = source.pages.map((page, index) => {
-    const lines = pageLines(page, index).filter(line => !margin(line, page, titles[index]));
+    const lines = pageLines(page, index).filter(line => {
+      if (!margin(line, page, titles[index])) return true;
+      outside.push({ page: index, start: line.start, end: line.end });
+      return false;
+    });
     return orderedLines(lines, page, true).map(({ page, start, end }) => ({ page, start, end }));
   });
   orders.set(source, result);
+  margins.set(result, outside);
   return result;
+}
+
+/** These printed ranges can be pressed directly. The native view must
+ * distinguish them from invisible text omitted by the layout pass. */
+export function selectionMargins(source: PdfSource): PdfRange[] {
+  return margins.get(selectionOrder(source))!;
 }
 
 /** Source ranges remain selectable even when they contribute no spoken words. */
