@@ -360,6 +360,12 @@ export class OfflineCatalog {
         AND chapter IN(SELECT value FROM json_each(?))`, document, voice, JSON.stringify(selected));
     });
   }
+  /** Look up the other claims on a paid reply whose original page was removed. */
+  async chaptersForClip(document: string, key: string): Promise<string[]> {
+    const rows = await this.db.getAllAsync<{ chapter: string }>(
+      'SELECT DISTINCT chapter FROM memberships WHERE document=? AND clip_key=?', document, key);
+    return rows.map(row => row.chapter);
+  }
   /** Include hidden Models and Clips no longer linked to a chapter. Commit
    * all other Voices together, without enumerating the drawer's choices. */
   async beginOtherVoicesRemoval(document: string, keep: string, tasks?: DownloadTask[]) {

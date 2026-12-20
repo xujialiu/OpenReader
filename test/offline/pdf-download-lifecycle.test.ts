@@ -56,7 +56,7 @@ function pages(...texts: string[]) {
     lines: [{ start: 0, end: text.length, x: 60, y: 100, height: 12, width: 220 }],
   }));
 }
-const first = 'pdf:p0';
+const first = 'pdf:p0', second = 'pdf:p1';
 const until = (check: () => void) => vi.waitFor(check, { interval: 2 });
 let store: ReturnType<typeof testCatalog>;
 let runtime: typeof import('../../src/offline/runtime');
@@ -135,3 +135,63 @@ it.each(['Pause all', 'page ring', 'delete', 'shared Reading'])(
     expect(sent()).toEqual(['Start here.', 'The river flows north.']);
   },
 );
+
+it.each(['Provider reply', 'payload write', 'later addition'])(
+  'keeps a paid shared Clip when its first page is removed during the %s (#668)', async phase => {
+    await open();
+    const shared = 'The river flows north.';
+    const gate = Promise.withResolvers<void>();
+    if (phase !== 'payload write') {
+      host.send.mockImplementation(async text => {
+        if (text === shared) await gate.promise;
+        return clip;
+      });
+    } else {
+      const save = write.getMockImplementation()!;
+      write.mockImplementationOnce(save).mockImplementationOnce(async (...args) => {
+        await gate.promise;
+        return save(...args);
+      });
+    }
+    await runtime.enqueue(id, voice, phase === 'later addition' ? [first] : [first, second]);
+    await until(() => expect(phase === 'payload write' ? write : host.send).toHaveBeenCalledTimes(2));
+    if (phase === 'later addition') await runtime.enqueue(id, voice, [second]);
+    const current = task();
+    runtime.toggleTask(current);
+    const deleting = runtime.deleteDownloaded(id, voice, [first]);
+    // Physical cleanup may itself be waiting on the file queue.
+    await until(() => expect(current.ownedChapters).toEqual([second]));
+    gate.resolve();
+    await deleting;
+    await until(() => expect(current.writing).toEqual([]));
+    await restart();
+    await open();
+    expect(task().state).toBe('paused');
+    expect(runtime.chapterProgress(id, voice).get(first)?.count).toBe(0);
+    expect(runtime.chapterProgress(id, voice).get(second)?.count).toBe(1);
+    expect(await playback(shared)).toEqual(clip);
+    expect(sent()).toEqual(['Start here.', shared]);
+    runtime.toggleTask(task());
+    await until(() => expect(task().state).toBe('done'));
+    expect(sent()).toEqual(['Start here.', shared, 'We arrive.']);
+    await runtime.deleteDownloaded(id, voice, [second]);
+    expect(disk.size).toBe(0);
+    expect(await store.catalog.pendingWrites()).toEqual([]);
+  },
+);
+
+it.each([false, true])('discards a late reply with no retained owner, unrelated selection %s (#668)', async other => {
+  await open();
+  const gate = Promise.withResolvers<void>();
+  host.send.mockImplementationOnce(async () => { await gate.promise; return clip; });
+  await runtime.enqueue(id, voice, other ? [first, second] : [first]);
+  await until(() => expect(host.send).toHaveBeenCalledOnce());
+  const current = task();
+  runtime.toggleTask(current);
+  await runtime.deleteDownloaded(id, voice, [first]);
+  gate.resolve();
+  await until(() => expect(current.writing).toEqual([]));
+  expect(sent()).toEqual(['Start here.']);
+  expect(disk.size).toBe(0);
+  expect(await store.catalog.pendingWrites()).toEqual([]);
+});
