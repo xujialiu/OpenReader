@@ -209,7 +209,7 @@ export function runningMargins(source: PdfSource) {
     if (line.height > 3 * line.width && (line.x + line.width < page.width * 0.05 ||
         line.x > page.width * 0.95) && /^[\d\p{P}]+$/u.test(line.text)) return true;
     const edge = margin(line, page);
-    if (titles.has(line.text.toLowerCase())) return false;
+    if (line.marginHeading !== undefined || titles.has(line.text.toLowerCase())) return false;
     if (running.get(line.page)?.has(line.start)) return true;
     if (!edge || body.get(line.page)?.has(line.start)) return false;
     if (PAGE_NUMBER.test(line.text) || /^\|\s*\d+\s*of\s*\d+$/iu.test(line.text) ||

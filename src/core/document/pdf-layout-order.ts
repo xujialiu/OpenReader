@@ -34,6 +34,7 @@ export interface Line extends PdfLine {
   text: string;
   byline?: boolean;
   diagramCaption?: boolean;
+  marginHeading?: number;
   column: 'left' | 'middle' | 'right' | 'full';
 }
 
@@ -92,7 +93,7 @@ function physicalLines(page: PdfPage): PdfLine[] {
   return lines;
 }
 
-export function pageLines(page: PdfPage, index: number): Line[] {
+export function pageLines(page: PdfPage, index: number, titles?: Set<string>): Line[] {
   const lines: Line[] = [];
   for (const line of physicalLines(page)) {
     const raw = page.text.slice(line.start, line.end);
@@ -101,7 +102,44 @@ export function pageLines(page: PdfPage, index: number): Line[] {
     const start = line.start + raw.length - raw.trimStart().length;
     lines.push({ ...line, page: index, start, end: start + text.length, text, column: 'full' });
   }
-  return lines.sort((a, b) => middle(a) - middle(b) || a.x - b.x || a.start - b.start);
+  lines.sort((a, b) => middle(a) - middle(b) || a.x - b.x || a.start - b.start);
+  if (titles?.size) markMarginHeadings(lines, page.width, titles);
+  return lines;
+}
+
+// Compare the printed words with the outline only. The trademark and
+// original punctuation stay in Reading and in selectable source ranges.
+export function numberedTitleText(text: string) {
+  return text.replace(/[\s™]+/gu, '').replace(/&#x201[0-3];|[‐‑‒–]/gu, '-');
+}
+
+// A narrow stack of numbered headings can look like a separate column.
+// Require the whole title in the page outline, including the number, and
+// a body column beside the stack. A running head stands above both.
+function markMarginHeadings(lines: Line[], width: number, titles: Set<string>) {
+  const body = lines.filter(l => l.x >= width * 0.25 && l.x < width * 0.42 && l.width > width * 0.25);
+  const wide = body.filter(l => l.width > width * 0.45);
+  if (wide.length < 2) return;
+  const edge = dominantMargin(wide, width);
+  const left = lines.filter(l => l.x + l.width <= edge);
+  const key = (text: string) => numberedTitleText(text).normalize('NFKC').toLowerCase();
+  const labels = Array.from(titles, key);
+  for (const [i, first] of left.entries()) {
+    if (!/^\d+(?:\.\d+)*\.?(?:\s|$)/u.test(first.text) || first.x > width * 0.2 || !first.height) continue;
+    let text = '';
+    for (let j = i; j < left.length; j++) {
+      const line = left[j];
+      if (j > i && middle(line) - middle(left[j - 1]) > first.height * 1.8) break;
+      text += key(line.text);
+      if (!labels.some(title => title.startsWith(text))) break;
+      if (!labels.includes(text) || !/\p{L}/u.test(text)) continue;
+      if (body.some(l => Math.abs(l.x - edge) < width * 0.05 && middle(l) >= middle(first) - first.height &&
+          middle(l) <= middle(line) + first.height * 2.8)) {
+        for (let k = i; k <= j; k++) left[k].marginHeading = first.start;
+      }
+      break;
+    }
+  }
 }
 
 export function middle(line: PdfLine): number {
@@ -225,6 +263,22 @@ function adjacentFragments(a: Line, b: Line, width: number) {
 
 /** Lines that span the gutter divide the page into independent pairs of columns. */
 export function readingOrder(lines: Line[], width: number, table?: Set<Line>): Line[] {
+  if (lines.some(l => l.marginHeading !== undefined)) {
+    const headings = new Map<number, Line[]>();
+    for (const line of lines) {
+      if (line.marginHeading === undefined) continue;
+      const group = headings.get(line.marginHeading) ?? [];
+      group.push(line);
+      headings.set(line.marginHeading, group);
+    }
+    const ordered = readingOrder(lines.filter(l => l.marginHeading === undefined), width, table);
+    for (const group of headings.values()) {
+      const first = group[0];
+      const at = ordered.findIndex(l => middle(l) >= middle(first) - first.height * 0.6);
+      ordered.splice(at < 0 ? ordered.length : at, 0, ...group);
+    }
+    return ordered;
+  }
   // A font change can give the rest of a printed line a new left edge.
   // Count the combined width when looking for gutters, then restore the
   // individual ranges so taps and selections still use the page offsets.

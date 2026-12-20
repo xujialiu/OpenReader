@@ -17,7 +17,7 @@ export function selectionOrder(source: PdfSource): PdfRange[][] {
   const titles = source.pages.map(() => new Set<string>());
   for (const { page, title } of source.outline) titles[page]?.add(title.trim().toLowerCase());
   const result = source.pages.map((page, index) => {
-    const lines = pageLines(page, index).filter(line => !margin(line, page, titles[index]));
+    const lines = pageLines(page, index, titles[index]).filter(line => !margin(line, page, titles[index]));
     return orderedLines(lines, page, true).map(({ page, start, end }) => ({ page, start, end }));
   });
   orders.set(original, result);

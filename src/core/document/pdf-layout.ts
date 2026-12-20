@@ -4,7 +4,7 @@ import {
   bibliography, bodyHeight, CAPTION, numberedReferences, runningMargins, type SpokenLine, spokenLine,
   withoutFootnotes, orderedLines,
 } from './pdf-layout-filter';
-import { type Line, pageLines, uprightSource } from './pdf-layout-order';
+import { type Line, numberedTitleText, pageLines, uprightSource } from './pdf-layout-order';
 
 interface ReadingLine extends SpokenLine {
   role: PdfLayout['blocks'][number]['role'];
@@ -261,7 +261,7 @@ interface Destination {
 function numberedKey(text: string) {
   const parts = /^(\d+(?:\.\d+)*)\.?(?:\s*\|\s*|\s+)(.+)$/u.exec(headingText(text));
   if (!parts || !/\p{L}/u.test(parts[2])) return;
-  const words = parts[2].replace(/\s+/gu, '').replace(/&#x201[0-3];|[‐‑‒–]/gu, '-');
+  const words = numberedTitleText(parts[2]);
   return parts[1] + ' ' + words;
 }
 
@@ -477,7 +477,7 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
     const data = source.pages[page];
     if (!data?.text.trim()) return;
     const titles = new Set(outlines[page].values());
-    const visible = pageLines(data, page).filter(line => {
+    const visible = pageLines(data, page, titles).filter(line => {
       // The margin check uses the literal page spelling.
       if (titles.size && titles.has(headingText(line.text))) titles.add(line.text.toLowerCase());
       return !inMargin(line, data, titles);
