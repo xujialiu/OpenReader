@@ -51,6 +51,23 @@ it('verifies both older PDF excerpts and exports the original slice when a ligat
   expect(group.passage.text).toBe('conﬁned air');
 });
 
+it('accepts only verified insertions at their original offsets across repeated words (#720)', () => {
+  const sheet = {
+    originalText: 'pro le smalbagsmalbag', text: 'proﬁle smalbagsmalbag', width: 300, height: 500, label: '', lines: [],
+    insertions: [{ at: 11, text: 'l ' }, { at: 14, text: ' ' }, { at: 18, text: 'l ' }],
+  };
+  const source = { outline: [], pages: [sheet] };
+  const ranges = [{ page: 0, start: 0, end: sheet.text.length }];
+  for (const words of ['small bag smalbag', 'smalbag small bag', 'smal bag smallbag', 'smalbagsmalbag']) {
+    expect(matchesSelection(source, ranges, 'pro le ' + words), words).toBe(true);
+    expect(matchesSelection(source, ranges, 'proﬁle ' + words), words).toBe(true);
+  }
+  for (const wrong of ['pro lesmall bag smalbag', 'pro le small  bag smalbag', 'pro le smallbag s malbag',
+    'pro le smalbag smal', 'pro le smalbag\nsmall bag', 'pro le smalbag small big']) {
+    expect(matchesSelection(source, ranges, wrong), wrong).toBe(false);
+  }
+});
+
 it('sends visible running text separately from order and keeps an entirely clipped page empty (#704)', () => {
   const paper = { originalText: 'A pro le\nFull text.', text: 'A proﬁle\nFull text.', width: 400, height: 600, label: '1',
     lines: [{ start: 0, end: 8, x: 25, y: 12, width: 62, height: 10 },
