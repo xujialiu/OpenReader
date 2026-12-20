@@ -109,3 +109,42 @@ describe('A full PDF heading and an inline prefix on one page', () => {
       .toEqual([first.start, last.start]);
   });
 });
+
+describe('Outline spellings and one-unit PDF ligatures', () => {
+  it.each([
+    ['Fieldwork in the ﬁeld', 'Fieldwork in the field'],
+    ['1. The oﬃce', '1 The office'],
+    ['Final ﬂight', 'Final flight'],
+  ])('keeps the original tap and word offsets for %s', (text, title) => {
+    const data = pageOf(['Opening prose.', text, 'The next paragraph begins.']);
+    const page = { ...data, originalText: data.text.replace(/[ﬁﬃﬂ]/u, ' ') };
+    const layout = targets(page, [title]);
+    const start = data.lines[1].start;
+    expect(destinations(layout)).toEqual([start]);
+    const block = layout.anchors.get('h0')!;
+    expect(layout.blocks[block]).toMatchObject({ text, role: 'heading' });
+    const offset = text.search(/[ﬁﬃﬂ]/u);
+    expect(pdfHit(layout, 0, start + offset)).toEqual({ block, offset });
+    const commands: string[] = [];
+    const reader = new PdfReader();
+    reader.attach({ command: async value => { commands.push(value); } }, layout, 0, () => {}, () => {}, () => {}, () => {});
+    const span = { block: layout.blocks[block].id, start: 0, end: text.length, text };
+    reader.send({ kind: 'speak', utterance: 1, reveal: true, durationMs: 800, utteranceRanges: [span],
+      words: [{ atMs: 0, ranges: [{ ...span, start: offset }] }] });
+    expect(JSON.parse(commands.at(-1)!).word).toEqual([{ page: 0, start: start + offset, end: start + text.length }]);
+    reader.detach();
+  });
+
+  it('does not expand a real space into letters', () => {
+    const page = pageOf(['Opening prose.', 'The  eld', 'Closing lines.']);
+    expect(destinations(targets(page, ['The field']))).toEqual([0]);
+  });
+
+  it('retains a repeated outlined title in the top margin in both spellings', () => {
+    const page = pageOf(['First ﬁeld', 'Then came the rain.']);
+    page.lines[0].y = 12;
+    const outline = ['First field', 'First ﬁeld'].map((title, page) => ({ title, page, depth: 0 }));
+    const layout = buildPdfLayout({ pages: [page, page], outline });
+    expect(layout.blocks.filter(b => b.role === 'heading').map(b => b.text)).toEqual(['First ﬁeld', 'First ﬁeld']);
+  });
+});

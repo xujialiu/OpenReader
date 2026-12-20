@@ -18,9 +18,15 @@ function centeredOver(line: Line, next: Line, body: number) {
   return Math.abs(line.x + line.width / 2 - next.x - next.width / 2) < body * 0.5;
 }
 
+// A heading can use a one-unit ligature where the outline uses letters.
+// Expand only for comparison. The printed text keeps its UTF-16 offsets.
+function headingText(text: string) {
+  return text.toLowerCase().replace(/[\ufb00-\ufb06]/gu, glyph => glyph.normalize('NFKC'));
+}
+
 function lineRole(line: Line, body: number, titles: Set<string>, next?: Line): ReadingLine['role'] {
   if (line.diagramCaption || CAPTION.test(line.text)) return 'other';
-  if (titles.has(line.text.toLowerCase()) || (body && !line.citations?.length && line.height > body * 1.35)) return 'heading';
+  if (titles.has(headingText(line.text)) || (body && !line.citations?.length && line.height > body * 1.35)) return 'heading';
   // A centered subheading can be only a point larger than body type.
   if (next && body && line.height > 1.05 * Math.max(body, next.height) && line.x - next.x > 2 * body &&
       next.y - line.y >= line.height * 1.35 && centeredOver(line, next, body) &&
@@ -36,7 +42,7 @@ function titlePair(first: string, second: string) {
 }
 
 function wrapsTitle(line: Line, next: Line, body: number, titles: Set<string>) {
-  const first = line.text.toLowerCase(), second = next.text.toLowerCase();
+  const first = headingText(line.text), second = headingText(next.text);
   if (titles.size) {
     const pair = titlePair(first, second);
     if (titles.has(pair) || titles.has(pair.replace(/[‐‑]/gu, '-'))) return true;
@@ -232,7 +238,7 @@ interface Destination {
 // Retain every component of the number. A final stop or vertical bar
 // before the title can appear in only one of the two text sources.
 function numberedKey(text: string) {
-  const parts = /^(\d+(?:\.\d+)*)\.?(?:\s*\|\s*|\s+)(.+)$/u.exec(text.toLowerCase());
+  const parts = /^(\d+(?:\.\d+)*)\.?(?:\s*\|\s*|\s+)(.+)$/u.exec(headingText(text));
   if (!parts || !/\p{L}/u.test(parts[2])) return;
   const words = parts[2].replace(/\s+/gu, '').replace(/&#x201[0-3];|[‐‑‒–]/gu, '-');
   return parts[1] + ' ' + words;
@@ -280,11 +286,11 @@ function outlineMatches(lines: Destination[], title: string): Destination[] {
   const normalized = title.replace(/[‐‑]/gu, '-');
   const withoutNumber = normalized.replace(/^\d+\.\s+/u, '');
   const matches = lines.filter(({ line }, i) => {
-    const text = line.text.toLowerCase();
+    const text = headingText(line.text);
     if (text === title || inlineTitle(text) === title) return true;
     const next = lines[i + 1];
     if (!next || text.length >= title.length) return false;
-    const joined = titlePair(text, next.line.text.toLowerCase()).replace(/[‐‑]/gu, '-');
+    const joined = titlePair(text, headingText(next.line.text)).replace(/[‐‑]/gu, '-');
     return joined === normalized || joined === withoutNumber;
   });
   const key = !matches.length && numberedKey(title);
@@ -317,8 +323,8 @@ function anchorOutline(anchors: Map<string, number>, outline: PdfSource['outline
     // A prose line beginning "Overview. ..." can share a page with the
     // actual Overview heading. Keep coordinate and repeated-entry choices.
     if (indices.length === 1 && matches.length > 1 && !outline[indices[0]].y) {
-      const full = matches.filter(({ line }) => line.text.toLowerCase() === title);
-      if (full.length === 1 && matches.every(m => m === full[0] || inlineTitle(m.line.text.toLowerCase()) === title)) {
+      const full = matches.filter(({ line }) => headingText(line.text) === title);
+      if (full.length === 1 && matches.every(m => m === full[0] || inlineTitle(headingText(m.line.text)) === title)) {
         anchors.set('h' + indices[0], full[0].block);
         continue;
       }
@@ -438,7 +444,9 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
   };
   const silentHeadings = new Map<string, PdfRange>();
   const outlines = source.pages.map(() => new Map<number, string>());
-  source.outline.forEach(({ page, title }, i) => outlines[page]?.set(i, title.trim().replace(/[\s\u0080-\u009f]+/gu, ' ').toLowerCase()));
+  source.outline.forEach(({ page, title }, i) => {
+    outlines[page]?.set(i, headingText(title.trim().replace(/[\s\u0080-\u009f]+/gu, ' ')));
+  });
   const spellings = documentSpellings(source);
   const inMargin = runningMargins(source);
   const inBibliography = bibliography(source);
@@ -447,7 +455,11 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
     const data = source.pages[page];
     if (!data?.text.trim()) return;
     const titles = new Set(outlines[page].values());
-    const visible = pageLines(data, page).filter(line => !inMargin(line, data, titles));
+    const visible = pageLines(data, page).filter(line => {
+      // The margin check uses the literal page spelling.
+      if (titles.size && titles.has(headingText(line.text))) titles.add(line.text.toLowerCase());
+      return !inMargin(line, data, titles);
+    });
     const lines = orderedLines(visible, data);
     const body = bodyHeight(lines, data);
     const ordered = withoutFootnotes(lines, data, body);
@@ -480,7 +492,7 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
         following.y > line.y && following.y < line.y + line.height && following.x > line.x &&
         Math.abs(line.x + line.width - following.x - following.width) < body;
       const wrappedTitle = following && wrapsTitle(line, following, body, titles);
-      const inline = inlineTitle(line.text.toLowerCase());
+      const inline = inlineTitle(headingText(line.text));
       const number = numbered.starts.get(original);
       const titleContinuation = numbered.continuations.has(original) || (!number && original === nextTitleLine);
       nextTitleLine = wrappedTitle ? following : undefined;
@@ -489,7 +501,7 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
         (body !== current.filterHeight && lineRole(original, current.filterHeight, titles) === 'heading');
       if (inBibliography(line, section, following)) {
         for (const [i, title] of outlines[page]) {
-          if (line.text.toLowerCase() !== title) continue;
+          if (headingText(line.text) !== title) continue;
           silentHeadings.set('h' + i, { page, start: line.start, end: line.end });
           anchors.set('h' + i, layout.blocks.length);
         }
