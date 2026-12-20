@@ -94,7 +94,7 @@ const NON_SPACE = /\S/u;
  * a cursor matched `point` inside a later `branchpoints` and the highlight
  * jumped two lines down.
  */
-function locate(text: string, pieces: readonly string[]): Span[] | null {
+export function locate(text: string, pieces: readonly string[]): Span[] | null {
   const spans: Span[] = [];
   let cursor = 0;
   for (const piece of pieces) {
