@@ -97,4 +97,25 @@ if CommandLine.arguments.count > 2 {
     expect(edits('Aneﬃcientroute')).toEqual([{ at: 2, text: ' ' }, { at: 9, text: ' ' }]);
     expect(edits('Anefficientroute')).toEqual([{ at: 2, text: ' ' }, { at: 11, text: ' ' }]);
   });
+
+  it('measures short words across separately drawn spaces and relative moves (#647)', () => {
+    const font = '<< /Type /Font /Subtype /Type1 /BaseFont /Courier /FirstChar 32 /LastChar 122 ' +
+      '/Encoding << /Differences [32 /m] >> /Widths [' + '500 '.repeat(91) + '] >>';
+    writePage('BT /F 10 Tf 1 0 0 1 20 120 Tm (One,) Tj /G 8 Tf 1 0 0 1 40 120 Tm ( ) Tj ' +
+      '/F 10 Tf 1 0 0 1 42 120 Tm (two) Tj /G 8 Tf 1 0 0 1 57 120 Tm [( )] TJ ' +
+      '/F 10 Tf 1 0 0 1 60 120 Tm (and) Tj 1 0 0 1 77 120 Tm (six.) Tj ET ' +
+      'q BT /G 10 Tf 0.75 Tc (Wide) Tj ET Q ' +
+      'BT /F 10 Tf 20 80 Td (a) Tj 7 0 Td ( ild) Tj 22 0 Td (day) Tj 17 0 Td (in) Tj 12 0 Td (May) Tj ET ' +
+      'BT /F 10 Tf 20 60 Td (rain) Tj 20 0 Td (coat) Tj 22 -15 Td (shop) Tj ET ' +
+      'BT /F 10 Tf 20 30 Td (S) Tj 7 0 Td (K) Tj 7 0 Td (Y) Tj ET',
+      '/Font << /F 4 0 R /G 6 0 R >>', font, face);
+    expect(edits('🌱 One,twoandsix.')).toEqual([
+      { at: 7, text: ' ' }, { at: 10, text: ' ' }, { at: 13, text: ' ' },
+    ]);
+    expect(edits('amildday inMay')).toEqual([
+      { at: 1, text: ' ' }, { at: 5, text: ' ' }, { at: 11, text: ' ' },
+    ]);
+    expect(edits('amilddayinMay\namilddayinMay')).toEqual([]);
+    expect(edits('raincoatshop SKY')).toEqual([]);
+  });
 });
