@@ -65,7 +65,7 @@ function sameBlocks(a: readonly ReportedBlock[], b: readonly ReportedBlock[]): b
     const breaks = block.lineBreaks ?? [];
     return block.id === other.id && block.text === other.text && block.cfi === other.cfi &&
       block.role === other.role && block.section === other.section && block.item === other.item &&
-      block.dropCapEnd === other.dropCapEnd &&
+      block.dropCapEnd === other.dropCapEnd && block.headingNumberEnd === other.headingNumberEnd &&
       sameImages(block.images, other.images) &&
       breaks.length === (other.lineBreaks?.length ?? 0) &&
       breaks.every((offset, i) => offset === other.lineBreaks?.[i]);

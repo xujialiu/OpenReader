@@ -39,6 +39,8 @@ export interface Span {
 }
 
 export interface SpanOptions {
+  /** A cut after this section number would separate it from its heading. */
+  headingNumberEnd?: number;
   /**
    * The longest utterance to produce, in UTF-16 code units. Undefined means no
    * cap, and that is the default: an utterance is one sentence, and a cap that
@@ -76,6 +78,11 @@ export function sentenceSpans(text: string, language: string, split: SplitSenten
   const clusters = clustersOf(text);
   const located = locate(text, split(language, text));
   const spans = located ? tidy(clusters, located) : tidy(clusters, [{ start: 0, end: text.length }]);
+  // Remove just the first boundary, retaining the original whitespace
+  // and any real sentence breaks later in the heading (#706).
+  if (spans.length > 1 && spans[0].end === options.headingNumberEnd) {
+    spans.splice(0, 2, { start: spans[0].start, end: spans[1].end });
+  }
   return options.maxLength && options.maxLength > 0 ? capped(text, clusters, spans, options.maxLength) : spans;
 }
 

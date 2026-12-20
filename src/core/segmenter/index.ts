@@ -2,6 +2,8 @@ import { blockRuns, type Block, type BlockRun } from './rejoin';
 import { sentenceSpans, type Span, type SplitSentences } from './sentences';
 import { isSpeakable } from './speakable';
 
+const ENGLISH = /^(?:en|eng)(?:$|[-_])/i;
+
 export { isSpeakable } from './speakable';
 export { blockRuns, continuesSentence, endsMidSentence, type Block, type BlockRole, type BlockRun } from './rejoin';
 export { sentenceSpans, type Span, type SplitSentences } from './sentences';
@@ -119,9 +121,12 @@ export function segmentBlocks(blocks: readonly Block[], language: string, option
       : splitSentences;
     // Repair before splitting. Two source newlines between the initial
     // and an italic continuation can otherwise end the sentence at one letter.
-    const gap = !lines && dropCapGap(blocks[run.blocks[0]], language);
+    const block = blocks[run.blocks[0]];
+    const gap = !lines && dropCapGap(block, language);
     const spoken = gap ? run.text.slice(0, gap.start) + run.text.slice(gap.end) : run.text;
-    for (const span of sentenceSpans(spoken, language, split, { maxLength })) {
+    const headingNumberEnd = block.role === 'heading' && block.item === undefined &&
+      ENGLISH.test(language.trim()) ? block.headingNumberEnd : undefined;
+    for (const span of sentenceSpans(spoken, language, split, { maxLength, headingNumberEnd })) {
       const text = spoken.slice(span.start, span.end);
       const spans = gap ? spansAroundGap(run, blocks, span, gap) : spansIn(run, blocks, span);
       utterances.push({ text, spans, speakable: isSpeakable(text) });
@@ -143,7 +148,7 @@ const CLEAR_OPENINGS = new Set([
 /** Only the opening Block can start with a capital in a rejoined run. */
 function dropCapGap(block: Block, language: string): Span | undefined {
   const start = block.dropCapEnd;
-  if (!start || !/^(?:en|eng)(?:$|[-_])/i.test(language.trim())) return;
+  if (!start || !ENGLISH.test(language.trim())) return;
   const initial = block.text[start - 1];
   if (!/^[A-Z]$/.test(initial)) return;
   const match = /^([ \t\r\n]+)([a-z]+|['’](?:ll|ve|d|m))\b/.exec(block.text.slice(start));
