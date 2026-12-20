@@ -300,13 +300,13 @@ function nearestBlock(candidates: Destination[], y?: number): number | undefined
   return best?.block;
 }
 
-function anchorOutline(layout: PdfLayout, titles: Map<number, string>, lines: Destination[]) {
+function anchorOutline(anchors: Map<string, number>, outline: PdfSource['outline'],
+  titles: Map<number, string>, lines: Destination[]) {
   const groups = new Map<string, { indices: number[]; matches: Destination[] }>();
-  const outline = layout.source.outline;
   let previousUnique: { index: number; block: number } | undefined;
   const preceding = new Map<number, { index: number; block: number }>();
   for (const [i, title] of titles) {
-    if (layout.anchors.has('h' + i)) continue; // Silent destination already recorded.
+    if (anchors.has('h' + i)) continue; // Silent destination already recorded.
     const group = groups.get(title) ?? { indices: [], matches: outlineMatches(lines, title) };
     groups.set(title, group);
     group.indices.push(i);
@@ -319,7 +319,7 @@ function anchorOutline(layout: PdfLayout, titles: Map<number, string>, lines: De
     if (indices.length === 1 && matches.length > 1 && !outline[indices[0]].y) {
       const full = matches.filter(({ line }) => line.text.toLowerCase() === title);
       if (full.length === 1 && matches.every(m => m === full[0] || inlineTitle(m.line.text.toLowerCase()) === title)) {
-        layout.anchors.set('h' + indices[0], full[0].block);
+        anchors.set('h' + indices[0], full[0].block);
         continue;
       }
     }
@@ -334,7 +334,7 @@ function anchorOutline(layout: PdfLayout, titles: Map<number, string>, lines: De
     });
     indices.forEach((i, n) => {
       const block = ordered ? matches[n].block : nearestBlock(matches.length ? matches : lines, outline[i].y);
-      if (block !== undefined) layout.anchors.set('h' + i, block);
+      if (block !== undefined) anchors.set('h' + i, block);
     });
   }
 }
@@ -529,7 +529,7 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
       previous = next;
     }
     if (destinations.length) anchors.set('p' + page, destinations[0].block);
-    anchorOutline(layout, outlines[page], destinations);
+    anchorOutline(anchors, source.outline, outlines[page], destinations);
   }
   // On an empty page Play looks forward. After the last readable page the
   // one-past-end ordinal leaves no sentence to play.
