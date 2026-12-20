@@ -4,6 +4,7 @@ import { offlineNative } from '../../modules/open-reader-offline';
 import { asDocumentId, type DocumentId, type ReadingPosition } from '../core/document';
 import type { PdfLayout, PdfSource } from '../core/document/pdf';
 import { buildPdfLayout } from '../core/document/pdf-layout';
+import { publishPdfBlocks } from '../core/document/pdf-narration';
 import { matchesSelection, selectionRanges, selectionText } from '../core/document/pdf-passage';
 import { HIGHLIGHT_PALETTE, type SavedHighlight } from '../core/document/saved-highlight';
 import { documentFile } from './library';
@@ -70,6 +71,7 @@ function extraction(id: DocumentId): Extraction {
     const json = await native().extract(documentFile(id, 'pdf').uri);
     requireConsumer();
     const layout = buildPdfLayout(JSON.parse(json) as PdfSource);
+    publishPdfBlocks(layout.blocks);
     // Checking a different Library row should not evict the book in use.
     if (job.foreground || !last?.view || last.view.aborted) last = { id, layout, view: job.view };
     return layout;
