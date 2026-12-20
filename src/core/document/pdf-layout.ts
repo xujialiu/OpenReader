@@ -31,9 +31,16 @@ function lineRole(line: Line, body: number, titles: Set<string>, next?: Line): R
   return 'paragraph';
 }
 
+function titlePair(first: string, second: string) {
+  return first + (/[-‐‑]$/u.test(first) ? '' : ' ') + second;
+}
+
 function wrapsTitle(line: Line, next: Line, body: number, titles: Set<string>) {
   const first = line.text.toLowerCase(), second = next.text.toLowerCase();
-  if (titles.has(first + ' ' + second)) return true;
+  if (titles.size) {
+    const pair = titlePair(first, second);
+    if (titles.has(pair) || titles.has(pair.replace(/[‐‑]/gu, '-'))) return true;
+  }
   if (!body || line.height <= body * 1.35 || Math.abs(next.height - line.height) > body * 0.1 ||
       line.byline || next.byline || CAPTION.test(line.text) || CAPTION.test(next.text) ||
       titles.has(first) || titles.has(second) || !endsMidSentence(line.text)) return false;
@@ -227,14 +234,15 @@ function inlineTitle(text: string): string | undefined {
 
 function outlineBlock(lines: Destination[], title: string, y?: number): number | undefined {
   // Matching the actual heading distinguishes columns at the same height.
-  const withoutNumber = title.replace(/^\d+\.\s+/u, '');
+  const normalized = title.replace(/[‐‑]/gu, '-');
+  const withoutNumber = normalized.replace(/^\d+\.\s+/u, '');
   const matches = lines.filter(({ line }, i) => {
     const text = line.text.toLowerCase();
     if (text === title || inlineTitle(text) === title) return true;
     const next = lines[i + 1];
-    if (!next || !(title.startsWith(text + ' ') || withoutNumber.startsWith(text + ' '))) return false;
-    const joined = text + ' ' + next.line.text.toLowerCase();
-    return joined === title || joined === withoutNumber;
+    if (!next || text.length >= title.length) return false;
+    const joined = titlePair(text, next.line.text.toLowerCase()).replace(/[‐‑]/gu, '-');
+    return joined === normalized || joined === withoutNumber;
   });
   const candidates = matches.length ? matches : lines;
   if (y === undefined) return candidates[0]?.block;
@@ -247,8 +255,8 @@ function outlineBlock(lines: Destination[], title: string, y?: number): number |
 
 function documentSpellings(source: PdfSource): Set<string> {
   const spellings = new Set<string>();
-  for (const page of source.pages) {
-    for (const match of spelling(page.text).matchAll(/\p{L}+(?:[-‐]\p{L}+)*/gu)) {
+  function collect(text: string) {
+    for (const match of spelling(text).matchAll(/\p{L}+(?:[-‐]\p{L}+)*/gu)) {
       const word = match[0];
       if (!/[-‐]/u.test(word)) {
         spellings.add(word);
@@ -262,6 +270,8 @@ function documentSpellings(source: PdfSource): Set<string> {
       }
     }
   }
+  for (const page of source.pages) collect(page.text);
+  for (const entry of source.outline) collect(entry.title);
   return spellings;
 }
 

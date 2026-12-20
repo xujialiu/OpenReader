@@ -250,6 +250,23 @@ describe('PDF display headings (#649)', () => {
     checkRanges(layout);
   });
 
+  it('uses an outline hyphen as evidence for a typographic hyphen at a title wrap', () => {
+    const p = page(
+      ['Journal notes.', 32, 122, 10, 65],
+      ['A Long‐', 32, 235, 25, 107],
+      ['distance Voyage', 32, 216, 17, 136],
+      ['The crew assembled.', 32, 144, 10, 176],
+      ['We gathered rope.', 43, 123, 10, 188],
+    );
+    const layout = buildPdfLayout({
+      pages: [p], outline: [{ title: 'A Long-distance Voyage', page: 0, depth: 0 }],
+    });
+    expect(layout.anchors.get('h0')).toBe(1);
+    expect(layout.blocks[1]).toMatchObject({ text: 'A Long‐distance Voyage', role: 'heading' });
+    expect(pdfHit(layout, 0, p.text.indexOf('‐'))?.block).toBe(1);
+    checkRanges(layout);
+  });
+
   it('keeps flush body lines and a centered line in ordinary type within the paragraph', () => {
     const layout = read(page(
       ['We continued', 32, 240, 11.7, 75],
