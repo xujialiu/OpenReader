@@ -1,0 +1,95 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { beforeAll, describe, expect, it } from 'vitest';
+import type { PdfRange, PdfSource } from '../../../src/core/document/pdf';
+import { selectionOrder, selectionText } from '../../../src/core/document/pdf-passage';
+
+const fonts = '/Font << /F 3 0 R >>';
+function stream(text: string, extra = '') {
+  return '<< ' + extra + ' /Length ' + text.length + ' >>\nstream\n' + text + '\nendstream';
+}
+
+function pdf(pages: string[], attributes = '', resources = fonts, extra: string[] = [], face = 'Helvetica') {
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Count ' + pages.length + ' /Kids [' + pages.map((_, i) => (4 + i * 2) + ' 0 R').join(' ') + '] >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /' + face + ' /Encoding /WinAnsiEncoding >>',
+    ...pages.flatMap((body, i) => [
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 783] ' + attributes +
+        ' /Resources << ' + resources + ' >> /Contents ' + (5 + i * 2) + ' 0 R >>', stream(body),
+    ]),
+    ...extra,
+  ];
+  let data = '%PDF-1.4\n';
+  let table = 'xref\n0 ' + (objects.length + 1) + '\n0000000000 65535 f \n';
+  for (const [i, obj] of objects.entries()) {
+    table += String(data.length).padStart(10, '0') + ' 00000 n \n';
+    data += (i + 1) + ' 0 obj\n' + obj + '\nendobj\n';
+  }
+  return data + table + 'trailer\n<< /Size ' + (objects.length + 1) + ' /Root 1 0 R >>\nstartxref\n' + data.length + '\n%%EOF\n';
+}
+
+type Point = [page: number, x: number, y: number];
+type Box = [x: number, y: number, width: number, height: number];
+
+describe.runIf(process.platform === 'darwin')('PDFKit point selections and Share', () => {
+  let dir: string;
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'pdf-selection-'));
+    const ios = 'modules/open-reader-pdf/ios/';
+    execFileSync('swiftc', ['PdfSpacing', 'PdfSource', 'ReaderPdfViewText'].map(name => ios + name + '.swift')
+      .concat('test/core/document/pdf-selection-probe.swift', '-o', join(dir, 'probe')));
+    return () => rmSync(dir, { recursive: true, force: true });
+  }, 30000);
+
+  function open(data: string) {
+    const file = join(dir, 'input.pdf');
+    writeFileSync(file, data);
+    function run(input: unknown) {
+      return JSON.parse(execFileSync(join(dir, 'probe'), [file], { input: JSON.stringify(input), encoding: 'utf8', stdio: 'pipe' }));
+    }
+    const source = run(null) as PdfSource;
+    const order = selectionOrder(source).flat();
+    const text = (ranges: PdfRange[]) => selectionText(source, ranges);
+    function check(points: Point[], ranges: PdfRange[][], drags: [number, number][] = []) {
+      const marks = ranges.map((spans, i) => ({ ranges: spans, text: selectionText(source, spans, true),
+        colour: '#ffc64c', note: i === 0 ? 'A note' : undefined }));
+      const output = run({ points, order, marks, drags });
+      expect(readFileSync(file, 'utf8')).toBe(data);
+      return output as { words: PdfRange[][]; offsets: number[]; selections: PdfRange[][]; boxes: Box[][];
+        annotations: { page: number; bounds: Box; quads: Box[]; note?: string }[] };
+    }
+    return { source, order, text, check };
+  }
+
+  it('uses the split margin and body for points, painted ranges and outgoing quads (#654)', () => {
+    const { source, order, text, check } = open(pdf([
+      'BT /F 10 Tf 533 748 Td (Page) Tj ET BT /F 11 Tf 573 714 Td (123) Tj ET ' +
+      'BT /F 8 Tf 60 723 Td /Span <</ActualText <FEFF0009>>> BDC ( ) Tj EMC T* ' +
+      '(47. Paper with a title and a long subtitle goes over the river.) Tj ET ' +
+      'BT /F 8 Tf 74 714 Td (Longer material on a second line.) Tj ET ' +
+      'BT /F 8 Tf 60 705 Td (48. Another reference here.) Tj ET',
+    ]));
+    const body = order.find(r => text([r]).startsWith('47. Paper'))!;
+    const start = source.pages[0].text.indexOf('123');
+    const tab = { page: 0, start, end: start + 3 };
+    const paper = { page: 0, start: body.start + 4, end: body.start + 9 };
+    const result = check([[0, 62, 726], [0, 79, 726], [0, 579, 717], [0, 350, 726], [0, 80, 716]],
+      [[body], [paper], [tab]], [[1, 4]]);
+    expect(result.words.map(text)).toEqual(['47', 'Paper', '123', '', 'Longer']);
+    expect(result.words[1]).toEqual([paper]);
+    expect(text(result.selections[0])).toMatch(/^Paper with .*river\.\nLo/);
+    for (const boxes of [result.boxes, result.annotations.map(a => a.quads)]) {
+      const [[line], [part], [label]] = boxes;
+      expect(line[0]).toBeCloseTo(60);
+      expect(line[2]).toBeLessThan(240);
+      expect(line[3]).toBeLessThan(12);
+      expect(part[0]).toBeGreaterThan(70);
+      expect(part[0] + part[2]).toBeCloseTo(94.7, 0);
+      expect(label[0]).toBeCloseTo(573);
+      expect(label[2]).toBeLessThan(20);
+    }
+  });
+});

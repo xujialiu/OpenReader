@@ -405,6 +405,71 @@ enum ReaderPdfSource {
     return result
   }
 
+  // PDFKit still returns the fused line when painting a subrange, and
+  // selectionForWord can return the separator over the entire left column.
+  // Keep the correction with this PDFPage. Export opens its own document.
+  struct SplitLine {
+    let range: NSRange
+    let bounds: CGRect
+    let edges: [CGFloat]
+    let transform: CGAffineTransform
+
+    func rect(_ span: NSRange) -> CGRect? {
+      let part = NSIntersectionRange(span, range)
+      guard part.length > 0 else { return nil }
+      let left = edges[part.location - range.location]
+      let right = edges[NSMaxRange(part) - range.location]
+      return CGRect(x: left, y: bounds.minY, width: right - left, height: bounds.height)
+    }
+
+    func offset(at point: CGPoint) -> Int? {
+      let local = point.applying(transform)
+      guard bounds.contains(local), let end = edges.firstIndex(where: { $0 > local.x }), end > 0 else { return nil }
+      return range.location + end - 1
+    }
+  }
+
+  private static var splitKey: UInt8 = 0
+  static func splitLines(on page: PDFPage) -> [SplitLine] {
+    if let saved = objc_getAssociatedObject(page, &splitKey) as? [SplitLine] { return saved }
+    let crop = Crop(page)
+    var result: [SplitLine] = []
+    defer { objc_setAssociatedObject(page, &splitKey, result, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
+    let range = NSRange(location: 0, length: page.numberOfCharacters)
+    guard range.length > 0, let full = page.selection(for: range),
+          full.selectionsByLine().contains(where: { $0.bounds(for: page).applying(crop.transform).width > crop.size.width }),
+          let text = page.string, let styled = page.attributedString, styled.string.utf16.elementsEqual(text.utf16)
+    else { return [] }
+    let all = lines(on: page, crop: crop, text: text, range: range)
+    for raw in all where raw.width > crop.size.width {
+      guard let pair = separateTab(raw, among: all, on: page, crop: crop, styled: styled) else { continue }
+      for line in pair {
+        let span = NSRange(location: line.start, length: line.end - line.start)
+        let ct = CTLineCreateWithAttributedString(styled.attributedSubstring(from: span))
+        // The corruption decays across the first few characters. Preserve
+        // native advances from the intact end and fit the damaged prefix
+        // between its recovered left edge and the first reliable advance.
+        var edges = [CGFloat](repeating: line.bounds.maxX, count: span.length + 1)
+        var prefix = span.length
+        while prefix > 1 {
+          let character = NSRange(location: line.start + prefix - 1, length: 1)
+          guard let rect = page.selection(for: character)?.bounds(for: page).applying(crop.transform),
+                !rect.isEmpty, rect.minX > line.x, rect.minX < edges[prefix],
+                rect.width < line.height, abs(rect.maxX - edges[prefix]) < 1 else { break }
+          prefix -= 1
+          edges[prefix] = rect.minX
+        }
+        let width = CTLineGetOffsetForStringIndex(ct, prefix, nil)
+        for i in 0..<prefix {
+          let fraction = width > 0 ? CTLineGetOffsetForStringIndex(ct, i, nil) / width : CGFloat(i) / CGFloat(prefix)
+          edges[i] = line.x + (edges[prefix] - line.x) * fraction
+        }
+        result.append(SplitLine(range: span, bounds: line.bounds, edges: edges, transform: crop.transform))
+      }
+    }
+    return result
+  }
+
   private struct Mark: Decodable {
     struct Span: Decodable {
       let page, start, end: Int
@@ -466,7 +531,12 @@ enum ReaderPdfSource {
       let range = NSRange(location: span.start, length: span.end - span.start)
       guard let indices = Range(range, in: text) else { throw Failure.mark }
       excerpt += text[indices]
-      let parts = lines(on: page, crop: Crop(page), text: text, range: range)
+      let split = splitLines(on: page)
+      let parts = lines(on: page, crop: Crop(page), text: text, range: range).flatMap { line -> [Line] in
+        let span = NSRange(location: line.start, length: line.end - line.start)
+        let corrected = split.compactMap { $0.rect(span) }
+        return corrected.isEmpty ? [line] : corrected.map { Line(line.start, line.end, $0) }
+      }
       guard !parts.isEmpty else { throw Failure.mark }
       byPage[span.page, default: []].append(contentsOf: parts)
     }

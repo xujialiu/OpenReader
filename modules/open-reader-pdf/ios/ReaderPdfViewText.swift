@@ -15,7 +15,17 @@ struct ReaderPdfRange: Decodable, Equatable {
 
   func lines(in document: PDFDocument) -> [CGRect] {
     guard let selection = selection(in: document), let source = document.page(at: page) else { return [] }
-    return selection.selectionsByLine().map { $0.bounds(for: source) }.filter { !$0.isEmpty }
+    let span = NSRange(location: start, length: end - start)
+    let split = ReaderPdfSource.splitLines(on: source)
+    return selection.selectionsByLine().flatMap { native -> [CGRect] in
+      if !split.isEmpty, native.numberOfTextRanges(on: source) == 1 {
+        let part = NSIntersectionRange(native.range(at: 0, on: source), span)
+        let corrected = split.compactMap { $0.rect(part)?.applying($0.transform.inverted()) }
+        if !corrected.isEmpty { return corrected }
+      }
+      let box = native.bounds(for: source)
+      return box.isEmpty ? [] : [box]
+    }
   }
 
   // Keep every native text range. A selection can contain gaps, including
@@ -38,11 +48,22 @@ struct ReaderPdfRange: Decodable, Equatable {
     return result
   }
 
+  private static let words = try! NSRegularExpression(pattern: #"[\p{L}\p{M}\p{N}]+(?:['’][\p{L}\p{M}\p{N}]+)*|\S"#)
+
   // characterIndex(at:) and characterBounds(at:) can count a surrogate pair
   // once. PDFSelection ranges, including the slices below, use NSString offsets.
   static func hit(on page: PDFPage, at point: CGPoint) -> (word: ReaderPdfRange, offset: Int)? {
+    let split = ReaderPdfSource.splitLines(on: page)
+    for line in split {
+      guard let offset = line.offset(at: point), let text = page.string,
+            let index = page.document?.index(for: page) else { continue }
+      let match = words.matches(in: text, range: line.range).first { NSLocationInRange(offset, $0.range) }
+      guard let range = match?.range else { return nil }
+      return (ReaderPdfRange(page: index, start: range.location, end: NSMaxRange(range)), offset)
+    }
     guard let selection = page.selectionForWord(at: point),
-          let word = ranges(of: selection).first, let text = page.string as NSString? else { return nil }
+          let word = ranges(of: selection).first, let text = page.string as NSString?,
+          !split.contains(where: { NSLocationInRange(word.start, $0.range) }) else { return nil }
     var offset = word.start
     while offset < word.end {
       let character = text.rangeOfComposedCharacterSequence(at: offset)
@@ -100,6 +121,34 @@ struct ReaderPdfOrder {
 
   init(_ lines: [ReaderPdfRange] = []) {
     pages = Dictionary(grouping: lines, by: \.page)
+  }
+
+  func drag(from fixed: ReaderPdfRange, start: Bool, at anchor: CGPoint,
+            to page: PDFPage, at point: CGPoint, in document: PDFDocument) -> [ReaderPdfRange] {
+    guard let source = document.page(at: fixed.page) else { return [] }
+    // A native drag across the tab can report the separator for either
+    // endpoint. Use the fixed source character and the actual point hit.
+    let offset = start ? fixed.start : fixed.end - 1
+    let target = ReaderPdfSource.splitLines(on: page)
+    if ReaderPdfSource.splitLines(on: source).contains(where: { NSLocationInRange(offset, $0.range) }) ||
+        target.contains(where: { $0.offset(at: point) != nil }),
+       let hit = ReaderPdfRange.hit(on: page, at: point),
+       let from = source.string as NSString?, let to = page.string as NSString?,
+       offset >= 0, offset < from.length, hit.offset < to.length,
+       pages[fixed.page]?.contains(where: { $0.start <= offset && offset < $0.end }) == true,
+       pages[hit.word.page]?.contains(where: { $0.start <= hit.offset && hit.offset < $0.end }) == true {
+      let a = from.rangeOfComposedCharacterSequence(at: offset)
+      let b = to.rangeOfComposedCharacterSequence(at: hit.offset)
+      let left = ReaderPdfRange(page: fixed.page, start: a.location, end: NSMaxRange(a))
+      let right = ReaderPdfRange(page: hit.word.page, start: b.location, end: NSMaxRange(b))
+      if left.page == right.page {
+        return selection([ReaderPdfRange(page: left.page, start: min(left.start, right.start),
+                                         end: max(left.end, right.end))], in: document)
+      }
+      return selection(left.page < right.page ? [left, right] : [right, left], in: document)
+    }
+    guard let native = document.selection(from: source, at: anchor, to: page, at: point) else { return [] }
+    return selection(ReaderPdfRange.ranges(of: native), in: document)
   }
 
   func selection(_ native: [ReaderPdfRange], in document: PDFDocument) -> [ReaderPdfRange] {
