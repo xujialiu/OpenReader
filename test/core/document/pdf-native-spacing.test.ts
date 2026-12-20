@@ -443,6 +443,9 @@ if CommandLine.arguments.count > 2 {
     ]) {
       expect(fixture(options).pages[0].originalText).toBeUndefined();
     }
+    const outside = ligaturePdf().replace('range <01> <03>', 'range <02> <03>');
+    writeFileSync(join(tmp, 'test.pdf'), outside);
+    expect(extract().pages[0].originalText).toBeUndefined();
   });
 
   it('measures displayed text direction independently of page rotation and source order (#697)', () => {
