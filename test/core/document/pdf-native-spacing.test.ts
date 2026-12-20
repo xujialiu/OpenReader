@@ -354,4 +354,14 @@ if CommandLine.arguments.count > 2 {
     expect(edits('Narrowcoastalwaterroutes.').map((v: { at: number }) => v.at)).toEqual([6, 13, 18]);
     expect(edits('Mountainforestvalleypaths.')).toEqual([]);
   });
+
+  it('accepts a solitary word gap only on a complete, unambiguous long line (#684)', () => {
+    writePage('BT /F 10 Tf 20 160 Td [(neighbourhood)-212.7(celebrations.)] TJ ' +
+      '0 -20 Td [(winter)-215(light)] TJ 0 -20 Td [(extraordinary)-80(circumstances.)] TJ ET');
+    const words = 'neighbourhoodcelebrations.';
+    expect(edits(words)).toEqual([{ at: 13, text: ' ' }]);
+    expect(edits(words + '\n' + words)).toEqual([]);
+    expect(edits('Another ' + words)).toEqual([]);
+    expect(edits('winterlight\nextraordinarycircumstances.')).toEqual([]);
+  });
 });

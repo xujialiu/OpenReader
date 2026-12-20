@@ -510,6 +510,7 @@ final class PdfSpacing {
     var compressed: [Int: CGFloat] = [:]
     var tight: [Int: CGFloat] = [:]
     var firstColumn: Int?
+    var wordGap: CGFloat = 0
     var adjustment: CGFloat = 0
     var compensated = 0
     for i in 0..<count {
@@ -536,7 +537,10 @@ final class PdfSpacing {
             let point = CGPoint(x: matrix.x + dx * size * matrix.scale, y: matrix.y).applying(transform)
             origins.append(Origin(point: point, size: size * matrix.vertical * transform.d, clip: clip))
           }
-          if gap > 0.15 { breaks.insert(bytes.count) }
+          if gap > 0.15 {
+            wordGap = gap
+            breaks.insert(bytes.count)
+          }
           else if gap >= 0.105 && adjustment < -0.10 {
             if adjustment < -0.15 && gap >= 0.125 { compressed[bytes.count] = gap }
             tight[bytes.count] = gap
@@ -567,6 +571,20 @@ final class PdfSpacing {
     // A single unadjusted string can use uniform letter spacing for
     // emphasis. Its internal gaps provide no word-boundary evidence.
     guard count >= 3 else { return }
+    // A short final line can have just two long words. Demand an exact,
+    // unique whole-line match before trusting an isolated adjustment.
+    if breaks.count == 1, let split = breaks.first, (0.20...0.55).contains(wordGap),
+       abs(spacing) < size * 0.03, compensated >= bytes.count - 3,
+       bytes.count >= 24, split >= 8, bytes.count - split >= 8,
+       bytes.dropLast(bytes.last == 46 ? 1 : 0).allSatisfy({ (97...122).contains($0) }) {
+      let compact = String(decoding: bytes, as: UTF8.self)
+      let match = text.range(of: compact, options: .literal)
+      if match.location != NSNotFound, match == text.range(of: compact, options: [.backwards, .literal]),
+         text.substring(with: text.lineRange(for: match)).trimmingCharacters(in: .newlines) == compact {
+        corrections[match.location + split] = " "
+      }
+      return
+    }
     if spacing <= size * 0.2 {
       ordinaryGaps(bytes, breaks, origin, totalAdjustment - adjustment)
       return
