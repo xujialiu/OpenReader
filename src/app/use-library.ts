@@ -339,7 +339,7 @@ export function useLibrary(): Library {
         operation: 'import',
       }),
     };
-    if (!options.move && sourceFormat(source.name) === 'pdf') {
+    if (sourceFormat(source.name) === 'pdf') {
       return withPdfSnapshot(source, keepOptions, place);
     }
     return place(source, keepOptions);
