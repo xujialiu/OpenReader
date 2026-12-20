@@ -9,12 +9,45 @@ export { CAPTION };
 // parenthesised amounts, dates, exponents and uncertain cases in the Reading.
 const OMIT = /\u00ad|[[［]\s*\d{1,3}(?:\s*[,;，、–—−-]\s*\d{1,3})*\s*[\]］]|\(\p{Lu}[\p{L}'’-]+ et al\.,?\s*(?:19|20)\d\d[a-z]?\)/gu;
 
+// Some text layers flatten the type of every character, including reference
+// numbers. Only use punctuation as evidence when the paper also has a separate
+// column of consecutive reference numbers and repeatedly cites those entries.
+const FLAT_MARKER = /\p{Ll}{3}[.,]([1-9]\d{0,2}(?:[,’–-][1-9]\d{0,2})*)(?=\s|$)/gu;
+
+function flatMarkers(text: string, count: number) {
+  const ranges = [];
+  for (const match of text.matchAll(FLAT_MARKER)) {
+    if (match[1].split(/[,’–-]/u).some(number => Number(number) > count)) continue;
+    const end = match.index + match[0].length;
+    ranges.push({ start: end - match[1].length, end });
+  }
+  return ranges;
+}
+
+export function numberedReferences(source: PdfSource): number {
+  const first = source.pages.findIndex(p => /(?:^|\n)References\s+1\.\s+2\.\s+3\.\s/iu.test(p.text));
+  if (first < 0) return 0;
+  let count = 0;
+  for (let i = first; i < source.pages.length; i++) {
+    for (const entry of source.pages[i].text.matchAll(/^(\d{1,3})\.[ \t]*$/gmu)) {
+      if (Number(entry[1]) === count + 1) count++;
+    }
+  }
+  const seen = new Set<string>();
+  for (let i = 0; i <= first; i++) {
+    const text = source.pages[i].text;
+    for (const { start, end } of flatMarkers(text, count)) seen.add(text.slice(start, end));
+    if (seen.size >= 3) return count;
+  }
+  return 0;
+}
+
 export interface SpokenLine extends Line {
   runs: PdfRun[];
   softBreak: boolean;
 }
 
-export function spokenLine(line: Line, data: PdfPage): SpokenLine | null {
+export function spokenLine(line: Line, data: PdfPage, references: number): SpokenLine | null {
   const { text, page } = line;
   const runs: PdfRun[] = [];
   let spoken = '';
@@ -42,6 +75,7 @@ export function spokenLine(line: Line, data: PdfPage): SpokenLine | null {
   const omissions = Array.from(text.matchAll(OMIT), match => ({
     start: match.index, end: match.index + match[0].length,
   }));
+  if (references) omissions.push(...flatMarkers(text, references));
   for (const range of line.citations ?? []) {
     omissions.push({ start: range.start - line.start, end: range.end - line.start });
   }
@@ -96,7 +130,7 @@ export function runningMargins(source: PdfSource) {
         line.x > page.width * 0.95) && /^[\d\p{P}]+$/u.test(line.text)) return true;
     const edge = margin(line, page);
     if (!edge || titles.has(line.text.toLowerCase())) return false;
-    if (PAGE_NUMBER.test(line.text)) return true;
+    if (PAGE_NUMBER.test(line.text) || (edge === 'bottom' && /^e\d{3,6}$/u.test(line.text))) return true;
     if (CAPTION.test(line.text) || SECTION.test(line.text)) return false;
     return repeated.has(key(edge, line.text, line.page));
   };
@@ -227,9 +261,9 @@ export function orderedLines(lines: Line[], page: PdfPage, selection = false): L
   const horizontal = !grouped.size ? lines : lines.filter(l => !grouped.has(l))
     .sort((a, b) => middle(a) - middle(b) || a.x - b.x);
   const rows = physicalRows(horizontal);
-  for (const { anchor, cells } of tableRegions(rows, page.width)) {
-    for (const cell of cells) grouped.add(cell);
-    if (selection) inserts.set(anchor, cells);
+  for (const { anchor, cells, description } of tableRegions(rows, page.width)) {
+    for (const cell of [...description, ...cells]) grouped.add(cell);
+    inserts.set(anchor, selection ? [...description, ...cells] : description);
   }
   const table = new Set<Line>();
   if (selection) {

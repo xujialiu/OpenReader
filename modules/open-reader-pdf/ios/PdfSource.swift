@@ -1,3 +1,4 @@
+import CoreText
 import CryptoKit
 import Foundation
 import PDFKit
@@ -147,19 +148,45 @@ enum ReaderPdfSource {
 
   private static let marker = try! NSRegularExpression(pattern: #"(?<=[\p{L});])\d{1,3}(?:[,–-]\d{1,3})*(?!\d)"#)
 
+  // PDFKit can give every character on the line the same box. For unlinked
+  // references check the actual type size and baseline throughout the marker.
+  // Require prose context to protect powers, units, decimals and identifiers.
+  private static let unlinked = try! NSRegularExpression(
+    pattern: #"(?:(?:\p{L}{2}|\))[.,;:]|[a-z]{4})([1-9]\d{0,2}(?:[,–-] *[1-9]\d{0,2})*)(?=$|[\s,;:.)])"#
+  )
+
+  private static func raised(_ range: NSRange, in string: NSAttributedString) -> Bool {
+    let key = NSAttributedString.Key(kCTBaselineOffsetAttributeName as String)
+    func metrics(_ index: Int) -> (size: CGFloat, baseline: CGFloat)? {
+      let attributes = string.attributes(at: index, effectiveRange: nil)
+      guard let font = attributes[.font], CFGetTypeID(font as CFTypeRef) == CTFontGetTypeID() else { return nil }
+      let offset = attributes[key] as? NSNumber
+      return (CTFontGetSize(font as! CTFont), CGFloat(offset?.doubleValue ?? 0))
+    }
+    guard let base = metrics(range.location - 1), base.size > 0 else { return false }
+    for index in range.location..<NSMaxRange(range) {
+      guard let glyph = metrics(index), glyph.size < base.size * 0.9,
+            glyph.baseline - base.baseline > base.size * 0.15 else { return false }
+    }
+    return true
+  }
+
   private static func readingLines(on page: PDFPage, crop: Crop, text: String, range: NSRange) -> [Line] {
     var result = lines(on: page, crop: crop, text: text, range: range)
-    // PDFKit includes the superscript in the height of the whole line.
-    // Its link rectangle, however, is raised and shorter. Require both
-    // the numeric suffix and a local link there, preserving ordinary units.
+    // Use the raised link rectangle first. Embedded fonts sometimes
+    // lose their baseline information while preserving the link.
     let links = page.annotations.compactMap { item -> CGRect? in
       guard item.action is PDFActionGoTo else { return nil }
       return item.bounds.applying(crop.transform)
     }
-    guard !links.isEmpty else { return result }
+    // Read attributes only for a candidate whose position needs checking.
+    lazy var styled: NSAttributedString? = {
+      guard let string = page.attributedString, string.string.utf16.elementsEqual(text.utf16) else { return nil }
+      return string
+    }()
     for (i, line) in result.enumerated() {
       let span = NSRange(location: line.start, length: line.end - line.start)
-      let matches = marker.matches(in: text, range: span)
+      let matches = links.isEmpty ? [] : marker.matches(in: text, range: span)
       for match in matches {
         let first = NSRange(location: match.range.location, length: 1)
         guard let box = page.selection(for: first)?.bounds(for: page).applying(crop.transform),
@@ -170,6 +197,13 @@ enum ReaderPdfSource {
               }) else { continue }
         if result[i].citations == nil { result[i].citations = [] }
         result[i].citations?.append(Citation(start: match.range.location, end: NSMaxRange(match.range)))
+      }
+      for match in unlinked.matches(in: text, range: span) {
+        let digits = match.range(at: 1)
+        guard !(result[i].citations ?? []).contains(where: { $0.start == digits.location }),
+              let styled, raised(digits, in: styled) else { continue }
+        if result[i].citations == nil { result[i].citations = [] }
+        result[i].citations?.append(Citation(start: digits.location, end: NSMaxRange(digits)))
       }
     }
     return result

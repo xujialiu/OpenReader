@@ -1,7 +1,7 @@
 import { continuesSentence, endsMidSentence } from '../segmenter/rejoin';
 import type { PdfLayout, PdfRange, PdfSource } from './pdf';
 import {
-  bibliography, bodyHeight, CAPTION, runningMargins, type SpokenLine, spokenLine,
+  bibliography, bodyHeight, CAPTION, numberedReferences, runningMargins, type SpokenLine, spokenLine,
   withoutFootnotes, orderedLines,
 } from './pdf-layout-filter';
 import { type Line, pageLines } from './pdf-layout-order';
@@ -154,6 +154,7 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
   const compounds = documentCompounds(source);
   const inMargin = runningMargins(source);
   const inBibliography = bibliography(source);
+  const references = numberedReferences(source);
   let previous: ReadingLine | undefined;
   for (const [page, data] of source.pages.entries()) {
     if (!data.text.trim()) continue;
@@ -203,7 +204,7 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
         previous.text += line.text;
         continue;
       }
-      const spoken = spokenLine(line, data);
+      const spoken = spokenLine(line, data, references);
       if (!spoken) continue;
       const next = { ...spoken, role, wrappedTitle };
       if (dropCap) {

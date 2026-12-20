@@ -248,6 +248,97 @@ describe('PDF text regions (#628, #638)', () => {
     expect(text).toContain('The result held at 5 mg.');
   });
 
+  it('keeps merged numerical cells inside a grid when PDFKit changes their height or width', () => {
+    const p = page(
+      ['Table 2.', 60, 50, 31, 8], ['Longitudinal changes', 60, 90, 170, 8],
+      ['Region', 76, 50, 78, 8], ['Two groups', 76, 222, 107, 8], ['P value', 76, 520, 40, 8],
+      ['Annual change in the first group −0.50 (−0.72, 0.01) −0.02 (−0.11, 0.06)', 92, 50, 425, 15], ['0.654', 92, 520, 30, 15],
+      ['Southern sector', 103, 50, 97, 8], ['24.68 ± 1.01 31.05 ± 1.03 60.72 ± 3.27', 103, 223, 240, 8], ['0.352', 103, 520, 30, 8],
+      ['The difference was 1.2 ± 0.5 mm in 2024.', 122, 50, 490, 10],
+    );
+    const layout = read(p);
+    expect(layout.blocks.map(b => b.text).join(' ')).toBe('Table 2. Longitudinal changes The difference was 1.2 ± 0.5 mm in 2024.');
+    expect(selectionText(layout.source, selectionOrder(layout.source)[0])).toContain('0.654\nSouthern sector\n24.68');
+    checkMapping(layout);
+  });
+
+  it('recognises a split, centred table label and retains the rows for selection', () => {
+    const p = page(
+      ['Table', 60, 240, 19, 8], ['2. Outcomes', 60, 270, 72, 8],
+      ['Metric', 95, 105, 34, 8], ['First', 95, 260, 36, 8], ['Second', 95, 390, 38, 8],
+      ['Early', 106, 105, 36, 8], ['7 (25)', 106, 260, 36, 8], ['5 (16)', 106, 390, 36, 8],
+      ['Late', 118, 105, 36, 8], ['3 (11)', 118, 260, 36, 8], ['0 (0)', 118, 390, 36, 8],
+      ['The next section.', 141],
+    );
+    const layout = read(p);
+    expect(layout.blocks.map(b => b.text).join(' ')).toBe('Table 2. Outcomes The next section.');
+    expect(selectionText(layout.source, selectionOrder(layout.source)[0])).toContain('Late\n3 (11)\n0 (0)');
+    checkMapping(layout);
+  });
+
+  it('bounds a two-column grid before the rightmost prose even when a whole row is a single range', () => {
+    const p = page(
+      ['Table 1. Comparison of outcomes in', 80, 45, 330, 7], ['We used', 80, 395, 45, 9], ['the earlier', 80, 463, 72, 9],
+      ['the two groups.', 90, 45, 113, 7], ['method to estimate', 91, 395, 155, 9],
+      ['First site', 108, 50, 50, 7], ['Second site', 108, 180, 55, 7], ['Third site', 108, 300, 55, 7],
+      ['outcomes for 15 patients.', 102, 395, 155, 9],
+      ['Group A', 120, 50, 50, 7], ['4.2 ± 1.2 5.2 ± 1.5 5.5 ± 1.6', 120, 130, 245, 7],
+      ['Group B 4.3 ± 1.1 5.7 ± 1.7 5.3 ± 1.8', 132, 50, 325, 7],
+      ['Both groups improved.', 160, 45, 325, 10],
+    );
+    const layout = read(p);
+    const text = layout.blocks.map(b => b.text).join(' ');
+    expect(text).not.toMatch(/Group [AB]|±|First site/);
+    expect(text).toContain('Table 1. Comparison of outcomes in the two groups.');
+    for (const phrase of ['the two groups.', 'We used', 'the earlier', 'method to estimate', 'outcomes for 15 patients.', 'Both groups improved.']) {
+      expect(text).toContain(phrase);
+    }
+    expect(selectionText(layout.source, selectionOrder(layout.source)[0])).toContain('Group B 4.3');
+    checkMapping(layout);
+  });
+
+  it('keeps the next column of references silent across an electronic page number', () => {
+    const p = page(['References', 450, 40, 100, 15], ['1. A cited book (2010).', 470, 40, 220, 7], ['A second line.', 480, 40, 220, 7], ['A third line.', 490, 40, 220, 7],
+      ['e1461', 783, 500, 28, 11]);
+    const next = page(['2. Another report (2011).', 100, 40, 220, 7], ['Appendix', 260], ['New text.', 300]);
+    const layout = read(p, next);
+    expect(layout.blocks.map(b => b.text).join(' ')).toBe('Appendix New text.');
+    expect(selectionText(layout.source, selectionOrder(layout.source)[1])).toContain('Another report');
+  });
+
+  it('keeps a table comment column and its small-print key out of speech, then resumes prose', () => {
+    const p = page(
+      ['Table 3. A comparison of four tests', 75, 60, 300, 9],
+      ['Test', 96, 60, 68, 8], ['Score', 96, 220, 48, 8], ['Comments', 96, 370, 64, 8],
+      ['A', 113, 60, 12, 8], ['92%', 113, 220, 40, 8], ['Reliable when the light is bright', 113, 370, 141, 8],
+      ['B', 129, 60, 12, 8], ['80%', 129, 220, 40, 8], ['Other checks may be needed', 129, 370, 141, 8],
+      ['CI= confidence interval; SD= standard deviation.', 147, 60, 340, 8],
+      ['* Adjusted for age and sex.', 157, 60, 160, 8],
+      ['Both locations were sampled twice.', 180, 60, 350, 11],
+    );
+    const layout = read(p);
+    expect(layout.blocks.map(b => b.text).join(' ')).toBe('Table 3. A comparison of four tests Both locations were sampled twice.');
+    expect(selectionText(layout.source, selectionOrder(layout.source)[0])).toContain('Other checks may be needed\nCI=');
+    checkMapping(layout);
+  });
+
+  it('requires a numbered bibliography and repeated citation syntax when the text layer lost all type changes', () => {
+    const p = page(
+      ['An earlier study.2 Another report,3 and a third study.4’5', 95],
+      ['Values were 1.25 in 2024. Section 2 and model3 are unchanged.42', 135],
+    );
+    const refs = page(['References', 100, 60, 140, 16], ['1.', 130], ['2.', 150], ['3.', 170], ['4.', 190], ['5.', 210]);
+    expect(read(p).blocks[0].text).toContain('study.2');
+    const layout = read(p, refs);
+    expect(layout.blocks.map(b => b.text)).toEqual([
+      'An earlier study. Another report, and a third study.',
+      'Values were 1.25 in 2024. Section 2 and model3 are unchanged.42',
+    ]);
+    expect(selectionText(layout.source, selectionOrder(layout.source)[0])).toContain('study.4’5');
+    expect(read(page(['An earlier study.2', 95]), refs).blocks[0].text).toBe('An earlier study.2');
+    checkMapping(layout);
+  });
+
   it('filters data in a side table without losing simultaneous prose, its caption or selection', () => {
     const p = page(
       ['The trial used', 104, 45, 235, 10], ['Table 1. Baseline data.', 104, 310, 217, 9],

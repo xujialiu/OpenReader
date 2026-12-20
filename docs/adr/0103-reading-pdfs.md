@@ -53,3 +53,11 @@ Claim a page offset once. PDFKit can repeat a suffix of a line or return adjacen
 A narrow table and neighbouring prose can share a baseline. Test alignment inside the table's own band. Stop when ordinary text columns resume. Keep the caption in Reading and expand the cells in row order for selection. A compact author note needs a separate run in the same column, smaller type and both institutional and contact evidence. Small print alone remains readable.
 
 A second extractor's block is evidence about layout. It cannot supply a PDFKit offset by itself. Even a unique matching block can contain the quotation twice. The [alignment experiment](https://github.com/xujialiu/OpenReader/issues/636#issuecomment-7871342507) found unmatched or ambiguous fragments on most target pages. Keep the original ranges for speech, selection and export. Skip layout processing when the page has no text. Do not run OCR.
+
+## Separate printed spacing from changes of type
+
+Two matching fragments on one page can represent a line by itself and the same words inside a longer line. Use line context to disambiguate a joined fragment. A simple font's widths and two horizontal text matrices can also establish a gap when the words use separate text operators. Require the adjoining letters to match one location and the baseline and scale to agree. Uniform tracking inside a word supplies no such boundary. Preserve the PDFKit expansion of a ligature in every case.
+
+A raised reference and its surrounding prose can share a line rectangle. Without a link, check the smaller font and higher baseline over the marker against the exact same UTF-16 page text. Some text layers flatten the type. Accept punctuation as a fallback only with a separate numbered reference column, recurring citation syntax and matching entry numbers. An isolated number stays in Reading.
+
+A table can span two columns of a three-column article. Bound it at the recurring text margin next to the caption. Count repeated measurements inside a single native range as evidence alongside separately aligned cells. Keep caption fragments together and retain the grid and attached statistical notes in PDF Selection Order. The PDF plan revision changes when the resulting speech changes.

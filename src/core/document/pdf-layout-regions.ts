@@ -78,14 +78,32 @@ export function sidewaysTables(lines: Line[]): TableRegion[] {
 // prose margin to bound a side table, keeping neighbouring paragraphs out
 // of the evidence for a grid.
 function tableBand(rows: Line[][], index: number, title: Line, width: number) {
-  const left = title.x < width * 0.3 ? 0 : Math.min(width * 0.5, title.x - title.height * 2);
+  // A centred title can start well inside the first data column.
+  const centred = /^table$/iu.test(title.text) && title.x > width * 0.35 && title.x < width * 0.45;
+  const left = title.x < width * 0.3 || centred ? 0 : Math.min(width * 0.5, title.x - title.height * 2);
   let right = width;
-  if (title.x + title.width < width * 0.5) {
+  const edge = title.x + title.width;
+  if (edge < width * 0.5) {
     const adjacent = rows.slice(index, index + 6).flat()
       .filter(l => l.x > width * 0.48 && l.width > width * 0.22 && l.text.length > 32);
     if (adjacent.length >= 2 && adjacent[0].y - title.y < title.height * 2) right = width * 0.5;
+  } else if (title.x < width * 0.25 && edge < width * 0.72) {
+    // A table can span the first two columns of a three-column article.
+    // Look for a recurring prose margin beyond the end of its caption.
+    const beside = rows.slice(index, index + 8).flat().filter(l =>
+      l.x > edge && l.width >= width * 0.2 && l.text.length >= 16);
+    if (beside.length >= 2 && beside[0].y - title.y < title.height * 2 &&
+        Math.abs(beside[0].x - beside[1].x) < title.height) {
+      right = Math.min(beside[0].x, beside[1].x);
+    }
   }
   return (line: Line) => line.x >= left && line.x + line.width / 2 < right;
+}
+
+// A single range can hold several measurements, sometimes with the
+// row label. An entire row needs more evidence than a pair of cells.
+function measurementCount(line: Line) {
+  return line.text.match(/\d+(?:[.,]\d+)?\s*(?:±|\(\s*[−+-]?\d)/gu)?.length ?? 0;
 }
 
 function gridRow(row: Line[], previous: Line[], tolerance: number): boolean {
@@ -104,8 +122,9 @@ function belowCaption(rows: Line[][], index: number, title: Line, width: number)
   const start = rows[index].filter(inside);
   if (start[0] !== title) return;
   if (title.text.length > 15 && start.slice(1).some(l => l.text.length > 24)) return;
+  const description = start.slice(1);
   let anchor = start.at(-1)!;
-  let last = 0, support = 0, unsupported = 0;
+  let last = 0, lastRow = index, support = 0, unsupported = 0;
   let lastY = middle(title);
   let previous: Line[] = [];
   const cells: Line[] = [];
@@ -116,50 +135,85 @@ function belowCaption(rows: Line[][], index: number, title: Line, width: number)
     const y = middle(first);
     // A side table can give way to two ordinary columns with matching
     // baselines. Do not let that later alignment extend a confirmed grid.
-    const gap = support >= 2 ? Math.max(title.height, first.height) * 2.5 : title.height * 4;
+    const leading = support < 2 ? 4.5 : row.length >= 3 ? 3 : 2.5;
+    const gap = Math.max(title.height, first.height) * leading;
     if (row.some(l => CAPTION.test(l.text)) || y - lastY > gap) break;
-    if (row.filter(l => l.width > width * 0.22 && l.text.length > 24).length >= 2) break;
+    const spanningHeader = !support && row.length >= 3 && row.filter(l => l.width < width * 0.22).length >= 2;
+    if (!spanningHeader && row.filter(l => l.width > width * 0.22 && l.text.length > 24).length >= 2) break;
     lastY = y;
     // Wrapped caption lines precede the first header row.
     const aligned = Math.abs(first.x - title.x) < title.height ||
       Math.abs(first.x + first.width / 2 - title.x - title.width / 2) < title.height;
     if (!cells.length && row.length === 1 && aligned && y - middle(anchor) < title.height * 1.75 &&
         (first.height >= title.height * 0.9 || (first.height >= title.height * 0.8 && /[.。]$/u.test(first.text)))) {
+      description.push(first);
       anchor = first;
       continue;
     }
     // A single long header can span several columns. Broad lines of
     // prose with scattered short fragments must not be read as cells.
-    const spanningHeader = !support && row.length >= 3 && row.filter(l => l.width < width * 0.22).length >= 2;
-    const wideProse = row.some(l => l.text.length > 55 ||
-      (l.width >= width * 0.32 && l.height < title.height * 2 && /\p{L}/u.test(l.text)));
+    const counts = row.map(measurementCount);
+    const merged = counts.some(n => n >= (row.length > 1 ? 2 : 3)) ||
+      (row.length >= 3 && counts.filter(n => n > 0).length >= 2);
+    const wideProse = row.some((l, j) => !(merged && counts[j]) && (l.text.length > 55 ||
+      (l.width >= width * 0.32 && l.height < title.height * 2 && /\p{L}/u.test(l.text))));
     if (wideProse && !spanningHeader) break;
-    if (gridRow(row, previous, title.height * 2)) {
+    if (merged || gridRow(row, previous, title.height * 2)) {
       support++;
       last = cells.length + row.length;
+      lastRow = i;
       unsupported = 0;
+    } else if (support >= 2 && row.length === 2 && /^P[*†‡§]?\s*[=<>]/u.test(row[1].text) &&
+        previous.some(l => Math.abs(l.x - row[1].x) < title.height)) {
+      last = cells.length + row.length;
+      lastRow = i;
     } else if (previous.length && row.length === 1 &&
         previous.slice(1).some(l => Math.abs(l.x - first.x) < title.height)) {
       // Wrapped cells retain the data column's margin.
-      if (support >= 2) last = cells.length + 1;
+      if (support >= 2) {
+        last = cells.length + 1;
+        lastRow = i;
+      }
     } else if (++unsupported > 6) break;
     if (row.length > 1) previous = row;
     cells.push(...row);
   }
   if (support < 2) return;
-  return { anchor, cells: cells.slice(0, last), description: [] };
+  cells.length = last;
+  // A key or statistical note can be as tall as its caption. Require
+  // explicit note syntax and stop at a new line of ordinary prose.
+  let prior = cells[last - 1];
+  let continuation = false;
+  for (let i = lastRow + 1; i < rows.length; i++) {
+    const row = rows[i].filter(inside);
+    if (!row.length) continue;
+    const [line] = row;
+    if (row.length !== 1 || line.height > title.height * 1.35 || CAPTION.test(line.text) ||
+        line.y - prior.y > Math.max(prior.height, title.height) * 2.6 ||
+        Math.abs(line.x - title.x) > title.height * 2) break;
+    const key = /^(?:[*†‡§¶]|[A-Za-z]{2,8}\s*=|[A-Z]{2,8}, [a-z].*;|Boldface values |Data are (?:mean|median))/u;
+    if (!key.test(line.text) && !(continuation && /^\p{Ll}/u.test(line.text))) break;
+    continuation = !/[.!?。]$/u.test(line.text);
+    cells.push(line);
+    prior = line;
+  }
+  return { anchor: title, cells, description };
 }
 
 export function tableRegions(rows: Line[][], width: number): TableRegion[] {
   const regions: TableRegion[] = [];
   const used = new Set<Line>();
   for (const [i, row] of rows.entries()) {
-    for (const title of row) {
-      if (used.has(title) || !title.height || !tableLabel(title.text)) continue;
+    for (const [j, title] of row.entries()) {
+      if (used.has(title) || !title.height) continue;
+      const next = row[j + 1];
+      const split = /^table$/iu.test(title.text) && next && next.x - title.x - title.width < 2 * title.height &&
+        /^\d+[.:](?:\s|$)/u.test(next.text);
+      if (!split && !tableLabel(title.text)) continue;
       const region = belowCaption(rows, i, title, width);
-      if (region && !used.has(region.anchor) && !region.cells.some(l => used.has(l))) {
+      if (region && ![...region.description, ...region.cells].some(l => used.has(l))) {
         used.add(region.anchor);
-        for (const cell of region.cells) used.add(cell);
+        for (const cell of [...region.description, ...region.cells]) used.add(cell);
         regions.push(region);
       }
     }
