@@ -81,6 +81,29 @@ function gutter(lines: Line[], width: number): number | undefined {
         middle(l) - middle(side[i - 1]) < l.height * 2.2)) return;
   }
   let best = margin;
+  if (margin > width * 0.6) {
+    // Text wrapped around a portrait can outnumber the full lines
+    // above and below it. Look for a shared outer edge and a clear
+    // central gutter before moving the start of the right column.
+    const outer = long.filter(l => Math.abs(l.x - margin) < width * 0.03)
+      .reduce((end, l) => Math.max(end, l.x + l.width), 0);
+    const full = long.filter(l => l.x >= width * 0.49 && l.x < width * 0.56 &&
+      Math.abs(l.x + l.width - outer) < width * 0.02);
+    const edge = dominantMargin(full, width);
+    const facing = left.filter(l => l.x + l.width > width * 0.41 && l.x + l.width <= edge - width * 0.01);
+    if (full.length >= 3 && facing.length >= 3 &&
+        long.some(l => Math.abs(l.x - margin) < width * 0.03 &&
+          middle(l) > middle(facing[0]) && middle(l) < middle(facing.at(-1)!)) &&
+        !left.some(l => l.x + l.width > edge && l.x + l.width < margin)) best = edge;
+  }
+  // Short index terms can hang just outside a stack of indented lines.
+  const terms = starts.filter(l => l.x < best - width * 0.01 && best - l.x <= width * 0.03 &&
+    l.width < width * 0.15 && /[a-z]{2}/i.test(l.text));
+  if (terms.length >= 3 && left.filter(l => l.x < width * 0.2 && l.width > width * 0.15).length >= 3) {
+    const edge = dominantMargin(terms, width);
+    if (terms.filter(l => Math.abs(l.x - edge) < width * 0.005).length >= 3 &&
+        !left.some(l => l.x + l.width > edge - width * 0.01 && l.x + l.width < best)) best = edge;
+  }
   // Some bibliographies hang bare numbers beside their entries. Require
   // repeated labels on the same baseline as text at the established edge.
   const labels: Line[] = [];

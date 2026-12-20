@@ -136,4 +136,23 @@ describe('Hanging numbers in PDF Selection Order (#648)', () => {
       ['miles from the lake.', 52, 212, 227], ['Further north.', 319, 212, 205],
     ], [0, 1, 3, 2, 4]);
   });
+
+  it('keeps short index terms with the indented entries below them', () => {
+    const rows: Row[] = [];
+    for (const y of [120, 144, 168]) {
+      rows.push(['Mountain walks.', 60, y, 144], ['Coast.', 252, y, 30],
+        ['North ridge.', 68, y + 12, 124], ['Hiking in the dunes.', 260, y + 12, 134]);
+    }
+    checkOrders(rows, [0, 2, 4, 6, 8, 10, 1, 3, 5, 7, 9, 11], 486);
+  });
+
+  it('keeps the outer column intact when most of it wraps around portraits', () => {
+    const rows: Row[] = [];
+    for (let i = 0; i < 8; i++) {
+      const x = i < 2 || i === 7 ? 312 : 394;
+      rows.push(['The earlier account.', 49, 120 + i * 10, 251, 8],
+        ['An illustrated account.', x, 120 + i * 10, 563 - x, 8]);
+    }
+    checkOrders(rows, [0, 2, 4, 6, 8, 10, 12, 14, 1, 3, 5, 7, 9, 11, 13, 15], 612);
+  });
 });
