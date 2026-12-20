@@ -77,6 +77,21 @@ describe('Inflated boxes at a printed word break (#645)', () => {
     expect(layout.blocks.at(-1)).toMatchObject({ text: 'house rules', role: 'heading' });
   });
 
+  it('uses the complete row margins when a word crosses two fragmented lines', () => {
+    const data = page([
+      ['A light rain fell on the rocks.', 135, 241, 346, 13],
+      ['We tried to catch a glimpse of the', 135, 253, 346, 13],
+      ['crew below.', 135, 265, 346, 13],
+      ['Several people were waiting', 135, 277, 195, 13],
+      ['next to the har-', 333, 277, 148, 19],
+      ['bour just outside', 135, 289, 111, 17],
+      ['the main gate.', 249, 289, 231, 19],
+      ['The ship slowly came in.', 135, 301, 346, 13],
+    ]);
+    const layout = buildPdfLayout({ pages: [data], outline: [] });
+    expect(layout.blocks.map(b => b.text).join('|')).toContain('waiting next to the harbour just outside the main gate.');
+  });
+
   it('keeps a numbered item with its hanging continuation despite the large type box', () => {
     const data = page([...body,
       ['5. Pour the clear liquid into the bottle and wait for the', 164, 172, 290, 19.7],

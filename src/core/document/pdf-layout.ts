@@ -61,10 +61,29 @@ function wrapsTitle(line: Line, next: Line, body: number, titles: Set<string>, c
 
 // A raised symbol can enlarge a numbered item's first line, sometimes
 // split into two native selections. The next line hangs under the text.
-function hangingItems(lines: Line[], body: number) {
+function bodyFragments(lines: Line[], body: number) {
   const items = new Map<Line, Line['column']>();
   if (!body) return items;
   for (const [i, first] of lines.entries()) {
+    // Inline symbols can divide both lines of a paragraph. Compare
+    // the outer edges of the complete rows, not just the two fragments
+    // containing the word, which may have no horizontal overlap.
+    const lower = lines[i + 1];
+    if (lower && first.height > body * 1.35 && /\p{Ll}{2}[-‐]$/u.test(first.text) &&
+        /^\p{Ll}{2}/u.test(lower.text) && lower.column === first.column &&
+        lower.y - first.y > body * 0.7 && lower.y - first.y < body * 1.8) {
+      let from = i, to = i + 1;
+      while (from && lines[from - 1].column === first.column &&
+          Math.abs(lines[from - 1].y - first.y) < body * 0.4 &&
+          Math.abs(lines[from].x - lines[from - 1].x - lines[from - 1].width) < body * 1.5) from--;
+      while (lines[to + 1]?.column === first.column && Math.abs(lines[to + 1].y - lower.y) < body * 0.4 &&
+          Math.abs(lines[to + 1].x - lines[to].x - lines[to].width) < body * 1.5) to++;
+      const edge = first.x + first.width;
+      if (from < i && Math.abs(lines[from].x - lower.x) < body &&
+          Math.abs(lines[to].x + lines[to].width - edge) < body && edge - lower.x > body * 14) {
+        for (let j = from; j <= to; j++) items.set(lines[j], first.column);
+      }
+    }
     if (first.height <= body * 1.35 || !/^\d{1,3}[.)]\s/u.test(first.text) ||
         first.width < body * 12 || !/[a-z]{3}/u.test(first.text)) continue;
     let last = first;
@@ -555,7 +574,7 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
     const margins = bodyMargins(ordered, body);
     placeCaptions(ordered, previous, pending?.ordered[0]);
     const numbered = numberedHeadings(ordered, titles);
-    const items = hangingItems(ordered, body);
+    const items = bodyFragments(ordered, body);
     const destinations: Destination[] = [];
     let nextTitleLine: Line | undefined;
     for (const [index, original] of ordered.entries()) {
