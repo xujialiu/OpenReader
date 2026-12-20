@@ -58,6 +58,18 @@ it('keeps independently labelled figures separate', () => {
   ]);
 });
 
+it('does not promote an inline figure mention in two ongoing columns to a caption band', () => {
+  const data = paper([
+    ['The rain persisted.', 51, 500, 238],
+    ['Fig. 2 shows the extent', 51, 512, 238],
+    ['of the flooding along the water-', 51, 524, 238],
+    ['front during winter.', 306, 500, 238],
+    ['several weeks before', 306, 512, 238],
+    ['the weather improved.', 306, 524, 238],
+  ]);
+  expect(selectionOrder(data)[0].map(r => r.start)).toEqual(data.pages[0].lines.map(l => l.start));
+});
+
 it('does not interrupt the third column with a note that spans only the first two (#717)', () => {
   const rows: Row[] = [];
   for (const x of [44, 217, 390]) {

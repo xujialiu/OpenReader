@@ -316,6 +316,7 @@ const FIGURE = /^fig(?:ure)?\.?\s*\d/iu;
 // matching first and last baselines establish the whole caption band.
 function pairedCaption(lines: Line[], start: number, width: number) {
   const first = lines[start], next = lines[start + 1];
+  if (start && middle(first) - middle(lines[start - 1]) < first.height * 1.8) return;
   if (!next || first.x > width * 0.2 || first.width < width * 0.3 || first.x + first.width > next.x ||
       next.x < width * 0.45 || next.width < width * 0.3 || !/^\p{Ll}/u.test(next.text) ||
       Math.abs(middle(first) - middle(next)) > first.height * 0.4) return;
