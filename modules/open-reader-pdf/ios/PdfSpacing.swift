@@ -19,7 +19,8 @@ final class PdfSpacing {
     var font: String?
     var horizontalScale: CGFloat = 100
     var wordSpacing: CGFloat = 0
-    var transformed = false
+    var leading: CGFloat = 0
+    var translation: CGPoint? = .zero
   }
 
   private var style = TextState()
@@ -78,19 +79,24 @@ final class PdfSpacing {
       state.lineMatrix = (0, 0, 1)
       state.matrix = state.lineMatrix
     }
-    for op in ["Td", "TD"] {
-      CGPDFOperatorTableSetCallback(table, op) { scanner, info in
-        guard let info else { return }
-        let state = Unmanaged<PdfSpacing>.fromOpaque(info).takeUnretainedValue()
-        var x: CGPDFReal = 0, y: CGPDFReal = 0
-        guard let base = state.lineMatrix,
-              CGPDFScannerPopNumber(scanner, &y), CGPDFScannerPopNumber(scanner, &x) else {
-          state.resetPosition()
-          return
-        }
-        state.lineMatrix = (base.x + x * base.scale, base.y + y * base.scale, base.scale)
-        state.matrix = state.lineMatrix
-      }
+    CGPDFOperatorTableSetCallback(table, "Td") { scanner, info in
+      guard let info else { return }
+      Unmanaged<PdfSpacing>.fromOpaque(info).takeUnretainedValue().move(scanner, setLeading: false)
+    }
+    CGPDFOperatorTableSetCallback(table, "TD") { scanner, info in
+      guard let info else { return }
+      Unmanaged<PdfSpacing>.fromOpaque(info).takeUnretainedValue().move(scanner, setLeading: true)
+    }
+    CGPDFOperatorTableSetCallback(table, "TL") { scanner, info in
+      guard let info else { return }
+      let state = Unmanaged<PdfSpacing>.fromOpaque(info).takeUnretainedValue()
+      CGPDFScannerPopNumber(scanner, &state.style.leading)
+    }
+    CGPDFOperatorTableSetCallback(table, "T*") { _, info in
+      guard let info else { return }
+      let state = Unmanaged<PdfSpacing>.fromOpaque(info).takeUnretainedValue()
+      state.finishWords()
+      state.moveLine(x: 0, y: -state.style.leading)
     }
     CGPDFOperatorTableSetCallback(table, "q") { _, info in
       guard let info else { return }
@@ -118,13 +124,15 @@ final class PdfSpacing {
       let state = Unmanaged<PdfSpacing>.fromOpaque(info).takeUnretainedValue()
       CGPDFScannerPopNumber(scanner, &state.style.wordSpacing)
     }
-    CGPDFOperatorTableSetCallback(table, "cm") { _, info in
+    CGPDFOperatorTableSetCallback(table, "cm") { scanner, info in
       guard let info else { return }
       let state = Unmanaged<PdfSpacing>.fromOpaque(info).takeUnretainedValue()
       state.resetPosition()
-      state.style.transformed = true
+      guard let m = PdfSpacing.readMatrix(scanner), m.scale == 1, let t = state.style.translation
+      else { state.style.translation = nil; return }
+      state.style.translation = CGPoint(x: t.x + m.x, y: t.y + m.y)
     }
-    for op in ["ET", "T*", "'", "\""] {
+    for op in ["ET", "'", "\""] {
       CGPDFOperatorTableSetCallback(table, op) { _, info in
         guard let info else { return }
         let state = Unmanaged<PdfSpacing>.fromOpaque(info).takeUnretainedValue()
@@ -134,15 +142,9 @@ final class PdfSpacing {
     CGPDFOperatorTableSetCallback(table, "Tm") { scanner, info in
       guard let info else { return }
       let state = Unmanaged<PdfSpacing>.fromOpaque(info).takeUnretainedValue()
-      var x: CGPDFReal = 0, y: CGPDFReal = 0
-      var a: CGPDFReal = 0, b: CGPDFReal = 0, c: CGPDFReal = 0, d: CGPDFReal = 0
-      state.matrix = nil
-      guard CGPDFScannerPopNumber(scanner, &y), CGPDFScannerPopNumber(scanner, &x),
-            CGPDFScannerPopNumber(scanner, &d), CGPDFScannerPopNumber(scanner, &c),
-            CGPDFScannerPopNumber(scanner, &b), CGPDFScannerPopNumber(scanner, &a),
-            a > 0, b == 0, c == 0, d == a else { state.resetPosition(); return }
-      state.matrix = (x, y, a)
-      state.lineMatrix = state.matrix
+      guard let m = PdfSpacing.readMatrix(scanner) else { state.resetPosition(); return }
+      state.matrix = m
+      state.lineMatrix = m
     }
     CGPDFOperatorTableSetCallback(table, "Tj") { scanner, info in
       guard let info else { return }
@@ -178,6 +180,32 @@ final class PdfSpacing {
     return true
   }
 
+  private static func readMatrix(_ scanner: CGPDFScannerRef) -> Matrix? {
+    var x: CGPDFReal = 0, y: CGPDFReal = 0
+    var a: CGPDFReal = 0, b: CGPDFReal = 0, c: CGPDFReal = 0, d: CGPDFReal = 0
+    guard CGPDFScannerPopNumber(scanner, &y), CGPDFScannerPopNumber(scanner, &x),
+          CGPDFScannerPopNumber(scanner, &d), CGPDFScannerPopNumber(scanner, &c),
+          CGPDFScannerPopNumber(scanner, &b), CGPDFScannerPopNumber(scanner, &a),
+          a > 0, b == 0, c == 0, d == a else { return nil }
+    return (x, y, a)
+  }
+
+  private func move(_ scanner: CGPDFScannerRef, setLeading: Bool) {
+    var x: CGPDFReal = 0, y: CGPDFReal = 0
+    guard CGPDFScannerPopNumber(scanner, &y), CGPDFScannerPopNumber(scanner, &x) else {
+      resetPosition()
+      return
+    }
+    if setLeading { style.leading = -y }
+    moveLine(x: x, y: y)
+  }
+
+  private func moveLine(x: CGFloat, y: CGFloat) {
+    guard let base = lineMatrix else { resetPosition(); return }
+    lineMatrix = (base.x + x * base.scale, base.y + y * base.scale, base.scale)
+    matrix = lineMatrix
+  }
+
   // A whole page can be painted by a single form. Its font names and
   // text matrices are local. Never follow image data or cycles of forms.
   private func inspectForm(_ name: UnsafePointer<CChar>) {
@@ -194,6 +222,15 @@ final class PdfSpacing {
     let content = CGPDFContentStreamCreateWithStream(form, resources, stream)
     defer { CGPDFContentStreamRelease(content) }
     let child = PdfSpacing(page, text, content, table)
+    child.style.translation = style.translation
+    var formMatrix: CGPDFArrayRef?
+    if CGPDFDictionaryGetArray(dict, "Matrix", &formMatrix), let formMatrix {
+      let identity: [CGFloat] = [1, 0, 0, 1, 0, 0]
+      for (i, expected) in identity.enumerated() {
+        var value: CGPDFReal = 0
+        if !CGPDFArrayGetNumber(formMatrix, i, &value) || value != expected { child.style.translation = nil }
+      }
+    }
     child.depth = depth + 1
     child.visited = visited
     if child.scan() { corrections.merge(child.corrections) { old, _ in old } }
@@ -274,7 +311,7 @@ final class PdfSpacing {
   // contain some spaces, or a font code expanded by PDFKit into a ligature.
   // Match the surrounding literal text once. Keep PDFKit's decoding of
   // those codes and only add whitespace at the measured boundaries.
-  private func ordinaryGaps(_ bytes: [UInt8], _ breaks: Set<Int>) {
+  private func ordinaryGaps(_ bytes: [UInt8], _ breaks: Set<Int>, _ origin: Matrix?, _ adjustment: CGFloat) {
     guard breaks.count >= 2, bytes.count >= 10, breaks.count < 48, breaks.count < bytes.count - 1 else { return }
     var pattern = ""
     var unknown = 0
@@ -291,13 +328,19 @@ final class PdfSpacing {
         pattern += #"(?:ffi|ffl|fi|fl|ff|[^\s])"#
       }
     }
-    applyGaps(pattern, compactLength: bytes.count, useLineContext: true)
+    applyGaps(pattern, compactLength: bytes.count) { range in
+      self.located(range, bytes, origin, adjustment)
+    }
   }
 
-  private func applyGaps(_ pattern: String, compactLength: Int, useLineContext: Bool) {
+  private func applyGaps(_ pattern: String, compactLength: Int, locate: ((NSRange) -> Bool)? = nil) {
     guard let regex = try? NSRegularExpression(pattern: pattern) else { return }
-    let matches = regex.matches(in: text as String, range: NSRange(location: 0, length: text.length))
-    guard matches.count == 1 || useLineContext else { return }
+    var matches = regex.matches(in: text as String, range: NSRange(location: 0, length: text.length))
+    if matches.count > 1 {
+      guard let locate, matches.count <= 16 else { return }
+      let placed = matches.filter { locate($0.range) }
+      if !placed.isEmpty { matches = placed }
+    }
     // The same words can occur inside a long line and again as a
     // separate line. Require full-line context or one still-joined prefix.
     let joined = matches.filter { $0.range.length == compactLength }
@@ -329,7 +372,7 @@ final class PdfSpacing {
     let length = positionedWords.reduce(0) { $0 + $1.length }
     guard length >= 8, positionedWords.filter({ $0.length >= 2 }).count >= 2 else { return }
     let pattern = positionedWords.map(\.pattern).joined(separator: "( ?)")
-    applyGaps(pattern, compactLength: length, useLineContext: false)
+    applyGaps(pattern, compactLength: length)
   }
 
   // Compare the next horizontal text origin with the end of the prior
@@ -382,6 +425,19 @@ final class PdfSpacing {
     return advance
   }
 
+  // The text matrix identifies a particular occurrence only when the
+  // baseline and both measured edges agree with its PDFKit selection.
+  private func located(_ range: NSRange, _ bytes: [UInt8], _ origin: Matrix?, _ adjustment: CGFloat) -> Bool {
+    guard let origin, let shift = style.translation, style.horizontalScale == 100,
+          let width = advance(bytes, adjustment: adjustment),
+          let box = page.selection(for: range)?.bounds(for: page) else { return false }
+    let em = origin.scale * style.size
+    let left = origin.x + shift.x, baseline = origin.y + shift.y
+    let right = left + em * (width - style.spacing / style.size)
+    return abs(box.minX - left) < em * 0.12 && abs(box.maxX - right) < em * 0.12 &&
+      box.minY <= baseline && baseline <= box.maxY
+  }
+
   private func inspect(_ array: CGPDFArrayRef) {
     let size = style.size, spacing = style.spacing
     let count = CGPDFArrayGetCount(array)
@@ -431,7 +487,7 @@ final class PdfSpacing {
     // emphasis. Its internal gaps provide no word-boundary evidence.
     guard count >= 3 else { return }
     if spacing <= size * 0.2 {
-      ordinaryGaps(bytes, breaks)
+      ordinaryGaps(bytes, breaks, origin, totalAdjustment - adjustment)
       return
     }
     guard !breaks.isEmpty, compensated >= 2, compensated >= breaks.count else { return }
@@ -485,15 +541,7 @@ final class PdfSpacing {
     // A different occurrence may still have both letters. For short or
     // repeated candidates require both horizontal edges and the baseline.
     if candidates.count > 1 || (bytes.count < 12 && candidates.first?.missing == true) {
-      guard let origin, depth == 0, !style.transformed, style.horizontalScale == 100,
-            let width = advance(bytes, adjustment: adjustment) else { return }
-      let em = origin.scale * style.size
-      let right = origin.x + em * (width - style.spacing / style.size)
-      candidates = candidates.filter {
-        guard let box = page.selection(for: $0.match.range)?.bounds(for: page) else { return false }
-        return abs(box.minX - origin.x) < em * 0.12 && abs(box.maxX - right) < em * 0.12 &&
-          box.minY <= origin.y && origin.y <= box.maxY
-      }
+      candidates = candidates.filter { located($0.match.range, bytes, origin, adjustment) }
     }
     guard candidates.count == 1, let candidate = candidates.first else { return }
     var additions: [Int: String] = [:]

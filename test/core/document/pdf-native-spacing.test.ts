@@ -246,4 +246,21 @@ if CommandLine.arguments.count > 2 {
     ]);
     expect(edits('ReadinSection1 ReadinSection1')).toEqual([]);
   });
+
+  it('checks the position of each repeated operator before adding gaps (#664)', () => {
+    const widths = '600 '.repeat(58);
+    const font = '<< /Type /Font /Subtype /Type1 /BaseFont /Courier /FirstChar 65 /LastChar 122 /Widths [' + widths + '] >>';
+    const phrase = '[(Red)-165(pine)-165(cone)] TJ';
+    writePage('q 1 0 0 1 0 35 cm /Body Do Q BT /F 10 Tf 20 80 Td (Redpinecone) Tj ET',
+      fonts + ' /XObject << /Body 6 0 R >>', font,
+      stream('BT /F 10 Tf 20 150 TD 24 TL ' + phrase + ' T* ' + phrase + ' ET',
+        '/Type /XObject /Subtype /Form /BBox [0 0 400 200] /Resources << ' + fonts + ' >>'));
+    const source = extract();
+    const page = source.pages[0];
+    expect(page.lines).toHaveLength(3);
+    const lines = page.lines.toSorted((a, b) => a.y - b.y);
+    expect(lines.map(l => selectionText(source, [{ ...l, page: 0 }]))).toEqual([
+      'Red pine cone', 'Red pine cone', 'Redpinecone',
+    ]);
+  });
 });
