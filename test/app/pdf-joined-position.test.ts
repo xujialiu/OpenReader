@@ -4,6 +4,7 @@ import { itemsOf, planAdoption } from '../../src/app/sync-items';
 import { asDocumentId, createLocator, parseLibrary, readingPlaceAt, serializeLibrary, stampPlace,
   type LibraryEntry, type ReadingPlace } from '../../src/core/document';
 import type { PdfLayout } from '../../src/core/document/pdf';
+import { buildPdfLayout } from '../../src/core/document/pdf-layout';
 import { segmentNarration } from '../../src/core/segmenter/sentencex';
 import { parsePositionsFile, serializePositionsFile, usableItems } from '../../src/core/sync/positions-file';
 import { resolveResume } from '../../src/renderer/cursor';
@@ -44,6 +45,39 @@ function roundTrip(place: ReadingPlace) {
 
 const winds = paper('The wind', 'was strong.', 'The wind', 'was light.');
 const resumed = { outcome: 'resumed', agreement: 'exact', utterance: 1 };
+
+function repaired(...lines: string[]) {
+  return buildPdfLayout({ outline: [], pages: lines.map(text => ({
+    text, originalText: text.replace(/[ﬁﬂ]/gu, ' '), width: 400, height: 600, label: '', lines: [],
+  })) });
+}
+
+it('verifies an older PDFKit blank at its own Locator before another literal copy (#696)', () => {
+  const old = roundTrip(saved(0, 'A pro le is printed.'));
+  const layout = repaired('A proﬁle is printed.', 'A pro le is printed.');
+  expect(resolve(layout, old)).toMatchObject({ ...resumed, utterance: 0, moved: null });
+  expect(pdfReadingPercentage(layout, old)).toBe(0);
+  expect(resolve(layout, saved(8, old.anchor.exact))).toMatchObject({ outcome: 'lost', why: 'ambiguous' });
+  expect(resolve(layout, saved(8, 'A proﬁle is printed.'))).toMatchObject({ ...resumed, utterance: 0 });
+  expect(resolve(repaired('A proﬁle is painted.'), old)).toMatchObject({ outcome: 'lost' });
+  expect(resolve(paper('A proﬁle is printed.'), old)).toMatchObject({ outcome: 'lost' });
+});
+
+it('ranks all copies within a repaired Block and only counts an unchanged hit once', () => {
+  const layout = repaired('A proﬁle is printed. A pro le is printed. Done.');
+  const old = 'A pro le is printed.';
+  expect(resolve(layout, saved(0, old))).toMatchObject({ outcome: 'lost', why: 'ambiguous' });
+  expect(resolve(layout, saved(0, old, '', ' ' + old))).toMatchObject({ ...resumed, utterance: 0 });
+  expect(resolve(layout, saved(0, old, old + ' ', ' Done.'))).toMatchObject(resumed);
+  expect(resolve(layout, saved(0, 'Done.'))).toMatchObject({ ...resumed, utterance: 2 });
+});
+
+it('checks the original spelling across rejoined Blocks, including the outer context', () => {
+  const layout = repaired('A proﬁle', '', 'of a reﬂection. Lilies.', 'A proﬁle', '', 'of a reﬂection. Roses.');
+  const old = saved(8, 'A pro le of a re ection.', '', ' Roses.');
+  expect(resolve(layout, old)).toMatchObject({ ...resumed, utterance: 2 });
+  expect(resolve(layout, saved(8, old.anchor.exact))).toMatchObject({ outcome: 'lost', why: 'ambiguous' });
+});
 
 it('checks the complete continuation at the original PDF Locator and after a regrouping (#682)', () => {
   const place = roundTrip(saved(2, 'The wind was light.'));

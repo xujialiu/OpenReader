@@ -66,7 +66,8 @@ function sameBlocks(a: readonly ReportedBlock[], b: readonly ReportedBlock[]): b
   return a.every((block, at) => {
     const other = b[at];
     const breaks = block.lineBreaks ?? [];
-    return block.id === other.id && block.text === other.text && block.cfi === other.cfi &&
+    return block.id === other.id && block.text === other.text && block.pdfOriginalText === other.pdfOriginalText &&
+      block.cfi === other.cfi &&
       block.role === other.role && block.section === other.section && block.item === other.item &&
       block.dropCapEnd === other.dropCapEnd && block.headingNumberEnd === other.headingNumberEnd &&
       sameImages(block.images, other.images) &&

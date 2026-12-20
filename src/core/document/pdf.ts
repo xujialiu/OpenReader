@@ -2,6 +2,8 @@ import type { Block, BlockRole } from '../segmenter';
 
 /** A continuous sequence with one stable original-page Locator per Block. */
 interface PdfBlock extends Block {
+  /** Same UTF-16 offsets, with verified ligatures restored to PDFKit's earlier blanks. */
+  pdfOriginalText?: string;
   id: string;
   role: BlockRole;
   section: string;

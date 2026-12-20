@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { PdfLayout, PdfPage } from '../../../src/core/document/pdf';
 import { buildPdfLayout, pdfHit, pdfRanges } from '../../../src/core/document/pdf-layout';
+import { selectionMargins, selectionOrder, selectionText } from '../../../src/core/document/pdf-passage';
 import { pdfPlan } from '../../../src/offline/pdf-plan';
 import { PdfReader } from '../../../src/renderer/pdf-reader';
 
@@ -143,8 +144,11 @@ describe('Outline spellings and one-unit PDF ligatures', () => {
   it('retains a repeated outlined title in the top margin in both spellings', () => {
     const page = pageOf(['First ﬁeld', 'Then came the rain.']);
     page.lines[0].y = 12;
-    const outline = ['First field', 'First ﬁeld'].map((title, page) => ({ title, page, depth: 0 }));
-    const layout = buildPdfLayout({ pages: [page, page], outline });
-    expect(layout.blocks.filter(b => b.role === 'heading').map(b => b.text)).toEqual(['First ﬁeld', 'First ﬁeld']);
+    const outline = ['First field', 'First ﬁeld', 'First  field'].map((title, page) => ({ title, page, depth: 0 }));
+    const layout = buildPdfLayout({ pages: [page, page, page, page], outline });
+    const ordered = selectionOrder(layout.source).map(lines => selectionText(layout.source, lines));
+    expect(ordered).toEqual([page.text.trim(), page.text.trim(), page.text.trim(), 'Then came the rain.']);
+    expect(selectionMargins(layout.source)).toEqual([{ page: 3, start: 0, end: 10 }]);
+    expect(layout.blocks.filter(b => b.role === 'heading').map(b => b.text)).toEqual(Array(3).fill('First ﬁeld'));
   });
 });
