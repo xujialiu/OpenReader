@@ -39,13 +39,40 @@ export interface Line extends PdfLine {
   column: 'left' | 'middle' | 'right' | 'full';
 }
 
+// Some figures embed nonprinting encoded elements in boxes measured in
+// millionths of a point. A selection can include a visible letter too.
+// Require both the complete payload and physically implausible density.
+const ENCODED = /<([a-z][\w.-]*) [\w.-]+="[a-z0-9+/=]+">[a-z0-9+/=]{256,}<\/\1>/giu;
+
+function visibleIntervals(line: PdfLine, text: string): PdfLine | PdfLine[] {
+  const { start, end, width, height } = line;
+  if (end - start < 256 || !(width > 0 && height > 0) || Math.max(width, height) >= (end - start) * 0.01) {
+    return line;
+  }
+  const parts: PdfLine[] = [];
+  let from = start;
+  function keep(to: number) {
+    if (from >= to) return;
+    const citations = line.citations?.filter(r => r.start >= from && r.end <= to);
+    parts.push({ ...line, start: from, end: to, citations });
+  }
+  for (const match of text.slice(start, end).matchAll(ENCODED)) {
+    keep(start + match.index);
+    from = start + match.index + match[0].length;
+  }
+  if (from === start) return line;
+  keep(end);
+  return parts;
+}
+
 function physicalLines(page: PdfPage): PdfLine[] {
   if (page.lines.length) {
     // Several PDFKit selections can cover the same characters. Claim
     // each offset once, even when a suffix arrived first (#638).
     const unique: PdfLine[] = [];
     let end = 0;
-    for (const line of [...page.lines].sort((a, b) => a.start - b.start || b.end - a.end)) {
+    const lines = page.lines.flatMap(line => visibleIntervals(line, page.text));
+    for (const line of lines.sort((a, b) => a.start - b.start || b.end - a.end)) {
       if (line.end <= end) continue;
       unique.push(line.start >= end ? line : {
         ...line, start: end, citations: line.citations?.filter(range => range.start >= end),
