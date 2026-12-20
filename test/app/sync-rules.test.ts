@@ -75,11 +75,14 @@ describe('the switch runs its first sync from the hook, once the settings are in
 // reading-stop-writes-and-syncs and late-place-at-pause (#96). The old source
 // guards tied persistence to the cursor; a paused cursor must no longer write.
 
-describe('leaving or pausing on an unmoved place writes nothing (defect 4, ADR 0031)', () => {
+describe('leaving or pausing on an unmoved place preserves its Stamp (defect 4, ADR 0031)', () => {
   it('asks samePlace before every write, at the one place every write goes through', () => {
     const library = code('use-library.ts');
-    const reached = within(library, 'const reached = useCallback(', '[change],');
-    pin(reached, 'if (held?.position && samePlace(held.position, place, held.format)) return;', 'use-library.ts, reached');
+    const reached = within(library, 'const reached = useCallback(', 'const positionsItems = useCallback(');
+    // A failed save may still need the existing catalogue written (#674).
+    pin(reached.replace(/\s+/g, ' '),
+      'if (held.position && samePlace(held.position, place, held.format)) { if (unsaved.current) commit(was => was); return; }',
+      'use-library.ts, reached');
     expect(reached.indexOf('samePlace(')).toBeLessThan(reached.indexOf('change(id,'));
   });
 });
