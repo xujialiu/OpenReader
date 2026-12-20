@@ -108,6 +108,8 @@ function margin(line: PdfLine, page: PdfPage) {
 function numberedRow(row: Line[], width: number) {
   const first = row[0], last = row[row.length - 1];
   if (row.some(l => CAPTION.test(l.text))) return;
+  const fused = /^(\d{1,5})(chapter\s+\d+)$/iu.exec(first.text);
+  if (fused) return { number: fused[1], pattern: fused[2] + ':' + Math.round(first.x) };
   if (row.length === 1) {
     const parts = first.text.split(/\s+([/•|])\s+/u);
     if (parts.length !== 3) return;
@@ -130,6 +132,17 @@ function bookMargins(source: PdfSource) {
     const lines = page.lines.filter(l => middle(l) < page.height * 0.2 || middle(l) > page.height * 0.75);
     if (!lines.length) continue;
     const rows = physicalRows(pageLines({ ...page, lines }, index));
+    // The same title can also be printed below the running head. A
+    // separate section number and the page outline identify that row.
+    for (const row of rows) {
+      if (row.length !== 2 || row[0].y >= page.height * 0.11 ||
+          !/^\d+(?:\.\d+)+$/u.test(row[0].text) || !beside(row[0], row[1])) continue;
+      const title = row[0].text + ' ' + row[1].text;
+      if (source.outline.some(o => o.page === index &&
+          o.title.trim().replace(/\s+/gu, ' ').toLowerCase() === title.toLowerCase())) {
+        body.set(index, new Set([...body.get(index) ?? [], ...row.map(l => l.start)]));
+      }
+    }
     for (const top of [true, false]) {
       const row = top ? rows[0] : rows.at(-1);
       if (!row?.[0].height) continue;
@@ -145,7 +158,7 @@ function bookMargins(source: PdfSource) {
           (next.length === 1 || (next.length === 2 && /^\d{1,3}$/u.test(next[0].text) &&
             next[1].x - next[0].x - next[0].width < next[0].height * 2)) &&
           /\p{L}{3}/u.test(next.at(-1)!.text)) {
-        body.set(index, new Set(next.map(l => l.start)));
+        body.set(index, new Set([...body.get(index) ?? [], ...next.map(l => l.start)]));
       }
       if (!label) continue;
       const key = [page.width, Math.round(y), Math.round(height), label.pattern].join(':');
@@ -166,6 +179,17 @@ function bookMargins(source: PdfSource) {
     }
   }
   const running = new Map<number, Set<number>>();
+  const first = source.pages[0];
+  if (first && source.pages.length > 1) {
+    const foot = physicalRows(pageLines(first, 0).filter(l => l.y > first.height * 0.92));
+    const row = foot.at(-2), doi = foot.at(-1);
+    if (row && row.length >= 3 && doi?.length === 1 && /^https?:\/\/doi\.org\//iu.test(doi[0].text) &&
+        doi[0].y - row[0].y < 2 * row[0].height && row.some(l => /^www\./iu.test(l.text)) &&
+        row.at(-1)!.text.replace(/\s/gu, '').toLowerCase() === '1of' + source.pages.length &&
+        row.at(-1)!.x - row[0].x > first.width * 0.7) {
+      running.set(0, new Set([...row, ...doi].map(l => l.start)));
+    }
+  }
   for (const group of groups.values()) {
     // Require recurrence and numbers advancing with the physical pages.
     if (group.length < 3) continue;
