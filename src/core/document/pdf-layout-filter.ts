@@ -91,7 +91,7 @@ export function spokenLine(line: Line, data: PdfPage, references: number): Spoke
   return { ...line, text: spoken, runs, softBreak: text.endsWith('\u00ad') };
 }
 
-const PAGE_NUMBER = /^(?:[-–—·]\s*)?(?:(?:page|p\.)\s*)?(?:\d{1,5}|x{0,3}(?:ix|iv|v?i{1,3}|v)|x{1,3})(?:\s*(?:\/|of)\s*\d+)?(?:\s*[-–—·])?$/iu;
+const PAGE_NUMBER = /^(?:[-–—·|]\s*)?(?:(?:page|p\.)\s*)?(?:\d{1,5}|x{0,3}(?:ix|iv|v?i{1,3}|v)|x{1,3})(?:\s*(?:\/|of)\s*\d+)?(?:\s*[-–—·|])?$/iu;
 const SECTION = /^(?:part|chapter|section|appendix|book|volume)\s+\S+$/iu;
 
 function margin(line: PdfLine, page: PdfPage) {
