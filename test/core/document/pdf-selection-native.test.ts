@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { PdfRange, PdfSource } from '../../../src/core/document/pdf';
 import { selectionOrder, selectionText } from '../../../src/core/document/pdf-passage';
+import { ligaturePdf } from './pdf-ligature-fixture';
 
 const fonts = '/Font << /F 3 0 R >>';
 function stream(text: string, extra = '') {
@@ -133,12 +134,27 @@ describe.runIf(process.platform === 'darwin')('PDFKit point selections and Share
   });
 
   it('leaves a fully clipped page without a native selection target (#693)', () => {
-    const { check } = open(pdf(['q 1 0 0 1 30 100 cm .9 0 0 .9 0 0 cm /Figure Do Q'], '',
+    const { check, order } = open(pdf(['q 1 0 0 1 30 100 cm .9 0 0 .9 0 0 cm /Figure Do Q'], '',
       fonts + ' /XObject << /Figure 6 0 R >>', [
         stream('BT /F 10 Tf 20 650 Td (Hidden introduction.) Tj ET',
           '/Type /XObject /Subtype /Form /BBox [0 100 320 200] /Resources << ' + fonts + ' >>'),
       ]));
     expect(check([[0, 51, 687]], []).words).toEqual([[]]);
+    expect(order).toEqual([]);
+  });
+
+  it('can press either half or the verified ligature without swallowing a genuine space (#696)', () => {
+    const { source, check, text } = open(ligaturePdf());
+    const word = [{ page: 0, start: 2, end: 8 }];
+    expect(text(word)).toBe('proﬁle');
+    const result = check([[0, 85, 162], [0, 103, 162], [0, 109, 162], [0, 121, 162]], [word], [[0, 1]]);
+    expect(result.words.map(text)).toEqual(['proﬁle', 'proﬁle', 'proﬁle', '']);
+    expect(result.offsets).toEqual([2, 5, 6, -1]);
+    expect(selectionText(source, word, true)).toBe(source.pages[0].originalText?.slice(2, 8) ?? 'proﬁle');
+    expect(result.annotations[0].bounds[2]).toBeCloseTo(36);
+    expect(text(result.selections[0])).toBe('proﬁ');
+    const partial = check([], [result.selections[0]]);
+    expect(partial.annotations[0].bounds[2]).toBeCloseTo(24);
   });
 
   it.each([0, 90, 180, 270])('keeps both grips and Share on the same cropped text at rotation %i (#694)', angle => {

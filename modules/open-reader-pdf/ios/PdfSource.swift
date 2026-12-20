@@ -692,7 +692,12 @@ enum ReaderPdfSource {
       guard let indices = Range(range, in: text) else { throw Failure.mark }
       excerpt += text[indices]
       let split = splitLines(on: page)
-      let parts = lines(on: page, crop: Crop(page), text: text, range: range).flatMap { line -> [Line] in
+      // A corrected ligature at either edge would otherwise be trimmed
+      // from the quad as whitespace. Validate against the raw slice above.
+      let slice = text[indices]
+      let measured = slice.first?.isWhitespace == true || slice.last?.isWhitespace == true
+        ? PdfSpacing.analyze(page, text: text)?.alignedText ?? text : text
+      let parts = lines(on: page, crop: Crop(page), text: measured, range: range).flatMap { line -> [Line] in
         let span = NSRange(location: line.start, length: line.end - line.start)
         let corrected = split.compactMap { $0.rect(span) }
         return corrected.isEmpty ? [line] : corrected.map { Line(line.start, line.end, $0) }

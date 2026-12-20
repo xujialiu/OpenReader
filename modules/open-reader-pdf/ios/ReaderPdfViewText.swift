@@ -5,13 +5,29 @@ import PDFKit
 private final class ReaderPdfText {
   private static var key: UInt8 = 0
   private let breaks: [Int]
+  let repaired: [(range: NSRange, bounds: CGRect)]
   let visible: [(range: NSRange, bounds: CGRect)]?
 
   private init(_ page: PDFPage) {
     let text = page.string ?? ""
     let analysis = PdfSpacing.analyze(page, text: text)
     breaks = analysis?.insertions?.compactMap { $0.text.contains(" ") ? $0.at : nil } ?? []
-    visible = ReaderPdfSource.visibleLines(on: page, text: text, origins: analysis?.origins ?? [])
+    let lines = ReaderPdfSource.visibleLines(on: page, text: text, origins: analysis?.origins ?? [])
+    visible = lines
+    // A verified one-unit ligature may be a space in PDFKit. Keep only
+    // corrected words and their boxes so both halves and the glyph itself
+    // resolve to the same original interval.
+    if let aligned = analysis?.alignedText {
+      let raw = text as NSString
+      let range = NSRange(location: 0, length: raw.length)
+      repaired = ReaderPdfRange.words.matches(in: aligned, range: range).compactMap { match in
+        let span = match.range
+        guard raw.rangeOfCharacter(from: .whitespaces, options: [], range: span).location != NSNotFound,
+              lines?.contains(where: { NSIntersectionRange($0.range, span) == span }) != false,
+              let bounds = page.selection(for: span)?.bounds(for: page) else { return nil }
+        return (span, bounds)
+      }
+    } else { repaired = [] }
   }
 
   static func on(_ page: PDFPage) -> ReaderPdfText {
@@ -94,13 +110,20 @@ struct ReaderPdfRange: Decodable, Equatable {
     return result
   }
 
-  private static let words = try! NSRegularExpression(pattern: #"[\p{L}\p{M}\p{N}]+(?:['’][\p{L}\p{M}\p{N}]+)*|\S"#)
+  fileprivate static let words = try! NSRegularExpression(pattern: #"[\p{L}\p{M}\p{N}]+(?:['’][\p{L}\p{M}\p{N}]+)*|\S"#)
   private static let tokens = try! NSRegularExpression(pattern: #"\S+"#)
 
   // characterIndex(at:) and characterBounds(at:) can count a surrogate pair
   // once. PDFSelection ranges, including the slices below, use NSString offsets.
   static func hit(on page: PDFPage, at point: CGPoint) -> (word: ReaderPdfRange, offset: Int)? {
     let info = ReaderPdfText.on(page)
+    for candidate in info.repaired where candidate.bounds.contains(point) {
+      guard let index = page.document?.index(for: page), let text = page.string as NSString? else { continue }
+      let word = ReaderPdfRange(page: index, start: candidate.range.location, end: NSMaxRange(candidate.range))
+      if let offset = word.offset(on: page, at: point, text: text) {
+        return (info.word(word, at: offset), offset)
+      }
+    }
     if let (word, offset) = nativeHit(on: page, at: point) {
       return (info.word(word, at: offset), offset)
     }

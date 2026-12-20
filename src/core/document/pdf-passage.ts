@@ -45,8 +45,7 @@ function excerpt(source: PdfSource, ranges: readonly PdfRange[], mode: 'original
     if (!sheet) return '';
     // Some PDFs supply a blank for a printed ligature. The verified
     // replacement has the same length, but Share still sees PDFKit's text.
-    const text = mode !== 'printed' && 'originalText' in sheet && typeof sheet.originalText === 'string'
-      ? sheet.originalText : sheet.text;
+    const text = mode === 'printed' ? sheet.text : sheet.originalText ?? sheet.text;
     if (!text || start < 0 || start >= end || end > text.length) return '';
     let part = text.slice(start, end);
     if (mode !== 'original') {
