@@ -593,8 +593,8 @@ final class PdfSpacing {
     compensatedGaps(bytes, breaks, origin, totalAdjustment - adjustment)
   }
 
-  // A compensated run can contain both surviving spaces and one collapsed
-  // pair. Try one omission at a time and let captures locate the original
+  // A compensated run can contain both surviving spaces and collapsed
+  // pairs. Try one omission at a time and let captures locate the original
   // UTF-16 boundaries, even immediately before an existing space.
   private func compensatedGaps(_ bytes: [UInt8], _ breaks: Set<Int>, _ origin: Matrix?, _ adjustment: CGFloat) {
     let codes = differences
@@ -611,24 +611,32 @@ final class PdfSpacing {
     guard pairs.count <= 12 else { return }
     var candidates: [(match: NSTextCheckingResult, edits: [String], missing: Bool)] = []
     var intact = IndexSet()
-    for missing in [-1] + pairs {
+    var variants = [[]] + pairs.map { [$0] }
+    // Allow one extra attempt only when the two pairs are the only
+    // possibilities in a long, strongly compensated run.
+    if pairs.count == 2, pairs[1] > pairs[0] + 1, bytes.count >= 24,
+       breaks.count >= 3, style.spacing > style.size * 0.5 {
+      variants.append(pairs)
+    }
+    for missing in variants {
+      if missing.count == 2 && (!intact.isEmpty || !candidates.isEmpty) { break }
       var pattern = ""
       var edits: [String] = []
       for (index, glyph) in glyphs.enumerated() {
         if breaks.contains(index) { pattern += "( ?)"; edits.append(" ") }
-        if index == missing { pattern += "()"; edits.append(glyph) }
+        if missing.contains(index) { pattern += "()"; edits.append(glyph) }
         else { pattern += Self.pattern(for: glyph) }
       }
       guard let regex = try? NSRegularExpression(pattern: pattern) else { return }
       for match in regex.matches(in: text as String, range: NSRange(location: 0, length: text.length)) {
         // A shorter prefix of the intact run is not a second occurrence.
         let span = match.range.location..<NSMaxRange(match.range)
-        if missing < 0 {
+        if missing.isEmpty {
           intact.insert(integersIn: span)
           if (1..<match.numberOfRanges).allSatisfy({ match.range(at: $0).length > 0 }) { continue }
         } else if intact.contains(integersIn: span) { continue }
         guard candidates.count < 16 else { return }
-        candidates.append((match, edits, missing >= 0))
+        candidates.append((match, edits, !missing.isEmpty))
       }
     }
     // Keep the unique compact match even if other copies already have

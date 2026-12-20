@@ -364,4 +364,17 @@ if CommandLine.arguments.count > 2 {
     expect(edits('Another ' + words)).toEqual([]);
     expect(edits('winterlight\nextraordinarycircumstances.')).toEqual([]);
   });
+
+  it('recovers two distinct collapsed pairs in a tightly compensated phrase (#652)', () => {
+    const words = ['summer', 'morning', 'grass', 'beside', 'home'];
+    const array = words.map(word => '(' + [...word].join(')1000(') + ')').join('');
+    writePage('BT /F 10 Tf 20 160 Td 10 Tc [' + array + '] TJ ET');
+    const raw = 'sumermorninggrasbesidehome';
+    expect(edits(raw)).toEqual([
+      { at: 3, text: 'm' }, { at: 5, text: ' ' }, { at: 12, text: ' ' },
+      { at: 16, text: 's ' }, { at: 22, text: ' ' },
+    ]);
+    expect(edits(raw + '\n' + raw)).toEqual([]);
+    expect(edits('sumermorninggrasbesideroad')).toEqual([]);
+  });
 });
