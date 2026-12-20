@@ -544,10 +544,32 @@ function continuesList(lines: Line[], index: number) {
   return false;
 }
 
+function hasRaisedCall(lines: Line[], page: PdfPage, above: Line, numbers: string[]) {
+  return lines.some(line => line.y < above.y && line.citations?.some(
+    r => numbers.includes(page.text.slice(r.start, r.end))));
+}
+
+// An inline formula can stretch several selections across the same two
+// lines of a note. The superscript in the body identifies the note, even
+// when PDFKit reports its second line first.
+function formulaNote(marker: Line, lower: Line[], lines: Line[], page: PdfPage, body: number, notes: Set<Line>) {
+  if (marker.y < page.height * 0.8 || marker.height < body * 2 || !marker.text.includes('=')) return;
+  const number = /^([1-9]\d{0,2})\p{Lu}\p{Ll}/u.exec(marker.text)?.[1];
+  if (!number || !hasRaisedCall(lines, page, marker, [number])) return;
+  // The formula can create a false column break. Limit the group to
+  // boxes that start on the text or within one line height of either end.
+  const group = lower.filter(line => line.x >= marker.x - body * 2 && line.x <= marker.x + marker.width + body &&
+    line.y >= marker.y - body * 0.25 && line.y + line.height <= marker.y + marker.height + body * 0.25);
+  if (!group.some(l => l !== marker && l.height > body * 2 && l.x < marker.x && l.x + l.width > marker.x) ||
+      !group.some(l => l.height < body * 0.9 && l.x >= marker.x + marker.width)) return;
+  for (const line of group) notes.add(line);
+}
+
 // A detached marker and its text can be assigned different columns.
 // Follow the hanging indent only within a separated run at the foot.
 function detachedNotes(lines: Line[], page: PdfPage, body: number, notes: Set<Line>) {
   const lower = lines.filter(l => l.y > page.height * 0.7).sort((a, b) => middle(a) - middle(b) || a.x - b.x);
+  for (const line of lower) formulaNote(line, lower, lines, page, body, notes);
   const foot = physicalRows(lower).flat();
   for (let i = 0; i + 1 < foot.length; i++) {
     const marker = foot[i], first = foot[i + 1], prev = foot[i - 1];
@@ -578,7 +600,11 @@ function detachedNotes(lines: Line[], page: PdfPage, body: number, notes: Set<Li
         Math.abs(text.x - first.x) <= body * 0.5;
     });
     const callout = new RegExp('[.!?,)]' + number + '(?:\\s|$)', 'u');
-    if ((linked && !list) || group.some(l => l.height < body * 0.9) ||
+    // An earlier call can be unmeasured. The next raised number still
+    // distinguishes a pair of bare source links from linked instructions.
+    const called = list && /^https?:\/\/\S+$/u.test(first.text) &&
+      hasRaisedCall(lines, page, marker, [number, String(next)]);
+    if ((linked && !list) || called || group.some(l => l.height < body * 0.9) ||
         lines.some(l => l.y < marker.y && (callout.test(l.text) || (l.text === number && l.height < marker.height * 0.8)))) {
       for (const line of group) notes.add(line);
       i += group.length - 1;
@@ -609,8 +635,11 @@ export function withoutFootnotes(lines: Line[], page: PdfPage, body: number): Li
     const continuation = note && note.column === line.column && line.y - note.y < line.height * 2.2;
     const inline = prev && /^\d/u.test(line.text) && beside(prev, line) &&
       prev.text.lastIndexOf('(') > prev.text.lastIndexOf(')');
+    // Tall measurements above a paragraph can inflate the page median.
+    // A count out of a total still belongs to the sentence below them.
     note = small && !CAPTION.test(line.text) && (continuation ||
-      (FOOTNOTE.test(line.text) && !inline && !continuesList(lines, index))) ? line : undefined;
+      (FOOTNOTE.test(line.text) && !/^\d+ out of (?:the )?\d+\s+\p{L}/iu.test(line.text) &&
+        !inline && !continuesList(lines, index))) ? line : undefined;
     return !note;
   });
 }
