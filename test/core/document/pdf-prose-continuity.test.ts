@@ -168,3 +168,79 @@ describe('Oversized PDF prose lines (#645)', () => {
     expect(layout.blocks[1]).toMatchObject({ text: 'RIVER SURVEY', role: 'heading' });
   });
 });
+
+describe('PDF display headings (#649)', () => {
+  it('ends a modestly enlarged centered heading before its opening sentence', () => {
+    const layout = read(page(
+      ['We still had time.', 32, 115, 10.6, 72],
+      ['The Last Boat', 99, 106, 11.7, 96],
+      ['At six the fog lifted and the', 32, 240, 10.6, 114],
+      ['light returned.', 32, 92, 10.6, 125.5],
+    ));
+    expect(layout.blocks[1]).toMatchObject({ text: 'The Last Boat', role: 'heading' });
+    expect(narration(layout)).toEqual(['We still had time.', 'The Last Boat', 'At six the fog lifted and the light returned.']);
+    checkRanges(layout);
+  });
+
+  it('keeps the two centered title lines together below a separate chapter label', () => {
+    const layout = read(page(
+      ['Chapter 4', 116, 72, 18, 50],
+      ['CROSSING THE', 86, 132, 17.6, 103],
+      ['RIVER', 124, 56, 17.6, 123],
+      ['A gull called.', 32, 92, 10.6, 174],
+      ['Soon another bird arrived and', 43, 229, 10.6, 186],
+      ['settled on the rail.', 32, 107, 10.6, 198],
+      ['We watched.', 43, 65, 10.6, 210],
+    ));
+    expect(narration(layout).slice(0, 3)).toEqual(['Chapter 4', 'CROSSING THE RIVER', 'A gull called.']);
+    expect(layout.blocks[1].role).toBe('heading');
+    checkRanges(layout);
+  });
+
+  it('joins the two printed lines of a numbered title while preserving separate outline entries', () => {
+    const p = page(
+      ['Exploring the Northern', 32, 224, 15.9, 70],
+      ['Coast', 32, 53, 15.9, 90],
+      ['Map', 32, 47, 15.9, 130],
+      ['Locations', 32, 96, 15.9, 150],
+      ['We started here.', 32, 119, 10, 180],
+      ['The road was narrow and', 43, 229, 10, 192],
+      ['the day was long.', 32, 93, 10, 204],
+      ['We turned back and found', 43, 229, 10, 216],
+      ['the harbour again.', 32, 100, 10, 228],
+    );
+    const layout = buildPdfLayout({
+      pages: [p],
+      outline: ['2. Exploring the Northern Coast', 'Map', 'Locations'].map(title => ({ title, page: 0, depth: 0 })),
+    });
+    expect(layout.blocks.slice(0, 3).map(b => b.text)).toEqual(['Exploring the Northern Coast', 'Map', 'Locations']);
+    expect(layout.anchors.get('h1')).toBe(1);
+    expect(layout.anchors.get('h2')).toBe(2);
+  });
+
+  it('ends the outlined heading after both same-baseline fragments', () => {
+    const p = page(
+      ['An earlier paragraph.'],
+      ['2.3.1', 32, 26, 10, 128],
+      ['The voyage', 70, 100, 10, 128],
+      ['A new story begins.', 32, 160, 9, 146],
+      ['The sea was calm.', 43, 130, 9, 158],
+    );
+    const layout = buildPdfLayout({
+      pages: [p], outline: [{ title: '2.3.1 The voyage', page: 0, depth: 0 }],
+    });
+    expect(layout.blocks[layout.anchors.get('h0')!]).toMatchObject({ role: 'heading', text: '2.3.1 The voyage' });
+    expect(layout.blocks.at(-2)?.text).toBe('A new story begins.');
+    checkRanges(layout);
+  });
+
+  it('keeps flush body lines and a centered line in ordinary type within the paragraph', () => {
+    const layout = read(page(
+      ['We continued', 32, 240, 11.7, 75],
+      ['up a winding path', 32, 240, 10.6, 90],
+      ['to the lake', 106, 92, 10.6, 106],
+      ['near our village.', 32, 240, 10.6, 122],
+    ));
+    expect(layout.blocks).toHaveLength(1);
+  });
+});

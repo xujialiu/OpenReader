@@ -8,19 +8,42 @@ import { type Line, pageLines } from './pdf-layout-order';
 
 interface ReadingLine extends SpokenLine {
   role: PdfLayout['blocks'][number]['role'];
-  wrappedTitle?: boolean;
+  titleContinuation: boolean;
   indented: boolean;
 }
 
 const LIST = /^(?:[•◦▪‣]|\d{1,3}[.)])\s+/u;
 
-function lineRole(line: Line, body: number, titles: Set<string>): ReadingLine['role'] {
+function centeredOver(line: Line, next: Line, body: number) {
+  return Math.abs(line.x + line.width / 2 - next.x - next.width / 2) < body * 0.5;
+}
+
+function lineRole(line: Line, body: number, titles: Set<string>, next?: Line): ReadingLine['role'] {
   if (line.diagramCaption || CAPTION.test(line.text)) return 'other';
   if (titles.has(line.text.toLowerCase()) || (body && !line.citations?.length && line.height > body * 1.35)) return 'heading';
+  // A centered subheading can be only a point larger than body type.
+  if (next && body && line.height > 1.05 * Math.max(body, next.height) && line.x - next.x > 2 * body &&
+      next.y - line.y >= line.height * 1.35 && centeredOver(line, next, body) &&
+      /^\p{Lu}/u.test(line.text) && endsMidSentence(line.text)) return 'heading';
   if (/^(?:abstract|introduction|methods|results|discussion|conclusions?|摘要|引言|结论)$/iu.test(line.text)) {
     return 'heading';
   }
   return 'paragraph';
+}
+
+function wrapsTitle(line: Line, next: Line, body: number, titles: Set<string>) {
+  const first = line.text.toLowerCase(), second = next.text.toLowerCase();
+  if (titles.has(first + ' ' + second)) return true;
+  if (!body || line.height <= body * 1.35 || Math.abs(next.height - line.height) > body * 0.1 ||
+      line.byline || next.byline || CAPTION.test(line.text) || CAPTION.test(next.text) ||
+      titles.has(first) || titles.has(second) || !endsMidSentence(line.text)) return false;
+  const leading = (next.y - line.y) / line.height;
+  if (leading < 0.75 || leading > 1.4 || !/[a-z]{3}/iu.test(next.text)) return false;
+  // A short centered title can wrap after a connective. A full display
+  // line in a ragged-right title often continues at the same left edge.
+  if (centeredOver(line, next, body) && /\b(?:and|of|the|to|for|in|on|with|a)$/iu.test(line.text)) return true;
+  return Math.abs(next.x - line.x) < body * 0.3 && line.width > 14 * body &&
+    /[a-z]{3}/iu.test(line.text) && (next.width < line.width * 0.8 || continuesSentence(next.text));
 }
 
 // Raised text can extend a PDFKit selection upward without moving the
@@ -67,7 +90,7 @@ function bodyMargins(lines: Line[], body: number) {
 }
 
 function sameParagraph(a: ReadingLine, b: ReadingLine): boolean {
-  if (a.wrappedTitle || (a.byline && b.byline && a.page === b.page)) return true;
+  if (b.titleContinuation || (a.byline && b.byline && a.page === b.page)) return true;
   if (a.role === 'heading' || b.role !== 'paragraph') return false;
   if (LIST.test(b.text) && !(/^[0-9]+\)/u.test(b.text) && a.text.lastIndexOf('(') > a.text.lastIndexOf(')'))) return false;
   const midSentence = endsMidSentence(a.text);
@@ -166,10 +189,14 @@ function inlineTitle(text: string): string | undefined {
 
 function outlineBlock(lines: Destination[], title: string, y?: number): number | undefined {
   // Matching the actual heading distinguishes columns at the same height.
+  const withoutNumber = title.replace(/^\d+\.\s+/u, '');
   const matches = lines.filter(({ line }, i) => {
     const text = line.text.toLowerCase();
-    return text === title || inlineTitle(text) === title ||
-      (title.startsWith(text + ' ') && text + ' ' + lines[i + 1]?.line.text.toLowerCase() === title);
+    if (text === title || inlineTitle(text) === title) return true;
+    const next = lines[i + 1];
+    if (!next || !(title.startsWith(text + ' ') || withoutNumber.startsWith(text + ' '))) return false;
+    const joined = text + ' ' + next.line.text.toLowerCase();
+    return joined === title || joined === withoutNumber;
   });
   const candidates = matches.length ? matches : lines;
   if (y === undefined) return candidates[0]?.block;
@@ -226,6 +253,7 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
       }
     }
     const destinations: Destination[] = [];
+    let nextTitleLine: Line | undefined;
     for (const [index, original] of ordered.entries()) {
       const following = ordered[index + 1];
       const line = proseBounds(original, previous?.page === page ? previous : undefined, following, body);
@@ -234,9 +262,11 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
       const dropCap = following && body && line.height > body * 2 && line.column === following.column &&
         following.y > line.y && following.y < line.y + line.height && following.x > line.x &&
         Math.abs(line.x + line.width - following.x - following.width) < body;
-      const wrappedTitle = following && titles.has((line.text + ' ' + following.text).toLowerCase());
+      const wrappedTitle = following && wrapsTitle(line, following, body, titles);
       const inline = inlineTitle(line.text.toLowerCase());
-      const role = wrappedTitle ? 'heading' : dropCap ? 'paragraph' : lineRole(line, body, titles);
+      const titleContinuation = original === nextTitleLine;
+      nextTitleLine = wrappedTitle ? following : undefined;
+      const role = titleContinuation || wrappedTitle ? 'heading' : dropCap ? 'paragraph' : lineRole(line, body, titles, following);
       if (inBibliography(line, role === 'heading', following)) {
         for (const [i, title] of outlines[page]) {
           if (line.text.toLowerCase() !== title) continue;
@@ -261,7 +291,7 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
       const left = margins.get(line.column) ?? (line.column === 'left' ? margins.get('full') : undefined);
       const inset = line.x - (left ?? line.x);
       const indented = inset > body * 0.6 && inset < body * 2.5;
-      const next = { ...spoken, role, wrappedTitle, indented };
+      const next = { ...spoken, role, titleContinuation, indented };
       if (dropCap) {
         next.height = body;
         next.y = following.y - body * 1.25;
