@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
 import type { HighlightTab } from '../../src/app/lookup-drawer';
+import { exportPdf } from '../../src/app/pdf';
 import { SavedHighlights } from '../../src/app/saved-highlights';
 import { colourHighlight, joinHighlights, readHighlights, removeHighlights, restoreHighlight,
   saveHighlight, saveHighlightNote } from '../../src/app/saved-highlight-store';
@@ -14,6 +15,11 @@ import { highlightPaintMark, type Passage } from '../../src/core/document/saved-
 import { PdfReader } from '../../src/renderer/pdf-reader';
 import type { ReaderBridge } from '../../src/renderer/reader-bridge';
 
+const native = vi.hoisted(() => ({ extract: vi.fn(), annotate: vi.fn() }));
+vi.mock('expo', () => ({ requireNativeModule: () => native }));
+vi.mock('expo-file-system', () => ({}));
+vi.mock('../../modules/open-reader-offline', () => ({}));
+vi.mock('../../src/app/library', () => ({}));
 vi.mock('react-native', () => ({ Alert: { alert: vi.fn() }, ScrollView: 'ScrollView', Text: 'Text',
   StyleSheet: { create: (styles: unknown) => styles } }));
 vi.mock('react-native-gesture-handler', () => ({}));
@@ -130,4 +136,50 @@ it('keeps a cross-page merge on the first page and an adjacent occurrence indepe
   expect(rows[0].id).toBe(first);
   expect(selectionRanges(rows[0].cfi)).toEqual([a, { ...b, end: 8 }]);
   expect(selectionRanges(rows[1].cfi)).toEqual([adjacent]);
+});
+
+it('passes original slices of edited and restored PDF marks to Share and rejects stale text (#639, #696)', async () => {
+  const id = 'paper-share';
+  const page = sheet(['A proﬁle.', 'A proﬁle.']);
+  const data = { outline: [], pages: [{ ...page, originalText: 'A pro le.\nA pro le.' }] };
+  const book = buildPdfLayout(data);
+  const ranges = [2, 12].map(start => ({ page: 0, start, end: start + 6 }));
+  const ids = ranges.map(r => saveHighlight(id, passageFor(book, [r])!, 'Page 1', 'pdf-page-0', 'pink'));
+  saveHighlightNote(id, ids[1], 'First draft.', 100);
+  saveHighlightNote(id, ids[1], 'Edited note.', 200);
+  const [, second] = readHighlights(id);
+  removeHighlights(id, [second]);
+  restoreHighlight(id, second);
+  native.extract.mockResolvedValue(JSON.stringify(data));
+  const marks = readHighlights(id);
+  await exportPdf('original.pdf', 'copy.pdf', marks);
+  expect(native.annotate).toHaveBeenCalledTimes(1);
+  const [original, copy, payload] = native.annotate.mock.calls[0];
+  expect([original, copy]).toEqual(['original.pdf', 'copy.pdf']);
+  expect(JSON.parse(payload)).toEqual(ranges.map((r, i) => ({
+    ranges: [r], text: 'pro le', colour: '#f58acb', note: i ? 'Edited note.' : null,
+  })));
+  await expect(exportPdf('original.pdf', 'other.pdf', [marks[0], { ...marks[1], text: 'wrong' }]))
+    .rejects.toThrow('could not be located');
+  expect(native.annotate).toHaveBeenCalledTimes(1);
+  expect(readHighlights(id)).toEqual(marks);
+});
+
+it('keeps the moving mark and its Note, and rejects an old handle measurement after removal (#705)', () => {
+  const id = 'paper-move';
+  const moving = saveHighlight(id, at(order[1]), 'Page 1', 'pdf-page-0', 'purple');
+  const right = saveHighlight(id, at(order[4]), 'Page 1', 'pdf-page-0', 'yellow');
+  saveHighlightNote(id, moving, 'A thought.', 100);
+  saveHighlightNote(id, right, 'The source.', 200);
+  const snapshot = readHighlights(id);
+  const selection = at(...order.slice(1, 5));
+  const group = measurePdfHighlight(layout, selection, [highlightPaintMark(snapshot[1])])!;
+  const action = { kind: 'move' as const, mark: snapshot[0], chapter: 'Page 1', chapterKey: 'pdf-page-0' };
+  removeHighlights(id, [snapshot[1]]);
+  expect(joinHighlights(id, group, action, snapshot)).toBeNull();
+  expect(readHighlights(id)).toEqual([snapshot[0]]);
+  restoreHighlight(id, snapshot[1]);
+  expect(joinHighlights(id, group, action, snapshot)).toBe(moving);
+  expect(readHighlights(id)).toMatchObject([{ id: moving, colour: 'purple', text: selection.text,
+    note: 'A thought.\n\nThe source.', noteCreatedAt: 100 }]);
 });
