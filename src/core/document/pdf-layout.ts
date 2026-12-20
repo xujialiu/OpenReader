@@ -559,6 +559,12 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
         next.x = following.x;
       }
       const block = append(layout, next, spellings, inline && titles.has(inline) ? undefined : previous);
+      // A large list item can also look like a heading. Only the complete
+      // outline match establishes that this number belongs to the title.
+      if (number) {
+        const prefix = /^\d+(?:\.\d+)*\.(?=\s|$)/u.exec(next.text);
+        if (prefix) layout.blocks[block].headingNumberEnd = prefix[0].length;
+      }
       destinations.push({ line: original, block, numbered: number });
       previous = next;
     }
