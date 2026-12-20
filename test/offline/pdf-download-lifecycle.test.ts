@@ -3,7 +3,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { downloadedRows, readingChapter } from '../../src/app/download-rows';
+import { pdfNavigation } from '../../src/app/pdf-navigation';
 import { DEFAULT_SETTINGS, type AppSettings } from '../../src/app/settings';
+import { contentsOf } from '../../src/core/document/contents';
 import { buildPdfLayout } from '../../src/core/document/pdf-layout';
 import type { SynthesisResult } from '../../src/core/providers/types';
 import type { AudioAddress } from '../../src/offline/catalog';
@@ -323,13 +326,23 @@ it('keeps saved coverage on the same child when its parent moves to the previous
   await open();
   await runtime.enqueue(id, voice, ['pdf:h2']);
   await until(() => expect(task().state).toBe('done'));
-  host.load.mockResolvedValue(padded(true));
+  const cleaned = padded(true);
+  host.load.mockResolvedValue(cleaned);
   await store.catalog.recordSegmentation(0);
   await restart();
   await open();
-  const child = runtime.planOf(id)!.chapters.find(c => c.fragment === 'h1')!;
+  const chapters = runtime.planOf(id)!.chapters;
+  const child = chapters.find(c => c.fragment === 'h1')!;
   expect(child.id).toBe('pdf:h2');
-  expect(runtime.chapterProgress(id, voice).get(child.id)?.complete).toBe(true);
+  const progress = runtime.chapterProgress(id, voice);
+  expect(progress.get(child.id)?.complete).toBe(true);
+  // Contents and the current-reading marker use today's fragment. The
+  // task and its persisted Clip claims still use the earlier Download ID.
+  const { rows } = contentsOf(pdfNavigation(cleaned.source), ['document.pdf']);
+  expect(downloadedRows(rows, chapters, progress)).toEqual(new Set([1]));
+  expect(readingChapter(chapters, {
+    sectionIndex: 0, block: cleaned.anchors.get('h1'), anchors: cleaned.anchors,
+  })).toBe(child.id);
   expect(await playback('We watch the sun set.')).toEqual(clip);
   expect(sent()).toEqual(['We watch the sun set.']);
 });
