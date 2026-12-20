@@ -57,9 +57,18 @@ function proseBounds(line: Line, before: Line | undefined, after: Line | undefin
   if (!/[a-z]{3}/u.test(line.text) || /^https?:\/\//iu.test(line.text)) return line;
   const tall = line.height > 2 * body;
   const y = line.y + (line.height - body) * (tall ? 0.5 : 1);
+  let aligned = false;
   for (const adjacent of [before, after]) {
-    if (!adjacent || adjacent.column !== line.column || adjacent.width < body * 8 || Math.abs(adjacent.x - line.x) > body * 1.8 ||
-        Math.abs(adjacent.height - body) > body * 0.2) continue;
+    if (!adjacent || adjacent.column !== line.column || adjacent.width < body * 8 ||
+        Math.abs(adjacent.x - line.x) > body * 1.8) continue;
+    // Some text layers instead extend the box downwards. Two aligned
+    // lines can retain their usual top edges, even across consecutive
+    // oversized runs with no normal-height neighbour.
+    const [a, b] = adjacent === before ? [adjacent, line] : [line, adjacent];
+    const leading = (b.y - a.y) / body;
+    if (!tall && leading >= 0.8 && leading <= 2 && Math.abs(a.x + a.width - b.x - b.width) < body &&
+        endsMidSentence(a.text) && /^[a-z]/u.test(b.text)) aligned = true;
+    if (Math.abs(adjacent.height - body) > body * 0.2) continue;
     const advance = adjacent === before ? y - adjacent.y : adjacent.y - y;
     if (advance < body * 0.7 || advance > body * 2) continue;
     const continuation = adjacent === before && endsMidSentence(adjacent.text);
@@ -72,7 +81,7 @@ function proseBounds(line: Line, before: Line | undefined, after: Line | undefin
     if (line.width < body * 8 && !lower) continue;
     return { ...line, y, height: body };
   }
-  return line;
+  return aligned ? { ...line, height: body } : line;
 }
 
 // Two successive one-line paragraphs can start at exactly the same x.

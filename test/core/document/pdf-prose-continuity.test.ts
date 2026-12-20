@@ -169,6 +169,20 @@ describe('Oversized PDF prose lines (#645)', () => {
     ));
     expect(layout.blocks[1]).toMatchObject({ text: 'RIVER SURVEY', role: 'heading' });
   });
+
+  it('follows aligned body margins across repeated tall boxes with a normal top-to-top advance', () => {
+    const layout = read(page(
+      ['We walked all the way to the', 32, 236, 9.6, 70],
+      ['bridge before the first morn-', 32, 236, 9.6, 82],
+      ['ing train came into the sta-', 32, 236, 17.4, 94],
+      ['tion beside the old stream', 32, 236, 17.4, 106],
+      ['near our house.', 32, 112, 9.6, 118],
+    ));
+    expect(narration(layout)).toEqual([
+      'We walked all the way to the bridge before the first morning train came into the station beside the old stream near our house.',
+    ]);
+    checkRanges(layout);
+  });
 });
 
 describe('PDF display headings (#649)', () => {
