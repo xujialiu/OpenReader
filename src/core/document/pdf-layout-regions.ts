@@ -44,6 +44,7 @@ export interface TableRegion {
   anchor: Line;
   cells: Line[];
   description: Line[];
+  above?: boolean;
 }
 
 // Rotated rows run bottom-to-top. Repeated starts in separate rows
@@ -268,6 +269,27 @@ function belowCaption(rows: Line[][], index: number, title: Line, width: number)
   return { anchor: title, cells, description };
 }
 
+// Two appendix tables can end at different heights. Work up from each
+// caption inside its own width, checking the facing edges of the cells.
+function aboveAppendixCaption(rows: Line[][], index: number, title: Line): TableRegion | undefined {
+  if (!/^table\s+[a-z]\.\d+[:.]\s/iu.test(title.text)) return;
+  const grid: Line[][] = [];
+  let previous = title;
+  for (let i = index - 1; i >= 0; i--) {
+    const pair = rows[i].filter(l => l.x >= title.x && l.x + l.width <= title.x + title.width);
+    if (!pair.length) continue;
+    const [left, right] = pair;
+    if (pair.length !== 2 || previous.y - left.y > title.height * (grid.length ? 1.8 : 3) ||
+        left.width > title.width * 0.25 || right.x - left.x - left.width < title.height * 0.5 ||
+        left.height > title.height || right.height > title.height || !/\p{L}/u.test(left.text)) break;
+    if (grid.length && (Math.abs(right.x - grid[0][1].x) > title.height * 0.5 ||
+        Math.abs(left.x + left.width - grid[0][0].x - grid[0][0].width) > title.height * 0.5)) break;
+    grid.push(pair);
+    previous = left;
+  }
+  if (grid.length >= 4) return { anchor: title, cells: grid.reverse().flat(), description: [], above: true };
+}
+
 export function tableRegions(rows: Line[][], width: number): TableRegion[] {
   const regions: TableRegion[] = [];
   const used = new Set<Line>();
@@ -277,8 +299,8 @@ export function tableRegions(rows: Line[][], width: number): TableRegion[] {
       const next = row[j + 1];
       const split = /^table$/iu.test(title.text) && next && next.x - title.x - title.width < 2 * title.height &&
         /^\d+[.:](?:\s|$)/u.test(next.text);
-      if (!split && !tableLabel(title.text)) continue;
-      const region = belowCaption(rows, i, title, width);
+      const region = aboveAppendixCaption(rows, i, title) ??
+        (split || tableLabel(title.text) ? belowCaption(rows, i, title, width) : undefined);
       if (region && ![...region.description, ...region.cells].some(l => used.has(l))) {
         used.add(region.anchor);
         for (const cell of [...region.description, ...region.cells]) used.add(cell);

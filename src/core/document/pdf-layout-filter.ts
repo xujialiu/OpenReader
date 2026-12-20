@@ -416,9 +416,10 @@ export function orderedLines(lines: Line[], page: PdfPage, selection = false): L
     title.column = 'right';
   }
   if (diagrams.size) rows = physicalRows(horizontal.filter(l => !grouped.has(l)));
-  for (const { anchor, cells, description } of tableRegions(rows, page.width)) {
+  for (const { anchor, cells, description, above } of tableRegions(rows, page.width)) {
     for (const cell of [...description, ...cells]) grouped.add(cell);
-    inserts.set(anchor, selection ? [...description, ...cells] : description);
+    if (selection && above) before.set(anchor, cells);
+    else inserts.set(anchor, selection ? [...description, ...cells] : description);
   }
   markWideTables(rows, page.width);
   const table = new Set<Line>();
