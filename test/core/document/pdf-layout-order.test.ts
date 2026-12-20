@@ -61,6 +61,47 @@ describe('Printed PDF line fragments (#644)', () => {
   });
 });
 
+describe('Column changes below floats and abstracts (#655)', () => {
+  const body: Row[] = [
+    ['The first part.', 40, 220, 255], ['A later part.', 306, 220, 255],
+    ['The footpath.', 40, 232, 255], ['The valley.', 306, 232, 255],
+    ['An open field.', 40, 244, 255], ['The cabin.', 306, 244, 255],
+  ];
+
+  it('restarts both columns below an asymmetric abstract across three lines of leading', () => {
+    checkOrders([
+      ['History.', 40, 130, 130], ['The opening.', 217, 130, 343],
+      ['Dates.', 40, 142, 130], ['The details.', 217, 142, 343],
+      ['Sources.', 40, 154, 130], ['The findings.', 217, 154, 343],
+      ['A summary.', 217, 166, 343], ['Further results.', 217, 178, 343],
+      ['The conclusion.', 217, 190, 343],
+      ...body,
+    ], [0, 2, 4, 1, 3, 5, 6, 7, 8, 9, 11, 13, 10, 12, 14]);
+  });
+
+  it('does not let an offset figure label narrow the gutter below a wide caption', () => {
+    checkOrders([
+      ['West.', 50, 90, 60], ['Eastern boundary.', 289, 90, 102],
+      ['Figure 2. A panorama.', 40, 180, 520],
+      ...body,
+    ], [0, 1, 2, 3, 5, 7, 4, 6, 8]);
+  });
+
+  it('finishes a side caption before even a short pair of columns below the figure', () => {
+    checkOrders([
+      ['North.', 40, 70, 22],
+      ['Figure 1. The view.', 390, 100, 132], ['The trees.', 390, 112, 132],
+      ['A distant path.', 390, 124, 132], ['The sky.', 390, 136, 132],
+      ...body,
+    ], [0, 1, 2, 3, 4, 5, 7, 9, 6, 8, 10]);
+  });
+
+  it('continues down each column across a paragraph gap with unchanged margins', () => {
+    checkOrders([...body, ...body.map(([text, x, y, w]): Row => [text, x, y + 60, w])],
+      [0, 2, 4, 6, 8, 10, 1, 3, 5, 7, 9, 11]);
+  });
+});
+
 describe('Marginal headings above a two-column bibliography (#651)', () => {
   const entries: Row[] = [
     ['1. The valley. 2012.', 50, 260, 192, 8], ['4. The canal. 2017.', 262, 260, 192, 8],

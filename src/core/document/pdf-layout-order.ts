@@ -217,19 +217,27 @@ function orderBands(lines: Line[], width: number, table?: Set<Line>): Line[] {
   // A paper may switch from a narrow author column to two equal text
   // columns below the abstract. Re-estimate only across a clear gap.
   const bands: Line[][] = [];
-  let start = 0;
-  for (let i = 1; i < lines.length; i++) {
+  // Work upwards so a short paragraph after a modest gap stays with
+  // the preceding columns. A new pair needs three lines on each side.
+  let end = lines.length, count = 0;
+  for (let i = lines.length - 1; i > 0; i--) {
     const prev = lines[i - 1], next = lines[i];
     // Measure the gap in both type sizes. A change to smaller print
     // can separate a compact author section from wider body columns.
     const height = (prev.height + next.height) / 2;
-    if (next.y - prev.y <= height * 3.5 || !next.height) continue;
-    bands.push(lines.slice(start, i));
-    start = i;
+    if (next.width >= width * 0.15) count++;
+    if (!next.height || next.y - prev.y <= height * (count >= 6 ? 2.1 : 3.5)) continue;
+    bands.push(lines.slice(i, end));
+    end = i;
+    count = 0;
   }
   if (!bands.length) return orderBand(lines, width, table);
-  bands.push(lines.slice(start));
+  bands.push(lines.slice(0, end));
+  bands.reverse();
   const cuts = new Map<Line[], number[]>();
+  const prose = lines.filter(l => !table?.has(l));
+  const overall = gutter(prose, width);
+  let interrupted = false;
   const margins = bands.map(band => {
     const substantial = band.filter(l => !table?.has(l) && l.width >= width * 0.15);
     // Two overlapping lines per column suffice within a separated
@@ -240,10 +248,19 @@ function orderBands(lines: Line[], width: number, table?: Set<Line>): Line[] {
       return three[0];
     }
     const edge = gutter(substantial, width);
-    if (edge && substantial.filter(l => l.x >= edge).length >= 3 &&
-        substantial.filter(l => l.x + l.width <= edge).length >= 3) return edge;
+    if (!edge) return;
+    const left = substantial.filter(l => l.x + l.width <= edge);
+    const right = substantial.filter(l => l.x >= edge);
+    if (left.length < 3 || right.length < 3) return;
+    // An isolated caption or the labels in a figure may have no
+    // counterpart across the page. Reassess the two prose columns if
+    // those labels would put the page-wide cut through either stack.
+    if (band !== bands[0] && middle(left[0]) < middle(right.at(-1)!) && middle(right[0]) < middle(left.at(-1)!) &&
+        (!overall || left.filter(l => l.x + l.width > overall).length >= 3 ||
+          right.filter(l => l.x < overall - width * 0.05).length >= 3)) interrupted = true;
+    return edge;
   }).filter((edge): edge is number => edge !== undefined);
-  if (margins.some(edge => Math.abs(edge - margins[0]) > width * 0.07)) {
+  if (interrupted || margins.some(edge => Math.abs(edge - margins[0]) > width * 0.07)) {
     return bands.flatMap(band => orderBand(band, width, table, cuts.get(band)));
   }
   return orderBand(lines, width, table);
