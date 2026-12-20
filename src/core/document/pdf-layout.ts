@@ -133,18 +133,36 @@ function separator(a: string, b: string): string {
   return ' ';
 }
 
-// Keep an attested compound across a printed wrap. A discretionary
-// hyphen is removed unless the spelling or a hyphenated prefix supports it.
-function keepHyphen(a: string, b: string, compounds: Set<string>): boolean {
-  const left = a.match(/(\p{L}+)[-‐]$/u)?.[1].toLowerCase();
-  const right = b.match(/^\p{L}+/u)?.[0].toLowerCase();
-  if (!left || !right) return false;
-  return compounds.has(left + '-' + right) || (left === 'ex' && compounds.has('non-' + right)) ||
-    /^(?:self|alpha|beta|gamma)$/u.test(left) ||
-    (/^(?:non|multi)$/u.test(left) && right.length >= 5);
+function spelling(text: string) {
+  return text.normalize('NFKC').toLowerCase();
 }
 
-function append(layout: PdfLayout, line: ReadingLine, compounds: Set<string>, previous?: ReadingLine): number {
+// Preserve the space in a suspended compound ("two- or three-day").
+// A closed spelling elsewhere can also confirm a wrap in capitals.
+function hyphenBreak(a: string, b: string, spellings: Set<string>): 'keep' | 'remove' | 'space' {
+  if (/(?:https?:\/\/|www\.)\S+$/iu.test(a)) return 'keep';
+  const start = a.match(/(\p{L}+)[-‐]$/u)?.[1];
+  const end = b.match(/^\p{L}+/u)?.[0];
+  if (!start || !end) return 'keep';
+  const left = spelling(start), right = spelling(end);
+  if (/^(?:and|or)\s+\p{L}+[-‐‑]\p{L}/u.test(b)) return 'space';
+  if (spellings.has(left + '-' + right)) return 'keep';
+  if (spellings.has(left + right)) return 'remove';
+  if (!/^\p{Ll}/u.test(end)) return 'keep';
+  if (/\p{L}[-‐‑](?:of|to|in|and|on|the)[-‐]$/iu.test(a)) return 'keep';
+  if (/^(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)$/u.test(left) &&
+      /^(?:one|two|three|four|five|six|seven|eight|nine|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth)$/u.test(right)) return 'keep';
+  if ((left === 'ex' && spellings.has('non-' + right)) ||
+      /^(?:self|alpha|beta|gamma)$/u.test(left) ||
+      (/^(?:non|multi)$/u.test(left) && right.length >= 5)) return 'keep';
+  // Require evidence of hyphenation on both sides. The components of a
+  // closed word such as "newspaper" can both occur as separate words.
+  const prefix = spellings.has(left + '-') || /\p{L}[-‐‑]\p{L}+[-‐]$/u.test(a);
+  const suffix = spellings.has('-' + right) || /^\p{L}+[-‐‑]\p{L}/u.test(b);
+  return prefix && suffix ? 'keep' : 'remove';
+}
+
+function append(layout: PdfLayout, line: ReadingLine, spellings: Set<string>, previous?: ReadingLine): number {
   if (!previous || !sameParagraph(previous, line)) {
     const first = line.runs[0];
     layout.blocks.push({
@@ -160,14 +178,14 @@ function append(layout: PdfLayout, line: ReadingLine, compounds: Set<string>, pr
   const pages = layout.pages[index];
   if (pages[pages.length - 1] !== line.page) pages.push(line.page);
   if (previous && block.text) {
-    if (/\p{L}[-‐]$/u.test(previous.text) && /^\p{Ll}/u.test(line.text) &&
-        !keepHyphen(previous.text, line.text, compounds)) {
+    const hyphen = /[-‐]$/u.test(previous.text) ? hyphenBreak(previous.text, line.text, spellings) : undefined;
+    if (hyphen === 'remove') {
       // A printed line-break hyphen has no character in the joined word.
       block.text = block.text.slice(0, -1);
       const last = runs[runs.length - 1];
       if (--last.end === last.start) runs.pop();
     } else if (!previous.softBreak) {
-      block.text += separator(previous.text, line.text);
+      block.text += hyphen === 'space' ? ' ' : separator(previous.text, line.text);
     }
   }
   for (const run of line.runs) {
@@ -207,16 +225,24 @@ function outlineBlock(lines: Destination[], title: string, y?: number): number |
   return best?.block;
 }
 
-function documentCompounds(source: PdfSource): Set<string> {
-  const compounds = new Set<string>();
+function documentSpellings(source: PdfSource): Set<string> {
+  const spellings = new Set<string>();
   for (const page of source.pages) {
-    for (const match of page.text.matchAll(/\p{L}+(?:-\p{L}+)*/gu)) {
-      if (!match[0].includes('-')) continue;
-      const parts = match[0].toLowerCase().split('-');
-      for (let i = 1; i < parts.length; i++) compounds.add(parts[i - 1] + '-' + parts[i]);
+    for (const match of spelling(page.text).matchAll(/\p{L}+(?:[-‐]\p{L}+)*/gu)) {
+      const word = match[0];
+      if (!/[-‐]/u.test(word)) {
+        spellings.add(word);
+        continue;
+      }
+      const parts = word.split(/[-‐]/u);
+      for (let i = 1; i < parts.length; i++) {
+        spellings.add(parts[i - 1] + '-' + parts[i]);
+        spellings.add(parts[i - 1] + '-');
+        spellings.add('-' + parts[i]);
+      }
     }
   }
-  return compounds;
+  return spellings;
 }
 
 /** Build the one Block sequence used by both Reading and Download (ADR 0103). */
@@ -228,7 +254,7 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
   const silentHeadings = new Map<string, PdfRange>();
   const outlines = source.pages.map(() => new Map<number, string>());
   source.outline.forEach(({ page, title }, i) => outlines[page]?.set(i, title.trim().replace(/[\s\u0080-\u009f]+/gu, ' ').toLowerCase()));
-  const compounds = documentCompounds(source);
+  const spellings = documentSpellings(source);
   const inMargin = runningMargins(source);
   const inBibliography = bibliography(source);
   const references = numberedReferences(source);
@@ -297,7 +323,7 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
         next.y = following.y - body * 1.25;
         next.x = following.x;
       }
-      const block = append(layout, next, compounds, inline && titles.has(inline) ? undefined : previous);
+      const block = append(layout, next, spellings, inline && titles.has(inline) ? undefined : previous);
       destinations.push({ line: original, block });
       previous = next;
     }

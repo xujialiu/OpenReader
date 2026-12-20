@@ -244,3 +244,73 @@ describe('PDF display headings (#649)', () => {
     expect(layout.blocks).toHaveLength(1);
   });
 });
+
+describe('English PDF spelling at a wrap (#653)', () => {
+  it('joins attested words in capitals and mixed case while retaining unfamiliar names', () => {
+    const first = page(['We expected sunshine in RiverTown.', 32, 204], ['They promised SUN-']);
+    const second = page(['SHINE over River-'], ['Town and North-'], ['East Harbor.']);
+    const layout = read(first, second);
+    expect(narration(layout)).toEqual([
+      'We expected sunshine in RiverTown.', 'They promised SUNSHINE over RiverTown and North-East Harbor.',
+    ]);
+    expect(pdfHit(layout, 0, first.text.length - 1)).toBeNull();
+    expect(pdfHit(layout, 1, 0)?.block).toBe(layout.blocks.length - 1);
+    checkRanges(layout);
+  });
+
+  it('preserves the suspended hyphen and puts an unmapped space before the conjunction', () => {
+    const p = page(['We offer two-'], ['or three-day walks.']);
+    const layout = read(p);
+    expect(narration(layout)).toEqual(['We offer two- or three-day walks.']);
+    const hyphen = p.text.indexOf('-');
+    expect(pdfHit(layout, 0, hyphen)).toEqual({ block: 0, offset: hyphen });
+    expect(pdfRanges(layout, 0, hyphen + 1, hyphen + 2)).toEqual([]);
+    expect(pdfHit(layout, 0, p.text.indexOf('or'))).toEqual({ block: 0, offset: hyphen + 2 });
+    checkRanges(layout);
+  });
+
+  it('keeps tens, corroborated multi-part compounds and typographic hyphens', () => {
+    const layout = read(page(
+      ['The well‐lit shop offered fixed-rate and half-price deals.'],
+      ['The first forty-'], ['seven buyers found well-'],
+      ['lit and fixed-'], ['price stalls in a state-of-'], ['the-art hall.'],
+    ));
+    expect(narration(layout)).toEqual([
+      'The well‐lit shop offered fixed-rate and half-price deals.',
+      'The first forty-seven buyers found well-lit and fixed-price stalls in a state-of-the-art hall.',
+    ]);
+    checkRanges(layout);
+  });
+
+  it('uses evidence from both parts without guessing from standalone words alone', () => {
+    const layout = read(page(
+      ['We saw cream-colored walls and warm-looking rooms.'],
+      ['The cream-'], ['looking paint was fresh.'],
+      ['The news was printed on paper. The news-'], ['paper arrived today.'],
+      ['One drawing showed a fire and a place by the fireplace.'],
+      ['The fire-'], ['place was cold.'],
+    ));
+    expect(narration(layout).slice(1)).toEqual([
+      'The cream-looking paint was fresh.', 'The news was printed on paper.', 'The newspaper arrived today.',
+      'One drawing showed a fire and a place by the fireplace.', 'The fireplace was cold.',
+    ]);
+  });
+});
+
+describe('PDF word evidence (#653)', () => {
+  it('leaves URL hyphens alone even when the prose uses a closed spelling', () => {
+    const layout = read(page(['The MoonLight project lives at https://example.org/Moon-'], ['Light.']));
+    expect(layout.blocks[0].text).toBe('The MoonLight project lives at https://example.org/Moon-Light.');
+  });
+
+  it('matches a ligature for spelling only and maps the original glyph', () => {
+    const layout = read(page(['A ﬁsh tank was for sale.'], ['Two F-'], ['ISH swam inside.']));
+    expect(layout.blocks[0].text).toBe('A ﬁsh tank was for sale. Two FISH swam inside.');
+    checkRanges(layout);
+  });
+
+  it('keeps a connecting word in an extended modifier', () => {
+    const layout = read(page(['We watched the out-of-'], ['town visitors arrive.']));
+    expect(layout.blocks[0].text).toBe('We watched the out-of-town visitors arrive.');
+  });
+});
