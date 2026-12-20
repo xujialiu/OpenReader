@@ -1,5 +1,26 @@
-import { expect, it } from 'vitest';
-import { skippedPages } from '../../src/renderer/pdf-reader';
+import { afterEach, expect, it, vi } from 'vitest';
+import { buildPdfLayout } from '../../src/core/document/pdf-layout';
+import { type SpeakMessage, type WebViewMessage } from '../../src/renderer/messages';
+import { PdfReader, skippedPages } from '../../src/renderer/pdf-reader';
+
+afterEach(() => vi.useRealTimers());
+
+function mounted() {
+  const reader = new PdfReader();
+  const layout = buildPdfLayout({
+    pages: [{ label: '', text: 'The word begins.', lines: [], width: 480, height: 800 }],
+    outline: [],
+  });
+  const command = vi.fn(async (_json: string) => {});
+  const received: WebViewMessage[] = [];
+  reader.attach({ command }, layout, 0, m => received.push(m), () => {}, () => {}, () => {});
+  const cue: SpeakMessage = {
+    kind: 'speak', utterance: 0, reveal: false, recover: true, durationMs: 1000,
+    utteranceRanges: [{ block: 'b0', start: 0, end: 16 }],
+    words: [{ atMs: 100, ranges: [{ block: 'b0', start: 0, end: 3 }] }],
+  };
+  return { reader, cue, received, command, latest: () => JSON.parse(command.mock.calls.at(-1)![0]) };
+}
 
 it('counts physical pages and adds distinct PDF labels without duplicating numbers', () => {
   const pages = ['1', 'ii', 'iii', '4', '5', '6', ' 7 ', '1'].map(label =>
@@ -8,4 +29,25 @@ it('counts physical pages and adds distinct PDF labels without duplicating numbe
   expect(skippedPages([0], pages)).toBe('Skipped page 1');
   expect(skippedPages([1, 2, 7], pages)).toBe('Skipped pages 2 (ii)–3 (iii), 8 (1)');
   expect(skippedPages([3, 4, 5, 6], pages)).toBe('Skipped pages 4–7');
+});
+
+it('restores the untimed lead-in after an early clock correction and honours a hold', () => {
+  vi.useFakeTimers();
+  const { reader, cue, latest } = mounted();
+  reader.send(cue);
+  const initial = latest();
+  expect(initial.word).toEqual([]);
+  vi.advanceTimersByTime(110);
+  expect(latest().word).toEqual([{ page: 0, start: 0, end: 3 }]);
+  const correction = { kind: 'correct' as const, elapsedMs: 30, utterance: 0, word: -1, hold: false };
+  reader.send({ ...correction, utterance: 1 });
+  expect(latest().word).toHaveLength(1);
+  reader.send(correction);
+  expect(latest()).toEqual(initial);
+  vi.advanceTimersByTime(70);
+  expect(latest().word).toHaveLength(1);
+  reader.send({ ...correction, hold: true });
+  vi.advanceTimersByTime(500);
+  expect(latest()).toEqual(initial);
+  reader.detach();
 });

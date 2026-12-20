@@ -183,8 +183,9 @@ export class PdfReader {
     const elapsed = performance.now() - origin;
     const at = wordIndexAt(words, elapsed);
     const ranges = at < 0 ? [] : this.ranges(words[at].ranges);
-    if (ranges.length) this.word = ranges;
-    if (first || ranges.length) this.paint();
+    const repaint = first || ranges.length || this.word.length;
+    this.word = ranges;
+    if (repaint) this.paint();
     const next = words[at + 1];
     if (next && !hold) this.timer = setTimeout(() => this.tick(origin), Math.max(1, next.atMs - elapsed));
   }
