@@ -30,10 +30,16 @@ export interface PdfLine {
 
 export interface PdfPage {
   text: string;
+  /** Unmodified PDFKit text when a verified same-length glyph correction changed text. */
+  originalText?: string;
+  /** Measured clockwise baseline in displayed crop coordinates. Omitted for upright or uncertain text. */
+  textRotation?: 90 | 180 | 270;
   width: number;
   height: number;
   label: string;
   lines: PdfLine[];
+  /** Every non-whitespace source unit was measured outside its form clip. */
+  allTextClipped?: boolean;
   /** Text recovered from printed spacing, inserted before this original offset. */
   insertions?: { at: number; text: string }[];
 }

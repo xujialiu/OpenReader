@@ -4,7 +4,7 @@ import type { NativeSyntheticEvent, ViewProps } from 'react-native';
 import type { DocumentId } from '../core/document';
 import type { PdfLayout } from '../core/document/pdf';
 import type { PdfEvent, PdfReader, PdfViewHandle } from '../renderer/pdf-reader';
-import { keepPdfPage, loadPdf, readPdfPage } from './pdf';
+import { loadPdf, openPdfPageWriter, readPdfPage } from './pdf';
 
 interface PdfProps extends ViewProps {
   uri: string;
@@ -34,6 +34,7 @@ export default function PdfView({ id, uri, reader, receive, opened, ready, onPag
   const initial = useRef<number | null>(null);
   const current = useRef<number | null>(null);
   const save = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const writer = useRef<ReturnType<typeof openPdfPageWriter> | null>(null);
   const layout = useRef<PdfLayout | null>(null);
 
   function changed(page: number) {
@@ -41,7 +42,8 @@ export default function PdfView({ id, uri, reader, receive, opened, ready, onPag
     current.current = page;
     onPage(page);
     if (save.current) clearTimeout(save.current);
-    save.current = setTimeout(() => keepPdfPage(id, page), 300);
+    const activeWriter = writer.current;
+    save.current = setTimeout(() => activeWriter?.save(page), 300);
   }
 
   function install() {
@@ -60,6 +62,7 @@ export default function PdfView({ id, uri, reader, receive, opened, ready, onPag
   useEffect(() => {
     active.current = true;
     let live = true;
+    writer.current = openPdfPageWriter(id);
     const page = readPdfPage(id);
     void loadPdf(id).then(data => {
       if (!live) return;
@@ -71,7 +74,8 @@ export default function PdfView({ id, uri, reader, receive, opened, ready, onPag
       active.current = live = false;
       reader.detach();
       if (save.current) clearTimeout(save.current);
-      if (current.current !== null) keepPdfPage(id, current.current);
+      writer.current?.close(current.current);
+      writer.current = null;
     };
     // Each view belongs to exactly one Document. Changing a callback must
     // never reload the document or move the reader to the opening page.

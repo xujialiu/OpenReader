@@ -1,4 +1,4 @@
-import { pdfLocator } from '../core/document/pdf-position';
+import { pdfLocator, pdfPlaces } from '../core/document/pdf-position';
 /**
  * How a Word Timing becomes a place in the document, and where the highlight is
  * at time *t*.
@@ -499,7 +499,8 @@ export function resolveResume(
   const section = awaitedSection(position, rendered);
   if (section !== null) return { outcome: 'waiting', section };
 
-  const resolution = resolveReadingPosition(position, reportedPlaces(blocks));
+  const places = readLocator(position.locator, 'pdf') !== null ? pdfPlaces(utterances, blocks) : reportedPlaces(blocks);
+  const resolution = resolveReadingPosition(position, places);
   if (resolution.outcome === 'unresolved') {
     return { outcome: 'lost', because: resolution.because, why: resolution.search };
   }

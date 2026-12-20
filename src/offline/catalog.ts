@@ -1,4 +1,4 @@
-import { replaceFallback } from './plan-upgrade';
+import { replaceFallback, retirePdfChapters } from './plan-upgrade';
 import { PDF_REVISION } from './pdf-plan';
 /** Offline metadata queries. Audio files and platform APIs stay outside this module. */
 import type {
@@ -54,6 +54,8 @@ export interface PreparedChapter extends Chapter {
 export interface PdfPreparation {
   sections: NarrationPlan['sections'];
   replacing: boolean;
+  retired?: { taskDocument: string; ids: string[] };
+  current?(): boolean;
 }
 export interface AudioAddress {
   document: string;
@@ -360,6 +362,12 @@ export class OfflineCatalog {
         AND chapter IN(SELECT value FROM json_each(?))`, document, voice, JSON.stringify(selected));
     });
   }
+  /** Look up the other claims on a paid reply whose original page was removed. */
+  async chaptersForClip(document: string, key: string): Promise<string[]> {
+    const rows = await this.db.getAllAsync<{ chapter: string }>(
+      'SELECT DISTINCT chapter FROM memberships WHERE document=? AND clip_key=?', document, key);
+    return rows.map(row => row.chapter);
+  }
   /** Include hidden Models and Clips no longer linked to a chapter. Commit
    * all other Voices together, without enumerating the drawer's choices. */
   async beginOtherVoicesRemoval(document: string, keep: string, tasks?: DownloadTask[]) {
@@ -469,6 +477,9 @@ export class OfflineCatalog {
     )
       throw new Error("Every prepared text must have one membership key.");
     await this.write(async (tx) => {
+      // Computing membership keys yields before this transaction. Removal
+      // can invalidate even a first extraction, which has no prior plan.
+      if (pdf?.current && !pdf.current()) return;
       // The hold and the new text MUST commit together. A kill here cannot leave
       // a resumed Download authorized to fetch the newly missing sentences.
       const checked = await tx.getAllAsync<{ voice: string; chapter: string }>(`
@@ -496,6 +507,17 @@ export class OfflineCatalog {
         const keys = Object.fromEntries(chapters.map(c => [c.id, c.keys]));
         await tx.runAsync(`INSERT INTO memberships(document,chapter,ordinal,clip_key)
           SELECT ?,c.key,k.key,k.value FROM json_each(?) c,json_each(c.value) k`, document, JSON.stringify(keys));
+        if (pdf.retired) {
+          const { taskDocument, ids } = pdf.retired;
+          await tx.runAsync(`DELETE FROM recheck_holds WHERE document=?
+            AND chapter IN(SELECT value FROM json_each(?))`, document, JSON.stringify(ids));
+          const [saved] = await tx.getAllAsync<{ value: string }>("SELECT value FROM state WHERE name='tasks'");
+          if (saved) {
+            const tasks: DownloadTask[] = JSON.parse(saved.value);
+            retirePdfChapters(tasks, taskDocument, ids);
+            await writeTasks(tx, JSON.stringify(tasks));
+          }
+        }
       } else {
         await this.saveRenderedSection(tx, document, section, chapters);
       }

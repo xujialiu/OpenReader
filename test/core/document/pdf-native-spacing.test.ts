@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { pdfNavigation } from '../../../src/app/pdf-navigation';
 import type { PdfSource } from '../../../src/core/document/pdf';
-import { buildPdfLayout, pdfRanges } from '../../../src/core/document/pdf-layout';
+import { buildPdfLayout, pdfHit, pdfRanges } from '../../../src/core/document/pdf-layout';
+import { ligaturePdf } from './pdf-ligature-fixture';
 import { selectionOrder, selectionText } from '../../../src/core/document/pdf-passage';
 import { pdfPlan } from '../../../src/offline/pdf-plan';
 
@@ -27,8 +28,12 @@ let url = URL(fileURLWithPath: CommandLine.arguments[1])
 if CommandLine.arguments.count > 2 {
   let doc = PDFDocument(url: url)!
   let page = doc.page(at: 0)!
-  let edits = PdfSpacing.insertions(on: page, text: CommandLine.arguments[2]) ?? []
-  print(String(decoding: try JSONEncoder().encode(edits), as: UTF8.self))
+  if CommandLine.arguments[2] == "--clip-check" {
+    print(PdfSpacing.analyze(page, text: page.string!)!.origins.count)
+  } else {
+    let edits = PdfSpacing.insertions(on: page, text: CommandLine.arguments[2]) ?? []
+    print(String(decoding: try JSONEncoder().encode(edits), as: UTF8.self))
+  }
 } else {
   print(try ReaderPdfSource.extract(url.absoluteString))
 }
@@ -284,5 +289,192 @@ if CommandLine.arguments.count > 2 {
     const visible = page.lines.filter(l => page.text.slice(l.start, l.end) === 'The ship returned.');
     expect(visible).toHaveLength(2);
     expect(visible.every(l => Math.abs(l.x - 35) < 0.1)).toBe(true);
+  });
+
+  it('preserves the visible prefix of a line that ends inside a clipped form (#665)', () => {
+    function fixture(top: number) {
+      writePage('BT /F 10 Tf 76 402 Td (Ship afloat.) Tj ET /Art Do',
+        fonts + ' /XObject << /Art 6 0 R >>', face,
+        stream('BT /F 7 Tf 105 401 Td (Printed caption at the top) Tj 0 -250 Td (Visible figures.) Tj ET',
+          '/Type /XObject /Subtype /Form /BBox [0 10 450 ' + top + '] /Resources << ' + fonts + ' >>'));
+      return extract();
+    }
+    const source = fixture(180);
+    const page = source.pages[0];
+    expect(page.text).toContain('Ship afloat.Printed caption at the top');
+    expect(page.lines[0]).toMatchObject({ start: 0, end: 12 });
+    expect(page.lines[0].width).toBeLessThan(65);
+    expect(selectionText(source, selectionOrder(source)[0])).toBe('Ship afloat.\nVisible figures.');
+    const layout = buildPdfLayout(source);
+    expect(layout.blocks.map(b => b.text).join(' ')).toBe('Ship afloat. Visible figures.');
+    expect(pdfRanges(layout, 0, 0, 12)).toEqual([{ page: 0, start: 0, end: 12 }]);
+
+    const visible = fixture(500);
+    expect(selectionText(visible, selectionOrder(visible)[0])).toContain('Ship afloat. Printed caption at the top');
+  });
+
+  it('marks a detached raised number only next to prose with a matching note (#683)', () => {
+    writePage('BT /F 10 Tf 76 402 Td (Ship afloat.) Tj ET BT /F 6 Tf 148 409 Td (1) Tj ET ' +
+      'BT /F 10 Tf 76 350 Td (The forecast.) Tj ET BT /F 6 Tf 154 357 Td (2) Tj ET ' +
+      'BT /F 10 Tf 76 300 Td (Area 20 cm) Tj ET BT /F 6 Tf 136 307 Td (1) Tj ET ' +
+      'BT /F 10 Tf 76 250 Td (Time elapsed.) Tj ET BT /F 6 Tf 180 250 Td (1) Tj ET ' +
+      'BT /F 8 Tf 76 75 Td (1. The note.) Tj ET', fonts, '<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>');
+    const source = extract();
+    const page = source.pages[0];
+    const marker = page.lines.find(l => l.x === 148)!;
+    expect(marker).toBeDefined();
+    const { start, end } = marker;
+    expect(page.lines.flatMap(l => l.citations ?? [])).toEqual([{ start, end }]);
+    expect(selectionText(source, [{ page: 0, start, end }])).toBe('1');
+    const layout = buildPdfLayout(source);
+    expect(layout.runs.flat().some(r => r.start <= start && r.end > start)).toBe(false);
+    expect(layout.blocks.map(b => b.text).join(' ')).toContain('Ship afloat.');
+  });
+
+  it('matches encoded double quotes without changing punctuation (#643)', () => {
+    const font = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica ' +
+      '/Encoding << /Differences [141 /quotedblleft /quotedblright] >> >>';
+    writePage('BT /F 10 Tf 20 160 Td [(\\215New)-210(paths.\\216)-215(\\215Next.\\216)] TJ ET', fonts, font);
+    expect(edits('“Newpaths.”“Next.”')).toEqual([{ at: 4, text: ' ' }, { at: 11, text: ' ' }]);
+    expect(edits('“Newpaths.””Next.”')).toEqual([]);
+  });
+
+  it('keeps an unspaced label separate from a positioned phrase at another location (#664)', () => {
+    const font = '<< /Type /Font /Subtype /Type1 /BaseFont /Courier /FirstChar 65 /LastChar 122 /Widths [' +
+      '600 '.repeat(58) + '] >>';
+    writePage('q 10 0 0 10 20 240 cm BT /F 1 Tf 0 0 Td (Red) Tj 1.965 0 Td (pine) Tj ' +
+      '2.565 0 Td (cone) Tj ET Q BT /F 10 Tf 20 200 Td (Redpinecone) Tj ET', fonts, font);
+    const source = extract();
+    const lines = [...source.pages[0].lines].sort((a, b) => a.y - b.y);
+    expect(lines.map(l => selectionText(source, [{ ...l, page: 0 }]))).toEqual(['Red pine cone', 'Redpinecone']);
+  });
+
+  it('recognizes tight clusters alongside wider printed gaps (#658)', () => {
+    writePage('BT /F 10 Tf 20 160 Td -0.26 Tc [(River)-146(banks)-146(with)-146(green)-146(fields.)] TJ ' +
+      '0 -20 Td -0.13 Tc [(Compare)-160(results)-160(at)-160(n)-264(=)-264(42)-160(days.)] TJ ' +
+      '0 -20 Td 0 Tc [(Narrow)-107(coastal)-113(water)-114(routes.)] TJ ' +
+      '0 -20 Td [(Mountain)-110(forest)-124(valley)-140(paths.)] TJ ET');
+    expect(edits('Riverbankswithgreenfields.').map((v: { at: number }) => v.at)).toEqual([5, 10, 14, 19]);
+    expect(edits('Compareresultsatn = 42days.').map((v: { at: number }) => v.at)).toEqual([7, 14, 16, 22]);
+    expect(edits('Narrowcoastalwaterroutes.').map((v: { at: number }) => v.at)).toEqual([6, 13, 18]);
+    expect(edits('Mountainforestvalleypaths.')).toEqual([]);
+  });
+
+  it('accepts a solitary word gap only on a complete, unambiguous long line (#684)', () => {
+    writePage('BT /F 10 Tf 20 160 Td [(neighbourhood)-212.7(celebrations.)] TJ ' +
+      '0 -20 Td [(winter)-215(light)] TJ 0 -20 Td [(extraordinary)-80(circumstances.)] TJ ET');
+    const words = 'neighbourhoodcelebrations.';
+    expect(edits(words)).toEqual([{ at: 13, text: ' ' }]);
+    expect(edits(words + '\n' + words)).toEqual([]);
+    expect(edits('Another ' + words)).toEqual([]);
+    expect(edits('winterlight\nextraordinarycircumstances.')).toEqual([]);
+  });
+
+  it('recovers two distinct collapsed pairs in a tightly compensated phrase (#652)', () => {
+    const words = ['summer', 'morning', 'grass', 'beside', 'home'];
+    const array = words.map(word => '(' + [...word].join(')1000(') + ')').join('');
+    writePage('BT /F 10 Tf 20 160 Td 10 Tc [' + array + '] TJ ET');
+    const raw = 'sumermorninggrasbesidehome';
+    expect(edits(raw)).toEqual([
+      { at: 3, text: 'm' }, { at: 5, text: ' ' }, { at: 12, text: ' ' },
+      { at: 16, text: 's ' }, { at: 22, text: ' ' },
+    ]);
+    expect(edits(raw + '\n' + raw)).toEqual([]);
+    expect(edits('sumermorninggrasbesideroad')).toEqual([]);
+  });
+
+  it('skips the attributed text check when a form clip surrounds the page (#665)', () => {
+    function clipCheck(right: number) {
+      writePage('BT /F 12 Tf 40 500 Td (A printed sentence.) Tj ET /Art Do',
+        fonts + ' /XObject << /Art 6 0 R >>', face,
+        stream('BT /F 9 Tf 680 300 Td (An off-page label.) Tj ET',
+          '/Type /XObject /Subtype /Form /BBox [0 0 ' + right + ' 783] /Resources << ' + fonts + ' >>'));
+      return edits('--clip-check');
+    }
+    expect(clipCheck(612)).toBe(0);
+    expect(clipCheck(280)).toBeGreaterThan(0);
+  });
+
+  it('does not rebuild a fully clipped page from raw text, keeping the unmeasured fallback (#665)', () => {
+    writePage('/Art Do', fonts + ' /XObject << /Art 6 0 R >>', face,
+      stream('BT /F 12 Tf 35 580 Td (Hidden example.) Tj 0 -30 Td (Also hidden.) Tj ET',
+        '/Type /XObject /Subtype /Form /BBox [0 100 320 200] /Resources << ' + fonts + ' >>'));
+    const source = extract();
+    const clipped = source.pages[0];
+    expect(clipped.text).toContain('Hidden example.');
+    expect(clipped.lines).toEqual([]);
+    const unmeasured = { label: '2', text: 'Visible example.', width: 612, height: 783, lines: [] };
+    const mixed = { ...source, pages: [clipped, unmeasured] };
+    const layout = buildPdfLayout(mixed);
+    expect(layout.blocks.map(b => b.text)).toEqual(['Visible example.']);
+    expect(selectionOrder(mixed)[0]).toEqual([]);
+    expect(selectionText(mixed, selectionOrder(mixed)[1])).toBe('Visible example.');
+    expect(pdfPlan(layout, pdfRanges).chapters.map(c => c.texts)).toEqual([[], ['Visible example.']]);
+    expect(clipped).toMatchObject({ allTextClipped: true });
+    expect(buildPdfLayout(source).blocks).toEqual([]);
+  });
+
+  it('aligns a proven ligature to its single original blank for Reading and Download (#696)', () => {
+    function fixture(options?: Parameters<typeof ligaturePdf>[0]) {
+      writeFileSync(join(tmp, 'test.pdf'), ligaturePdf(options));
+      return extract();
+    }
+    const source = fixture();
+    const page = source.pages[0];
+    expect(page.text).toBe('A proﬁle is printed.');
+    expect(page.originalText).toBe('A pro le is printed.');
+    expect(page.text.length).toBe(page.originalText!.length);
+    const layout = buildPdfLayout(source);
+    expect(layout.blocks[0].text).toBe(page.text);
+    expect(pdfHit(layout, 0, 5)).toEqual({ block: 0, offset: 5 });
+    expect(pdfRanges(layout, 0, 5, 6)).toEqual([{ page: 0, start: 5, end: 6 }]);
+    expect(pdfRanges(layout, 0, 6, 8)).toEqual([{ page: 0, start: 6, end: 8 }]);
+    expect(selectionText(source, [{ page: 0, start: 2, end: 8 }])).toBe('proﬁle');
+    expect(pdfPlan(layout, pdfRanges).chapters[0].texts).toEqual([page.text]);
+    const repeated = fixture({ body:
+      'BT /F 10 Tf 70 160 Td (A pro) Tj /G 10 Tf 30 0 Td (\\001) Tj /F 10 Tf 6 0 Td (le is printed.) Tj ET ' +
+      'BT /F 10 Tf 70 120 Td (A pro le is printed.) Tj ET' });
+    expect(repeated.pages[0].text).toBe('A proﬁle is printed.\nA pro le is printed.');
+
+    for (const options of [
+      { unicode: '0020' }, { unicode: 'FB02' }, { glyph: 'space' },
+      { body: 'BT /F 10 Tf 70 160 Td (A pro le is printed.) Tj /G 10 Tf 30 -80 Td (\\001) Tj ET' },
+      { body: 'BT /F 10 Tf 70 160 Td (A pro le is printed.) Tj ET' },
+    ]) {
+      expect(fixture(options).pages[0].originalText).toBeUndefined();
+    }
+  });
+
+  it('measures displayed text direction independently of page rotation and source order (#697)', () => {
+    function extractTurned(rotation: number, content: string, landscape = false) {
+      const box = landscape ? '620 420' : '420 620';
+      writePdf([
+        '<< /Type /Catalog /Pages 2 0 R >>',
+        '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+        '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 640 640] /CropBox [20 20 ' + box + '] ' +
+          '/Rotate ' + rotation + ' /Resources << ' + fonts + ' >> /Contents 5 0 R >>',
+        face, stream(content),
+      ]);
+      return extract().pages[0];
+    }
+    const normal = 'BT /F 12 Tf 60 220 Td (The second line ends here.) Tj ' +
+      '0 24 Td (The first line is longer than the second.) Tj ET';
+    const turned = 'BT /F 12 Tf 0 1 -1 0 340 80 Tm (Vertical sample text.) Tj ' +
+      '0 -24 Td (Another printed line.) Tj ET';
+    for (const angle of [0, 90, 180, 270]) {
+      const page = extractTurned(angle, normal);
+      expect(page.textRotation).toBe(angle || undefined);
+      expect(page.lines).toHaveLength(2);
+      expect(page.lines.map(l => page.text.slice(l.start, l.end)).sort()).toEqual([
+        'The first line is longer than the second.', 'The second line ends here.',
+      ]);
+      const sideways = angle === 90 || angle === 270;
+      expect([page.width, page.height]).toEqual(sideways ? [600, 400] : [400, 600]);
+      expect(page.lines.every(l => l.height > l.width)).toBe(sideways);
+    }
+    expect(extractTurned(90, turned).textRotation).toBeUndefined();
+    expect(extractTurned(0, turned).textRotation).toBe(270);
+    expect(extractTurned(0, normal, true).textRotation).toBeUndefined();
+    expect(extractTurned(90, normal + ' ' + turned).textRotation).toBeUndefined();
   });
 });

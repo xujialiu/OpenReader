@@ -60,9 +60,12 @@ enum ReaderPdfSource {
 
   private struct Page: Encodable {
     let text, label: String
+    let originalText: String?
     let width, height: CGFloat
+    let textRotation: Int?
     let lines: [Line]
     let insertions: [PdfInsertion]?
+    let allTextClipped: Bool?
   }
 
   private struct Citation: Encodable {
@@ -94,10 +97,13 @@ enum ReaderPdfSource {
         let text = page.string ?? ""
         let range = NSRange(location: 0, length: text.utf16.count)
         let analysis = PdfSpacing.analyze(page, text: text)
-        return Page(text: text, label: page.label ?? String(index + 1),
+        let measured = readingLines(on: page, crop: crop, text: text, range: range, origins: analysis?.origins ?? [])
+        return Page(text: analysis?.alignedText ?? text, label: page.label ?? String(index + 1),
+                    originalText: analysis?.alignedText == nil ? nil : text,
                     width: crop.size.width, height: crop.size.height,
-                    lines: readingLines(on: page, crop: crop, text: text, range: range, origins: analysis?.origins ?? []),
-                    insertions: analysis?.insertions)
+                    textRotation: textRotation(on: page, crop: crop, text: text, lines: measured.lines),
+                    lines: measured.lines, insertions: analysis?.insertions,
+                    allTextClipped: measured.allTextClipped ? true : nil)
       }
     }
     let source = Source(pages: pages, outline: outline(document), language: language(document))
@@ -127,6 +133,38 @@ enum ReaderPdfSource {
     return language.isEmpty ? nil : language
   }
 
+  private static let english = try! NSRegularExpression(pattern: #"[A-Za-z]{2,}"#)
+
+  // /Rotate also occurs on landscape pages whose text is already upright.
+  // Measure separated letters in original UTF-16 ranges after applying the
+  // displayed crop transform. A mixed page has no single reading direction.
+  private static func textRotation(on page: PDFPage, crop: Crop, text: String, lines: [Line]) -> Int? {
+    func center(_ index: Int) -> CGPoint? {
+      guard let box = page.selection(for: NSRange(location: index, length: 1))?.bounds(for: page),
+            !box.isEmpty, !box.isInfinite else { return nil }
+      return CGPoint(x: box.midX, y: box.midY).applying(crop.transform)
+    }
+    var angle: Int?
+    var count = 0
+    for line in lines where line.end - line.start >= 10 {
+      let range = NSRange(location: line.start, length: line.end - line.start)
+      let words = english.matches(in: text, range: range)
+      guard words.count >= 2, words.reduce(0, { $0 + $1.range.length }) >= 8,
+            let first = words.first, let last = words.last else { continue }
+      guard let start = center(first.range.location), let end = center(NSMaxRange(last.range) - 1) else { return nil }
+      let dx = end.x - start.x, dy = end.y - start.y
+      guard max(abs(dx), abs(dy)) > max(line.width, line.height) * 0.5 else { return nil }
+      let direction: Int
+      if abs(dy) > abs(dx) * 5 { direction = dy > 0 ? 90 : 270 }
+      else if -dx > abs(dy) * 5 { direction = 180 }
+      else { return nil }
+      if let angle, angle != direction { return nil }
+      angle = direction
+      count += 1
+    }
+    return count >= 2 ? angle : nil
+  }
+
   private static func outline(_ document: PDFDocument) -> [Entry] {
     guard let root = document.outlineRoot else { return [] }
     // A fixed-width title can end in NULs that survive whitespace trimming.
@@ -154,6 +192,7 @@ enum ReaderPdfSource {
     pattern: #"(?:(?:\p{L}{2}|\))[.,;:] ?)([1-9]\d{0,2}(?:,[1-9]\d{0,2})*\p{L}[1-9]\d{0,2}(?:[,\p{L}][1-9]\d{0,2})*)(?=$|[\s,;:.)])"#
   )
   private static let number = try! NSRegularExpression(pattern: #"\d+"#)
+  private static let sentenceEnd = try! NSRegularExpression(pattern: #"\p{L}{2}[.!?]$"#)
   private static let beforeCapital = try! NSRegularExpression(pattern: #"(?:\p{L}{2}|\))[.!?]([1-9]\d{0,2})(?=[A-Z])"#)
 
   // PDFKit can give every character on the line the same box. For unlinked
@@ -181,7 +220,7 @@ enum ReaderPdfSource {
   }
 
   private static func readingLines(on page: PDFPage, crop: Crop, text: String, range: NSRange,
-                                   origins: [PdfSpacing.Origin]) -> [Line] {
+                                   origins: [PdfSpacing.Origin]) -> (lines: [Line], allTextClipped: Bool) {
     // Use the raised link rectangle first. Embedded fonts sometimes
     // lose their baseline information while preserving the link.
     let links = page.annotations.compactMap { item -> CGRect? in
@@ -202,9 +241,26 @@ enum ReaderPdfSource {
       guard let string = page.attributedString, string.string.utf16.elementsEqual(text.utf16) else { return nil }
       return string
     }()
+    var omitted = IndexSet()
     var result = lines(on: page, crop: crop, text: text, range: range) { group in
-      guard !origins.isEmpty, let styled else { return false }
-      return clipped(group, by: origins, crop: crop, styled: styled)
+      guard !origins.isEmpty, let styled, clipped(group, by: origins, crop: crop, styled: styled) else { return false }
+      for line in group { omitted.insert(integersIn: line.start..<line.end) }
+      return true
+    }
+    // An empty list normally means that PDFKit could not supply bounds.
+    // Only disable source-order recovery if every word was accounted for.
+    if result.isEmpty {
+      let allClipped = !omitted.isEmpty && words.matches(in: text, range: range).allSatisfy {
+        omitted.contains(integersIn: $0.range.location..<NSMaxRange($0.range))
+      }
+      return ([], allClipped)
+    }
+    if !origins.isEmpty, let styled {
+      for (i, line) in result.enumerated() {
+        if let prefix = visiblePrefix(line, on: page, crop: crop, styled: styled, origins: origins) {
+          result[i] = prefix
+        }
+      }
     }
     let width = crop.size.width
     if result.contains(where: { $0.width > width && $0.x < 0 }), let styled {
@@ -215,6 +271,11 @@ enum ReaderPdfSource {
     for (i, line) in result.enumerated() {
       let span = NSRange(location: line.start, length: line.end - line.start)
       var citations: [Citation] = []
+      if span.length <= 3, number.firstMatch(in: text, range: span)?.range == span,
+         detachedMarker(line, among: result, text: text, height: crop.size.height) {
+        result[i].citations = [Citation(start: line.start, end: line.end)]
+        continue
+      }
       // A font may decode a range dash as a letter. Require independent
       // raised links on every number and check the separator's type too.
       if links.count >= 2 {
@@ -245,7 +306,26 @@ enum ReaderPdfSource {
       }
       if !citations.isEmpty { result[i].citations = citations }
     }
-    return result
+    return (result, false)
+  }
+
+  // A superscript can be a separate PDFKit line with no baseline offset.
+  // Require punctuation on the adjoining prose and a matching note below.
+  private static func detachedMarker(_ marker: Line, among lines: [Line], text: String, height: CGFloat) -> Bool {
+    let label = (text as NSString).substring(with: NSRange(location: marker.start, length: marker.end - marker.start))
+    guard !label.hasPrefix("0"), let body = lines.first(where: { line in
+      let adjacent = abs(line.end - marker.start) <= 2 || abs(marker.end - line.start) <= 2
+      return adjacent && marker.height < line.height * 0.8 &&
+        marker.y < line.y && marker.bounds.maxY > line.y &&
+        abs(marker.x - line.bounds.maxX) < line.height * 0.15 &&
+        sentenceEnd.firstMatch(in: text, range: NSRange(location: line.start, length: line.end - line.start)) != nil
+    }) else { return false }
+    return lines.contains { note in
+      guard note.y > max(height * 0.78, body.bounds.maxY), note.height < body.height * 0.95,
+            note.height >= marker.height else { return false }
+      let prefix = (text as NSString).substring(with: NSRange(location: note.start, length: min(5, note.end - note.start)))
+      return prefix == label + "." || prefix.hasPrefix(label + ". ")
+    }
   }
 
   // An embedded figure can paint an entire earlier page through a small
@@ -273,6 +353,40 @@ enum ReaderPdfSource {
       }
     }
     return confirmed
+  }
+
+  // A clipped form can start inside the last word of a visible line.
+  // Require a separate run of smaller type and the entire literal suffix
+  // at the position where the form starts. Keep the original offsets.
+  private static func visiblePrefix(_ line: Line, on page: PDFPage, crop: Crop, styled: NSAttributedString,
+                                    origins: [PdfSpacing.Origin]) -> Line? {
+    guard line.end - line.start > 8, let first = metrics(line.start, in: styled),
+          let last = metrics(line.end - 1, in: styled), last.size < first.size * 0.9 else { return nil }
+    let box = line.bounds.applying(crop.transform.inverted())
+    let runs = origins.filter { origin in
+      guard let clip = origin.clip else { return false }
+      return origin.literal != nil && !clip.intersects(box) && box.contains(origin.point) &&
+        abs(origin.size - last.size) < 0.01
+    }
+    guard let start = runs.first, runs.count <= 32,
+          runs.allSatisfy({ $0.clip == start.clip && abs($0.point.y - start.point.y) < 0.03 }) else { return nil }
+    let suffix = runs.compactMap(\.literal).joined().trimmingCharacters(in: .whitespaces)
+    let split = line.end - suffix.utf16.count
+    guard suffix.utf16.count >= 8, split > line.start,
+          (styled.string as NSString).substring(with: NSRange(location: split, length: suffix.utf16.count)) == suffix,
+          let previous = metrics(split - 1, in: styled), previous.size > last.size / 0.9,
+          let glyph = page.selection(for: NSRange(location: split, length: 1))?.bounds(for: page),
+          glyph.insetBy(dx: -last.size * 0.4, dy: 0).contains(start.point),
+          !origins.contains(where: { origin in
+            origin.clip == nil && abs(origin.size - last.size) < 0.01 && glyph.contains(origin.point)
+          }) else { return nil }
+    for index in split..<line.end {
+      guard let type = metrics(index, in: styled), abs(type.size - last.size) < 0.01 else { return nil }
+    }
+    let range = NSRange(location: line.start, length: split - line.start)
+    guard let visible = page.selection(for: range)?.bounds(for: page), !visible.isEmpty, !visible.isInfinite
+    else { return nil }
+    return Line(line.start, split, visible.applying(crop.transform))
   }
 
   // A PDF tab can jump from the right margin back to the left column.
