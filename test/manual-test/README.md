@@ -101,6 +101,10 @@ and what is committed is what was measured, never their text.
 
 See [PDF verification (#639)](#pdf-verification-639) for Metro exports, grip drags, Notes, playback and restoring a reused simulator.
 
+- **Check cold PDF timing against text attachment (#728).** Even a pixel-perfect screenshot can finish late. Verify that the capture command completed before `attach`. For an early swipe, compare the `browse` callback timestamp with `attach`. If it lands later, switch Documents, refresh the accessibility tree and repeat. The JavaScript trace shows attempted inset commands. Only a native response can confirm the view acted on one.
+- **Horizontal animation can spoil an exact pixel match (#728).** Compare the vertical pixel bands of the heading, body text and page break independently of horizontal motion. A zero exit means the capture driver finished. Check the image assertions separately. If `PIL` is missing, the default `python3` here has Pillow.
+- **A CDHash filter can fail after strict verification succeeds (#728).** When `codesign -dvv` omits CDHash, inspect the same signed product with `codesign -dvvvv`.
+
 - **Use the PDF Document Id returned by HX (#627).** After a successful import, searching `library.json` for the raw file SHA256 found no entry. `PdfSource.inspect` hashes the UTF-8 prefix `openreader-pdf-v1\n` followed by the file bytes. Read the `HX added` Id, compare the Library PDF with the input using `cmp`, and open the returned Id.
 
 - **Use complete PDF context when checking running margins (#628, #638).** A page-only replay included three extra lines. Repeating with the surrounding pages restored the expected 65 Reading lines and 121 selection ranges. A delayed Inbox receipt also left only the command in the log. Match the Library Document Id and stored bytes before retrying an import. If a MobileBuildMCP element reference has expired after a snapshot, use the reference from the latest snapshot.
