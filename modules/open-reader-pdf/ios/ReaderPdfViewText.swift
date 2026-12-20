@@ -86,7 +86,8 @@ struct ReaderPdfRange: Decodable, Equatable {
           let first = text.rangeOfCharacter(from: .whitespacesAndNewlines.inverted, options: [], range: part)
           guard first.location != NSNotFound else { continue }
           let last = text.rangeOfCharacter(from: .whitespacesAndNewlines.inverted, options: .backwards, range: part)
-          result.append(ReaderPdfRange(page: index, start: first.location, end: NSMaxRange(last)))
+          let whole = text.rangeOfComposedCharacterSequences(for: NSUnionRange(first, last))
+          result.append(ReaderPdfRange(page: index, start: whole.location, end: NSMaxRange(whole)))
         }
       }
     }
@@ -194,70 +195,88 @@ struct ReaderPdfOrder {
     pages = Dictionary(grouping: lines, by: \.page)
   }
 
-  func drag(from fixed: ReaderPdfRange, start: Bool, at anchor: CGPoint,
-            to page: PDFPage, at point: CGPoint, in document: PDFDocument) -> [ReaderPdfRange] {
-    guard let source = document.page(at: fixed.page) else { return [] }
-    // A native drag across the tab can report the separator for either
-    // endpoint. Use the fixed source character and the actual point hit.
-    let offset = start ? fixed.start : fixed.end - 1
-    let target = ReaderPdfSource.splitLines(on: page)
-    if ReaderPdfSource.splitLines(on: source).contains(where: { NSLocationInRange(offset, $0.range) }) ||
-        target.contains(where: { $0.offset(at: point) != nil }),
-       let hit = ReaderPdfRange.hit(on: page, at: point),
-       let from = source.string as NSString?, let to = page.string as NSString?,
-       offset >= 0, offset < from.length, hit.offset < to.length,
-       pages[fixed.page]?.contains(where: { $0.start <= offset && offset < $0.end }) == true,
-       pages[hit.word.page]?.contains(where: { $0.start <= hit.offset && hit.offset < $0.end }) == true {
-      let a = from.rangeOfComposedCharacterSequence(at: offset)
-      let b = to.rangeOfComposedCharacterSequence(at: hit.offset)
-      let left = ReaderPdfRange(page: fixed.page, start: a.location, end: NSMaxRange(a))
-      let right = ReaderPdfRange(page: hit.word.page, start: b.location, end: NSMaxRange(b))
-      if left.page == right.page {
-        return selection([ReaderPdfRange(page: left.page, start: min(left.start, right.start),
-                                         end: max(left.end, right.end))], in: document)
-      }
-      return selection(left.page < right.page ? [left, right] : [right, left], in: document)
+  private struct Endpoint {
+    let page, line: Int
+    let glyph: NSRange
+
+    func precedes(_ other: Endpoint) -> Bool {
+      (page, line, glyph.location) < (other.page, other.line, other.glyph.location)
     }
-    guard let native = document.selection(from: source, at: anchor, to: page, at: point) else { return [] }
-    return selection(ReaderPdfRange.ranges(of: native), in: document)
   }
 
-  func selection(_ native: [ReaderPdfRange], in document: PDFDocument) -> [ReaderPdfRange] {
-    guard let first = native.first, let last = native.last,
-          first.page <= last.page, last.page < document.pageCount,
-          let startLines = pages[first.page], let endLines = pages[last.page],
-          let startIndex = startLines.firstIndex(where: { $0.start <= first.start && first.start < $0.end }),
-          let endIndex = endLines.firstIndex(where: { $0.start < last.end && last.end <= $0.end }) else {
-      // A deliberate selection in a running header must remain selectable.
-      return native
-    }
-    var lower = startIndex
-    var upper = endIndex
-    var start = first.start
-    var end = last.end
-    if first.page == last.page {
-      if lower == upper { return native }
-      if lower > upper {
-        guard let text = document.page(at: first.page)?.string as NSString?,
-              end <= text.length, start < text.length else { return native }
-        swap(&lower, &upper)
-        // PDFKit included the two endpoints in the opposite direction.
-        let left = text.rangeOfComposedCharacterSequence(at: end - 1)
-        let right = text.rangeOfComposedCharacterSequence(at: start)
-        start = left.location
-        end = NSMaxRange(right)
+  private func endpoint(_ index: Int, _ offset: Int, in document: PDFDocument) -> Endpoint? {
+    guard let lines = pages[index],
+          let line = lines.firstIndex(where: { $0.start <= offset && offset < $0.end }),
+          let page = document.page(at: index), let text = page.string as NSString?,
+          offset >= 0, offset < text.length else { return nil }
+    var glyph = text.rangeOfComposedCharacterSequence(at: offset)
+    // One printed ligature may map to several source letters. Only extend
+    // within the line when the entire glyph rectangle is identical.
+    if let rect = page.selection(for: glyph)?.bounds(for: page), !rect.isEmpty {
+      while glyph.location > lines[line].start {
+        let prior = text.rangeOfComposedCharacterSequence(at: glyph.location - 1)
+        guard page.selection(for: prior)?.bounds(for: page) == rect else { break }
+        glyph = NSUnionRange(prior, glyph)
+      }
+      while NSMaxRange(glyph) < min(lines[line].end, text.length) {
+        let next = text.rangeOfComposedCharacterSequence(at: NSMaxRange(glyph))
+        guard page.selection(for: next)?.bounds(for: page) == rect else { break }
+        glyph = NSUnionRange(glyph, next)
       }
     }
+    return Endpoint(page: index, line: line, glyph: glyph)
+  }
+
+  func drag(from fixed: ReaderPdfRange, start: Bool, at anchor: CGPoint,
+            to page: PDFPage, at point: CGPoint, in document: PDFDocument, pressing: Bool = false) -> [ReaderPdfRange] {
+    guard let source = document.page(at: fixed.page) else { return [] }
+    let offset = start ? fixed.start : fixed.end - 1
+    let hit = ReaderPdfRange.hit(on: page, at: point)
+    var destination = hit.flatMap { endpoint($0.word.page, $0.offset, in: document) }
+    var pin = endpoint(fixed.page, offset, in: document)
+    if pin == nil || destination == nil {
+      guard let native = document.selection(from: source, at: anchor, to: page, at: point) else { return [] }
+      let ranges = ReaderPdfRange.ranges(of: native)
+      // A deliberate selection in a running header must remain selectable.
+      guard let pin, let first = ranges.first, let last = ranges.last else { return ranges }
+      let leading = first.page != fixed.page ||
+        (last.page == fixed.page && abs(first.start - offset) > abs(last.end - 1 - offset))
+      let index = leading ? first.page : last.page
+      let boundary = leading ? first.start : last.end - 1
+      guard let other = endpoint(index, boundary, in: document) else { return ranges }
+      destination = other
+      // Between words PDFKit returns an insertion boundary. When column
+      // order reverses the interval, the selected side reverses too.
+      if pin.page == index, pin.line != other.line, pin.precedes(other) == leading,
+         let lines = pages[index] {
+        let line = lines[other.line]
+        var next = leading ? other.glyph.location - 1 : NSMaxRange(other.glyph)
+        if next < line.start, other.line > 0 { next = lines[other.line - 1].end - 1 }
+        else if next >= line.end, other.line + 1 < lines.count { next = lines[other.line + 1].start }
+        destination = endpoint(index, next, in: document) ?? other
+      }
+    }
+    guard let target = destination, let original = pin else { return [] }
+    // A press moving up the screen can be moving forward into the
+    // second column. A handle drag always keeps its opposite end fixed.
+    if pressing, original.line != target.line || original.page != target.page {
+      let offset = original.precedes(target) ? fixed.start : fixed.end - 1
+      pin = endpoint(fixed.page, offset, in: document)
+    }
+    return ordered(pin ?? original, target)
+  }
+
+  private func ordered(_ a: Endpoint, _ b: Endpoint) -> [ReaderPdfRange] {
+    let (first, last) = a.precedes(b) ? (a, b) : (b, a)
     var result: [ReaderPdfRange] = []
     for page in first.page...last.page {
       guard let lines = pages[page], !lines.isEmpty else { continue }
-      let from = page == first.page ? lower : 0
-      let to = page == last.page ? upper : lines.count - 1
+      let from = page == first.page ? first.line : 0
+      let to = page == last.page ? last.line : lines.count - 1
       for i in from...to {
-        let line = lines[i]
-        let a = page == first.page && i == lower ? start : line.start
-        let b = page == last.page && i == upper ? end : line.end
-        if b > a { result.append(ReaderPdfRange(page: page, start: a, end: b)) }
+        let start = page == first.page && i == from ? first.glyph.location : lines[i].start
+        let end = page == last.page && i == to ? NSMaxRange(last.glyph) : lines[i].end
+        if end > start { result.append(ReaderPdfRange(page: page, start: start, end: end)) }
       }
     }
     return result

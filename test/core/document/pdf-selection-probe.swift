@@ -8,7 +8,7 @@ enum SelectionProbe {
     let points: [[Double]]
     let order: [ReaderPdfRange]
     let drags: [Drag]
-    struct Drag: Decodable { let from, to: Int; let start: Bool }
+    struct Drag: Decodable { let from, to: Int; let start, press: Bool }
     let marks: [Mark]
     struct Mark: Decodable { let ranges: [ReaderPdfRange] }
   }
@@ -36,7 +36,8 @@ enum SelectionProbe {
       let line = rect.applying(transform)
       let anchor = fixed.axis(in: document).anchor(line, start: start).applying(transform.inverted())
       let (target, point) = points[drag.to]
-      return order.drag(from: fixed, start: start, at: anchor, to: target, at: point, in: document).map(\.event)
+      return order.drag(from: fixed, start: start, at: anchor, to: target, at: point,
+                        in: document, pressing: drag.press).map(\.event)
     }
     let boxes = request.marks.map { $0.ranges.flatMap { $0.lines(in: document).map(box) } }
     let marks = (try JSONSerialization.jsonObject(with: input) as! [String: Any])["marks"]!

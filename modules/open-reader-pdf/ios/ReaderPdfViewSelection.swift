@@ -179,7 +179,8 @@ final class ReaderPdfSelection: UIView {
     let document = canvas.book.document
     guard let page = document.page(at: index) else { return }
     let point = local.applying(canvas.transform(index).inverted())
-    let next = order.drag(from: fixed.range, start: fixed.start, at: fixed.point, to: page, at: point, in: document)
+    let next = order.drag(from: fixed.range, start: fixed.start, at: fixed.point,
+                          to: page, at: point, in: document, pressing: pressing)
     if !next.isEmpty, next != ranges { update(next) }
   }
 

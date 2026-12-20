@@ -53,11 +53,11 @@ describe.runIf(process.platform === 'darwin')('PDFKit point selections and Share
     const source = run(null) as PdfSource;
     const order = selectionOrder(source).flat();
     const text = (ranges: PdfRange[]) => selectionText(source, ranges);
-    function check(points: Point[], ranges: PdfRange[][], drags: [number, number, 'backward'?][] = []) {
+    function check(points: Point[], ranges: PdfRange[][], drags: [number, number, ('backward' | 'press')?][] = []) {
       const marks = ranges.map((spans, i) => ({ ranges: spans, text: selectionText(source, spans, true),
         colour: '#ffc64c', note: i === 0 ? 'A note' : undefined }));
       const output = run({ points, order, marks,
-        drags: drags.map(([from, to, direction]) => ({ from, to, start: direction !== 'backward' })) });
+        drags: drags.map(([from, to, direction]) => ({ from, to, start: direction === undefined, press: direction === 'press' })) });
       expect(readFileSync(file, 'utf8')).toBe(data);
       return output as { words: PdfRange[][]; offsets: number[]; selections: PdfRange[][]; boxes: Box[][];
         annotations: { page: number; bounds: Box; quads: Box[]; note?: string; dx: number; dy: number }[] };
@@ -163,5 +163,41 @@ describe.runIf(process.platform === 'darwin')('PDFKit point selections and Share
     const [mark] = check([], [[order[0]]]).annotations;
     expect(mark.dy).toBeGreaterThan(60);
     expect(mark.dx).toBeCloseTo(0);
+  });
+
+  it('preserves the anchored word when the other column comes first in the PDF stream (#699)', () => {
+    const { order, check, text } = open(pdf([
+      'BT /F 13 Tf 330 630 Td (finish here.) Tj ET BT /F 13 Tf 45 510 Td (The moon rises.) Tj ET',
+    ], '', fonts, [], 'Courier'));
+    // Supply the two known column ends independently of layout inference.
+    order.sort((a, b) => b.start - a.start);
+    expect(text(order)).toBe('The moon rises.\nfinish here.');
+    const hit = check([[0, 80, 513], [0, 413, 633], [0, 381, 633]], [],
+      [[0, 1], [0, 1, 'press'], [1, 0, 'backward'], [0, 2]]);
+    expect(hit.selections.slice(0, 3).map(text)).toEqual(Array(3).fill('moon rises.\nfinish here'));
+    expect(text(hit.selections[3])).toBe('moon rises.\nfinish');
+    expect(hit.selections[0][0].start).toBe(hit.words[0][0].start);
+    const [mark] = check([], [hit.selections[0]]).annotations;
+    expect(mark.quads).toHaveLength(2);
+    expect(mark.quads[0][0]).toBeLessThan(100);
+    expect(mark.quads[1][0]).toBeCloseTo(330);
+  });
+
+  it('keeps complete graphemes and shared ligature glyphs at a drag endpoint (#699)', () => {
+    const cmap = '/CIDInit /ProcSet findresource begin 12 dict begin begincmap ' +
+      '/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def ' +
+      '/CMapName /Paper def /CMapType 2 def 1 begincodespacerange <00> <FF> endcodespacerange ' +
+      '3 beginbfchar <51> <0301> <59> <D83DDE00> <5A> <006600660069> endbfchar ' +
+      'endcmap CMapName currentdict /CMap defineresource pop end end';
+    const { text, order, check } = open(pdf([
+      'BT /F 14 Tf 30 680 Td (First line.) Tj 0 -30 Td (A CafeQ for long days.) Tj ' +
+      '0 -30 Td (Y More text.) Tj 0 -30 Td (eZcient oZce.) Tj ET',
+    ], '', fonts, [stream(cmap)], 'Courier /ToUnicode 6 0 R'));
+    expect(text(order)).toBe('First line.\nA Cafe\u0301 for long days.\n😀 More text.\nefficient office.');
+    const result = check([[0, 36, 683], [0, 79, 653], [0, 34, 623], [0, 43, 593], [0, 103, 593]],
+      [], [[0, 1], [0, 2], [0, 3]]);
+    expect(result.words.map(text)).toEqual(['First', 'Cafe\u0301', '😀', 'efficient', 'office']);
+    expect(result.selections.map(s => text(s).split('\n').at(-1))).toEqual(['A Cafe\u0301', '😀', 'effi']);
+    expect(check([], result.selections).annotations).toHaveLength(3);
   });
 });
