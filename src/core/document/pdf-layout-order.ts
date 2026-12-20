@@ -282,12 +282,50 @@ function pairedGutter(lines: Line[], width: number): number | undefined {
   if (left.filter(l => l.x + l.width <= split).length >= 3) return split;
 }
 
+// A narrow left sidebar can share a page with two ordinary text columns.
+// Their title and byline often begin at the same margin as the abstract.
+function leftSidebar(lines: Line[], width: number, split: number) {
+  if (split < width * 0.53 || split > width * 0.68) return;
+  const body = lines.filter(l => l.x >= width * 0.2 && l.x < width * 0.3 &&
+    l.width >= width * 0.2 && l.x + l.width <= split);
+  if (body.length < 3) return;
+  const edge = dominantMargin(body, width) - width * 0.01;
+  const side = lines.filter(l => l.x < width * 0.15 && l.width >= width * 0.05 && l.x + l.width <= edge &&
+    /[a-z]{2}/i.test(l.text));
+  // An inset can also indent the top of the right column.
+  const right = lines.filter(l => l.x >= split - width * 0.03 && l.width >= width * 0.2);
+  if (side.length < 4 || right.length < 3) return;
+  const stacks = [side, body, right];
+  const top = Math.max(...stacks.map(stack => middle(stack[0])));
+  const bottom = Math.min(...stacks.map(stack => middle(stack.at(-1)!)));
+  if (stacks.some(stack => stack.filter(l => middle(l) >= top && middle(l) <= bottom).length < 3)) return;
+  const first = side.find((l, i) => side[i + 1] && middle(side[i + 1]) - middle(l) < l.height * 2.5);
+  if (!first) return;
+  const outer = right.reduce((x, l) => Math.min(x, l.x), width);
+  const boundary = outer < split && right.filter(l => l.x <= outer + width * 0.01).length >= 3
+    ? outer - width * 0.01 : split;
+  // A sidebar may begin alongside a paragraph already in progress.
+  // Keep that paragraph together, stopping at the gap after the byline.
+  let start = middle(first) - first.height;
+  for (let i = lines.indexOf(first) - 1; i >= 0; i--) {
+    const line = lines[i];
+    if (start - middle(line) > 2 * first.height) break;
+    start = Math.min(start, middle(line));
+  }
+  return { edge, right: boundary, start };
+}
+
 function orderBand(lines: Line[], width: number, table?: Set<Line>, bandCuts?: number[]): Line[] {
   const prose = table?.size ? lines.filter(line => !table.has(line)) : lines;
-  const cuts = bandCuts ?? threeColumns(prose, width);
+  let cuts = bandCuts ?? threeColumns(prose, width);
   const paired = cuts ? undefined : pairedGutter(prose, width);
-  const split = cuts?.[0] ?? paired ?? gutter(prose, width);
+  let split = cuts?.[0] ?? paired ?? gutter(prose, width);
   if (split === undefined) return lines;
+  const sidebar = !cuts && !paired && leftSidebar(prose, width, split);
+  if (sidebar) {
+    cuts = [sidebar.edge, sidebar.right];
+    split = sidebar.edge;
+  }
   const result: Line[] = [];
   const centre: Line[] = [];
   const right: Line[] = [];
@@ -300,7 +338,7 @@ function orderBand(lines: Line[], width: number, table?: Set<Line>, bandCuts?: n
   for (const line of lines) {
     const previous = result.at(-1);
     // A spanning line can have a separate trailing fragment on its baseline.
-    if (table?.has(line)) {
+    if (table?.has(line) || (sidebar && middle(line) < sidebar.start)) {
       flush();
       result.push(line);
     } else if (line.x >= split && previous?.column === 'full' &&

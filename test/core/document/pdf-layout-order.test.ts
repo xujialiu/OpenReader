@@ -61,6 +61,29 @@ describe('Printed PDF line fragments (#644)', () => {
   });
 });
 
+describe('Narrow left sidebar beside two PDF text columns (#659)', () => {
+  const rows: Row[] = [
+    ['A title across the two main columns', 146, 52, 340, 22],
+    ['A short byline', 146, 84, 153, 14],
+    ['Background.', 146, 128, 170], ['The valley.', 356, 128, 198],
+    ['The survey.', 146, 140, 196], ['A short inset.', 372, 140, 167],
+    ['The results.', 146, 152, 191], ['The marshes.', 356, 152, 198],
+    ['The conclusion.', 146, 164, 194], ['The coast.', 356, 164, 198],
+  ];
+
+  it('reads the title first and keeps the sidebar out of the abstract', () => {
+    checkOrders([...rows,
+      ['First note.', 42, 127, 85, 9], ['Another note.', 42, 137, 90, 9],
+      ['Further details.', 42, 147, 84, 9], ['Last word.', 42, 157, 76, 9],
+    ], [0, 1, 10, 11, 12, 13, 2, 4, 6, 8, 3, 5, 7, 9]);
+  });
+
+  it('leaves an isolated heading at the start of its paragraph', () => {
+    checkOrders([...rows, ['Findings', 42, 152, 85, 9]],
+      [0, 1, 2, 4, 10, 6, 8, 3, 5, 7, 9]);
+  });
+});
+
 describe('Column changes below floats and abstracts (#655)', () => {
   const body: Row[] = [
     ['The first part.', 40, 220, 255], ['A later part.', 306, 220, 255],
