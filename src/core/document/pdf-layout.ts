@@ -41,13 +41,13 @@ function titlePair(first: string, second: string) {
   return first + (/[-‐‑]$/u.test(first) ? '' : ' ') + second;
 }
 
-function wrapsTitle(line: Line, next: Line, body: number, titles: Set<string>) {
+function wrapsTitle(line: Line, next: Line, body: number, titles: Set<string>, continuesWord: boolean) {
   const first = headingText(line.text), second = headingText(next.text);
   if (titles.size) {
     const pair = titlePair(first, second);
     if (titles.has(pair) || titles.has(pair.replace(/[‐‑]/gu, '-'))) return true;
   }
-  if (!body || line.height <= body * 1.35 || Math.abs(next.height - line.height) > body * 0.1 ||
+  if (continuesWord || !body || line.height <= body * 1.35 || Math.abs(next.height - line.height) > body * 0.1 ||
       line.byline || next.byline || CAPTION.test(line.text) || CAPTION.test(next.text) ||
       titles.has(first) || titles.has(second) || !endsMidSentence(line.text)) return false;
   const leading = (next.y - line.y) / line.height;
@@ -59,6 +59,31 @@ function wrapsTitle(line: Line, next: Line, body: number, titles: Set<string>) {
     /[a-z]{3}/iu.test(line.text) && (next.width < line.width * 0.8 || continuesSentence(next.text));
 }
 
+// A raised symbol can enlarge a numbered item's first line, sometimes
+// split into two native selections. The next line hangs under the text.
+function hangingItems(lines: Line[], body: number) {
+  const items = new Map<Line, Line['column']>();
+  if (!body) return items;
+  for (const [i, first] of lines.entries()) {
+    if (first.height <= body * 1.35 || !/^\d{1,3}[.)]\s/u.test(first.text) ||
+        first.width < body * 12 || !/[a-z]{3}/u.test(first.text)) continue;
+    let last = first;
+    const part = lines[i + 1];
+    if (part && part.column === first.column && Math.abs(part.y - first.y) < body * 0.3 &&
+        part.x >= first.x + first.width - 1 && part.x - first.x - first.width < body * 1.5 &&
+        continuesSentence(part.text)) last = part;
+    const next = lines[i + (last === first ? 1 : 2)];
+    if (!next || !endsMidSentence(last.text) || !continuesSentence(next.text) ||
+        next.x - first.x < body * 0.6 || next.x - first.x > body * 2.5 ||
+        next.x + next.width > last.x + last.width + body ||
+        next.y - first.y < body * 0.8 || next.y - first.y > body * 1.9 || next.height > body * 1.35) continue;
+    items.set(first, first.column);
+    items.set(last, first.column);
+    items.set(next, first.column);
+  }
+  return items;
+}
+
 // Raised text can extend a PDFKit selection upward without moving the
 // baseline. Much taller symbol boxes can enclose both neighbouring lines.
 // Check for a normal line advance at the bottom or centre of the box
@@ -68,9 +93,11 @@ function proseBounds(line: Line, before: Line | undefined, after: Line | undefin
   if (!body || line.height <= body * 1.35 || line.diagramCaption || CAPTION.test(line.text)) return line;
   // An inflated final fragment can be too short to establish a margin
   // or overlap its neighbour. An attested word still connects their lines.
-  if ((before && printedWrap(before, line, spellings)) || (after && printedWrap(line, after, spellings))) {
-    return { ...line, height: body };
+  if (after && printedWrap(line, after, spellings)) {
+    const y = after.y - line.y > body * 2.25 ? after.y - body : line.y;
+    return { ...line, y, height: body };
   }
+  if (before && printedWrap(before, line, spellings)) return { ...line, height: body };
   // Require word evidence as well. Display capitals and isolated formula
   // symbols also have large boxes on title pages and in equations.
   if (!/[a-z]{3}/u.test(line.text) || /^https?:\/\//iu.test(line.text)) return line;
@@ -119,20 +146,40 @@ function bodyMargins(lines: Line[], body: number) {
 
 // A short fragment beside an inset can be assigned a different column
 // from the wide line below. Require an overlapping, normally spaced pair
-// and the unbroken spelling elsewhere in the document.
+// with either spelling evidence or substantive prose at a shared margin.
 function printedWrap(a: Line, b: Line, spellings: Set<string>): boolean {
   if (a.page !== b.page || a.x + a.width <= b.x || b.x + b.width <= a.x) return false;
   const height = Math.min(a.height, b.height);
-  if (!height || b.y - a.y < height * 0.6 || b.y - a.y > height * 2) return false;
+  const advance = b.y - a.y;
+  if (!height || advance < height * 0.6) return false;
   const start = /(\p{L}{2,})[-‐]$/u.exec(a.text);
   const end = /^\p{Ll}\p{L}+/u.exec(b.text);
   if (!start || !end) return false;
   const left = spelling(start[1]), right = spelling(end[0]);
-  return spellings.has(left + right) || spellings.has(left + '-' + right);
+  const attested = spellings.has(left + right) || spellings.has(left + '-' + right);
+  if (advance > height * 2.25) {
+    // A large initial raises the top of the first box but leaves its
+    // lower edge near the next line. Some titles have two shallow boxes.
+    if (!attested || Math.abs(a.x - b.x) > height || a.width < height * 20) return false;
+    const lower = advance + b.height - a.height;
+    return a.height > b.height * 2 ? lower > 0 && lower < height * 1.7 :
+      Math.abs(a.height - b.height) < height * 0.1 && a.width > height * 40 && advance < height * 3;
+  }
+  if (attested) return true;
+  if (CAPTION.test(b.text)) return false;
+  if (Math.abs(a.x - b.x) > 1.6 * height && Math.abs(a.x + a.width - b.x - b.width) > height) return false;
+  if (/https?:\/\/\S+[-‐]$/iu.test(a.text) && /^\p{Ll}+\/\S/u.test(b.text)) return true;
+  const centers = advance + (b.height - a.height) / 2;
+  return centers > height * 0.7 && centers < height * 2 && left.length >= 4 && right.length >= 4 &&
+    Math.max(a.width, b.width) > height * 16 && /\b[a-z]{2,}\s+[a-z]{2,}\b/iu.test(a.text + ' ' + b.text);
 }
 
 function sameParagraph(a: ReadingLine, b: ReadingLine, spellings: Set<string>): boolean {
   if (b.titleContinuation || (a.byline && b.byline && a.page === b.page)) return true;
+  // A parenthesis can wrap at "(vege-" before "table 1, ...".
+  // Only override the caption when the PDF also spells the whole word.
+  if (a.role === 'paragraph' && b.role === 'other' && /^table\s*\d/u.test(b.text) &&
+      /\(\p{L}+[-‐]$/u.test(a.text) && printedWrap(a, b, spellings)) return true;
   if (a.role === 'heading' || b.role !== 'paragraph') return false;
   if (LIST.test(b.text) && !(/^[0-9]+\)/u.test(b.text) && a.text.lastIndexOf('(') > a.text.lastIndexOf(')'))) return false;
   const personalTitle = /\b(?:Mr|Mrs|Ms|Dr|Prof)\.$/u.test(a.text) && /^\p{Lu}\p{Ll}/u.test(b.text);
@@ -143,7 +190,7 @@ function sameParagraph(a: ReadingLine, b: ReadingLine, spellings: Set<string>): 
   const height = Math.max(a.height, b.height);
   const advance = b.y - a.y;
   const wordWrap = /\p{L}[-‐‑]$/u.test(a.text) || a.softBreak;
-  if (wordWrap && a.column !== b.column && printedWrap(a, b, spellings)) return true;
+  if (wordWrap && (a.column !== b.column || advance > height * 2) && printedWrap(a, b, spellings)) return true;
   if (height && advance >= height * 0.6 && midSentence && continuesSentence(b.text)) {
     // The centered last line of a quotation or caption can fall entirely
     // on one side of a detected gutter.
@@ -503,17 +550,22 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
     const margins = bodyMargins(ordered, body);
     placeCaptions(ordered, previous, pending?.ordered[0]);
     const numbered = numberedHeadings(ordered, titles);
+    const items = hangingItems(ordered, body);
     const destinations: Destination[] = [];
     let nextTitleLine: Line | undefined;
     for (const [index, original] of ordered.entries()) {
       const following = ordered[index + 1];
-      const line = proseBounds(original, previous?.page === page ? previous : undefined, following, body, spellings);
+      const item = items.get(original);
+      const line = item ? { ...original, column: item, height: body } :
+        proseBounds(original, previous?.page === page ? previous : undefined, following, body, spellings);
       // A drop capital encloses the next line vertically. Its bounding
       // box is neither a heading nor the line height for paragraph joins.
       const dropCap = following && body && line.height > body * 2 && line.column === following.column &&
         following.y > line.y && following.y < line.y + line.height && following.x > line.x &&
         Math.abs(line.x + line.width - following.x - following.width) < body;
-      const wrappedTitle = following && wrapsTitle(line, following, body, titles);
+      const after = ordered[index + 2];
+      const wrappedTitle = following && wrapsTitle(line, following, body, titles,
+        !!after && line.height > body * 1.35 && printedWrap(following, after, spellings));
       const inline = inlineTitle(headingText(line.text));
       const number = numbered.starts.get(original);
       const titleContinuation = numbered.continuations.has(original) || (!number && original === nextTitleLine);

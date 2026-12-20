@@ -18,6 +18,24 @@ function page(rows: Row[]): PdfPage {
 }
 
 describe('Inflated boxes at a printed word break (#645)', () => {
+  it('keeps an attested word beside a large initial on the same paragraph', () => {
+    const data = page([
+      ['After sunset the keeper lit the lamp of the light-', 126, 248, 348, 57],
+      ['house and turned to the sea.', 126, 296, 348, 12],
+      ['The lighthouse was ready.', 126, 309, 178, 12],
+      ['We headed home.', 126, 322, 98, 12],
+    ]);
+    expect(buildPdfLayout({ pages: [data], outline: [] }).blocks[0].text).toContain('lighthouse and');
+  });
+
+  it('recognizes compressed line heights across a wide wrapped heading (#649)', () => {
+    const data = page([
+      ['The history of the northern light-', 96, 306, 442, 6],
+      ['house and the lighthouse keeper', 96, 323, 199, 6],
+    ]);
+    expect(buildPdfLayout({ pages: [data], outline: [] }).blocks[0].text).toContain('lighthouse and');
+  });
+
   const body: Row[] = [
     ['The lighthouse stands on a reef.', 46, 100, 242, 8],
     ['The water was calm.', 46, 111, 130, 8],
@@ -44,6 +62,90 @@ describe('Inflated boxes at a printed word break (#645)', () => {
     const data = page([...body, ['The old light-', 46, 144, 242, 8], ['house rules', 46, 154, 80, 15]]);
     const layout = buildPdfLayout({ pages: [data], outline: [{ title: 'house rules', page: 0, depth: 0 }] });
     expect(layout.blocks.at(-1)).toMatchObject({ text: 'house rules', role: 'heading' });
+  });
+
+  it('keeps a numbered item with its hanging continuation despite the large type box', () => {
+    const data = page([...body,
+      ['5. Pour the clear liquid into the bottle and wait for the', 164, 172, 290, 19.7],
+      ['colour to change.', 177, 186, 91],
+      ['6. Close the bottle.', 164, 202, 132],
+    ]);
+    const layout = buildPdfLayout({ pages: [data], outline: [] });
+    expect(layout.blocks.at(-2)).toMatchObject({
+      role: 'paragraph', text: '5. Pour the clear liquid into the bottle and wait for the colour to change.',
+    });
+  });
+
+  it('keeps separate selections on the same printed baseline inside the list item', () => {
+    const data = page([...body,
+      ['1. Mix the grains and leave them to rest in the', 164, 172, 244, 18],
+      ['dry bowl', 418, 172, 35, 18],
+      ['overnight.', 177, 185, 100],
+      ['2. Stir the mixture until the grains are completely coated.', 164, 201, 290],
+    ]);
+    const layout = buildPdfLayout({ pages: [data], outline: [] });
+    expect(selectionOrder(layout.source)[0].slice(-4).map(r => r.start)).toEqual(data.lines.slice(-4).map(l => l.start));
+    expect(layout.blocks.at(-2)).toMatchObject({
+      role: 'paragraph', text: '1. Mix the grains and leave them to rest in the dry bowl overnight.',
+    });
+  });
+
+  it('does not join an actual numbered title to its lower-case subtitle', () => {
+    const data = page([...body, ['7. Winter days', 46, 170, 210, 17], ['a field diary', 56, 185, 80]]);
+    const layout = buildPdfLayout({ pages: [data], outline: [{ title: '7. Winter days', page: 0, depth: 0 }] });
+    expect(layout.blocks.at(-2)).toMatchObject({ role: 'heading', text: '7. Winter days' });
+  });
+
+  it('keeps two tall lines ending with a word break out of a display title', () => {
+    const data = page([...body,
+      ['They were still on the open sea when', 46, 156, 244, 13],
+      ['they caught sight of the distant light-', 46, 168, 182, 13],
+      ['house above the cliff.', 46, 181, 155, 9],
+    ]);
+    const layout = buildPdfLayout({ pages: [data], outline: [] });
+    expect(layout.blocks.at(-1)?.text).toContain('the distant lighthouse above');
+  });
+
+  it('uses aligned margins and regular center spacing for a single occurrence', () => {
+    const data = page([...body,
+      ['The sailors studied the distant coast through a tele-', 46, 162, 244, 12],
+      ['scope borrowed from the captain.', 46, 179, 134, 8],
+    ]);
+    const layout = buildPdfLayout({ pages: [data], outline: [] });
+    expect(layout.blocks.at(-1)?.text).toContain('telescope borrowed');
+  });
+
+  it('preserves an explicit path hyphen at an inflated URL wrap', () => {
+    const data = page([...body,
+      ['For the records visit https://example.org/old-', 46, 155, 244, 8],
+      ['bay/data.pdf today.', 54, 166, 152, 14],
+    ]);
+    const layout = buildPdfLayout({ pages: [data], outline: [] });
+    expect(layout.blocks.at(-1)?.text).toContain('https://example.org/old-bay/data.pdf');
+  });
+});
+
+describe('A word ending that resembles a table caption (#712)', () => {
+  it('continues the printed word inside a parenthesis', () => {
+    const data = page([
+      ['Each vegetable has a number.', 120, 400, 213],
+      ['We counted the samples (vege-', 120, 412, 213],
+      ['table 1, fruit 2).', 120, 424, 213],
+    ]);
+    const layout = buildPdfLayout({ pages: [data], outline: [] });
+    expect(layout.blocks.at(-1)?.text).toContain('(vegetable 1, fruit 2).');
+    expect(pdfPlan(layout, pdfRanges).chapters[0].texts.at(-1)).toBe('We counted the samples (vegetable 1, fruit 2).');
+  });
+
+  it('keeps an independent table caption', () => {
+    const data = page([
+      ['Each vegetable has a number.', 120, 400, 213],
+      ['We counted the samples (vege-', 120, 412, 213],
+      ['Table 1. Crops.', 120, 424, 213],
+    ]);
+    expect(buildPdfLayout({ pages: [data], outline: [] }).blocks.at(-1)).toMatchObject({
+      text: 'Table 1. Crops.', role: 'other',
+    });
   });
 });
 

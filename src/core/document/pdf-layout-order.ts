@@ -251,12 +251,16 @@ function threeColumns(lines: Line[], width: number, minimum = 3): number[] | und
   return cuts;
 }
 
-function adjacentFragments(a: Line, b: Line, width: number) {
+function adjacentFragments(a: Line, b: Line, width: number, next?: Line) {
   const height = Math.min(a.height, b.height);
   const gap = b.x - (a.x + a.width);
+  const hanging = next && /^\d{1,3}[.)]\s/u.test(a.text) && a.width > width * 0.35 &&
+    b.width < width * 0.1 && /^\p{Ll}/u.test(b.text) && /^\p{Ll}/u.test(next.text) &&
+    next.x > a.x && next.x - a.x < height * 1.5 && next.y - a.y > height * 0.5 && next.y - a.y < height * 1.5;
   // Cap the gap independently of height. An oversized line box can
   // otherwise bridge a real column gutter.
-  return a.column === b.column && gap >= -1 && gap <= Math.min(height / 2, width * 0.012) &&
+  const limit = hanging ? Math.min(height * 0.65, width * 0.025) : Math.min(height / 2, width * 0.012);
+  return a.column === b.column && gap >= -1 && gap <= limit &&
     Math.max(a.height, b.height) < height * 1.35 && Math.abs(middle(a) - middle(b)) < height * 0.4 &&
     /[a-z]{2}/i.test(a.text) && /[a-z]{2}/i.test(b.text);
 }
@@ -288,7 +292,7 @@ export function readingOrder(lines: Line[], width: number, table?: Set<Line>): L
     const start = i;
     const first = lines[i];
     while (i + 1 < lines.length && !table?.has(lines[i]) && !table?.has(lines[i + 1]) &&
-        adjacentFragments(lines[i], lines[i + 1], width)) i++;
+        adjacentFragments(lines[i], lines[i + 1], width, lines[i + 2])) i++;
     if (i === start) joined.push(first);
     else {
       const group = { ...first, width: lines[i].x + lines[i].width - first.x };

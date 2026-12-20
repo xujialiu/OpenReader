@@ -26,6 +26,48 @@ function chapter() {
 }
 
 describe('Numbered PDF headings beside indented prose (#642, #651)', () => {
+  it('keeps a wide decimal heading even when its text repeats the running head', () => {
+    const pages = [21, 22, 23].map(n => {
+      const p: PdfPage = { label: '', width: 531, height: 666, lines: [], text: '' };
+      function line(text: string, x: number, y: number, width: number, height: number) {
+        const start = p.text.length;
+        p.text += text + '\n';
+        p.lines.push({ x, y, width, height, start, end: start + text.length });
+      }
+      line(n + 'Chapter 3', 57, 25, 173, 11);
+      line('Weather over the ocean', 239, 25, 110, 11);
+      if (n === 21) {
+        line('3.2', 57, 51, 24, 14);
+        line('Weather over the ocean', 93, 51, 255, 14);
+      }
+      line('Storms are coming.', 93, 101, 135, 12);
+      return p;
+    });
+    const source = { pages, outline: [{ title: '3.2\tWeather over the ocean', page: 0, depth: 0 }] };
+    const layout = buildPdfLayout(source);
+    expect(selectionOrder(source).map(r => r.length)).toEqual([3, 1, 1]);
+    expect(layout.blocks[0]).toMatchObject({ role: 'heading', text: '3.2 Weather over the ocean' });
+  });
+
+  it('skips a publication footer with a page count and DOI but keeps a URL by itself', () => {
+    const data = chapter();
+    function line(text: string, x: number, y: number, width: number) {
+      const start = data.text.length;
+      data.text += text + '\n';
+      data.lines.push({ x, y, width, height: 7, start, end: start + text.length });
+      return start;
+    }
+    const url = line('www.example.org/start', 40, 652, 90);
+    const footer = line('Review 12.', 40, 681, 90);
+    line('www.example.org', 201, 681, 80);
+    line('1of2', 441, 681, 28);
+    line('https://doi.org/10.1000/example', 40, 691, 150);
+    const layout = buildPdfLayout({ pages: [data, chapter()], outline: [] });
+    expect(pdfHit(layout, 0, url)).not.toBeNull();
+    expect(pdfHit(layout, 0, footer)).toBeNull();
+    expect(selectionOrder(layout.source)[0].every(r => r.start < footer)).toBe(true);
+  });
+
   it('retains the first line below a running head and places each heading at its paragraph', () => {
     const data = chapter();
     const second = chapter();
