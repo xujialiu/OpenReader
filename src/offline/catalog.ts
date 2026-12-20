@@ -55,6 +55,7 @@ export interface PdfPreparation {
   sections: NarrationPlan['sections'];
   replacing: boolean;
   retired?: { taskDocument: string; ids: string[] };
+  current?(): boolean;
 }
 export interface AudioAddress {
   document: string;
@@ -476,6 +477,9 @@ export class OfflineCatalog {
     )
       throw new Error("Every prepared text must have one membership key.");
     await this.write(async (tx) => {
+      // Computing membership keys yields before this transaction. Removal
+      // can invalidate even a first extraction, which has no prior plan.
+      if (pdf?.current && !pdf.current()) return;
       // The hold and the new text MUST commit together. A kill here cannot leave
       // a resumed Download authorized to fetch the newly missing sentences.
       const checked = await tx.getAllAsync<{ voice: string; chapter: string }>(`

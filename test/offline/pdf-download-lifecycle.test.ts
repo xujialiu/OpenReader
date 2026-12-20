@@ -320,3 +320,76 @@ it('keeps saved coverage on the same child when its parent moves to the previous
   expect(await playback('We watch the sun set.')).toEqual(clip);
   expect(sent()).toEqual(['We watch the sun set.']);
 });
+
+it.each(['lookup', 'extraction', 'save'])(
+  'does not restore a removed Document when its first PDF plan finishes the %s (#675)', async phase => {
+    const gate = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    const hold = async () => { started.resolve(); await gate.promise; };
+    if (phase === 'lookup') {
+      vi.spyOn(host.repository!, 'plan').mockImplementationOnce(async () => { await hold(); return null; });
+    } else if (phase === 'extraction') {
+      host.load.mockImplementationOnce(async () => { await hold(); return outlined('Removed'); });
+    } else {
+      const save = store.catalog.saveSection.bind(store.catalog);
+      vi.spyOn(store.catalog, 'saveSection').mockImplementationOnce(async (...args) => { await hold(); return save(...args); });
+    }
+    runtime.nameDocuments([{ id, title: 'Journey', format: 'pdf' }]);
+    runtime.requestPlan(id, 'Journey');
+    await started.promise;
+    await runtime.removeDownloads(id);
+    runtime.nameDocuments([]);
+    gate.resolve();
+    await setImmediate();
+    expect(runtime.planOf(id)).toBeNull();
+    expect(runtime.indexingState(id)).toBeUndefined();
+    await restart();
+    expect(await host.repository!.plan(id)).toBeNull();
+    expect(await store.catalog.preparedChapters()).toEqual([]);
+    expect(sent()).toEqual([]);
+  },
+);
+
+it('keeps a fresh request after Delete all audio independent of an outstanding Recheck (#675)', async () => {
+  await open();
+  await store.catalog.recordSegmentation(0);
+  await restart();
+  runtime.nameDocuments([{ id, title: 'Journey', format: 'pdf' }]);
+  const earlier = Promise.withResolvers<void>();
+  const later = Promise.withResolvers<void>();
+  host.load.mockImplementationOnce(async () => { await earlier.promise; return outlined('Old'); })
+    .mockImplementationOnce(async () => { await later.promise; return outlined('New'); });
+  runtime.requestPlan(id, 'Journey');
+  await until(() => expect(host.load).toHaveBeenCalledTimes(2));
+  await runtime.removeDownloads(id);
+  runtime.requestPlan(id, 'Journey');
+  await setImmediate();
+  earlier.resolve();
+  await setImmediate();
+  expect(runtime.indexingState(id)?.state).toBe('preparing');
+  expect(runtime.planOf(id)).toBeNull();
+  later.resolve();
+  await until(() => expect(runtime.indexingState(id)).toBeUndefined());
+  expect(runtime.planOf(id)?.chapters[0].title).toBe('New');
+  expect((await host.repository!.chapter(id, 'pdf:h0'))?.texts).toEqual(['New']);
+  expect(sent()).toEqual([]);
+});
+
+it('still publishes an unrelated PDF while removing the first pending plan (#675)', async () => {
+  const other = 'sha256:' + 'd'.repeat(64);
+  const gate = Promise.withResolvers<void>();
+  host.load.mockImplementation(async document => {
+    await gate.promise;
+    return outlined(document === id ? 'Removed' : 'Retained');
+  });
+  runtime.nameDocuments([id, other].map(id => ({ id, title: 'Journey', format: 'pdf' })));
+  runtime.requestPlan(id, 'Journey');
+  await until(() => expect(host.load).toHaveBeenCalledOnce());
+  runtime.requestPlan(other, 'Journey');
+  await until(() => expect(host.load).toHaveBeenCalledTimes(2));
+  await runtime.removeDownloads(id);
+  gate.resolve();
+  await until(() => expect(runtime.planOf(other)?.chapters[0].title).toBe('Retained'));
+  expect(await host.repository!.plan(id)).toBeNull();
+  expect(sent()).toEqual([]);
+});
