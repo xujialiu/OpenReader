@@ -93,6 +93,7 @@ export function spokenLine(line: Line, data: PdfPage, references: number): Spoke
 
 const PAGE_NUMBER = /^(?:[-–—·]\s*)?(?:(?:page|p\.)\s*)?(?:\d{1,5}|x{0,3}(?:ix|iv|v?i{1,3}|v)|x{1,3})(?:\s*(?:\/|of)\s*\d+)?(?:\s*[-–—·])?$/iu;
 const SECTION = /^(?:part|chapter|section|appendix|book|volume)\s+\S+$/iu;
+const PREPRINT = /^arXiv:\d{4}\.\d{4,5}(?:v\d+)?\s+\[[\w.-]+\]\s+\d{1,2}\s+[a-z]{3}\s+\d{4}$/iu;
 
 function margin(line: PdfLine, page: PdfPage) {
   if (!line.height || !page.height) return;
@@ -234,6 +235,7 @@ export function runningMargins(source: PdfSource) {
         line.x > page.width * 0.95) && /^[\d\p{P}]+$/u.test(line.text)) return true;
     const edge = margin(line, page);
     if (line.marginHeading !== undefined || titles.has(line.text.toLowerCase())) return false;
+    if (edge === 'side' && line.page === 0 && PREPRINT.test(line.text)) return true;
     if (running.get(line.page)?.has(line.start)) return true;
     if (!edge || body.get(line.page)?.has(line.start)) return false;
     if (PAGE_NUMBER.test(line.text) || /^\|\s*\d+\s*of\s*\d+$/iu.test(line.text) ||
