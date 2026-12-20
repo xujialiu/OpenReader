@@ -15,9 +15,11 @@ export async function readPdfPlan(id: DocumentId): Promise<NarrationPlan> {
   return pdfPlan(await loadPdf(id), pdfRanges);
 }
 
-function chapter(fragment: string, title: string, parents: string[] = []): Chapter {
+type Ancestor = { id: string; depth: number };
+
+function chapter(fragment: string, title: string, parents: Ancestor[] = []): Chapter {
   return {
-    id: `pdf:${fragment || 'front'}`, title, depth: parents.length, parent: parents.at(-1) ?? null,
+    id: `pdf:${fragment || 'front'}`, title, depth: parents.length, parent: parents.at(-1)?.id ?? null,
     section: 0, fragment, texts: [], prepared: true,
   };
 }
@@ -53,17 +55,19 @@ export function retainPdfChapterIds(previous: NarrationPlan, next: NarrationPlan
 }
 
 function contents(layout: PdfLayout) {
-  const parents: string[] = [];
+  const parents: Ancestor[] = [];
   const entries: { block: number; page: number; row: Chapter }[] = [];
   layout.source.outline.forEach(({ title, page, depth }, i) => {
-    parents.length = Math.min(parents.length, depth);
+    // Source levels can be missing or silent. Two siblings still have
+    // equal source depth even when their surviving parent is higher up.
+    while (parents.length && parents[parents.length - 1].depth >= depth) parents.pop();
     const fragment = `h${i}`;
     if (layout.silentHeadings?.has(fragment)) return;
     const block = layout.anchors.get(fragment);
     if (!title.trim() || !layout.source.pages[page] || block === undefined || !layout.blocks[block]) return;
     const row = chapter(fragment, title.trim(), parents);
     entries.push({ block, page, row });
-    parents.push(row.id);
+    parents.push({ id: row.id, depth });
   });
   return entries;
 }
