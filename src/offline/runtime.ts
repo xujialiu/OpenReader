@@ -45,7 +45,7 @@ import {
   type NarrationPlan,
   type OfflineVoice,
 } from "./model";
-import { readPdfPlan, retainPdfChapterIds } from './pdf-plan';
+import { readPdfPlan } from './pdf-plan';
 import { createScheduler, PreparationInterrupted } from "./scheduler";
 import { chaptersBySection, remapTask, retirePdfChapters, sameSpine, sectionOnly } from './plan-upgrade';
 import type { CommitRemoval, OfflineRepository } from './repository';
@@ -1385,9 +1385,9 @@ export async function enqueue(
     await refreshRecheckHolds(document);
   }
   if (task) {
-    // A paused Download holds every unfinished chapter (#56). A chapter
-    // complete when it paused may now need different Speech Text (#530).
-    if (task.state === 'paused') pausing.pauseAll(task);
+    // Adding a selection must not resume a blocked or paused Download
+    // (#711), even if a previously complete chapter now needs speech (#530).
+    if (task.state === 'paused' || task.state === 'blocked') pausing.pauseAll(task);
     selectChapters(task, chapters);
     task.paused = task.paused?.filter((id) => !chapters.includes(id));
     task.failed = task.failed.filter((id) => !chapters.includes(id));
@@ -1615,9 +1615,8 @@ function preparePdf(document: string, previous?: NarrationPlan): Promise<Narrati
     const id = asDocumentId(document);
     if (!id) throw new Error('Invalid document identity.');
     const repository = await offlineRepository();
-    const next = await readPdfPlan(id);
+    const next = await readPdfPlan(id, previous);
     if (!currentJob() || (previous && !foreground)) throw new PreparationInterrupted();
-    if (previous) retainPdfChapterIds(previous, next);
     const current = settings;
     const kept = new Set(next.chapters.map(c => c.id));
     const ids = previous?.chapters.map(c => c.id).filter(id => !kept.has(id));
