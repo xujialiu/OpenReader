@@ -197,6 +197,39 @@ it('passes original slices of edited and restored PDF marks to Share and rejects
   expect(readHighlights(id)).toEqual(marks);
 });
 
+it('keeps an older Note spanning direct and newly recovered Form text in the Reader and Share (#720)', async () => {
+  const page = sheet(['Clearwintersky.', 'Cloudsmoveeast.']);
+  const gaps = [5, 11, 22, 26].map(at => ({ at, text: ' ' }));
+  const book = buildPdfLayout({ outline: [], pages: [{ ...page, insertions: gaps }] });
+  const [ranges] = selectionOrder(book.source);
+  const prior = buildPdfLayout({ outline: [], pages: [{ ...page, insertions: gaps.slice(0, 2) }] });
+  const earlier = passageFor(prior, ranges)!;
+  expect(earlier.text).toBe('Clear winter sky.\nCloudsmoveeast.');
+  const document = 'older-gaps';
+  const id = saveHighlight(document, earlier, 'Page 1', 'pdf-page-0');
+  saveHighlightNote(document, id, 'Weather.', 1);
+  const marks = readHighlights(document);
+  const reader = new PdfReader();
+  const commands: { kind: string; marks?: { id: number }[] }[] = [];
+  reader.attach({ command: async json => { commands.push(JSON.parse(json)); } }, book, 0,
+    () => {}, () => {}, () => {}, error => { throw new Error(error); });
+  reader.send({ kind: 'savedHighlights', marks: marks.map(highlightPaintMark) });
+  expect(commands.at(-1)).toMatchObject({ kind: 'marks', marks: [{ id, hasNote: true, ranges }] });
+  reader.detach();
+  for (const range of ranges) {
+    const overlap = passageFor(book, [{ ...range, start: range.start + 2, end: range.end - 1 }])!;
+    const joined = measurePdfHighlight(book, overlap, marks.map(highlightPaintMark));
+    expect(joined?.passage.text).toBe('Clear winter sky.\nClouds move east.');
+  }
+  native.extract.mockResolvedValue(JSON.stringify(book.source));
+  native.annotate.mockClear();
+  await exportPdf('original.pdf', 'copy.pdf', marks);
+  expect(JSON.parse(native.annotate.mock.calls[0][2])).toMatchObject([{ ranges, text: page.text, note: 'Weather.' }]);
+  await expect(exportPdf('original.pdf', 'copy.pdf', [{ ...marks[0], text: earlier.text.replace('east', 'west') }]))
+    .rejects.toThrow('could not be located');
+  expect(native.annotate).toHaveBeenCalledOnce();
+});
+
 it('keeps the moving mark and its Note, and rejects an old handle measurement after removal (#705)', () => {
   const id = 'paper-move';
   const moving = saveHighlight(id, at(order[1]), 'Page 1', 'pdf-page-0', 'purple');

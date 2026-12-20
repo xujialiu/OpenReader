@@ -44,36 +44,70 @@ export function selectionRanges(locator: string): PdfRange[] {
 }
 
 export function selectionText(source: PdfSource, ranges: readonly PdfRange[], original = false): string {
-  return excerpt(source, ranges, original ? 'original' : 'printed');
+  const parts = excerpt(source, ranges, original ? 'original' : 'printed');
+  return parts ? parts.map(part => part.text).join('').trim() : '';
 }
 
-function excerpt(source: PdfSource, ranges: readonly PdfRange[], mode: 'original' | 'printed' | 'legacy'): string {
-  const lines: string[] = [];
-  for (const { page, start, end } of ranges) {
+function excerpt(source: PdfSource, ranges: readonly PdfRange[], mode: 'original' | 'printed' | 'legacy') {
+  const parts: { text: string; inserted?: boolean }[] = [];
+  for (const [i, { page, start, end }] of ranges.entries()) {
     const sheet = source.pages[page];
-    if (!sheet) return '';
+    if (!sheet) return null;
     // Some PDFs supply a blank for a printed ligature. The verified
     // replacement has the same length, but Share still sees PDFKit's text.
     const text = mode === 'printed' ? sheet.text : sheet.originalText ?? sheet.text;
-    if (!text || start < 0 || start >= end || end > text.length) return '';
-    let part = text.slice(start, end);
+    if (!text || start < 0 || start >= end || end > text.length) return null;
+    if (i) parts.push({ text: '\n' });
+    let cursor = start;
     if (mode !== 'original') {
-      for (const { at, text: extra } of (sheet.insertions ?? []).slice().reverse()) {
-        if (at > start && at < end) part = part.slice(0, at - start) + extra + part.slice(at - start);
+      for (const { at, text: extra } of sheet.insertions ?? []) {
+        if (at <= start) continue;
+        if (at > end) break;
         // A recovered double letter and the following word break can
         // share one offset. Only the letter belongs to the first word.
-        if (mode === 'printed' && at === end && extra.endsWith(' ')) part += extra.trimEnd();
+        const addition = at < end ? extra : extra.endsWith(' ') ? extra.trimEnd() : '';
+        if (!addition) continue;
+        parts.push({ text: text.slice(cursor, at) }, { text: addition, inserted: true });
+        cursor = at;
       }
     }
-    lines.push(part);
+    parts.push({ text: text.slice(cursor, end) });
   }
-  return lines.join('\n').trim();
+  return parts;
 }
 
-// Earlier marks stored the raw slice or just its interior insertions.
 export function matchesSelection(source: PdfSource, ranges: readonly PdfRange[], text: string) {
-  return selectionText(source, ranges) === text || selectionText(source, ranges, true) === text ||
-    excerpt(source, ranges, 'legacy') === text;
+  if (!text || text.trim() !== text) return false;
+  if (selectionText(source, ranges) === text || selectionText(source, ranges, true) === text) return true;
+  if (!ranges.some(r => source.pages[r.page]?.insertions?.length)) return false;
+  if (matchesEarlier(excerpt(source, ranges, 'legacy'), text)) return true;
+  return ranges.some(r => source.pages[r.page]?.originalText) && matchesEarlier(excerpt(source, ranges, 'printed'), text);
+}
+
+// An earlier extractor can have recovered only some of the gaps and
+// repeated letters (#720). Every original slice and line break is required.
+// Keep distinct candidate offsets instead of enumerating insertion subsets.
+function matchesEarlier(parts: ReturnType<typeof excerpt>, text: string) {
+  if (!parts) return false;
+  let offsets = new Set([0]);
+  for (const part of parts) {
+    if (part.inserted) {
+      for (const glyph of part.text) {
+        for (const at of [...offsets]) if (text.startsWith(glyph, at)) offsets.add(at + glyph.length);
+      }
+      continue;
+    }
+    const next = new Set<number>();
+    for (const at of offsets) {
+      // selectionText trims only the two outer edges of the entire excerpt.
+      let required = at === 0 ? part.text.trimStart() : part.text;
+      if (at + required.length > text.length) required = required.trimEnd();
+      if (text.startsWith(required, at)) next.add(at + required.length);
+    }
+    if (!next.size) return false;
+    offsets = next;
+  }
+  return offsets.has(text.length);
 }
 
 /** Physical position within a page, including passages outside speech.
