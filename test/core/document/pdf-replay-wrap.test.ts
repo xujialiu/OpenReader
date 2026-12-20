@@ -18,6 +18,24 @@ function page(rows: Row[]): PdfPage {
 }
 
 describe('Inflated boxes at a printed word break (#645)', () => {
+  it('keeps an attested word beside a large initial on the same paragraph', () => {
+    const data = page([
+      ['After sunset the keeper lit the lamp of the light-', 126, 248, 348, 57],
+      ['house and turned to the sea.', 126, 296, 348, 12],
+      ['The lighthouse was ready.', 126, 309, 178, 12],
+      ['We headed home.', 126, 322, 98, 12],
+    ]);
+    expect(buildPdfLayout({ pages: [data], outline: [] }).blocks[0].text).toContain('lighthouse and');
+  });
+
+  it('recognizes compressed line heights across a wide wrapped heading (#649)', () => {
+    const data = page([
+      ['The history of the northern light-', 96, 306, 442, 6],
+      ['house and the lighthouse keeper', 96, 323, 199, 6],
+    ]);
+    expect(buildPdfLayout({ pages: [data], outline: [] }).blocks[0].text).toContain('lighthouse and');
+  });
+
   const body: Row[] = [
     ['The lighthouse stands on a reef.', 46, 100, 242, 8],
     ['The water was calm.', 46, 111, 130, 8],

@@ -93,9 +93,11 @@ function proseBounds(line: Line, before: Line | undefined, after: Line | undefin
   if (!body || line.height <= body * 1.35 || line.diagramCaption || CAPTION.test(line.text)) return line;
   // An inflated final fragment can be too short to establish a margin
   // or overlap its neighbour. An attested word still connects their lines.
-  if ((before && printedWrap(before, line, spellings)) || (after && printedWrap(line, after, spellings))) {
-    return { ...line, height: body };
+  if (after && printedWrap(line, after, spellings)) {
+    const y = after.y - line.y > body * 2.25 ? after.y - body : line.y;
+    return { ...line, y, height: body };
   }
+  if (before && printedWrap(before, line, spellings)) return { ...line, height: body };
   // Require word evidence as well. Display capitals and isolated formula
   // symbols also have large boxes on title pages and in equations.
   if (!/[a-z]{3}/u.test(line.text) || /^https?:\/\//iu.test(line.text)) return line;
@@ -149,12 +151,21 @@ function printedWrap(a: Line, b: Line, spellings: Set<string>): boolean {
   if (a.page !== b.page || a.x + a.width <= b.x || b.x + b.width <= a.x) return false;
   const height = Math.min(a.height, b.height);
   const advance = b.y - a.y;
-  if (!height || advance < height * 0.6 || advance > height * 2.25) return false;
+  if (!height || advance < height * 0.6) return false;
   const start = /(\p{L}{2,})[-‐]$/u.exec(a.text);
   const end = /^\p{Ll}\p{L}+/u.exec(b.text);
   if (!start || !end) return false;
   const left = spelling(start[1]), right = spelling(end[0]);
-  if (spellings.has(left + right) || spellings.has(left + '-' + right)) return true;
+  const attested = spellings.has(left + right) || spellings.has(left + '-' + right);
+  if (advance > height * 2.25) {
+    // A large initial raises the top of the first box but leaves its
+    // lower edge near the next line. Some titles have two shallow boxes.
+    if (!attested || Math.abs(a.x - b.x) > height || a.width < height * 20) return false;
+    const lower = advance + b.height - a.height;
+    return a.height > b.height * 2 ? lower > 0 && lower < height * 1.7 :
+      Math.abs(a.height - b.height) < height * 0.1 && a.width > height * 40 && advance < height * 3;
+  }
+  if (attested) return true;
   if (CAPTION.test(b.text)) return false;
   if (Math.abs(a.x - b.x) > 1.6 * height && Math.abs(a.x + a.width - b.x - b.width) > height) return false;
   if (/https?:\/\/\S+[-‐]$/iu.test(a.text) && /^\p{Ll}+\/\S/u.test(b.text)) return true;
@@ -179,7 +190,7 @@ function sameParagraph(a: ReadingLine, b: ReadingLine, spellings: Set<string>): 
   const height = Math.max(a.height, b.height);
   const advance = b.y - a.y;
   const wordWrap = /\p{L}[-‐‑]$/u.test(a.text) || a.softBreak;
-  if (wordWrap && a.column !== b.column && printedWrap(a, b, spellings)) return true;
+  if (wordWrap && (a.column !== b.column || advance > height * 2) && printedWrap(a, b, spellings)) return true;
   if (height && advance >= height * 0.6 && midSentence && continuesSentence(b.text)) {
     // The centered last line of a quotation or caption can fall entirely
     // on one side of a detected gutter.
