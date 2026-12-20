@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { pdfNavigation } from '../../../src/app/pdf-navigation';
 import type { PdfSource } from '../../../src/core/document/pdf';
-import { buildPdfLayout, pdfRanges } from '../../../src/core/document/pdf-layout';
+import { buildPdfLayout, pdfHit, pdfRanges } from '../../../src/core/document/pdf-layout';
+import { ligaturePdf } from './pdf-ligature-fixture';
 import { selectionOrder, selectionText } from '../../../src/core/document/pdf-passage';
 import { pdfPlan } from '../../../src/offline/pdf-plan';
 
@@ -411,5 +412,69 @@ if CommandLine.arguments.count > 2 {
     expect(pdfPlan(layout, pdfRanges).chapters.map(c => c.texts)).toEqual([[], ['Visible example.']]);
     expect(clipped).toMatchObject({ allTextClipped: true });
     expect(buildPdfLayout(source).blocks).toEqual([]);
+  });
+
+  it('aligns a proven ligature to its single original blank for Reading and Download (#696)', () => {
+    function fixture(options?: Parameters<typeof ligaturePdf>[0]) {
+      writeFileSync(join(tmp, 'test.pdf'), ligaturePdf(options));
+      return extract();
+    }
+    const source = fixture();
+    const page = source.pages[0];
+    expect(page.text).toBe('A proﬁle is printed.');
+    expect(page.originalText).toBe('A pro le is printed.');
+    expect(page.text.length).toBe(page.originalText!.length);
+    const layout = buildPdfLayout(source);
+    expect(layout.blocks[0].text).toBe(page.text);
+    expect(pdfHit(layout, 0, 5)).toEqual({ block: 0, offset: 5 });
+    expect(pdfRanges(layout, 0, 5, 6)).toEqual([{ page: 0, start: 5, end: 6 }]);
+    expect(pdfRanges(layout, 0, 6, 8)).toEqual([{ page: 0, start: 6, end: 8 }]);
+    expect(selectionText(source, [{ page: 0, start: 2, end: 8 }])).toBe('proﬁle');
+    expect(pdfPlan(layout, pdfRanges).chapters[0].texts).toEqual([page.text]);
+    const repeated = fixture({ body:
+      'BT /F 10 Tf 70 160 Td (A pro) Tj /G 10 Tf 30 0 Td (\\001) Tj /F 10 Tf 6 0 Td (le is printed.) Tj ET ' +
+      'BT /F 10 Tf 70 120 Td (A pro le is printed.) Tj ET' });
+    expect(repeated.pages[0].text).toBe('A proﬁle is printed.\nA pro le is printed.');
+
+    for (const options of [
+      { unicode: '0020' }, { unicode: 'FB02' }, { glyph: 'space' },
+      { body: 'BT /F 10 Tf 70 160 Td (A pro le is printed.) Tj /G 10 Tf 30 -80 Td (\\001) Tj ET' },
+      { body: 'BT /F 10 Tf 70 160 Td (A pro le is printed.) Tj ET' },
+    ]) {
+      expect(fixture(options).pages[0].originalText).toBeUndefined();
+    }
+  });
+
+  it('measures displayed text direction independently of page rotation and source order (#697)', () => {
+    function extractTurned(rotation: number, content: string, landscape = false) {
+      const box = landscape ? '620 420' : '420 620';
+      writePdf([
+        '<< /Type /Catalog /Pages 2 0 R >>',
+        '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+        '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 640 640] /CropBox [20 20 ' + box + '] ' +
+          '/Rotate ' + rotation + ' /Resources << ' + fonts + ' >> /Contents 5 0 R >>',
+        face, stream(content),
+      ]);
+      return extract().pages[0];
+    }
+    const normal = 'BT /F 12 Tf 60 220 Td (The second line ends here.) Tj ' +
+      '0 24 Td (The first line is longer than the second.) Tj ET';
+    const turned = 'BT /F 12 Tf 0 1 -1 0 340 80 Tm (Vertical sample text.) Tj ' +
+      '0 -24 Td (Another printed line.) Tj ET';
+    for (const angle of [0, 90, 180, 270]) {
+      const page = extractTurned(angle, normal);
+      expect(page.textRotation).toBe(angle || undefined);
+      expect(page.lines).toHaveLength(2);
+      expect(page.lines.map(l => page.text.slice(l.start, l.end)).sort()).toEqual([
+        'The first line is longer than the second.', 'The second line ends here.',
+      ]);
+      const sideways = angle === 90 || angle === 270;
+      expect([page.width, page.height]).toEqual(sideways ? [600, 400] : [400, 600]);
+      expect(page.lines.every(l => l.height > l.width)).toBe(sideways);
+    }
+    expect(extractTurned(90, turned).textRotation).toBeUndefined();
+    expect(extractTurned(0, turned).textRotation).toBe(270);
+    expect(extractTurned(0, normal, true).textRotation).toBeUndefined();
+    expect(extractTurned(90, normal + ' ' + turned).textRotation).toBeUndefined();
   });
 });

@@ -23,6 +23,8 @@ final class PdfSpacing {
   struct Analysis {
     let insertions: [PdfInsertion]?
     let origins: [Origin]
+    /// One-for-one spelling corrections in the original UTF-16 coordinates.
+    let alignedText: String?
   }
 
   private struct TextState {
@@ -39,6 +41,8 @@ final class PdfSpacing {
   private var saved: [TextState] = []
   private var excessSaves = 0
   private var encodings: [String: [UInt8: String]] = [:]
+  private var ligatureMaps: [String: [UInt8: String]] = [:]
+  private var replacements: [Int: String] = [:]
   private typealias Matrix = (x: CGFloat, y: CGFloat, scale: CGFloat, vertical: CGFloat)
   private var lineMatrix: Matrix?
   private var matrix: Matrix?
@@ -196,8 +200,13 @@ final class PdfSpacing {
       // page of a book. Its clip cannot hide text inside the crop box.
       return !clip.contains(origin.point) && !clip.contains(page.bounds(for: .cropBox))
     }
+    let aligned = state.replacements.isEmpty ? nil : NSMutableString(string: text)
+    for (offset, glyph) in state.replacements {
+      aligned?.replaceCharacters(in: NSRange(location: offset, length: 1), with: glyph)
+    }
     return Analysis(insertions: insertions.isEmpty ? nil : insertions,
-                    origins: clipped && state.origins.count < 8192 ? state.origins : [])
+                    origins: clipped && state.origins.count < 8192 ? state.origins : [],
+                    alignedText: aligned as String?)
   }
 
   private func scan() -> Bool {
@@ -316,6 +325,56 @@ final class PdfSpacing {
   ]
   private static let ligatures = ["ff": "ﬀ", "fi": "ﬁ", "fl": "ﬂ", "ffi": "ﬃ", "ffl": "ﬄ"]
 
+  // Accept only a small, explicit one-byte bfchar map. Encoding alone
+  // cannot disambiguate a glyph from a real space. Do not interpret
+  // inherited maps, ranges or multi-unit replacements.
+  private func unicodeLigatures(_ font: String) -> [UInt8: String] {
+    if let cached = ligatureMaps[font] { return cached }
+    ligatureMaps[font] = [:]
+    var mapping: CGPDFStreamRef?
+    var inherited: CGPDFObjectRef?
+    var format = CGPDFDataFormat.raw
+    guard let face, CGPDFDictionaryGetStream(face, "ToUnicode", &mapping), let mapping,
+          let dict = CGPDFStreamGetDictionary(mapping),
+          !CGPDFDictionaryGetObject(dict, "UseCMap", &inherited),
+          let data = CGPDFStreamCopyData(mapping, &format) as Data?, format == .raw, data.count <= 8192,
+          let map = String(data: data, encoding: .ascii),
+          !map.contains("usecmap"), !map.contains("beginbfrange") else { return [:] }
+    let tokens = map.replacingOccurrences(of: "><", with: "> <").split(whereSeparator: \.isWhitespace)
+    guard let begin = tokens.firstIndex(of: "beginbfchar"), begin > 0,
+          begin == tokens.lastIndex(of: "beginbfchar"), let count = Int(tokens[begin - 1]),
+          (1...64).contains(count), tokens.firstIndex(of: "endbfchar") == begin + count * 2 + 1
+    else { return [:] }
+    var result: [UInt8: String] = [:]
+    var seen = Set<UInt8>()
+    for i in 0..<count {
+      let key = tokens[begin + 1 + 2 * i], value = tokens[begin + 2 + 2 * i]
+      guard key.count == 4, key.first == "<", key.last == ">",
+            let byte = UInt8(key.dropFirst().dropLast(), radix: 16), seen.insert(byte).inserted else { return [:] }
+      if value.uppercased() == "<FB01>" { result[byte] = "ﬁ" }
+      if value.uppercased() == "<FB02>" { result[byte] = "ﬂ" }
+    }
+    ligatureMaps[font] = result
+    return result
+  }
+
+  private static let innerSpace = try! NSRegularExpression(pattern: #"(?<=[A-Za-z]) (?=[A-Za-z])"#)
+
+  private func inspectLigature(_ byte: UInt8, at matrix: Matrix, transform: CGAffineTransform) {
+    guard let font = style.font, let name = differences[byte], let glyph = Self.ligatures[name],
+          unicodeLigatures(font)[byte] == glyph, let width = advance([byte], adjustment: 0) else { return }
+    let em = matrix.scale * style.size
+    let point = CGPoint(x: matrix.x + width * em / 2, y: matrix.y + em / 4).applying(transform)
+    guard let line = page.selectionForLine(at: point), line.numberOfTextRanges(on: page) == 1 else { return }
+    let range = NSIntersectionRange(line.range(at: 0, on: page), NSRange(location: 0, length: text.length))
+    guard range.length > 0, range.length <= 512 else { return }
+    let matches = Self.innerSpace.matches(in: text as String, range: range).filter {
+      located($0.range, left: matrix.x, right: matrix.x + width * em, baseline: matrix.y, em: em)
+    }
+    guard matches.count == 1, let offset = matches.first?.range.location else { return }
+    replacements[offset] = glyph
+  }
+
   private static func pattern(for glyph: String) -> String {
     if let ligature = ligatures[glyph] { return "(?:" + glyph + "|" + ligature + ")" }
     return NSRegularExpression.escapedPattern(for: glyph)
@@ -428,6 +487,10 @@ final class PdfSpacing {
     let size = style.size
     if let matrix, let transform = style.transform, size > 0, !bytes.isEmpty, origins.count < 8192 {
       let point = CGPoint(x: matrix.x, y: matrix.y).applying(transform)
+      if depth == 0, bytes.count == 1, bytes[0] < 32, style.horizontalScale == 100,
+         style.spacing == 0, adjustment == 0, matrix.scale == matrix.vertical {
+        inspectLigature(bytes[0], at: matrix, transform: transform)
+      }
       var origin = Origin(point: point, size: size * matrix.vertical * transform.d, clip: clip)
       if let clip, !clip.contains(point) {
         let run = bytes.prefix(firstColumn ?? bytes.count)
