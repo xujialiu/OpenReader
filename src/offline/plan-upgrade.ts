@@ -1,4 +1,5 @@
 import type { SqlSession } from './catalog';
+import { finishSelection } from './completion';
 import type { Chapter, DownloadTask, NarrationPlan } from './model';
 
 export function sectionOnly(plan: NarrationPlan): boolean {
@@ -21,6 +22,16 @@ export function remapTask(task: DownloadTask, chapters: Replacements): void {
   if (task.paused) task.paused = expand(task.paused);
   if (task.recheckHeld) task.recheckHeld = expand(task.recheckHeld);
   if (task.writing) task.writing = expand(task.writing);
+}
+
+/** A destination excluded from PDF speech no longer has a Download row.
+ * Drop its selection without granting permission to either adjacent row. */
+export function retirePdfChapters(tasks: DownloadTask[], document: string, removed: string[]) {
+  const replacements: Replacements = new Map(removed.map(id => [id, []]));
+  for (const task of tasks) if (task.document === document) {
+    remapTask(task, replacements);
+    if (!task.chapters.length) finishSelection(task);
+  }
 }
 
 interface Slice { start: number; texts: string[]; title: string }

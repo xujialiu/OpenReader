@@ -47,7 +47,7 @@ import {
 } from "./model";
 import { readPdfPlan } from './pdf-plan';
 import { createScheduler, PreparationInterrupted } from "./scheduler";
-import { chaptersBySection, remapTask, sameSpine, sectionOnly } from './plan-upgrade';
+import { chaptersBySection, remapTask, retirePdfChapters, sameSpine, sectionOnly } from './plan-upgrade';
 import type { CommitRemoval, OfflineRepository } from './repository';
 import * as pausing from "./pausing";
 import { finishSelection, selectionComplete } from './completion';
@@ -720,6 +720,9 @@ const scheduler = createScheduler({
     ),
   prepare: async (task, chapter) => {
     await prepareChapter(task.document, chapter, task);
+    // Rechecking a PDF can retire this destination. The scheduler tests
+    // membership again before loading any text.
+    if (!task.chapters.includes(chapter.id)) return chapter;
     return planOf(task.document)!.chapters.find((c) => c.id === chapter.id)!;
   },
   fetch: async (task, text, chapter) => {
@@ -1605,8 +1608,18 @@ function preparePdf(document: string, previous?: NarrationPlan): Promise<Narrati
     const next = await readPdfPlan(id);
     if (previous && !foreground) throw new PreparationInterrupted();
     const current = settings;
-    await repository.saveSection(document, 0, next.chapters, text => audioKey(downloadSpeech(text, current)),
-      { sections: next.sections, replacing: !!previous });
+    const kept = new Set(next.chapters.map(c => c.id));
+    const ids = previous?.chapters.map(c => c.id).filter(id => !kept.has(id));
+    const retired = ids?.length ? { taskDocument: document, ids } : undefined;
+    const save = () => repository.saveSection(document, 0, next.chapters, text => audioKey(downloadSpeech(text, current)),
+      { sections: next.sections, replacing: !!previous, retired });
+    if (retired) {
+      // No task save may reintroduce the old IDs after the layout commits.
+      await withTaskState(async () => {
+        await save();
+        retirePdfChapters(tasks, document, retired.ids);
+      });
+    } else await save();
     if (speechKeying(settings) !== speechKeying(current)) void ensureSpeechKeys(true);
     await refreshRecheckHolds(document);
     const plan = await repository.plan(document);

@@ -195,3 +195,59 @@ it.each([false, true])('discards a late reply with no retained owner, unrelated 
   expect(disk.size).toBe(0);
   expect(await store.catalog.pendingWrites()).toEqual([]);
 });
+
+function outlined(...titles: string[]) {
+  return buildPdfLayout({
+    outline: titles.map((title, page) => ({ title, page, depth: 0 })),
+    pages: pages(...titles),
+  });
+}
+
+it('retires a now-silent destination without blocking later selected chapters on restart (#669)', async () => {
+  // Previously the reference destination pointed into the paper's prose.
+  const layout = outlined('Opening', 'Archive', 'Credits', 'Appendix');
+  layout.source.outline[1].title = 'References';
+  host.load.mockResolvedValue(layout);
+  await open();
+  await runtime.enqueue(id, voice, ['pdf:h0']);
+  await until(() => expect(task().state).toBe('done'));
+  await store.catalog.saveTasks([{
+    id: 'paper', document: id, voice, state: 'interrupted', error: null, failed: [],
+    chapters: ['pdf:h1', 'pdf:h2', 'pdf:h3'], paused: ['pdf:h3'],
+    ownedChapters: ['pdf:h0', 'pdf:h1', 'pdf:h2', 'pdf:h3'],
+  }]);
+  const next = outlined('Opening', 'References', 'Credits', 'Appendix');
+  expect(next.silentHeadings?.has('h1')).toBe(true);
+  host.load.mockResolvedValue(next);
+  await store.catalog.recordSegmentation(0);
+  await restart();
+  await until(() => expect(['paused', 'blocked']).toContain(task().state));
+  expect(task()).toMatchObject({
+    state: 'paused', error: null, chapters: ['pdf:h2', 'pdf:h3'],
+    paused: ['pdf:h3'], ownedChapters: ['pdf:h0', 'pdf:h2', 'pdf:h3'],
+  });
+  expect(sent()).toEqual(['Opening', 'Credits']);
+  await restart();
+  await open();
+  expect(task().chapters).toEqual(['pdf:h2', 'pdf:h3']);
+  expect(runtime.chapterProgress(id, voice).get('pdf:h0')?.complete).toBe(true);
+  expect(await playback('Opening')).toEqual(clip);
+  expect(sent()).toEqual(['Opening', 'Credits']);
+});
+
+it('commits retirement with the PDF replacement and leaves its saved Clip playable (#669)', async () => {
+  const old = outlined('Opening', 'Earlier text.', 'Credits');
+  old.source.outline[1].title = 'References';
+  host.load.mockResolvedValue(old);
+  await open();
+  await runtime.enqueue(id, voice, ['pdf:h1']);
+  await until(() => expect(task().state).toBe('done'));
+  host.load.mockResolvedValue(outlined('Opening', 'References', 'Credits'));
+  await store.catalog.recordSegmentation(0);
+  await restart();
+  await until(() => expect(task().chapters).toEqual([]));
+  expect((await store.catalog.readTasks())?.[0].chapters).toEqual([]);
+  expect(await playback('Earlier text.')).toEqual(clip);
+  expect(sent()).toEqual(['Earlier text.']);
+  expect(runtime.planOf(id)?.chapters.map(c => c.id)).toEqual(['pdf:h0', 'pdf:h2']);
+});

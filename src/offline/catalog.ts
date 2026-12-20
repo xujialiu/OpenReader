@@ -1,4 +1,4 @@
-import { replaceFallback } from './plan-upgrade';
+import { replaceFallback, retirePdfChapters } from './plan-upgrade';
 import { PDF_REVISION } from './pdf-plan';
 /** Offline metadata queries. Audio files and platform APIs stay outside this module. */
 import type {
@@ -54,6 +54,7 @@ export interface PreparedChapter extends Chapter {
 export interface PdfPreparation {
   sections: NarrationPlan['sections'];
   replacing: boolean;
+  retired?: { taskDocument: string; ids: string[] };
 }
 export interface AudioAddress {
   document: string;
@@ -502,6 +503,17 @@ export class OfflineCatalog {
         const keys = Object.fromEntries(chapters.map(c => [c.id, c.keys]));
         await tx.runAsync(`INSERT INTO memberships(document,chapter,ordinal,clip_key)
           SELECT ?,c.key,k.key,k.value FROM json_each(?) c,json_each(c.value) k`, document, JSON.stringify(keys));
+        if (pdf.retired) {
+          const { taskDocument, ids } = pdf.retired;
+          await tx.runAsync(`DELETE FROM recheck_holds WHERE document=?
+            AND chapter IN(SELECT value FROM json_each(?))`, document, JSON.stringify(ids));
+          const [saved] = await tx.getAllAsync<{ value: string }>("SELECT value FROM state WHERE name='tasks'");
+          if (saved) {
+            const tasks: DownloadTask[] = JSON.parse(saved.value);
+            retirePdfChapters(tasks, taskDocument, ids);
+            await writeTasks(tx, JSON.stringify(tasks));
+          }
+        }
       } else {
         await this.saveRenderedSection(tx, document, section, chapters);
       }
