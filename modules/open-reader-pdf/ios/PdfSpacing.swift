@@ -47,6 +47,7 @@ final class PdfSpacing {
   private var lineMatrix: Matrix?
   private var matrix: Matrix?
   private var previous: (start: CGFloat, end: CGFloat, y: CGFloat, em: CGFloat)?
+  private var spaceOrigin: CGFloat?
   private var positionedWords: [(pattern: String, length: Int)] = []
   private var corrections: [Int: String] = [:]
   private var clip: CGRect?
@@ -478,6 +479,7 @@ final class PdfSpacing {
     defer {
       positionedWords.removeAll(keepingCapacity: true)
       previous = nil
+      spaceOrigin = nil
     }
     guard positionedWords.count >= 2 else { return }
     let length = positionedWords.reduce(0) { $0 + $1.length }
@@ -514,9 +516,23 @@ final class PdfSpacing {
           !bytes.isEmpty, bytes.count <= 48, breaks.count * 2 < bytes.count
     else { finishWords(); return }
     let codes = differences
-    // A publisher can draw a literal space in its own font. The next
-    // origin still has to confirm the gap between the two words.
-    if bytes == [32], codes[32] == nil { return }
+    // A separately drawn space can overlap the following word. Its
+    // origin, unlike its nominal width, marks the end of the last glyph
+    // even when the final character advance includes tracking.
+    if bytes == [32], codes[32] == nil {
+      spaceOrigin = nil
+      var encoding: UnsafePointer<CChar>?
+      var mapping: CGPDFObjectRef?
+      if let prior = previous, abs(matrix.y - prior.y) < prior.em * 0.01,
+         abs(matrix.x - prior.end) < prior.em * 0.03, adjustment == 0,
+         let face, CGPDFDictionaryGetName(face, "Encoding", &encoding), let encoding,
+         String(cString: encoding) == "WinAnsiEncoding",
+         !CGPDFDictionaryGetObject(face, "ToUnicode", &mapping) {
+        spaceOrigin = matrix.x
+      }
+      return
+    }
+    defer { spaceOrigin = nil }
     var word = ""
     // A positioned array can itself contain several words. Keep the
     // entire matching context on both sides of the matrix change.
@@ -527,8 +543,9 @@ final class PdfSpacing {
       else { finishWords(); return }
     }
     let em = matrix.scale * size
+    let tightSpace = spaceOrigin.map { (0.125...0.18).contains((matrix.x - $0) / em) } ?? false
     if let prior = previous, abs(matrix.y - prior.y) >= em * 0.05 || abs(em - prior.em) >= em * 0.05 ||
-        !(0.15...0.65).contains((matrix.x - prior.end) / em) || positionedWords.count >= 48 {
+        (!tightSpace && !(0.15...0.65).contains((matrix.x - prior.end) / em)) || positionedWords.count >= 48 {
       finishWords()
     }
     positionedWords.append((word, bytes.count))
