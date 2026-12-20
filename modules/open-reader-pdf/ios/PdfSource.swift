@@ -149,6 +149,11 @@ enum ReaderPdfSource {
   }
 
   private static let marker = try! NSRegularExpression(pattern: #"(?<=[\p{L});])\d{1,3}(?:[,–-]\d{1,3})*(?!\d)"#)
+  private static let joinedRange = try! NSRegularExpression(
+    pattern: #"(?:(?:\p{L}{2}|\))[.,;:] ?)([1-9]\d{0,2}(?:,[1-9]\d{0,2})*\p{L}[1-9]\d{0,2}(?:[,\p{L}][1-9]\d{0,2})*)(?=$|[\s,;:.)])"#
+  )
+  private static let number = try! NSRegularExpression(pattern: #"\d+"#)
+  private static let beforeCapital = try! NSRegularExpression(pattern: #"(?:\p{L}{2}|\))[.!?]([1-9]\d{0,2})(?=[A-Z])"#)
 
   // PDFKit can give every character on the line the same box. For unlinked
   // references check the actual type size and baseline throughout the marker.
@@ -182,6 +187,15 @@ enum ReaderPdfSource {
       guard item.action is PDFActionGoTo else { return nil }
       return item.bounds.applying(crop.transform)
     }
+    func raisedLink(at index: Int) -> Int? {
+      let first = NSRange(location: index, length: 1)
+      guard let box = page.selection(for: first)?.bounds(for: page).applying(crop.transform) else { return nil }
+      return links.firstIndex { link in
+        link.minX <= box.midX && link.maxX >= box.midX &&
+          link.intersects(box) && link.height < box.height * 0.85 &&
+          link.maxY < box.maxY - box.height * 0.15
+      }
+    }
     // Read attributes only for a candidate whose position needs checking.
     lazy var styled: NSAttributedString? = {
       guard let string = page.attributedString, string.string.utf16.elementsEqual(text.utf16) else { return nil }
@@ -195,25 +209,36 @@ enum ReaderPdfSource {
     }
     for (i, line) in result.enumerated() {
       let span = NSRange(location: line.start, length: line.end - line.start)
+      var citations: [Citation] = []
+      // A font may decode a range dash as a letter. Require independent
+      // raised links on every number and check the separator's type too.
+      if links.count >= 2 {
+        for match in joinedRange.matches(in: text, range: span) {
+          let group = match.range(at: 1)
+          let parts = number.matches(in: text, range: group)
+          let targets = Set(parts.compactMap { raisedLink(at: $0.range.location) })
+          guard targets.count == parts.count, let styled, raised(group, in: styled) else { continue }
+          citations.append(Citation(start: group.location, end: NSMaxRange(group)))
+        }
+      }
       let matches = links.isEmpty ? [] : marker.matches(in: text, range: span)
       for match in matches {
-        let first = NSRange(location: match.range.location, length: 1)
-        guard let box = page.selection(for: first)?.bounds(for: page).applying(crop.transform),
-              links.contains(where: { link in
-                link.minX <= box.midX && link.maxX >= box.midX &&
-                link.intersects(box) && link.height < box.height * 0.85 &&
-                link.maxY < box.maxY - box.height * 0.15
-              }) else { continue }
-        if result[i].citations == nil { result[i].citations = [] }
-        result[i].citations?.append(Citation(start: match.range.location, end: NSMaxRange(match.range)))
+        guard !citations.contains(where: { $0.start <= match.range.location && $0.end > match.range.location }),
+              raisedLink(at: match.range.location) != nil else { continue }
+        citations.append(Citation(start: match.range.location, end: NSMaxRange(match.range)))
       }
-      for match in unlinked.matches(in: text, range: span) {
+      for match in unlinked.matches(in: text, range: span) + beforeCapital.matches(in: text, range: span) {
         let digits = match.range(at: 1)
-        guard !(result[i].citations ?? []).contains(where: { $0.start == digits.location }),
+        guard !citations.contains(where: { $0.start <= digits.location && $0.end > digits.location }),
               let styled, raised(digits, in: styled) else { continue }
-        if result[i].citations == nil { result[i].citations = [] }
-        result[i].citations?.append(Citation(start: digits.location, end: NSMaxRange(digits)))
+        if match.regularExpression === beforeCapital {
+          guard let base = metrics(digits.location - 1, in: styled),
+                let next = metrics(NSMaxRange(digits), in: styled),
+                next.size >= base.size * 0.9, abs(next.baseline - base.baseline) < base.size * 0.1 else { continue }
+        }
+        citations.append(Citation(start: digits.location, end: NSMaxRange(digits)))
       }
+      if !citations.isEmpty { result[i].citations = citations }
     }
     return result
   }

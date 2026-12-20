@@ -194,4 +194,31 @@ if CommandLine.arguments.count > 2 {
     expect(selected).toContain('123 47. Two numbers');
     expect(selectionText(source, [{ page: 0, start: tab.start, end: tab.end }])).toBe('123');
   });
+
+  it('omits the entire confirmed raised marker without editing the selection (#657)', () => {
+    writePdf([
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 200] /Resources << ' + fonts +
+        ' >> /Contents 5 0 R /Annots [6 0 R 7 0 R] >>',
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>',
+      stream('BT /F 12 Tf 20 150 Td (Proof.) Tj /F 8 Tf 4 Ts (12e15) Tj 0 Ts /F 12 Tf ( Today.) Tj ET ' +
+        'BT /F 12 Tf 20 120 Td (End.) Tj /F 8 Tf 4 Ts (4) Tj 0 Ts /F 12 Tf (Open doors.) Tj ET ' +
+        'BT /F 12 Tf 20 90 Td (Scaled.) Tj /F 8 Tf 4 Ts (12e15) Tj 0 Ts /F 12 Tf ( units.) Tj ET ' +
+        'BT /F 12 Tf 20 75 Td (Other.) Tj /F 8 Tf 4 Ts (4More) Tj 0 Ts ET ' +
+        'BT /F 12 Tf 20 60 Td (Rate.4Open and 7e12 remain.) Tj ET'),
+      '<< /Type /Annot /Subtype /Link /Rect [63 155 73 161] /A << /S /GoTo /D [3 0 R /Fit] >> >>',
+      '<< /Type /Annot /Subtype /Link /Rect [77 155 88 161] /A << /S /GoTo /D [3 0 R /Fit] >> >>',
+    ]);
+    const source = extract();
+    const page = source.pages[0];
+    expect(page.lines.flatMap(l => l.citations ?? []).map(c => page.text.slice(c.start, c.end))).toEqual(['12e15', '4']);
+    const spoken = buildPdfLayout(source).blocks.map(b => b.text).join(' ');
+    expect(spoken).toContain('Proof. Today.');
+    expect(spoken).toContain('End. Open doors.');
+    expect(spoken).toContain('Scaled.12e15 units.');
+    expect(spoken).toContain('Other.4More');
+    expect(spoken).toContain('Rate.4Open and 7e12 remain.');
+    expect(selectionText(source, selectionOrder(source)[0])).toContain('Proof.12e15');
+  });
 });
