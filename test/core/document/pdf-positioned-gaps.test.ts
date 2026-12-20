@@ -76,6 +76,15 @@ print(String(decoding: try JSONEncoder().encode(edits), as: UTF8.self))
     expect(edits(pair.replaceAll('( ) Tj', ''), 'Birdsgohome')).toEqual([]);
   });
 
+  it('preserves independently matched phrases if one side of the narrow gap differs (#721)', () => {
+    const row = 'BT /F 10 Tf 20 80 Td (Copper) Tj 38 0 Td (leaves) Tj /S 6 Tf 36 0 Td ( ) Tj ' +
+      '/F 10 Tf 1.4 0 Td (fade) Tj 26 0 Td (slowly.) Tj ET';
+    expect(edits(row, 'Copperleavesfadeslowly.')).toEqual([6, 12, 16].map(at => ({ at, text: ' ' })));
+    expect(edits(row, 'Copperleavesdriftslowly.')).toEqual([{ at: 6, text: ' ' }]);
+    expect(edits(row, 'Goldenleavesfadeslowly.')).toEqual([{ at: 16, text: ' ' }]);
+    expect(edits(row, 'Copperleavesdriftslowly.\nCopperleaves')).toEqual([]);
+  });
+
   it('separates a verified Greek variable from prose while keeping its subscript attached (#722)', () => {
     const row = 'BT /F 10 Tf 20 80 Td [(Look)-241(above)-241(for)] TJ ' +
       '/G 10 Tf 79.23 0 Td (d) Tj /F 6 Tf 4.94 -1.5 Td (i) Tj ET';
