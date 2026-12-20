@@ -532,11 +532,20 @@ function detachedNotes(lines: Line[], page: PdfPage, body: number, notes: Set<Li
           !(/^\d{1,3}\./u.test(line.text) && Math.abs(line.x - marker.x) < body * 0.5)) break;
       group.push(line);
     }
-    // Links can inflate the whole note. Check for a matching raised
-    // number in the prose, or a URL inside the indented group.
+    // A link can inflate a footnote, but a URL is also ordinary prose
+    // in full-size instructions with consecutive labels at this indent.
     const number = marker.text.slice(0, -1);
+    const next = Number(number) + 1;
+    const linked = group.some(l => /https?:\/\//u.test(l.text));
+    const list = linked && group.some((line, j) => {
+      if (Math.abs(line.x - marker.x) > body * 0.5) return false;
+      if (Number(ITEM.exec(line.text)?.[1]) === next) return true;
+      const text = group[j + 1];
+      return line.text === next + '.' && text && beside(line, text) &&
+        Math.abs(text.x - first.x) <= body * 0.5;
+    });
     const callout = new RegExp('[.!?,)]' + number + '(?:\\s|$)', 'u');
-    if (group.some(l => l.height < body * 0.9 || /https?:\/\//u.test(l.text)) ||
+    if ((linked && !list) || group.some(l => l.height < body * 0.9) ||
         lines.some(l => l.y < marker.y && (callout.test(l.text) || (l.text === number && l.height < marker.height * 0.8)))) {
       for (const line of group) notes.add(line);
       i += group.length - 1;

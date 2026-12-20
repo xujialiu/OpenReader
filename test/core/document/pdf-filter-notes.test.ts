@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import type { PdfPage } from '../../../src/core/document/pdf';
-import { buildPdfLayout, pdfHit } from '../../../src/core/document/pdf-layout';
+import { buildPdfLayout, pdfHit, pdfRanges } from '../../../src/core/document/pdf-layout';
 import { selectionOrder, selectionText } from '../../../src/core/document/pdf-passage';
+import { pdfPlan } from '../../../src/offline/pdf-plan';
 
 type Row = [string, number, number?, number?, number?];
 
@@ -97,5 +98,39 @@ describe('PDF notes and numbered prose (#660)', () => {
     const p = page(['We travelled.', 160], ['1.', 660, 45, 10], ['Visit the harbour.', 660, 65, 140]);
     const layout = buildPdfLayout({ pages: [p], outline: [] });
     expect(pdfHit(layout, 0, p.text.indexOf('Visit'))).not.toBeNull();
+  });
+
+  it.each(['separate', 'inline'])('keeps linked instructions with the next number %s', kind => {
+    const second: Row[] = kind === 'inline' ? [['2. Download your report.', 675, 45, 138]] : [
+      ['2.', 675, 45, 10], ['Download your report.', 675, 65, 118],
+    ];
+    const p = page(
+      ['Prepare your account.', 100], ['Follow these steps.', 620],
+      ['1.', 660, 45, 10], ['Visit https://example.org and sign in.', 660, 65, 210],
+      ...second,
+      ['3.', 690, 45, 10], ['Read your results.', 690, 65, 104],
+    );
+    const source = { pages: [p], outline: [], language: 'en' };
+    const layout = buildPdfLayout(source);
+    const steps = '1. Visit https://example.org and sign in. 2. Download your report. 3. Read your results.';
+    expect(layout.blocks.map(b => b.text).join(' ')).toContain(steps);
+    expect(pdfPlan(layout, pdfRanges).chapters[0].texts.join(' ')).toContain(steps);
+    for (const line of p.lines) expect(pdfHit(layout, 0, line.start)).not.toBeNull();
+    expect(selectionText(source, selectionOrder(source)[0])).toBe(p.text.trim());
+  });
+
+  it.each(['isolated', 'small', 'callout'])('keeps a linked footnote silent with %s evidence', kind => {
+    const height = kind === 'small' ? 9 : 12;
+    const paired: Row[] = kind === 'isolated' ? [] : [
+      ['2.', 675, 45, 10], ['A second source.', 675, 65, 90, height],
+    ];
+    const p = page(
+      ['The project began.', 100], ['We watched.', 160], ['We waited.', 220], ['A year passed.', 300],
+      [kind === 'callout' ? 'The imprint changed.1' : 'The imprint changed.', 450],
+      ['1.', 660, 45, 10], ['See https://example.org for details.', 660, 65, 200, height],
+      ...paired,
+    );
+    const layout = buildPdfLayout({ pages: [p], outline: [] });
+    for (const line of p.lines.slice(5)) expect(pdfHit(layout, 0, line.start)).toBeNull();
   });
 });
