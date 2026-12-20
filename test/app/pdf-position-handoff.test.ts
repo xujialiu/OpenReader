@@ -211,3 +211,32 @@ it('retires a failed local choice when a newer adoption has saved the Library', 
   expect(host.entries[0].position?.stamp).toEqual(newer.stamp);
   expect(host.shell.library.note).toBeNull();
 });
+
+it('a paused PDF choice quotes the full joined sentence and both outer contexts (#682)', async () => {
+  const pages = ['A start. The wind', 'was very', 'light. Birds sang.']
+    .map((text, page) => ({ ...blocks[page], text }));
+  await act(async () => { host.page!.onBlocks(pages, { index: 0, href: 'document.pdf', spine: 1 }); });
+  await act(async () => { host.page!.onTap(1); });
+  const [row] = host.shell.library.positionsItems();
+  expect(row).toMatchObject({
+    locator: 'pdf:1:0:0',
+    anchor: { prefix: 'A start. ', exact: 'The wind was very light.', suffix: ' Birds sang.' },
+  });
+});
+
+it('restoring and choosing the same legacy fragment keeps its adopted Stamp', async () => {
+  const pages = ['A start. The wind', 'was very', 'light. Birds sang.']
+    .map((text, page) => ({ ...blocks[page], text }));
+  await act(async () => { host.page!.onBlocks(pages, { index: 0, href: 'document.pdf', spine: 1 }); });
+  const old = { ...incoming(0), anchor: { prefix: 'A start. ', exact: 'The wind', suffix: '' } };
+  folder = serializePositionsFile([old]);
+  await act(async () => { await sync.flush('foreground'); });
+  expect(host.shown).toHaveBeenLastCalledWith(1);
+  expect(host.entries[0].position?.stamp).toEqual(old.stamp);
+  await act(async () => { host.page!.onTap(1); });
+  expect(host.entries[0].position?.stamp).toEqual(old.stamp);
+  await act(async () => { host.page!.onTap(0); });
+  await act(async () => { host.page!.onTap(1); });
+  expect(host.entries[0].position?.anchor.exact).toBe('The wind was very light.');
+  expect(host.entries[0].position!.stamp.at).toBeGreaterThan(old.stamp.at);
+});

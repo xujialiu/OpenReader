@@ -168,14 +168,17 @@ export function matchAnchor(anchor: TextAnchor, text: string): AnchorMatch | nul
 }
 
 /** Keeps inconclusive evidence distinct from absence when ranking other Blocks. */
-export function searchTextAnchor(anchor: TextAnchor, text: string): AnchorEvidence {
+export function searchTextAnchor(anchor: TextAnchor, text: string,
+  options?: { startsBefore?: number; approximate?: boolean }): AnchorEvidence {
   if (!anchor.exact || !text) return null;
   const normalized = normalizeAnchorText(text);
+  const limit = options?.startsBefore ?? text.length;
+  const startsBefore = limit === text.length ? normalized.length : normalizeAnchorText(text.slice(0, limit)).length;
   const match = searchNormalized({
     exact: normalizeAnchorText(anchor.exact),
     prefix: normalizeAnchorText(anchor.prefix),
     suffix: normalizeAnchorText(anchor.suffix),
-  }, normalized);
+  }, normalized, startsBefore, options?.approximate ?? true);
   if (!match || match === 'uncertain' || normalized === text) return match;
   return originalSpan(text, match);
 }
@@ -202,7 +205,7 @@ function originalSpan(text: string, match: AnchorMatch): AnchorEvidence {
   return 'uncertain';
 }
 
-function searchNormalized(anchor: TextAnchor, text: string): AnchorEvidence {
+function searchNormalized(anchor: TextAnchor, text: string, startsBefore: number, approximate: boolean): AnchorEvidence {
   const tokens = tokenize(text);
 
   const prefixKeys = tokenize(anchor.prefix).map((token) => token.key);
@@ -211,6 +214,9 @@ function searchNormalized(anchor: TextAnchor, text: string): AnchorEvidence {
   function bestOf(spans: Iterable<Span>, agreement: AnchorAgreement, equallyRanked = false): AnchorMatch | null {
     let best: AnchorMatch | null = null;
     for (const span of spans) {
+      // A PDF continuation can finish the quotation or supply context. A
+      // quotation starting there belongs to that later Block instead (#682).
+      if (span.start >= startsBefore) continue;
       if (best && span.matched < best.matched) continue;
       if (!quotationEdgesAgree(anchor, text, span)) continue;
       if (best && equallyRanked) return { ...best, ambiguous: true };
@@ -229,7 +235,7 @@ function searchNormalized(anchor: TextAnchor, text: string): AnchorEvidence {
   if (!keys.length) return null;
   const blockKeys = tokens.map(token => token.key);
   const run = bestOf(runSpans(tokens, blockKeys, keys), 'aligned');
-  if (run) return run;
+  if (run || !approximate) return run;
 
   // Approximation must not rescue a rejected character substring (#282), or
   // turn a bare whole-Block heading "Volume One Chapter 1" into "Volume One Chapter 10".

@@ -1,0 +1,109 @@
+import { expect, it } from 'vitest';
+import { pdfReadingPercentage } from '../../src/app/pdf-progress';
+import { itemsOf, planAdoption } from '../../src/app/sync-items';
+import { asDocumentId, createLocator, parseLibrary, readingPlaceAt, serializeLibrary, stampPlace,
+  type LibraryEntry, type ReadingPlace } from '../../src/core/document';
+import type { PdfLayout } from '../../src/core/document/pdf';
+import { segmentNarration } from '../../src/core/segmenter/sentencex';
+import { parsePositionsFile, serializePositionsFile, usableItems } from '../../src/core/sync/positions-file';
+import { resolveResume } from '../../src/renderer/cursor';
+
+function paper(...texts: string[]): PdfLayout {
+  return {
+    language: 'en', anchors: new Map(),
+    blocks: texts.map((text, page) => ({
+      text, id: 'b' + page, cfi: 'pdf:1:' + page + ':0', role: 'paragraph', section: 'document.pdf', sectionIndex: 0,
+    })),
+    pages: texts.map((_, page) => [page]),
+    runs: texts.map((text, page) => [{ page, start: 0, end: text.length, offset: 0 }]),
+    source: { outline: [], pages: texts.map(text => ({ text, width: 400, height: 600, label: '', lines: [] })) },
+  };
+}
+
+function saved(page: number, quote: string, before = '', after = '') {
+  return readingPlaceAt(createLocator('pdf', 'pdf:1:' + page + ':0'), before + quote + after, before.length, before.length + quote.length);
+}
+function resolve(layout: PdfLayout, place: ReadingPlace) {
+  return resolveResume(place, segmentNarration(layout.blocks, layout.language), layout.blocks, { spine: 1, reported: new Set([0]) });
+}
+
+function roundTrip(place: ReadingPlace) {
+  const stamp = { at: 123, device: 'tablet' };
+  const entry: LibraryEntry = {
+    id: asDocumentId('sha256:' + 'a'.repeat(64))!, title: 'Winds', format: 'pdf', publicationId: null,
+    publicationIdSource: 'none', stamp, position: stampPlace(place, stamp),
+  };
+  const local = parseLibrary(serializeLibrary([entry]));
+  if (!local.ok) throw new Error(local.reason);
+  const wire = parsePositionsFile(serializePositionsFile(itemsOf(local.entries, 'tablet')));
+  if (!wire.ok) throw new Error(wire.reason);
+  const copy = planAdoption([{ ...entry, title: 'Renamed', position: null }], usableItems(wire.items)).entries[0];
+  expect(copy.position).toEqual(entry.position);
+  return copy.position!;
+}
+
+const winds = paper('The wind', 'was strong.', 'The wind', 'was light.');
+const resumed = { outcome: 'resumed', agreement: 'exact', utterance: 1 };
+
+it('checks the complete continuation at the original PDF Locator and after a regrouping (#682)', () => {
+  const place = roundTrip(saved(2, 'The wind was light.'));
+  expect(resolve(winds, place)).toMatchObject({ ...resumed, moved: null });
+  expect(pdfReadingPercentage(winds, place)).toBe(52);
+  expect(resolve(paper('The wind was strong.', 'The wind was light.'), place))
+    .toMatchObject({ ...resumed, moved: 'locator-did-not-resolve' });
+  expect(resolve(winds, saved(9, 'The wind was light.'))).toMatchObject({ ...resumed, moved: 'locator-did-not-resolve' });
+  expect(resolve(winds, saved(0, 'The wind was light.'))).toMatchObject({ ...resumed, moved: 'text-disagreed' });
+});
+
+it('cannot verify a different ending just because enough opening words match', () => {
+  const old = roundTrip(saved(0, 'The tall trees outside the station sheltered us from rain.'));
+  const revised = paper('The tall trees outside the station sheltered us from', 'sunshine.');
+  expect(resolve(revised, old)).toMatchObject({ outcome: 'lost' });
+  expect(pdfReadingPercentage(revised, old)).toBeNull();
+  const moved = paper('The tall trees outside the station sheltered us from', 'sunshine.',
+    'The tall trees outside the station sheltered us from', 'rain.');
+  expect(resolve(moved, old)).toMatchObject({ ...resumed, moved: 'text-disagreed' });
+});
+
+it('ranks repeated continuations by context on the last page and refuses a tie', () => {
+  const repeated = paper('It grew', 'in the', 'shade. A fern.', 'It grew', 'in the', 'shade. A lily.');
+  expect(resolve(repeated, saved(9, 'It grew in the shade.', '', ' A lily.')))
+    .toMatchObject({ outcome: 'resumed', utterance: 2, agreement: 'exact' });
+  const tied = saved(9, 'It grew in the shade.');
+  expect(resolve(repeated, tied)).toMatchObject({ outcome: 'lost', why: 'ambiguous' });
+  expect(pdfReadingPercentage(repeated, tied)).toBeNull();
+});
+
+it('does not count the following sentence twice when it supplies continuation context', () => {
+  const page = paper('A line starts', 'here. Then it ends.');
+  expect(resolve(page, saved(8, 'Then it ends.'))).toMatchObject(resumed);
+});
+
+it('keeps older first-fragment positions and refuses a tied fallback', () => {
+  const old = roundTrip(saved(2, 'The wind'));
+  expect(resolve(winds, old)).toMatchObject({ ...resumed, moved: null });
+  expect(pdfReadingPercentage(winds, old)).toBe(52);
+  expect(resolve(winds, saved(7, 'The wind'))).toMatchObject({ outcome: 'lost', why: 'ambiguous' });
+});
+
+it('does not skip a new word in a continuation, but can still align spacing changes', () => {
+  const place = saved(0, 'The wind was light.');
+  expect(resolve(paper('The wind', 'was not light.'), place)).toMatchObject({ outcome: 'lost' });
+  const spacing = paper('The wind', 'was  light.');
+  expect(resolve(spacing, place)).toMatchObject({ outcome: 'resumed', utterance: 0, agreement: 'aligned' });
+  expect(pdfReadingPercentage(spacing, place)).toBeNull();
+});
+
+it('does not treat stale segmentation as evidence of the words on the page', () => {
+  const stale = segmentNarration(winds.blocks, 'en');
+  const changed = paper('The wind', 'was strong.', 'The wind', 'was heavy.');
+  expect(resolveResume(saved(2, 'The wind was light.'), stale, changed.blocks, { spine: 1, reported: new Set([0]) }))
+    .toMatchObject({ outcome: 'lost' });
+});
+
+it('keeps UTF-16 offsets before a decomposed accent and does not count a later match twice', () => {
+  const page = paper('Cafe\u0301. The cat', 'slept. The cat slept.');
+  expect(resolve(page, saved(0, 'The cat slept.'))).toMatchObject(resumed);
+  expect(resolve(page, saved(1, 'The cat slept.'))).toMatchObject({ ...resumed, utterance: 2 });
+  expect(resolve(page, saved(7, 'The cat slept.'))).toMatchObject({ outcome: 'lost', why: 'ambiguous' });
+});
