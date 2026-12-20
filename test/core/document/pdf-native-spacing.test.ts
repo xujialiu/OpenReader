@@ -1,0 +1,288 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { pdfNavigation } from '../../../src/app/pdf-navigation';
+import type { PdfSource } from '../../../src/core/document/pdf';
+import { buildPdfLayout, pdfRanges } from '../../../src/core/document/pdf-layout';
+import { selectionOrder, selectionText } from '../../../src/core/document/pdf-passage';
+import { pdfPlan } from '../../../src/offline/pdf-plan';
+
+const face = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>';
+const fonts = '/Font << /F 4 0 R >>';
+
+function stream(text: string, fields = '') {
+  return '<< ' + fields + ' /Length ' + text.length + ' >>\nstream\n' + text + '\nendstream';
+}
+
+describe.runIf(process.platform === 'darwin')('PDF content streams and outline labels', () => {
+  let tmp: string;
+  beforeAll(() => {
+    tmp = mkdtempSync(join(tmpdir(), 'pdf-operators-'));
+    const main = join(tmp, 'main.swift');
+    writeFileSync(main, `
+import PDFKit
+let url = URL(fileURLWithPath: CommandLine.arguments[1])
+if CommandLine.arguments.count > 2 {
+  let doc = PDFDocument(url: url)!
+  let page = doc.page(at: 0)!
+  let edits = PdfSpacing.insertions(on: page, text: CommandLine.arguments[2]) ?? []
+  print(String(decoding: try JSONEncoder().encode(edits), as: UTF8.self))
+} else {
+  print(try ReaderPdfSource.extract(url.absoluteString))
+}
+`);
+    execFileSync('swiftc', ['modules/open-reader-pdf/ios/PdfSpacing.swift', 'modules/open-reader-pdf/ios/PdfSource.swift', main, '-o', join(tmp, 'read')]);
+    return () => rmSync(tmp, { recursive: true, force: true });
+  }, 30000);
+
+  function writePage(body: string, resources = fonts, font = face, ...extra: string[]) {
+    writePdf([
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 783] /Resources << ' + resources + ' >> /Contents 5 0 R >>',
+      font, stream(body), ...extra,
+    ]);
+  }
+
+  function writePdf(objects: string[]) {
+    let pdf = '%PDF-1.4\n';
+    let table = 'xref\n0 ' + (objects.length + 1) + '\n0000000000 65535 f \n';
+    for (const [i, object] of objects.entries()) {
+      table += String(pdf.length).padStart(10, '0') + ' 00000 n \n';
+      pdf += (i + 1) + ' 0 obj\n' + object + '\nendobj\n';
+    }
+    writeFileSync(join(tmp, 'test.pdf'), pdf + table + 'trailer\n<< /Size ' + (objects.length + 1) +
+      ' /Root 1 0 R >>\nstartxref\n' + pdf.length + '\n%%EOF\n');
+  }
+
+  function extract(): PdfSource {
+    return JSON.parse(execFileSync(join(tmp, 'read'), [join(tmp, 'test.pdf')], { encoding: 'utf8' }));
+  }
+
+  function edits(text: string) {
+    return JSON.parse(execFileSync(join(tmp, 'read'), [join(tmp, 'test.pdf'), text], { encoding: 'utf8' }));
+  }
+
+  it('reads the invoked form while keeping page text and offsets separate (#640)', () => {
+    const form = '/Type /XObject /Subtype /Form /BBox [0 0 400 200] /Resources << ' + fonts + ' >>';
+    writePage('q /Body Do Q BT /F 10 Tf 20 100 Td [(Clear)-185(winter)-185(sky.)] TJ ET',
+      fonts + ' /XObject << /Body 6 0 R /Unused 7 0 R >>', face,
+      stream('BT /F 10 Tf 20 150 Td [(Clouds)-185(move)-185(east.)] TJ ET', form),
+      stream('BT /F 10 Tf 20 100 Td [(Clear)-185(win)-185(tersky.)] TJ ET', form));
+    expect(edits('Cloudsmoveeast.\nClearwintersky.')).toEqual([
+      { at: 6, text: ' ' }, { at: 10, text: ' ' }, { at: 21, text: ' ' }, { at: 27, text: ' ' },
+    ]);
+    const source = extract();
+    const layout = buildPdfLayout(source);
+    const spoken = layout.blocks.map(b => b.text).join(' ');
+    expect(spoken).toContain('Clouds move east.');
+    expect(spoken).toContain('Clear winter sky.');
+    expect(selectionText(source, selectionOrder(source)[0])).toContain('Clouds move east.');
+    layout.runs.forEach((runs, i) => {
+      for (const { start, end, offset } of runs) {
+        expect(layout.blocks[i].text.slice(offset, offset + end - start)).toBe(source.pages[0].text.slice(start, end));
+      }
+    });
+  });
+
+  it('checks encoded punctuation, digits and an expanded ligature before inserting spaces (#643)', () => {
+    const font = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica ' +
+      '/Encoding << /Differences [2 /two.lin /zero.lin /five.lin /T_h 39 /quoteright] >> >>';
+    writePage("BT /F 10 Tf 20 150 Td [(\\005e)-220(mill's)-220(\\002\\003\\002\\004)-220(report)] TJ ET", fonts, font);
+    const text = 'Themill’s2025report';
+    expect(edits('🌱 ' + text)).toEqual([
+      { at: 6, text: ' ' }, { at: 12, text: ' ' }, { at: 16, text: ' ' },
+    ]);
+    expect(edits('Themill’s2026report')).toEqual([]);
+    expect(edits(text + '\n' + text)).toEqual([]);
+    writePage('BT /F 10 Tf 20 150 Td [(An)-200(e\\006cient)-215(route)] TJ ET', fonts,
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /Differences [6 /f_f_i] >> >>');
+    expect(edits('Aneﬃcientroute')).toEqual([{ at: 2, text: ' ' }, { at: 9, text: ' ' }]);
+    expect(edits('Anefficientroute')).toEqual([{ at: 2, text: ' ' }, { at: 11, text: ' ' }]);
+  });
+
+  it('measures short words across separately drawn spaces and relative moves (#647)', () => {
+    const font = '<< /Type /Font /Subtype /Type1 /BaseFont /Courier /FirstChar 32 /LastChar 122 ' +
+      '/Encoding << /Differences [32 /m] >> /Widths [' + '500 '.repeat(91) + '] >>';
+    writePage('BT /F 10 Tf 1 0 0 1 20 120 Tm (One,) Tj /G 8 Tf 1 0 0 1 40 120 Tm ( ) Tj ' +
+      '/F 10 Tf 1 0 0 1 42 120 Tm (two) Tj /G 8 Tf 1 0 0 1 57 120 Tm [( )] TJ ' +
+      '/F 10 Tf 1 0 0 1 60 120 Tm (and) Tj 1 0 0 1 77 120 Tm (six.) Tj ET ' +
+      'q BT /G 10 Tf 0.75 Tc (Wide) Tj ET Q ' +
+      'BT /F 10 Tf 20 80 Td (a) Tj 7 0 Td ( ild) Tj 22 0 Td (day) Tj 17 0 Td (in) Tj 12 0 Td (May) Tj ET ' +
+      'BT /F 10 Tf 20 60 Td (rain) Tj 20 0 Td (coat) Tj 22 -15 Td (shop) Tj ET ' +
+      'BT /F 10 Tf 20 30 Td (S) Tj 7 0 Td (K) Tj 7 0 Td (Y) Tj ET',
+      '/Font << /F 4 0 R /G 6 0 R >>', font, face);
+    expect(edits('🌱 One,twoandsix.')).toEqual([
+      { at: 7, text: ' ' }, { at: 10, text: ' ' }, { at: 13, text: ' ' },
+    ]);
+    expect(edits('amildday inMay')).toEqual([
+      { at: 1, text: ' ' }, { at: 5, text: ' ' }, { at: 11, text: ' ' },
+    ]);
+    expect(edits('amilddayinMay\namilddayinMay')).toEqual([]);
+    expect(edits('raincoatshop SKY')).toEqual([]);
+  });
+
+  it('removes outline NUL padding before matching headings and planning chapters (#650)', () => {
+    const padded = Buffer.from('\ufeffLake Road \0\0', 'utf16le').swap16().toString('hex');
+    writePdf([
+      '<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 200] /Resources << ' + fonts + ' >> /Contents 5 0 R >>',
+      face,
+      stream('BT /F 11 Tf 20 165 Td (Blue  Bay) Tj 0 -20 Td (The water rose.) Tj ' +
+        '0 -40 Td (Lake Road) Tj 0 -20 Td (The path turned inland.) Tj ET'),
+      '<< /Type /Outlines /Count 2 /First 7 0 R /Last 8 0 R >>',
+      '<< /Parent 6 0 R /Next 8 0 R /Dest [3 0 R /Fit] /Title (Blue  Bay) >>',
+      '<< /Parent 6 0 R /Prev 7 0 R /Dest [3 0 R /Fit] /Title <' + padded + '> >>',
+    ]);
+    const source = extract();
+    const titles = ['Blue  Bay', 'Lake Road'];
+    expect(source.outline.map(x => x.title)).toEqual(titles);
+    expect(pdfNavigation(source).map(x => x.label)).toEqual(titles);
+    const layout = buildPdfLayout(source);
+    expect(layout.blocks[layout.anchors.get('h1')!].text).toBe('Lake Road');
+    expect(pdfPlan(layout, pdfRanges).chapters.map(c => c.title)).toEqual(titles);
+  });
+
+  it('recovers a collapsed pair even when PDFKit kept some spaces (#652)', () => {
+    writePage('BT /F 10 Tf 4 Tc 20 120 Td [(A)400(l)400(ld)400(a)400(yw)400(a)400(sr)400(a)400(i)400(n)] TJ ET');
+    expect(edits('Al daywas rain')).toEqual([{ at: 2, text: 'l' }, { at: 6, text: ' ' }]);
+    expect(edits('All daywas rain')).toEqual([{ at: 7, text: ' ' }]);
+    expect(edits('Al daywas rain\nAl daywas rain')).toEqual([]);
+    expect(edits('Al daywas wind')).toEqual([]);
+    expect(edits('All day was rain\nAlldaywasrain')).toEqual([
+      { at: 20, text: ' ' }, { at: 23, text: ' ' }, { at: 26, text: ' ' },
+    ]);
+    expect(edits('Alldaywasrain\n' + 'All day was rain\n'.repeat(20))).toEqual([
+      { at: 3, text: ' ' }, { at: 6, text: ' ' }, { at: 9, text: ' ' },
+    ]);
+  });
+
+  it('locates the collapsed copy of a short phrase by its printed bounds (#652)', () => {
+    const widths = Array.from({ length: 58 }, (_, i) => i + 65 === 108 ? 250 : 500).join(' ');
+    const font = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FirstChar 65 /LastChar 122 /Widths [' + widths + '] >>';
+    writePage('BT /F 1 Tf 10 0 0 10 20 155 Tm .44 Tc [(M)440(yb)440(e)440(l)440(l)440(s)] TJ ET ' +
+      'BT /F 10 Tf 0 Tc 20 110 Td (Mybells) Tj ET BT /F 10 Tf 20 65 Td (Mybels) Tj ET', fonts, font);
+    const source = extract();
+    const [first, second, third] = source.pages[0].lines;
+    const raw = source.pages[0].text;
+    expect(raw.slice(first.start, first.end)).toMatch(/^My ?bell?s$/u);
+    const text = selectionText(source, [first, second, third].map(l => ({ page: 0, start: l.start, end: l.end })));
+    expect(text.replace(/\s+/gu, ' ')).toBe('My bells Mybells Mybels');
+  });
+
+  it('separates a distant margin tab from a numbered line with impossible bounds (#654)', () => {
+    writePage('BT /F 10 Tf 533 748 Td (Page) Tj ET BT /F 11 Tf 573 714 Td (123) Tj ET ' +
+      'BT /F 8 Tf 60 723 Td /Span <</ActualText <FEFF0009>>> BDC ( ) Tj EMC T* ' +
+      '(47. Paper with a title and a long subtitle goes over the river.) Tj ET ' +
+      'BT /F 8 Tf 74 714 Td (Longer material on a second line.) Tj ET ' +
+      'BT /F 8 Tf 60 705 Td (48. Another reference here.) Tj ET ' +
+      'BT /F 8 Tf 60 696 Td (123 47. Two numbers in the text.) Tj ET');
+    const source = extract();
+    const page = source.pages[0];
+    const tab = page.lines.find(l => page.text.slice(l.start, l.end) === '123')!;
+    const body = page.lines.find(l => l.start === page.text.indexOf('47. Paper'))!;
+    expect(tab).toBeDefined();
+    expect(body).toBeDefined();
+    expect(tab.x).toBeCloseTo(573);
+    expect(tab.width).toBeLessThan(25);
+    expect(body.x).toBeCloseTo(60);
+    expect(body.x + body.width).toBeLessThan(300);
+    expect(body.height).toBeLessThan(12);
+    const selected = selectionText(source, selectionOrder(source)[0]);
+    expect(selected).toContain('47. Paper with a title');
+    expect(selected).not.toContain('123 47. Paper');
+    expect(selected).toContain('123 47. Two numbers');
+    expect(selectionText(source, [{ page: 0, start: tab.start, end: tab.end }])).toBe('123');
+  });
+
+  it('omits the entire confirmed raised marker without editing the selection (#657)', () => {
+    writePdf([
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 200] /Resources << ' + fonts +
+        ' >> /Contents 5 0 R /Annots [6 0 R 7 0 R] >>',
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>',
+      stream('BT /F 12 Tf 20 150 Td (Proof.) Tj /F 8 Tf 4 Ts (12e15) Tj 0 Ts /F 12 Tf ( Today.) Tj ET ' +
+        'BT /F 12 Tf 20 120 Td (End.) Tj /F 8 Tf 4 Ts (4) Tj 0 Ts /F 12 Tf (Open doors.) Tj ET ' +
+        'BT /F 12 Tf 20 90 Td (Scaled.) Tj /F 8 Tf 4 Ts (12e15) Tj 0 Ts /F 12 Tf ( units.) Tj ET ' +
+        'BT /F 12 Tf 20 75 Td (Other.) Tj /F 8 Tf 4 Ts (4More) Tj 0 Ts ET ' +
+        'BT /F 12 Tf 20 60 Td (Rate.4Open and 7e12 remain.) Tj ET'),
+      '<< /Type /Annot /Subtype /Link /Rect [63 155 73 161] /A << /S /GoTo /D [3 0 R /Fit] >> >>',
+      '<< /Type /Annot /Subtype /Link /Rect [77 155 88 161] /A << /S /GoTo /D [3 0 R /Fit] >> >>',
+    ]);
+    const source = extract();
+    const page = source.pages[0];
+    expect(page.lines.flatMap(l => l.citations ?? []).map(c => page.text.slice(c.start, c.end))).toEqual(['12e15', '4']);
+    const spoken = buildPdfLayout(source).blocks.map(b => b.text).join(' ');
+    expect(spoken).toContain('Proof. Today.');
+    expect(spoken).toContain('End. Open doors.');
+    expect(spoken).toContain('Scaled.12e15 units.');
+    expect(spoken).toContain('Other.4More');
+    expect(spoken).toContain('Rate.4Open and 7e12 remain.');
+    expect(selectionText(source, selectionOrder(source)[0])).toContain('Proof.12e15');
+  });
+
+  it('recognizes repeated word adjustments under slight negative tracking (#658)', () => {
+    writePage('BT /F 10 Tf 20 160 Td -0.167 Tc [(Three)-156.9(birds)-156.9(flew)-157(away.)] TJ ' +
+      '0 -30 Td [(After)-156.9(noonlight)] TJ ' +
+      '0 -30 Td [(A)-156.9(B)-156.9(C)-156.9(D)-156.9(E)-156.9(F)-156.9(G)-156.9(H)-156.9(I)-156.9(J)] TJ ' +
+      '0 -30 Td [(Gold)-155(sm)-161(ith)-169(works)] TJ ET');
+    expect(edits('Threebirdsflewaway.')).toEqual([
+      { at: 5, text: ' ' }, { at: 10, text: ' ' }, { at: 14, text: ' ' },
+    ]);
+    expect(edits('Afternoonlight ABCDEFGHIJ Goldsmithworks')).toEqual([]);
+  });
+
+  it('uses both positioned arrays to identify the compact occurrence (#647)', () => {
+    const widths = '500 '.repeat(91);
+    const font = '<< /Type /Font /Subtype /Type1 /BaseFont /Courier /FirstChar 32 /LastChar 122 /Widths [' + widths + '] >>';
+    writePage('BT /F 10 Tf 1 0 0 1 20 120 Tm [(Read)-200(in)] TJ ' +
+      '1 0 0 1 54 120 Tm [(Section)-200(1)] TJ ET', fonts, font);
+    expect(edits('ReadinSection1 then in Section 2')).toEqual([
+      { at: 4, text: ' ' }, { at: 6, text: ' ' }, { at: 13, text: ' ' },
+    ]);
+    expect(edits('ReadinSection1 ReadinSection1')).toEqual([]);
+  });
+
+  it('checks the position of each repeated operator before adding gaps (#664)', () => {
+    const widths = '600 '.repeat(58);
+    const font = '<< /Type /Font /Subtype /Type1 /BaseFont /Courier /FirstChar 65 /LastChar 122 /Widths [' + widths + '] >>';
+    const phrase = '[(Red)-165(pine)-165(cone)] TJ';
+    writePage('q 1 0 0 1 0 35 cm /Body Do Q BT /F 10 Tf 20 80 Td (Redpinecone) Tj ET',
+      fonts + ' /XObject << /Body 6 0 R >>', font,
+      stream('BT /F 10 Tf 20 150 TD 24 TL ' + phrase + ' T* ' + phrase + ' ET',
+        '/Type /XObject /Subtype /Form /BBox [0 0 400 200] /Resources << ' + fonts + ' >>'));
+    const source = extract();
+    const page = source.pages[0];
+    expect(page.lines).toHaveLength(3);
+    const lines = [...page.lines].sort((a, b) => a.y - b.y);
+    expect(lines.map(l => selectionText(source, [{ ...l, page: 0 }]))).toEqual([
+      'Red pine cone', 'Red pine cone', 'Redpinecone',
+    ]);
+  });
+
+  it('excludes text clipped by its own figure, preserving visible repetitions (#665)', () => {
+    writePage('BT /F 12 Tf 35 580 Td (The ship returned.) Tj 0 -40 Td (The ship returned.) Tj ET ' +
+      'q 1 0 0 1 30 100 cm .9 0 0 .9 0 0 cm /Figure Do Q',
+      fonts + ' /XObject << /Figure 6 0 R >>', face,
+      stream('BT /F 10 Tf 20 650 Td (Hidden introduction.) Tj 0 -120 Td (The ship returned.) Tj ' +
+        '0 -380 Td (Shown in the figure.) Tj ET',
+      '/Type /XObject /Subtype /Form /BBox [0 100 320 200] /Resources << ' + fonts + ' >>'));
+    const source = extract();
+    const page = source.pages[0];
+    const layout = buildPdfLayout(source);
+    const selected = selectionText(source, selectionOrder(source)[0]);
+    const spoken = layout.blocks.map(b => b.text).join(' ');
+    for (const text of [selected, spoken]) {
+      expect(text).not.toContain('Hidden introduction.');
+      expect(text.match(/The ship returned\./gu)).toHaveLength(2);
+      expect(text).toContain('Shown in the figure.');
+    }
+    const visible = page.lines.filter(l => page.text.slice(l.start, l.end) === 'The ship returned.');
+    expect(visible).toHaveLength(2);
+    expect(visible.every(l => Math.abs(l.x - 35) < 0.1)).toBe(true);
+  });
+});

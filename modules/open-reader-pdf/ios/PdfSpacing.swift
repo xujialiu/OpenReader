@@ -10,60 +10,159 @@ struct PdfInsertion: Encodable {
 
 /// Some typesetters set large character spacing (Tc) and cancel it with a
 /// positive TJ adjustment between letters of the same word. PDFKit can lose
-/// both spaces and a repeated glyph in those runs. Only use the unencoded
-/// ASCII subset when the content stream also matches the page text.
+/// both spaces and a repeated glyph in those runs. Check the printed
+/// boundaries against the page text before adding any characters.
 final class PdfSpacing {
-  private var spacing: CGFloat = 0
-  private var size: CGFloat = 0
-  private var font: String?
-  private var matrix: (x: CGFloat, y: CGFloat, scale: CGFloat)?
-  private var previous: (word: String, end: CGFloat, y: CGFloat, em: CGFloat)?
+  struct Origin {
+    let point: CGPoint
+    let size: CGFloat
+    let clip: CGRect?
+  }
+
+  struct Analysis {
+    let insertions: [PdfInsertion]?
+    let origins: [Origin]
+  }
+
+  private struct TextState {
+    var spacing: CGFloat = 0
+    var size: CGFloat = 0
+    var font: String?
+    var horizontalScale: CGFloat = 100
+    var wordSpacing: CGFloat = 0
+    var leading: CGFloat = 0
+    var transform: CGAffineTransform? = .identity
+  }
+
+  private var style = TextState()
+  private var saved: [TextState] = []
+  private var excessSaves = 0
+  private var encodings: [String: [UInt8: String]] = [:]
+  private typealias Matrix = (x: CGFloat, y: CGFloat, scale: CGFloat, vertical: CGFloat)
+  private var lineMatrix: Matrix?
+  private var matrix: Matrix?
+  private var previous: (end: CGFloat, y: CGFloat, em: CGFloat)?
+  private var positionedWords: [(pattern: String, length: Int)] = []
   private var corrections: [Int: String] = [:]
+  private var clip: CGRect?
+  private var origins: [Origin] = []
   private let text: NSString
   private let page: PDFPage
+  private let stream: CGPDFContentStreamRef
+  private let table: CGPDFOperatorTableRef
+  private var visited: Set<CGPDFStreamRef> = []
+  private var depth = 0
 
-  private init(_ page: PDFPage, _ text: NSString) {
+  private init(_ page: PDFPage, _ text: NSString, _ stream: CGPDFContentStreamRef, _ table: CGPDFOperatorTableRef) {
     self.page = page
     self.text = text
+    self.stream = stream
+    self.table = table
   }
 
   static func insertions(on page: PDFPage, text: String) -> [PdfInsertion]? {
+    analyze(page, text: text)?.insertions
+  }
+
+  static func analyze(_ page: PDFPage, text: String) -> Analysis? {
     guard !text.isEmpty, let ref = page.pageRef, let table = CGPDFOperatorTableCreate() else { return nil }
     defer { CGPDFOperatorTableRelease(table) }
     let stream = CGPDFContentStreamCreateWithPage(ref)
     defer { CGPDFContentStreamRelease(stream) }
-    let state = PdfSpacing(page, text as NSString)
+    let state = PdfSpacing(page, text as NSString, stream, table)
+    CGPDFOperatorTableSetCallback(table, "Do") { scanner, info in
+      guard let info else { return }
+      let state = Unmanaged<PdfSpacing>.fromOpaque(info).takeUnretainedValue()
+      var name: UnsafePointer<CChar>?
+      guard CGPDFScannerPopName(scanner, &name), let name else { return }
+      state.inspectForm(name)
+    }
     CGPDFOperatorTableSetCallback(table, "Tf") { scanner, info in
       guard let info else { return }
       let state = Unmanaged<PdfSpacing>.fromOpaque(info).takeUnretainedValue()
-      CGPDFScannerPopNumber(scanner, &state.size)
+      CGPDFScannerPopNumber(scanner, &state.style.size)
       var name: UnsafePointer<CChar>?
-      state.font = CGPDFScannerPopName(scanner, &name) ? name.map { String(cString: $0) } : nil
+      state.style.font = CGPDFScannerPopName(scanner, &name) ? name.map { String(cString: $0) } : nil
     }
     CGPDFOperatorTableSetCallback(table, "Tc") { scanner, info in
       guard let info else { return }
       let state = Unmanaged<PdfSpacing>.fromOpaque(info).takeUnretainedValue()
-      CGPDFScannerPopNumber(scanner, &state.spacing)
+      CGPDFScannerPopNumber(scanner, &state.style.spacing)
     }
-    for op in ["BT", "ET", "Td", "TD", "T*", "'", "\"", "cm", "Tz", "q", "Q"] {
+    CGPDFOperatorTableSetCallback(table, "BT") { _, info in
+      guard let info else { return }
+      let state = Unmanaged<PdfSpacing>.fromOpaque(info).takeUnretainedValue()
+      state.resetPosition()
+      state.lineMatrix = (0, 0, 1, 1)
+      state.matrix = state.lineMatrix
+    }
+    CGPDFOperatorTableSetCallback(table, "Td") { scanner, info in
+      guard let info else { return }
+      Unmanaged<PdfSpacing>.fromOpaque(info).takeUnretainedValue().move(scanner, setLeading: false)
+    }
+    CGPDFOperatorTableSetCallback(table, "TD") { scanner, info in
+      guard let info else { return }
+      Unmanaged<PdfSpacing>.fromOpaque(info).takeUnretainedValue().move(scanner, setLeading: true)
+    }
+    CGPDFOperatorTableSetCallback(table, "TL") { scanner, info in
+      guard let info else { return }
+      let state = Unmanaged<PdfSpacing>.fromOpaque(info).takeUnretainedValue()
+      CGPDFScannerPopNumber(scanner, &state.style.leading)
+    }
+    CGPDFOperatorTableSetCallback(table, "T*") { _, info in
+      guard let info else { return }
+      let state = Unmanaged<PdfSpacing>.fromOpaque(info).takeUnretainedValue()
+      state.finishWords()
+      state.moveLine(x: 0, y: -state.style.leading)
+    }
+    CGPDFOperatorTableSetCallback(table, "q") { _, info in
+      guard let info else { return }
+      let state = Unmanaged<PdfSpacing>.fromOpaque(info).takeUnretainedValue()
+      state.resetPosition()
+      if state.saved.count < 64 {
+        state.saved.append(state.style)
+      } else { state.excessSaves += 1 }
+    }
+    CGPDFOperatorTableSetCallback(table, "Q") { _, info in
+      guard let info else { return }
+      let state = Unmanaged<PdfSpacing>.fromOpaque(info).takeUnretainedValue()
+      state.resetPosition()
+      if state.excessSaves > 0 { state.excessSaves -= 1 }
+      else if let saved = state.saved.popLast() { state.style = saved }
+    }
+    CGPDFOperatorTableSetCallback(table, "Tz") { scanner, info in
+      guard let info else { return }
+      let state = Unmanaged<PdfSpacing>.fromOpaque(info).takeUnretainedValue()
+      state.resetPosition()
+      CGPDFScannerPopNumber(scanner, &state.style.horizontalScale)
+    }
+    CGPDFOperatorTableSetCallback(table, "Tw") { scanner, info in
+      guard let info else { return }
+      let state = Unmanaged<PdfSpacing>.fromOpaque(info).takeUnretainedValue()
+      CGPDFScannerPopNumber(scanner, &state.style.wordSpacing)
+    }
+    CGPDFOperatorTableSetCallback(table, "cm") { scanner, info in
+      guard let info else { return }
+      let state = Unmanaged<PdfSpacing>.fromOpaque(info).takeUnretainedValue()
+      state.resetPosition()
+      guard let m = PdfSpacing.readMatrix(scanner), let t = state.style.transform
+      else { state.style.transform = nil; return }
+      state.style.transform = CGAffineTransform(a: m.scale, b: 0, c: 0, d: m.vertical, tx: m.x, ty: m.y)
+        .concatenating(t)
+    }
+    for op in ["ET", "'", "\""] {
       CGPDFOperatorTableSetCallback(table, op) { _, info in
         guard let info else { return }
         let state = Unmanaged<PdfSpacing>.fromOpaque(info).takeUnretainedValue()
-        state.matrix = nil
-        state.previous = nil
+        state.resetPosition()
       }
     }
     CGPDFOperatorTableSetCallback(table, "Tm") { scanner, info in
       guard let info else { return }
       let state = Unmanaged<PdfSpacing>.fromOpaque(info).takeUnretainedValue()
-      var x: CGPDFReal = 0, y: CGPDFReal = 0
-      var a: CGPDFReal = 0, b: CGPDFReal = 0, c: CGPDFReal = 0, d: CGPDFReal = 0
-      state.matrix = nil
-      guard CGPDFScannerPopNumber(scanner, &y), CGPDFScannerPopNumber(scanner, &x),
-            CGPDFScannerPopNumber(scanner, &d), CGPDFScannerPopNumber(scanner, &c),
-            CGPDFScannerPopNumber(scanner, &b), CGPDFScannerPopNumber(scanner, &a),
-            a > 0, b == 0, c == 0, d == a else { state.previous = nil; return }
-      state.matrix = (x, y, a)
+      guard let m = PdfSpacing.readMatrix(scanner) else { state.resetPosition(); return }
+      state.matrix = m
+      state.lineMatrix = m
     }
     CGPDFOperatorTableSetCallback(table, "Tj") { scanner, info in
       guard let info else { return }
@@ -71,25 +170,107 @@ final class PdfSpacing {
       var value: CGPDFStringRef?
       guard CGPDFScannerPopString(scanner, &value), let value,
             let data = CGPDFStringGetBytePtr(value), CGPDFStringGetLength(value) <= 256 else {
-        state.previous = nil; state.matrix = nil; return
+        state.resetPosition()
+        return
       }
       state.positioned(Array(UnsafeBufferPointer(start: data, count: CGPDFStringGetLength(value))),
-                       adjustment: 0, firstBreak: nil)
+                       adjustment: 0, breaks: [])
     }
     CGPDFOperatorTableSetCallback(table, "TJ") { scanner, info in
       guard let info else { return }
       let state = Unmanaged<PdfSpacing>.fromOpaque(info).takeUnretainedValue()
       var array: CGPDFArrayRef?
-      guard state.size > 0,
+      guard state.style.size > 0,
             CGPDFScannerPopArray(scanner, &array), let array else { return }
       state.inspect(array)
     }
-    let scanner = CGPDFScannerCreate(stream, table, Unmanaged.passUnretained(state).toOpaque())
-    defer { CGPDFScannerRelease(scanner) }
-    guard CGPDFScannerScan(scanner) else { return nil }
+    guard state.scan() else { return nil }
     state.punctuationSpaces()
-    return state.corrections.isEmpty ? nil : state.corrections.sorted { $0.key < $1.key }
+    let insertions = state.corrections.sorted { $0.key < $1.key }
       .map { PdfInsertion(at: $0.key, text: $0.value) }
+    let clipped = state.origins.contains { origin in
+      guard let clip = origin.clip else { return false }
+      return !clip.contains(origin.point)
+    }
+    return Analysis(insertions: insertions.isEmpty ? nil : insertions,
+                    origins: clipped && state.origins.count < 8192 ? state.origins : [])
+  }
+
+  private func scan() -> Bool {
+    let scanner = CGPDFScannerCreate(stream, table, Unmanaged.passUnretained(self).toOpaque())
+    defer { CGPDFScannerRelease(scanner) }
+    guard CGPDFScannerScan(scanner) else { return false }
+    finishWords()
+    return true
+  }
+
+  private static func readMatrix(_ scanner: CGPDFScannerRef) -> Matrix? {
+    var x: CGPDFReal = 0, y: CGPDFReal = 0
+    var a: CGPDFReal = 0, b: CGPDFReal = 0, c: CGPDFReal = 0, d: CGPDFReal = 0
+    guard CGPDFScannerPopNumber(scanner, &y), CGPDFScannerPopNumber(scanner, &x),
+          CGPDFScannerPopNumber(scanner, &d), CGPDFScannerPopNumber(scanner, &c),
+          CGPDFScannerPopNumber(scanner, &b), CGPDFScannerPopNumber(scanner, &a),
+          a > 0, b == 0, c == 0, d > 0 else { return nil }
+    return (x, y, a, d)
+  }
+
+  private func move(_ scanner: CGPDFScannerRef, setLeading: Bool) {
+    var x: CGPDFReal = 0, y: CGPDFReal = 0
+    guard CGPDFScannerPopNumber(scanner, &y), CGPDFScannerPopNumber(scanner, &x) else {
+      resetPosition()
+      return
+    }
+    if setLeading { style.leading = -y }
+    moveLine(x: x, y: y)
+  }
+
+  private func moveLine(x: CGFloat, y: CGFloat) {
+    guard let base = lineMatrix else { resetPosition(); return }
+    lineMatrix = (base.x + x * base.scale, base.y + y * base.vertical, base.scale, base.vertical)
+    matrix = lineMatrix
+  }
+
+  // A whole page can be painted by a single form. Its font names and
+  // text matrices are local. Never follow image data or cycles of forms.
+  private func inspectForm(_ name: UnsafePointer<CChar>) {
+    var form: CGPDFStreamRef?
+    var kind: UnsafePointer<CChar>?
+    var resources: CGPDFDictionaryRef?
+    guard depth < 8, visited.count < 64,
+          let object = CGPDFContentStreamGetResource(stream, "XObject", name),
+          CGPDFObjectGetValue(object, .stream, &form), let form,
+          let dict = CGPDFStreamGetDictionary(form),
+          CGPDFDictionaryGetName(dict, "Subtype", &kind), let kind, String(cString: kind) == "Form",
+          CGPDFDictionaryGetDictionary(dict, "Resources", &resources), let resources,
+          visited.insert(form).inserted else { return }
+    let content = CGPDFContentStreamCreateWithStream(form, resources, stream)
+    defer { CGPDFContentStreamRelease(content) }
+    let child = PdfSpacing(page, text, content, table)
+    child.style.transform = style.transform
+    var formMatrix: CGPDFArrayRef?
+    if CGPDFDictionaryGetArray(dict, "Matrix", &formMatrix), let formMatrix {
+      let identity: [CGFloat] = [1, 0, 0, 1, 0, 0]
+      for (i, expected) in identity.enumerated() {
+        var value: CGPDFReal = 0
+        if !CGPDFArrayGetNumber(formMatrix, i, &value) || value != expected { child.style.transform = nil }
+      }
+    }
+    var bbox: CGPDFArrayRef?
+    var x: CGPDFReal = 0, y: CGPDFReal = 0, right: CGPDFReal = 0, top: CGPDFReal = 0
+    if let transform = child.style.transform,
+       CGPDFDictionaryGetArray(dict, "BBox", &bbox), let bbox,
+       CGPDFArrayGetNumber(bbox, 0, &x), CGPDFArrayGetNumber(bbox, 1, &y),
+       CGPDFArrayGetNumber(bbox, 2, &right), CGPDFArrayGetNumber(bbox, 3, &top),
+       right > x, top > y {
+      child.clip = CGRect(x: x, y: y, width: right - x, height: top - y).applying(transform)
+    }
+    child.depth = depth + 1
+    child.visited = visited
+    if child.scan() {
+      corrections.merge(child.corrections) { old, _ in old }
+      origins.append(contentsOf: child.origins.prefix(8192 - origins.count))
+    }
+    visited = child.visited
   }
 
   // At a change of font PDFKit can give a wide punctuation advance to
@@ -109,17 +290,73 @@ final class PdfSpacing {
     }
   }
 
+  private var face: CGPDFDictionaryRef? {
+    var value: CGPDFDictionaryRef?
+    guard let font = style.font, let object = CGPDFContentStreamGetResource(stream, "Font", font),
+          CGPDFObjectGetValue(object, .dictionary, &value) else { return nil }
+    return value
+  }
+
+  // A simple font can move even ASCII letters and digits to other byte
+  // codes. These names are only for matching, never replacement text.
+  private static let glyphs = [
+    "zero": "0", "one": "1", "two": "2", "three": "3", "four": "4",
+    "five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9",
+    "period": ".", "colon": ":", "semicolon": ";", "comma": ",", "slash": "/",
+    "parenleft": "(", "parenright": ")", "quoteright": "’", "quoteleft": "‘",
+    "hyphen": "-", "endash": "–", "emdash": "—", "minus": "−", "percent": "%", "copyright": "©",
+    "underscore": "_", "ampersand": "&", "bracketleft": "[", "bracketright": "]",
+    "fi": "fi", "fl": "fl", "ff": "ff", "ffi": "ffi", "ffl": "ffl",
+    "uniFB00": "ff", "uniFB01": "fi", "uniFB02": "fl", "uniFB03": "ffi", "uniFB04": "ffl",
+  ]
+  private static let ligatures = ["ff": "ﬀ", "fi": "ﬁ", "fl": "ﬂ", "ffi": "ﬃ", "ffl": "ﬄ"]
+
+  private static func pattern(for glyph: String) -> String {
+    if let ligature = ligatures[glyph] { return "(?:" + glyph + "|" + ligature + ")" }
+    return NSRegularExpression.escapedPattern(for: glyph)
+  }
+
+  private var differences: [UInt8: String] {
+    guard let font = style.font else { return [:] }
+    if let known = encodings[font] { return known }
+    var result: [UInt8: String] = [:]
+    defer { encodings[font] = result }
+    var encoding: CGPDFDictionaryRef?
+    var codes: CGPDFArrayRef?
+    guard let face, CGPDFDictionaryGetDictionary(face, "Encoding", &encoding), let encoding,
+          CGPDFDictionaryGetArray(encoding, "Differences", &codes), let codes,
+          CGPDFArrayGetCount(codes) <= 512 else { return [:] }
+    var code = -1
+    for i in 0..<CGPDFArrayGetCount(codes) {
+      if CGPDFArrayGetInteger(codes, i, &code) { continue }
+      var name: UnsafePointer<CChar>?
+      guard let byte = UInt8(exactly: code), CGPDFArrayGetName(codes, i, &name), let name else { break }
+      let glyph = String(String(cString: name).prefix { $0 != "." })
+      let parts = glyph.split(separator: "_")
+      if (1...3).contains(parts.count), parts.allSatisfy({ $0.count == 1 && $0.first!.isASCII && $0.first!.isLetter }) {
+        result[byte] = parts.joined()
+      } else {
+        result[byte] = Self.glyphs[glyph]
+      }
+      code += 1
+    }
+    return result
+  }
+
   // Negative TJ adjustments are ordinary word gaps. A line can already
   // contain some spaces, or a font code expanded by PDFKit into a ligature.
   // Match the surrounding literal text once. Keep PDFKit's decoding of
   // those codes and only add whitespace at the measured boundaries.
-  private func ordinaryGaps(_ bytes: [UInt8], _ breaks: Set<Int>) {
+  private func ordinaryGaps(_ bytes: [UInt8], _ breaks: Set<Int>, _ origin: Matrix?, _ adjustment: CGFloat) {
     guard breaks.count >= 2, bytes.count >= 10, breaks.count < 48, breaks.count < bytes.count - 1 else { return }
     var pattern = ""
     var unknown = 0
+    let codes = differences
     for (i, byte) in bytes.enumerated() {
       if breaks.contains(i) { pattern += "( ?)" }
-      if (33...126).contains(byte) {
+      if let mapped = codes[byte] {
+        pattern += Self.pattern(for: mapped)
+      } else if (33...126).contains(byte) {
         pattern += NSRegularExpression.escapedPattern(for: String(UnicodeScalar(byte)))
       } else {
         unknown += 1
@@ -127,11 +364,22 @@ final class PdfSpacing {
         pattern += #"(?:ffi|ffl|fi|fl|ff|[^\s])"#
       }
     }
+    applyGaps(pattern, compactLength: bytes.count) { range in
+      self.located(range, bytes, origin, adjustment)
+    }
+  }
+
+  private func applyGaps(_ pattern: String, compactLength: Int, locate: ((NSRange) -> Bool)? = nil) {
     guard let regex = try? NSRegularExpression(pattern: pattern) else { return }
-    let matches = regex.matches(in: text as String, range: NSRange(location: 0, length: text.length))
+    var matches = regex.matches(in: text as String, range: NSRange(location: 0, length: text.length))
+    if matches.count > 1 {
+      guard let locate, matches.count <= 16 else { return }
+      let placed = matches.filter { locate($0.range) }
+      if !placed.isEmpty { matches = placed }
+    }
     // The same words can occur inside a long line and again as a
     // separate line. Require full-line context or one still-joined prefix.
-    let joined = matches.filter { $0.range.length == bytes.count }
+    let joined = matches.filter { $0.range.length == compactLength }
     let candidates = matches.count <= 1 ? matches : joined.filter {
       let line = text.lineRange(for: $0.range)
       return line.location == $0.range.location &&
@@ -143,64 +391,111 @@ final class PdfSpacing {
     }
   }
 
-  // At a change of typeface the publisher can position each word separately.
-  // Only join evidence from consecutive horizontal text matrices on the same
-  // baseline. For a simple font its Widths array gives the nominal advance.
-  private func positioned(_ bytes: [UInt8], adjustment: CGFloat, firstBreak: Int?) {
+  private func resetPosition() {
+    finishWords()
+    lineMatrix = nil
+    matrix = nil
+  }
+
+  // Short words often repeat. Require a unique match for the whole group,
+  // and reject runs of individually tracked letters.
+  private func finishWords() {
+    defer {
+      positionedWords.removeAll(keepingCapacity: true)
+      previous = nil
+    }
+    guard positionedWords.count >= 2 else { return }
+    let length = positionedWords.reduce(0) { $0 + $1.length }
+    guard length >= 8, positionedWords.filter({ $0.length >= 2 }).count >= 2 else { return }
+    let pattern = positionedWords.map(\.pattern).joined(separator: "( ?)")
+    applyGaps(pattern, compactLength: length)
+  }
+
+  // Compare the next horizontal text origin with the end of the prior
+  // word. Td moves relative to the line origin, not the last glyph.
+  private func positioned(_ bytes: [UInt8], adjustment: CGFloat, breaks: Set<Int>) {
     defer { matrix = nil }
-    let prior = previous
-    previous = nil
-    guard let matrix, size > 0, abs(spacing) < 0.05 * size else { return }
-    let prefix = bytes.prefix(firstBreak ?? bytes.count).prefix {
-      (65...90).contains($0) || (97...122).contains($0)
+    let size = style.size
+    if let matrix, let transform = style.transform, size > 0, !bytes.isEmpty, origins.count < 8192 {
+      let point = CGPoint(x: matrix.x, y: matrix.y).applying(transform)
+      origins.append(Origin(point: point, size: size * matrix.vertical * transform.d, clip: clip))
     }
-    guard prefix.count >= 2 else { return }
-    let word = String(decoding: prefix, as: UTF8.self)
+    guard let matrix, matrix.scale == matrix.vertical, size > 0,
+          style.horizontalScale == 100, abs(style.spacing) < 0.05 * size,
+          !bytes.isEmpty, bytes.count <= 48, breaks.count * 2 < bytes.count
+    else { finishWords(); return }
+    let codes = differences
+    // A publisher can draw a literal space in its own font. The next
+    // origin still has to confirm the gap between the two words.
+    if bytes == [32], codes[32] == nil { return }
+    var word = ""
+    // A positioned array can itself contain several words. Keep the
+    // entire matching context on both sides of the matrix change.
+    for (index, byte) in bytes.enumerated() {
+      if breaks.contains(index) { word += "( ?)" }
+      if let glyph = codes[byte] { word += Self.pattern(for: glyph) }
+      else if (33...126).contains(byte) { word += Self.pattern(for: String(UnicodeScalar(byte))) }
+      else { finishWords(); return }
+    }
     let em = matrix.scale * size
-    if let prior, abs(matrix.y - prior.y) < em * 0.05, abs(em - prior.em) < em * 0.05,
-       (0.15...0.65).contains((matrix.x - prior.end) / em), prior.word.count + word.count >= 8 {
-      let joined = prior.word + word
-      let range = text.range(of: joined, options: .literal)
-      if range.location != NSNotFound && range == text.range(of: joined, options: [.backwards, .literal]) {
-        corrections[range.location + prior.word.count] = " "
-      }
+    if let prior = previous, abs(matrix.y - prior.y) >= em * 0.05 || abs(em - prior.em) >= em * 0.05 ||
+        !(0.15...0.65).contains((matrix.x - prior.end) / em) || positionedWords.count >= 48 {
+      finishWords()
     }
-    guard prefix.count == bytes.count, bytes.count <= 48, let font,
-          let dict = page.pageRef?.dictionary else { return }
-    var resources, fonts, face: CGPDFDictionaryRef?
+    positionedWords.append((word, bytes.count))
+    guard let advance = advance(bytes, adjustment: adjustment)
+    else { finishWords(); return }
+    previous = (matrix.x + advance * em, matrix.y, em)
+  }
+
+  private func advance(_ bytes: [UInt8], adjustment: CGFloat) -> CGFloat? {
     var first: CGPDFInteger = 0
     var widths: CGPDFArrayRef?
-    guard CGPDFDictionaryGetDictionary(dict, "Resources", &resources), let resources,
-          CGPDFDictionaryGetDictionary(resources, "Font", &fonts), let fonts,
-          CGPDFDictionaryGetDictionary(fonts, font, &face), let face,
+    guard let face,
           CGPDFDictionaryGetInteger(face, "FirstChar", &first), (0...255).contains(first),
-          CGPDFDictionaryGetArray(face, "Widths", &widths), let widths else { return }
+          CGPDFDictionaryGetArray(face, "Widths", &widths), let widths else { return nil }
     var advance = -adjustment
     for byte in bytes {
       var width: CGPDFReal = 0
       let i = Int(byte) - first
       guard i >= 0, i < CGPDFArrayGetCount(widths), CGPDFArrayGetNumber(widths, i, &width),
-            width > 0 else { return }
-      advance += width / 1000 + spacing / size
+            width > 0 else { return nil }
+      advance += width / 1000 + style.spacing / style.size
+      if byte == 32 { advance += style.wordSpacing / style.size }
     }
-    previous = (word, matrix.x + advance * em, matrix.y, em)
+    return advance
+  }
+
+  // The text matrix identifies a particular occurrence only when the
+  // baseline and both measured edges agree with its PDFKit selection.
+  private func located(_ range: NSRange, _ bytes: [UInt8], _ origin: Matrix?, _ adjustment: CGFloat) -> Bool {
+    guard let origin, let transform = style.transform, style.horizontalScale == 100,
+          let width = advance(bytes, adjustment: adjustment),
+          let box = page.selection(for: range)?.bounds(for: page) else { return false }
+    let em = origin.scale * style.size * transform.a
+    let left = origin.x * transform.a + transform.tx, baseline = origin.y * transform.d + transform.ty
+    let right = left + em * (width - style.spacing / style.size)
+    return abs(box.minX - left) < em * 0.12 && abs(box.maxX - right) < em * 0.12 &&
+      box.minY <= baseline && baseline <= box.maxY
   }
 
   private func inspect(_ array: CGPDFArrayRef) {
+    let size = style.size, spacing = style.spacing
     let count = CGPDFArrayGetCount(array)
     var complete = false
-    defer { if !complete { previous = nil; matrix = nil } }
+    defer { if !complete { resetPosition() } }
     guard (1...512).contains(count) else { return }
     var totalAdjustment: CGFloat = 0
     var bytes: [UInt8] = []
     var breaks = Set<Int>()
+    var compressed: [Int: CGFloat] = [:]
     var adjustment: CGFloat = 0
     var compensated = 0
     for i in 0..<count {
       var value: CGPDFStringRef?
       var number: CGPDFReal = 0
       if CGPDFArrayGetNumber(array, i, &number) {
-        if bytes.isEmpty { previous = nil }
+        if bytes.isEmpty { finishWords() }
         adjustment += number / 1000
         totalAdjustment += number / 1000
         continue
@@ -211,48 +506,103 @@ final class PdfSpacing {
         guard bytes.count < 256 else { return }
         if !bytes.isEmpty {
           let gap = spacing / size - adjustment
+          // One array can span several columns of a clipped form.
+          // Record the next origin after a wide horizontal move too.
+          if gap > 0.75, clip != nil, let matrix, let transform = style.transform,
+             style.horizontalScale == 100, origins.count < 8192,
+             let dx = advance(bytes, adjustment: totalAdjustment) {
+            let point = CGPoint(x: matrix.x + dx * size * matrix.scale, y: matrix.y).applying(transform)
+            origins.append(Origin(point: point, size: size * matrix.vertical * transform.d, clip: clip))
+          }
           if gap > 0.15 { breaks.insert(bytes.count) }
+          else if adjustment < -0.15 && gap >= 0.125 { compressed[bytes.count] = gap }
           else if abs(gap) < 0.06 { compensated += 1 }
         }
         bytes.append(data[j])
         adjustment = 0
       }
     }
-    positioned(bytes, adjustment: totalAdjustment, firstBreak: breaks.min())
+    // With negative tracking the same word adjustment can yield less
+    // than 0.15 em. Require a repeated, consistent gap and substantially
+    // more ordinary letter advances. Never promote isolated kerning.
+    if breaks.isEmpty, compressed.count >= 3, compensated >= 2 * compressed.count,
+       let low = compressed.values.min(), let high = compressed.values.max(), high - low < 0.005 {
+      breaks.formUnion(compressed.keys)
+    }
+    let origin = matrix
+    positioned(bytes, adjustment: totalAdjustment, breaks: breaks)
     complete = true
     // A single unadjusted string can use uniform letter spacing for
     // emphasis. Its internal gaps provide no word-boundary evidence.
     guard count >= 3 else { return }
     if spacing <= size * 0.2 {
-      ordinaryGaps(bytes, breaks)
+      ordinaryGaps(bytes, breaks, origin, totalAdjustment - adjustment)
       return
     }
-    guard !breaks.isEmpty, compensated >= 2, compensated >= breaks.count,
-          bytes.allSatisfy({ (33...126).contains($0) }) else { return }
-    let compact = String(decoding: bytes, as: UTF8.self)
-    var range = text.range(of: compact, options: .literal)
-    var missing: Int?
-    // PDFKit coalesces adjacent copies of one glyph in tightly kerned runs.
-    if range.location == NSNotFound && bytes.count >= 12 {
-      for i in 1..<bytes.count where bytes[i] == bytes[i-1] {
-        var shorter = bytes
-        shorter.remove(at: i)
-        range = text.range(of: String(decoding: shorter, as: UTF8.self), options: .literal)
-        if range.location != NSNotFound { missing = i; break }
+    guard !breaks.isEmpty, compensated >= 2, compensated >= breaks.count else { return }
+    compensatedGaps(bytes, breaks, origin, totalAdjustment - adjustment)
+  }
+
+  // A compensated run can contain both surviving spaces and one collapsed
+  // pair. Try one omission at a time and let captures locate the original
+  // UTF-16 boundaries, even immediately before an existing space.
+  private func compensatedGaps(_ bytes: [UInt8], _ breaks: Set<Int>, _ origin: Matrix?, _ adjustment: CGFloat) {
+    let codes = differences
+    var glyphs: [String] = []
+    for byte in bytes {
+      if let glyph = codes[byte] { glyphs.append(glyph) }
+      else if (33...126).contains(byte) { glyphs.append(String(UnicodeScalar(byte))) }
+      else { return }
+    }
+    let pairs = (1..<(bytes.count - 1)).filter {
+      bytes[$0] == bytes[$0 - 1] && !breaks.contains($0) &&
+        glyphs[$0].count == 1 && glyphs[$0].first!.isLetter
+    }
+    guard pairs.count <= 12 else { return }
+    var candidates: [(match: NSTextCheckingResult, edits: [String], missing: Bool)] = []
+    var intact = IndexSet()
+    for missing in [-1] + pairs {
+      var pattern = ""
+      var edits: [String] = []
+      for (index, glyph) in glyphs.enumerated() {
+        if breaks.contains(index) { pattern += "( ?)"; edits.append(" ") }
+        if index == missing { pattern += "()"; edits.append(glyph) }
+        else { pattern += Self.pattern(for: glyph) }
+      }
+      guard let regex = try? NSRegularExpression(pattern: pattern) else { return }
+      for match in regex.matches(in: text as String, range: NSRange(location: 0, length: text.length)) {
+        // A shorter prefix of the intact run is not a second occurrence.
+        let span = match.range.location..<NSMaxRange(match.range)
+        if missing < 0 {
+          intact.insert(integersIn: span)
+          if (1..<match.numberOfRanges).allSatisfy({ match.range(at: $0).length > 0 }) { continue }
+        } else if intact.contains(integersIn: span) { continue }
+        guard candidates.count < 16 else { return }
+        candidates.append((match, edits, missing >= 0))
       }
     }
-    guard range.location != NSNotFound else { return }
-    let end = NSMaxRange(range)
-    let rest = NSRange(location: end, length: text.length - end)
-    guard text.range(of: text.substring(with: range), options: .literal, range: rest).location == NSNotFound else { return }
-    if let missing { corrections[range.location + missing] = String(UnicodeScalar(bytes[missing])) }
-    for split in breaks {
-      let offset = split - (missing.map { $0 < split ? 1 : 0 } ?? 0)
-      corrections[range.location + offset, default: ""] += " "
+    // Keep the unique compact match even if other copies already have
+    // spaces. A competing dropped-letter match still needs geometry.
+    if !candidates.contains(where: { $0.missing }) {
+      let compact = candidates.filter { $0.match.range.length == bytes.count }
+      if compact.count == 1 { candidates = compact }
     }
+    // A different occurrence may still have both letters. For short or
+    // repeated candidates require both horizontal edges and the baseline.
+    if candidates.count > 1 || (bytes.count < 12 && candidates.first?.missing == true) {
+      candidates = candidates.filter { located($0.match.range, bytes, origin, adjustment) }
+    }
+    guard candidates.count == 1, let candidate = candidates.first else { return }
+    var additions: [Int: String] = [:]
+    for (index, edit) in candidate.edits.enumerated() {
+      let range = candidate.match.range(at: index + 1)
+      if range.length == 0 { additions[range.location, default: ""] += edit }
+    }
+    corrections.merge(additions) { old, new in old == " " ? new : old }
+    let end = NSMaxRange(candidate.match.range)
     // A following ligature can use its own font and text operator. Check
     // the last selection for the wide advance before adding a trailing gap.
-    if spacing > size * 0.5, breaks.count >= 2, end < text.length,
+    if style.spacing > style.size * 0.5, breaks.count >= 2, end < text.length,
        (97...122).contains(text.character(at: end)),
        let box = page.selection(for: NSRange(location: end - 1, length: 1))?.bounds(for: page),
        box.width > box.height * 0.75 {
