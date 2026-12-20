@@ -322,14 +322,18 @@ function physicalRows(lines: Line[]): Line[][] {
  * Reading visits the same anchor and retains only the caption. */
 export function orderedLines(lines: Line[], page: PdfPage, selection = false): Line[] {
   const inserts = new Map<Line, Line[]>();
+  const before = new Map<Line, Line[]>();
   const grouped = new Set<Line>();
   for (const { anchor, cells, description } of sidewaysTables(lines)) {
     for (const line of [...cells, ...description]) grouped.add(line);
-    inserts.set(anchor, selection ? [...description, ...cells] : description);
+    const below = cells[0].x < anchor.x;
+    if (selection && below) before.set(anchor, cells);
+    inserts.set(anchor, selection && !below ? [...description, ...cells] : description);
     // Project the rotated table to the top of its own column for sorting.
     anchor.y = cells.reduce((y, l) => Math.min(y, l.y), anchor.y);
     anchor.height = anchor.width;
-    anchor.width = cells[cells.length - 1].x - anchor.x;
+    anchor.width = Math.max(anchor.x, cells[cells.length - 1].x) - Math.min(anchor.x, cells[0].x);
+    if (below) anchor.x = cells[0].x;
   }
   const horizontal = !grouped.size ? lines : lines.filter(l => !grouped.has(l))
     .sort((a, b) => middle(a) - middle(b) || a.x - b.x);
@@ -337,6 +341,7 @@ export function orderedLines(lines: Line[], page: PdfPage, selection = false): L
   const diagrams = sideDiagrams(rows, page.width);
   for (const [title, labels] of diagrams) {
     for (const label of labels) grouped.add(label);
+    if (selection) before.set(title, labels);
     title.diagramCaption = true;
     title.column = 'right';
   }
@@ -354,8 +359,8 @@ export function orderedLines(lines: Line[], page: PdfPage, selection = false): L
   }
   const retained = selection ? rows.flat() : withoutTablesAndEquations(rows, lines);
   const ordered = readingOrder(retained.filter(line => !grouped.has(line)), page.width, table);
-  if (!inserts.size && !(selection && diagrams.size)) return ordered;
-  return ordered.flatMap(line => [...(selection ? diagrams.get(line) ?? [] : []), line, ...(inserts.get(line) ?? [])]);
+  if (!inserts.size && !before.size) return ordered;
+  return ordered.flatMap(line => [...(before.get(line) ?? []), line, ...(inserts.get(line) ?? [])]);
 }
 
 function withoutTablesAndEquations(rows: Line[][], lines: Line[]): Line[] {
