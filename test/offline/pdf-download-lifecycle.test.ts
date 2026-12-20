@@ -1,11 +1,16 @@
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DEFAULT_SETTINGS, type AppSettings } from '../../src/app/settings';
 import { buildPdfLayout } from '../../src/core/document/pdf-layout';
 import type { SynthesisResult } from '../../src/core/providers/types';
-import type { StoredAudio } from '../../src/offline/catalog';
-import { audioAddress } from '../../src/offline/catalog-keys';
+import type { AudioAddress } from '../../src/offline/catalog';
+import { audioAddress, documentKey } from '../../src/offline/catalog-keys';
 import { OfflineRepository, type AudioFiles } from '../../src/offline/repository';
+import { PDF_REVISION } from '../../src/offline/pdf-plan';
+import { SEGMENTATION } from '../../src/core/segmenter/revision';
 import { testCatalog } from './sqlite';
 
 // Keep SQLite and the payloads across a cold runtime restart. All external
@@ -39,16 +44,22 @@ const settings: AppSettings = {
   sentencesAtOnce: { ...DEFAULT_SETTINGS.sentencesAtOnce, speechify: 1 },
 };
 const clip: SynthesisResult = { audio: 'encoded', bytes: Uint8Array.of(7), mediaType: 'audio/mp4' };
-const disk = new Map<string, StoredAudio>();
+let folder: string;
+const payload = (a: AudioAddress) => join(folder, a.key + '.fixture');
+const payloads = () => readdirSync(folder).filter(name => name.endsWith('.fixture'));
 const write = vi.fn<AudioFiles['write']>(async (document, reader, text) => {
   const address = audioAddress(document, reader, text);
-  disk.set(address.key, { ...address, path: address.key, format: 'encoded', size: 1 });
+  writeFileSync(payload(address), clip.bytes);
   return true;
 });
 const files: AudioFiles = {
-  write, lookup: async a => disk.get(a.key) ?? null, present: async a => disk.has(a.key),
-  read: async a => disk.has(a.key) ? clip : null, remove: async a => { disk.delete(a.key); },
-  cleanTemporary: async () => {}, removeDocumentFiles: async () => { disk.clear(); },
+  write,
+  lookup: async a => existsSync(payload(a)) ? { ...a, path: payload(a), format: 'encoded', size: 1 } : null,
+  present: async a => existsSync(payload(a)),
+  read: async a => existsSync(payload(a)) ? { ...clip, bytes: new Uint8Array(readFileSync(payload(a))) } : null,
+  remove: async a => { rmSync(payload(a), { force: true }); },
+  cleanTemporary: async () => {},
+  removeDocumentFiles: async () => { for (const name of payloads()) rmSync(join(folder, name)); },
 };
 function pages(...texts: string[]) {
   return texts.map(text => ({
@@ -70,7 +81,9 @@ const playback = (text: string) => runtime.offlineProvider(id, settings).synthes
 async function restart() {
   stop?.();
   await setImmediate();
+  if (stop) store.close();
   vi.resetModules();
+  store = testCatalog({ path: join(folder, 'catalog.sqlite') });
   await store.catalog.initialize();
   host.repository = new OfflineRepository(store.catalog, files);
   await host.repository.recover();
@@ -88,14 +101,13 @@ async function open() {
   await until(() => expect(runtime.chapterProgress(id, voice).size).toBeGreaterThan(0));
 }
 beforeEach(async () => {
-  disk.clear();
+  folder = mkdtempSync(join(tmpdir(), 'pdf-lifecycle-'));
   write.mockClear();
   host.key.mockReset().mockResolvedValue({ outcome: 'found', secret: 'fixture' });
   host.send.mockReset().mockResolvedValue(clip);
   host.load.mockReset().mockResolvedValue(buildPdfLayout({
     outline: [], pages: pages('Start here. The river', 'flows north. We arrive.'),
   }));
-  store = testCatalog();
   await restart();
 });
 afterEach(async () => {
@@ -103,6 +115,7 @@ afterEach(async () => {
   stop = undefined;
   await setImmediate();
   store.close();
+  rmSync(folder, { recursive: true, force: true });
 });
 
 it.each(['Pause all', 'page ring', 'delete', 'shared Reading'])(
@@ -127,7 +140,7 @@ it.each(['Pause all', 'page ring', 'delete', 'shared Reading'])(
     await until(() => expect(current.writing).toEqual([]));
     expect(sent()).toEqual(reading ? ['Start here.'] : []);
     if (action === 'delete') {
-      expect(disk.size).toBe(0);
+      expect(payloads()).toEqual([]);
       return;
     }
     runtime.toggleTask(current);
@@ -175,7 +188,7 @@ it.each(['Provider reply', 'payload write', 'later addition'])(
     await until(() => expect(task().state).toBe('done'));
     expect(sent()).toEqual(['Start here.', shared, 'We arrive.']);
     await runtime.deleteDownloaded(id, voice, [second]);
-    expect(disk.size).toBe(0);
+    expect(payloads()).toEqual([]);
     expect(await store.catalog.pendingWrites()).toEqual([]);
   },
 );
@@ -192,7 +205,7 @@ it.each([false, true])('discards a late reply with no retained owner, unrelated 
   gate.resolve();
   await until(() => expect(current.writing).toEqual([]));
   expect(sent()).toEqual(['Start here.']);
-  expect(disk.size).toBe(0);
+  expect(payloads()).toEqual([]);
   expect(await store.catalog.pendingWrites()).toEqual([]);
 });
 
@@ -392,4 +405,76 @@ it('still publishes an unrelated PDF while removing the first pending plan (#675
   await until(() => expect(runtime.planOf(other)?.chapters[0].title).toBe('Retained'));
   expect(await host.repository!.plan(id)).toBeNull();
   expect(sent()).toEqual([]);
+});
+
+it('keeps Recheck gaps held on the moved ID while resuming only unfinished work (#670)', async () => {
+  host.load.mockResolvedValue(padded(false));
+  await open();
+  await runtime.enqueue(id, voice, ['pdf:h1']);
+  await until(() => expect(task().state).toBe('done'));
+  await store.catalog.saveTasks([{
+    id: 'journal', document: id, voice, state: 'interrupted', error: null, failed: [],
+    chapters: ['pdf:h1', 'pdf:h2'],
+  }]);
+  const next = padded(true);
+  host.load.mockResolvedValue(buildPdfLayout({
+    ...next.source, pages: pages('Cover.', 'We watch the sun rise. Day begins.', 'We watch the sun set.'),
+  }));
+  await store.catalog.recordSegmentation(SEGMENTATION - 1);
+  await store.connection.runAsync(`UPDATE plans SET sections=json_set(sections,'$[0].pdfRevision',?) WHERE document=?`,
+    PDF_REVISION - 1, documentKey(id));
+  await restart();
+  await until(() => expect(task().state).toBe('done'));
+  expect(sent()).toEqual(['We watch the sun rise.', 'We watch the sun set.']);
+  await restart();
+  await open();
+  expect(task().recheckHeld).toEqual(['pdf:h1']);
+  expect(runtime.chapterProgress(id, voice).get('pdf:h1')).toMatchObject({ complete: false, count: 1 });
+  expect(runtime.chapterProgress(id, voice).get('pdf:h2')?.complete).toBe(true);
+  expect(await playback('We watch the sun rise.')).toEqual(clip);
+  expect(host.send).toHaveBeenCalledTimes(2);
+  await runtime.enqueue(id, voice, ['pdf:h1']);
+  await until(() => expect(task().state).toBe('done'));
+  expect(sent()).toEqual(['We watch the sun rise.', 'We watch the sun set.', 'Day begins.']);
+});
+
+it('reuses a played sentence for an explicit Download and reads it after restart with the Provider disabled (#639)', async () => {
+  const shared = 'The river flows north.';
+  await open();
+  expect(await playback(shared)).toEqual(clip);
+  expect(payloads()).toEqual([]);
+  expect(await host.repository!.hasClip(id, voice, shared)).toBe(false);
+  await runtime.enqueue(id, voice, [first, second]);
+  await until(() => expect(task().state).toBe('done'));
+  expect(sent()).toEqual([shared, 'Start here.', 'We arrive.']);
+  expect(payloads()).toHaveLength(3);
+  await restart();
+  host.key.mockClear();
+  const disabled = runtime.offlineProvider(id, { ...settings, enabledProviders: [] });
+  for (const text of ['Start here.', shared, 'We arrive.']) {
+    expect(await disabled.synthesize(text, { voice: voice.voice, signal: new AbortController().signal })).toEqual(clip);
+  }
+  expect(host.key).not.toHaveBeenCalled();
+  expect(host.send).toHaveBeenCalledTimes(3);
+});
+
+it('does not resave a shared reply after removing the entire Download (#668)', async () => {
+  await open();
+  const gate = Promise.withResolvers<void>();
+  host.send.mockImplementation(async text => {
+    if (text === 'The river flows north.') await gate.promise;
+    return clip;
+  });
+  await runtime.enqueue(id, voice, [first, second]);
+  await until(() => expect(host.send).toHaveBeenCalledTimes(2));
+  const current = task();
+  runtime.toggleTask(current);
+  await runtime.removeDownloads(id);
+  gate.resolve();
+  await until(() => expect(current.writing).toEqual([]));
+  await restart();
+  expect(runtime.downloadTasks(id)).toEqual([]);
+  expect(await host.repository!.plan(id)).toBeNull();
+  expect(payloads()).toEqual([]);
+  expect(sent()).toEqual(['Start here.', 'The river flows north.']);
 });

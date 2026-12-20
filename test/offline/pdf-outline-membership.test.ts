@@ -48,3 +48,29 @@ it.each(['silent', 'missing', 'invalid'] as const)(
     expect([...checked].map(i => rows[i].id)).toEqual([first.fragment, examples.fragment]);
   },
 );
+
+it('covers an outline targeting blank versos, with unlisted opening and closing text (#639)', () => {
+  const { chapters, reading, layout } = report([
+    'Before the journey.', '', 'Arrival', 'Rain falls.', '', 'Departure', 'After the journey.', '',
+  ], [
+    { title: 'Arrival', page: 1, depth: 0 },
+    { title: 'Departure', page: 4, depth: 0 },
+    { title: 'End paper', page: 7, depth: 0 },
+  ]);
+  expect(chapters.map(c => [c.fragment, c.texts.join(' ')])).toEqual([
+    ['', 'Before the journey.'],
+    ['h0', 'Arrival Rain falls.'],
+    ['h1', 'Departure After the journey.'],
+  ]);
+  expect(chapters.flatMap(c => c.texts)).toEqual(reading);
+  const fallback = pdfPlan({ ...layout, source: { ...layout.source, outline: [] } }, pdfRanges);
+  expect(fallback.chapters.map(c => c.texts.length)).toEqual([1, 0, 1, 1, 0, 1, 1, 0]);
+});
+
+it('keeps a missing first level from nesting the rest of a paper under its first subsection (#672)', () => {
+  const titles = ['Report', 'Overview', 'North', 'South', 'Summary'];
+  const depths = [1, 2, 3, 3, 2];
+  const { chapters } = report(titles, titles.map((title, page) => ({ title, page, depth: depths[page] })));
+  expect(chapters.map(c => c.depth)).toEqual([0, 1, 2, 2, 1]);
+  expect(descendants(chapters, chapters[1].id).map(c => c.title)).toEqual(['Overview', 'North', 'South']);
+});
