@@ -9,6 +9,7 @@ import { type Line, pageLines } from './pdf-layout-order';
 interface ReadingLine extends SpokenLine {
   role: PdfLayout['blocks'][number]['role'];
   wrappedTitle?: boolean;
+  indented: boolean;
 }
 
 const LIST = /^(?:[•◦▪‣]|\d{1,3}[.)])\s+/u;
@@ -20,6 +21,20 @@ function lineRole(line: Line, body: number, titles: Set<string>): ReadingLine['r
     return 'heading';
   }
   return 'paragraph';
+}
+
+// Two successive one-line paragraphs can start at exactly the same x.
+// Find a repeated left edge in substantial body lines in their own column.
+function bodyMargins(lines: Line[], body: number) {
+  const margins = new Map<Line['column'], number>();
+  const previous = new Map<Line['column'], number>();
+  for (const line of [...lines].sort((a, b) => a.x - b.x)) {
+    if (margins.has(line.column) || line.width < body * 8 || Math.abs(line.height - body) > body * 0.15) continue;
+    const left = previous.get(line.column);
+    if (left !== undefined && line.x - left < body * 0.2) margins.set(line.column, left);
+    previous.set(line.column, line.x);
+  }
+  return margins;
 }
 
 function sameParagraph(a: ReadingLine, b: ReadingLine): boolean {
@@ -43,6 +58,12 @@ function sameParagraph(a: ReadingLine, b: ReadingLine): boolean {
   if (Math.abs(advance) < height * 0.4 && b.x >= a.x + a.width - 1 &&
       b.x - a.x - a.width < height * 1.5) return true;
   if (advance < height * 0.4 || advance > height * 2) return false;
+  const quotation = /^["'‘“]/u.test(b.text);
+  // Two inset lines can also be the continuation of a hanging indent.
+  if (b.indented) {
+    if (quotation && /[,:—]$/u.test(a.text)) return false;
+    if (!midSentence && (b.x - a.x > height * 0.2 || quotation || /[”’"']$/u.test(a.text))) return false;
+  }
   if (b.x - a.x > height * 0.85 && !(midSentence && continuesSentence(b.text))) return false;
   if (midSentence) return true;
   // A short final line or extra leading separates paragraphs. A full line
@@ -163,6 +184,7 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
     const lines = orderedLines(visible, data);
     const body = bodyHeight(lines, data);
     const ordered = withoutFootnotes(lines, data, body);
+    const margins = bodyMargins(ordered, body);
     // A table floated to the top of a page can interrupt a sentence from
     // the previous page. Read its caption after the continuation.
     const first = ordered.findIndex(line => !/^table\s*\d/iu.test(line.text));
@@ -206,7 +228,10 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
       }
       const spoken = spokenLine(line, data, references);
       if (!spoken) continue;
-      const next = { ...spoken, role, wrappedTitle };
+      const left = margins.get(line.column) ?? (line.column === 'left' ? margins.get('full') : undefined);
+      const inset = line.x - (left ?? line.x);
+      const indented = inset > body * 0.6 && inset < body * 2.5;
+      const next = { ...spoken, role, wrappedTitle, indented };
       if (dropCap) {
         next.height = body;
         next.y = following.y - body * 1.25;
