@@ -110,8 +110,46 @@ function threeColumns(lines: Line[], width: number, minimum = 3): number[] | und
   return cuts;
 }
 
+function adjacentFragments(a: Line, b: Line, width: number) {
+  const height = Math.min(a.height, b.height);
+  const gap = b.x - (a.x + a.width);
+  // Cap the gap independently of height. An oversized line box can
+  // otherwise bridge a real column gutter.
+  return a.column === b.column && gap >= -1 && gap <= Math.min(height / 2, width * 0.012) &&
+    Math.max(a.height, b.height) < height * 1.35 && Math.abs(middle(a) - middle(b)) < height * 0.4 &&
+    /[a-z]{2}/i.test(a.text) && /[a-z]{2}/i.test(b.text);
+}
+
 /** Lines that span the gutter divide the page into independent pairs of columns. */
 export function readingOrder(lines: Line[], width: number, table?: Set<Line>): Line[] {
+  // A font change can give the rest of a printed line a new left edge.
+  // Count the combined width when looking for gutters, then restore the
+  // individual ranges so taps and selections still use the page offsets.
+  const joined: Line[] = [];
+  const fragments = new Map<Line, Line[]>();
+  for (let i = 0; i < lines.length; i++) {
+    const start = i;
+    const first = lines[i];
+    while (i + 1 < lines.length && !table?.has(lines[i]) && !table?.has(lines[i + 1]) &&
+        adjacentFragments(lines[i], lines[i + 1], width)) i++;
+    if (i === start) joined.push(first);
+    else {
+      const group = { ...first, width: lines[i].x + lines[i].width - first.x };
+      fragments.set(group, lines.slice(start, i + 1));
+      joined.push(group);
+    }
+  }
+  const ordered = orderColumns(joined, width, table);
+  if (!fragments.size) return ordered;
+  return ordered.flatMap(line => {
+    const parts = fragments.get(line);
+    if (!parts) return [line];
+    for (const part of parts) part.column = line.column;
+    return parts;
+  });
+}
+
+function orderColumns(lines: Line[], width: number, table?: Set<Line>): Line[] {
   // A paper may switch from a narrow author column to two equal text
   // columns below the abstract. Re-estimate only across a clear gap.
   const bands: Line[][] = [];
