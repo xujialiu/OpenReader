@@ -583,6 +583,85 @@ describe('Journal PDF Reading (#626)', () => {
     expect(layout.blocks.map(b => b.text).join('')).toBe('左栏开始。左栏继续。左栏结束。右栏开始。图片说明。右栏结束。');
   });
 
+  it('keeps a flow chart beside the left column with its caption in the right column (#635)', () => {
+    const p = page(
+      ['左边第一段。', 375, 48, 240, 18], ['右边第一段。', 375, 331, 219, 18],
+      ['右边介绍图表。', 391, 310, 225, 18], ['左边第二段。', 407, 48, 158, 18],
+      ['出发', 426, 290, 24, 7], ['左边第三段。', 451, 48, 158, 18],
+      ['甲组', 450, 245, 30, 7], ['乙组', 450, 340, 30, 7], ['丙组', 450, 480, 30, 7],
+      ['分支甲', 478, 245, 30, 7], ['分支乙', 478, 340, 30, 7], ['分支丙', 478, 480, 30, 7],
+      ['终点', 504, 354, 28, 7], ['图 工作流程', 520, 230, 68, 13],
+      ['左边结束。', 530, 48, 158, 18], ['右边继续。', 540, 310, 240, 18],
+      ['右边结束。', 560, 310, 240, 18],
+    );
+    const layout = read(p);
+    const left = '左边第一段。左边第二段。左边第三段。左边结束。';
+    const right = '右边第一段。右边介绍图表。';
+    const rest = '图 工作流程右边继续。右边结束。';
+    expect(layout.blocks.map(b => b.text).join('')).toBe(left + right + rest);
+    const selected = selectionOrder(layout.source)[0];
+    expect(selectionText(layout.source, selected).replaceAll('\n', '')).toBe(
+      left + right + '出发甲组乙组丙组分支甲分支乙分支丙终点' + rest,
+    );
+    checkMapping(layout);
+  });
+
+  it('retains small prose beside a caption without repeated rows of diagram labels (#635)', () => {
+    const layout = read(page(
+      ['第一段。', 180, 48, 240, 18], ['第二段。', 200, 48, 240, 18], ['第三段。', 220, 48, 240, 18],
+      ['文中提到图。', 245, 48, 240, 18], ['短句。', 260, 48, 36, 7], ['另一句。', 274, 48, 40, 7],
+      ['图 2 实例', 290, 48, 72, 12],
+    ));
+    expect(layout.blocks.map(b => b.text).join('')).toContain('短句。另一句。图 2 实例');
+  });
+
+  it('keeps the central gutter when right-column prose narrows beside a figure (#635)', () => {
+    const p = page(
+      ['左栏开头。', 98, 53, 240], ['右栏开头。', 98, 315, 240],
+      ['左栏继续。', 114, 53, 240], ['右栏继续。', 114, 315, 240],
+      ['左栏说明。', 130, 53, 240], ['右栏说明。', 130, 315, 240],
+      ['右栏突出。', 146, 263, 286, 31], ['左栏后段。', 162, 53, 240],
+      ['图旁第一行。', 178, 403, 152], ['图旁第二行。', 194, 403, 152],
+      ['图旁第三行。', 210, 403, 152], ['图旁第四行。', 226, 403, 152],
+      ['图旁第五行。', 242, 403, 152], ['图 2 图注', 270, 58, 116],
+    );
+    const layout = read(p);
+    const expected = '左栏开头。左栏继续。左栏说明。左栏后段。图 2 图注右栏开头。右栏继续。右栏说明。右栏突出。' +
+      '图旁第一行。图旁第二行。图旁第三行。图旁第四行。图旁第五行。';
+    expect(layout.blocks.map(b => b.text).join('')).toBe(expected);
+    expect(selectionText(layout.source, selectionOrder(layout.source)[0]).replaceAll('\n', '')).toBe(expected);
+  });
+
+  it('respects an off-centre gutter in a clean CJK layout (#635)', () => {
+    const layout = read(page(
+      ['左一。', 100, 68, 237], ['右一。', 100, 327, 230],
+      ['左二。', 116, 68, 237], ['右二。', 116, 327, 230],
+      ['左三。', 132, 68, 237], ['右三。', 132, 327, 230],
+      ['左四。', 148, 68, 205], ['右四。', 148, 327, 230],
+      ['左五。', 164, 68, 205], ['右五。', 164, 327, 230],
+      ['左六。', 180, 68, 205], ['右六。', 180, 327, 230],
+    ));
+    expect(layout.blocks.map(b => b.text).join('')).toBe('左一。左二。左三。左四。左五。左六。右一。右二。右三。右四。右五。右六。');
+  });
+
+  it('keeps a wide table below the right column separate from the prose at its left (#635)', () => {
+    const p = page(
+      ['左一。', 190, 53, 240], ['右一。', 190, 315, 240],
+      ['左二。', 206, 53, 240], ['右二。', 206, 315, 240],
+      ['左三。', 222, 53, 240], ['右三。', 222, 315, 240],
+      ['表 判别标准', 242, 325, 105, 16],
+      ['左四。', 258, 53, 120], ['类型', 258, 187, 31], ['说明', 258, 390, 40],
+      ['一级', 274, 187, 31], ['甲类。', 274, 266, 180], ['左五。', 274, 53, 120],
+      ['二级', 290, 187, 31], ['乙类。', 290, 266, 180], ['左六。', 290, 53, 120],
+    );
+    const layout = read(p);
+    const prose = '左一。左二。左三。左四。左五。左六。右一。右二。右三。表 判别标准';
+    expect(layout.blocks.map(b => b.text).join('').startsWith(prose)).toBe(true);
+    expect(selectionText(layout.source, selectionOrder(layout.source)[0]).replaceAll('\n', '')).toBe(
+      prose + '类型说明一级甲类。二级乙类。',
+    );
+  });
+
   it('keeps two-column prose above a short three-column author section in both orders (#637)', () => {
     const p = page(
       ['First left.', 605, 72, 228, 8], ['First right.', 605, 312, 228, 8],

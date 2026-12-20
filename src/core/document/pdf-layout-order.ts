@@ -4,6 +4,7 @@ export interface Line extends PdfLine {
   page: number;
   text: string;
   byline?: boolean;
+  diagramCaption?: boolean;
   column: 'left' | 'middle' | 'right' | 'full';
 }
 
@@ -146,10 +147,27 @@ export function readingOrder(lines: Line[], width: number, table?: Set<Line>): L
   return orderBand(lines, width, table);
 }
 
+// Short chart labels and a narrower continuation can outvote a real
+// margin. Look for overlapping stacks of Han text at both page margins
+// before letting those fragments move the central gutter.
+function pairedGutter(lines: Line[], width: number): number | undefined {
+  const left: Line[] = [], right: Line[] = [];
+  for (const line of lines) {
+    if (!/\p{Script=Han}/u.test(line.text)) continue;
+    if (line.x < width * 0.18 && line.x + line.width <= width * 0.54) left.push(line);
+    if (line.x >= width * 0.49 && line.x < width * 0.56) right.push(line);
+  }
+  if (left.length < 3 || right.length < 3 || left.length + right.length < lines.length / 2 ||
+      middle(left[0]) >= middle(right.at(-1)!) || middle(right[0]) >= middle(left.at(-1)!)) return;
+  const split = dominantMargin(right, width) - width * 0.01;
+  if (left.filter(l => l.x + l.width <= split).length >= 3) return split;
+}
+
 function orderBand(lines: Line[], width: number, table?: Set<Line>, bandCuts?: number[]): Line[] {
   const prose = table?.size ? lines.filter(line => !table.has(line)) : lines;
   const cuts = bandCuts ?? threeColumns(prose, width);
-  const split = cuts?.[0] ?? gutter(prose, width);
+  const paired = cuts ? undefined : pairedGutter(prose, width);
+  const split = cuts?.[0] ?? paired ?? gutter(prose, width);
   if (split === undefined) return lines;
   const result: Line[] = [];
   const centre: Line[] = [];
@@ -178,8 +196,8 @@ function orderBand(lines: Line[], width: number, table?: Set<Line>, bandCuts?: n
       }
       line.column = 'middle';
       centre.push(line);
-    } else if (line.x >= (cuts?.[1] ?? split) ||
-        (!cuts && line.x >= split - width * 0.05 && line.x + line.width > split + width * 0.08)) {
+    } else if (line.column === 'right' || line.x >= (cuts?.[1] ?? split) ||
+        (!cuts && line.x >= split - width * (paired ? 0.08 : 0.05) && line.x + line.width > split + width * 0.08)) {
       line.column = 'right';
       right.push(line);
     } else if (line.x + line.width <= split) {

@@ -14,7 +14,7 @@ interface ReadingLine extends SpokenLine {
 const LIST = /^(?:[•◦▪‣]|\d{1,3}[.)])\s+/u;
 
 function lineRole(line: Line, body: number, titles: Set<string>): ReadingLine['role'] {
-  if (CAPTION.test(line.text)) return 'other';
+  if (line.diagramCaption || CAPTION.test(line.text)) return 'other';
   if (titles.has(line.text.toLowerCase()) || (body && !line.citations?.length && line.height > body * 1.35)) return 'heading';
   if (/^(?:abstract|introduction|methods|results|discussion|conclusions?|摘要|引言|结论)$/iu.test(line.text)) {
     return 'heading';

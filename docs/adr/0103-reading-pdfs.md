@@ -61,3 +61,11 @@ Two matching fragments on one page can represent a line by itself and the same w
 A raised reference and its surrounding prose can share a line rectangle. Without a link, check the smaller font and higher baseline over the marker against the exact same UTF-16 page text. Some text layers flatten the type. Accept punctuation as a fallback only with a separate numbered reference column, recurring citation syntax and matching entry numbers. An isolated number stays in Reading.
 
 A table can span two columns of a three-column article. Bound it at the recurring text margin next to the caption. Count repeated measurements inside a single native range as evidence alongside separately aligned cells. Keep caption fragments together and retain the grid and attached statistical notes in PDF Selection Order. The PDF plan revision changes when the resulting speech changes.
+
+## Recover a line from an oversized selection
+
+A PDFKit line on a two-column page measured 712 pt high. Selecting a single character still returned the full height. The horizontal advances survived. For a wide, unusually tall range, check points along both ends of the rectangle against the native line selection. Only move the range when several points identify the same original UTF-16 interval at one end with a clear advantage over the other. Estimate the line height from the typical horizontal advance. Keep ambiguous geometry and the page text unchanged.
+
+Repeated Han text margins in overlapping columns can outweigh a narrower continuation next to an illustration. A flow chart can extend into the gutter, with its caption starting to the left of the right column. Require multiple rows of small labels, accompanying prose and a caption to group the chart. Keep the labels in PDF Selection Order immediately before the caption and read the caption with its column. A wide table beside continuing prose can likewise reach across the gutter. Check the header and repeated cell margins before ordering its rows with the right column.
+
+Geometry cannot correct a font mapping. A printed figure number 1 yielded a percent sign in PDFKit and 7 in two other extractions. Keep the supplied text. Recovering the original numeral would need a reliable mapping or separate recognition.

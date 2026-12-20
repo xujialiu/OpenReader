@@ -1,7 +1,9 @@
 import { isSpeakable } from '../segmenter/speakable';
 import type { PdfLine, PdfPage, PdfRun, PdfSource } from './pdf';
 import { type Line, middle, readingOrder } from './pdf-layout-order';
-import { authorNotes, CAPTION, sidewaysTables, tableLabel, tableRegions } from './pdf-layout-regions';
+import {
+  authorNotes, CAPTION, markWideTables, sideDiagrams, sidewaysTables, tableLabel, tableRegions,
+} from './pdf-layout-regions';
 
 export { CAPTION };
 
@@ -260,11 +262,19 @@ export function orderedLines(lines: Line[], page: PdfPage, selection = false): L
   }
   const horizontal = !grouped.size ? lines : lines.filter(l => !grouped.has(l))
     .sort((a, b) => middle(a) - middle(b) || a.x - b.x);
-  const rows = physicalRows(horizontal);
+  let rows = physicalRows(horizontal);
+  const diagrams = sideDiagrams(rows, page.width);
+  for (const [title, labels] of diagrams) {
+    for (const label of labels) grouped.add(label);
+    title.diagramCaption = true;
+    title.column = 'right';
+  }
+  if (diagrams.size) rows = physicalRows(horizontal.filter(l => !grouped.has(l)));
   for (const { anchor, cells, description } of tableRegions(rows, page.width)) {
     for (const cell of [...description, ...cells]) grouped.add(cell);
     inserts.set(anchor, selection ? [...description, ...cells] : description);
   }
+  markWideTables(rows, page.width);
   const table = new Set<Line>();
   if (selection) {
     for (const [i, row] of rows.entries()) {
@@ -273,8 +283,8 @@ export function orderedLines(lines: Line[], page: PdfPage, selection = false): L
   }
   const retained = selection ? rows.flat() : withoutTablesAndEquations(rows, lines);
   const ordered = readingOrder(retained.filter(line => !grouped.has(line)), page.width, table);
-  if (!inserts.size) return ordered;
-  return ordered.flatMap(line => [line, ...(inserts.get(line) ?? [])]);
+  if (!inserts.size && !(selection && diagrams.size)) return ordered;
+  return ordered.flatMap(line => [...(selection ? diagrams.get(line) ?? [] : []), line, ...(inserts.get(line) ?? [])]);
 }
 
 function withoutTablesAndEquations(rows: Line[][], lines: Line[]): Line[] {

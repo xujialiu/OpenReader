@@ -209,6 +209,48 @@ enum ReaderPdfSource {
     return result
   }
 
+  // PDFKit sometimes includes a distant trailing glyph in every selection's
+  // height. The horizontal advances can still locate the printed line. Ask
+  // PDFKit which edge hits that same source range, never treating character
+  // indices (which can drift) as UTF-16 offsets.
+  private static func horizontalBounds(_ box: CGRect, range: NSRange, on page: PDFPage,
+                                       crop: Crop, text: String) -> CGRect {
+    guard box.height > crop.size.height * 0.15, box.width > crop.size.width * 0.05,
+          (2...128).contains(range.length) else { return box }
+    var glyphs: [CGRect] = []
+    (text as NSString).enumerateSubstrings(in: range, options: .byComposedCharacterSequences) { part, span, _, _ in
+      guard let part, !part.allSatisfy(\.isWhitespace),
+            let rect = page.selection(for: span)?.bounds(for: page).applying(crop.transform),
+            !rect.isEmpty, rect.width < box.height / 5 else { return }
+      glyphs.append(rect)
+    }
+    guard !glyphs.isEmpty else { return box }
+    let advance = glyphs.map(\.width).sorted()[(glyphs.count - 1) / 2]
+    let height = advance * 1.7
+    let run = glyphs.filter { $0.width <= advance * 3 }.reduce(CGRect.null) { $0.union($1) }
+    // A two-character label can lose its entire second advance.
+    let pair = range.length == 2 && glyphs.count == 1
+    guard height > 0, box.height > height * 5, pair || run.width >= advance * 2 else { return box }
+
+    let inverse = crop.transform.inverted()
+    func hits(_ y: CGFloat) -> Int {
+      var count = 0
+      for fraction in [0.15, 0.35, 0.55, 0.75, 0.9] {
+        let point = CGPoint(x: run.minX + run.width * fraction, y: y).applying(inverse)
+        guard let line = page.selectionForLine(at: point) else { continue }
+        if (0..<line.numberOfTextRanges(on: page)).contains(where: {
+          NSIntersectionRange(line.range(at: $0, on: page), range) == range
+        }) { count += 1 }
+      }
+      return count
+    }
+    let top = hits(box.minY + height / 2), bottom = hits(box.maxY - height / 2)
+    guard max(top, bottom) >= 3, abs(top - bottom) >= 2 else { return box }
+    let x = run.minX
+    let right = pair ? run.maxX + advance : min(box.maxX, run.maxX + advance)
+    return CGRect(x: x, y: top > bottom ? box.minY : box.maxY - height, width: right - x, height: height)
+  }
+
   private static let words = try! NSRegularExpression(pattern: #"\S+"#)
 
   private static func lines(on page: PDFPage, crop: Crop, text: String, range: NSRange) -> [Line] {
@@ -237,7 +279,11 @@ enum ReaderPdfSource {
           end = NSMaxRange(match.range)
           bounds = bounds.union(box)
         }
-        if !bounds.isNull { result.append(Line(start, end, bounds)) }
+        if !bounds.isNull {
+          let span = NSRange(location: start, length: end - start)
+          let rect = horizontalBounds(bounds, range: span, on: page, crop: crop, text: text)
+          result.append(Line(start, end, rect))
+        }
       }
     }
     return result

@@ -220,3 +220,71 @@ export function tableRegions(rows: Line[][], width: number): TableRegion[] {
   }
   return regions;
 }
+
+// A chart in the right column can extend into the gutter while the left
+// column wraps around it. Require the caption, repeated rows of small
+// labels and uninterrupted prose beside them before separating the chart.
+export function sideDiagrams(rows: Line[][], width: number) {
+  const diagrams = new Map<Line, Line[]>();
+  const claimed = new Set<Line>();
+  for (const [i, row] of rows.entries()) {
+    for (const title of row) {
+      if (claimed.has(title) || !/^[图圖](?:\s|\d)/u.test(title.text) || !title.height ||
+          title.x < width * 0.3 || title.x >= width * 0.5) continue;
+      const left = title.x - title.height;
+      let last = middle(title), wideRows = 0, beside = 0;
+      const labels: Line[][] = [];
+      for (let j = i - 1; j >= 0; j--) {
+        const cells = rows[j].filter(l => l.x >= left);
+        if (last - middle(rows[j][0]) > title.height * 3) break;
+        if (rows[j].some(l => l.x + l.width <= left && l.width > width * 0.18)) beside++;
+        if (!cells.length) continue;
+        if (cells.some(l => claimed.has(l) || l.height > title.height * 0.8 || l.width > width * 0.12 ||
+            l.text.length > 12 || /[。！？]$/u.test(l.text))) break;
+        if (cells.length >= 3 && cells.at(-1)!.x - cells[0].x > width * 0.2) wideRows++;
+        labels.push(cells);
+        last = middle(cells[0]);
+      }
+      if (wideRows < 2 || beside < 2) continue;
+      const cells = labels.reverse().flat();
+      for (const cell of cells) claimed.add(cell);
+      claimed.add(title);
+      diagrams.set(title, cells);
+    }
+  }
+  return diagrams;
+}
+
+// A centred table title can sit in the right column while its row labels
+// extend well into the left. Look for the two short header cells, repeated
+// row starts and a separate stack of prose ending at that new margin.
+// Only set the order here. A missing table number leaves speech uncertain.
+export function markWideTables(rows: Line[][], width: number) {
+  for (const [i, row] of rows.entries()) {
+    const title = row.find(l => /^表\s+\p{Script=Han}/u.test(l.text) && l.x >= width * 0.48);
+    if (!title) continue;
+    const header = rows.slice(i + 1, i + 4).find(r =>
+      r.some(l => l.x >= width * 0.3 && l.x < width * 0.4 && l.width < width * 0.12) &&
+      r.some(l => l.x > width * 0.55 && l.width < width * 0.12));
+    if (!header || middle(header[0]) - middle(title) > title.height * 2) continue;
+    const margin = header.find(l => l.x >= width * 0.3)!.x;
+    let beside = 0, aligned = 0, last = middle(title);
+    const cells: Line[] = [];
+    for (let j = i + 1; j < rows.length; j++) {
+      const next = rows[j];
+      if (middle(next[0]) - last > title.height * 2.5 ||
+          next.some(l => l.x < margin - title.height / 2 && l.x + l.width > margin + title.height)) break;
+      for (const line of next) {
+        if (line.x + line.width <= margin) {
+          if (line.width > width * 0.12) beside++;
+        } else {
+          if (Math.abs(line.x - margin) <= title.height / 2) aligned++;
+          cells.push(line);
+          last = middle(line);
+        }
+      }
+    }
+    if (beside < 3 || aligned < 3) continue;
+    for (const cell of cells) cell.column = 'right';
+  }
+}

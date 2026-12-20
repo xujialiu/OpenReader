@@ -60,6 +60,17 @@ for text in ["smalgreenbag", "otherletters", "smallgreenbag smallgreenbag", "Som
   }
 }, 30000);
 
+function extractPdf(tmp: string): PdfSource {
+  const main = join(tmp, 'main.swift');
+  writeFileSync(main, `
+import PDFKit
+print(try ReaderPdfSource.extract(URL(fileURLWithPath: CommandLine.arguments[1]).absoluteString))
+`);
+  const exe = join(tmp, 'probe');
+  execFileSync('swiftc', ['modules/open-reader-pdf/ios/PdfSpacing.swift', 'modules/open-reader-pdf/ios/PdfSource.swift', main, '-o', exe]);
+  return JSON.parse(execFileSync(exe, [join(tmp, 'test.pdf')], { encoding: 'utf8' }));
+}
+
 it.runIf(process.platform === 'darwin')('identifies unlinked raised citations while retaining measurements and ordinary digits (#628)', () => {
   const tmp = mkdtempSync(join(tmpdir(), 'pdf-citations-'));
   try {
@@ -69,14 +80,7 @@ it.runIf(process.platform === 'darwin')('identifies unlinked raised citations wh
       ' BT /F 12 Tf 20 75 Td (Ordinary.) Tj /F 8 Tf (22) Tj /F 12 Tf ( More.) Tj ET' +
       ' BT /F 12 Tf 20 45 Td (Time in min) Tj /F 8 Tf 4 Ts (2) Tj 0 Ts /F 12 Tf ( and sin) Tj /F 8 Tf 4 Ts (2) Tj ET';
     writePdf(tmp, stream, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
-    const main = join(tmp, 'main.swift');
-    writeFileSync(main, `
-import PDFKit
-print(try ReaderPdfSource.extract(URL(fileURLWithPath: CommandLine.arguments[1]).absoluteString))
-`);
-    const exe = join(tmp, 'probe');
-    execFileSync('swiftc', ['modules/open-reader-pdf/ios/PdfSpacing.swift', 'modules/open-reader-pdf/ios/PdfSource.swift', main, '-o', exe]);
-    const { pages } = JSON.parse(execFileSync(exe, [join(tmp, 'test.pdf')], { encoding: 'utf8' })) as PdfSource;
+    const { pages } = extractPdf(tmp);
     const paper = pages[0];
     expect(paper.lines.flatMap(l => l.citations ?? []).map(c => paper.text.slice(c.start, c.end))).toEqual(['12, 13-15', '6']);
     const layout = buildPdfLayout({ pages, outline: [] });
@@ -87,6 +91,27 @@ print(try ReaderPdfSource.extract(URL(fileURLWithPath: CommandLine.arguments[1])
     expect(spoken).toContain('Ordinary.22');
     expect(spoken).toContain('min2 and sin2');
     expect(selectionText(layout.source, selectionOrder(layout.source)[0])).toContain('12, 13-15');
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}, 30000);
+
+// A remote null glyph can stretch the preceding PDFKit line across the
+// page. The middle of that box sorts above the actual first line.
+it.runIf(process.platform === 'darwin')('places an inflated PDFKit range at the printed baseline (#635)', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'pdf-bounds-'));
+  try {
+    const stream = 'BT /F 10 Tf 20 20 Td (Last line) Tj 1 0 0 1 130 165 Tm (\\000) Tj ET' +
+      ' BT /F 10 Tf 20 90 Td (Middle line) Tj ET';
+    writePdf(tmp, stream, '<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>');
+    const source = extractPdf(tmp);
+    const p = source.pages[0];
+    const last = p.lines.find(l => l.start === p.text.indexOf('Last line'))!;
+    expect(last.y).toBeGreaterThan(165);
+    expect(last.height).toBeLessThan(20);
+    expect(last.x + last.width).toBeLessThan(90);
+    expect(buildPdfLayout(source).blocks.map(b => b.text).join(' ')).toMatch(/Middle line.*Last line/s);
+    expect(selectionText(source, selectionOrder(source)[0])).toMatch(/Middle line.*Last line/s);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
