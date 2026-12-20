@@ -129,7 +129,9 @@ export function measurePdfHighlight(layout: PdfLayout, passage: Passage, marks: 
   const union: PdfRange[] = [];
   for (const r of ranges) {
     const prev = union.at(-1);
-    if (prev && prev.page === r.page && prev.end >= r.start) prev.end = Math.max(prev.end, r.end);
+    // Two printed lines can touch in the PDF string without a newline.
+    // Their separate ranges are the only record of that break.
+    if (prev && intersects(prev, r)) prev.end = Math.max(prev.end, r.end);
     else union.push({ ...r });
   }
   // Numerical offset order is only useful for finding overlaps. Restore

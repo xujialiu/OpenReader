@@ -67,3 +67,22 @@ it('sends visible running text separately from order and keeps an entirely clipp
   expect(selectionText(source, order.ranges)).toBe('Full text.\nFull text.');
   reader.detach();
 });
+
+it('preserves adjacent printed lines when overlapping a PDF mark (#707)', () => {
+  const layout = buildPdfLayout({ outline: [], pages: [{
+    label: '1', width: 500, height: 600, text: 'Light rainfalls again.',
+    lines: [{ start: 0, end: 10, x: 30, y: 100, width: 70, height: 12 },
+      { start: 10, end: 22, x: 30, y: 113, width: 75, height: 12 }],
+  }] });
+  const a = { page: 0, start: 0, end: 10 }, b = { page: 0, start: 10, end: 22 };
+  const passage = (...ranges: PdfRange[]) => passageFor(layout, ranges)!;
+  const mark = { ...passage(a, b), id: 10, colour: 'green' as const, hasNote: true };
+  const group = measurePdfHighlight(layout, passage({ ...a, start: 6 }), [mark])!;
+  expect(group.passage.text).toBe('Light rain\nfalls again.');
+  expect(selectionRanges(group.passage.cfi)).toEqual([a, b]);
+  expect(group.members).toEqual([{ id: mark.id, cfi: mark.cfi }]);
+  const left = { ...mark, ...passage(a) };
+  expect(measurePdfHighlight(layout, passage(b), [left])?.members).toEqual([]);
+  const overlap = { ...mark, ...passage({ ...a, start: 4 }) };
+  expect(measurePdfHighlight(layout, passage({ ...a, end: 8 }), [overlap])?.passage).toEqual(passage(a));
+});
