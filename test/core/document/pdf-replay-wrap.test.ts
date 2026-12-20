@@ -89,6 +89,30 @@ describe('Inflated boxes at a printed word break (#645)', () => {
   });
 });
 
+describe('A word ending that resembles a table caption (#712)', () => {
+  it('continues the printed word inside a parenthesis', () => {
+    const data = page([
+      ['Each vegetable has a number.', 120, 400, 213],
+      ['We counted the samples (vege-', 120, 412, 213],
+      ['table 1, fruit 2).', 120, 424, 213],
+    ]);
+    const layout = buildPdfLayout({ pages: [data], outline: [] });
+    expect(layout.blocks.at(-1)?.text).toContain('(vegetable 1, fruit 2).');
+    expect(pdfPlan(layout, pdfRanges).chapters[0].texts.at(-1)).toBe('We counted the samples (vegetable 1, fruit 2).');
+  });
+
+  it('keeps an independent table caption', () => {
+    const data = page([
+      ['Each vegetable has a number.', 120, 400, 213],
+      ['We counted the samples (vege-', 120, 412, 213],
+      ['Table 1. Crops.', 120, 424, 213],
+    ]);
+    expect(buildPdfLayout({ pages: [data], outline: [] }).blocks.at(-1)).toMatchObject({
+      text: 'Table 1. Crops.', role: 'other',
+    });
+  });
+});
+
 describe('Printed words across an inferred column change (#701)', () => {
   const start: Row[] = [
     ['Notes', 40, 100, 90], ['The lighthouse is a well-known place.', 300, 100, 250],

@@ -158,6 +158,10 @@ function printedWrap(a: Line, b: Line, spellings: Set<string>): boolean {
 
 function sameParagraph(a: ReadingLine, b: ReadingLine, spellings: Set<string>): boolean {
   if (b.titleContinuation || (a.byline && b.byline && a.page === b.page)) return true;
+  // A parenthesis can wrap at "(vege-" before "table 1, ...".
+  // Only override the caption when the PDF also spells the whole word.
+  if (a.role === 'paragraph' && b.role === 'other' && /^table\s*\d/u.test(b.text) &&
+      /\(\p{L}+[-‐]$/u.test(a.text) && printedWrap(a, b, spellings)) return true;
   if (a.role === 'heading' || b.role !== 'paragraph') return false;
   if (LIST.test(b.text) && !(/^[0-9]+\)/u.test(b.text) && a.text.lastIndexOf('(') > a.text.lastIndexOf(')'))) return false;
   const personalTitle = /\b(?:Mr|Mrs|Ms|Dr|Prof)\.$/u.test(a.text) && /^\p{Lu}\p{Ll}/u.test(b.text);
