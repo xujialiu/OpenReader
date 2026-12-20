@@ -178,3 +178,36 @@ it('keeps a fresh choice even in the same batch as the adoption and exit', async
   expect(written.stamp.at).toBeGreaterThan(newer.stamp.at);
   expect(folder).toBe(serializePositionsFile([written]));
 });
+
+it('retries a refused local PDF save at leave without changing its Stamp (#674)', async () => {
+  const original = host.entries[0].position;
+  host.refuse = true;
+  await act(async () => { host.page!.onTap(3); });
+  const pending = host.shell.library.current(id)!.position;
+  expect(pending?.anchor.exact).toBe(blocks[3].text);
+  expect(host.entries[0].position).toBe(original);
+  expect(host.shell.library.note).toContain('Write refused');
+  host.refuse = false;
+  await act(async () => { host.reading!.left(id); });
+  expect(host.entries[0].position).toEqual(pending);
+  expect(host.shell.library.note).toBeNull();
+});
+
+it('skips a clean duplicate write at leave even when storage becomes unavailable', async () => {
+  host.refuse = true;
+  await act(async () => { host.reading!.left(id); });
+  expect(host.shell.library.note).toBeNull();
+});
+
+it('retires a failed local choice when a newer adoption has saved the Library', async () => {
+  host.refuse = true;
+  await act(async () => { host.page!.onTap(3); });
+  const newer = incoming(4);
+  host.refuse = false;
+  await act(async () => {
+    host.shell.library.adopt([newer]);
+    host.reading!.left(id);
+  });
+  expect(host.entries[0].position?.stamp).toEqual(newer.stamp);
+  expect(host.shell.library.note).toBeNull();
+});

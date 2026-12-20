@@ -494,9 +494,13 @@ export function ReadingView({
     // Sync can commit before its adoption reaches this view, even in the
     // render that unmounts it. A rename or shelf reorder keeps the position
     // object. A new position retires this particular stop/leave write (#673).
-    const saved = current(documentId)?.position;
+    let saved = current(documentId)?.position;
     positionRef.current = () => {
-      if (saved !== undefined && current(documentId)?.position === saved) onReachedRef.current(place);
+      if (saved === undefined || current(documentId)?.position !== saved) return;
+      onReachedRef.current(place);
+      // A throttled sentence may first reach the Library on stop. If the
+      // file refused it, leave can retry that same position (#674).
+      saved = current(documentId)?.position;
     };
   }, [current, documentId]);
 
