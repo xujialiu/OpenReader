@@ -325,4 +325,12 @@ if CommandLine.arguments.count > 2 {
     expect(layout.runs.flat().some(r => r.start <= start && r.end > start)).toBe(false);
     expect(layout.blocks.map(b => b.text).join(' ')).toContain('Ship afloat.');
   });
+
+  it('matches encoded double quotes without changing punctuation (#643)', () => {
+    const font = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica ' +
+      '/Encoding << /Differences [141 /quotedblleft /quotedblright] >> >>';
+    writePage('BT /F 10 Tf 20 160 Td [(\\215New)-210(paths.\\216)-215(\\215Next.\\216)] TJ ET', fonts, font);
+    expect(edits('“Newpaths.”“Next.”')).toEqual([{ at: 4, text: ' ' }, { at: 11, text: ' ' }]);
+    expect(edits('“Newpaths.””Next.”')).toEqual([]);
+  });
 });
