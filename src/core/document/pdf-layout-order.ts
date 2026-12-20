@@ -613,6 +613,12 @@ function orderStacks(lines: Line[], width: number, split: number, table?: Set<Li
     } else if (line.x + line.width <= split) {
       line.column = 'left';
       result.push(line);
+    } else if (cuts && line.x + line.width <= cuts[1]) {
+      // A note spanning only the first two columns leaves the third
+      // stack intact, just as a span on the right leaves the first.
+      for (const pending of centre) result.push(pending);
+      centre.length = 0;
+      result.push(line);
     } else {
       flush();
       result.push(line);

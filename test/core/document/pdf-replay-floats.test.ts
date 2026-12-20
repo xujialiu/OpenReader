@@ -57,3 +57,33 @@ it('keeps independently labelled figures separate', () => {
     'Fig. 2. Western trail at high tide.', 'Fig. 3. Eastern trail at sunset.',
   ]);
 });
+
+it('does not interrupt the third column with a note that spans only the first two (#717)', () => {
+  const rows: Row[] = [];
+  for (const x of [44, 217, 390]) {
+    for (const y of [100, 112, 124, 156, 168, 180]) rows.push(['More observations.', x, y, 158]);
+  }
+  rows.push(['The measurement scale for the first two groups.', 50, 137, 282, 7]);
+  const data = paper(rows);
+  const starts = data.pages[0].lines.slice(12, 18).map(l => l.start);
+  const layout = buildPdfLayout(data);
+  expect(layout.runs.flat().slice(-6).map(r => r.start)).toEqual(starts);
+  expect(selectionOrder(data)[0].slice(-6).map(r => r.start)).toEqual(starts);
+});
+
+it('keeps small chart labels out of a word beside the chart (#717)', () => {
+  const rows: Row[] = [];
+  for (const y of [80, 92, 104, 116, 128, 140, 152, 164]) {
+    rows.push(['The western survey continued.', 48, y, 252]);
+    rows.push([y === 116 ? 'The distant water-' : y === 128 ? 'fall came into view.' : 'We followed the path.', 312, y, 127]);
+  }
+  for (const y of [91, 105, 118, 131, 148]) rows.push(['Rise', 475, y, 24, 8]);
+  rows.push(['Fig. 1. Elevations.', 451, 165, 113, 7]);
+  const data = paper(rows);
+  const layout = buildPdfLayout(data);
+  const text = layout.blocks.map(b => b.text).join(' ');
+  expect(text).toContain('waterfall came into view.');
+  expect(text).toContain('Fig. 1. Elevations.');
+  expect(text).not.toContain('Rise');
+  expect(selectionOrder(data)[0]).toHaveLength(rows.length);
+});
