@@ -483,6 +483,38 @@ enum ReaderPdfSource {
     return result
   }
 
+  // A page rotation can turn the text sideways, or make already turned
+  // text upright. The grips and PDF quadrilaterals need the same baseline.
+  enum Axis: Int {
+    case right, down, left, up
+
+    func edge(_ rect: CGRect, start: Bool) -> (top: CGPoint, bottom: CGPoint) {
+      let corners = [CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY),
+                     CGPoint(x: rect.maxX, y: rect.maxY), CGPoint(x: rect.minX, y: rect.maxY)]
+      return (corners[(rawValue + (start ? 0 : 1)) % 4], corners[(rawValue + (start ? 3 : 2)) % 4])
+    }
+
+    func anchor(_ rect: CGRect, start: Bool) -> CGPoint {
+      let side = edge(rect.insetBy(dx: min(0.1, rect.width / 4), dy: min(0.1, rect.height / 4)), start: start)
+      return CGPoint(x: (side.top.x + side.bottom.x) / 2, y: (side.top.y + side.bottom.y) / 2)
+    }
+  }
+
+  static func axis(on page: PDFPage, start: Int, end: Int) -> Axis {
+    guard let text = page.string as NSString?, start >= 0, end > start, end <= text.length else { return .right }
+    if splitLines(on: page).contains(where: { NSLocationInRange(start, $0.range) }) { return .right }
+    let crop = Crop(page)
+    let first = text.rangeOfComposedCharacterSequence(at: start)
+    let last = text.rangeOfComposedCharacterSequence(at: end - 1)
+    guard first != last,
+          let a = page.selection(for: first)?.bounds(for: page).applying(crop.transform),
+          let b = page.selection(for: last)?.bounds(for: page).applying(crop.transform),
+          !a.isEmpty, !b.isEmpty, a.minX >= 0, b.minX >= 0 else { return .right }
+    let dx = b.midX - a.midX, dy = b.midY - a.midY
+    if abs(dx) >= abs(dy) { return dx < 0 ? .left : .right }
+    return dy < 0 ? .up : .down
+  }
+
   private struct Mark: Decodable {
     struct Span: Decodable {
       let page, start, end: Int
@@ -571,9 +603,10 @@ enum ReaderPdfSource {
       // annotation. A passage crossing columns must leave the gutter unmarked.
       let relative = toPage.concatenating(CGAffineTransform(translationX: -bounds.minX, y: -bounds.minY))
       highlight.quadrilateralPoints = parts.flatMap { part in
-        let box = part.bounds
-        return [CGPoint(x: box.minX, y: box.minY), CGPoint(x: box.maxX, y: box.minY),
-                CGPoint(x: box.minX, y: box.maxY), CGPoint(x: box.maxX, y: box.maxY)].map { point in
+        let direction = axis(on: page, start: part.start, end: part.end)
+        let first = direction.edge(part.bounds, start: true)
+        let last = direction.edge(part.bounds, start: false)
+        return [first.top, last.top, first.bottom, last.bottom].map { point in
 #if os(macOS)
           NSValue(point: point.applying(relative))
 #else

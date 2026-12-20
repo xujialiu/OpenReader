@@ -45,6 +45,11 @@ struct ReaderPdfRange: Decodable, Equatable {
 
   var event: [String: Int] { ["page": page, "start": start, "end": end] }
 
+  func axis(in document: PDFDocument) -> ReaderPdfSource.Axis {
+    guard page >= 0, page < document.pageCount, let source = document.page(at: page) else { return .right }
+    return ReaderPdfSource.axis(on: source, start: start, end: end)
+  }
+
   func selection(in document: PDFDocument) -> PDFSelection? {
     guard page >= 0, page < document.pageCount, let source = document.page(at: page),
           start >= 0, end > start, end <= source.numberOfCharacters else { return nil }

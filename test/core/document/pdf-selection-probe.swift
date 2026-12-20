@@ -7,7 +7,8 @@ enum SelectionProbe {
   struct Request: Decodable {
     let points: [[Double]]
     let order: [ReaderPdfRange]
-    let drags: [[Int]]
+    let drags: [Drag]
+    struct Drag: Decodable { let from, to: Int; let start: Bool }
     let marks: [Mark]
     struct Mark: Decodable { let ranges: [ReaderPdfRange] }
   }
@@ -28,11 +29,14 @@ enum SelectionProbe {
     let order = ReaderPdfOrder(request.order)
     let points = request.points.map { (document.page(at: Int($0[0]))!, CGPoint(x: $0[1], y: $0[2])) }
     let hits = points.map { ReaderPdfRange.hit(on: $0.0, at: $0.1) }
-    let selections = request.drags.map { indices -> [[String: Int]] in
-      guard let fixed = hits[indices[0]]?.word, let rect = fixed.lines(in: document).first else { return [] }
-      let anchor = CGPoint(x: rect.minX + 0.1, y: rect.midY)
-      let (target, point) = points[indices[1]]
-      return order.drag(from: fixed, start: true, at: anchor, to: target, at: point, in: document).map(\.event)
+    let selections = request.drags.map { drag -> [[String: Int]] in
+      guard let fixed = hits[drag.from]?.word, let rect = fixed.lines(in: document).first else { return [] }
+      let start = drag.start
+      let transform = ReaderPdfPage(document.page(at: fixed.page)!)!.transform
+      let line = rect.applying(transform)
+      let anchor = fixed.axis(in: document).anchor(line, start: start).applying(transform.inverted())
+      let (target, point) = points[drag.to]
+      return order.drag(from: fixed, start: start, at: anchor, to: target, at: point, in: document).map(\.event)
     }
     let boxes = request.marks.map { $0.ranges.flatMap { $0.lines(in: document).map(box) } }
     let marks = (try JSONSerialization.jsonObject(with: input) as! [String: Any])["marks"]!
@@ -48,7 +52,8 @@ enum SelectionProbe {
           let bounds = points[offset..<(offset + 4)].reduce(CGRect.null) { $0.union(CGRect(origin: $1, size: .zero)) }
           return box(bounds.offsetBy(dx: mark.bounds.minX, dy: mark.bounds.minY))
         }
-        annotations.append(["page": i, "note": mark.contents as Any, "bounds": box(mark.bounds), "quads": quads])
+        annotations.append(["page": i, "note": mark.contents as Any, "bounds": box(mark.bounds), "quads": quads,
+                            "dx": points[1].x - points[0].x, "dy": points[1].y - points[0].y])
       }
     }
     let result: [String: Any] = ["words": hits.map { $0.map { [$0.word.event] } ?? [] },

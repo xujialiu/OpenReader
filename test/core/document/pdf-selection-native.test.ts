@@ -53,13 +53,14 @@ describe.runIf(process.platform === 'darwin')('PDFKit point selections and Share
     const source = run(null) as PdfSource;
     const order = selectionOrder(source).flat();
     const text = (ranges: PdfRange[]) => selectionText(source, ranges);
-    function check(points: Point[], ranges: PdfRange[][], drags: [number, number][] = []) {
+    function check(points: Point[], ranges: PdfRange[][], drags: [number, number, 'backward'?][] = []) {
       const marks = ranges.map((spans, i) => ({ ranges: spans, text: selectionText(source, spans, true),
         colour: '#ffc64c', note: i === 0 ? 'A note' : undefined }));
-      const output = run({ points, order, marks, drags });
+      const output = run({ points, order, marks,
+        drags: drags.map(([from, to, direction]) => ({ from, to, start: direction !== 'backward' })) });
       expect(readFileSync(file, 'utf8')).toBe(data);
       return output as { words: PdfRange[][]; offsets: number[]; selections: PdfRange[][]; boxes: Box[][];
-        annotations: { page: number; bounds: Box; quads: Box[]; note?: string }[] };
+        annotations: { page: number; bounds: Box; quads: Box[]; note?: string; dx: number; dy: number }[] };
     }
     return { source, order, text, check };
   }
@@ -137,5 +138,30 @@ describe.runIf(process.platform === 'darwin')('PDFKit point selections and Share
           '/Type /XObject /Subtype /Form /BBox [0 100 320 200] /Resources << ' + fonts + ' >>'),
       ]));
     expect(check([[0, 51, 687]], []).words).toEqual([[]]);
+  });
+
+  it.each([0, 90, 180, 270])('keeps both grips and Share on the same cropped text at rotation %i (#694)', angle => {
+    const { order, check, text } = open(pdf([
+      'BT /F 12 Tf 50 580 Td (First word and second word.) Tj 0 -30 Td (Last word and second word.) Tj ET',
+    ], '/Rotate ' + angle + ' /CropBox [29 53 407 721]'));
+    const result = check([[0, 82, 583], [0, 191, 584], [0, 54, 584]], [[order[0]], [order[1]]],
+      [[0, 1], [0, 2, 'backward']]);
+    expect(result.words[0]).toEqual([{ page: 0, start: 6, end: 10 }]);
+    expect(text(result.selections[0])).toMatch(/^word and second wo/);
+    expect(text(result.selections[1])).toBe('First word');
+    expect(result.annotations.map(a => a.note)).toEqual(['A note', null]);
+    for (const [i, mark] of result.annotations.entries()) {
+      expect(mark.dx).toBeCloseTo(result.boxes[i][0][2]);
+      expect(mark.dy).toBeCloseTo(0);
+      expect(mark.quads[0][0]).toBeCloseTo(50);
+    }
+  });
+
+  it('preserves upright text turned inside a landscape page (#694)', () => {
+    const { check, order } = open(pdf(['BT /F 14 Tf 0 1 -1 0 120 125 Tm (Morning light.) Tj ET'],
+      '/Rotate 90 /CropBox [29 53 407 721]'));
+    const [mark] = check([], [[order[0]]]).annotations;
+    expect(mark.dy).toBeGreaterThan(60);
+    expect(mark.dx).toBeCloseTo(0);
   });
 });
