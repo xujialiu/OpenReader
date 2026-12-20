@@ -58,6 +58,19 @@ describe('Inflated boxes at a printed word break (#645)', () => {
     expect(layout.blocks.at(-1)?.role).toBe('paragraph');
   });
 
+  it('uses a recovered space to locate the end of a word after an enlarged line', () => {
+    const data = page([...body,
+      ['At noon the crew reached the lig-', 46, 147, 242, 13],
+      ['hthousein the harbour.', 46, 161, 110, 8],
+    ]);
+    const start = data.lines.at(-1)!.start;
+    data.insertions = [{ at: start + 7, text: ' ' }];
+    const layout = buildPdfLayout({ pages: [data], outline: [] });
+    expect(layout.blocks.at(-1)?.text).toContain('lighthouse in the harbour.');
+    const a = pdfHit(layout, 0, start + 6)!;
+    expect(pdfHit(layout, 0, start + 7)).toEqual({ block: a.block, offset: a.offset + 2 });
+  });
+
   it('keeps an explicit heading separate even when its opening completes a familiar word', () => {
     const data = page([...body, ['The old light-', 46, 144, 242, 8], ['house rules', 46, 154, 80, 15]]);
     const layout = buildPdfLayout({ pages: [data], outline: [{ title: 'house rules', page: 0, depth: 0 }] });

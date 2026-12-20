@@ -1,5 +1,5 @@
 import { continuesSentence, endsMidSentence } from '../segmenter/rejoin';
-import type { PdfLayout, PdfRange, PdfSource } from './pdf';
+import type { PdfLayout, PdfPage, PdfRange, PdfSource } from './pdf';
 import {
   bibliography, bodyHeight, CAPTION, numberedReferences, runningMargins, type SpokenLine, spokenLine,
   withoutFootnotes, orderedLines,
@@ -89,15 +89,15 @@ function hangingItems(lines: Line[], body: number) {
 // Check for a normal line advance at the bottom or centre of the box
 // and corroborate it with overlap or a word wrapping from the line above.
 function proseBounds(line: Line, before: Line | undefined, after: Line | undefined, body: number,
-                     spellings: Set<string>): Line {
+                     spellings: Set<string>, page: PdfPage): Line {
   if (!body || line.height <= body * 1.35 || line.diagramCaption || CAPTION.test(line.text)) return line;
   // An inflated final fragment can be too short to establish a margin
   // or overlap its neighbour. An attested word still connects their lines.
-  if (after && printedWrap(line, after, spellings)) {
+  if (after && printedWrap(line, after, spellings, page)) {
     const y = after.y - line.y > body * 2.25 ? after.y - body : line.y;
     return { ...line, y, height: body };
   }
-  if (before && printedWrap(before, line, spellings)) return { ...line, height: body };
+  if (before && printedWrap(before, line, spellings, page)) return { ...line, height: body };
   // Require word evidence as well. Display capitals and isolated formula
   // symbols also have large boxes on title pages and in equations.
   if (!/[a-z]{3}/u.test(line.text) || /^https?:\/\//iu.test(line.text)) return line;
@@ -147,13 +147,18 @@ function bodyMargins(lines: Line[], body: number) {
 // A short fragment beside an inset can be assigned a different column
 // from the wide line below. Require an overlapping, normally spaced pair
 // with either spelling evidence or substantive prose at a shared margin.
-function printedWrap(a: Line, b: Line, spellings: Set<string>): boolean {
+function printedWrap(a: Line, b: Line, spellings: Set<string>, page?: PdfPage): boolean {
+  if (!/[-‐]$/u.test(a.text)) return false;
   if (a.page !== b.page || a.x + a.width <= b.x || b.x + b.width <= a.x) return false;
   const height = Math.min(a.height, b.height);
   const advance = b.y - a.y;
   if (!height || advance < height * 0.6) return false;
-  const start = /(\p{L}{2,})[-‐]$/u.exec(a.text);
-  const end = /^\p{Ll}\p{L}+/u.exec(b.text);
+  // Measure the same words as Reading. A missing space in the page
+  // string can otherwise make the continuation include the next word.
+  const printed = (line: Line) => page?.insertions?.length && !('runs' in line)
+    ? spokenLine(line, page, 0)?.text ?? line.text : line.text;
+  const start = /(\p{L}{2,})[-‐]$/u.exec(printed(a));
+  const end = /^\p{Ll}\p{L}+/u.exec(printed(b));
   if (!start || !end) return false;
   const left = spelling(start[1]), right = spelling(end[0]);
   const attested = spellings.has(left + right) || spellings.has(left + '-' + right);
@@ -557,7 +562,7 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
       const following = ordered[index + 1];
       const item = items.get(original);
       const line = item ? { ...original, column: item, height: body } :
-        proseBounds(original, previous?.page === page ? previous : undefined, following, body, spellings);
+        proseBounds(original, previous?.page === page ? previous : undefined, following, body, spellings, data);
       // A drop capital encloses the next line vertically. Its bounding
       // box is neither a heading nor the line height for paragraph joins.
       const dropCap = following && body && line.height > body * 2 && line.column === following.column &&
@@ -565,7 +570,7 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
         Math.abs(line.x + line.width - following.x - following.width) < body;
       const after = ordered[index + 2];
       const wrappedTitle = following && wrapsTitle(line, following, body, titles,
-        !!after && line.height > body * 1.35 && printedWrap(following, after, spellings));
+        !!after && line.height > body * 1.35 && printedWrap(following, after, spellings, data));
       const inline = inlineTitle(headingText(line.text));
       const number = numbered.starts.get(original);
       const titleContinuation = numbered.continuations.has(original) || (!number && original === nextTitleLine);
