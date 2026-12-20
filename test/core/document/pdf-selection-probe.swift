@@ -46,8 +46,13 @@ enum SelectionProbe {
                                String(decoding: try JSONSerialization.data(withJSONObject: marks), as: UTF8.self))
     let shared = PDFDocument(url: copy)!
     var annotations: [[String: Any]] = []
+    var imported: [String] = []
     for i in 0..<shared.pageCount {
-      for mark in shared.page(at: i)!.annotations where mark.userName == "OpenReader" {
+      for mark in shared.page(at: i)!.annotations {
+        if mark.userName != "OpenReader" {
+          if let note = mark.contents { imported.append(note) }
+          continue
+        }
         let points = mark.quadrilateralPoints!.map(\.pointValue)
         let quads = stride(from: 0, to: points.count, by: 4).map { offset in
           let bounds = points[offset..<(offset + 4)].reduce(CGRect.null) { $0.union(CGRect(origin: $1, size: .zero)) }
@@ -59,7 +64,7 @@ enum SelectionProbe {
     }
     let result: [String: Any] = ["words": hits.map { $0.map { [$0.word.event] } ?? [] },
                                  "offsets": hits.map { $0?.offset ?? -1 }, "boxes": boxes,
-                                 "selections": selections, "annotations": annotations]
+                                 "selections": selections, "annotations": annotations, "imported": imported]
     print(String(decoding: try JSONSerialization.data(withJSONObject: result), as: UTF8.self))
   }
 }

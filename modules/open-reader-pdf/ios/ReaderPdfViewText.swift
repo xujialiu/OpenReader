@@ -95,6 +95,7 @@ struct ReaderPdfRange: Decodable, Equatable {
   }
 
   private static let words = try! NSRegularExpression(pattern: #"[\p{L}\p{M}\p{N}]+(?:['’][\p{L}\p{M}\p{N}]+)*|\S"#)
+  private static let tokens = try! NSRegularExpression(pattern: #"\S+"#)
 
   // characterIndex(at:) and characterBounds(at:) can count a surrogate pair
   // once. PDFSelection ranges, including the slices below, use NSString offsets.
@@ -132,7 +133,12 @@ struct ReaderPdfRange: Decodable, Equatable {
           let word = ranges(of: selection).first, let text = page.string as NSString?,
           !split.contains(where: { NSLocationInRange(word.start, $0.range) }) else { return nil }
     guard let offset = word.offset(on: page, at: point, text: text) else { return nil }
-    return (word, offset)
+    // PDFKit treats some date expressions as one word. Keep the term
+    // under the press without splitting contractions or possessives.
+    let span = NSRange(location: word.start, length: word.end - word.start)
+    let match = tokens.matches(in: text as String, range: span).first { NSLocationInRange(offset, $0.range) }
+    guard let token = match?.range else { return nil }
+    return (ReaderPdfRange(page: word.page, start: token.location, end: NSMaxRange(token)), offset)
   }
 
   private func offset(on page: PDFPage, at point: CGPoint, text: NSString) -> Int? {

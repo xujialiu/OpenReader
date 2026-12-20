@@ -59,8 +59,9 @@ describe.runIf(process.platform === 'darwin')('PDFKit point selections and Share
       const output = run({ points, order, marks,
         drags: drags.map(([from, to, direction]) => ({ from, to, start: direction === undefined, press: direction === 'press' })) });
       expect(readFileSync(file, 'utf8')).toBe(data);
+      if (!marks.length) expect(readFileSync(join(dir, 'output.pdf'), 'utf8')).toBe(data);
       return output as { words: PdfRange[][]; offsets: number[]; selections: PdfRange[][]; boxes: Box[][];
-        annotations: { page: number; bounds: Box; quads: Box[]; note?: string; dx: number; dy: number }[] };
+        imported: string[]; annotations: { page: number; bounds: Box; quads: Box[]; note?: string; dx: number; dy: number }[] };
     }
     return { source, order, text, check };
   }
@@ -199,5 +200,22 @@ describe.runIf(process.platform === 'darwin')('PDFKit point selections and Share
     expect(result.words.map(text)).toEqual(['First', 'Cafe\u0301', '😀', 'efficient', 'office']);
     expect(result.selections.map(s => text(s).split('\n').at(-1))).toEqual(['A Cafe\u0301', '😀', 'effi']);
     expect(check([], result.selections).annotations).toHaveLength(3);
+  });
+
+  it('keeps one word in a date expression and one Note across pages in Share (#702)', () => {
+    const { text, check } = open(pdf([
+      'BT /F 12 Tf 50 752 Td (Journal) Tj 0 -350 Td (starts tomorrow.) Tj 0 -70 Td (Early rain) Tj 0 -305 Td (1) Tj ET',
+      'BT /F 12 Tf 50 752 Td (Journal) Tj 0 -420 Td (ends today.) Tj 0 -305 Td (2) Tj ET',
+    ], '/Annots [8 0 R]', fonts, ['<< /Type /Annot /Subtype /Text /Rect [250 420 270 440] /T (Editor) /Contents (Review) >>'], 'Courier'));
+    const result = check([[0, 95, 335], [1, 76, 335], [0, 53, 335], [1, 92, 335], [0, 106, 405]],
+      [], [[0, 1], [1, 0, 'backward']]);
+    expect(result.words.map(text)).toEqual(['rain', 'ends', 'Early', 'today', 'tomorrow']);
+    expect(result.selections.map(text)).toEqual(['rain\nends', 'rain\nends']);
+    const marked = check([], [result.selections[0], result.words[2]]);
+    expect(marked.annotations.map(a => [a.page, a.note])).toEqual([[0, 'A note'], [0, null], [1, null]]);
+    expect(marked.imported).toEqual(['Review', 'Review']);
+    const plain = check([], []);
+    expect(plain.annotations).toEqual([]);
+    expect(plain.imported).toEqual(['Review', 'Review']);
   });
 });
