@@ -92,6 +92,7 @@ extension UIScrollView {
 
 final class ReaderPdfView: ExpoView, UIScrollViewDelegate {
   let onPdfEvent = EventDispatcher()
+  var initialPage = 0
 
   private let scroll = UIScrollView()
   private let handles = ReaderPdfSelection()
@@ -187,6 +188,11 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate {
       if !first, let anchor {
         let point = canvas.convert(anchor, to: scroll)
         scroll.contentOffset = scroll.readerPdfViewport.clamped(CGPoint(x: point.x - bounds.midX, y: point.y + origin.y))
+      } else if first && initialPage > 0 && canvas.frames.indices.contains(initialPage) {
+        // Consume both props only after opening. Set the initial page before
+        // refresh so ready reports it without a spurious Browsing event.
+        current = initialPage
+        goToPage(initialPage)
       } else {
         scroll.contentOffset = origin
       }
