@@ -558,6 +558,11 @@ function withinEntry(line: Line, page: PdfPage, previous?: Line, following?: Lin
     return !!other && other.page === line.page && other.column === line.column && other.height > 0;
   }
   if (!line.height) return false;
+  // PDFKit can return one enlarged glyph separately, inside the
+  // horizontal span of the reference that owns the baseline.
+  if (line.text.length === 1 && nearby(previous) && line.x >= previous.x &&
+      line.x + line.width <= previous.x + previous.width &&
+      Math.abs(middle(line) - middle(previous)) < previous.height * 0.5) return true;
   // At the page break we can lose the preceding baseline or even get
   // the chapter tab in the same box. Require citation syntax and a series.
   const entry = /^(?:\d{1,4}\s+)?(\d{1,4})\.(?:\s|$)/u.exec(line.text);
