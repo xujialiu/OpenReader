@@ -1,5 +1,6 @@
 import { openDatabaseSync, type SQLiteDatabase } from 'expo-sqlite';
-import { intersects, selectionRanges } from '../core/document/pdf-passage';
+import type { PdfSource } from '../core/document/pdf';
+import { intersects, selectionOffset, selectionRanges } from '../core/document/pdf-passage';
 import type { HighlightColour, HighlightGroup, Passage, SavedHighlight } from '../core/document/saved-highlight';
 
 let database: SQLiteDatabase | undefined;
@@ -27,8 +28,17 @@ function db(): SQLiteDatabase {
   return connection;
 }
 
-export function readHighlights(document: string): SavedHighlight[] {
-  return db().getAllSync<SavedHighlight>('SELECT * FROM highlight WHERE document = ? ORDER BY section, block, offset, id', document);
+export function readHighlights(document: string, pdf?: PdfSource): SavedHighlight[] {
+  const rows = db().getAllSync<SavedHighlight>('SELECT * FROM highlight WHERE document = ? ORDER BY section, block, offset, id', document);
+  if (rows.length < 2 || !rows[0].cfi.startsWith('pdf-selection:')) return rows;
+  // Older PDF marks used speech Block numbers. All versions have a
+  // physical page, even while waiting for the current column order (#705).
+  const positions = rows.map(row => {
+    const first = selectionRanges(row.cfi)[0];
+    return { row, page: first?.page ?? row.block, offset: pdf && first ? selectionOffset(pdf, first) : 0 };
+  });
+  positions.sort((a, b) => a.page - b.page || a.offset - b.offset);
+  return positions.map(p => p.row);
 }
 
 export function saveHighlight(document: string, passage: Passage, chapter: string, chapterKey: string, colour?: HighlightColour): number {

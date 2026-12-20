@@ -47,6 +47,38 @@ const layout = buildPdfLayout(source);
 const [order] = selectionOrder(source);
 const at = (...ranges: PdfRange[]) => passageFor(layout, ranges)!;
 
+it('orders legacy speech Blocks with new marks by page, even before extraction (#705)', () => {
+  const id = 'mixed-pages';
+  const book = buildPdfLayout({ outline: [], pages: [source.pages[0], sheet(['The next page.'])] });
+  const legacy = saveHighlight(id, { ...at(order[2]), block: 2, endBlock: 2 }, 'Page 1', 'pdf-page-0');
+  saveHighlightNote(id, legacy, 'Earlier.', 1);
+  const later = saveHighlight(id, passageFor(book, selectionOrder(book.source)[1])!, 'Page 2', 'pdf-page-1');
+  for (const data of [undefined, book.source]) {
+    expect(readHighlights(id, data)).toMatchObject([{ id: legacy, note: 'Earlier.', block: 2 }, { id: later }]);
+  }
+});
+
+it('orders independent old and new marks within a page by column and then offset (#705)', () => {
+  const id = 'mixed-columns';
+  const page = sheet(['Right one.', 'Left one.', 'Right two.', 'Left two.', 'Right three.', 'Left three.']);
+  page.lines.forEach((line, i) => {
+    line.x = i % 2 ? 30 : 270;
+    line.y = 100 + Math.floor(i / 2) * 16;
+  });
+  const book = buildPdfLayout({ outline: [], pages: [page] });
+  const range = (i: number) => ({ page: 0, start: page.lines[i].start, end: page.lines[i].end });
+  const left = range(5), right = range(0);
+  const first = { ...passageFor(book, [{ ...left, end: left.start + 4 }])!, block: 8, endBlock: 8 };
+  const a = saveHighlight(id, first, 'Page 1', 'pdf-page-0');
+  const b = saveHighlight(id, passageFor(book, [{ ...left, start: left.start + 4 }])!, 'Page 1', 'pdf-page-0');
+  const c = saveHighlight(id, passageFor(book, [right])!, 'Page 1', 'pdf-page-0');
+  const marks = readHighlights(id, book.source);
+  expect(marks.map(mark => mark.id)).toEqual([a, b, c]);
+  removeHighlights(id, [marks[0]]);
+  restoreHighlight(id, marks[0]);
+  expect(readHighlights(id, book.source)).toEqual(marks);
+});
+
 async function saveSelection(document: string, selection: Passage, book = layout) {
   let tab!: HighlightTab;
   let tree!: ReactTestRenderer;

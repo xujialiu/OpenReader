@@ -2,6 +2,7 @@ import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNod
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
 import { currentRow, type Contents } from '../core/document/contents';
+import type { PdfSource } from '../core/document/pdf';
 import { intersects, selectionRanges } from '../core/document/pdf-passage';
 import { HIGHLIGHT_PALETTE, highlightPaintMark, type HighlightColour, type HighlightGroup, type Passage, type SavedHighlight } from '../core/document/saved-highlight';
 import type { ReaderBridge } from '../renderer/reader-bridge';
@@ -129,7 +130,8 @@ function sharesBlock(a: Passage, b: Passage) {
   return a.section === b.section && a.block <= b.endBlock && b.block <= a.endBlock;
 }
 
-export function SavedHighlights({ document, lookup, bridge, contents, anchors, listOpen, closeList, renderLookup }: {
+export function SavedHighlights({ document, pdf, lookup, bridge, contents, anchors, listOpen, closeList, renderLookup }: {
+  pdf?: PdfSource;
   document: string; lookup: LookupHandle; bridge: ReaderBridge; contents: Contents;
   anchors: ReadonlyMap<number, ReadonlyMap<string, number>>; listOpen: boolean; closeList?(): void;
   renderLookup(tab: HighlightTab): ReactNode;
@@ -138,7 +140,7 @@ export function SavedHighlights({ document, lookup, bridge, contents, anchors, l
   const [palette, setPalette] = useState<number | null>(null);
   if (!listOpen && palette !== null) setPalette(null);
   const [removed, setRemoved] = useState<SavedHighlight | null>(null);
-  const refresh = useCallback(() => setMarks(readHighlights(document)), [document]);
+  const refresh = useCallback(() => setMarks(readHighlights(document, pdf)), [document, pdf]);
   useEffect(() => {
     // Load this Document's durable marks after mount.
     // eslint-disable-next-line react-hooks/set-state-in-effect

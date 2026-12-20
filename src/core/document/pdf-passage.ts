@@ -76,24 +76,26 @@ export function matchesSelection(source: PdfSource, ranges: readonly PdfRange[],
     excerpt(source, ranges, 'legacy') === text;
 }
 
+/** Physical position within a page, including passages outside speech.
+ * A directly selected running margin has only its own native offset. */
+export function selectionOffset(source: PdfSource, first: PdfRange) {
+  let preceding = 0;
+  for (const line of selectionOrder(source)[first.page] ?? []) {
+    if (line.start <= first.start && first.start < line.end) {
+      return preceding + first.start - line.start;
+    }
+    preceding += line.end - line.start + 1;
+  }
+  return first.start;
+}
+
 export function passageFor(layout: PdfLayout, ranges: readonly PdfRange[]): Passage | null {
   const text = selectionText(layout.source, ranges);
   if (!text) return null;
   const first = ranges[0];
   const last = ranges[ranges.length - 1];
-  // Highlights sort by (block, offset). A PDF passage can start or end
-  // outside any spoken Block, even on a completely silent page. Use the
-  // page and the position within its ordered lines for that sort key.
-  let preceding = 0, offset = first.start;
-  for (const line of selectionOrder(layout.source)[first.page]) {
-    if (line.start <= first.start && first.start < line.end) {
-      offset = preceding + first.start - line.start;
-      break;
-    }
-    preceding += line.end - line.start + 1;
-  }
   return {
-    section: 0, block: first.page, offset, text, endBlock: last.page,
+    section: 0, block: first.page, offset: selectionOffset(layout.source, first), text, endBlock: last.page,
     cfi: 'pdf-selection:1:' + ranges.map(r => [r.page, r.start, r.end].join('.')).join(','),
   };
 }
