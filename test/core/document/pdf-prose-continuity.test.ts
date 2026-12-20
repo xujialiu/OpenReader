@@ -399,3 +399,30 @@ describe('Floated PDF figures (#656)', () => {
     expect(layout.blocks.map(b => b.text).join(' ')).toBe('We compared the boats in Figure 4 with those that were already at sea.');
   });
 });
+
+describe('Personal titles across PDF breaks (#661)', () => {
+  it('maps a sentence to both pages when the surname starts the second page', () => {
+    const a = page(['We waited. The door opened and Mrs.']);
+    const b = page(['Vale came in. The room fell silent.']);
+    const layout = read(a, b);
+    const full = 'The door opened and Mrs. Vale came in.';
+    expect(narration(layout)).toEqual(['We waited.', full, 'The room fell silent.']);
+    expect(pdfHit(layout, 1, 0)?.block).toBe(pdfHit(layout, 0, a.text.indexOf('Mrs.'))?.block);
+    expect(pdfPlan(layout, pdfRanges).chapters.map(c => c.texts)).toEqual([
+      ['We waited.', full], [full, 'The room fell silent.'],
+    ]);
+    checkRanges(layout);
+  });
+
+  it('joins the two columns at an honorific', () => {
+    const layout = read(page(['I saw Mr.', 18, 119], ['Lake there.', 176, 124, 12.8, 75]));
+    expect(narration(layout)).toEqual(['I saw Mr. Lake there.']);
+  });
+
+  it('respects real endings, headings and skipped pages', () => {
+    const a = page(['I saw Mr.']);
+    expect(read(a, page(), page(['Lake House.'])).blocks).toHaveLength(2);
+    expect(read(a, page(['Introduction'])).blocks).toHaveLength(2);
+    expect(read(page(['It was May.']), page(['Lake House.'])).blocks).toHaveLength(2);
+  });
+});

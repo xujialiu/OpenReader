@@ -93,7 +93,8 @@ function sameParagraph(a: ReadingLine, b: ReadingLine): boolean {
   if (b.titleContinuation || (a.byline && b.byline && a.page === b.page)) return true;
   if (a.role === 'heading' || b.role !== 'paragraph') return false;
   if (LIST.test(b.text) && !(/^[0-9]+\)/u.test(b.text) && a.text.lastIndexOf('(') > a.text.lastIndexOf(')'))) return false;
-  const midSentence = endsMidSentence(a.text);
+  const personalTitle = /\b(?:Mr|Mrs|Ms|Dr|Prof)\.$/u.test(a.text) && /^\p{Lu}\p{Ll}/u.test(b.text);
+  const midSentence = endsMidSentence(a.text) || personalTitle;
   // Only moving from left to right resets the margins within a page. A line
   // that spans both columns (often the title) introduces a separate Block.
   if (a.page !== b.page) return b.page === a.page + 1 && midSentence && a.role === 'paragraph';
