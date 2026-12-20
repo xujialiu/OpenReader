@@ -41,7 +41,7 @@ if CommandLine.arguments.count > 2 {
     writePdf([
       '<< /Type /Catalog /Pages 2 0 R >>',
       '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 200] /Resources << ' + resources + ' >> /Contents 5 0 R >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 783] /Resources << ' + resources + ' >> /Contents 5 0 R >>',
       font, stream(body), ...extra,
     ]);
   }
@@ -168,5 +168,30 @@ if CommandLine.arguments.count > 2 {
     expect(raw.slice(first.start, first.end)).toMatch(/^My ?bell?s$/u);
     const text = selectionText(source, [first, second, third].map(l => ({ page: 0, start: l.start, end: l.end })));
     expect(text.replace(/\s+/gu, ' ')).toBe('My bells Mybells Mybels');
+  });
+
+  it('separates a distant margin tab from a numbered line with impossible bounds (#654)', () => {
+    writePage('BT /F 10 Tf 533 748 Td (Page) Tj ET BT /F 11 Tf 573 714 Td (123) Tj ET ' +
+      'BT /F 8 Tf 60 723 Td /Span <</ActualText <FEFF0009>>> BDC ( ) Tj EMC T* ' +
+      '(47. Paper with a title and a long subtitle goes over the river.) Tj ET ' +
+      'BT /F 8 Tf 74 714 Td (Longer material on a second line.) Tj ET ' +
+      'BT /F 8 Tf 60 705 Td (48. Another reference here.) Tj ET ' +
+      'BT /F 8 Tf 60 696 Td (123 47. Two numbers in the text.) Tj ET');
+    const source = extract();
+    const page = source.pages[0];
+    const tab = page.lines.find(l => page.text.slice(l.start, l.end) === '123')!;
+    const body = page.lines.find(l => l.start === page.text.indexOf('47. Paper'))!;
+    expect(tab).toBeDefined();
+    expect(body).toBeDefined();
+    expect(tab.x).toBeCloseTo(573);
+    expect(tab.width).toBeLessThan(25);
+    expect(body.x).toBeCloseTo(60);
+    expect(body.x + body.width).toBeLessThan(300);
+    expect(body.height).toBeLessThan(12);
+    const selected = selectionText(source, selectionOrder(source)[0]);
+    expect(selected).toContain('47. Paper with a title');
+    expect(selected).not.toContain('123 47. Paper');
+    expect(selected).toContain('123 47. Two numbers');
+    expect(selectionText(source, [{ page: 0, start: tab.start, end: tab.end }])).toBe('123');
   });
 });

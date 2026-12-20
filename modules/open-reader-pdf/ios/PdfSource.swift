@@ -157,17 +157,18 @@ enum ReaderPdfSource {
     pattern: #"(?:(?:\p{L}{2}|\))[.,;:]|[a-z]{4})([1-9]\d{0,2}(?:[,–-] *[1-9]\d{0,2})*)(?=$|[\s,;:.)])"#
   )
 
-  private static func raised(_ range: NSRange, in string: NSAttributedString) -> Bool {
+  private static func metrics(_ index: Int, in string: NSAttributedString) -> (size: CGFloat, baseline: CGFloat)? {
     let key = NSAttributedString.Key(kCTBaselineOffsetAttributeName as String)
-    func metrics(_ index: Int) -> (size: CGFloat, baseline: CGFloat)? {
-      let attributes = string.attributes(at: index, effectiveRange: nil)
-      guard let font = attributes[.font], CFGetTypeID(font as CFTypeRef) == CTFontGetTypeID() else { return nil }
-      let offset = attributes[key] as? NSNumber
-      return (CTFontGetSize(font as! CTFont), CGFloat(offset?.doubleValue ?? 0))
-    }
-    guard let base = metrics(range.location - 1), base.size > 0 else { return false }
+    let attributes = string.attributes(at: index, effectiveRange: nil)
+    guard let font = attributes[.font], CFGetTypeID(font as CFTypeRef) == CTFontGetTypeID() else { return nil }
+    let offset = attributes[key] as? NSNumber
+    return (CTFontGetSize(font as! CTFont), CGFloat(offset?.doubleValue ?? 0))
+  }
+
+  private static func raised(_ range: NSRange, in string: NSAttributedString) -> Bool {
+    guard let base = metrics(range.location - 1, in: string), base.size > 0 else { return false }
     for index in range.location..<NSMaxRange(range) {
-      guard let glyph = metrics(index), glyph.size < base.size * 0.9,
+      guard let glyph = metrics(index, in: string), glyph.size < base.size * 0.9,
             glyph.baseline - base.baseline > base.size * 0.15 else { return false }
     }
     return true
@@ -186,6 +187,12 @@ enum ReaderPdfSource {
       guard let string = page.attributedString, string.string.utf16.elementsEqual(text.utf16) else { return nil }
       return string
     }()
+    let width = crop.size.width
+    if result.contains(where: { $0.width > width && $0.x < 0 }), let styled {
+      result = result.flatMap { line in
+        separateTab(line, among: result, on: page, crop: crop, styled: styled) ?? [line]
+      }
+    }
     for (i, line) in result.enumerated() {
       let span = NSRange(location: line.start, length: line.end - line.start)
       let matches = links.isEmpty ? [] : marker.matches(in: text, range: span)
@@ -209,6 +216,51 @@ enum ReaderPdfSource {
       }
     }
     return result
+  }
+
+  // A PDF tab can jump from the right margin back to the left column.
+  // PDFKit stretches the separator and the glyphs on either side beyond
+  // the page. The first digit and the rest of the column still locate
+  // the two runs. Require a separate baseline and nearby left margin.
+  private static func separateTab(_ line: Line, among lines: [Line], on page: PDFPage,
+                                  crop: Crop, styled: NSAttributedString) -> [Line]? {
+    let width = crop.size.width
+    guard line.width > width, line.x < 0, line.bounds.maxX > width * 0.85 else { return nil }
+    let range = NSRange(location: line.start, length: line.end - line.start)
+    let parts = words.matches(in: styled.string, range: range)
+    guard parts.count >= 4 else { return nil }
+    let tab = parts[0].range, body = parts[1].range.location
+    let gap = NSRange(location: NSMaxRange(tab), length: body - NSMaxRange(tab))
+    let tail = NSRange(location: parts[2].range.location, length: line.end - parts[2].range.location)
+    func box(_ range: NSRange) -> CGRect? {
+      page.selection(for: range)?.bounds(for: page).applying(crop.transform)
+    }
+    guard (2...5).contains(tab.length),
+          (styled.string as NSString).substring(with: tab).allSatisfy(\.isNumber),
+          let separator = box(gap), separator.width > width,
+          let first = box(NSRange(location: tab.location, length: 1)), first.minX > width * 0.85,
+          first.width > 0, first.width < width * 0.02,
+          let rest = box(tail), rest.minX > 0, rest.minX < width * 0.35, rest.maxX < width * 0.7,
+          let label = metrics(tab.location, in: styled), let main = metrics(body, in: styled),
+          main.size > 0, label.size > main.size, label.baseline < main.baseline else { return nil }
+    let nearby = lines.filter {
+      $0.y > line.y && $0.y < line.y + main.size * 12 && $0.x >= 0 &&
+        abs($0.x - rest.minX) < main.size * 4 && $0.bounds.maxX < width * 0.7 &&
+        $0.height < line.height && $0.height > main.size * 0.7
+    }
+    guard nearby.count >= 2, let margin = nearby.map(\.x).min() else { return nil }
+    // If only indented continuations follow, measure the short leading
+    // word independently of its distorted PDFSelection.
+    let prefix = CTLineCreateWithAttributedString(styled.attributedSubstring(from: parts[1].range))
+    let estimated = rest.minX - CGFloat(CTLineGetTypographicBounds(prefix, nil, nil, nil))
+    let left = margin < rest.minX ? margin : estimated
+    guard left >= 0, left < rest.minX, abs(estimated - margin) < main.size * 3 else { return nil }
+    let height = nearby.map(\.height).sorted()[nearby.count / 2]
+    let tabHeight = min(line.height, height * label.size / main.size)
+    let right = CGRect(x: first.minX, y: line.bounds.maxY - tabHeight,
+                       width: first.width * CGFloat(tab.length), height: tabHeight)
+    let column = CGRect(x: left, y: line.y, width: rest.maxX - left, height: height)
+    return [Line(tab.location, NSMaxRange(tab), right), Line(body, line.end, column)]
   }
 
   // PDFKit sometimes includes a distant trailing glyph in every selection's
