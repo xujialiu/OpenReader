@@ -192,7 +192,9 @@ final class PdfSpacing {
       .map { PdfInsertion(at: $0.key, text: $0.value) }
     let clipped = state.origins.contains { origin in
       guard let clip = origin.clip else { return false }
-      return !clip.contains(origin.point)
+      // An off-page label can fall outside a page-sized form on every
+      // page of a book. Its clip cannot hide text inside the crop box.
+      return !clip.contains(origin.point) && !clip.contains(page.bounds(for: .cropBox))
     }
     return Analysis(insertions: insertions.isEmpty ? nil : insertions,
                     origins: clipped && state.origins.count < 8192 ? state.origins : [])

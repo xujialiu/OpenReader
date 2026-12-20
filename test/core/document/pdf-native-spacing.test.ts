@@ -27,8 +27,12 @@ let url = URL(fileURLWithPath: CommandLine.arguments[1])
 if CommandLine.arguments.count > 2 {
   let doc = PDFDocument(url: url)!
   let page = doc.page(at: 0)!
-  let edits = PdfSpacing.insertions(on: page, text: CommandLine.arguments[2]) ?? []
-  print(String(decoding: try JSONEncoder().encode(edits), as: UTF8.self))
+  if CommandLine.arguments[2] == "--clip-check" {
+    print(PdfSpacing.analyze(page, text: page.string!)!.origins.count)
+  } else {
+    let edits = PdfSpacing.insertions(on: page, text: CommandLine.arguments[2]) ?? []
+    print(String(decoding: try JSONEncoder().encode(edits), as: UTF8.self))
+  }
 } else {
   print(try ReaderPdfSource.extract(url.absoluteString))
 }
@@ -376,5 +380,17 @@ if CommandLine.arguments.count > 2 {
     ]);
     expect(edits(raw + '\n' + raw)).toEqual([]);
     expect(edits('sumermorninggrasbesideroad')).toEqual([]);
+  });
+
+  it('skips the attributed text check when a form clip surrounds the page (#665)', () => {
+    function clipCheck(right: number) {
+      writePage('BT /F 12 Tf 40 500 Td (A printed sentence.) Tj ET /Art Do',
+        fonts + ' /XObject << /Art 6 0 R >>', face,
+        stream('BT /F 9 Tf 680 300 Td (An off-page label.) Tj ET',
+          '/Type /XObject /Subtype /Form /BBox [0 0 ' + right + ' 783] /Resources << ' + fonts + ' >>'));
+      return edits('--clip-check');
+    }
+    expect(clipCheck(612)).toBe(0);
+    expect(clipCheck(280)).toBeGreaterThan(0);
   });
 });
