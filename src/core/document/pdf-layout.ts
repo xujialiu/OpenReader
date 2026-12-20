@@ -232,11 +232,11 @@ function inlineTitle(text: string): string | undefined {
   return /^(.+?)[.:]\s/u.exec(text)?.[1];
 }
 
-function outlineBlock(lines: Destination[], title: string, y?: number): number | undefined {
+function outlineMatches(lines: Destination[], title: string): Destination[] {
   // Matching the actual heading distinguishes columns at the same height.
   const normalized = title.replace(/[‐‑]/gu, '-');
   const withoutNumber = normalized.replace(/^\d+\.\s+/u, '');
-  const matches = lines.filter(({ line }, i) => {
+  return lines.filter(({ line }, i) => {
     const text = line.text.toLowerCase();
     if (text === title || inlineTitle(text) === title) return true;
     const next = lines[i + 1];
@@ -244,13 +244,45 @@ function outlineBlock(lines: Destination[], title: string, y?: number): number |
     const joined = titlePair(text, next.line.text.toLowerCase()).replace(/[‐‑]/gu, '-');
     return joined === normalized || joined === withoutNumber;
   });
-  const candidates = matches.length ? matches : lines;
+}
+
+function nearestBlock(candidates: Destination[], y?: number): number | undefined {
   if (y === undefined) return candidates[0]?.block;
   let best: Destination | undefined;
   for (const candidate of candidates) {
     if (!best || Math.abs(candidate.line.y - y) < Math.abs(best.line.y - y)) best = candidate;
   }
   return best?.block;
+}
+
+function anchorOutline(layout: PdfLayout, titles: Map<number, string>, lines: Destination[]) {
+  const groups = new Map<string, { indices: number[]; matches: Destination[] }>();
+  const outline = layout.source.outline;
+  let previousUnique: { index: number; block: number } | undefined;
+  const preceding = new Map<number, { index: number; block: number }>();
+  for (const [i, title] of titles) {
+    if (layout.anchors.has('h' + i)) continue; // Silent destination already recorded.
+    const group = groups.get(title) ?? { indices: [], matches: outlineMatches(lines, title) };
+    groups.set(title, group);
+    group.indices.push(i);
+    if (group.matches.length === 1) previousUnique = { index: i, block: group.matches[0].block };
+    else if (previousUnique !== undefined) preceding.set(i, previousUnique);
+  }
+  for (const { indices, matches } of groups.values()) {
+    // Page-only destinations often all have y=0. Distinguish repeats only
+    // when every pair brackets a uniquely matched intervening section.
+    // Otherwise two bookmarks may intentionally name the same passage.
+    const ordered = indices.length > 1 && indices.length === matches.length && indices.every((i, n) => {
+      if (outline[i].y) return false;
+      const between = preceding.get(i);
+      return n === 0 || (between !== undefined && indices[n - 1] < between.index &&
+        matches[n - 1].block < between.block && between.block < matches[n].block);
+    });
+    indices.forEach((i, n) => {
+      const block = ordered ? matches[n].block : nearestBlock(matches.length ? matches : lines, outline[i].y);
+      if (block !== undefined) layout.anchors.set('h' + i, block);
+    });
+  }
 }
 
 function documentSpellings(source: PdfSource): Set<string> {
@@ -441,11 +473,7 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
       previous = next;
     }
     if (destinations.length) anchors.set('p' + page, destinations[0].block);
-    for (const [i, title] of outlines[page]) {
-      if (silentHeadings.has('h' + i)) continue;
-      const block = outlineBlock(destinations, title, source.outline[i].y);
-      if (block !== undefined) anchors.set('h' + i, block);
-    }
+    anchorOutline(layout, outlines[page], destinations);
   }
   // On an empty page Play looks forward. After the last readable page the
   // one-past-end ordinal leaves no sentence to play.
