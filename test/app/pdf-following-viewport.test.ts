@@ -47,3 +47,16 @@ for controls: CGFloat in [150, 190] {
   expect(lines).toEqual(['true true', 'true true', 'true true', 'true true', 'true false',
     'true true', 'true true', 'true false', 'true', '300.0', '280.0']);
 }, 30_000);
+
+it.runIf(process.platform === 'darwin')('recovers only at the visible beginning, outside the bar and Player', () => {
+  const lines = viewport(`
+let view = ReaderPdfViewport(size: CGSize(width: 320, height: 700),
+    content: CGSize(width: 640, height: 5000), top: 50, bottom: 150)
+let first = CGRect(x: 360, y: 610, width: 240, height: 20)
+for point in [CGPoint(x: 300, y: 420), CGPoint(x: 0, y: 420), CGPoint(x: 400, y: 420),
+              CGPoint(x: 300, y: 580), CGPoint(x: 300, y: 50)] {
+  print(view.showsBeginning(first, from: point))
+}
+`);
+  expect(lines).toEqual(['true', 'false', 'false', 'false', 'false']);
+}, 30_000);

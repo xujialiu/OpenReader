@@ -30,6 +30,10 @@ struct ReaderPdfViewport {
     CGRect(x: offset.x, y: offset.y + top, width: size.width, height: height)
   }
 
+  func showsBeginning(_ first: CGRect, from offset: CGPoint) -> Bool {
+    visible(from: offset).contains(CGPoint(x: first.minX, y: first.midY))
+  }
+
   func clamped(_ point: CGPoint) -> CGPoint {
     CGPoint(x: max(0, min(point.x, content.width - size.width)),
             y: max(-top, min(point.y, content.height - size.height + bottom)))
@@ -235,6 +239,10 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate {
         ReaderPdfTarget(words.isEmpty ? lines : words, position: command.linePosition ?? 0.5) : nil
       if following == nil { stopGlide() }
       else { follow(animate: true) }
+      if let request = command.request, let first = lines.first, canFollow,
+         scroll.readerPdfViewport.showsBeginning(canvas.convert(first, to: scroll), from: scroll.contentOffset) {
+        onPdfEvent(["kind": "recover", "request": request])
+      }
     case .marks:
       if let marks = command.marks { canvas?.setMarks(marks) }
     case .order:
@@ -332,9 +340,12 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate {
     refresh()
   }
 
+  private var canFollow: Bool {
+    !arranging && !handles.isAdjusting && !scroll.isDragging && !scroll.isZooming && !scroll.isDecelerating
+  }
+
   private func follow(animate: Bool) {
-    guard let following, !arranging, !handles.isAdjusting,
-          !scroll.isDragging, !scroll.isZooming, !scroll.isDecelerating else { return }
+    guard let following, canFollow else { return }
     requestedPage = nil
     reveal(following.first, position: following.position, animate: animate, passage: following.passage)
   }

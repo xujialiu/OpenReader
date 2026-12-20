@@ -74,3 +74,38 @@ it('moves an active PDF cue when Line Position changes and leaves Browsing alone
   expect(latest()).toMatchObject({ kind: 'paint', follow: true, linePosition: 0.2 });
   reader.detach();
 });
+
+it('asks once at a new sentence and resumes only when its beginning is visible', () => {
+  vi.useFakeTimers();
+  const { reader, cue, latest, received } = mounted();
+  reader.event({ kind: 'browse' });
+  reader.send(cue);
+  const first = latest();
+  expect(first).toMatchObject({ kind: 'paint', follow: false, request: expect.any(Number) });
+  vi.advanceTimersByTime(120);
+  expect(latest().request).toBeUndefined();
+  expect(latest().follow).toBe(false);
+  reader.event({ kind: 'recover', request: first.request });
+  expect(received.at(-1)).toMatchObject({ following: true });
+  expect(latest()).toMatchObject({ follow: true, word: [{ page: 0, start: 0, end: 3 }] });
+  reader.event({ kind: 'browse' });
+  reader.send(cue); // Speed change within the same sentence.
+  expect(latest().request).toBeUndefined();
+  reader.detach();
+});
+
+it.each(['drag', 'hold', 'clear', 'new cue'])('ignores a delayed visible reply after %s', action => {
+  const { reader, cue, latest, received } = mounted();
+  reader.event({ kind: 'browse' });
+  reader.send({ ...cue, words: null });
+  const request = latest().request;
+  expect(request).toEqual(expect.any(Number));
+  if (action === 'drag') reader.event({ kind: 'browse' });
+  if (action === 'hold') reader.send({ kind: 'hold' });
+  if (action === 'clear') reader.send({ kind: 'clear' });
+  if (action === 'new cue') reader.send({ ...cue, utterance: 1, words: null });
+  reader.event({ kind: 'recover', request });
+  expect(received.at(-1)).toMatchObject({ following: false });
+  expect(latest().follow).toBe(false);
+  reader.detach();
+});

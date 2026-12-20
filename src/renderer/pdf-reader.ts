@@ -16,6 +16,7 @@ interface PageBounds { x: number; y: number; width: number; height: number }
 export type PdfEvent =
   | { kind: 'ready' | 'page'; page: number }
   | { kind: 'place'; request: number; page: number; bounds?: PageBounds }
+  | { kind: 'recover'; request: number }
   | { kind: 'error'; detail: string }
   | { kind: 'tap'; page: number; offset: number; x: number; y: number }
   | { kind: 'selection'; ranges: PdfRange[]; top: number; bottom: number }
@@ -73,6 +74,7 @@ export class PdfReader {
   private page = 0;
   private contentsRequest?: number;
   private following = true;
+  private recovery = 0;
   private openingBrowse = false;
   private top = 0;
   private bottom = 0;
@@ -131,6 +133,7 @@ export class PdfReader {
     this.sentence = [];
     this.word = [];
     this.following = true;
+    this.recovery++;
     this.view = undefined;
     this.receive = undefined;
     this.changed = this.error = this.notice = undefined;
@@ -185,6 +188,7 @@ export class PdfReader {
   }
 
   private follow(on: boolean) {
+    this.recovery++;
     if (on === this.following) return;
     this.following = on;
     this.receive?.({ type: FOLLOWING_STATE_MESSAGE, following: on });
@@ -195,19 +199,19 @@ export class PdfReader {
     if (this.sentence.length) this.paint();
   }
 
-  private paint(follow = this.following && !this.openingBrowse) {
-    this.command({ kind: 'paint', sentence: this.sentence, word: this.word, follow,
+  private paint(follow = this.following && !this.openingBrowse, request?: number) {
+    this.command({ kind: 'paint', sentence: this.sentence, word: this.word, follow, request,
       sentenceColour: toPicker(this.colours.sentence), wordColour: toPicker(this.colours.word),
       linePosition: this.linePosition });
   }
 
   /** Schedule only known boundaries. Each correction re-anchors the next
    * wake to the audio graph, including rate changes and missed cues. */
-  private tick(origin: number, hold = false, first = false) {
+  private tick(origin: number, hold = false, first = false, request?: number) {
     clearTimeout(this.timer);
     const words = this.cue?.words;
     if (!words?.length) {
-      if (first) this.paint();
+      if (first) this.paint(undefined, request);
       return;
     }
     const elapsed = performance.now() - origin;
@@ -215,7 +219,7 @@ export class PdfReader {
     const ranges = at < 0 ? [] : this.ranges(words[at].ranges);
     if (first || ranges.length || (at < 0 && this.word.length)) {
       this.word = ranges;
-      this.paint();
+      this.paint(undefined, request);
     }
     const next = words[at + 1];
     if (next && !hold) this.timer = setTimeout(() => this.tick(origin), Math.max(1, next.atMs - elapsed));
@@ -242,19 +246,25 @@ export class PdfReader {
   send = (m: HighlightMessage) => {
     const layout = this.layout;
     switch (m.kind) {
-      case 'speak':
+      case 'speak': {
         this.cue = m;
         this.sentence = this.ranges(m.utteranceRanges);
         this.word = [];
         if (m.reveal) this.follow(true);
+        // Only a newly spoken sentence can recover Following. Ask native
+        // once, while it is painting the first cue, never at a word tick.
+        const recover = !this.following && m.recover && m.durationMs > 0 && this.lastSpoken?.index !== m.utterance;
+        this.recovery++;
         this.reportGap(m);
-        this.tick(performance.now(), false, true);
+        this.tick(performance.now(), false, true, recover ? this.recovery : undefined);
         break;
+      }
       case 'correct':
         if (m.utterance === this.cue?.utterance) this.tick(performance.now() - m.elapsedMs, m.hold);
         break;
-      case 'hold': clearTimeout(this.timer); break;
+      case 'hold': this.recovery++; clearTimeout(this.timer); break;
       case 'clear':
+        this.recovery++;
         clearTimeout(this.timer);
         this.start = this.lastSpoken = undefined;
         this.sentence = []; this.word = []; this.cue = undefined;
@@ -337,6 +347,12 @@ export class PdfReader {
       return;
     }
     switch (event.kind) {
+      case 'recover':
+        if (!this.following && event.request === this.recovery) {
+          this.follow(true);
+          this.paint();
+        }
+        break;
       case 'place':
         if (event.request !== this.contentsRequest) return;
         this.contentsRequest = undefined;
