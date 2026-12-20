@@ -159,6 +159,9 @@ function bookMargins(source: PdfSource) {
       const all = physicalRows(pageLines(page, index));
       const cells = new Set<Line>();
       for (const i of all.keys()) measurementsAbove(all, i, cells);
+      if (/\badapted from\b/iu.test(page.text)) {
+        for (const region of tableRegions(all, page.width)) for (const cell of region.cells) cells.add(cell);
+      }
       if (cells.size) body.set(index, new Set([...body.get(index) ?? [], ...Array.from(cells, l => l.start)]));
     }
   }

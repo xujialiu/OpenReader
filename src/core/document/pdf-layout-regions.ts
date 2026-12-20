@@ -203,8 +203,10 @@ function belowCaption(rows: Line[][], index: number, title: Line, width: number)
       last = cells.length + row.length;
       lastRow = i;
     } else if (previous.length && row.length === 1 &&
-        previous.slice(1).some(l => Math.abs(l.x - first.x) < title.height)) {
-      // Wrapped cells retain the data column's margin.
+        (previous.slice(1).some(l => Math.abs(l.x - first.x) < title.height * 1.4) ||
+          (/^\d+\.\s/u.test(previous[0].text) && first.x > previous[0].x &&
+            first.x - previous[0].x < title.height * 1.4 && first.x + first.width < previous[1].x))) {
+      // A wrapped cell can have a hanging indent in either column.
       if (support >= 2) {
         last = cells.length + 1;
         lastRow = i;
@@ -219,6 +221,7 @@ function belowCaption(rows: Line[][], index: number, title: Line, width: number)
   // explicit note syntax and stop at a new line of ordinary prose.
   let prior = cells[last - 1];
   let continuation = false;
+  let credit = false;
   for (let i = lastRow + 1; i < rows.length; i++) {
     const row = rows[i].filter(inside);
     if (!row.length) continue;
@@ -227,7 +230,16 @@ function belowCaption(rows: Line[][], index: number, title: Line, width: number)
         line.y - prior.y > Math.max(prior.height, title.height) * 2.6 ||
         Math.abs(line.x - title.x) > title.height * 2) break;
     const key = /^(?:[*†‡§¶]|[A-Za-z]{2,8}\s*=|[A-Z]{2,8}, [a-z].*;|Boldface values |Data are (?:mean|median))/u;
-    if (!key.test(line.text) && !(continuation && /^\p{Ll}/u.test(line.text))) break;
+    // A short note can share the small type and leading of a source
+    // attribution immediately beneath it, including a hanging indent.
+    const next = rows[i + 1]?.find(inside);
+    if (credit && /[.!?]$/u.test(prior.text) && line.x < title.x + title.height * 0.5 &&
+        !/^adapted from\b/iu.test(line.text)) break;
+    if (!credit && (/^adapted from\b/iu.test(line.text) ||
+        (next && /^adapted from\b/iu.test(next.text) && next.y - line.y < title.height * 1.5))) credit = true;
+    if (credit) {
+      if (line.height > title.height * 1.1 || line.y - prior.y > title.height * 1.8) break;
+    } else if (!key.test(line.text) && !(continuation && /^\p{Ll}/u.test(line.text))) break;
     continuation = !/[.!?。]$/u.test(line.text);
     cells.push(line);
     prior = line;
