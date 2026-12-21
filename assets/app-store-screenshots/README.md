@@ -1,6 +1,6 @@
 # App Store screenshots
 
-The screenshots on OpenReader's App Store page, and the script that makes
+The Light screenshots for OpenReader's App Store page, and the script that makes
 them. The iPhone and iPad sets show the same four screens, in this order:
 
 | File | Screen |
@@ -30,9 +30,15 @@ them. The iPhone and iPad sets show the same four screens, in this order:
   API, so the definition shown is whatever that service returns that day.
 - **The app** is the free role's Release build: the screens are the App Store
   copy's, without its Trial prompt in front of the first Play.
-- **The device**: dark appearance, US English, status bar at 9:41 with a full
+- **The device**: light appearance, US English, status bar at 9:41 with a full
   battery, and on iPad Full Screen Apps, so no window handle is drawn.
   Duo captures retain its native vertical system bar and clock.
+
+## The iPhone App Preview
+
+The iPhone set also has an 18-second portrait App Preview of a two-column PDF at 3.2×. The paper excerpt is authorized for the README and App Store. The original paper is not distributed. The preview and the README PDF GIF use the same recording of Following, with the correspondence details hidden. The silent Kokoro fixture supplies Word Timings. The poster frame shows the right column near 13 seconds.
+
+The App Preview is separate from the four iPhone screenshots. Upload the Light images first, check their order and delivery, then remove the superseded screenshots individually. Keep the existing video when changing only still images.
 
 ## Making them
 
@@ -89,6 +95,8 @@ Apple accepts PNG or JPEG without an alpha channel. Simulator PNGs can carry a
 fully opaque alpha plane, so convert the retained screenshot to RGB before
 uploading and verify the resulting mode has no `A` channel.
 
+Use display 1 with the Closed pose and display 3 with Open. The same highlighted word should be visible after the layout settles.
+
 Keep the guest volume at zero and check it immediately before any Play. A
 Device Hub click receipt is only an input dispatch; the pose is accepted from
 the resulting display dimensions and the rendered app content. The screenshot
@@ -103,8 +111,7 @@ unless one of their own is added. See
 [App Store Connect reference](../../docs/app-store-connect.md#metadata-and-review),
 whose **Working in the page** covers the sign-in and blank pages.
 
-- **Replacing a set**: Remove All, then confirm. It removes the set from this
-  version only; the pictures stay in the media library.
+- **Replacing a set**. Check the slot for a video first. Remove All can also remove the App Preview from this version. Keep the previous files in the Asset Library.
 - **The file input** belongs to the selected device slot. With Playwright MCP,
   follow the visible-window and original-file-byte upload steps in
   [the App Store Connect reference](../../docs/app-store-connect.md#metadata-and-review)

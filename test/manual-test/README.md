@@ -99,6 +99,9 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- **An EPUB handed to OpenReader can stop in the Library (#729).** Wait for the imported row and open it before looking for Choose a Voice. In the iPad capture, Vision returned the second line’s centre for a word on the first. The resulting selection was “wife.” rather than “acknowledged”. Verify the selected word, adjust the touch on the visible line and check for Copy result before capturing.
+- **Duo can leave an import in Inbox after an openurl timeout (#729).** Check the Library before retrying. For a reading screenshot on a clean, dedicated simulator, stage the single public-domain Library from the iPad capture with the app stopped. Check the actual page after launch. A background Device Hub press on Open can switch poses. Verify display 3 and its dimensions. If the Voice drawer remains after dragging, reopen the saved Reading and verify the chosen Voice. Use the same readiness directory for any recovery.
+
 See [PDF verification (#639)](#pdf-verification-639) for Metro exports, grip drags, Notes, playback and restoring a reused simulator.
 
 - **Check cold PDF timing against text attachment (#728).** Even a pixel-perfect screenshot can finish late. Verify that the capture command completed before `attach`. For an early swipe, compare the `browse` callback timestamp with `attach`. If it lands later, switch Documents, refresh the accessibility tree and repeat. The JavaScript trace shows attempted inset commands. Only a native response can confirm the view acted on one.

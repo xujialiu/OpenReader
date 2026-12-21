@@ -274,7 +274,7 @@ def prepare_simulator(device):
     simctl('boot', udid)
     simctl('bootstatus', udid, '-b', stdout=subprocess.DEVNULL)
     run('bash', os.path.join(KIT, 'silence.sh'), 'set', udid)  # after the last boot, which resets it
-    simctl('ui', udid, 'appearance', 'dark')
+    simctl('ui', udid, 'appearance', 'light')
     simctl('status_bar', udid, 'override', '--time', '9:41', '--dataNetwork', 'wifi', '--wifiMode', 'active',
            '--wifiBars', '3', '--cellularMode', 'active', '--cellularBars', '4',
            '--batteryState', 'discharging', '--batteryLevel', '100')
@@ -327,6 +327,7 @@ def shoot(device, app, epub, out, keep):
         set_up_kokoro(screen, port)
 
         simctl('openurl', udid, 'file://' + urllib.parse.quote(book))
+        screen.touch('Pride and Prejudice,', prefix=True, timeout=60)
         screen.wait('Choose a Voice', timeout=60)
         time.sleep(3)
         screen.open_drawer('Choose a Voice', 'Voice', 'Voice')
@@ -335,6 +336,7 @@ def shoot(device, app, epub, out, keep):
         screen.open_drawer('Contents', 'Contents', 'Chapter I.', settle=8)  # the page reflows for seconds
 
         log('1-reading: play from the heading, pause on a word of the first sentence')
+        run('bash', os.path.join(KIT, 'silence.sh'), 'check', udid)
         screen.touch('Play', settle=0.5)
         screen.allow()
         time.sleep(4.2)  # the heading's 4 s clip at 1.5x, then about half of the first sentence
