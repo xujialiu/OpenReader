@@ -51,3 +51,5 @@
 | 1.1.2 | 61 | Formal | Trial and Unlock | Off | Internal `owner` (automatic), submitted for App Store review with manual release | VALID | `291bad90` |
 | 1.1.2 | 62 | Free test | None | Off | Internal `owner` (automatic), external `public`, WAITING_FOR_BETA_REVIEW | VALID | `291bad90` |
 | 1.1.2 | 63 | Debug | None | On | Internal `owner` (automatic) | VALID | `291bad90` |
+| 1.2.0 | 64 | Formal | Trial and Unlock | Off | Internal `owner` (automatic) | VALID | `09983c61` |
+| 1.2.0 | 65 | Free test | None | Off | Internal `owner` (automatic), READY_FOR_BETA_SUBMISSION | VALID | `09983c61` |
