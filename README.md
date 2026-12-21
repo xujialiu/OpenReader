@@ -15,22 +15,29 @@
   <a href="https://testflight.apple.com/join/vjC8QejW"><img src="assets/readme/testflight.svg" width="120" height="40" alt="Available on TestFlight"></a>
 </p>
 
-<p align="center"><img src="assets/readme/reading.gif" width="320" alt="OpenReader reading Chapter I of Pride and Prejudice aloud in the dark theme: the word being spoken highlighted over its sentence, and the page following the lines"></p>
+<p align="center">
+  <img src="assets/readme/reading.gif" width="320" alt="OpenReader highlights each word of Pride and Prejudice as it reads the EPUB aloud in the dark theme.">
+  <img src="assets/readme/pdf-reading.gif" width="320" alt="A magnified PDF follows the spoken words from the bottom of the left column to the top of the right column.">
+</p>
 
 <p align="center">If you like OpenReader, give it a ⭐ on <a href="https://github.com/xujialiu/OpenReader">GitHub</a> — it helps others find it.</p>
 
 ## What it does
 
-OpenReader reads **EPUB** books, **plain text** (`.txt`) and **Markdown** (`.md`) aloud. It also opens **DRM-free, reflowable Kindle books** in MOBI, AZW and AZW3 formats. You choose the speech service and use your own account with it.
+OpenReader reads **PDFs**, **EPUB** books, **plain text** (`.txt`) and **Markdown** (`.md`) aloud. It also opens **DRM-free, reflowable Kindle books** in MOBI, AZW and AZW3 formats. You choose the speech service and use your own account with it.
+
+**Read a PDF in its original layout.** Pinch to zoom in on a column and tap a sentence to start there. OpenReader keeps your zoom level as it follows the words into the next column or onto the next page. Figures and captions stay in place.
+
+PDFs must open without a password and allow text extraction. You can browse image-only scans. Reading aloud needs a text layer.
 
 When you import a text, Markdown or Kindle file, OpenReader keeps the original and prepares an EPUB reading copy on your device. You can share either one.
 
 - 🗣️ **The voice you choose**: Fish Audio, Azure, Speechify, Xiaomi MiMo, Cloudflare Workers AI, a server you connect through OpenAI Compatible, or a Kokoro-FastAPI server of your own.
-- ✨ **Every word highlighted as it is spoken**, over its sentence, in your own colours.
-- 📥 **Offline narration**: save a book's audio chapter by chapter, then listen without a connection.
-- 🔄 **Sync with [Zotero-OpenReader](https://github.com/xujialiu/Zotero-OpenReader)**: your reading position moves between the phone and Zotero on your computer, through your own WebDAV folder.
+- ✨ **Follow along** with the current sentence highlighted in your own colours. Voices with word timings also highlight each spoken word.
+- 📥 **Offline narration** lets you save audio by chapter, or by page for PDFs without a usable contents list.
+- 🔄 **Sync** your reading position between OpenReader devices through your own WebDAV folder. PDF positions are separate from those in [Zotero-OpenReader](https://github.com/xujialiu/Zotero-OpenReader).
 - 📖 **Word Lookup and translation**: long-press a word for its meanings, or translate a passage.
-- 🎨 **Themes, fonts, font size, margins and text alignment.**
+- 🎨 **Themes and highlight colours** for the reader, plus fonts, font size, margins and text alignment for reflowable text.
 - 🎧 **Lock Screen and Dynamic Island** controls while it reads.
 - 🔒 **No account, no server of its own, no analytics.** Text goes to a service only after you allow it.
 
@@ -56,7 +63,7 @@ Apple charges nothing for in-app purchases in a TestFlight beta, so reading alou
 - Privacy policy: https://xujialiu.github.io/OpenReader/privacy.html
 - Author: Xujia Liu · xujialiuphd@gmail.com
 
-Its desktop counterpart is [Zotero-OpenReader](https://github.com/xujialiu/Zotero-OpenReader), a plugin for Zotero. The two carry a reading position between them through the owner's own WebDAV storage.
+Its desktop counterpart is [Zotero-OpenReader](https://github.com/xujialiu/Zotero-OpenReader), a plugin for Zotero. The two can share your place in an EPUB through your own WebDAV storage.
 
 ## Building
 

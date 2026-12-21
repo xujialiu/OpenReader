@@ -199,7 +199,7 @@ close to the field's 4,000-character limit.
 
 ### English store listing
 
-The 1.1.0 English (U.S.) localization uses these fields. Promotional Text is empty.
+The English (U.S.) listing for 1.2.0 uses these fields. Promotional Text is empty.
 
 - **Subtitle** `Books in the voice you choose`
 - **Keywords** `text to speech,tts,epub,ebook,audiobook,read along,listen,voice,highlight,offline,kokoro,narrator`
@@ -208,20 +208,27 @@ The 1.1.0 English (U.S.) localization uses these fields. Promotional Text is emp
 #### Description
 
 ```text
-Listen to EPUB books, plain text (.txt), and Markdown (.md) on your iPhone or iPad. OpenReader also reads DRM-free Kindle books in MOBI, AZW, and AZW3 formats with reflowable text.
+Listen to PDFs, EPUB books, plain text (.txt), and Markdown (.md) on your iPhone or iPad. OpenReader also reads DRM-free Kindle books in MOBI, AZW, and AZW3 formats with reflowable text.
 
 Open a file from Files or import it into your Library. For text, Markdown, and Kindle files, OpenReader keeps the original and prepares an EPUB reading copy on your device. You can share either one.
+
+Read PDFs in their original layout
+• Pinch to zoom in on a column. As you listen, the page moves from the last line of one column to the top of the next, keeping your zoom level.
+• Follow the text across pages with figures and captions in their original places.
+• Save audio by chapter, or by page if the PDF has no usable table of contents.
+
+PDFs must open without a password and allow text extraction. You can browse image-only scans. Reading aloud requires a text layer.
 
 Read along or listen with the screen locked
 • Follow the current sentence on the page. Voices that provide word timing can highlight each word as you hear it.
 • Tap a sentence to start there, or turn on double-tap to avoid accidental jumps.
-• Save chapters for offline listening and control playback from the Lock Screen.
-• Adjust the font, text size, margins, line spacing, and pauses between sentences and paragraphs.
+• Listen offline and control playback from the Lock Screen.
+• Set pauses between sentences and paragraphs. For reflowable text, you can also adjust the font, text size, margins, and line spacing.
 
 Keep your place
 • Look up a word, translate a passage, or add a highlight and a note.
 • Open illustrations full screen to zoom, save, copy, or share them.
-• Sync your reading position through your own WebDAV folder.
+• Sync your reading position between OpenReader devices through your own WebDAV folder.
 
 Choose your speech service
 Use your own account with Fish Audio, Microsoft Azure Speech, Speechify, Xiaomi MiMo, or Cloudflare Workers AI. You can also connect to a server through OpenAI Compatible or Kokoro FastAPI. Your speech service may charge for usage.
