@@ -30,6 +30,20 @@ final class ReaderPdfBook {
   }
 }
 
+// A clipped frame can be a fraction above 1024 pixels. UIKit rounds up
+// when allocating the bitmap, leaving an unpainted black row or column.
+// Map the whole logical frame onto an integral bitmap, including edge tiles.
+private func tileImage(size: CGSize, pixels: CGSize, draw: (CGContext) -> Void) -> UIImage {
+  let format = UIGraphicsImageRendererFormat()
+  format.opaque = true
+  format.scale = 1
+  return UIGraphicsImageRenderer(size: pixels, format: format).image { renderer in
+    let context = renderer.cgContext
+    context.scaleBy(x: pixels.width / size.width, y: pixels.height / size.height)
+    draw(context)
+  }
+}
+
 private actor PageRenderer {
   private let document: PDFDocument
 
@@ -40,13 +54,11 @@ private actor PageRenderer {
 
   func draw(page index: Int, pageFrame: CGRect, tile: CGRect, factor: CGFloat, resolution: CGFloat) -> UIImage? {
     guard !Task.isCancelled, let page = document.page(at: index) else { return nil }
-    let format = UIGraphicsImageRendererFormat()
-    format.opaque = true
-    format.scale = resolution
-    return UIGraphicsImageRenderer(size: tile.size, format: format).image { renderer in
-      UIColor.white.setFill()
-      renderer.fill(CGRect(origin: .zero, size: tile.size))
-      let context = renderer.cgContext
+    let pixels = CGSize(width: max(1, (tile.width * resolution).rounded()),
+                        height: max(1, (tile.height * resolution).rounded()))
+    return tileImage(size: tile.size, pixels: pixels) { context in
+      context.setFillColor(UIColor.white.cgColor)
+      context.fill(CGRect(origin: .zero, size: tile.size))
       context.translateBy(x: -tile.minX, y: pageFrame.maxY - tile.minY)
       context.scaleBy(x: factor, y: -factor)
       page.draw(with: .cropBox, to: context)
@@ -87,12 +99,8 @@ private final class Tile: UIImageView {
   private func repaint() {
     guard let original else { return }
     guard !ink.isEmpty else { image = original; return }
-    let format = UIGraphicsImageRendererFormat()
-    format.opaque = true
-    format.scale = original.scale
-    image = UIGraphicsImageRenderer(size: bounds.size, format: format).image { renderer in
-      original.draw(at: .zero)
-      let context = renderer.cgContext
+    image = tileImage(size: bounds.size, pixels: original.size) { context in
+      original.draw(in: bounds)
       context.translateBy(x: -frame.minX, y: -frame.minY)
       context.setBlendMode(.multiply)
       let speech = ink.filter { $0.style == .speech && $0.colour.cgColor.alpha > 0 }
@@ -109,7 +117,7 @@ private final class Tile: UIImageView {
             // Restore the original under speech, retaining the saved underline.
             context.saveGState()
             context.clip(to: overlap)
-            original.draw(at: frame.origin, blendMode: .copy, alpha: 1)
+            original.draw(in: frame, blendMode: .copy, alpha: 1)
             context.restoreGState()
             context.fill(CGRect(x: overlap.minX, y: box.maxY - 1, width: overlap.width, height: 1))
           }

@@ -914,3 +914,15 @@ establish its effect. See [the touch timing pitfall](../pitfalls/simulators.md#d
 Use the synthetic four-page Night Sky or Field Notes on iPhone 17 Pro. Stage page 1 at full width with the top of the page just below the title bar, the Player expanded and the first line of page 2 visible above it. Start with no overlapping marks. Check the current Lookup service before selecting text. For Youdao use the Debug harness command `{"do":"breakfetch","host":"youdao.com","from":1}` and restore with `{"do":"unbreakfetch"}` after the probe.
 
 Run `bash test/manual-test/kit/run-probe.sh PdfRangeProbe UDID OUTPUT --mode columns -only-testing:testDrag` under the shared workflow. Use mode `pages` for the page break. Inspect the screenshot and Copy selected visibility in the test log. The XCTest stages the selection only. Touch Highlight, dismiss the drawer and inspect the saved text and geometry. Expect one mark from “A thin crescent moon” through “the path along the ridge” or from “A narrow beam” through “disappears into the mist”, without intervening paragraphs, page number or running header. A green XCTest alone cannot establish that result.
+
+## PDF tile edges (#730)
+
+Use a booted iPhone simulator and the current Xcode iOS Simulator SDK. From the repository root, run the production canvas on a generated blank PDF. This probe needs no Metro, speech service or installed OpenReader.
+
+```sh
+OUT="$PWD/.tmp/pdf-tile-edges"
+python3 test/manual-test/kit/ios_guard.py run --wait 90 --timeout 100 \
+  --record "$OUT/guard.json" -- bash test/manual-test/library-and-reader/pdf-tile-edges.sh "$SIMULATOR_UDID" "$OUT"
+```
+
+Expect zero failures at 3.2×, 2.6×, 3.8× and fit width. The probe checks bitmap dimensions and corner colours on both plain and highlighted tiles. A 1025th row or column can leave a black line inside a page. For a screen check, follow the voice across a two-column paper. Check the words, their highlight and the spaces between them on both sides of a tile boundary. The probe cannot establish onscreen placement or timing.

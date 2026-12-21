@@ -503,6 +503,8 @@ What has gone wrong before, and what fixed it, one file per area. Before using a
 
 ### PDF verification (#639)
 
+**A printed rule can trip a PDF seam check (#730).** A scan for long dark rows flagged a journal footer even with the patched renderer. Compare the original page and the same region at another magnification. Verify blank pixel edges independently with the [tile probe](library-and-reader/README.md#pdf-tile-edges-730).
+
 **A Swift view property was missing from the symbol check (#728).** The first filter searched for literal type names in mangled symbols. Pipe `xcrun nm` through `xcrun swift-demangle` before filtering for the view property and setter. Check both the signed product and installed Debug dylib.
 
 **Metro’s lazy entry omitted `openPdfPageWriter`.** Fetch the live script URL again with only `lazy=true` changed to `lazy=false`. Verify the exact Settings footer and initialized exports via CDP on the same PID. The role lookup failed because Metro resolves `src/build/variant.ts` to `src/build/variants/debug.ts` for Debug. Read the writer from `src/app/pdf.ts`. Querying `pdf-progress.ts` returned `undefined`.
