@@ -3,8 +3,8 @@ import CryptoKit
 import Foundation
 import PDFKit
 
-/// The module runs these calls on one queue. Each opens its own PDFDocument,
-/// independent of the displayed pages and their transient selections.
+/// Inspection, extraction and Share use one queue. Each call opens its own
+/// PDFDocument, independent of the displayed pages and Cover rendering.
 enum ReaderPdfSource {
   static let queue = DispatchQueue(label: "openreader.pdf", qos: .userInitiated)
 
@@ -20,7 +20,7 @@ enum ReaderPdfSource {
     var errorDescription: String? { rawValue }
   }
 
-  private static func open(_ uri: String) throws -> PDFDocument {
+  static func open(_ uri: String) throws -> PDFDocument {
     guard let url = URL(string: uri), url.isFileURL, let document = PDFDocument(url: url) else {
       throw Failure.open
     }

@@ -16,6 +16,10 @@ public final class OpenReaderPdfModule: Module {
       try ReaderPdfSource.inspect(uri)
     }.runOnQueue(ReaderPdfSource.queue)
 
+    AsyncFunction("cover") { (uri: String) -> Data in
+      try ReaderPdfCover.render(uri)
+    }.runOnQueue(ReaderPdfCover.queue)
+
     AsyncFunction("extract") { (uri: String) -> String in
       try ReaderPdfSource.extract(uri)
     }.runOnQueue(ReaderPdfSource.queue)
