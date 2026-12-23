@@ -200,3 +200,43 @@ it('opens a new PDF while its Cover is pending and first publishes Now Playing w
   expect(published).toMatchObject([{ title: 'Report', playing: true, cover: expect.stringMatching(/^file:\/\/\/cache\//) }]);
   expect(disk.files.get(published[0].cover)).toBe('\xff\xd8\x01\xff\xd9');
 });
+
+it('shares the pending page across Readings and never pairs it with the wrong title (#739)', async () => {
+  const other = bytes + 'Two';
+  await act(async () => {
+    await library.add(fixture('Files/A.pdf'), { move: false });
+    await library.add(fixture('Files/B.pdf', other), { move: false });
+  });
+  let finishA!: (page: Uint8Array) => void;
+  const pending = new Promise<Uint8Array>(resolve => { finishA = resolve; });
+  disk.cover.mockResolvedValueOnce(pending)
+    .mockResolvedValueOnce(Uint8Array.of(255, 216, 2, 255, 217))
+    .mockRejectedValue(new Error('Already preparing this page'));
+  const a = await openDocument(library.current(id)!, 'A');
+  await play(a);
+  await play(await openDocument(library.current(digest(other))!, 'B'));
+  await play(a);
+  const pictures = () => published.map(({ title, cover }) => [title, disk.files.get(cover)]);
+  expect(pictures()).toEqual([['B', '\xff\xd8\x02\xff\xd9']]);
+  await act(async () => { finishA(Uint8Array.of(255, 216, 1, 255, 217)); });
+  expect(pictures()).toEqual([['B', '\xff\xd8\x02\xff\xd9'], ['A', '\xff\xd8\x01\xff\xd9']]);
+});
+
+it('discards a damaged cached image, falls back if rendering fails, and retries next Reading (#739)', async () => {
+  await act(async () => { await library.add(fixture('Files/Report.pdf'), { move: false }); });
+  const report = await openDocument(library.current(id)!, 'Report');
+  disk.cover.mockResolvedValueOnce(Uint8Array.of(255, 216, 1, 255, 217))
+    .mockRejectedValueOnce(new Error('Unavailable'))
+    .mockResolvedValueOnce(Uint8Array.of(255, 216, 2, 255, 217));
+  await play(report);
+  const saved = published[0].cover;
+  expect(disk.files.get(saved)).toBe('\xff\xd8\x01\xff\xd9');
+  disk.files.set(saved, '\xff\xd8\x00\xff\xd9');
+  await act(async () => { player!.unmount(); player = undefined; });
+  await play(report);
+  expect(published[1].cover).toBe('');
+  expect(disk.files.has(saved)).toBe(false);
+  await act(async () => { player!.unmount(); player = undefined; });
+  await play(report);
+  expect(disk.files.get(published[2].cover)).toBe('\xff\xd8\x02\xff\xd9');
+});

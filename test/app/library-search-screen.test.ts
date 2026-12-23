@@ -580,3 +580,48 @@ it('keeps a selected Library Search result paired with its own Cover when the pr
     expect(rows()).toEqual(expected);
   } finally { await page.close(); }
 });
+
+it('reuses an existing PDF Cover offline after a rename and move, and rebuilds after eviction (#739)', async () => {
+  entries = [{ ...entries[1], format: 'pdf' }];
+  disk.cover.mockResolvedValueOnce(Uint8Array.of(255, 216, 2, 255, 217))
+    .mockRejectedValue(new Error('Renderer unavailable'));
+  async function picture(at: string | null) {
+    const page = await open(at);
+    try {
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+      const row = page.nodes('DocumentRow')[0].props;
+      return [row.title, disk.files.get(row.cover)];
+    } finally { await page.close(); }
+  }
+  expect(await picture('inner')).toEqual(['三体', '\xff\xd8\x02\xff\xd9']);
+  entries = [{ ...entries[0], title: 'Report' }];
+  tree = { ...tree, documents: {} };
+  expect(await picture(null)).toEqual(['Report', '\xff\xd8\x02\xff\xd9']);
+  disk.files.clear();
+  disk.cover.mockResolvedValueOnce(Uint8Array.of(255, 216, 3, 255, 217));
+  expect(await picture(null)).toEqual(['Report', '\xff\xd8\x03\xff\xd9']);
+});
+
+it('shows the book placeholder when a saved original disappears and retries when restored in place (#739)', async () => {
+  entries = [{ ...entries[1], format: 'pdf' }];
+  disk.cover.mockResolvedValue(Uint8Array.of(255, 216, 2, 255, 217));
+  const page = await open();
+  const image = async () => {
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    return page.nodes('DocumentRow')[0].props.cover;
+  };
+  try {
+    expect(disk.files.get(await image())).toBe('\xff\xd8\x02\xff\xd9');
+    files.documentFile.mockReturnValue({ exists: false, uri: '' });
+    entries = [...entries];
+    await page.update();
+    expect(await image()).toBeNull();
+    files.documentFile.mockImplementation(id => ({ exists: true, uri: 'file:///' + id }));
+    entries = [...entries];
+    await page.update();
+    expect(disk.files.get(await image())).toBe('\xff\xd8\x02\xff\xd9');
+  } finally {
+    files.documentFile.mockImplementation(id => ({ exists: true, uri: 'file:///' + id }));
+    await page.close();
+  }
+});

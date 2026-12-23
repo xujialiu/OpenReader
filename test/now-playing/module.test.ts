@@ -213,13 +213,6 @@ describe('the picture in Now Playing\'s square (#119)', () => {
     expect(swift).not.toContain('UIImage(named: "OpenReader"');
   });
 
-  it('shows nothing until the Cover is known, so a Cover never comes after the icon', () => {
-    const hook = code('src/now-playing/index.ts');
-    expect(hook).toContain('if (!live || cover === undefined) return;');
-    expect(hook).toContain("cover: cover ?? ''");
-    expect(code('src/app/document-cover.ts')).toContain('return found?.id === id ? found.cover : undefined;');
-    expect(code('src/app/reading-view.tsx')).toContain('const cover = useDocumentCover(document.identity);');
-  });
 });
 
 describe('one pause, one path', () => {

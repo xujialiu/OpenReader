@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 /** In-memory Expo files. Binary content uses one Latin-1 character per byte. */
 export function fileSystem(disk: { files: Map<string, string>; folders: Set<string> }) {
   class Path {
@@ -8,12 +10,13 @@ export function fileSystem(disk: { files: Map<string, string>; folders: Set<stri
     get name() { return this.uri.split('/').at(-1)!; }
   }
   class Directory extends Path {
+    get exists() { return disk.folders.has(this.uri); }
     create() { disk.folders.add(this.uri); }
     delete() {
       for (const file of disk.files.keys()) if (file.startsWith(this.uri + '/')) disk.files.delete(file);
       disk.folders.delete(this.uri);
     }
-    list() { return [...disk.files.keys()].filter(file => file.startsWith(this.uri + '/')).map(file => new Path(file)); }
+    list() { return [...disk.files.keys()].filter(file => file.startsWith(this.uri + '/')).map(file => new File(file)); }
   }
   class File extends Path {
     get exists() { return disk.files.has(this.uri); }
@@ -22,6 +25,15 @@ export function fileSystem(disk: { files: Map<string, string>; folders: Set<stri
     writeSync(text: string | Uint8Array) {
       disk.files.set(this.uri, typeof text === 'string' ? text : Buffer.from(text).toString('latin1'));
     }
+    create() { this.writeSync(''); }
+    open() { return { writeBytes: async (data: Uint8Array) => this.writeSync(data), close() {} }; }
+    async digest() { return createHash('sha256').update(this.textSync()!, 'latin1').digest('hex'); }
+    rename(name: string) {
+      const target = new File(this.parentDirectory, name);
+      this.copySync(target);
+      this.delete();
+      this.uri = target.uri;
+    }
     delete() { disk.files.delete(this.uri); }
     copySync(to: File) {
       if (!this.exists || to.exists) throw new Error('Bad copy');
@@ -29,5 +41,5 @@ export function fileSystem(disk: { files: Map<string, string>; folders: Set<stri
     }
     async copy(to: File) { this.copySync(to); }
   }
-  return { File, Directory, Paths: { cache: new Directory('file:///cache'), document: new Directory('file:///documents') } };
+  return { File, Directory, FileMode: { WriteOnly: 'w' }, Paths: { cache: new Directory('file:///cache'), document: new Directory('file:///documents') } };
 }
