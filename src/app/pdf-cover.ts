@@ -49,6 +49,8 @@ async function pdfCover(id: DocumentId, original: File, render: Render, current:
   }
   const bytes = await render(original.uri);
   if (!current() || !original.exists) return null;
+  // Never give an empty or truncated native result a permanent cache name.
+  if (bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes.at(-2) !== 0xff || bytes.at(-1) !== 0xd9) return null;
   dir.create({ intermediates: true });
   const file = new File(dir, 'page');
   file.create();

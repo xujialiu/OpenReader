@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Alert } from 'react-native';
 import { removeDownloads, requestInventory } from '../../src/offline/runtime';
 import { discardEpubPublication } from '../../src/app/epub-publication';
+import { AccentContext, DocumentRow, SchemeContext } from '../../src/app/controls';
+import { Icon } from '../../src/app/icon';
 import { LibraryScreen } from '../../src/app/library-screen';
 import type { ScreenProps } from '../../src/app/routes';
 import { ReadingHost, useHeldReading, type ReadingHandle } from '../../src/app/reading-host';
@@ -24,7 +26,8 @@ const hosts = vi.hoisted(() => async (...names: string[]) => {
 vi.mock('react-native', async () => {
   const { createElement: element } = await import('react');
   return {
-    ...await hosts('View', 'Text'), Platform: { OS: 'ios' }, StyleSheet: { create: (styles: unknown) => styles }, Alert: { alert: vi.fn() },
+    ...await hosts('View', 'Text'), Image: 'Image', Pressable: 'Pressable',
+    useWindowDimensions: () => ({ fontScale: 1 }), DynamicColorIOS: ({ light }: { light: string }) => light, Platform: { OS: 'ios' }, StyleSheet: { create: (styles: unknown) => styles }, Alert: { alert: vi.fn() },
     FlatList: ({ data, renderItem, ListHeaderComponent, ListEmptyComponent, ...props }: {
       data: unknown[]; renderItem(value: { item: unknown }): ReactNode; ListHeaderComponent: ReactNode; ListEmptyComponent: ReactNode;
     }) => element('FlatList', props, ListHeaderComponent, data.length
@@ -35,7 +38,12 @@ vi.mock('@react-navigation/native', () => ({ useIsFocused: () => true }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => insets }));
 vi.mock('react-native-gesture-handler', () => hosts('GestureDetector'));
 vi.mock('../../src/app/routes', () => ({ useShell: () => shell.current }));
-vi.mock('../../src/app/controls', async () => ({ ...await hosts('DocumentRow', 'FolderRow', 'HeaderButton', 'Note'), INK: {}, useAccent: () => ({ reading: '#345678' }) }));
+vi.mock('@expo/ui/swift-ui', () => ({}));
+vi.mock('@expo/ui/swift-ui/modifiers', () => ({}));
+vi.mock('../../src/app/controls', async importOriginal => ({
+  ...await importOriginal<typeof import('../../src/app/controls')>(),
+  ...await hosts('FolderRow', 'HeaderButton', 'Note'),
+}));
 vi.mock('../../src/app/document-progress', () => ({ useReadingPercentage: () => readingProgress.value }));
 vi.mock('expo-file-system', async () => (await import('./cover-files')).fileSystem(disk));
 vi.mock('expo', () => ({ requireNativeModule: () => ({ cover: disk.cover }) }));
@@ -63,7 +71,6 @@ vi.mock('../../src/app/use-provider-secrets', () => ({ useProviderKey: () => ({ 
 vi.mock('../../src/app/reading-view', () => ({
   ReadingView: ({ onState }: { onState: typeof playback.report }) => { playback.report = onState; return null; },
 }));
-vi.mock('../../src/app/text-styles', () => ({ TEXT_EMPHASIZED: { title3: {} } }));
 vi.mock('../../src/app/settings', () => ({ NO_PROVIDER_SENTENCE: 'No provider is enabled.' }));
 vi.mock('../../src/offline/runtime', () => ({ formatBytes: vi.fn(), occupied: vi.fn(), removeDownloads: vi.fn(), requestInventory: vi.fn(),
   prioritizeRecheck: vi.fn(), setReadingPlays: vi.fn() }));
@@ -133,11 +140,14 @@ async function open(at: string | null = 'inner', assertWritable = () => {}) {
   let reading!: ReadingHandle;
   function Page() {
     reading = useHeldReading();
-    return createElement(LibraryScreen, props);
+    const accent = { reading: '#345678', onMark: '#345678', following: '#345678' };
+    return createElement(SchemeContext.Provider, { value: 'light' },
+      createElement(AccentContext.Provider, { value: accent }, createElement(LibraryScreen, props)));
   }
   const screen = () => createElement(ReadingHost, null, createElement(Page));
   await act(async () => { view = create(screen()); });
-  const nodes = (type: string) => view.root.findAll((node) => node.type === type);
+  const nodes = (type: string) => view.root.findAll((node) =>
+    node.type === (type === 'DocumentRow' ? DocumentRow : type === 'Icon' ? Icon : type));
   const drawer = (title = 'Library actions') => nodes('Drawer').find((node) => node.props.title === title)!;
   const row = (text: string) => nodes('DrawerRow').find((node) => node.findAll((child) => String(child.type) === 'DrawerRowText' && child.props.children === text).length)!;
   /** The field while search is open. It stays drawn, closed, while it fades out (#341). */
@@ -624,4 +634,22 @@ it('shows the book placeholder when a saved original disappears and retries when
     files.documentFile.mockImplementation(id => ({ exists: true, uri: 'file:///' + id }));
     await page.close();
   }
+});
+
+it('keeps the book icon for unusable PDF data, then fits the recovered page into the row (#739)', async () => {
+  entries = [{ ...entries[1], format: 'pdf' }];
+  disk.cover.mockResolvedValueOnce(new Uint8Array()).mockResolvedValueOnce(Uint8Array.of(255, 216, 1, 255, 217));
+  const first = await open();
+  try {
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(first.nodes('Icon').map(icon => icon.props.name)).toContain('book');
+    expect(first.nodes('Image')).toHaveLength(0);
+  } finally { await first.close(); }
+  const second = await open();
+  try {
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    const image = second.nodes('Image')[0].props;
+    expect(image.resizeMode).toBe('contain');
+    expect(disk.files.get(image.source.uri)).toBe('\xff\xd8\x01\xff\xd9');
+  } finally { await second.close(); }
 });
