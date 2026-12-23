@@ -1,10 +1,15 @@
 import { createHash } from 'node:crypto';
+import Module from 'node:module';
 import { File } from 'expo-file-system';
 import { createElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { asDocumentId, createLocator, readingPlaceAt } from '../../src/core/document';
+import type { NowPlayingReading } from '../../modules/open-reader-now-playing';
+import { useNowPlaying } from '../../src/now-playing';
+import { useDocumentCover } from '../../src/app/document-cover';
+import { openDocument, type OpenDocument } from '../../src/app/document';
 import { importDocument } from '../../src/app/import-document';
 import { documentFile, readLibrary } from '../../src/app/library';
 import { useLibrary, type Library } from '../../src/app/use-library';
@@ -12,41 +17,12 @@ import { useLibrary, type Library } from '../../src/app/use-library';
 // Only native calls and files are doubled. The folder, display names,
 // Library, import and duplicate paths use their production stores.
 const disk = vi.hoisted(() => ({
-  files: new Map<string, string>(), folders: new Set<string>(), inspect: vi.fn(), refuse: '',
+  files: new Map<string, string>(), folders: new Set<string>(), inspect: vi.fn(), cover: vi.fn(), refuse: '',
 }));
 vi.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
-vi.mock('expo', () => ({ requireNativeModule: () => ({ inspect: disk.inspect }) }));
+vi.mock('expo', () => ({ requireNativeModule: () => ({ inspect: disk.inspect, cover: disk.cover }) }));
 vi.mock('../../src/app/epub-publication', () => ({ prepareEpubPublication: vi.fn() }));
-vi.mock('expo-file-system', () => {
-  class Path {
-    uri: string;
-    constructor(parent: string | Path, name?: string) {
-      this.uri = [typeof parent === 'string' ? parent : parent.uri, name].filter(Boolean).join('/');
-    }
-    get name() { return this.uri.split('/').at(-1)!; }
-  }
-  class Directory extends Path {
-    create() { disk.folders.add(this.uri); }
-    delete() {
-      for (const file of disk.files.keys()) if (file.startsWith(this.uri + '/')) disk.files.delete(file);
-      disk.folders.delete(this.uri);
-    }
-    list() { return [...disk.files.keys()].filter(file => file.startsWith(this.uri + '/')).map(file => new Path(file)); }
-  }
-  class File extends Path {
-    get exists() { return disk.files.has(this.uri); }
-    get parentDirectory() { return new Directory(this.uri.slice(0, this.uri.lastIndexOf('/'))); }
-    textSync() { return disk.files.get(this.uri); }
-    writeSync(text: string) { disk.files.set(this.uri, text); }
-    delete() { disk.files.delete(this.uri); }
-    copySync(to: File) {
-      if (!this.exists || to.exists) throw new Error('Bad copy');
-      to.writeSync(this.textSync()!);
-    }
-    async copy(to: File) { this.copySync(to); }
-  }
-  return { File, Directory, Paths: { cache: new Directory('file:///cache'), document: new Directory('file:///documents') } };
-});
+vi.mock('expo-file-system', async () => (await import('./cover-files')).fileSystem(disk));
 vi.mock('../../modules/open-reader-offline', () => ({
   offlineNative: {
     writeJson(uri: string, text: string) {
@@ -71,6 +47,34 @@ function fixture(name: string, text = bytes) {
   disk.files.set(file.uri, text);
   return file;
 }
+// Observe the metadata sent to the iOS module, loaded on demand via require().
+const published: NowPlayingReading[] = [];
+const loader = Module as unknown as { _load(request: string, ...args: unknown[]): unknown };
+const load = loader._load;
+loader._load = function (request, ...args) {
+  if (!request.endsWith('modules/open-reader-now-playing')) return load.call(this, request, ...args);
+  return { default: {
+    addListener: () => ({ remove() {} }), hide() {},
+    show(reading: NowPlayingReading) { published.push(reading); },
+  } };
+};
+afterAll(() => { loader._load = load; });
+
+function Reading({ document }: { document: OpenDocument }) {
+  const cover = useDocumentCover(document.identity);
+  useNowPlaying({ title: document.title, chapter: '', cover, playing: true, rate: 1, live: true, onIntent() {} });
+  return null;
+}
+let player: ReactTestRenderer | undefined;
+async function play(document: OpenDocument) {
+  await act(async () => {
+    const reading = createElement(Reading, { document });
+    if (player) player.update(reading);
+    else player = create(reading);
+  });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+}
+
 let library: Library;
 let tree: ReactTestRenderer;
 async function mount() {
@@ -79,6 +83,8 @@ async function mount() {
 }
 beforeEach(async () => {
   disk.files.clear();
+  published.length = 0;
+  disk.cover.mockReset();
   disk.folders.clear();
   disk.refuse = '';
   disk.inspect.mockReset().mockImplementation(async (uri: string) => {
@@ -89,7 +95,7 @@ beforeEach(async () => {
   await mount();
 });
 afterEach(async () => {
-  await act(async () => { tree.unmount(); });
+  await act(async () => { tree.unmount(); player?.unmount(); player = undefined; });
   expect([...disk.files.keys(), ...disk.folders].filter(path => path.includes('/.import-'))).toEqual([]);
 });
 
@@ -178,4 +184,19 @@ it('cancelling Keep Both discards only the private snapshot', async () => {
   expect(incoming.exists).toBe(true);
   expect(readLibrary().entries.map(entry => entry.id)).toEqual([id]);
   expect(disk.files.get(documentFile(id, 'pdf').uri)).toBe(bytes);
+});
+
+it('opens a new PDF while its Cover is pending and first publishes Now Playing with the saved page (#739)', async () => {
+  let release!: (page: Uint8Array) => void;
+  const pending = new Promise<Uint8Array>(resolve => { release = resolve; });
+  disk.cover.mockImplementation(async (uri: string) => {
+    if (uri !== documentFile(id, 'pdf').uri || disk.files.get(uri) !== bytes) throw new Error('Wrong original');
+    return pending;
+  });
+  await act(async () => { await library.add(fixture('Inbox/Report.pdf'), { move: true }); });
+  await play(await openDocument(library.current(id)!, 'Report'));
+  expect(published).toEqual([]);
+  await act(async () => { release(Uint8Array.of(255, 216, 1, 255, 217)); });
+  expect(published).toMatchObject([{ title: 'Report', playing: true, cover: expect.stringMatching(/^file:\/\/\/cache\//) }]);
+  expect(disk.files.get(published[0].cover)).toBe('\xff\xd8\x01\xff\xd9');
 });

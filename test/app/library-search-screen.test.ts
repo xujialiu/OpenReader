@@ -13,7 +13,8 @@ import type { FolderTree } from '../../src/core/folders';
 const shell = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
 const playback = vi.hoisted(() => ({ report: null as null | ((playing: boolean, buffering: boolean) => void) }));
 const readingProgress = vi.hoisted(() => ({ value: null as number | null }));
-const files = vi.hoisted(() => ({ forgetPdf: vi.fn(), remove: vi.fn(), documentFile: vi.fn(() => ({ exists: true })) }));
+const disk = vi.hoisted(() => ({ files: new Map<string, string>(), folders: new Set<string>(), cover: vi.fn() }));
+const files = vi.hoisted(() => ({ forgetPdf: vi.fn(), remove: vi.fn(), documentFile: vi.fn((id: string) => ({ exists: true, uri: 'file:///' + id })) }));
 const sweeping = vi.hoisted(() => ({ enabled: false, refuse: false }));
 const insets = vi.hoisted(() => ({ top: 0, bottom: 0, left: 0, right: 0 }));
 const hosts = vi.hoisted(() => async (...names: string[]) => {
@@ -36,7 +37,8 @@ vi.mock('react-native-gesture-handler', () => hosts('GestureDetector'));
 vi.mock('../../src/app/routes', () => ({ useShell: () => shell.current }));
 vi.mock('../../src/app/controls', async () => ({ ...await hosts('DocumentRow', 'FolderRow', 'HeaderButton', 'Note'), INK: {}, useAccent: () => ({ reading: '#345678' }) }));
 vi.mock('../../src/app/document-progress', () => ({ useReadingPercentage: () => readingProgress.value }));
-vi.mock('../../src/app/document-cover', () => ({ useDocumentCover: () => null }));
+vi.mock('expo-file-system', async () => (await import('./cover-files')).fileSystem(disk));
+vi.mock('expo', () => ({ requireNativeModule: () => ({ cover: disk.cover }) }));
 vi.mock('../../src/app/epub-publication', () => ({ discardEpubPublication: vi.fn() }));
 vi.mock('../../src/app/document', () => ({
   pickDocument: vi.fn(),
@@ -78,6 +80,9 @@ const entry = (digit: string, title: string): LibraryEntry => ({
 let entries: LibraryEntry[];
 let tree: FolderTree;
 beforeEach(() => {
+  disk.files.clear();
+  disk.folders.clear();
+  disk.cover.mockReset();
   playback.report = null;
   readingProgress.value = null;
   sweeping.refuse = false;
@@ -176,13 +181,13 @@ it.each(['epub', 'pdf', 'txt', 'md', 'mobi', 'azw', 'azw3'] as const)(
 );
 
 it('keeps the missing-file recovery message instead of showing reading details (#625)', async () => {
-  files.documentFile.mockReturnValue({ exists: false });
+  files.documentFile.mockReturnValue({ exists: false, uri: '' });
   const page = await open();
   try {
     expect(page.nodes('DocumentRow')[0].props.progress).toBe(
       'The file for this book is not on this device any more. The place it was left is kept; add the book again to read it.');
   } finally {
-    files.documentFile.mockReturnValue({ exists: true });
+    files.documentFile.mockImplementation(id => ({ exists: true, uri: 'file:///' + id }));
     await page.close();
   }
 });
@@ -549,5 +554,29 @@ it('keeps the audio and publication when a confirmed deletion hits the Library p
     await act(async () => buttons.find((button) => button.text === 'Delete')!.onPress!());
     expect(removeDownloads).not.toHaveBeenCalled();
     expect(discardEpubPublication).not.toHaveBeenCalled();
+  } finally { await page.close(); }
+});
+
+it('keeps a selected Library Search result paired with its own Cover when the previous Folder row finishes late (#739)', async () => {
+  entries = entries.map(one => ({ ...one, format: 'pdf' }));
+  let finish!: (page: Uint8Array) => void;
+  const delayed = new Promise<Uint8Array>(resolve => { finish = resolve; });
+  disk.cover.mockImplementation((uri: string) => uri === 'file:///' + entries[1].id
+    ? delayed : Promise.resolve(Uint8Array.of(255, 216, Number(uri.at(-1)), 255, 217)));
+  const page = await open();
+  const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  const rows = () => page.nodes('DocumentRow').map(({ props }) => [props.title, disk.files.get(props.cover)]);
+  try {
+    await settle();
+    expect(rows()).toEqual([['三体', undefined]]);
+    await page.search();
+    await page.type('body');
+    await settle();
+    await page.select();
+    await act(async () => page.nodes('DocumentRow')[0].props.onPress());
+    const expected = [['Three Body Problem', '\xff\xd8\x03\xff\xd9'], ['Three Body Problem', '\xff\xd8\x01\xff\xd9']];
+    expect(rows()).toEqual(expected);
+    await act(async () => { finish(Uint8Array.of(255, 216, 2, 255, 217)); });
+    expect(rows()).toEqual(expected);
   } finally { await page.close(); }
 });

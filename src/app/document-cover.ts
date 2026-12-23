@@ -1,4 +1,5 @@
 /** Rebuildable device-local thumbnails; the shared Library format stays unchanged. */
+import { requireNativeModule } from 'expo';
 import { Directory, File, FileMode, Paths } from 'expo-file-system';
 import { useEffect, useState } from 'react';
 import type { LibraryEntry } from '../core/document';
@@ -7,8 +8,17 @@ import { documentFile } from './library';
 
 const directory = () => new Directory(Paths.cache, 'document-covers');
 const remembered = new Map<string, string | null>();
-function coverOf(entry: Pick<LibraryEntry, 'id' | 'format'>): string | null {
-  if (entry.format === 'pdf' || entry.format === 'txt' || entry.format === 'md') return null;
+async function coverOf(entry: Pick<LibraryEntry, 'id' | 'format'>): Promise<string | null> {
+  if (entry.format === 'pdf') {
+    const pdf = requireNativeModule<{ cover(uri: string): Promise<Uint8Array> }>('OpenReaderPdf');
+    const bytes = await pdf.cover(documentFile(entry.id, 'pdf').uri);
+    const dir = directory();
+    dir.create({ intermediates: true, idempotent: true });
+    const file = new File(dir, `${entry.id}.pdf.jpg`);
+    file.writeSync(bytes);
+    return file.uri;
+  }
+  if (entry.format === 'txt' || entry.format === 'md') return null;
   const previous = remembered.get(entry.id);
   if (previous && new File(previous).exists) return previous;
   if (previous === null) return null;
@@ -44,12 +54,12 @@ export function useDocumentCover({ id, format }: Pick<LibraryEntry, 'id' | 'form
   const [found, setFound] = useState<{ id: string; cover: string | null } | null>(null);
   useEffect(() => {
     // Only mounted list rows are read, after the list has had a chance to paint.
-    const timer = setTimeout(() => {
-      let cover: string | null;
-      try { cover = coverOf({ id, format }); } catch { cover = null; }
-      setFound({ id, cover });
+    let current = true;
+    const timer = setTimeout(async () => {
+      const cover = await coverOf({ id, format }).catch(() => null);
+      if (current) setFound({ id, cover });
     }, 0);
-    return () => clearTimeout(timer);
+    return () => { current = false; clearTimeout(timer); };
   }, [id, format]); // Position writes do not re-read the archive.
   // Another Document's answer is not this one's.
   return found?.id === id ? found.cover : undefined;
