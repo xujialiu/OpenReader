@@ -636,12 +636,19 @@ it('shows the book placeholder when a saved original disappears and retries when
   }
 });
 
-it('keeps the book icon for unusable PDF data, then fits the recovered page into the row (#739)', async () => {
+it.each(['empty data', 'a delayed failure'])('keeps the book icon for %s, then fits the recovered PDF into the row (#739)', async failure => {
   entries = [{ ...entries[1], format: 'pdf' }];
-  disk.cover.mockResolvedValueOnce(new Uint8Array()).mockResolvedValueOnce(Uint8Array.of(255, 216, 1, 255, 217));
+  let fail!: (error: Error) => void;
+  const pending = new Promise<Uint8Array>((_, reject) => { fail = reject; });
+  disk.cover.mockResolvedValueOnce(failure === 'empty data' ? new Uint8Array() : pending)
+    .mockResolvedValueOnce(Uint8Array.of(255, 216, 1, 255, 217));
   const first = await open();
   try {
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    if (failure === 'a delayed failure') {
+      expect(first.nodes('Icon').map(icon => icon.props.name)).toContain('book');
+      await act(async () => { fail(new Error('Page unavailable')); });
+    }
     expect(first.nodes('Icon').map(icon => icon.props.name)).toContain('book');
     expect(first.nodes('Image')).toHaveLength(0);
   } finally { await first.close(); }

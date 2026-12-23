@@ -493,10 +493,9 @@ describe('Play when the Sync Folder has just shown it cannot be reached (#304)',
   });
 });
 
-it('lets PDF Play start before the first Now Playing picture is ready (#739)', async () => {
+async function playPdf(cover: Promise<Uint8Array>) {
   world.disk.entries[0] = { ...world.disk.entries[0], format: 'pdf', title: 'Report' };
-  let finish!: (cover: Uint8Array) => void;
-  world.cover.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  world.cover.mockReturnValueOnce(cover);
   await act(async () => {
     tree = create(createElement(ShellProbe), { createNodeMock: () => ({ command: async () => {} }) });
   });
@@ -515,10 +514,32 @@ it('lets PDF Play start before the first Now Playing picture is ready (#739)', a
   expect(world.player!.enabled).toBe(true);
   await act(async () => { world.player!.onPlay(); });
   await settle();
+}
+
+it('lets PDF Play start before the first Now Playing picture is ready (#739)', async () => {
+  let finish!: (cover: Uint8Array) => void;
+  await playPdf(new Promise(resolve => { finish = resolve; }));
   expect(reading()).toEqual({ sounding: true, player: true, nowPlaying: null });
   expect(world.nowPlaying.covers).toEqual([]);
   await act(async () => { finish(Uint8Array.of(255, 216, 1, 255, 217)); });
   await settle();
   expect(reading()).toEqual(PLAYING);
   expect(world.disk.files.get(world.nowPlaying.covers[0])).toBe('\xff\xd8\x01\xff\xd9');
+});
+
+it('publishes the app icon only after a delayed failure and recovers on the next PDF Play (#739)', async () => {
+  let fail!: (error: Error) => void;
+  await playPdf(new Promise((_, reject) => { fail = reject; }));
+  expect(reading()).toEqual({ sounding: true, player: true, nowPlaying: null });
+  expect(world.nowPlaying.covers).toEqual([]);
+
+  await act(async () => { fail(new Error('Page unavailable')); });
+  await settle();
+  expect(reading()).toEqual(PLAYING);
+  expect(world.nowPlaying.covers).toEqual(['']);
+
+  await act(async () => { tree!.unmount(); });
+  await playPdf(Promise.resolve(Uint8Array.of(255, 216, 1, 255, 217)));
+  expect(reading()).toEqual(PLAYING);
+  expect(world.disk.files.get(world.nowPlaying.covers[1])).toBe('\xff\xd8\x01\xff\xd9');
 });
