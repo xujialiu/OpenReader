@@ -103,6 +103,9 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- **Recheck silence after an installer handoff (#739).** The installer recorded zero twice, but the pre-Play check read 60 on the same booted simulator. The reset trigger was unknown. The chained check prevented Play. Set silence again, relaunch the unchanged app on its verified Metro and chain another check to Play.
+- **Inspect the Control Centre screenshot and tree (#739).** AXe returned success for a top-right swipe while the capture still showed the Reader. A right-edge XCTest drag from (0.95, 0.01) to (0.95, 0.70) opened Control Centre, but its only page had no media tile. The inspect test can pass without one. A left-edge drag at x = 0.05 captured the paused artwork in Notification Centre.
+
 - **Locate the active Metro output before reusing an HX check (#734).** A refreshed Metro job kept its original log path. A copied check looked for an earlier Document title in a different directory and missed the fresh import. Check the listener PID, its stdout path and the staged title before reading the new output.
 
 - **Check for fresh HX output after a PDF page change (#734).** A single read 800 ms after `say` found no status. The same Metro byte offset later yielded `playing=false` and `known=198`. Save the offset before sending the command and poll the new lines up to a deadline.
