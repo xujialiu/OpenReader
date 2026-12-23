@@ -4,11 +4,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { pdfNavigation } from '../../../src/app/pdf-navigation';
+import { alignWordsToText } from '../../../src/core/align';
 import type { PdfSource } from '../../../src/core/document/pdf';
 import { buildPdfLayout, pdfHit, pdfRanges } from '../../../src/core/document/pdf-layout';
+import { pdfNarration } from '../../../src/core/document/pdf-narration';
 import { ligaturePdf } from './pdf-ligature-fixture';
 import { selectionOrder, selectionText } from '../../../src/core/document/pdf-passage';
 import { pdfPlan } from '../../../src/offline/pdf-plan';
+import { wordCues } from '../../../src/renderer/cursor';
 
 const face = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>';
 const fonts = '/Font << /F 4 0 R >>';
@@ -358,6 +361,53 @@ if CommandLine.arguments.count > 2 {
     expect(edits('Compareresultsatn = 42days.').map((v: { at: number }) => v.at)).toEqual([7, 14, 16, 22]);
     expect(edits('Narrowcoastalwaterroutes.').map((v: { at: number }) => v.at)).toEqual([6, 13, 18]);
     expect(edits('Mountainforestvalleypaths.')).toEqual([]);
+  });
+
+  it('highlights each word across repeated sub-0.105 em gaps in compressed prose (#731)', () => {
+    writePage('BT /F 10 Tf 20 160 Td -0.237 Tc [(Bright)-123.6(lan)9.7(terns)-123.6(and)-123.6(paper)-123.6(flowers)] TJ ' +
+      '0 -14 Td -0.281 Tc [(decorate)-119.4(the)-119.4(narrow)-119.3(village)-119.4(streets.)] TJ ET');
+    const expected = 'Bright lanterns and paper flowers decorate the narrow village streets.';
+    const source = extract();
+    const layout = buildPdfLayout(source);
+    const [sentence] = pdfNarration(layout.blocks, 'en');
+    const times = alignWordsToText(sentence.text.match(/[a-z]+/gi)!.map((text, i) =>
+      ({ text, start: i, end: i + 1 })), sentence.text);
+    const words = wordCues(sentence, layout.blocks.map((_, i) => String(i)), times);
+    expect(words.map(word => word.ranges.flatMap(r => pdfRanges(layout, Number(r.block), r.start, r.end))
+      .map(r => source.pages[r.page].text.slice(r.start, r.end)).join(''))).toEqual(expected.slice(0, -1).split(' '));
+    expect(sentence.text).toBe(expected);
+    expect(selectionText(source, selectionOrder(source)[0])).toContain('Bright lanterns and paper flowers');
+    expect(edits('Brightlanternsandpaperflowers')).toEqual([6, 14, 17, 22].map(at => ({ at, text: ' ' })));
+    expect(edits('Brightlanternsandpaperflowers\nBrightlanternsandpaperflowers')).toEqual([]);
+  });
+
+  it('leaves isolated, uneven and tracked adjustments alone in very tight type (#731)', () => {
+    writePage('BT /F 10 Tf 20 160 Td -0.237 Tc [(winter)-123.6(light)] TJ ' +
+      '0 -20 Td [(Mountain)-119(forest)-123(valley)-120(paths.)] TJ ' +
+      '0 -20 Td [(N)-123.6(O)-123.6(V)-123.6(E)-123.6(L)] TJ ET');
+    expect(edits('winterlight\nMountainforestvalleypaths.\nNOVEL')).toEqual([]);
+  });
+
+  it('checks a short compressed fragment against the same line on either side of a type change (#731)', () => {
+    const pair = '[(blue)-123.4(lanterns)] TJ';
+    const row = '[(glow)-123.4(above)-123.4(the)-123.4(quiet)-123.4(village)] TJ';
+    const tail = '[(near)-123.4(the)-123.4(river.)] TJ';
+    const start = 'BT /F 10 Tf 20 160 Td -0.241 Tc ';
+    const marker = ' /F 6 Tf 58 3 Td 0 Tc (5) Tj /F 10 Tf 6 -3 Td -0.241 Tc ';
+    const first = 'bluelanterns5 glowabovethequietvillage';
+    const second = 'glowabovethequietvillage today neartheriver.';
+    const offsets = (text: string) => edits(text).map((v: { at: number }) => v.at);
+    const encoded = face.replace(' >>', ' /Encoding << /Differences [98 /b 108 /l] >> >>');
+    writePage(start + pair + marker + row + ' ET', fonts, encoded);
+    expect(offsets(first)).toEqual([4, 18, 23, 26, 31]);
+    expect(offsets(first.replace('5 ', '5\n'))).not.toContain(4);
+    expect(offsets(first + '\nbluelanterns')).not.toContain(4);
+    writePage(start + pair + marker.replace('6 -3', '6 -15') + row + ' ET');
+    expect(offsets(first)).not.toContain(4);
+    writePage(start + pair.replace('123.4', '119.4') + marker + row + ' ET');
+    expect(offsets(first)).not.toContain(4);
+    writePage(start + row + ' 120 0 Td -0.291 Tc (today) Tj 27 0 Td -0.241 Tc ' + tail + ' ET');
+    expect(offsets(second)).toEqual([4, 9, 12, 17, 35, 38]);
   });
 
   it('accepts a solitary word gap only on a complete, unambiguous long line (#684)', () => {

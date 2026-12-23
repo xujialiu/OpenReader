@@ -63,6 +63,15 @@ final class PdfSpacing {
   private typealias ProseGap = (expected: CGFloat?, end: CGFloat, y: CGFloat, em: CGFloat, pattern: String)
   private var proseGap: ProseGap?
   private var trailingSpace: ProseGap?
+  private struct CompressedRun {
+    let literal: String
+    let breaks: [Int]
+    let gap: CGFloat
+    let origin: Matrix
+    let style: TextState
+    let confirmed: Bool
+  }
+  private var previousCompressed: CompressedRun?
   private var corrections: [Int: String] = [:]
   private var clip: CGRect?
   private var origins: [Origin] = []
@@ -504,6 +513,7 @@ final class PdfSpacing {
 
   private func resetPosition() {
     finishWords()
+    previousCompressed = nil
     trailingSpace = nil
     lineMatrix = nil
     matrix = nil
@@ -717,6 +727,41 @@ final class PdfSpacing {
       box.minY <= baseline && baseline <= box.maxY
   }
 
+  // A raised number or a change of tracking can interrupt a justified line.
+  // A short fragment needs a longer neighbour with the same word adjustment
+  // on both the printed baseline and the PDFKit line. Never chain short runs.
+  private func checkCompressedNeighbour(_ bytes: [UInt8], _ gaps: [Int: CGFloat], gap: CGFloat, confirmed: Bool) {
+    let codes = differences
+    guard let origin = matrix, style.horizontalScale == 100, style.transform != nil, style.font != nil,
+          bytes.allSatisfy({ (33...126).contains($0) && (codes[$0] == nil || codes[$0] == String(UnicodeScalar($0))) })
+    else { return }
+    let offsets = gaps.keys.sorted()
+    if !confirmed {
+      let ends = [0] + offsets + [bytes.count]
+      guard gaps.count <= 2, zip(ends, ends.dropFirst()).allSatisfy({ $1 - $0 >= 2 }) else { return }
+    }
+    let run = CompressedRun(literal: String(decoding: bytes, as: UTF8.self), breaks: offsets,
+                            gap: gap, origin: origin, style: style, confirmed: confirmed)
+    defer { previousCompressed = run }
+    guard let prior = previousCompressed, prior.confirmed != confirmed,
+          prior.style.font == style.font, prior.style.size == style.size, prior.style.spacing == style.spacing,
+          prior.style.transform == style.transform, prior.origin.scale == origin.scale,
+          prior.origin.vertical == origin.vertical, prior.origin.x < origin.x,
+          abs(prior.origin.y - origin.y) < origin.vertical * style.size * 0.01,
+          abs(prior.gap - gap) < 0.001 else { return }
+    func unique(_ literal: String) -> NSRange? {
+      let match = text.range(of: literal, options: .literal)
+      guard match.location != NSNotFound, match == text.range(of: literal, options: [.backwards, .literal])
+      else { return nil }
+      return match
+    }
+    guard let left = unique(prior.literal), let right = unique(run.literal), NSMaxRange(left) <= right.location,
+          text.lineRange(for: left) == text.lineRange(for: right) else { return }
+    let short = confirmed ? prior : run
+    let start = confirmed ? left.location : right.location
+    for offset in short.breaks where corrections[start + offset] == nil { corrections[start + offset] = " " }
+  }
+
   private func inspect(_ array: CGPDFArrayRef) {
     let size = style.size, spacing = style.spacing
     let count = CGPDFArrayGetCount(array)
@@ -728,6 +773,7 @@ final class PdfSpacing {
     var breaks = Set<Int>()
     var compressed: [Int: CGFloat] = [:]
     var tight: [Int: CGFloat] = [:]
+    var squeezed: [Int: CGFloat] = [:]
     var firstColumn: Int?
     var wordGap: CGFloat = 0
     var smallestGap = CGFloat.infinity
@@ -768,6 +814,9 @@ final class PdfSpacing {
             if adjustment < -0.15 && gap >= 0.125 { compressed[bytes.count] = gap }
             tight[bytes.count] = gap
           }
+          else if gap >= 0.08 && adjustment <= -0.11 && spacing < 0 && spacing >= -0.04 * size {
+            squeezed[bytes.count] = gap
+          }
           else if abs(gap) < 0.06 { compensated += 1 }
         }
         bytes.append(data[j])
@@ -787,6 +836,15 @@ final class PdfSpacing {
       // Narrow prose can also contain wider spaces around symbols.
       // Require long, predominantly lowercase text for this weaker signal.
       breaks.formUnion(tight.keys)
+    } else if breaks.isEmpty, tight.isEmpty, bytes.count >= 10,
+              compensated >= 2 * squeezed.count,
+              let low = squeezed.values.min(), let high = squeezed.values.max(), high - low < 0.001,
+              bytes.filter({ (97...122).contains($0) }).count >= bytes.count / 2 {
+      // Negative Tc can shrink a repeated 0.1194 em TJ advance to 0.0913 em.
+      // Below 0.105 em require one consistent word gap, allowing only rounding.
+      let confirmed = bytes.count >= 24 && squeezed.count >= 3
+      if confirmed { breaks.formUnion(squeezed.keys) }
+      checkCompressedNeighbour(bytes, squeezed, gap: low, confirmed: confirmed)
     }
     let origin = matrix
     positioned(bytes, adjustment: totalAdjustment, breaks: breaks, firstColumn: firstColumn)
