@@ -41,11 +41,11 @@ async function pdfCover(id: DocumentId, original: File, render: Render, current:
     // or a damaged picture must not permanently hide the first page.
     const [cached] = dir.list();
     if (cached instanceof File) {
-      const digest = await cached.digest('SHA-256');
+      const digest = await cached.digest('SHA-256').catch(() => null);
       if (!current() || !original.exists) return null;
-      if (cached.name === `${digest}.jpg` && cached.exists) return cached.uri;
+      if (digest && cached.name === `${digest}.jpg` && cached.exists) return cached.uri;
     }
-    dir.delete();
+    if (dir.exists) dir.delete();
   }
   const bytes = await render(original.uri);
   if (!current() || !original.exists) return null;

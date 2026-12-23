@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 
 /** In-memory Expo files. Binary content uses one Latin-1 character per byte. */
-export function fileSystem(disk: { files: Map<string, string>; folders: Set<string> }) {
+export function fileSystem(disk: { files: Map<string, string>; folders: Set<string>; unreadable?: string }) {
   class Path {
     uri: string;
     constructor(parent: string | Path, ...names: string[]) {
@@ -21,7 +21,10 @@ export function fileSystem(disk: { files: Map<string, string>; folders: Set<stri
   class File extends Path {
     get exists() { return disk.files.has(this.uri); }
     get parentDirectory() { return new Directory(this.uri.slice(0, this.uri.lastIndexOf('/'))); }
-    textSync() { return disk.files.get(this.uri); }
+    textSync() {
+      if (disk.unreadable === this.uri) throw new Error('Read failed');
+      return disk.files.get(this.uri);
+    }
     writeSync(text: string | Uint8Array) {
       disk.files.set(this.uri, typeof text === 'string' ? text : Buffer.from(text).toString('latin1'));
     }

@@ -18,7 +18,7 @@ import { useLibrary, type Library } from '../../src/app/use-library';
 // Only native calls and files are doubled. The folder, display names,
 // Library, import and duplicate paths use their production stores.
 const disk = vi.hoisted(() => ({
-  files: new Map<string, string>(), folders: new Set<string>(), inspect: vi.fn(), cover: vi.fn(), refuse: '',
+  files: new Map<string, string>(), folders: new Set<string>(), inspect: vi.fn(), cover: vi.fn(), refuse: '', unreadable: '',
 }));
 vi.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
 vi.mock('expo', () => ({ requireNativeModule: () => ({ inspect: disk.inspect, cover: disk.cover }) }));
@@ -88,6 +88,7 @@ async function mount() {
 }
 beforeEach(async () => {
   disk.files.clear();
+  disk.unreadable = '';
   published.length = 0;
   disk.cover.mockReset();
   disk.folders.clear();
@@ -227,7 +228,7 @@ it('shares the pending page across Readings and never pairs it with the wrong ti
   expect(pictures()).toEqual([['B', '\xff\xd8\x02\xff\xd9'], ['A', '\xff\xd8\x01\xff\xd9']]);
 });
 
-it('discards a damaged cached image, falls back if rendering fails, and retries next Reading (#739)', async () => {
+it.each(['damaged', 'unreadable'])('discards the %s cached image, falls back if rendering fails, and retries next Reading (#739)', async problem => {
   await act(async () => { await library.add(fixture('Files/Report.pdf'), { move: false }); });
   const report = await openDocument(library.current(id)!, 'Report');
   disk.cover.mockResolvedValueOnce(Uint8Array.of(255, 216, 1, 255, 217))
@@ -236,7 +237,8 @@ it('discards a damaged cached image, falls back if rendering fails, and retries 
   await play(report);
   const saved = published[0].cover;
   expect(disk.files.get(saved)).toBe('\xff\xd8\x01\xff\xd9');
-  disk.files.set(saved, '\xff\xd8\x00\xff\xd9');
+  if (problem === 'unreadable') disk.unreadable = saved;
+  else disk.files.set(saved, '\xff\xd8\x00\xff\xd9');
   await act(async () => { player!.unmount(); player = undefined; });
   await play(report);
   expect(published[1].cover).toBe('');
