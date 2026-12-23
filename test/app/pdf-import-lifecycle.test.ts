@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import Module from 'node:module';
 import { File } from 'expo-file-system';
-import { createElement } from 'react';
+import { createElement, useEffect } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -78,7 +78,11 @@ async function play(document: OpenDocument) {
 let library: Library;
 let tree: ReactTestRenderer;
 async function mount() {
-  function Shelf() { library = useLibrary(); return null; }
+  function Shelf() {
+    const value = useLibrary();
+    useEffect(() => { library = value; }, [value]);
+    return null;
+  }
   await act(async () => { tree = create(createElement(Shelf)); });
 }
 beforeEach(async () => {
