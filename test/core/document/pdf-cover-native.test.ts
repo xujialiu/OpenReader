@@ -3,14 +3,11 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-
-function stream(content: string, attributes = '') {
-  return `<< ${attributes} /Length ${content.length} >>\nstream\n${content}\nendstream`;
-}
+import { pdfFile, stream } from './pdf-fixture';
 
 // The second page is solid black and labelled "1".
 function pdf(first: string, content: string, ...extra: string[]) {
-  const objects = [
+  return pdfFile([
     '<< /Type /Catalog /Pages 2 0 R /PageLabels << /Nums [0 << /S /r >> 1 << /S /D >>] >> >>',
     '<< /Type /Pages /Count 2 /Kids [3 0 R 5 0 R] >>',
     `<< /Type /Page /Parent 2 0 R /Contents 4 0 R ${first} >>`,
@@ -18,14 +15,7 @@ function pdf(first: string, content: string, ...extra: string[]) {
     '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << >> /Contents 6 0 R >>',
     stream('0 0 300 300 re f'),
     ...extra,
-  ];
-  let data = '%PDF-1.4\n';
-  let table = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
-  for (const [i, obj] of objects.entries()) {
-    table += String(data.length).padStart(10, '0') + ' 00000 n \n';
-    data += `${i + 1} 0 obj\n${obj}\nendobj\n`;
-  }
-  return data + table + `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${data.length}\n%%EOF\n`;
+  ]);
 }
 
 describe.runIf(process.platform === 'darwin')('PDF Cover JPEG (#739)', () => {

@@ -6,14 +6,12 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import type { PdfRange, PdfSource } from '../../../src/core/document/pdf';
 import { selectionMargins, selectionOrder, selectionText } from '../../../src/core/document/pdf-passage';
 import { ligaturePdf } from './pdf-ligature-fixture';
+import { pdfFile, stream } from './pdf-fixture';
 
 const fonts = '/Font << /F 3 0 R >>';
-function stream(text: string, extra = '') {
-  return '<< ' + extra + ' /Length ' + text.length + ' >>\nstream\n' + text + '\nendstream';
-}
 
 function pdf(pages: string[], attributes = '', resources = fonts, extra: string[] = [], face = 'Helvetica') {
-  const objects = [
+  return pdfFile([
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Count ' + pages.length + ' /Kids [' + pages.map((_, i) => (4 + i * 2) + ' 0 R').join(' ') + '] >>',
     '<< /Type /Font /Subtype /Type1 /BaseFont /' + face + ' /Encoding /WinAnsiEncoding >>',
@@ -22,14 +20,7 @@ function pdf(pages: string[], attributes = '', resources = fonts, extra: string[
         ' /Resources << ' + resources + ' >> /Contents ' + (5 + i * 2) + ' 0 R >>', stream(body),
     ]),
     ...extra,
-  ];
-  let data = '%PDF-1.4\n';
-  let table = 'xref\n0 ' + (objects.length + 1) + '\n0000000000 65535 f \n';
-  for (const [i, obj] of objects.entries()) {
-    table += String(data.length).padStart(10, '0') + ' 00000 n \n';
-    data += (i + 1) + ' 0 obj\n' + obj + '\nendobj\n';
-  }
-  return data + table + 'trailer\n<< /Size ' + (objects.length + 1) + ' /Root 1 0 R >>\nstartxref\n' + data.length + '\n%%EOF\n';
+  ]);
 }
 
 type Point = [page: number, x: number, y: number];
