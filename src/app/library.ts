@@ -78,7 +78,6 @@ import {
 
 import { migrationSentence, planIdMigration } from './document-ids';
 import { assertLibraryWritable } from './library-protection';
-import { removePdfCover } from './pdf-cover';
 import { readLocalRecord } from './local-record';
 
 /** The Library itself. One file, rewritten whole (ADR 0019). */
@@ -135,10 +134,11 @@ export function documentFile(id: DocumentId, format: DocumentFormat): File {
   return new File(booksDirectory(), fileNameOf(id, format));
 }
 
+export { removePdfCover } from './pdf-cover';
+
 export function removeDocumentFile(id: DocumentId, format: DocumentFormat): void {
   const file = documentFile(id, format);
   if (file.exists) file.delete();
-  if (format === 'pdf') removePdfCover(id);
 }
 
 export interface KeepOptions {

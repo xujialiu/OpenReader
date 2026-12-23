@@ -46,7 +46,7 @@ import type { PositionsItem } from '../core/sync/positions-file';
 import { prepareReadingCopy, type EncodingChoice } from './text-import';
 import { identifyFile, indexImportContents, keepFile, keepRepackedFile } from './document';
 import { displayNames, forgetDisplayName, saveDisplayName } from './display-names';
-import { migrateDocumentIds, readLibrary, removeDocumentFile, thisDevice, withPdfSnapshot, writeLibrary, type KeepOptions, type LoadedLibrary } from './library';
+import { migrateDocumentIds, readLibrary, removeDocumentFile, removePdfCover, thisDevice, withPdfSnapshot, writeLibrary, type KeepOptions, type LoadedLibrary } from './library';
 import { assertLibraryWritable } from './library-protection';
 import { sourceFormat } from './source-format';
 import { itemsOf, planAdoption, samePlace } from './sync-items';
@@ -428,10 +428,16 @@ export function useLibrary(): Library {
   const remove = useCallback((id: DocumentId) => {
     const removed = entriesRef.current.find(entry => entry.id === id);
     commit((was) => was.filter((entry) => entry.id !== id), true);
-    clearDocumentHighlights(id);
-    if (removed && removed.format !== 'epub') {
-      const formats = needsReadingCopy(removed.format) ? [removed.format, 'epub'] as const : [removed.format];
-      for (const format of formats) removeDocumentFile(id, format);
+    // Once the row is gone, no other cleanup failure may leave its page
+    // behind or let a pending render recreate it.
+    try {
+      if (removed?.format === 'pdf') removePdfCover(id);
+    } finally {
+      clearDocumentHighlights(id);
+      if (removed && removed.format !== 'epub') {
+        const formats = needsReadingCopy(removed.format) ? [removed.format, 'epub'] as const : [removed.format];
+        for (const format of formats) removeDocumentFile(id, format);
+      }
     }
   }, [commit]);
   return { folders, folderSnapshot, entries, loading, note, dismissNote, beginOperation, add, heard, rename, assertWritable, remove, reached, report, device, current, positionsItems, adopt, adoptedAt };

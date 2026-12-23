@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import Module from 'node:module';
+import { DatabaseSync } from 'node:sqlite';
 import { File } from 'expo-file-system';
 import { strToU8, zipSync } from 'fflate';
 import { createElement, useEffect } from 'react';
@@ -259,6 +260,31 @@ it('removes the stored page only after Library deletion succeeds (#739)', async 
   disk.refuse = '';
   await act(async () => { library.remove(id); });
   expect(documentFile(id, 'pdf').exists).toBe(false);
+  expect([...disk.files.values()]).not.toContain('\xff\xd8\x01\xff\xd9');
+});
+
+it.each([
+  ['Saved Highlights', 'saved'], ['Saved Highlights', 'pending'],
+  ['original', 'saved'], ['original', 'pending'],
+])('clears a removed PDF’s Cover even if deleting the %s fails with the picture %s (#739)', async (failure, state) => {
+  await act(async () => { await library.add(fixture('Files/Report.pdf'), { move: false }); });
+  let finish!: (page: Uint8Array) => void;
+  disk.cover.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  await play(await openDocument(library.current(id)!, 'Report'));
+  const complete = () => act(async () => { finish(Uint8Array.of(255, 216, 1, 255, 217)); });
+  if (state === 'saved') {
+    await complete();
+    expect(disk.files.get(published[0].cover)).toBe('\xff\xd8\x01\xff\xd9');
+  }
+  await act(async () => { player!.unmount(); player = undefined; });
+  const refuse = () => { throw new Error(failure); };
+  const fault = failure === 'original' ? vi.spyOn(File.prototype, 'delete').mockImplementationOnce(refuse)
+    : vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementationOnce(refuse);
+  try {
+    await act(async () => { expect(() => library.remove(id)).toThrow(failure); });
+  } finally { fault.mockRestore(); }
+  expect(readLibrary().entries).toEqual([]);
+  if (state === 'pending') await complete();
   expect([...disk.files.values()]).not.toContain('\xff\xd8\x01\xff\xd9');
 });
 
