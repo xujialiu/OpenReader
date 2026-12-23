@@ -25,6 +25,13 @@ function chooseEncoding(choices: EncodingChoice[]): Promise<string | null> {
 export async function importDocument(library: Library, source: File,
   options: { move: boolean; folder?: FolderId | null; onSuccess?: () => void },
   openExisting: (id: DocumentId) => void): Promise<void> {
+  // A provider can withdraw access before the queued import starts (#733).
+  // Wait for dismissal before presenting the next file's prompt.
+  if (!source.exists) {
+    return new Promise<void>(resolve => Alert.alert('File unavailable',
+      'OpenReader can’t access this file. In Library, choose Import file and select it again.',
+      [{ text: 'OK', onPress: () => resolve() }], { cancelable: true, onDismiss: resolve }));
+  }
   const clearPriorFailure = library.beginOperation('import');
   const { onSuccess, ...placement } = options;
   const complete = () => {

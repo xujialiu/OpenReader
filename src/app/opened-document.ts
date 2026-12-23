@@ -19,31 +19,14 @@
  * reads two things — the URL the app was opened with, and the URLs it is handed
  * afterwards — and opens none.
  *
- * ## What the URL is, and the one thing that cannot be told from it
+ * ## File ownership
  *
- * With `LSSupportsOpeningDocumentsInPlace` (`plugins/with-epub-document-types.ts`)
- * iOS may give the owner's **own file, in place**, outside this app's sandbox;
- * otherwise it puts a copy in `Documents/Inbox/` first. The two need opposite
- * treatment — the first must be copied and left alone, the second is ours and
- * must be taken out of the Inbox, which Apple requires of every app that has one.
- * Which of the two happens is **not** a property of the sending app: opening the
- * same EPUB by `file:` URL on the simulator went through the Inbox, with the
- * key set, so both halves are live code and neither is the "normal" one.
- *
- * They can be told apart by where the URL is and **not** by asking iOS, even
- * though iOS knows: `UIScene.OpenURLOptions.openInPlace` is set and forwarded by
- * `ExpoAppSceneDelegate` into `UIApplication.OpenURLOptionsKey.openInPlace`, and
- * React Native's `Linking` hands JavaScript the URL string and nothing else. So
- * the test below is the path, which is a fact about this app's own sandbox and
- * is therefore reliable, rather than a guess about the sender.
- *
- * Reading the bytes needs no permission dance either way. `expo-file-system`
- * wraps every read in `startAccessingSecurityScopedResource` /
- * `stopAccessingSecurityScopedResource` (`ios/FileSystemPath.swift:139`), and a
- * path outside the sandbox is given `[.read, .write]` with the check deferred to
- * the OS (`expo-modules-core/ios/FileSystemUtilities/FileSystemUtilities.swift`,
- * `getExternalPathPermissions`). What it does **not** give is a way to come back
- * to that file later, which is why `library.ts` keeps the bytes instead.
+ * Request a copy from file providers (#733). A file in Documents/Inbox belongs
+ * to the app and must be cleared after import. Only that path authorises
+ * removal. Leave any other location alone, even on a legacy in-place handoff.
+ * Linking delivers only the URL string, without the openInPlace flag or the
+ * native URL's security scope. Expo's File.exists can return false for a file
+ * the user just opened in Preview. Report this during import (ADR 0019).
  */
 
 import { File, Paths } from 'expo-file-system';
@@ -121,7 +104,7 @@ function handedOver(url: string): HandedOverFile | null {
   if (!url.startsWith('file://')) return null;
 
   const file = new File(url);
-  if (!file.exists) return null;
+  // Check access inside the import queue so a refusal reaches the reader (#733).
   // The extension distinguishes the source formats even when iOS offers a generic MIME type.
   if (!sourceFormat(file.name, file.type)) return null;
 

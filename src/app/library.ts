@@ -209,8 +209,7 @@ export function keepDocument(id: DocumentId, format: DocumentFormat, source: Fil
   const previous = register && destination.exists ? new File(staging, `previous.${format}`) : null;
   try {
     if (previous) destination.copySync(previous);
-    // Keep Expo's scoped access to a file handed over by Files. Even a move keeps
-    // its source until the new file has been committed successfully.
+    // Even a move keeps its source until the new file has been committed.
     if (source instanceof Uint8Array) pending.writeSync(source);
     else if (source !== pending) source.copySync(pending);
     offlineNative.replaceFile(pending.uri, destination.uri);

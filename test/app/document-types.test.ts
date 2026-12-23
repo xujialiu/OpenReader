@@ -54,12 +54,11 @@ describe('ADR 0019: iOS is told this app opens EPUBs', () => {
     ]);
   });
 
-  it('asks for the owner’s own file rather than a copy of every book', async () => {
-    // Without this key iOS copies the file into Documents/Inbox first, for
-    // every open including one from Files — 34 MB duplicated before a line of
-    // JavaScript runs.
+  it('requests a readable copy from file providers, including after a prebuild upgrade (#733)', async () => {
     const plist = await run({});
-    expect(plist.LSSupportsOpeningDocumentsInPlace).toBe(true);
+    expect(plist.LSSupportsOpeningDocumentsInPlace).toBe(false);
+    const previous = { ...structuredClone(plist), LSSupportsOpeningDocumentsInPlace: true };
+    expect(await run(previous)).toEqual(plist);
   });
 
   it('leaves everything else in the generated Info.plist alone', async () => {
@@ -92,6 +91,6 @@ describe('ADR 0019: iOS is told this app opens EPUBs', () => {
   });
 
   it('fails the prebuild when something else already sets the in-place key', async () => {
-    await expect(run({ LSSupportsOpeningDocumentsInPlace: false })).rejects.toThrow(/already sets\s+LSSupportsOpeningDocumentsInPlace/);
+    await expect(run({ LSSupportsOpeningDocumentsInPlace: true })).rejects.toThrow(/already sets\s+LSSupportsOpeningDocumentsInPlace/);
   });
 });

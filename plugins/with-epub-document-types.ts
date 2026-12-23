@@ -3,11 +3,9 @@ import { isDeepStrictEqual } from 'node:util';
 import { withInfoPlist, type ConfigPlugin } from 'expo/config-plugins';
 
 /**
- * CFBundleDocumentTypes registers the viewer in Files and other apps. Opening in
- * place hands our app the owner's file URL; an Inbox copy can instead be moved
- * after import. Linking drops the native openInPlace flag, so opened-document
- * checks the URL against the app's own Inbox. Alternate leaves the choice of
- * default app to the system. Keep an older generated EPUB declaration upgradable.
+ * Register a viewer that imports a copy. Linking delivers a URL string without
+ * the security scope needed to read the original in iCloud Drive (#733).
+ * Alternate leaves the choice of default app to the system.
  */
 const viewer = (name: string, contentType: string) => ({
   CFBundleTypeName: name,
@@ -57,12 +55,14 @@ const withEpubDocumentTypes: ConfigPlugin = (config) =>
       if (held && !isDeepStrictEqual(held, declaration)) throw new Error(`Conflicting ${declaration.UTTypeDescription} file type declaration.`);
       if (!held) imported.push(declaration);
     }
-    if (plist.LSSupportsOpeningDocumentsInPlace !== undefined && plist.LSSupportsOpeningDocumentsInPlace !== true) {
-      throw new Error(`[with-epub-document-types] Info.plist already sets LSSupportsOpeningDocumentsInPlace to ${plist.LSSupportsOpeningDocumentsInPlace}. Expected true.`);
+    // A recognised older viewer declaration also wrote this key as true.
+    const inPlace = plist.LSSupportsOpeningDocumentsInPlace;
+    if (inPlace !== undefined && inPlace !== false && !(inPlace === true && existing !== undefined)) {
+      throw new Error(`[with-epub-document-types] Info.plist already sets LSSupportsOpeningDocumentsInPlace to ${inPlace}. Expected false.`);
     }
     plist.UTImportedTypeDeclarations = imported;
     plist.CFBundleDocumentTypes = types;
-    plist.LSSupportsOpeningDocumentsInPlace = true;
+    plist.LSSupportsOpeningDocumentsInPlace = false;
     return infoPlistConfig;
   });
 

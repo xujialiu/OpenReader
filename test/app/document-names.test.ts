@@ -18,7 +18,7 @@ import { importDocument } from '../../src/app/import-document';
  */
 
 const disk = vi.hoisted(() => ({ entries: [] as LibraryEntry[], folders: null as string | null, names: {} as Record<string, string>, alert: vi.fn(), kept: [] as string[] }));
-vi.mock('expo-file-system', () => ({ File: class {} }));
+vi.mock('expo-file-system', () => ({ File: class {}, Paths: { document: { uri: 'file:///documents' } } }));
 vi.mock('react-native', () => ({ Alert: { alert: disk.alert } }));
 vi.mock('../../src/app/document', () => ({
   keepFile: (added: { identity: { id: string } }, _source: unknown, _options: unknown, register?: () => void) => {
@@ -59,7 +59,7 @@ type Mounted = Awaited<ReturnType<typeof mount>>;
 async function importInto(m: Mounted, folder: FolderId | null, name: string, bytes: string): Promise<DocumentId[]> {
   const before = new Set(m.library.entries.map(entry => entry.id));
   const open = vi.fn();
-  await act(async () => { await importDocument(m.library, { name, bytes } as never, { move: true, folder }, open); });
+  await act(async () => { await importDocument(m.library, { name, bytes, uri: 'file:///tmp/' + name, exists: true } as never, { move: true, folder }, open); });
   expect(open).not.toHaveBeenCalled();
   return m.library.entries.map(entry => entry.id).filter(id => !before.has(id));
 }

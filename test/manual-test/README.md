@@ -99,6 +99,8 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- **Confirm the receiving screen before capturing a handoff (#733).** A screenshot taken just after a successful tap or URL event can still show the previous screen. Check for the PDF in Preview, OpenReader in the Share sheet and the expected alert title before saving each capture. After import, compare the stored PDF with the input and count matching Library entries by Document Id.
+
 - **An EPUB handed to OpenReader can stop in the Library (#729).** Wait for the imported row and open it before looking for Choose a Voice. In the iPad capture, Vision returned the second line’s centre for a word on the first. The resulting selection was “wife.” rather than “acknowledged”. Verify the selected word, adjust the touch on the visible line and check for Copy result before capturing.
 - **Duo can leave an import in Inbox after an openurl timeout (#729).** Check the Library before retrying. For a reading screenshot on a clean, dedicated simulator, stage the single public-domain Library from the iPad capture with the app stopped. Check the actual page after launch. A background Device Hub press on Open can switch poses. Verify display 3 and its dimensions. If the Voice drawer remains after dragging, reopen the saved Reading and verify the chosen Voice. Use the same readiness directory for any recovery.
 

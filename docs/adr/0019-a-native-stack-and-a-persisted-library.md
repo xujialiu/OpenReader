@@ -331,48 +331,15 @@ tidiness: `use-reading.ts` disposes the engine and hands back the audio session
 whenever `engineIdentity(settings)` changes, so editing a Provider's address live
 would tear the player down once per keystroke.
 
-## Opening an EPUB from another app
+## Importing a Document from another app (#733)
 
-Two Info.plist keys, written by `plugins/with-epub-document-types.ts` in the
-house style of ADR 0018's plugin — every edit fails the prebuild if what it
-expects is not there, because a prebuild prints hundreds of lines and the symptom
-of getting this wrong is the app being **absent from a list**, which nothing logs.
+Register the supported types with `CFBundleDocumentTypes` and `LSHandlerRank: Alternate` in `plugins/with-epub-document-types.ts`. The system retains the choice of default app. Set `LSSupportsOpeningDocumentsInPlace` to false. OpenReader stores an independent original and never needs to edit the file in its provider.
 
-- `CFBundleDocumentTypes` names the type by its UTI, `org.idpf.epub-container`.
-  The system declares that type on Apple platforms —
-  `UTType(mimeType: "application/epub+zip")` resolves to it, which is what the
-  file picker already relies on — so no type declaration of our own is shipped.
-  `LSHandlerRank` is `Alternate`: an EPUB is the platform's format, not this
-  app's, and claiming to own it would put this app above Books for every book on
-  the device.
-- `LSSupportsOpeningDocumentsInPlace` decides what arrives. With it, a tap in
-  Files hands over the owner's own file where it lives. Without it iOS copies
-  into `Documents/Inbox/` first, for **every** open — a 34 MB book duplicated
-  before any of this app's code runs.
+Previously that flag was true to avoid an extra temporary copy. Even then the simulator could deliver an EPUB in `Documents/Inbox/`. On a physical iPhone, Preview's **Send a Copy** delivered a URL in iCloud Drive instead. The kernel denied OpenReader `file-test-existence` six times on the same 71,041,582-byte PDF. One denial came 4 ms after receipt of `UIOpenURLAction`. The silent return on `!file.exists` stopped the import before PDFKit inspection.
 
-The app must therefore handle both, and it tells them apart by **where the URL
-is** rather than by asking iOS. iOS does know: `ExpoAppSceneDelegate` forwards
-`UIScene.OpenURLOptions.openInPlace` into
-`UIApplication.OpenURLOptionsKey.openInPlace`. React Native's `Linking` hands
-JavaScript the URL string and drops the options, so the flag is not reachable. A
-URL inside `Documents/Inbox/` is a copy iOS made and is moved into the Library;
-anything else is the owner's file and is copied, leaving theirs alone.
+React Native Linking delivers a string. Expo FileSystem 58.0.13 checks `FileSystemFile.exists` and copies in `FileSystemPath.copy` without starting security-scoped access. Retaining an original native URL, acquiring access and coordinating reads through both launch paths would still require creating a private copy. Request the copy from iOS instead. The cost is temporary space for the incoming file alongside the staged import.
 
-The cold-launch case works only because ADR 0018's plugin is in place. Under the
-UIScene life cycle UIKit puts the launch URL in the scene's connection options
-rather than the app delegate's launch options, and `ExpoAppSceneDelegate` rebuilds
-the launch options that `Linking.getInitialURL()` reads.
-
-**Which path a given open takes was measured, and it is not the one the key
-implies.** Opening an EPUB on the simulator by `file:` URL went through
-`Documents/Inbox/` **with `LSSupportsOpeningDocumentsInPlace` set**. It was
-caught by a bug rather than by looking: `expo-file-system`'s move rewrites the
-handle it is called on (`url = destinationUrl`, `ios/FileSystemPath.swift:91`)
-and its copy does not, so a title read after the file was kept came out as the
-destination's name — which only the move path produces. The name is now read
-first. The consequence for a reader is that **the in-place half of
-`opened-document.ts` has not run on a device**: it is reached by a real tap in
-Files, and this machine cannot send one.
+Handle launch URLs and later events through the same queue. Filter by supported format and check access when the import reaches the front. A refusal offers **Import file**, whose picker requests a copy independently. Only a URL inside this app's own `Documents/Inbox/` authorises cleanup of a handoff. Leave external originals untouched, including after cancellation or a refused import.
 
 ## ADR 0017 loses its eyeball check, and gains a test
 

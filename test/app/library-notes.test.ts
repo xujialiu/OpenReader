@@ -12,7 +12,7 @@ const disk = vi.hoisted(() => ({
   entries: [] as LibraryEntry[], full: false, note: null as string | null,
   alert: vi.fn(), identify: vi.fn(),
 }));
-vi.mock('expo-file-system', () => ({ File: class { name = 'new.epub'; } }));
+vi.mock('expo-file-system', () => ({ File: class { name = 'new.epub'; exists = true; } }));
 vi.mock('react-native', () => ({ Alert: { alert: disk.alert } }));
 vi.mock('../../src/app/document', () => ({ openDocument: vi.fn().mockResolvedValue({}), indexImportContents: vi.fn(), identifyFile: disk.identify, keepFile: (_added: unknown, _source: unknown, _options: unknown, register?: () => void) => register?.() }));
 vi.mock('../../src/app/display-names', () => ({ displayNames: () => ({}), saveDisplayName: vi.fn(), forgetDisplayName: vi.fn() }));

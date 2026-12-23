@@ -18,7 +18,7 @@ import { useLibrary, type Library } from '../../src/app/use-library';
 
 const disk = vi.hoisted(() => ({
   files: new Map<string, string>(), directories: new Set<string>(),
-  inspectPdf: vi.fn(), pick: vi.fn(), initialURL: vi.fn(), listen: vi.fn(),
+  inspectPdf: vi.fn(), pick: vi.fn(), initialURL: vi.fn(), listen: vi.fn(), inaccessible: '',
   refusedSource: '', refusedCleanup: '', failure: null as 'copy' | 'replace' | null, nativeAvailable: true, identify: vi.fn(), alert: vi.fn(), failFolders: false, failLibrary: false,
 }));
 vi.mock('react-native', () => ({
@@ -39,7 +39,7 @@ vi.mock('expo-file-system', () => {
       return { offset: 0, readBytesSync(length: number) { return bytes.subarray(this.offset, this.offset + length); }, close() {} };
     }
     get name() { return this.uri.split('/').pop()!; }
-    get exists() { return disk.files.has(this.uri); }
+    get exists() { return this.uri !== disk.inaccessible && disk.files.has(this.uri); }
     textSync() { return disk.files.get(this.uri); }
     async bytes() { return Uint8Array.from(Buffer.from(disk.files.get(this.uri)!, 'latin1')); }
     async base64() { return disk.files.get(this.uri); }
@@ -130,6 +130,8 @@ function expectNoStaging() {
   expect([...disk.directories].filter((uri) => uri.includes('/.import-'))).toEqual([]);
 }
 beforeEach(() => {
+  disk.inaccessible = '';
+  disk.listen.mockReset();
   disk.refusedSource = ''; disk.refusedCleanup = '';
   disk.alert.mockReset(); disk.failFolders = false; disk.failLibrary = false;
   disk.files.clear(); disk.directories.clear(); disk.failure = null; disk.nativeAvailable = true;
@@ -253,6 +255,42 @@ describe('original PDF storage (#624)', () => {
     disk.files.set(inbox, bytes);
     disk.listen.mock.calls[0][1]({ url: inbox });
     expect(handed.map(({ file, move }) => [file.uri, move])).toEqual([[paper.uri, false], [inbox, true]]);
+  });
+
+  it.each(['launch', 'event'])('reports an inaccessible PDF at %s and accepts a later Inbox copy (#733)', async arrival => {
+    const app = await mount();
+    const name = 'Clinical ' + 'A'.repeat(198) + '.pdf';
+    const external = 'file:///private/var/mobile/Library/Mobile%20Documents/com~apple~CloudDocs/Downloads/' + name;
+    disk.files.set(external, bytes);
+    disk.inaccessible = external;
+    disk.initialURL.mockResolvedValueOnce(arrival === 'launch' ? external : null);
+    disk.listen.mockReturnValueOnce({ remove: vi.fn() });
+    disk.alert.mockImplementationOnce((_title, _message, buttons) => buttons[0].onPress());
+    let pending: Promise<void> | undefined;
+    function Receiver() {
+      useHandedOverDocuments(({ file, move }) => {
+        pending = importDocument(app.library, file, { move }, vi.fn());
+      });
+      return null;
+    }
+    await act(async () => { trees.push(create(createElement(Receiver))); });
+    const send = disk.listen.mock.calls[0][1];
+    await act(async () => {
+      if (arrival === 'event') send({ url: external });
+      await pending;
+    });
+    expect(disk.alert).toHaveBeenCalledOnce();
+    expect(disk.alert.mock.calls[0][1]).toContain('Import file');
+    expect(disk.inspectPdf).not.toHaveBeenCalled();
+    expect(app.library.current(newId)).toBeNull();
+    const inbox = 'file:///documents/Inbox/' + name;
+    disk.files.set(inbox, bytes);
+    await act(async () => { send({ url: inbox }); await pending; });
+    expect(app.library.current(newId)).toMatchObject({ format: 'pdf', title: name.slice(0, -4) });
+    expect(disk.files.get(documentFile(newId, 'pdf').uri)).toBe(bytes);
+    expect(disk.files.get(external)).toBe(bytes);
+    expect(disk.files.has(inbox)).toBe(false);
+    expectNoStaging();
   });
 
   it('inspects by URI, keeps one PDF and opens it directly after relaunch', async () => {
