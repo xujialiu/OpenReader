@@ -339,7 +339,7 @@ function LibraryDocument({ entry, focused, present, path, onPress, onActions, di
   const measure = present && path === undefined && (focused || entry.format !== 'pdf');
   const percentage = useReadingPercentage(entry.id, measure ? entry.position : null);
   const progress = documentSubtitle(entry, present, path, percentage);
-  return <DocumentRow title={entry.title} progress={progress} cover={cover} onPress={onPress} onLongPress={onActions} onActions={onActions} disabled={disabled} selected={selected} />;
+  return <DocumentRow title={entry.title} progress={progress} cover={cover} wholePage={entry.format === 'pdf'} onPress={onPress} onLongPress={onActions} onActions={onActions} disabled={disabled} selected={selected} />;
 }
 const READING_BUTTON_ROOM = READING_BUTTON_PLACE.bottom + 52 + 12;
 const styles = StyleSheet.create({

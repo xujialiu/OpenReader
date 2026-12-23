@@ -664,15 +664,16 @@ export function HeaderButton({ label, icon, title, onPress, disabled }: {
  * 0060). The row's label is set rather than read off its words, so VoiceOver
  * says the whole name, and says it once.
  */
-export function DocumentRow({ title, progress, cover, onPress, onLongPress, onActions, disabled, selected }: {
-  title: string; progress: string; cover?: string | null; onPress(): void; onLongPress?(): void; onActions(): void; disabled?: boolean; selected?: boolean;
+export function DocumentRow({ title, progress, cover, wholePage, onPress, onLongPress, onActions, disabled, selected }: {
+  title: string; progress: string; cover?: string | null; wholePage?: boolean; onPress(): void; onLongPress?(): void; onActions(): void; disabled?: boolean; selected?: boolean;
 }) {
   const [failed, setFailed] = useState<string | null>(null);
+  const image = cover && failed !== cover ? cover : null;
   return <LibraryRow title={title} summary={progress} label={progress ? `${title}, ${progress}` : title} actionsLabel={`Actions for ${title}`}
     onPress={onPress} onLongPress={onLongPress} onActions={onActions} disabled={disabled} selected={selected}
-    illustration={<View style={styles.cover}>
-      {cover && failed !== cover ? <Image source={{ uri: cover }} style={styles.coverImage}
-        resizeMode="contain" onError={() => setFailed(cover)} /> : <Icon name="book" color={INK.quiet} size={28} />}
+    illustration={<View style={[styles.cover, !(wholePage && image) && styles.roundedCover]}>
+      {image ? <Image source={{ uri: image }} style={styles.coverImage}
+        resizeMode="contain" onError={() => setFailed(image)} /> : <Icon name="book" color={INK.quiet} size={28} />}
     </View>} />;
 }
 
@@ -733,7 +734,8 @@ const styles = StyleSheet.create({
   documentRow: { flexDirection: 'row', alignItems: 'center', gap: 18, paddingHorizontal: DOCUMENT_ROW_PADDING, paddingVertical: 10 },
   documentActions: { position: 'absolute', right: DOCUMENT_ACTIONS.right, top: 0, bottom: 0, justifyContent: 'center', paddingHorizontal: DOCUMENT_ACTIONS.padding },
   illustration: { width: LIBRARY_ROW.illustrationWidth, alignItems: 'center', justifyContent: 'center' },
-  cover: { ...LIBRARY_ROW.cover, borderRadius: 5, backgroundColor: INK.panel, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  cover: { ...LIBRARY_ROW.cover, backgroundColor: INK.panel, alignItems: 'center', justifyContent: 'center' },
+  roundedCover: { borderRadius: 5, overflow: 'hidden' },
   coverImage: { width: '100%', height: '100%' },
   documentWords: { flex: 1, gap: 7, marginRight: DOCUMENT_ACTIONS.right + 2 * DOCUMENT_ACTIONS.padding + DOCUMENT_ACTIONS.icon - DOCUMENT_ROW_PADDING },
   // A size under Headline, which the drawer's title and the bar's keep: the

@@ -648,8 +648,12 @@ it('keeps the book icon for unusable PDF data, then fits the recovered page into
   const second = await open();
   try {
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-    const image = second.nodes('Image')[0].props;
-    expect(image.resizeMode).toBe('contain');
-    expect(disk.files.get(image.source.uri)).toBe('\xff\xd8\x01\xff\xd9');
+    const image = second.nodes('Image')[0];
+    expect(image.props.resizeMode).toBe('contain');
+    // A 5:7 page fills this entire slot. A rounded mask would cut off the corners.
+    const frame = Object.assign({}, ...[image.parent!.props.style].flat());
+    expect(frame).toMatchObject({ width: 40, height: 56 });
+    expect(frame.overflow === 'hidden' ? frame.borderRadius ?? 0 : 0).toBe(0);
+    expect(disk.files.get(image.props.source.uri)).toBe('\xff\xd8\x01\xff\xd9');
   } finally { await second.close(); }
 });
