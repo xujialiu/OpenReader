@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
-import Module from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
 import { File } from 'expo-file-system';
 import { strToU8, zipSync } from 'fflate';
 import { createElement, useEffect } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { installNowPlayingDouble } from '../now-playing/native-double';
 
 import { asDocumentId, createLocator, readingPlaceAt } from '../../src/core/document';
 import type { NowPlayingReading } from '../../modules/open-reader-now-playing';
@@ -51,16 +51,12 @@ function fixture(name: string, text = bytes) {
 }
 // Observe the metadata sent to the iOS module, loaded on demand via require().
 const published: NowPlayingReading[] = [];
-const loader = Module as unknown as { _load(request: string, ...args: unknown[]): unknown };
-const load = loader._load;
-loader._load = function (request, ...args) {
-  if (!request.endsWith('modules/open-reader-now-playing')) return load.call(this, request, ...args);
-  return { default: {
-    addListener: () => ({ remove() {} }), hide() {},
-    show(reading: NowPlayingReading) { published.push(reading); },
-  } };
-};
-afterAll(() => { loader._load = load; });
+installNowPlayingDouble({
+  addListener: () => ({ remove() {} }),
+  hide() {},
+  setPosition() {},
+  show(reading) { published.push(reading); },
+});
 
 function Reading({ document }: { document: OpenDocument }) {
   const cover = useDocumentCover(document.identity);

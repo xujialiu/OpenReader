@@ -1,7 +1,7 @@
-import Module from 'node:module';
 import { createElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { installNowPlayingDouble } from '../now-playing/native-double';
 
 import { configurePurchases } from '../../src/app/purchase';
 import { alertAsker } from '../../src/app/purchase-alert';
@@ -63,19 +63,12 @@ vi.mock('../../src/offline/runtime', () => ({
 vi.mock('../../src/app/body-text-sizes', () => ({ readBodyTextSize: () => null, writeBodyTextSize: () => {} }));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
-// The Swift module, which `src/now-playing` loads with `require`.
-const loader = Module as unknown as { _load(request: string, ...rest: unknown[]): unknown };
-const load = loader._load;
-loader._load = function (request: string, ...rest: unknown[]) {
-  if (!request.endsWith('modules/open-reader-now-playing')) return load.call(this, request, ...rest);
-  return { default: {
-    show: (reading: { playing: boolean }) => { phone.nowPlaying.push(reading.playing); },
-    setPosition() {},
-    hide() {},
-    addListener: (_name: string, listener: typeof phone.remote) => { phone.remote = listener; return { remove() {} }; },
-  } };
-};
-afterAll(() => { loader._load = load; });
+installNowPlayingDouble({
+  show(reading) { phone.nowPlaying.push(reading.playing); },
+  setPosition() {},
+  hide() {},
+  addListener(_name, listener) { phone.remote = listener; return { remove() {} }; },
+});
 
 const mounted = new Set<ReactTestRenderer>();
 const START = Date.UTC(2026, 9, 11, 12);

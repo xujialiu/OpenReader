@@ -1,8 +1,7 @@
-import Module from 'node:module';
-
 import { createElement, useEffect, useMemo, useState } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { installNowPlayingDouble } from '../now-playing/native-double';
 
 import type { DocumentId, LibraryEntry } from '../../src/core/document';
 import { createFolderStore } from '../../src/core/folders';
@@ -165,32 +164,20 @@ vi.mock('../../src/app/controls', () => ({ INK: { page: '#fff', quiet: '#888' } 
 vi.mock('../../src/app/walkthrough-harness', () => ({ hlog() {}, probeScript: () => '', statusLine: () => '', useHarnessCommands() {} }));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
-/**
- * The native Now Playing module. `src/now-playing/index.ts` asks for it with a
- * `require` at its first use, which `vi.mock` does not reach, so Node's loader
- * hands this over instead. Like the Swift (`OpenReaderNowPlayingModule.swift`,
- * `show` calls `register()`), it claims the commands only once a reading is shown.
- */
-const nativeNowPlaying = {
-  addListener(_event: 'remoteCommand', listener: NonNullable<typeof world.nowPlaying.listener>) {
+// Like the iOS module, claim the commands only after showing a Reading.
+installNowPlayingDouble({
+  addListener(_event, listener) {
     world.nowPlaying.listener = listener;
     return { remove() { world.nowPlaying.listener = null; } };
   },
-  show(reading: { playing: boolean; cover: string }) {
+  show(reading) {
     world.nowPlaying.claimed = true;
     world.nowPlaying.playing = reading.playing;
     world.nowPlaying.covers.push(reading.cover);
   },
   setPosition() {},
   hide() { world.nowPlaying.claimed = false; world.nowPlaying.playing = null; },
-};
-const loader = Module as unknown as { _load(request: string, ...rest: unknown[]): unknown };
-const nodeLoad = loader._load;
-loader._load = function (request: string, ...rest: unknown[]) {
-  if (request.endsWith('modules/open-reader-now-playing')) return { default: nativeNowPlaying };
-  return nodeLoad.call(this, request, ...rest);
-};
-afterAll(() => { loader._load = nodeLoad; });
+});
 
 const DOCUMENT = ('sha256:' + 'd'.repeat(64)) as DocumentId;
 const SETTINGS: AppSettings = {
