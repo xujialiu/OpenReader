@@ -7,6 +7,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import type { DocumentId, LibraryEntry } from '../../src/core/document';
 import { createFolderStore } from '../../src/core/folders';
 import { WebDAVError } from '../../src/core/sync/webdav';
+import type { ReaderBridgeOptions } from '../../src/renderer';
 import type { ReportedBlock } from '../../src/renderer/messages';
 import { ReadingHost, useHeldReading } from '../../src/app/reading-host';
 import { ShellContext, type Shell } from '../../src/app/routes';
@@ -34,7 +35,8 @@ import { createPurchases } from '../../src/purchase/purchases';
  * Keychain and the view's own child controls. The clock and the timers are pinned.
  */
 const world = vi.hoisted(() => ({
-  page: null as null | { onBlocks?(blocks: readonly unknown[], section: { index: number; href: string; spine: number }): void },
+  cover: vi.fn(),
+  page: null as null | ReaderBridgeOptions,
   /** What the audio graph was last told: whether sound is coming out. */
   sounding: false,
   rate: 0,
@@ -46,9 +48,10 @@ const world = vi.hoisted(() => ({
     listener: null as null | ((event: { command: 'play' | 'pause' | 'toggle' }) => void),
     /** The state Now Playing was last told. */
     playing: null as null | boolean,
+    covers: [] as string[],
   },
-  player: null as null | { playing: boolean; buffering: boolean; onPlay(): void; onPause(): void; onRate(rate: number): void },
-  disk: { entries: [] as unknown[] },
+  player: null as null | { enabled: boolean; playing: boolean; buffering: boolean; onPlay(): void; onPause(): void; onRate(rate: number): void },
+  disk: { entries: [] as LibraryEntry[], files: new Map<string, string>(), folders: new Set<string>() },
   /**
    * The Sync Folder: while `slow`, a download waits in `waiting` until the test
    * lets it answer; while `unreachable`, it fails as a server that cannot be reached.
@@ -61,22 +64,24 @@ const world = vi.hoisted(() => ({
 }));
 
 vi.mock('react-native', () => ({
-  AppState: { currentState: 'active' }, Platform: { OS: 'ios' }, StyleSheet: { create: <T,>(styles: T) => styles },
+  AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) }, Platform: { OS: 'ios' }, StyleSheet: { create: <T,>(styles: T) => styles },
   Text: 'Text', View: 'View', useColorScheme: () => 'light',
 }));
 vi.mock('@react-navigation/native', () => ({ createNavigationContainerRef: () => ({}) }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 62, bottom: 34, left: 0, right: 0 }) }));
 vi.mock('react-native-teleport', () => ({ Portal: ({ children }: { children: unknown }) => children, PortalHost: () => null }));
-vi.mock('@epubjs-react-native/core', () => ({
-  Reader: () => null,
-  useReader: () => ({ getMeta: () => ({}), toc: [], injectJavascript() {}, currentLocation: null }),
-}));
+vi.mock('@epubjs-react-native/core', () => {
+  const reader = { getMeta: () => ({}), toc: [], changeTheme() {}, injectJavascript() {}, currentLocation: null };
+  return { Reader: () => null, useReader: () => reader };
+});
 // The page: the WebView bridge. The test reports a section's Blocks as the page would.
 vi.mock('../../src/renderer', async () => {
+  const bridge = await vi.importActual<typeof import('../../src/renderer/reader-bridge')>('../../src/renderer/reader-bridge');
   const cursor = await vi.importActual<typeof import('../../src/renderer/cursor')>('../../src/renderer/cursor');
   return {
     ...cursor,
-    useReaderBridge: (options: typeof world.page) => {
+    useReaderBridge: (options: ReaderBridgeOptions) => {
+      if (options.pdf) return bridge.useReaderBridge(options);
       world.page = options;
       const nothing = () => {};
       return {
@@ -115,12 +120,25 @@ vi.mock('../../src/offline/runtime', () => ({
     },
   }),
 }));
+vi.mock('expo-file-system', async () => (await import('./cover-files')).fileSystem(world.disk));
+vi.mock('expo', () => ({
+  requireNativeView: () => 'NativePage',
+  requireOptionalNativeModule: () => null,
+  requireNativeModule: () => ({
+    cover: world.cover,
+    extract: async () => JSON.stringify({ outline: [], pages: [{
+      text: 'Sentence one.', width: 500, height: 600, label: '',
+      lines: [{ start: 0, end: 13, x: 50, y: 80, width: 100, height: 12 }],
+    }] }),
+  }),
+}));
 // The Library's disk.
 vi.mock('../../src/app/library', () => ({
+  documentFile: (_id: string, format: string) => ({ exists: format === 'pdf', uri: 'file:///fixture/paper.pdf' }),
   thisDevice: () => 'iPhone-test0001',
   readLibrary: () => ({ entries: world.disk.entries, problems: [], ignored: [], frozen: false, note: null }),
   migrateDocumentIds: (loaded: { entries: unknown[] }) => ({ entries: loaded.entries, note: null }),
-  writeLibrary: (entries: unknown[]) => { world.disk.entries = entries; },
+  writeLibrary: (entries: LibraryEntry[]) => { world.disk.entries = entries; },
 }));
 vi.mock('../../src/app/folder-storage', () => ({
   openFolderStore: () => createFolderStore({ read: () => null, write: () => {}, id: () => 'folder-1' }),
@@ -128,7 +146,7 @@ vi.mock('../../src/app/folder-storage', () => ({
 vi.mock('../../src/app/display-names', () => ({ displayNames: () => ({}), saveDisplayName: () => {} }));
 vi.mock('../../src/app/document', () => ({
   identifyFile: async () => { throw new Error('not in this test'); },
-  openDocument: async (entry: { id: string; format: string; title: string }) => ({ identity: { id: entry.id, format: entry.format }, title: entry.title, packageUri: 'file:///fixture/content.opf' }),
+  openDocument: async (entry: { id: string; format: string; title: string }) => ({ identity: { id: entry.id, format: entry.format }, title: entry.title, packageUri: entry.format === 'pdf' ? 'file:///fixture/paper.pdf' : 'file:///fixture/content.opf' }),
 }));
 vi.mock('../../src/keys/store', () => ({ readSyncPassword: async () => ({ outcome: 'absent' }) }));
 vi.mock('../../src/app/use-provider-secrets', () => ({ useProviderKey: () => ({ presence: { state: 'held' } }) }));
@@ -140,7 +158,6 @@ vi.mock('../../src/app/lookup-drawer', () => ({ LookupDrawer: () => null }));
 vi.mock('../../src/app/contents-sheet', () => ({ ContentsSheet: () => null }));
 vi.mock('../../src/app/voice-sheet', () => ({ VoiceSheet: (props: NonNullable<typeof world.voiceSheet>) => { world.voiceSheet = props; return null; } }));
 vi.mock('../../src/app/player', () => ({ Player: (props: NonNullable<typeof world.player>) => { world.player = props; return null; } }));
-vi.mock('../../src/app/document-cover', () => ({ useDocumentCover: () => null }));
 vi.mock('../../src/app/reader-file-system', () => ({ useReaderFileSystem: () => ({}) }));
 vi.mock('../../src/app/use-voices', () => ({ useVoiceLists: () => ({ voicesOf: () => null, ask() {}, asking: () => false, noteOf: () => null }) }));
 vi.mock('../../src/app/voice-catalog', () => ({ knownVoice: () => null }));
@@ -159,7 +176,11 @@ const nativeNowPlaying = {
     world.nowPlaying.listener = listener;
     return { remove() { world.nowPlaying.listener = null; } };
   },
-  show(reading: { playing: boolean }) { world.nowPlaying.claimed = true; world.nowPlaying.playing = reading.playing; },
+  show(reading: { playing: boolean; cover: string }) {
+    world.nowPlaying.claimed = true;
+    world.nowPlaying.playing = reading.playing;
+    world.nowPlaying.covers.push(reading.cover);
+  },
   setPosition() {},
   hide() { world.nowPlaying.claimed = false; world.nowPlaying.playing = null; },
 };
@@ -236,6 +257,7 @@ const STARTING = { sounding: false, player: true, nowPlaying: false };
 let tree: ReactTestRenderer | null = null;
 async function pausedWithSlowFolder() {
   await act(async () => { tree = create(createElement(ShellProbe)); });
+  await act(async () => { vi.advanceTimersByTime(0); });
   await settle();
   await act(async () => { world.page!.onBlocks!([SENTENCE], { index: 0, href: 's0.xhtml', spine: 1 }); });
   await settle();
@@ -253,6 +275,9 @@ async function folderAnswers() {
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: Date.UTC(2026, 9, 11, 9, 0, 0) });
+  world.disk.files.clear();
+  world.disk.folders.clear();
+  world.nowPlaying.covers.length = 0;
   world.page = null; world.player = null; world.sounding = false;
   world.nowPlaying.claimed = false; world.nowPlaying.listener = null; world.nowPlaying.playing = null;
   world.disk.entries = [{
@@ -314,6 +339,7 @@ describe('Play in Now Playing, with a Sync Folder that takes a moment to answer'
 
   it.each(['reply', 'timeout'])('applies the voice and speed chosen while waiting for a sync %s (#270)', async (outcome) => {
     await act(async () => { tree = create(createElement(ShellProbe)); });
+    await act(async () => { vi.advanceTimersByTime(0); });
     await settle();
     await act(async () => { world.page!.onBlocks!([SENTENCE], { index: 0, href: 's0.xhtml', spine: 1 }); });
     await settle();
@@ -465,4 +491,34 @@ describe('Play when the Sync Folder has just shown it cannot be reached (#304)',
     await press('play');
     expect(reading()).toEqual(STARTING);
   });
+});
+
+it('lets PDF Play start before the first Now Playing picture is ready (#739)', async () => {
+  world.disk.entries[0] = { ...world.disk.entries[0], format: 'pdf', title: 'Report' };
+  let finish!: (cover: Uint8Array) => void;
+  world.cover.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  await act(async () => {
+    tree = create(createElement(ShellProbe), { createNodeMock: () => ({ command: async () => {} }) });
+  });
+  await settle();
+  await act(async () => {
+    vi.advanceTimersByTime(0);
+    tree!.root.find(node => typeof node.props.onLayout === 'function').props.onLayout({
+      nativeEvent: { layout: { width: 380, height: 700 } },
+    });
+  });
+  await act(async () => { await vi.dynamicImportSettled(); });
+  await act(async () => {
+    tree!.root.find(node => !!node.props.onPdfEvent).props.onPdfEvent({ nativeEvent: { kind: 'ready', page: 0 } });
+  });
+  await settle();
+  expect(world.player!.enabled).toBe(true);
+  await act(async () => { world.player!.onPlay(); });
+  await settle();
+  expect(reading()).toEqual({ sounding: true, player: true, nowPlaying: null });
+  expect(world.nowPlaying.covers).toEqual([]);
+  await act(async () => { finish(Uint8Array.of(255, 216, 1, 255, 217)); });
+  await settle();
+  expect(reading()).toEqual(PLAYING);
+  expect(world.disk.files.get(world.nowPlaying.covers[0])).toBe('\xff\xd8\x01\xff\xd9');
 });

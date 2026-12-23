@@ -335,7 +335,7 @@ export function LibraryScreen({ navigation, route }: ScreenProps<'Library' | 'Fo
 }
 function rowTarget(row: Row): LibraryTarget { return { kind: row.kind, id: row.kind === 'folder' ? row.folder.id : row.entry.id }; }
 function LibraryDocument({ entry, focused, present, path, onPress, onActions, disabled, selected }: { entry: LibraryEntry; focused: boolean; present: boolean; path?: string; onPress(): void; onActions(): void; disabled?: boolean; selected?: boolean }) {
-  const cover = useDocumentCover(entry);
+  const cover = useDocumentCover(entry, present);
   const measure = present && path === undefined && (focused || entry.format !== 'pdf');
   const percentage = useReadingPercentage(entry.id, measure ? entry.position : null);
   const progress = documentSubtitle(entry, present, path, percentage);

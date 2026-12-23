@@ -46,7 +46,7 @@ import type { PositionsItem } from '../core/sync/positions-file';
 import { prepareReadingCopy, type EncodingChoice } from './text-import';
 import { identifyFile, indexImportContents, keepFile, keepRepackedFile } from './document';
 import { displayNames, forgetDisplayName, saveDisplayName } from './display-names';
-import { documentFile, migrateDocumentIds, readLibrary, thisDevice, withPdfSnapshot, writeLibrary, type KeepOptions, type LoadedLibrary } from './library';
+import { migrateDocumentIds, readLibrary, removeDocumentFile, thisDevice, withPdfSnapshot, writeLibrary, type KeepOptions, type LoadedLibrary } from './library';
 import { assertLibraryWritable } from './library-protection';
 import { sourceFormat } from './source-format';
 import { itemsOf, planAdoption, samePlace } from './sync-items';
@@ -431,10 +431,7 @@ export function useLibrary(): Library {
     clearDocumentHighlights(id);
     if (removed && removed.format !== 'epub') {
       const formats = needsReadingCopy(removed.format) ? [removed.format, 'epub'] as const : [removed.format];
-      for (const format of formats) {
-        const file = documentFile(id, format);
-        if (file.exists) file.delete();
-      }
+      for (const format of formats) removeDocumentFile(id, format);
     }
   }, [commit]);
   return { folders, folderSnapshot, entries, loading, note, dismissNote, beginOperation, add, heard, rename, assertWritable, remove, reached, report, device, current, positionsItems, adopt, adoptedAt };

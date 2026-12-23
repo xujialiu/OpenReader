@@ -1,14 +1,21 @@
 /** Rebuildable device-local thumbnails; the shared Library format stays unchanged. */
+import { requireNativeModule } from 'expo';
 import { Directory, File, FileMode, Paths } from 'expo-file-system';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { LibraryEntry } from '../core/document';
 import { readDocumentCover } from '../core/document/cover';
 import { documentFile } from './library';
+import { lookupPdfCover, pdfCoverRevision } from './pdf-cover';
 
 const directory = () => new Directory(Paths.cache, 'document-covers');
 const remembered = new Map<string, string | null>();
-function coverOf(entry: Pick<LibraryEntry, 'id' | 'format'>): string | null {
-  if (entry.format === 'pdf' || entry.format === 'txt' || entry.format === 'md') return null;
+
+async function coverOf(entry: Pick<LibraryEntry, 'id' | 'format'>): Promise<string | null> {
+  if (entry.format === 'pdf') {
+    return lookupPdfCover(entry.id, documentFile(entry.id, 'pdf'), uri =>
+      requireNativeModule<{ cover(uri: string): Promise<Uint8Array> }>('OpenReaderPdf').cover(uri));
+  }
+  if (entry.format === 'txt' || entry.format === 'md') return null;
   const previous = remembered.get(entry.id);
   if (previous && new File(previous).exists) return previous;
   if (previous === null) return null;
@@ -40,17 +47,24 @@ function coverOf(entry: Pick<LibraryEntry, 'id' | 'format'>): string | null {
  * Now Playing waits through `undefined`, so a Document with a Cover never shows
  * the app's icon first (#119). A Cover that cannot be read is no Cover.
  */
-export function useDocumentCover({ id, format }: Pick<LibraryEntry, 'id' | 'format'>): string | null | undefined {
-  const [found, setFound] = useState<{ id: string; cover: string | null } | null>(null);
+export function useDocumentCover({ id, format }: Pick<LibraryEntry, 'id' | 'format'>, present = true): string | null | undefined {
+  const available = format !== 'pdf' || present;
+  const revision = format === 'pdf' ? pdfCoverRevision(id) : undefined;
+  const request = useMemo(() => ({ id, format, available, revision }), [id, format, available, revision]);
+  const [found, setFound] = useState<{ request: typeof request; cover: string | null } | null>(null);
   useEffect(() => {
+    if (!request.available) return;
     // Only mounted list rows are read, after the list has had a chance to paint.
-    const timer = setTimeout(() => {
-      let cover: string | null;
-      try { cover = coverOf({ id, format }); } catch { cover = null; }
-      setFound({ id, cover });
+    let active = true;
+    const current = () => active && (request.format !== 'pdf' || request.revision === pdfCoverRevision(request.id));
+    const timer = setTimeout(async () => {
+      if (!current()) return;
+      const cover = await coverOf(request).catch(() => null);
+      if (current()) setFound({ request, cover });
     }, 0);
-    return () => clearTimeout(timer);
-  }, [id, format]); // Position writes do not re-read the archive.
+    return () => { active = false; clearTimeout(timer); };
+  }, [request]); // Position writes do not re-read the archive.
   // Another Document's answer is not this one's.
-  return found?.id === id ? found.cover : undefined;
+  if (!available) return null;
+  return found?.request === request ? found.cover : undefined;
 }

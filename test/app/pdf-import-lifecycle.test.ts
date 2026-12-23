@@ -1,10 +1,16 @@
 import { createHash } from 'node:crypto';
+import Module from 'node:module';
 import { File } from 'expo-file-system';
-import { createElement } from 'react';
+import { strToU8, zipSync } from 'fflate';
+import { createElement, useEffect } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { asDocumentId, createLocator, readingPlaceAt } from '../../src/core/document';
+import type { NowPlayingReading } from '../../modules/open-reader-now-playing';
+import { useNowPlaying } from '../../src/now-playing';
+import { useDocumentCover } from '../../src/app/document-cover';
+import { openDocument, type OpenDocument } from '../../src/app/document';
 import { importDocument } from '../../src/app/import-document';
 import { documentFile, readLibrary } from '../../src/app/library';
 import { useLibrary, type Library } from '../../src/app/use-library';
@@ -12,41 +18,12 @@ import { useLibrary, type Library } from '../../src/app/use-library';
 // Only native calls and files are doubled. The folder, display names,
 // Library, import and duplicate paths use their production stores.
 const disk = vi.hoisted(() => ({
-  files: new Map<string, string>(), folders: new Set<string>(), inspect: vi.fn(), refuse: '',
+  files: new Map<string, string>(), folders: new Set<string>(), inspect: vi.fn(), cover: vi.fn(), refuse: '', unreadable: '',
 }));
 vi.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
-vi.mock('expo', () => ({ requireNativeModule: () => ({ inspect: disk.inspect }) }));
+vi.mock('expo', () => ({ requireNativeModule: () => ({ inspect: disk.inspect, cover: disk.cover }) }));
 vi.mock('../../src/app/epub-publication', () => ({ prepareEpubPublication: vi.fn() }));
-vi.mock('expo-file-system', () => {
-  class Path {
-    uri: string;
-    constructor(parent: string | Path, name?: string) {
-      this.uri = [typeof parent === 'string' ? parent : parent.uri, name].filter(Boolean).join('/');
-    }
-    get name() { return this.uri.split('/').at(-1)!; }
-  }
-  class Directory extends Path {
-    create() { disk.folders.add(this.uri); }
-    delete() {
-      for (const file of disk.files.keys()) if (file.startsWith(this.uri + '/')) disk.files.delete(file);
-      disk.folders.delete(this.uri);
-    }
-    list() { return [...disk.files.keys()].filter(file => file.startsWith(this.uri + '/')).map(file => new Path(file)); }
-  }
-  class File extends Path {
-    get exists() { return disk.files.has(this.uri); }
-    get parentDirectory() { return new Directory(this.uri.slice(0, this.uri.lastIndexOf('/'))); }
-    textSync() { return disk.files.get(this.uri); }
-    writeSync(text: string) { disk.files.set(this.uri, text); }
-    delete() { disk.files.delete(this.uri); }
-    copySync(to: File) {
-      if (!this.exists || to.exists) throw new Error('Bad copy');
-      to.writeSync(this.textSync()!);
-    }
-    async copy(to: File) { this.copySync(to); }
-  }
-  return { File, Directory, Paths: { cache: new Directory('file:///cache'), document: new Directory('file:///documents') } };
-});
+vi.mock('expo-file-system', async () => (await import('./cover-files')).fileSystem(disk));
 vi.mock('../../modules/open-reader-offline', () => ({
   offlineNative: {
     writeJson(uri: string, text: string) {
@@ -71,14 +48,49 @@ function fixture(name: string, text = bytes) {
   disk.files.set(file.uri, text);
   return file;
 }
+// Observe the metadata sent to the iOS module, loaded on demand via require().
+const published: NowPlayingReading[] = [];
+const loader = Module as unknown as { _load(request: string, ...args: unknown[]): unknown };
+const load = loader._load;
+loader._load = function (request, ...args) {
+  if (!request.endsWith('modules/open-reader-now-playing')) return load.call(this, request, ...args);
+  return { default: {
+    addListener: () => ({ remove() {} }), hide() {},
+    show(reading: NowPlayingReading) { published.push(reading); },
+  } };
+};
+afterAll(() => { loader._load = load; });
+
+function Reading({ document }: { document: OpenDocument }) {
+  const cover = useDocumentCover(document.identity);
+  useNowPlaying({ title: document.title, chapter: '', cover, playing: true, rate: 1, live: true, onIntent() {} });
+  return null;
+}
+let player: ReactTestRenderer | undefined;
+async function play(document: OpenDocument) {
+  await act(async () => {
+    const reading = createElement(Reading, { document });
+    if (player) player.update(reading);
+    else player = create(reading);
+  });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+}
+
 let library: Library;
 let tree: ReactTestRenderer;
 async function mount() {
-  function Shelf() { library = useLibrary(); return null; }
+  function Shelf() {
+    const value = useLibrary();
+    useEffect(() => { library = value; }, [value]);
+    return null;
+  }
   await act(async () => { tree = create(createElement(Shelf)); });
 }
 beforeEach(async () => {
   disk.files.clear();
+  disk.unreadable = '';
+  published.length = 0;
+  disk.cover.mockReset();
   disk.folders.clear();
   disk.refuse = '';
   disk.inspect.mockReset().mockImplementation(async (uri: string) => {
@@ -89,7 +101,7 @@ beforeEach(async () => {
   await mount();
 });
 afterEach(async () => {
-  await act(async () => { tree.unmount(); });
+  await act(async () => { tree.unmount(); player?.unmount(); player = undefined; });
   expect([...disk.files.keys(), ...disk.folders].filter(path => path.includes('/.import-'))).toEqual([]);
 });
 
@@ -178,4 +190,133 @@ it('cancelling Keep Both discards only the private snapshot', async () => {
   expect(incoming.exists).toBe(true);
   expect(readLibrary().entries.map(entry => entry.id)).toEqual([id]);
   expect(disk.files.get(documentFile(id, 'pdf').uri)).toBe(bytes);
+});
+
+it('opens a new PDF while its Cover is pending and first publishes Now Playing with the saved page (#739)', async () => {
+  let release!: (page: Uint8Array) => void;
+  const pending = new Promise<Uint8Array>(resolve => { release = resolve; });
+  disk.cover.mockImplementation(async (uri: string) => {
+    if (uri !== documentFile(id, 'pdf').uri || disk.files.get(uri) !== bytes) throw new Error('Wrong original');
+    return pending;
+  });
+  await act(async () => { await library.add(fixture('Inbox/Report.pdf'), { move: true }); });
+  await play(await openDocument(library.current(id)!, 'Report'));
+  expect(published).toEqual([]);
+  await act(async () => { release(Uint8Array.of(255, 216, 1, 255, 217)); });
+  expect(published).toMatchObject([{ title: 'Report', playing: true, cover: expect.stringMatching(/^file:\/\/\/cache\//) }]);
+  expect(disk.files.get(published[0].cover)).toBe('\xff\xd8\x01\xff\xd9');
+});
+
+it('shares the pending page across Readings and never pairs it with the wrong title (#739)', async () => {
+  const other = bytes + 'Two';
+  await act(async () => {
+    await library.add(fixture('Files/A.pdf'), { move: false });
+    await library.add(fixture('Files/B.pdf', other), { move: false });
+  });
+  let finishA!: (page: Uint8Array) => void;
+  const pending = new Promise<Uint8Array>(resolve => { finishA = resolve; });
+  disk.cover.mockResolvedValueOnce(pending)
+    .mockResolvedValueOnce(Uint8Array.of(255, 216, 2, 255, 217))
+    .mockRejectedValue(new Error('Already preparing this page'));
+  const a = await openDocument(library.current(id)!, 'A');
+  await play(a);
+  await play(await openDocument(library.current(digest(other))!, 'B'));
+  await play(a);
+  const pictures = () => published.map(({ title, cover }) => [title, disk.files.get(cover)]);
+  expect(pictures()).toEqual([['B', '\xff\xd8\x02\xff\xd9']]);
+  await act(async () => { finishA(Uint8Array.of(255, 216, 1, 255, 217)); });
+  expect(pictures()).toEqual([['B', '\xff\xd8\x02\xff\xd9'], ['A', '\xff\xd8\x01\xff\xd9']]);
+});
+
+it.each(['damaged', 'unreadable'])('discards the %s cached image, falls back if rendering fails, and retries next Reading (#739)', async problem => {
+  await act(async () => { await library.add(fixture('Files/Report.pdf'), { move: false }); });
+  const report = await openDocument(library.current(id)!, 'Report');
+  disk.cover.mockResolvedValueOnce(Uint8Array.of(255, 216, 1, 255, 217))
+    .mockRejectedValueOnce(new Error('Unavailable'))
+    .mockResolvedValueOnce(Uint8Array.of(255, 216, 2, 255, 217));
+  await play(report);
+  const saved = published[0].cover;
+  expect(disk.files.get(saved)).toBe('\xff\xd8\x01\xff\xd9');
+  if (problem === 'unreadable') disk.unreadable = saved;
+  else disk.files.set(saved, '\xff\xd8\x00\xff\xd9');
+  await act(async () => { player!.unmount(); player = undefined; });
+  await play(report);
+  expect(published[1].cover).toBe('');
+  expect(disk.files.has(saved)).toBe(false);
+  await act(async () => { player!.unmount(); player = undefined; });
+  await play(report);
+  expect(disk.files.get(published[2].cover)).toBe('\xff\xd8\x02\xff\xd9');
+});
+
+it('removes the stored page only after Library deletion succeeds (#739)', async () => {
+  await act(async () => { await library.add(fixture('Files/Report.pdf'), { move: false }); });
+  disk.cover.mockResolvedValue(Uint8Array.of(255, 216, 1, 255, 217));
+  await play(await openDocument(library.current(id)!, 'Report'));
+  const picture = published[0].cover;
+  disk.refuse = 'library.json';
+  await act(async () => { expect(() => library.remove(id)).toThrow('Refused'); });
+  expect(disk.files.get(picture)).toBe('\xff\xd8\x01\xff\xd9');
+  disk.refuse = '';
+  await act(async () => { library.remove(id); });
+  expect(documentFile(id, 'pdf').exists).toBe(false);
+  expect([...disk.files.values()]).not.toContain('\xff\xd8\x01\xff\xd9');
+});
+
+it.each(['before reimport', 'during reimport', 'after replacement'])('discards a deleted PDF’s late page %s (#739)', async order => {
+  const source = fixture('Files/Report.pdf');
+  const add = async () => {
+    await act(async () => { await library.add(source, { move: false }); });
+    await play(await openDocument(library.current(id)!, 'Report'));
+  };
+  let old!: (bytes: Uint8Array) => void;
+  let fresh!: (bytes: Uint8Array) => void;
+  disk.cover.mockReturnValueOnce(new Promise(resolve => { old = resolve; }))
+    .mockReturnValueOnce(new Promise(resolve => { fresh = resolve; }));
+  await add();
+  await act(async () => { player!.unmount(); player = undefined; library.remove(id); });
+  const late = () => act(async () => { old(Uint8Array.of(255, 216, 1, 255, 217)); });
+  if (order === 'before reimport') await late();
+  expect([...disk.files.values()]).not.toContain('\xff\xd8\x01\xff\xd9');
+  await add();
+  if (order === 'during reimport') await late();
+  expect(published).toEqual([]);
+  await act(async () => { fresh(Uint8Array.of(255, 216, 2, 255, 217)); });
+  if (order === 'after replacement') await late();
+  expect(published).toHaveLength(1);
+  expect(disk.files.get(published[0].cover)).toBe('\xff\xd8\x02\xff\xd9');
+  expect([...disk.files.values()]).not.toContain('\xff\xd8\x01\xff\xd9');
+});
+
+it('waits for a new Cover when removal and reimport share a render with the same Document Id (#739)', async () => {
+  await act(async () => { await library.add(fixture('Files/Old.pdf'), { move: false }); });
+  disk.cover.mockResolvedValueOnce(Uint8Array.of(255, 216, 1, 255, 217));
+  await play(await openDocument(library.current(id)!, 'Old'));
+  await act(async () => {
+    library.remove(id);
+    await library.add(fixture('Files/New.pdf'), { move: false });
+  });
+  let finish!: (page: Uint8Array) => void;
+  disk.cover.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  await play(await openDocument(library.current(id)!, 'New'));
+  expect(published.map(item => item.title)).toEqual(['Old']);
+  await act(async () => { finish(Uint8Array.of(255, 216, 2, 255, 217)); });
+  expect(published.map(item => item.title)).toEqual(['Old', 'New']);
+  expect(disk.files.get(published[1].cover)).toBe('\xff\xd8\x02\xff\xd9');
+});
+
+it('retains a declared EPUB Cover and the usual fallback without one (#739)', async () => {
+  const books = ['Illustrated', 'Plain'];
+  for (const title of books) {
+    const id = digest(title);
+    const declaration = title === 'Plain' ? '' : '<item properties="cover-image" href="cover.png" media-type="image/png"/>';
+    documentFile(id, 'epub').writeSync(zipSync({
+      'META-INF/container.xml': strToU8('<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>'),
+      'book.opf': strToU8(`<package><manifest>${declaration}</manifest></package>`),
+      'cover.png': Uint8Array.of(137, 80, 78, 71),
+    }));
+    await play(await openDocument({ id, format: 'epub', publicationId: null, publicationIdSource: 'none' }, title));
+  }
+  expect(published.map(item => item.title)).toEqual(books);
+  expect(disk.files.get(published[0].cover)).toBe('\x89PNG');
+  expect(published[1].cover).toBe('');
 });

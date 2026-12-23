@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Alert } from 'react-native';
 import { removeDownloads, requestInventory } from '../../src/offline/runtime';
 import { discardEpubPublication } from '../../src/app/epub-publication';
+import { AccentContext, DocumentRow, SchemeContext } from '../../src/app/controls';
+import { Icon } from '../../src/app/icon';
 import { LibraryScreen } from '../../src/app/library-screen';
 import type { ScreenProps } from '../../src/app/routes';
 import { ReadingHost, useHeldReading, type ReadingHandle } from '../../src/app/reading-host';
@@ -13,7 +15,8 @@ import type { FolderTree } from '../../src/core/folders';
 const shell = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
 const playback = vi.hoisted(() => ({ report: null as null | ((playing: boolean, buffering: boolean) => void) }));
 const readingProgress = vi.hoisted(() => ({ value: null as number | null }));
-const files = vi.hoisted(() => ({ forgetPdf: vi.fn(), remove: vi.fn(), documentFile: vi.fn(() => ({ exists: true })) }));
+const disk = vi.hoisted(() => ({ files: new Map<string, string>(), folders: new Set<string>(), cover: vi.fn() }));
+const files = vi.hoisted(() => ({ forgetPdf: vi.fn(), remove: vi.fn(), documentFile: vi.fn((id: string) => ({ exists: true, uri: 'file:///' + id })) }));
 const sweeping = vi.hoisted(() => ({ enabled: false, refuse: false }));
 const insets = vi.hoisted(() => ({ top: 0, bottom: 0, left: 0, right: 0 }));
 const hosts = vi.hoisted(() => async (...names: string[]) => {
@@ -23,7 +26,8 @@ const hosts = vi.hoisted(() => async (...names: string[]) => {
 vi.mock('react-native', async () => {
   const { createElement: element } = await import('react');
   return {
-    ...await hosts('View', 'Text'), Platform: { OS: 'ios' }, StyleSheet: { create: (styles: unknown) => styles }, Alert: { alert: vi.fn() },
+    ...await hosts('View', 'Text'), Image: 'Image', Pressable: 'Pressable',
+    useWindowDimensions: () => ({ fontScale: 1 }), DynamicColorIOS: ({ light }: { light: string }) => light, Platform: { OS: 'ios' }, StyleSheet: { create: (styles: unknown) => styles }, Alert: { alert: vi.fn() },
     FlatList: ({ data, renderItem, ListHeaderComponent, ListEmptyComponent, ...props }: {
       data: unknown[]; renderItem(value: { item: unknown }): ReactNode; ListHeaderComponent: ReactNode; ListEmptyComponent: ReactNode;
     }) => element('FlatList', props, ListHeaderComponent, data.length
@@ -34,9 +38,15 @@ vi.mock('@react-navigation/native', () => ({ useIsFocused: () => true }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => insets }));
 vi.mock('react-native-gesture-handler', () => hosts('GestureDetector'));
 vi.mock('../../src/app/routes', () => ({ useShell: () => shell.current }));
-vi.mock('../../src/app/controls', async () => ({ ...await hosts('DocumentRow', 'FolderRow', 'HeaderButton', 'Note'), INK: {}, useAccent: () => ({ reading: '#345678' }) }));
+vi.mock('@expo/ui/swift-ui', () => ({}));
+vi.mock('@expo/ui/swift-ui/modifiers', () => ({}));
+vi.mock('../../src/app/controls', async importOriginal => ({
+  ...await importOriginal<typeof import('../../src/app/controls')>(),
+  ...await hosts('FolderRow', 'HeaderButton', 'Note'),
+}));
 vi.mock('../../src/app/document-progress', () => ({ useReadingPercentage: () => readingProgress.value }));
-vi.mock('../../src/app/document-cover', () => ({ useDocumentCover: () => null }));
+vi.mock('expo-file-system', async () => (await import('./cover-files')).fileSystem(disk));
+vi.mock('expo', () => ({ requireNativeModule: () => ({ cover: disk.cover }) }));
 vi.mock('../../src/app/epub-publication', () => ({ discardEpubPublication: vi.fn() }));
 vi.mock('../../src/app/document', () => ({
   pickDocument: vi.fn(),
@@ -61,7 +71,6 @@ vi.mock('../../src/app/use-provider-secrets', () => ({ useProviderKey: () => ({ 
 vi.mock('../../src/app/reading-view', () => ({
   ReadingView: ({ onState }: { onState: typeof playback.report }) => { playback.report = onState; return null; },
 }));
-vi.mock('../../src/app/text-styles', () => ({ TEXT_EMPHASIZED: { title3: {} } }));
 vi.mock('../../src/app/settings', () => ({ NO_PROVIDER_SENTENCE: 'No provider is enabled.' }));
 vi.mock('../../src/offline/runtime', () => ({ formatBytes: vi.fn(), occupied: vi.fn(), removeDownloads: vi.fn(), requestInventory: vi.fn(),
   prioritizeRecheck: vi.fn(), setReadingPlays: vi.fn() }));
@@ -78,6 +87,9 @@ const entry = (digit: string, title: string): LibraryEntry => ({
 let entries: LibraryEntry[];
 let tree: FolderTree;
 beforeEach(() => {
+  disk.files.clear();
+  disk.folders.clear();
+  disk.cover.mockReset();
   playback.report = null;
   readingProgress.value = null;
   sweeping.refuse = false;
@@ -128,11 +140,14 @@ async function open(at: string | null = 'inner', assertWritable = () => {}) {
   let reading!: ReadingHandle;
   function Page() {
     reading = useHeldReading();
-    return createElement(LibraryScreen, props);
+    const accent = { reading: '#345678', onMark: '#345678', following: '#345678' };
+    return createElement(SchemeContext.Provider, { value: 'light' },
+      createElement(AccentContext.Provider, { value: accent }, createElement(LibraryScreen, props)));
   }
   const screen = () => createElement(ReadingHost, null, createElement(Page));
   await act(async () => { view = create(screen()); });
-  const nodes = (type: string) => view.root.findAll((node) => node.type === type);
+  const nodes = (type: string) => view.root.findAll((node) =>
+    node.type === (type === 'DocumentRow' ? DocumentRow : type === 'Icon' ? Icon : type));
   const drawer = (title = 'Library actions') => nodes('Drawer').find((node) => node.props.title === title)!;
   const row = (text: string) => nodes('DrawerRow').find((node) => node.findAll((child) => String(child.type) === 'DrawerRowText' && child.props.children === text).length)!;
   /** The field while search is open. It stays drawn, closed, while it fades out (#341). */
@@ -176,13 +191,13 @@ it.each(['epub', 'pdf', 'txt', 'md', 'mobi', 'azw', 'azw3'] as const)(
 );
 
 it('keeps the missing-file recovery message instead of showing reading details (#625)', async () => {
-  files.documentFile.mockReturnValue({ exists: false });
+  files.documentFile.mockReturnValue({ exists: false, uri: '' });
   const page = await open();
   try {
     expect(page.nodes('DocumentRow')[0].props.progress).toBe(
       'The file for this book is not on this device any more. The place it was left is kept; add the book again to read it.');
   } finally {
-    files.documentFile.mockReturnValue({ exists: true });
+    files.documentFile.mockImplementation(id => ({ exists: true, uri: 'file:///' + id }));
     await page.close();
   }
 });
@@ -550,4 +565,91 @@ it('keeps the audio and publication when a confirmed deletion hits the Library p
     expect(removeDownloads).not.toHaveBeenCalled();
     expect(discardEpubPublication).not.toHaveBeenCalled();
   } finally { await page.close(); }
+});
+
+it('keeps a selected Library Search result paired with its own Cover when the previous Folder row finishes late (#739)', async () => {
+  entries = entries.map(one => ({ ...one, format: 'pdf' }));
+  let finish!: (page: Uint8Array) => void;
+  const delayed = new Promise<Uint8Array>(resolve => { finish = resolve; });
+  disk.cover.mockImplementation((uri: string) => uri === 'file:///' + entries[1].id
+    ? delayed : Promise.resolve(Uint8Array.of(255, 216, Number(uri.at(-1)), 255, 217)));
+  const page = await open();
+  const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  const rows = () => page.nodes('DocumentRow').map(({ props }) => [props.title, disk.files.get(props.cover)]);
+  try {
+    await settle();
+    expect(rows()).toEqual([['三体', undefined]]);
+    await page.search();
+    await page.type('body');
+    await settle();
+    await page.select();
+    await act(async () => page.nodes('DocumentRow')[0].props.onPress());
+    const expected = [['Three Body Problem', '\xff\xd8\x03\xff\xd9'], ['Three Body Problem', '\xff\xd8\x01\xff\xd9']];
+    expect(rows()).toEqual(expected);
+    await act(async () => { finish(Uint8Array.of(255, 216, 2, 255, 217)); });
+    expect(rows()).toEqual(expected);
+  } finally { await page.close(); }
+});
+
+it('reuses an existing PDF Cover offline after a rename and move, and rebuilds after eviction (#739)', async () => {
+  entries = [{ ...entries[1], format: 'pdf' }];
+  disk.cover.mockResolvedValueOnce(Uint8Array.of(255, 216, 2, 255, 217))
+    .mockRejectedValue(new Error('Renderer unavailable'));
+  async function picture(at: string | null) {
+    const page = await open(at);
+    try {
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+      const row = page.nodes('DocumentRow')[0].props;
+      return [row.title, disk.files.get(row.cover)];
+    } finally { await page.close(); }
+  }
+  expect(await picture('inner')).toEqual(['三体', '\xff\xd8\x02\xff\xd9']);
+  entries = [{ ...entries[0], title: 'Report' }];
+  tree = { ...tree, documents: {} };
+  expect(await picture(null)).toEqual(['Report', '\xff\xd8\x02\xff\xd9']);
+  disk.files.clear();
+  disk.cover.mockResolvedValueOnce(Uint8Array.of(255, 216, 3, 255, 217));
+  expect(await picture(null)).toEqual(['Report', '\xff\xd8\x03\xff\xd9']);
+});
+
+it('shows the book placeholder when a saved original disappears and retries when restored in place (#739)', async () => {
+  entries = [{ ...entries[1], format: 'pdf' }];
+  disk.cover.mockResolvedValue(Uint8Array.of(255, 216, 2, 255, 217));
+  const page = await open();
+  const image = async () => {
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    return page.nodes('DocumentRow')[0].props.cover;
+  };
+  try {
+    expect(disk.files.get(await image())).toBe('\xff\xd8\x02\xff\xd9');
+    files.documentFile.mockReturnValue({ exists: false, uri: '' });
+    entries = [...entries];
+    await page.update();
+    expect(await image()).toBeNull();
+    files.documentFile.mockImplementation(id => ({ exists: true, uri: 'file:///' + id }));
+    entries = [...entries];
+    await page.update();
+    expect(disk.files.get(await image())).toBe('\xff\xd8\x02\xff\xd9');
+  } finally {
+    files.documentFile.mockImplementation(id => ({ exists: true, uri: 'file:///' + id }));
+    await page.close();
+  }
+});
+
+it('keeps the book icon for unusable PDF data, then fits the recovered page into the row (#739)', async () => {
+  entries = [{ ...entries[1], format: 'pdf' }];
+  disk.cover.mockResolvedValueOnce(new Uint8Array()).mockResolvedValueOnce(Uint8Array.of(255, 216, 1, 255, 217));
+  const first = await open();
+  try {
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(first.nodes('Icon').map(icon => icon.props.name)).toContain('book');
+    expect(first.nodes('Image')).toHaveLength(0);
+  } finally { await first.close(); }
+  const second = await open();
+  try {
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    const image = second.nodes('Image')[0].props;
+    expect(image.resizeMode).toBe('contain');
+    expect(disk.files.get(image.source.uri)).toBe('\xff\xd8\x01\xff\xd9');
+  } finally { await second.close(); }
 });
