@@ -1,4 +1,3 @@
-import { requireNativeModule } from 'expo';
 import { File, Paths } from 'expo-file-system';
 import { offlineNative } from '../../modules/open-reader-offline';
 import { asDocumentId, type DocumentId, type ReadingPosition } from '../core/document';
@@ -8,18 +7,11 @@ import { publishPdfBlocks } from '../core/document/pdf-narration';
 import { matchesSelection, selectionRanges, selectionText } from '../core/document/pdf-passage';
 import { HIGHLIGHT_PALETTE, type SavedHighlight } from '../core/document/saved-highlight';
 import { documentFile } from './library';
+import { nativePdf } from './pdf-native';
 import { pdfReadingPercentage } from './pdf-progress';
 
-interface PdfFiles {
-  inspect(uri: string): Promise<string>;
-  extract(uri: string): Promise<string>;
-  annotate(uri: string, destination: string, marks: string): Promise<void>;
-}
-
-function native() { return requireNativeModule<PdfFiles>('OpenReaderPdf'); }
-
 export async function inspectPdf(uri: string): Promise<DocumentId> {
-  const id = asDocumentId(await native().inspect(uri));
+  const id = asDocumentId(await nativePdf().inspect(uri));
   if (!id) throw new Error('Could not identify this PDF.');
   return id;
 }
@@ -68,7 +60,7 @@ function extraction(id: DocumentId): Extraction {
   }
   const work = ready.then(async () => {
     requireConsumer();
-    const json = await native().extract(documentFile(id, 'pdf').uri);
+    const json = await nativePdf().extract(documentFile(id, 'pdf').uri);
     requireConsumer();
     const layout = buildPdfLayout(JSON.parse(json) as PdfSource);
     publishPdfBlocks(layout.blocks);
@@ -177,7 +169,7 @@ export function forgetPdf(id: DocumentId) {
 }
 
 export async function exportPdf(uri: string, destination: string, marks: readonly SavedHighlight[]) {
-  const source: PdfSource = JSON.parse(await native().extract(uri));
+  const source: PdfSource = JSON.parse(await nativePdf().extract(uri));
   const annotations = marks.map(mark => {
     const ranges = selectionRanges(mark.cfi);
     if (!ranges.length || !matchesSelection(source, ranges, mark.text)) {
@@ -185,5 +177,5 @@ export async function exportPdf(uri: string, destination: string, marks: readonl
     }
     return { ranges, text: selectionText(source, ranges, true), note: mark.note, colour: HIGHLIGHT_PALETTE[mark.colour] };
   });
-  await native().annotate(uri, destination, JSON.stringify(annotations));
+  await nativePdf().annotate(uri, destination, JSON.stringify(annotations));
 }

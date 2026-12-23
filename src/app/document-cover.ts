@@ -1,19 +1,18 @@
 /** Rebuildable device-local thumbnails; the shared Library format stays unchanged. */
-import { requireNativeModule } from 'expo';
 import { Directory, File, FileMode, Paths } from 'expo-file-system';
 import { useEffect, useMemo, useState } from 'react';
 import type { LibraryEntry } from '../core/document';
 import { readDocumentCover } from '../core/document/cover';
 import { documentFile } from './library';
 import { lookupPdfCover, pdfCoverRevision } from './pdf-cover';
+import { nativePdf } from './pdf-native';
 
 const directory = () => new Directory(Paths.cache, 'document-covers');
 const remembered = new Map<string, string | null>();
 
 async function coverOf(entry: Pick<LibraryEntry, 'id' | 'format'>): Promise<string | null> {
   if (entry.format === 'pdf') {
-    return lookupPdfCover(entry.id, documentFile(entry.id, 'pdf'), uri =>
-      requireNativeModule<{ cover(uri: string): Promise<Uint8Array> }>('OpenReaderPdf').cover(uri));
+    return lookupPdfCover(entry.id, documentFile(entry.id, 'pdf'), uri => nativePdf().cover(uri));
   }
   if (entry.format === 'txt' || entry.format === 'md') return null;
   const previous = remembered.get(entry.id);
