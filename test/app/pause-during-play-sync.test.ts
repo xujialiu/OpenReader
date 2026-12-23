@@ -1,6 +1,7 @@
 import { createElement, useEffect, useMemo, useState } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { reportCover } from './cover-files';
 import { installNowPlayingDouble } from '../now-playing/native-double';
 
 import type { DocumentId, LibraryEntry } from '../../src/core/document';
@@ -508,10 +509,10 @@ it('lets PDF Play start before the first Now Playing picture is ready (#739)', a
   await playPdf(new Promise(resolve => { finish = resolve; }));
   expect(reading()).toEqual({ sounding: true, player: true, nowPlaying: null });
   expect(world.nowPlaying.covers).toEqual([]);
-  await act(async () => { finish(Uint8Array.of(255, 216, 1, 255, 217)); });
+  await act(async () => { finish(reportCover.bytes); });
   await settle();
   expect(reading()).toEqual(PLAYING);
-  expect(world.disk.files.get(world.nowPlaying.covers[0])).toBe('\xff\xd8\x01\xff\xd9');
+  expect(world.disk.files.get(world.nowPlaying.covers[0])).toBe(reportCover.stored);
 });
 
 it('publishes the app icon only after a delayed failure and recovers on the next PDF Play (#739)', async () => {
@@ -526,7 +527,7 @@ it('publishes the app icon only after a delayed failure and recovers on the next
   expect(world.nowPlaying.covers).toEqual(['']);
 
   await act(async () => { tree!.unmount(); });
-  await playPdf(Promise.resolve(Uint8Array.of(255, 216, 1, 255, 217)));
+  await playPdf(Promise.resolve(reportCover.bytes));
   expect(reading()).toEqual(PLAYING);
-  expect(world.disk.files.get(world.nowPlaying.covers[1])).toBe('\xff\xd8\x01\xff\xd9');
+  expect(world.disk.files.get(world.nowPlaying.covers[1])).toBe(reportCover.stored);
 });

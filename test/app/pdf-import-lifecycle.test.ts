@@ -5,6 +5,7 @@ import { strToU8, zipSync } from 'fflate';
 import { createElement, useEffect } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { reportCover, scanCover, slideCover } from './cover-files';
 import { installNowPlayingDouble } from '../now-playing/native-double';
 
 import { asDocumentId, createLocator, readingPlaceAt } from '../../src/core/document';
@@ -199,9 +200,9 @@ it('opens a new PDF while its Cover is pending and first publishes Now Playing w
   await act(async () => { await library.add(fixture('Inbox/Report.pdf'), { move: true }); });
   await play(await openDocument(library.current(id)!, 'Report'));
   expect(published).toEqual([]);
-  await act(async () => { release(Uint8Array.of(255, 216, 1, 255, 217)); });
+  await act(async () => { release(reportCover.bytes); });
   expect(published).toMatchObject([{ title: 'Report', playing: true, cover: expect.stringMatching(/^file:\/\/\/cache\//) }]);
-  expect(disk.files.get(published[0].cover)).toBe('\xff\xd8\x01\xff\xd9');
+  expect(disk.files.get(published[0].cover)).toBe(reportCover.stored);
 });
 
 it('shares the pending page across Readings and never pairs it with the wrong title (#739)', async () => {
@@ -213,50 +214,50 @@ it('shares the pending page across Readings and never pairs it with the wrong ti
   let finishA!: (page: Uint8Array) => void;
   const pending = new Promise<Uint8Array>(resolve => { finishA = resolve; });
   disk.cover.mockResolvedValueOnce(pending)
-    .mockResolvedValueOnce(Uint8Array.of(255, 216, 2, 255, 217))
+    .mockResolvedValueOnce(scanCover.bytes)
     .mockRejectedValue(new Error('Already preparing this page'));
   const a = await openDocument(library.current(id)!, 'A');
   await play(a);
   await play(await openDocument(library.current(digest(other))!, 'B'));
   await play(a);
   const pictures = () => published.map(({ title, cover }) => [title, disk.files.get(cover)]);
-  expect(pictures()).toEqual([['B', '\xff\xd8\x02\xff\xd9']]);
-  await act(async () => { finishA(Uint8Array.of(255, 216, 1, 255, 217)); });
-  expect(pictures()).toEqual([['B', '\xff\xd8\x02\xff\xd9'], ['A', '\xff\xd8\x01\xff\xd9']]);
+  expect(pictures()).toEqual([['B', scanCover.stored]]);
+  await act(async () => { finishA(reportCover.bytes); });
+  expect(pictures()).toEqual([['B', scanCover.stored], ['A', reportCover.stored]]);
 });
 
 it.each(['damaged', 'unreadable'])('discards the %s cached image, falls back if rendering fails, and retries next Reading (#739)', async problem => {
   await act(async () => { await library.add(fixture('Files/Report.pdf'), { move: false }); });
   const report = await openDocument(library.current(id)!, 'Report');
-  disk.cover.mockResolvedValueOnce(Uint8Array.of(255, 216, 1, 255, 217))
+  disk.cover.mockResolvedValueOnce(reportCover.bytes)
     .mockRejectedValueOnce(new Error('Unavailable'))
-    .mockResolvedValueOnce(Uint8Array.of(255, 216, 2, 255, 217));
+    .mockResolvedValueOnce(scanCover.bytes);
   await play(report);
   const saved = published[0].cover;
-  expect(disk.files.get(saved)).toBe('\xff\xd8\x01\xff\xd9');
+  expect(disk.files.get(saved)).toBe(reportCover.stored);
   if (problem === 'unreadable') disk.unreadable = saved;
-  else disk.files.set(saved, '\xff\xd8\x00\xff\xd9');
+  else disk.files.set(saved, slideCover.stored);
   await act(async () => { player!.unmount(); player = undefined; });
   await play(report);
   expect(published[1].cover).toBe('');
   expect(disk.files.has(saved)).toBe(false);
   await act(async () => { player!.unmount(); player = undefined; });
   await play(report);
-  expect(disk.files.get(published[2].cover)).toBe('\xff\xd8\x02\xff\xd9');
+  expect(disk.files.get(published[2].cover)).toBe(scanCover.stored);
 });
 
 it('removes the stored page only after Library deletion succeeds (#739)', async () => {
   await act(async () => { await library.add(fixture('Files/Report.pdf'), { move: false }); });
-  disk.cover.mockResolvedValue(Uint8Array.of(255, 216, 1, 255, 217));
+  disk.cover.mockResolvedValue(reportCover.bytes);
   await play(await openDocument(library.current(id)!, 'Report'));
   const picture = published[0].cover;
   disk.refuse = 'library.json';
   await act(async () => { expect(() => library.remove(id)).toThrow('Refused'); });
-  expect(disk.files.get(picture)).toBe('\xff\xd8\x01\xff\xd9');
+  expect(disk.files.get(picture)).toBe(reportCover.stored);
   disk.refuse = '';
   await act(async () => { library.remove(id); });
   expect(documentFile(id, 'pdf').exists).toBe(false);
-  expect([...disk.files.values()]).not.toContain('\xff\xd8\x01\xff\xd9');
+  expect([...disk.files.values()]).not.toContain(reportCover.stored);
 });
 
 it.each([
@@ -267,10 +268,10 @@ it.each([
   let finish!: (page: Uint8Array) => void;
   disk.cover.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
   await play(await openDocument(library.current(id)!, 'Report'));
-  const complete = () => act(async () => { finish(Uint8Array.of(255, 216, 1, 255, 217)); });
+  const complete = () => act(async () => { finish(reportCover.bytes); });
   if (state === 'saved') {
     await complete();
-    expect(disk.files.get(published[0].cover)).toBe('\xff\xd8\x01\xff\xd9');
+    expect(disk.files.get(published[0].cover)).toBe(reportCover.stored);
   }
   await act(async () => { player!.unmount(); player = undefined; });
   const refuse = () => { throw new Error(failure); };
@@ -281,7 +282,7 @@ it.each([
   } finally { fault.mockRestore(); }
   expect(readLibrary().entries).toEqual([]);
   if (state === 'pending') await complete();
-  expect([...disk.files.values()]).not.toContain('\xff\xd8\x01\xff\xd9');
+  expect([...disk.files.values()]).not.toContain(reportCover.stored);
 });
 
 it.each(['before reimport', 'during reimport', 'after replacement'])('discards a deleted PDF’s late page %s (#739)', async order => {
@@ -296,22 +297,22 @@ it.each(['before reimport', 'during reimport', 'after replacement'])('discards a
     .mockReturnValueOnce(new Promise(resolve => { fresh = resolve; }));
   await add();
   await act(async () => { player!.unmount(); player = undefined; library.remove(id); });
-  const late = () => act(async () => { old(Uint8Array.of(255, 216, 1, 255, 217)); });
+  const late = () => act(async () => { old(reportCover.bytes); });
   if (order === 'before reimport') await late();
-  expect([...disk.files.values()]).not.toContain('\xff\xd8\x01\xff\xd9');
+  expect([...disk.files.values()]).not.toContain(reportCover.stored);
   await add();
   if (order === 'during reimport') await late();
   expect(published).toEqual([]);
-  await act(async () => { fresh(Uint8Array.of(255, 216, 2, 255, 217)); });
+  await act(async () => { fresh(scanCover.bytes); });
   if (order === 'after replacement') await late();
   expect(published).toHaveLength(1);
-  expect(disk.files.get(published[0].cover)).toBe('\xff\xd8\x02\xff\xd9');
-  expect([...disk.files.values()]).not.toContain('\xff\xd8\x01\xff\xd9');
+  expect(disk.files.get(published[0].cover)).toBe(scanCover.stored);
+  expect([...disk.files.values()]).not.toContain(reportCover.stored);
 });
 
 it('waits for a new Cover when removal and reimport share a render with the same Document Id (#739)', async () => {
   await act(async () => { await library.add(fixture('Files/Old.pdf'), { move: false }); });
-  disk.cover.mockResolvedValueOnce(Uint8Array.of(255, 216, 1, 255, 217));
+  disk.cover.mockResolvedValueOnce(reportCover.bytes);
   await play(await openDocument(library.current(id)!, 'Old'));
   await act(async () => {
     library.remove(id);
@@ -321,9 +322,9 @@ it('waits for a new Cover when removal and reimport share a render with the same
   disk.cover.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
   await play(await openDocument(library.current(id)!, 'New'));
   expect(published.map(item => item.title)).toEqual(['Old']);
-  await act(async () => { finish(Uint8Array.of(255, 216, 2, 255, 217)); });
+  await act(async () => { finish(scanCover.bytes); });
   expect(published.map(item => item.title)).toEqual(['Old', 'New']);
-  expect(disk.files.get(published[1].cover)).toBe('\xff\xd8\x02\xff\xd9');
+  expect(disk.files.get(published[1].cover)).toBe(scanCover.stored);
 });
 
 it('retains a declared EPUB Cover and the usual fallback without one (#739)', async () => {

@@ -1,6 +1,7 @@
 import { createElement, type ReactNode } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { reportCover, scanCover, slideCover } from './cover-files';
 import { Alert } from 'react-native';
 import { removeDownloads, requestInventory } from '../../src/offline/runtime';
 import { discardEpubPublication } from '../../src/app/epub-publication';
@@ -571,8 +572,10 @@ it('keeps a selected Library Search result paired with its own Cover when the pr
   entries = entries.map(one => ({ ...one, format: 'pdf' }));
   let finish!: (page: Uint8Array) => void;
   const delayed = new Promise<Uint8Array>(resolve => { finish = resolve; });
-  disk.cover.mockImplementation((uri: string) => uri === 'file:///' + entries[1].id
-    ? delayed : Promise.resolve(Uint8Array.of(255, 216, Number(uri.at(-1)), 255, 217)));
+  disk.cover.mockImplementation(async (uri: string) => {
+    if (uri === 'file:///' + entries[1].id) return delayed;
+    return uri === 'file:///' + entries[0].id ? slideCover.bytes : reportCover.bytes;
+  });
   const page = await open();
   const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
   const rows = () => page.nodes('DocumentRow').map(({ props }) => [props.title, disk.files.get(props.cover)]);
@@ -584,16 +587,16 @@ it('keeps a selected Library Search result paired with its own Cover when the pr
     await settle();
     await page.select();
     await act(async () => page.nodes('DocumentRow')[0].props.onPress());
-    const expected = [['Three Body Problem', '\xff\xd8\x03\xff\xd9'], ['Three Body Problem', '\xff\xd8\x01\xff\xd9']];
+    const expected = [['Three Body Problem', slideCover.stored], ['Three Body Problem', reportCover.stored]];
     expect(rows()).toEqual(expected);
-    await act(async () => { finish(Uint8Array.of(255, 216, 2, 255, 217)); });
+    await act(async () => { finish(scanCover.bytes); });
     expect(rows()).toEqual(expected);
   } finally { await page.close(); }
 });
 
 it('reuses an existing PDF Cover offline after a rename and move, and rebuilds after eviction (#739)', async () => {
   entries = [{ ...entries[1], format: 'pdf' }];
-  disk.cover.mockResolvedValueOnce(Uint8Array.of(255, 216, 2, 255, 217))
+  disk.cover.mockResolvedValueOnce(scanCover.bytes)
     .mockRejectedValue(new Error('Renderer unavailable'));
   async function picture(at: string | null) {
     const page = await open(at);
@@ -603,25 +606,25 @@ it('reuses an existing PDF Cover offline after a rename and move, and rebuilds a
       return [row.title, disk.files.get(row.cover)];
     } finally { await page.close(); }
   }
-  expect(await picture('inner')).toEqual(['三体', '\xff\xd8\x02\xff\xd9']);
+  expect(await picture('inner')).toEqual(['三体', scanCover.stored]);
   entries = [{ ...entries[0], title: 'Report' }];
   tree = { ...tree, documents: {} };
-  expect(await picture(null)).toEqual(['Report', '\xff\xd8\x02\xff\xd9']);
+  expect(await picture(null)).toEqual(['Report', scanCover.stored]);
   disk.files.clear();
-  disk.cover.mockResolvedValueOnce(Uint8Array.of(255, 216, 3, 255, 217));
-  expect(await picture(null)).toEqual(['Report', '\xff\xd8\x03\xff\xd9']);
+  disk.cover.mockResolvedValueOnce(slideCover.bytes);
+  expect(await picture(null)).toEqual(['Report', slideCover.stored]);
 });
 
 it('shows the book placeholder when a saved original disappears and retries when restored in place (#739)', async () => {
   entries = [{ ...entries[1], format: 'pdf' }];
-  disk.cover.mockResolvedValue(Uint8Array.of(255, 216, 2, 255, 217));
+  disk.cover.mockResolvedValue(scanCover.bytes);
   const page = await open();
   const image = async () => {
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
     return page.nodes('DocumentRow')[0].props.cover;
   };
   try {
-    expect(disk.files.get(await image())).toBe('\xff\xd8\x02\xff\xd9');
+    expect(disk.files.get(await image())).toBe(scanCover.stored);
     files.documentFile.mockReturnValue({ exists: false, uri: '' });
     entries = [...entries];
     await page.update();
@@ -629,7 +632,7 @@ it('shows the book placeholder when a saved original disappears and retries when
     files.documentFile.mockImplementation(id => ({ exists: true, uri: 'file:///' + id }));
     entries = [...entries];
     await page.update();
-    expect(disk.files.get(await image())).toBe('\xff\xd8\x02\xff\xd9');
+    expect(disk.files.get(await image())).toBe(scanCover.stored);
   } finally {
     files.documentFile.mockImplementation(id => ({ exists: true, uri: 'file:///' + id }));
     await page.close();
@@ -641,7 +644,7 @@ it.each(['empty data', 'a delayed failure'])('keeps the book icon for %s, then f
   let fail!: (error: Error) => void;
   const pending = new Promise<Uint8Array>((_, reject) => { fail = reject; });
   disk.cover.mockResolvedValueOnce(failure === 'empty data' ? new Uint8Array() : pending)
-    .mockResolvedValueOnce(Uint8Array.of(255, 216, 1, 255, 217));
+    .mockResolvedValueOnce(reportCover.bytes);
   const first = await open();
   try {
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
@@ -661,6 +664,6 @@ it.each(['empty data', 'a delayed failure'])('keeps the book icon for %s, then f
     const frame = Object.assign({}, ...[image.parent!.props.style].flat());
     expect(frame).toMatchObject({ width: 40, height: 56 });
     expect(frame.overflow === 'hidden' ? frame.borderRadius ?? 0 : 0).toBe(0);
-    expect(disk.files.get(image.props.source.uri)).toBe('\xff\xd8\x01\xff\xd9');
+    expect(disk.files.get(image.props.source.uri)).toBe(reportCover.stored);
   } finally { await second.close(); }
 });

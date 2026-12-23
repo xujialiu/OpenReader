@@ -1,5 +1,16 @@
 import { createHash } from 'node:crypto';
 
+// The host identifies pictures by their tags between JPEG markers.
+// The PDFKit probes check real JPEG rendering and page content.
+function picture(tag: string) {
+  const stored = `\xff\xd8${tag}\xff\xd9`;
+  return { bytes: Uint8Array.from(Buffer.from(stored, 'latin1')), stored };
+}
+
+export const reportCover = picture('R');
+export const scanCover = picture('S');
+export const slideCover = picture('L');
+
 /** In-memory Expo files. Binary content uses one Latin-1 character per byte. */
 export function fileSystem(disk: { files: Map<string, string>; folders: Set<string>; unreadable?: string }) {
   class Path {
