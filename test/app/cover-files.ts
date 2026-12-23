@@ -4,8 +4,8 @@ import { createHash } from 'node:crypto';
 export function fileSystem(disk: { files: Map<string, string>; folders: Set<string> }) {
   class Path {
     uri: string;
-    constructor(parent: string | Path, name?: string) {
-      this.uri = [typeof parent === 'string' ? parent : parent.uri, name].filter(Boolean).join('/');
+    constructor(parent: string | Path, ...names: string[]) {
+      this.uri = [typeof parent === 'string' ? parent : parent.uri, ...names].filter(Boolean).join('/');
     }
     get name() { return this.uri.split('/').at(-1)!; }
   }

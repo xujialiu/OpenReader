@@ -240,3 +240,59 @@ it('discards a damaged cached image, falls back if rendering fails, and retries 
   await play(report);
   expect(disk.files.get(published[2].cover)).toBe('\xff\xd8\x02\xff\xd9');
 });
+
+it('removes the stored page only after Library deletion succeeds (#739)', async () => {
+  await act(async () => { await library.add(fixture('Files/Report.pdf'), { move: false }); });
+  disk.cover.mockResolvedValue(Uint8Array.of(255, 216, 1, 255, 217));
+  await play(await openDocument(library.current(id)!, 'Report'));
+  const picture = published[0].cover;
+  disk.refuse = 'library.json';
+  await act(async () => { expect(() => library.remove(id)).toThrow('Refused'); });
+  expect(disk.files.get(picture)).toBe('\xff\xd8\x01\xff\xd9');
+  disk.refuse = '';
+  await act(async () => { library.remove(id); });
+  expect(documentFile(id, 'pdf').exists).toBe(false);
+  expect([...disk.files.values()]).not.toContain('\xff\xd8\x01\xff\xd9');
+});
+
+it.each(['before reimport', 'during reimport', 'after replacement'])('discards a deleted PDF’s late page %s (#739)', async order => {
+  const source = fixture('Files/Report.pdf');
+  const add = async () => {
+    await act(async () => { await library.add(source, { move: false }); });
+    await play(await openDocument(library.current(id)!, 'Report'));
+  };
+  let old!: (bytes: Uint8Array) => void;
+  let fresh!: (bytes: Uint8Array) => void;
+  disk.cover.mockReturnValueOnce(new Promise(resolve => { old = resolve; }))
+    .mockReturnValueOnce(new Promise(resolve => { fresh = resolve; }));
+  await add();
+  await act(async () => { player!.unmount(); player = undefined; library.remove(id); });
+  const late = () => act(async () => { old(Uint8Array.of(255, 216, 1, 255, 217)); });
+  if (order === 'before reimport') await late();
+  expect([...disk.files.values()]).not.toContain('\xff\xd8\x01\xff\xd9');
+  await add();
+  if (order === 'during reimport') await late();
+  expect(published).toEqual([]);
+  await act(async () => { fresh(Uint8Array.of(255, 216, 2, 255, 217)); });
+  if (order === 'after replacement') await late();
+  expect(published).toHaveLength(1);
+  expect(disk.files.get(published[0].cover)).toBe('\xff\xd8\x02\xff\xd9');
+  expect([...disk.files.values()]).not.toContain('\xff\xd8\x01\xff\xd9');
+});
+
+it('waits for a new Cover when removal and reimport share a render with the same Document Id (#739)', async () => {
+  await act(async () => { await library.add(fixture('Files/Old.pdf'), { move: false }); });
+  disk.cover.mockResolvedValueOnce(Uint8Array.of(255, 216, 1, 255, 217));
+  await play(await openDocument(library.current(id)!, 'Old'));
+  await act(async () => {
+    library.remove(id);
+    await library.add(fixture('Files/New.pdf'), { move: false });
+  });
+  let finish!: (page: Uint8Array) => void;
+  disk.cover.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  await play(await openDocument(library.current(id)!, 'New'));
+  expect(published.map(item => item.title)).toEqual(['Old']);
+  await act(async () => { finish(Uint8Array.of(255, 216, 2, 255, 217)); });
+  expect(published.map(item => item.title)).toEqual(['Old', 'New']);
+  expect(disk.files.get(published[1].cover)).toBe('\xff\xd8\x02\xff\xd9');
+});

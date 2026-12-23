@@ -2,44 +2,18 @@
 import { requireNativeModule } from 'expo';
 import { Directory, File, FileMode, Paths } from 'expo-file-system';
 import { useEffect, useMemo, useState } from 'react';
-import type { DocumentId, LibraryEntry } from '../core/document';
+import type { LibraryEntry } from '../core/document';
 import { readDocumentCover } from '../core/document/cover';
 import { documentFile } from './library';
+import { lookupPdfCover, pdfCoverRevision } from './pdf-cover';
 
 const directory = () => new Directory(Paths.cache, 'document-covers');
 const remembered = new Map<string, string | null>();
-const pending = new Map<DocumentId, Promise<string | null>>();
-
-async function pdfCover(id: DocumentId): Promise<string | null> {
-  const original = documentFile(id, 'pdf');
-  if (!original.exists) return null;
-  const dir = new Directory(directory(), `pdf-${id.slice(7)}`);
-  if (dir.exists) {
-    // A valid name records the exact JPEG we finished writing. A torn write
-    // or a damaged picture must not permanently hide the first page.
-    const [cached] = dir.list();
-    if (cached instanceof File && cached.name === `${await cached.digest('SHA-256')}.jpg`) return cached.uri;
-    dir.delete();
-  }
-  const pdf = requireNativeModule<{ cover(uri: string): Promise<Uint8Array> }>('OpenReaderPdf');
-  const bytes = await pdf.cover(original.uri);
-  dir.create({ intermediates: true });
-  const file = new File(dir, 'page');
-  file.create();
-  const handle = file.open(FileMode.WriteOnly);
-  try { await handle.writeBytes(bytes); }
-  finally { handle.close(); }
-  file.rename(`${await file.digest('SHA-256')}.jpg`);
-  return file.uri;
-}
 
 async function coverOf(entry: Pick<LibraryEntry, 'id' | 'format'>): Promise<string | null> {
   if (entry.format === 'pdf') {
-    const previous = pending.get(entry.id);
-    if (previous) return previous;
-    const work = pdfCover(entry.id).finally(() => pending.delete(entry.id));
-    pending.set(entry.id, work);
-    return work;
+    return lookupPdfCover(entry.id, documentFile(entry.id, 'pdf'), uri =>
+      requireNativeModule<{ cover(uri: string): Promise<Uint8Array> }>('OpenReaderPdf').cover(uri));
   }
   if (entry.format === 'txt' || entry.format === 'md') return null;
   const previous = remembered.get(entry.id);
@@ -75,17 +49,20 @@ async function coverOf(entry: Pick<LibraryEntry, 'id' | 'format'>): Promise<stri
  */
 export function useDocumentCover({ id, format }: Pick<LibraryEntry, 'id' | 'format'>, present = true): string | null | undefined {
   const available = format !== 'pdf' || present;
-  const request = useMemo(() => ({ id, format, available }), [id, format, available]);
+  const revision = format === 'pdf' ? pdfCoverRevision(id) : undefined;
+  const request = useMemo(() => ({ id, format, available, revision }), [id, format, available, revision]);
   const [found, setFound] = useState<{ request: typeof request; cover: string | null } | null>(null);
   useEffect(() => {
     if (!request.available) return;
     // Only mounted list rows are read, after the list has had a chance to paint.
-    let current = true;
+    let active = true;
+    const current = () => active && (request.format !== 'pdf' || request.revision === pdfCoverRevision(request.id));
     const timer = setTimeout(async () => {
+      if (!current()) return;
       const cover = await coverOf(request).catch(() => null);
-      if (current) setFound({ request, cover });
+      if (current()) setFound({ request, cover });
     }, 0);
-    return () => { current = false; clearTimeout(timer); };
+    return () => { active = false; clearTimeout(timer); };
   }, [request]); // Position writes do not re-read the archive.
   // Another Document's answer is not this one's.
   if (!available) return null;
