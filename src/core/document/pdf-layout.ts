@@ -19,8 +19,7 @@ function centeredOver(line: Line, next: Line, body: number) {
 }
 
 function lineRole(line: Line, body: number, titles: Set<string>, next?: Line): ReadingLine['role'] {
-  if (line.diagramCaption || CAPTION.test(line.text)) return 'other';
-  if (line.captionAfter !== undefined) return 'paragraph';
+  if (CAPTION.test(line.text)) return 'other';
   if (titles.has(headingText(line.text)) || (body && !line.citations?.length && line.height > body * 1.35)) return 'heading';
   // A centered subheading can be only a point larger than body type.
   if (next && body && line.height > 1.05 * Math.max(body, next.height) && line.x - next.x > 2 * body &&
@@ -104,7 +103,7 @@ function bodyFragments(lines: Line[], body: number) {
 // and corroborate it with overlap or a word wrapping from the line above.
 function proseBounds(line: Line, before: Line | undefined, after: Line | undefined, body: number,
                      spellings: Set<string>, page: PdfPage): Line {
-  if (!body || line.height <= body * 1.35 || line.diagramCaption || CAPTION.test(line.text)) return line;
+  if (!body || line.height <= body * 1.35 || CAPTION.test(line.text)) return line;
   // An inflated final fragment can be too short to establish a margin
   // or overlap its neighbour. An attested word still connects their lines.
   if (after && printedWrap(line, after, spellings, page)) {
@@ -194,8 +193,6 @@ function printedWrap(a: Line, b: Line, spellings: Set<string>, page?: PdfPage): 
 }
 
 function sameParagraph(a: ReadingLine, b: ReadingLine, spellings: Set<string>): boolean {
-  // A short caption ending can fit wholly in one inferred column.
-  if (a.page === b.page && b.captionAfter === a.start) return true;
   if (b.titleContinuation || (a.byline && b.byline && a.page === b.page)) return true;
   // A parenthesis can wrap at "(vege-" before "table 1, ...".
   // Only override the caption when the PDF also spells the whole word.
@@ -456,75 +453,6 @@ function documentSpellings(source: PdfSource): Set<string> {
   return spellings;
 }
 
-const FIGURE = /^(?:fig(?:ure)?\.?|plate)\s*[a-z]?\d/iu;
-
-function separated(a: Line, b: Line) {
-  const advance = b.y - a.y;
-  return advance > Math.max(a.height, b.height) * 2 ||
-    (a.column !== b.column && advance > Math.max(a.height, b.height) * 1.5);
-}
-
-function figureEnd(lines: Line[], start: number) {
-  let end = start + 1;
-  for (; end < lines.length; end++) {
-    const last = lines[end - 1], line = lines[end];
-    if (line.y < last.y - last.height || separated(last, line) || CAPTION.test(line.text)) break;
-    // A short final caption line can sit wholly inside the left column
-    // even when the label and the preceding lines span the page.
-    if (line.column !== lines[start].column && !endsMidSentence(last.text) &&
-        line.y - last.y > last.height * 1.5) break;
-  }
-  return endsMidSentence(lines[end - 1].text) ? start : end;
-}
-
-// Keep floats on their own physical page. A figure before an unfinished
-// paragraph is safe to move only if that paragraph begins here too.
-function placeCaptions(lines: Line[], previous?: ReadingLine, next?: Line) {
-  if (!lines.length) return;
-  const unfinished = previous && previous.page + 1 === lines[0].page && endsMidSentence(previous.text);
-  if (next && /^[a-z]{2}/u.test(next.text)) {
-    let caption = lines.length - 1;
-    while (caption > 0 && !FIGURE.test(lines[caption].text)) caption--;
-    // The illustration can be a single object placeholder before its
-    // caption. Measure the gap to the nearest actual text.
-    const figure = lines[caption - 1]?.text === '\ufffc' ? caption - 1 : caption;
-    if (figure > 0 && separated(lines[figure - 1], lines[caption]) &&
-        endsMidSentence(lines[figure - 1].text) && figureEnd(lines, caption) === lines.length) {
-      let start = figure - 1;
-      while (start) {
-        const a = lines[start - 1], b = lines[start];
-        if (separated(a, b) || a.column !== b.column || (!endsMidSentence(a.text) && b.x - a.x > b.height * 0.6)) break;
-        start--;
-      }
-      const startsHere = start ? separated(lines[start - 1], lines[start]) || !endsMidSentence(lines[start - 1].text) : !unfinished;
-      if (startsHere && /^[A-Z][a-z]/u.test(lines[start].text) &&
-          !lines.slice(start, figure).some(line => CAPTION.test(line.text))) {
-        const group = lines.splice(figure);
-        lines.splice(start, 0, ...group);
-        return;
-      }
-    }
-  }
-  if (!unfinished) return;
-  // A caption at the top of the next page can occupy several tightly
-  // spaced lines before a gap and a return to lowercase body text.
-  const label = lines[0].text === '\ufffc' ? 1 : 0;
-  if (!lines[label]) return;
-  const figure = FIGURE.test(lines[label].text);
-  const first = figure ? figureEnd(lines, label) : lines.findIndex(line => !/^table\s*\d/iu.test(line.text));
-  if (first <= 0 || first >= lines.length || !continuesSentence(lines[first].text)) return;
-  if (figure && (previous.role !== 'paragraph' || !/^[a-z]{2}/u.test(lines[first].text))) return;
-  let end = first;
-  while (end < lines.length && endsMidSentence(lines[end].text)) {
-    if (figure && lines[end + 1] && separated(lines[end], lines[end + 1])) break;
-    end++;
-  }
-  if (end < lines.length) {
-    const group = lines.splice(0, first);
-    lines.splice(end + 1 - first, 0, ...group);
-  }
-}
-
 // Retain the earlier spelling for position verification only. The runs
 // already account for omissions, inserted spaces and line-break hyphens.
 function retainPdfKitSpelling(layout: PdfLayout) {
@@ -572,20 +500,23 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
     return { titles, body: readingHeight, filterHeight: body, ordered };
   }
   let previous: ReadingLine | undefined;
-  let pending = prepare(0);
   for (const [page, data] of source.pages.entries()) {
-    const current = pending;
-    pending = prepare(page + 1);
+    const current = prepare(page);
     if (!current) continue;
     const { titles, body, ordered } = current;
     const margins = bodyMargins(ordered, body);
-    placeCaptions(ordered, previous, pending?.ordered[0]);
     const numbered = numberedHeadings(ordered, titles);
     const items = bodyFragments(ordered, body);
     const destinations: Destination[] = [];
     let nextTitleLine: Line | undefined;
     for (const [index, original] of ordered.entries()) {
       const following = ordered[index + 1];
+      // An isolated figure label can end a bibliography even though
+      // neither the label nor the description contributes spoken text.
+      if (original.diagramCaption || original.tableText || original.captionAfter !== undefined) {
+        inBibliography(original, false, following);
+        continue;
+      }
       const item = items.get(original);
       const line = item ? { ...original, column: item, height: body } :
         proseBounds(original, previous?.page === page ? previous : undefined, following, body, spellings, data);

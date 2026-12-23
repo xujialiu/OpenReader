@@ -16,7 +16,7 @@ function paper(rows: Row[], width = 600) {
   return { outline: [], pages: [page] };
 }
 
-function checkOrders(rows: Row[], order: number[], width?: number) {
+function checkOrders(rows: Row[], order: number[], width?: number, silent: number[] = []) {
   const source = paper(rows, width);
   const expected = order.map(i => {
     const { start, end } = source.pages[0].lines[i];
@@ -24,7 +24,7 @@ function checkOrders(rows: Row[], order: number[], width?: number) {
   });
   const layout = buildPdfLayout(source);
   const reading = layout.blocks.flatMap(({ text }, block) => pdfRanges(layout, block, 0, text.length));
-  expect(reading).toEqual(expected);
+  expect(reading).toEqual(expected.filter((_, i) => !silent.includes(order[i])));
   expect(selectionOrder(source)[0]).toEqual(expected);
   for (const [block, runs] of layout.runs.entries()) {
     for (const { page, start, end, offset } of runs) {
@@ -71,14 +71,14 @@ describe('Adjacent figure captions (#667)', () => {
       ['The walk began.', 48, 390, 252], ['At last.', 312, 390, 252],
       ['We continued.', 48, 402, 252], ['We arrived.', 312, 402, 252],
     ];
-    checkOrders(rows, [0, 3, 1, 4, 2, 5, 6, 7, 9, 8, 10], 612);
+    checkOrders(rows, [0, 3, 1, 4, 2, 5, 6, 7, 9, 8, 10], 612, [0, 1, 2, 3, 4, 5, 6]);
   });
 
   it('retains ordinary columns when one figure is mentioned beside another', () => {
     checkOrders([
       ['Fig. 1. The first view.', 48, 308, 252], ['Fig. 2. The second view.', 312, 308, 252],
       ['Earlier conditions.', 48, 320, 252], ['Later conditions.', 312, 320, 252],
-    ], [0, 2, 1, 3], 612);
+    ], [0, 2, 1, 3], 612, [0, 1]);
   });
 });
 
@@ -161,16 +161,16 @@ describe('Column changes below floats and abstracts (#655)', () => {
       ['West.', 50, 90, 60], ['Eastern boundary.', 289, 90, 102],
       ['Figure 2. A panorama.', 40, 180, 520],
       ...body,
-    ], [0, 1, 2, 3, 5, 7, 4, 6, 8]);
+    ], [0, 1, 2, 3, 5, 7, 4, 6, 8], 600, [2]);
   });
 
   it('finishes a side caption before even a short pair of columns below the figure', () => {
     checkOrders([
       ['North.', 40, 70, 22],
-      ['Figure 1. The view.', 390, 100, 132], ['The trees.', 390, 112, 132],
-      ['A distant path.', 390, 124, 132], ['The sky.', 390, 136, 132],
+      ['Figure 1. The view of', 390, 100, 132], ['the trees and', 390, 112, 132],
+      ['a distant path under', 390, 124, 132], ['the sky.', 390, 136, 132],
       ...body,
-    ], [0, 1, 2, 3, 4, 5, 7, 9, 6, 8, 10]);
+    ], [0, 1, 2, 3, 4, 5, 7, 9, 6, 8, 10], 600, [1, 2, 3, 4]);
   });
 
   it('continues down each column across a paragraph gap with unchanged margins', () => {

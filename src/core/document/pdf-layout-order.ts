@@ -34,6 +34,9 @@ export interface Line extends PdfLine {
   text: string;
   byline?: boolean;
   diagramCaption?: boolean;
+  tableText?: boolean;
+  /** Physical labels belonging to the panels described by this caption. */
+  panelLabels?: Line[];
   /** Source start of the caption line immediately above this continuation. */
   captionAfter?: number;
   marginHeading?: number;
@@ -392,7 +395,10 @@ function orderColumns(lines: Line[], width: number, table?: Set<Line>): Line[] {
     if (!strip) continue;
     sections.push(orderSections(lines.slice(start, i), width, table));
     for (const [j, column] of strip.columns.entries()) {
-      for (const part of column) part.column = j === 0 ? 'left' : j === strip.columns.length - 1 ? 'right' : 'middle';
+      for (const part of column) {
+        part.column = j === 0 ? 'left' : j === strip.columns.length - 1 ? 'right' : 'middle';
+        if (line.diagramCaption) part.diagramCaption = true;
+      }
       sections.push(column);
     }
     start = strip.end;

@@ -99,6 +99,11 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- **Locate the active Metro output before reusing an HX check (#734).** A refreshed Metro job kept its original log path. A copied check looked for an earlier Document title in a different directory and missed the fresh import. Check the listener PID, its stdout path and the staged title before reading the new output.
+
+- **Check for fresh HX output after a PDF page change (#734).** A single read 800 ms after `say` found no status. The same Metro byte offset later yielded `playing=false` and `known=198`. Save the offset before sending the command and poll the new lines up to a deadline.
+- **Check the Settings version separately from the navigation gesture (#734).** Both MCP and AXe reported a touch while the tree still showed Library. For version verification, send `{"do":"go","route":"Settings"}` with `hx.cjs` and read the visible version from a fresh tree. This only checks the version.
+
 - **Confirm the receiving screen before capturing a handoff (#733).** A screenshot taken just after a successful tap or URL event can still show the previous screen. Check for the PDF in Preview, OpenReader in the Share sheet and the expected alert title before saving each capture. After import, compare the stored PDF with the input and count matching Library entries by Document Id.
 
 - **An EPUB handed to OpenReader can stop in the Library (#729).** Wait for the imported row and open it before looking for Choose a Voice. In the iPad capture, Vision returned the second line’s centre for a word on the first. The resulting selection was “wife.” rather than “acknowledged”. Verify the selected word, adjust the touch on the visible line and check for Copy result before capturing.

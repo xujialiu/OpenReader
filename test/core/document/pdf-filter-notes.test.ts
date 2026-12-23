@@ -49,15 +49,16 @@ describe('PDF notes and numbered prose (#660)', () => {
     expect(pdfHit(layout, 0, p.text.indexOf('separate'))).toBeNull();
   });
 
-  it('keeps the rest of a caption when a number begins a separate range on its baseline', () => {
+  it('skips the rest of a caption when a number begins a separate range on its baseline', () => {
     const p = page(
       ['Results', 120], ['Here are our findings.', 140], ['We ran the study twice.', 220],
       ['Figure 1. The number of', 690, 45, 220, 10],
       ['visitors (n =', 703, 45, 70, 10], ['203) who chose blue.', 703, 118, 120, 10],
     );
     const layout = buildPdfLayout({ pages: [p], outline: [] });
-    expect(layout.blocks.at(-1)?.text).toBe('Figure 1. The number of visitors (n = 203) who chose blue.');
-    expect(pdfHit(layout, 0, p.text.indexOf('203'))).not.toBeNull();
+    expect(layout.blocks.at(-1)?.text).toBe('We ran the study twice.');
+    expect(pdfHit(layout, 0, p.text.indexOf('203'))).toBeNull();
+    expect(selectionOrder(layout.source)[0]).toHaveLength(p.lines.length);
   });
 
   it('keeps wrapped amounts, dates and units with their numbered item', () => {

@@ -165,15 +165,15 @@ describe('A word ending that resembles a table caption (#712)', () => {
     expect(pdfPlan(layout, pdfRanges).chapters[0].texts.at(-1)).toBe('We counted the samples (vegetable 1, fruit 2).');
   });
 
-  it('keeps an independent table caption', () => {
+  it('skips an independent table caption', () => {
     const data = page([
       ['Each vegetable has a number.', 120, 400, 213],
       ['We counted the samples (vege-', 120, 412, 213],
       ['Table 1. Crops.', 120, 424, 213],
     ]);
-    expect(buildPdfLayout({ pages: [data], outline: [] }).blocks.at(-1)).toMatchObject({
-      text: 'Table 1. Crops.', role: 'other',
-    });
+    const layout = buildPdfLayout({ pages: [data], outline: [] });
+    expect(pdfHit(layout, 0, data.lines[2].start)).toBeNull();
+    expect(layout.blocks.at(-1)?.text).toContain('(vege-');
   });
 });
 

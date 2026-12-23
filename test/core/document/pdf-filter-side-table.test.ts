@@ -39,11 +39,11 @@ it('keeps indented side-table entries and their attached source in selection onl
   const source = { pages: [p, sample(2).p], outline: [] };
   const layout = buildPdfLayout(source);
   const order = selectionOrder(source)[0];
-  for (const line of p.lines.slice(first, -1)) {
+  for (const line of p.lines.slice(first - 2, -1)) {
     expect(pdfHit(layout, 0, line.start), p.text.slice(line.start, line.end)).toBeNull();
     expect(order.some(r => r.start === line.start)).toBe(true);
   }
-  for (const line of [...p.lines.slice(0, first), p.lines.at(-1)!]) {
+  for (const line of [...p.lines.slice(0, first - 2), p.lines.at(-1)!]) {
     expect(pdfHit(layout, 0, line.start)).not.toBeNull();
   }
 });

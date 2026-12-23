@@ -65,7 +65,7 @@ describe('PDF Reading order (#624)', () => {
     });
     expect(narration(layout).map(u => u.text)).toEqual([
       'Paper title', 'The first sentence starts here and finishes in the other column.',
-      'A second sentence.', 'Figure 1.', 'Both groups improved.', 'Left first.', 'Right last.',
+      'A second sentence.', 'Left first.', 'Right last.',
     ]);
     const { spans } = narration(layout)[1];
     expect(spans).toHaveLength(1);
@@ -226,7 +226,7 @@ describe('PDF text regions (#628, #638)', () => {
     );
     const layout = read(p);
     expect(narration(layout).map(u => u.text).join(' ')).toBe(
-      'Background. We counted the participants before the meeting. A separate note about methods. Figure 1. The map.',
+      'Background. We counted the participants before the meeting. A separate note about methods.',
     );
     expect(pdfHit(layout, 0, p.text.indexOf('University'))).toBeNull();
     expect(selectionText(layout.source, selectionOrder(layout.source)[0])).toContain('University of Example');
@@ -257,7 +257,7 @@ describe('PDF text regions (#628, #638)', () => {
       ['The difference was 1.2 ± 0.5 mm in 2024.', 122, 50, 490, 10],
     );
     const layout = read(p);
-    expect(layout.blocks.map(b => b.text).join(' ')).toBe('Table 2. Longitudinal changes The difference was 1.2 ± 0.5 mm in 2024.');
+    expect(layout.blocks.map(b => b.text).join(' ')).toBe('The difference was 1.2 ± 0.5 mm in 2024.');
     expect(selectionText(layout.source, selectionOrder(layout.source)[0])).toContain('0.654\nSouthern sector\n24.68');
     checkMapping(layout);
   });
@@ -271,7 +271,7 @@ describe('PDF text regions (#628, #638)', () => {
       ['The next section.', 141],
     );
     const layout = read(p);
-    expect(layout.blocks.map(b => b.text).join(' ')).toBe('Table 2. Outcomes The next section.');
+    expect(layout.blocks.map(b => b.text).join(' ')).toBe('The next section.');
     expect(selectionText(layout.source, selectionOrder(layout.source)[0])).toContain('Late\n3 (11)\n0 (0)');
     checkMapping(layout);
   });
@@ -289,8 +289,9 @@ describe('PDF text regions (#628, #638)', () => {
     const layout = read(p);
     const text = layout.blocks.map(b => b.text).join(' ');
     expect(text).not.toMatch(/Group [AB]|±|First site/);
-    expect(text).toContain('Table 1. Comparison of outcomes in the two groups.');
-    for (const phrase of ['the two groups.', 'We used', 'the earlier', 'method to estimate', 'outcomes for 15 patients.', 'Both groups improved.']) {
+    expect(text).not.toContain('Table 1.');
+    expect(text).not.toContain('the two groups.');
+    for (const phrase of ['We used', 'the earlier', 'method to estimate', 'outcomes for 15 patients.', 'Both groups improved.']) {
       expect(text).toContain(phrase);
     }
     expect(selectionText(layout.source, selectionOrder(layout.source)[0])).toContain('Group B 4.3');
@@ -317,7 +318,7 @@ describe('PDF text regions (#628, #638)', () => {
       ['Both locations were sampled twice.', 180, 60, 350, 11],
     );
     const layout = read(p);
-    expect(layout.blocks.map(b => b.text).join(' ')).toBe('Table 3. A comparison of four tests Both locations were sampled twice.');
+    expect(layout.blocks.map(b => b.text).join(' ')).toBe('Both locations were sampled twice.');
     expect(selectionText(layout.source, selectionOrder(layout.source)[0])).toContain('Other checks may be needed\nCI=');
     checkMapping(layout);
   });
@@ -339,7 +340,7 @@ describe('PDF text regions (#628, #638)', () => {
     checkMapping(layout);
   });
 
-  it('filters data in a side table without losing simultaneous prose, its caption or selection', () => {
+  it('filters data in a side table without losing simultaneous prose or selection', () => {
     const p = page(
       ['The trial used', 104, 45, 235, 10], ['Table 1. Baseline data.', 104, 310, 217, 9],
       ['5 mg. There were', 116, 45, 235, 10], ['Variable', 116, 310, 45, 8], ['Group A', 116, 419, 31, 8], ['Group B', 116, 510, 39, 8],
@@ -349,7 +350,7 @@ describe('PDF text regions (#628, #638)', () => {
     );
     const layout = read(p);
     expect(narration(layout).map(u => u.text).join(' ')).toBe(
-      'The trial used 5 mg. There were 12 children in the first arm. Table 1. Baseline data. Methods. Data were checked.',
+      'The trial used 5 mg. There were 12 children in the first arm. Methods. Data were checked.',
     );
     const selected = selectionText(layout.source, selectionOrder(layout.source)[0]);
     expect(selected).toContain('first arm.\nTable 1. Baseline data.\nVariable\nGroup A\nGroup B\nAge\n7.4 (1.8)\n8.0 (2.1)');
@@ -357,7 +358,7 @@ describe('PDF text regions (#628, #638)', () => {
     checkMapping(layout);
   });
 
-  it('preserves every wrapped caption line and stops a grid before the prose beneath it', () => {
+  it('preserves every wrapped caption line in selection and resumes at the prose beneath it', () => {
     const p = page(
       ['Table 1', 56, 38, 28, 6],
       ['Description of our', 64, 38, 520, 7], ['study participants.', 73, 38, 84, 6],
@@ -368,7 +369,7 @@ describe('PDF text regions (#628, #638)', () => {
     );
     const layout = read(p);
     expect(narration(layout).map(u => u.text).join(' ')).toBe(
-      'Table 1 Description of our study participants. All 30 participants remained.',
+      'All 30 participants remained.',
     );
     expect(selectionText(layout.source, selectionOrder(layout.source)[0])).toContain('participants.\nSite\nSample\nCount');
     checkMapping(layout);
@@ -411,11 +412,11 @@ describe('PDF text regions (#628, #638)', () => {
       ['Third left.', 168, 40, 164, 10], ['again.', 168, 216, 164, 10], ['with us.', 168, 392, 164, 10],
     );
     expect(narration(read(p)).map(u => u.text).join(' ')).toBe(
-      'First left. Second left. Third left. Table 1—Categories After the table we checked the data again. Three independent reviewers agreed with us.',
+      'First left. Second left. Third left. After the table we checked the data again. Three independent reviewers agreed with us.',
     );
   });
 
-  it('keeps the label and caption of a sideways grid beside normal text', () => {
+  it('skips the label and caption of a sideways grid beside normal text', () => {
     const p = page(
       ['The results remained', 110, 45, 242, 10], ['stable for 12 weeks.', 122, 45, 242, 10],
       ['Table 2.', 642, 313, 9, 40], ['Group outcomes.', 215, 313, 9, 412],
@@ -425,7 +426,7 @@ describe('PDF text regions (#628, #638)', () => {
     );
     const layout = read(p);
     expect(narration(layout).map(u => u.text).join(' ')).toBe(
-      'The results remained stable for 12 weeks. Table 2. Group outcomes. Outside label.',
+      'The results remained stable for 12 weeks. Outside label.',
     );
     expect(selectionText(layout.source, selectionOrder(layout.source)[0])).toContain('Group A\n1.4 (1.3–1.5)\nGroup B');
     checkMapping(layout);
@@ -563,7 +564,7 @@ describe('Journal PDF Reading (#626)', () => {
       ['Table 1. Main characteristics.', 96, 159, 364, 10],
       ['The study involved 30 adults.', 130, 159, 357, 10],
     );
-    expect(narration(read(p)).map(u => u.text).join(' ')).toBe('Table 1. Main characteristics. The study involved 30 adults.');
+    expect(narration(read(p)).map(u => u.text).join(' ')).toBe('The study involved 30 adults.');
   });
 
   it('resumes at separate figure plates after a reference list (#634)', () => {
@@ -571,8 +572,10 @@ describe('Journal PDF Reading (#626)', () => {
       page(['References', 180], ['1. A study.', 211]),
       page(['2. Another paper.', 200]),
       page(['Figure 1.', 490], ['A view of the subject.', 505]),
+      page(['Our account continues.', 120]),
     );
-    expect(narration(layout).map(u => u.text).join(' ')).toBe('Figure 1. A view of the subject.');
+    expect(narration(layout).map(u => u.text)).toEqual(['Our account continues.']);
+    expect(selectionOrder(layout.source)[2]).toHaveLength(2);
   });
 
   it('keeps a short line with a distorted left edge in the right column (#635)', () => {
@@ -598,7 +601,7 @@ describe('Journal PDF Reading (#626)', () => {
     const left = '左边第一段。左边第二段。左边第三段。左边结束。';
     const right = '右边第一段。右边介绍图表。';
     const rest = '图 工作流程右边继续。右边结束。';
-    expect(layout.blocks.map(b => b.text).join('')).toBe(left + right + rest);
+    expect(layout.blocks.map(b => b.text).join('')).toBe(left + right + '右边继续。右边结束。');
     const selected = selectionOrder(layout.source)[0];
     expect(selectionText(layout.source, selected).replaceAll('\n', '')).toBe(
       left + right + '出发甲组乙组丙组分支甲分支乙分支丙终点' + rest,
@@ -612,7 +615,8 @@ describe('Journal PDF Reading (#626)', () => {
       ['文中提到图。', 245, 48, 240, 18], ['短句。', 260, 48, 36, 7], ['另一句。', 274, 48, 40, 7],
       ['图 2 实例', 290, 48, 72, 12],
     ));
-    expect(layout.blocks.map(b => b.text).join('')).toContain('短句。另一句。图 2 实例');
+    expect(layout.blocks.map(b => b.text).join('')).toContain('短句。另一句。');
+    expect(narration(layout).map(u => u.text).join('')).not.toContain('图 2 实例');
   });
 
   it('keeps the central gutter when right-column prose narrows beside a figure (#635)', () => {
@@ -628,7 +632,7 @@ describe('Journal PDF Reading (#626)', () => {
     const layout = read(p);
     const expected = '左栏开头。左栏继续。左栏说明。左栏后段。图 2 图注右栏开头。右栏继续。右栏说明。右栏突出。' +
       '图旁第一行。图旁第二行。图旁第三行。图旁第四行。图旁第五行。';
-    expect(layout.blocks.map(b => b.text).join('')).toBe(expected);
+    expect(layout.blocks.map(b => b.text).join('')).toBe(expected.replace('图 2 图注', ''));
     expect(selectionText(layout.source, selectionOrder(layout.source)[0]).replaceAll('\n', '')).toBe(expected);
   });
 
@@ -656,7 +660,7 @@ describe('Journal PDF Reading (#626)', () => {
     );
     const layout = read(p);
     const prose = '左一。左二。左三。左四。左五。左六。右一。右二。右三。表 判别标准';
-    expect(layout.blocks.map(b => b.text).join('').startsWith(prose)).toBe(true);
+    expect(layout.blocks.map(b => b.text).join('')).toBe(prose.replace('表 判别标准', ''));
     expect(selectionText(layout.source, selectionOrder(layout.source)[0]).replaceAll('\n', '')).toBe(
       prose + '类型说明一级甲类。二级乙类。',
     );
@@ -729,7 +733,7 @@ describe('Journal PDF Reading (#626)', () => {
     checkMapping(layout);
   });
 
-  it('keeps a leading caption and skips a variable grid without interrupting the page continuation', () => {
+  it('skips a leading caption and a variable grid without interrupting the page continuation', () => {
     const p = page(
       ['Table 1. Outcomes.', 55, 48, 306, 8],
       ['Control', 76, 200, 65, 10], ['Treatment', 76, 350, 90, 10], ['P values', 76, 480, 40, 10],
@@ -747,7 +751,7 @@ describe('Journal PDF Reading (#626)', () => {
     );
     const layout = read(page(['The differences were 9.8 µm', 712]), p);
     expect(narration(layout).map(u => u.text).join(' ')).toBe(
-      'The differences were 9.8 µm and 3.6 µm, respectively. Table 1. Outcomes. Other results follow here. We counted 12 people in 2024. They received 5 mg.',
+      'The differences were 9.8 µm and 3.6 µm, respectively. Other results follow here. We counted 12 people in 2024. They received 5 mg.',
     );
     expect(pdfHit(layout, 1, p.text.indexOf('Model 1'))).toBeNull();
     expect(selectionText(layout.source, selectionOrder(layout.source)[1])).toContain('Model 1\n7.5 (1.2)\n8 (1.5)\n<0.001\nOther measures');
@@ -833,17 +837,17 @@ describe('PDF speech exclusions (#624)', () => {
     );
     const layout = read(paper, page(['in 12 patients.', 103], ['12 patients agreed.', 723]));
     expect(layout.blocks.map(b => b.text)).toEqual([
-      'Stable results were seen.', 'Figure 3. The treatment arms.',
+      'Stable results were seen.',
       'This finding was replicated in 12 patients.', '12 patients agreed.',
     ]);
     expect(layout.source.pages[0].text).toContain('An explanation');
     expect(pdfHit(layout, 0, paper.text.indexOf('explanation'))).toBeNull();
     expect(pdfHit(layout, 0, paper.text.indexOf('smaller'))).toBeNull();
-    expect(pdfHit(layout, 1, 0)?.block).toBe(2);
+    expect(pdfHit(layout, 1, 0)?.block).toBe(1);
     checkMapping(layout);
   });
 
-  it('reads table and figure captions, skipping numerical grids and displayed equations only', () => {
+  it('skips table and figure captions, numerical grids and displayed equations', () => {
     const paper = page(
       ['Table 1. Group scores', 126],
       ['Group', 154, 48, 80], ['Mean', 154, 214, 42], ['SD', 154, 390, 24],
@@ -857,7 +861,6 @@ describe('PDF speech exclusions (#624)', () => {
     );
     const layout = read(paper);
     expect(layout.blocks.map(b => b.text)).toEqual([
-      'Table 1. Group scores', 'Figure 2. A comparison',
       'The authors use E = mc² here.', 'In 2024, 12 patients received 5 mg.',
     ]);
     expect(pdfHit(layout, 0, paper.text.indexOf('Mean'))).toBeNull();
@@ -881,11 +884,11 @@ describe('PDF speech exclusions (#624)', () => {
     );
     const layout = read(paper);
     expect(layout.blocks.map(b => b.text)).toEqual([
-      'Table 2. Participants', '12 patients received 5 mg.', 'Table 3. Sites', 'The sites differed.',
+      '12 patients received 5 mg.', 'The sites differed.',
     ]);
     expect(pdfHit(layout, 0, paper.text.indexOf('Paris'))).toBeNull();
     expect(pdfHit(layout, 0, paper.text.indexOf('12'))).toBeNull();
-    expect(pdfHit(layout, 0, paper.text.lastIndexOf('12'))).toEqual({ block: 1, offset: 0 });
+    expect(pdfHit(layout, 0, paper.text.lastIndexOf('12'))).toEqual({ block: 0, offset: 0 });
     checkMapping(layout);
   });
 

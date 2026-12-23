@@ -30,7 +30,7 @@ const beside: Row[] = [
 ];
 
 describe('Rotated PDF table boundaries (#666)', () => {
-  it('keeps the split title and adjacent prose while grouping words, counts and short cells', () => {
+  it('keeps adjacent prose while skipping a split title, counts and short cells', () => {
     const source = paper([
       ['Table 2', 62, 641, 9, 31], ['Station closures', 62, 410, 9, 200],
       ...grid, ...beside,
@@ -38,7 +38,8 @@ describe('Rotated PDF table boundaries (#666)', () => {
     const p = source.pages[0];
     const layout = buildPdfLayout(source);
     for (const [t] of grid) expect(pdfHit(layout, 0, p.text.indexOf(t + '\n'))).toBeNull();
-    for (const t of ['Table 2', 'Station closures', ...beside.map(r => r[0])]) {
+    for (const t of ['Table 2', 'Station closures']) expect(pdfHit(layout, 0, p.text.indexOf(t))).toBeNull();
+    for (const [t] of beside) {
       expect(pdfHit(layout, 0, p.text.indexOf(t))).not.toBeNull();
     }
     expect(selectionText(source, selectionOrder(source)[0])).toContain(
@@ -49,15 +50,15 @@ describe('Rotated PDF table boundaries (#666)', () => {
   it.each(['Table 3 – Weather', 'Table 3a – Stops', 'Table 3 (Continued)'])('groups a rotated grid below %s', caption => {
     const source = paper([[caption, 62, 520, 9, 152], ...grid, ...beside]);
     const layout = buildPdfLayout(source);
-    expect(layout.blocks.map(b => b.text).join(' ')).toContain(caption);
+    expect(layout.blocks.map(b => b.text).join(' ')).not.toContain(caption);
     expect(pdfHit(layout, 0, source.pages[0].text.indexOf('West'))).toBeNull();
   });
 
-  it('keeps a bottom caption after its grid in selection and retains it in Reading', () => {
+  it('keeps a bottom caption after its grid in selection only', () => {
     const source = paper([...grid, ['Table 4: Stops.', 190, 550, 9, 122], ...beside]);
     const layout = buildPdfLayout(source);
     const p = source.pages[0];
-    expect(pdfHit(layout, 0, p.text.indexOf('Table 4'))).not.toBeNull();
+    expect(pdfHit(layout, 0, p.text.indexOf('Table 4'))).toBeNull();
     expect(pdfHit(layout, 0, p.text.indexOf('Station'))).toBeNull();
     expect(selectionText(source, selectionOrder(source)[0])).toContain('East\nClosed\nTable 4: Stops.');
   });

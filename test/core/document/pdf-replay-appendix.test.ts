@@ -30,7 +30,7 @@ it('keeps adjacent appendix tables in their own rows before both captions (#723)
   const data = appendix(true);
   const layout = buildPdfLayout(data);
   const text = layout.blocks.map(b => b.text).join(' ');
-  expect(text).toBe('The team recorded two sets of observations. Table C.1: Terms from the waterfront survey. Table C.2: Terms from the waterfront survey.');
+  expect(text).toBe('The team recorded two sets of observations.');
   expect(pdfPlan(layout, pdfRanges).chapters[0].texts.join(' ')).toBe(text);
   expect(selectionOrder(data)[0].map(r => r.start)).toEqual(data.pages[0].lines.map(l => l.start));
   expect(pdfHit(layout, 0, data.pages[0].lines[3].start)).toBeNull();
@@ -78,12 +78,12 @@ it('keeps stacked appendix panels in physical rows between a wrapped caption and
   const p = source.pages[0];
   const layout = buildPdfLayout(source);
   const lines = p.text.trim().split('\n');
-  const expected = [...lines.slice(0, 2), ...lines.slice(-4)].join(' ');
+  const expected = lines.slice(-4).join(' ');
   expect(layout.blocks.map(b => b.text).join(' ')).toBe(expected);
   expect(pdfPlan(layout, pdfRanges).chapters[0].texts.join(' ')).toBe(expected);
   expect(selectionOrder(source)[0].map(r => r.start)).toEqual(p.lines.map(l => l.start));
   for (const [i, line] of p.lines.entries()) {
-    expect(!!pdfHit(layout, 0, line.start)).toBe(i < 2 || i >= p.lines.length - 4);
+    expect(!!pdfHit(layout, 0, line.start)).toBe(i >= p.lines.length - 4);
   }
 });
 

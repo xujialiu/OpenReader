@@ -198,9 +198,9 @@ describe('Oversized PDF prose lines (#645)', () => {
       ['Figure 5. The trail to a small vil-', 32, 240, 10, 367],
       ['lage.', 32, 27, 10, 379],
     ));
-    expect(layout.blocks.slice(-3).map(b => b.role)).toEqual(['heading', 'paragraph', 'other']);
-    expect(layout.blocks.at(-2)?.text).toContain('large forest before');
-    expect(layout.blocks.at(-1)?.text).toBe('Figure 5. The trail to a small village.');
+    expect(layout.blocks.slice(-2).map(b => b.role)).toEqual(['heading', 'paragraph']);
+    expect(layout.blocks.at(-1)?.text).toContain('large forest before');
+    expect(narration(layout).join(' ')).not.toContain('The trail');
     checkRanges(layout);
   });
 
@@ -213,7 +213,7 @@ describe('Oversized PDF prose lines (#645)', () => {
       page(['References'], ['1. North, J. A map.']),
       page(['Maps and charts', 32, 132, 10, 60], ['Figure 5. The road network.', 32, 174, 10, 86], ...prose, ...labels),
     );
-    expect(layout.blocks.some(b => b.text.includes('Figure 5. The road network.'))).toBe(true);
+    expect(narration(layout)).toContain('The routes shown include minor roads.');
     expect(layout.blocks.some(b => b.text.includes('North, J.'))).toBe(false);
   });
 });
@@ -394,11 +394,11 @@ describe('Floated PDF figures (#656)', () => {
     const layout = read(p, q);
     const full = 'Our boat passed a cluster of small green islands.';
     expect(layout.blocks.map(b => b.text)).toEqual([
-      full, 'FIGURE 2.5 The southern shore as seen from the water.', 'Next we found a pier.',
+      full, 'Next we found a pier.',
     ]);
     expect(narration(layout)[0]).toBe(full);
     expect(pdfHit(layout, 1, q.text.indexOf('small'))?.block).toBe(0);
-    expect(pdfHit(layout, 1, 0)?.block).toBe(1);
+    expect(pdfHit(layout, 1, 0)).toBeNull();
     const plan = pdfPlan(layout, pdfRanges);
     expect(plan.chapters[0].texts).toEqual([full]);
     expect(plan.chapters[1].texts).toEqual(narration(layout));
@@ -414,12 +414,11 @@ describe('Floated PDF figures (#656)', () => {
       ['the trees.', 32, 104, 11, 92],
       ['smoke away.', 32, 90, 11, 127],
     ));
-    expect(narration(layout)[0]).toBe('The wind carried the smoke away.');
-    expect(layout.blocks.at(-1)?.text).toBe('Figure 3. Two paths through the trees.');
+    expect(narration(layout)).toEqual(['The wind carried the smoke away.']);
     checkRanges(layout);
   });
 
-  it('leaves a trailing caption on the first page before the interrupted paragraph', () => {
+  it('skips a trailing caption without interrupting the last paragraph', () => {
     const p = page(
       ['We waited.', 32, 90, 10, 80],
       ['Clouds were gathering on the', 32, 240, 10, 106],
@@ -428,16 +427,16 @@ describe('Floated PDF figures (#656)', () => {
     );
     const layout = read(p, page(['rain in the distance.']));
     const full = 'Clouds were gathering on the horizon and we could see rain in the distance.';
-    expect(layout.blocks.map(b => b.text)).toEqual(['We waited.', 'Figure 3. The view from the pier.', full]);
+    expect(layout.blocks.map(b => b.text)).toEqual(['We waited.', full]);
     const plan = pdfPlan(layout, pdfRanges);
     expect(plan.chapters[0].texts).toEqual(narration(layout));
     expect(plan.chapters[1].texts).toEqual([full]);
-    expect(pdfHit(layout, 0, p.text.indexOf('Clouds'))?.block).toBe(2);
-    expect(pdfHit(layout, 1, 0)?.block).toBe(2);
+    expect(pdfHit(layout, 0, p.text.indexOf('Clouds'))?.block).toBe(1);
+    expect(pdfHit(layout, 1, 0)?.block).toBe(1);
     checkRanges(layout);
   });
 
-  it('leaves a figure followed by another paragraph before the page break in place', () => {
+  it('keeps the paragraph following a figure ahead of the next page', () => {
     const layout = read(page(
       ['The first report included', 32, 240, 10, 100],
       ['Figure 3. A route map.', 32, 136, 10, 164],
@@ -445,16 +444,16 @@ describe('Floated PDF figures (#656)', () => {
       ['lake beyond the hill.', 32, 130, 10, 217],
     ), page(['a separate note.']));
     expect(layout.blocks[0].text).toBe('The first report included');
-    expect(layout.blocks[1].text).toBe('Figure 3. A route map.');
+    expect(layout.blocks[1].text).toBe('The road continued to the lake beyond the hill.');
   });
 
-  it('does not move a figure after a full stop, a page gap or an ordinary reference', () => {
+  it('keeps prose after a caption across a full stop or page gap and retains ordinary references', () => {
     const p = page(
       ['Figure 4. A hidden bay.', 32, 140, 10, 150],
       ['a short line of prose.', 32, 160, 10, 185],
     );
     for (const layout of [read(page(['The tide rose.']), p), read(page(['The tide rose']), page(), p)]) {
-      expect(layout.blocks[1].text).toBe('Figure 4. A hidden bay.');
+      expect(layout.blocks.map(b => b.text)).toEqual([layout.source.pages[0].text, 'a short line of prose.']);
     }
     const layout = read(page(['We compared the boats in']), page(
       ['Figure 4 with those that were'],
@@ -523,7 +522,7 @@ describe('Physical PDF wraps (#663)', () => {
       ['The day continued', 32, 256, 10, 150],
       ['until dusk.', 32, 58, 10, 162],
     ));
-    expect(layout.blocks[1].text).toBe('Figure 8. A view of the road from the other side.');
+    expect(narration(layout)).toEqual(['Earlier text.', 'The day continued until dusk.']);
   });
 
   it('reads both parts of a line around an inline object and finishes its last word', () => {
@@ -546,4 +545,38 @@ describe('Physical PDF wraps (#663)', () => {
     const layout = read(page(['Previous text.'], ['An open line-'], ['introduction']));
     expect(layout.blocks.at(-1)).toMatchObject({ role: 'heading', text: 'introduction' });
   });
+});
+
+it('keeps a sentence together between two captioned plots on consecutive pages (#734)', () => {
+  const p = page(
+    ['A', 176, 6, 11, 105],
+    ['B', 176, 6, 11, 242],
+    ['C', 176, 6, 11, 352],
+    ['We came to a clearing.', 26, 120, 12, 360],
+    ['• The road was narrow', 26, 124, 12, 372],
+    ['and the bridge ahead', 38, 112, 12, 384],
+    ['Fig. 1.4 Crossings.', 170, 136, 10, 378],
+    ['(A) Old. (B) New. (C) Both.', 170, 128, 10, 388],
+  );
+  const q = page(
+    ['A', 42, 6, 11, 147], ['B', 177, 6, 11, 147],
+    ['Fig. 1.5 (A) Road. (B) Bridge.', 62, 154, 10, 168],
+    ['could barely be seen.', 26, 118, 12, 185],
+    ['We stopped.', 26, 89, 12, 220],
+  );
+  const layout = read(p, q);
+  const full = '• The road was narrow and the bridge ahead could barely be seen.';
+  expect(narration(layout)).toContain(full);
+  const plan = pdfPlan(layout, pdfRanges);
+  for (const chapter of plan.chapters) expect(chapter.texts).toContain(full);
+  expect(pdfHit(layout, 0, p.text.indexOf('bridge'))?.block).toBe(pdfHit(layout, 1, q.text.indexOf('could'))?.block);
+  for (const [index, sheet] of [p, q].entries()) {
+    const ranges = selectionOrder(layout.source)[index];
+    expect(ranges).toHaveLength(sheet.lines.length);
+    for (const l of sheet.lines.filter(l => l.width === 6)) expect(pdfHit(layout, index, l.start)).toBeNull();
+    expect(pdfHit(layout, index, sheet.text.indexOf('Fig.'))).toBeNull();
+  }
+  expect(narration(layout)).toEqual(['We came to a clearing.', full, 'We stopped.']);
+  expect(plan.chapters.flatMap(c => c.texts)).toEqual(['We came to a clearing.', full, full, 'We stopped.']);
+  checkRanges(layout);
 });

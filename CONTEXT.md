@@ -51,7 +51,8 @@ _Avoid_: running text, main text
 
 **PDF Reading Order**:
 The sequence of passages a PDF offers for Reading and Download, including
-headings and captions. A sentence can continue in another column or on another page.
+headings and prose. Figures, tables and their captions are outside this order.
+A sentence can continue in another column or on another page.
 _Avoid_: Body Text, file order
 
 **PDF Selection Order**:

@@ -83,18 +83,21 @@ describe('Running matter in books (#642)', () => {
     ]);
   });
 
-  it('keeps unconfirmed rows, chapter headings, captions and isolated quantities', () => {
+  it('keeps unconfirmed rows, chapter headings and isolated quantities beside captions', () => {
     const pages = [1, 2, 3].map(n => page(n,
       ['Chapter ' + n, 36, 27, 120, 20], ['The sea.', 36, 120, 80],
       ['Figure 2. The bay.', 36, 510, 200], ['12', 315, 510, 15]));
     pages.push(page(4, ['A forecast / 2024', 35, 25, 150], ['Rain.', 35, 100, 90], ['24', 35, 510, 16]));
     const layout = buildPdfLayout({ pages, outline: [] });
     for (const [i, p] of pages.entries()) {
-      for (const l of p.lines) expect(pdfHit(layout, i, l.start)).not.toBeNull();
+      for (const l of p.lines) {
+        expect(pdfHit(layout, i, l.start) === null).toBe(p.text.startsWith('Figure', l.start));
+      }
+      expect(selectionOrder(layout.source)[i]).toHaveLength(p.lines.length);
     }
   });
 
-  it('keeps repeated continuations and short endings of bottom captions above a real footer', () => {
+  it('keeps wrapped bottom captions above a real footer in selection alone', () => {
     const pages = [1, 2].map(n => page(n,
       ['North', 36, 170, 135, 7], ['South', 220, 170, 135, 7],
       ['East', 36, 180, 135, 7], ['West', 220, 180, 135, 7],
@@ -109,9 +112,8 @@ describe('Running matter in books (#642)', () => {
     const plan = pdfPlan(layout, pdfRanges);
     for (const [i, p] of pages.entries()) {
       const caption = p.text.split('\n').slice(6, 9);
-      const block = pdfHit(layout, i, p.lines[6].start)!.block;
-      expect(layout.blocks[block].text).toBe(caption.join(' '));
-      expect(plan.chapters[i].texts.join(' ')).toContain(caption.join(' '));
+      for (const line of p.lines.slice(6, 9)) expect(pdfHit(layout, i, line.start)).toBeNull();
+      expect(plan.chapters[i].texts.join(' ')).not.toContain('Coastal measurements');
       expect(selectionText(source, selectionOrder(source)[i])).toMatch(caption.join('\n'));
       expect(pdfHit(layout, i, p.lines[9].start)).toBeNull();
       expect(selectionOrder(source)[i].some(r => r.start === p.lines[9].start)).toBe(false);
@@ -126,4 +128,21 @@ describe('Running matter in books (#642)', () => {
     const source = { pages, outline: [] };
     for (const order of selectionOrder(source)) expect(order).toHaveLength(1);
   });
+});
+
+it('keeps repeated sentence tails just above a shared footer in opposite columns (#735)', () => {
+  const tail = 'under the old bridge.';
+  const pages = [36, 215].map((x, i) => page(i + 1,
+    ['We crossed the river and walked', x, 529 + 8 * i, 152, 10],
+    ['Another column.', 250 - x, 535 + 8 * i, 110, 10],
+    [tail, x + 11, 539 + 8 * i, 111, 10],
+    [tail, x, 575, 108, 9],
+  ));
+  const layout = buildPdfLayout({ pages, outline: [] });
+  for (const [i, p] of pages.entries()) {
+    expect(pdfHit(layout, i, p.lines[2].start)).not.toBeNull();
+    expect(pdfHit(layout, i, p.lines[3].start)).toBeNull();
+    expect(selectionOrder(layout.source)[i].map(l => l.start)).toContain(p.lines[2].start);
+    expect(selectionOrder(layout.source)[i].map(l => l.start)).not.toContain(p.lines[3].start);
+  }
 });

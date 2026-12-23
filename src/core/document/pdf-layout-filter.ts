@@ -3,7 +3,7 @@ import { endsMidSentence } from '../segmenter/rejoin';
 import type { PdfLine, PdfPage, PdfRange, PdfRun, PdfSource } from './pdf';
 import { type Line, middle, pageLines, readingOrder } from './pdf-layout-order';
 import {
-  authorNotes, CAPTION, markWideTables, sideDiagrams, sidewaysTables, tableLabel, tableRegions,
+  authorNotes, CAPTION, markFigures, markTableText, markWideTables, sideDiagrams, sidewaysTables, tableLabel, tableRegions,
 } from './pdf-layout-regions';
 
 export { CAPTION };
@@ -239,12 +239,30 @@ export function separateMargins(source: PdfSource) {
   function content(page: number, outside?: PdfRange[]) {
     const data = source.pages[page];
     const titles = new Set(outlines[page].values());
-    const visible = pageLines(data, page, titles).filter((line, i, all) => {
+    const lines = pageLines(data, page, titles);
+    // A panel letter near the bottom can recur on many unrelated plates.
+    const panels = markFigures(lines, data.width);
+    markTableText(lines, data.width);
+    const visible = lines.filter((line, i, all) => {
+      if (panels.has(line)) return false;
+      if (line.diagramCaption) return true;
       if (i && margin(line, data) === 'bottom' && continuesCaption(all[i - 1], line, data)) {
         line.captionAfter = all[i - 1].start;
         return true;
       }
-      if (!inMargin(line, data, titles)) return true;
+      if (line.tableText || !inMargin(line, data, titles)) return true;
+      // A repeated ending can complete the same sentence on two pages.
+      // Find its own column even if the next column shares this baseline.
+      if (margin(line, data) === 'bottom' && /^\p{Ll}/u.test(line.text) && line.width > line.height * 6) {
+        for (let j = i - 1; j >= 0; j--) {
+          const prior = all[j], h = line.height, dy = middle(line) - middle(prior);
+          if (dy > h * 1.45) break;
+          if (dy < h * 0.8 || Math.abs(line.x - prior.x) > h * 1.5) continue;
+          if (!prior.diagramCaption && !panels.has(prior) && prior.width >= line.width &&
+              Math.abs(prior.height - h) < h * 0.1 && endsMidSentence(prior.text)) return true;
+          break;
+        }
+      }
       outside?.push({ page, start: line.start, end: line.end });
       return false;
     });
@@ -432,12 +450,14 @@ function physicalRows(lines: Line[]): Line[][] {
 }
 
 /** Keep the cells of a confirmed table beside its caption in selection.
- * Reading visits the same anchor and retains only the caption. */
+ * The anchor and its description also stay outside Reading. */
 export function orderedLines(lines: Line[], page: PdfPage, selection = false): Line[] {
   const inserts = new Map<Line, Line[]>();
   const before = new Map<Line, Line[]>();
   const grouped = new Set<Line>();
   for (const { anchor, cells, description } of sidewaysTables(lines)) {
+    anchor.tableText = true;
+    for (const line of description) line.tableText = true;
     for (const line of [...cells, ...description]) grouped.add(line);
     const below = cells[0].x < anchor.x;
     if (selection && below) before.set(anchor, cells);
@@ -460,6 +480,8 @@ export function orderedLines(lines: Line[], page: PdfPage, selection = false): L
   }
   if (diagrams.size) rows = physicalRows(horizontal.filter(l => !grouped.has(l)));
   for (const { anchor, cells, description, above } of tableRegions(rows, page.width)) {
+    anchor.tableText = true;
+    for (const line of description) line.tableText = true;
     for (const cell of [...description, ...cells]) grouped.add(cell);
     if (selection && above) before.set(anchor, cells);
     else inserts.set(anchor, selection ? [...description, ...cells] : description);
@@ -473,6 +495,11 @@ export function orderedLines(lines: Line[], page: PdfPage, selection = false): L
   }
   const retained = selection ? rows.flat() : withoutTablesAndEquations(rows, lines);
   const ordered = readingOrder(retained.filter(line => !grouped.has(line)), page.width, table);
+  if (selection) {
+    for (const line of ordered) {
+      if (line.panelLabels) before.set(line, [...line.panelLabels, ...(before.get(line) ?? [])]);
+    }
+  }
   if (!inserts.size && !before.size) return ordered;
   return ordered.flatMap(line => [...(before.get(line) ?? []), line, ...(inserts.get(line) ?? [])]);
 }

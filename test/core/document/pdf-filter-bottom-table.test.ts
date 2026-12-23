@@ -41,15 +41,15 @@ it('keeps a variable grid above its caption silent and selectable in rows (#671)
   for (const [i, p] of source.pages.entries()) {
     const selected = selectionText(source, selectionOrder(source)[i]);
     expect(selected).toContain('No.\nAmount\nShare\nFirst half\nObservations\n67\n–\nSpring\n2.5 ± 1.2\nSummer\n0.5');
-    for (const line of p.lines.slice(1, -3)) expect(pdfHit(layout, i, line.start)).toBeNull();
-    for (const line of p.lines.slice(-3)) expect(pdfHit(layout, i, line.start)).not.toBeNull();
+    for (const line of p.lines.slice(1, -1)) expect(pdfHit(layout, i, line.start)).toBeNull();
+    for (const line of p.lines.slice(-1)) expect(pdfHit(layout, i, line.start)).not.toBeNull();
   }
 });
 
 it('requires a recurring measurement column before excluding the preceding text (#671)', () => {
   const p = page(1, false);
   const layout = buildPdfLayout({ pages: [p], outline: [] });
-  for (const t of ['Autumn', 'Winter', 'Seasonal changes.', '12 noon']) {
+  for (const t of ['Autumn', 'Winter', '12 noon']) {
     expect(pdfHit(layout, 0, p.text.indexOf(t))).not.toBeNull();
   }
 });

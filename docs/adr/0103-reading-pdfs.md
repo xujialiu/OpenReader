@@ -50,7 +50,7 @@ A body line can end at x=300 pt with the next column starting at x=312 pt, while
 
 Claim a page offset once. PDFKit can repeat a suffix of a line or return adjacent ranges with one character in common. Take the longest range at each start and trim covered prefixes before deriving either order. Two equal quotations at distinct positions keep both locations.
 
-A narrow table and neighbouring prose can share a baseline. Test alignment inside the table's own band. Stop when ordinary text columns resume. Keep the caption in Reading and expand the cells in row order for selection. A compact author note needs a separate run in the same column, smaller type and both institutional and contact evidence. Small print alone remains readable.
+A narrow table and neighbouring prose can share a baseline. Test alignment inside the table's own band. Stop when ordinary text columns resume. Keep the caption and expand the cells in row order for selection. A compact author note needs a separate run in the same column, smaller type and both institutional and contact evidence. Small print alone remains readable.
 
 A second extractor's block is evidence about layout. It cannot supply a PDFKit offset by itself. Even a unique matching block can contain the quotation twice. The [alignment experiment](https://github.com/xujialiu/OpenReader/issues/636#issuecomment-7871342507) found unmatched or ambiguous fragments on most target pages. Keep the original ranges for speech, selection and export. Skip layout processing when the page has no text. Do not run OCR.
 
@@ -66,6 +66,18 @@ A table can span two columns of a three-column article. Bound it at the recurrin
 
 A PDFKit line on a two-column page measured 712 pt high. Selecting a single character still returned the full height. The horizontal advances survived. For a wide, unusually tall range, check points along both ends of the rectangle against the native line selection. Only move the range when several points identify the same original UTF-16 interval at one end with a clear advantage over the other. Estimate the line height from the typical horizontal advance. Keep ambiguous geometry and the page text unchanged.
 
-Repeated Han text margins in overlapping columns can outweigh a narrower continuation next to an illustration. A flow chart can extend into the gutter, with its caption starting to the left of the right column. Require multiple rows of small labels, accompanying prose and a caption to group the chart. Keep the labels in PDF Selection Order immediately before the caption and read the caption with its column. A wide table beside continuing prose can likewise reach across the gutter. Check the header and repeated cell margins before ordering its rows with the right column.
+Repeated Han text margins in overlapping columns can outweigh a narrower continuation next to an illustration. A flow chart can extend into the gutter, with its caption starting to the left of the right column. Require multiple rows of small labels, accompanying prose and a caption to group the chart. Keep the labels in PDF Selection Order immediately before the caption. A wide table beside continuing prose can likewise reach across the gutter. Check the header and repeated cell margins before ordering its rows with the right column.
 
 Geometry cannot correct a font mapping. A printed figure number 1 yielded a percent sign in PDFKit and 7 in two other extractions. Keep the supplied text. Recovering the original numeral would need a reliable mapping or separate recognition.
+
+## Figure text and captions
+
+In a textbook a right-column panel marker joined the final line of prose. The next page contained two plots with a shared caption under the left plot. PDFKit returned 39 separate ranges inside the plots. The earlier rule for moving a leading or trailing caption could not join a sentence with both captions in the middle.
+
+Group figure labels before detecting columns. Use the caption, the distribution of small labels and repeated panel keys or scale values. A panel letter near the foot of the page can repeat on unrelated plates, so identify the group before removing repeated margins. Follow a wrapped caption along its own margin and across fragments on the same baseline. Keep the caption in the column calculation and its labels immediately before it in PDF Selection Order. Exclude both from Reading and Download before forming Blocks. A line beginning with a reference such as “Fig. 2 shows” remains eligible for Reading. One report had a 150.3 pt field on a 612 pt page. The previous 23% limit stopped the scan at 140.8 pt, leaving five upper fields in Reading. A confirmed numeric grid can support a wider field above it. For unnumbered labels, check the spread of the group and the space to the caption. A symbol changed one caption line from 10.7 pt to 14.3 pt with no change of margin. Allow a tight continuation across that change of height.
+
+## Tables and repeated lines
+
+Keep table titles, descriptions, cells and attached notes in PDF Selection Order only. A compact run with the title’s type and repeating margins can contain a single list or long prose cells. Check for a second table title on the same row before inferring a full-width table. A bare number on a line after “see” can belong to a wrapped table reference. PDF plan revision 10 invalidates earlier speech sequences.
+
+Two pages printed the same sentence ending in different columns near the lower edge. Before removing a repeated line as a footer, check whether a line of the same type in its own column ends mid-sentence immediately above it.

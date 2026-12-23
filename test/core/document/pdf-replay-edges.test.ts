@@ -28,7 +28,7 @@ it('keeps a single vertical preprint identifier out of a word without losing upr
   expect(selectionOrder(data)[0].map(r => r.start)).toEqual(data.pages[0].lines.slice(1).map(l => l.start));
 });
 
-it('retains a wrapped table caption to the left of the measurement grid (#715)', () => {
+it('skips a wrapped table caption to the left of the measurement grid (#715)', () => {
   const rows: Row[] = [
     ['Table 4: Coastal temper-', 108, 80, 113, 8],
     ['atures along the shore', 108, 90, 112, 8],
@@ -44,7 +44,7 @@ it('retains a wrapped table caption to the left of the measurement grid (#715)',
   const data = source(rows);
   const layout = buildPdfLayout(data);
   expect(layout.blocks.map(b => b.text).join(' ')).toBe(
-    'Table 4: Coastal temperatures along the shore between the lighthouse and the eastern beach over three winters in the survey. The water was calm.',
+    'The water was calm.',
   );
   expect(selectionOrder(data)[0].map(r => r.start)).toEqual(data.pages[0].lines.map(l => l.start));
 });
@@ -54,7 +54,8 @@ it('keeps an actual column of short row labels silent', () => {
   for (const y of [90, 100, 110, 120]) {
     rows.push(['Beach', 108, y, 30, 8], ['Station', 230, y, 56, 8], ['4.1', 358, y, 24, 8], ['3.8', 410, y, 23, 8]);
   }
-  expect(buildPdfLayout(source(rows)).blocks.map(b => b.text)).toEqual(['Table 4: Temperatures']);
+  expect(buildPdfLayout(source(rows)).blocks.map(b => b.text)).toEqual([]);
+  expect(selectionOrder(source(rows))[0]).toHaveLength(rows.length);
 });
 
 it('finishes a wide abstract and its sidebar before two columns with a narrower gutter (#659)', () => {
