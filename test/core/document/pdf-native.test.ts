@@ -48,7 +48,7 @@ for text in ["smalgreenbag", "otherletters", "smallgreenbag smallgreenbag", "Som
 }
 `);
     const exe = join(tmp, 'probe');
-    execFileSync('swiftc', ['modules/open-reader-pdf/ios/PdfSpacing.swift', main, '-o', exe]);
+    execFileSync('swiftc', ['modules/open-reader-pdf/ios/PdfSpacing.swift', 'modules/open-reader-pdf/ios/PdfPrivateGlyph.swift', main, '-o', exe]);
     const output = execFileSync(exe, [join(tmp, 'test.pdf')], { encoding: 'utf8' });
     expect(output.trim().split('\n').map(line => JSON.parse(line))).toEqual([
       [{ at: 4, text: 'l ' }, { at: 9, text: ' ' }], [], [], [{ at: 4, text: ' ' }, { at: 9, text: ' ' }], [{ at: 4, text: ' ' }],
@@ -67,7 +67,7 @@ import PDFKit
 print(try ReaderPdfSource.extract(URL(fileURLWithPath: CommandLine.arguments[1]).absoluteString))
 `);
   const exe = join(tmp, 'probe');
-  execFileSync('swiftc', ['modules/open-reader-pdf/ios/PdfSpacing.swift', 'modules/open-reader-pdf/ios/PdfSource.swift', main, '-o', exe]);
+  execFileSync('swiftc', ['modules/open-reader-pdf/ios/PdfSpacing.swift', 'modules/open-reader-pdf/ios/PdfPrivateGlyph.swift', 'modules/open-reader-pdf/ios/PdfSource.swift', main, '-o', exe]);
   return JSON.parse(execFileSync(exe, [join(tmp, 'test.pdf')], { encoding: 'utf8' }));
 }
 

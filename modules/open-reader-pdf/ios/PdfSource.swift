@@ -65,6 +65,7 @@ enum ReaderPdfSource {
     let textRotation: Int?
     let lines: [Line]
     let insertions: [PdfInsertion]?
+    let expansions: [PdfInsertion]?
     let allTextClipped: Bool?
   }
 
@@ -102,7 +103,7 @@ enum ReaderPdfSource {
                     originalText: analysis?.alignedText == nil ? nil : text,
                     width: crop.size.width, height: crop.size.height,
                     textRotation: textRotation(on: page, crop: crop, text: text, lines: measured.lines),
-                    lines: measured.lines, insertions: analysis?.insertions,
+                    lines: measured.lines, insertions: analysis?.insertions, expansions: analysis?.expansions,
                     allTextClipped: measured.allTextClipped ? true : nil)
       }
     }

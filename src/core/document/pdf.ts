@@ -2,8 +2,10 @@ import type { Block, BlockRole } from '../segmenter';
 
 /** A continuous sequence with one stable original-page Locator per Block. */
 interface PdfBlock extends Block {
-  /** Same UTF-16 offsets, with verified ligatures restored to PDFKit's earlier blanks. */
+  /** Earlier PDFKit spelling, used only when checking a saved position. */
   pdfOriginalText?: string;
+  /** Offsets of extra letters in the expanded Block. */
+  pdfExtraOffsets?: number[];
   id: string;
   role: BlockRole;
   section: string;
@@ -44,6 +46,8 @@ export interface PdfPage {
   allTextClipped?: boolean;
   /** Text recovered from printed spacing, inserted before this original offset. */
   insertions?: { at: number; text: string }[];
+  /** Each spelling replaces one private glyph at an original UTF-16 offset. */
+  expansions?: { at: number; text: string }[];
 }
 
 export interface PdfOutline {
@@ -59,9 +63,11 @@ export interface PdfSource {
   language?: string;
 }
 
-/** A verbatim slice of the page at this UTF-16 offset in the Block. */
+/** A source slice at this UTF-16 offset in the Block. */
 export interface PdfRun extends PdfRange {
   offset: number;
+  /** A single original glyph can supply several letters. */
+  expandedLength?: number;
 }
 
 export interface PdfLayout {

@@ -14,7 +14,7 @@ describe.runIf(process.platform === 'darwin')('inline PDF footnotes', () => {
     tmp = mkdtempSync(join(tmpdir(), 'pdf-inline-notes-'));
     const main = join(tmp, 'main.swift');
     writeFileSync(main, 'import PDFKit\nprint(try ReaderPdfSource.extract(URL(fileURLWithPath: CommandLine.arguments[1]).absoluteString))');
-    execFileSync('swiftc', ['-j', '1', 'modules/open-reader-pdf/ios/PdfSpacing.swift',
+    execFileSync('swiftc', ['-j', '1', 'modules/open-reader-pdf/ios/PdfSpacing.swift', 'modules/open-reader-pdf/ios/PdfPrivateGlyph.swift',
       'modules/open-reader-pdf/ios/PdfSource.swift', main, '-o', join(tmp, 'read')]);
     return () => rmSync(tmp, { recursive: true, force: true });
   }, 30000);

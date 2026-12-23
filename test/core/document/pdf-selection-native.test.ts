@@ -40,7 +40,7 @@ describe.runIf(process.platform === 'darwin')('PDFKit point selections and Share
   beforeAll(() => {
     dir = mkdtempSync(join(tmpdir(), 'pdf-selection-'));
     const ios = 'modules/open-reader-pdf/ios/';
-    execFileSync('swiftc', ['PdfSpacing', 'PdfSource', 'ReaderPdfViewText'].map(name => ios + name + '.swift')
+    execFileSync('swiftc', ['PdfSpacing', 'PdfPrivateGlyph', 'PdfSource', 'ReaderPdfViewText'].map(name => ios + name + '.swift')
       .concat('test/core/document/pdf-selection-probe.swift', '-o', join(dir, 'probe')));
     return () => rmSync(dir, { recursive: true, force: true });
   }, 30000);

@@ -1,5 +1,6 @@
 import type { Block, Utterance } from '../segmenter';
 import { segmentNarration } from '../segmenter/sentencex';
+import type { PdfLayout } from './pdf';
 
 // One completed PDF reports one continuous section. Its Blocks can serve
 // Reader, Library and Download until the last holder releases the array.
@@ -10,8 +11,9 @@ interface Narration {
 
 const published = new WeakMap<readonly Block[], Narration | null>();
 
-export function publishPdfBlocks(blocks: readonly Block[]) {
+export function publishPdfBlocks(blocks: PdfLayout['blocks']) {
   for (const block of blocks) {
+    if (block.pdfExtraOffsets) Object.freeze(block.pdfExtraOffsets);
     if (block.lineBreaks) Object.freeze(block.lineBreaks);
     Object.freeze(block);
   }

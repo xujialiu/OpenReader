@@ -38,7 +38,7 @@ import { recordingProvider } from '../core/providers/recording';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { PdfReader } from '../renderer/pdf-reader';
 import { pdfNarration } from '../core/document/pdf-narration';
-import { pdfReadingPlace } from '../core/document/pdf-position';
+import { pdfOriginalOffset, pdfReadingPlace } from '../core/document/pdf-position';
 import { useColorScheme } from 'react-native';
 
 import { asDocumentId, createLocator, readLocator, readingPlaceAt, type ReadingPlace } from '../core/document';
@@ -746,7 +746,7 @@ export function useReading(
       if (joined && samePlace(held, place, 'pdf')) return held;
       // An older position may also use the original PDFKit blank (#696).
       if (block.pdfOriginalText && samePlace(held,
-        readingPlaceAt(place.locator, block.pdfOriginalText, span.start, end), 'pdf')) return held;
+        readingPlaceAt(place.locator, block.pdfOriginalText, pdfOriginalOffset(block, span.start), pdfOriginalOffset(block, end)), 'pdf')) return held;
       if (joined && utterance.spans.some(span => loadedBlocksRef.current[span.block]?.pdfOriginalText)) {
         const original = pdfReadingPlace(utterance, loadedBlocksRef.current, 'original');
         if (original && samePlace(held, original, 'pdf')) return held;

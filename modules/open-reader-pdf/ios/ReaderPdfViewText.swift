@@ -17,12 +17,18 @@ private final class ReaderPdfText {
     // A verified one-unit ligature may be a space in PDFKit. Keep only
     // corrected words and their boxes so both halves and the glyph itself
     // resolve to the same original interval.
-    if let aligned = analysis?.alignedText {
+    if analysis?.alignedText != nil || analysis?.expansions != nil {
       let raw = text as NSString
+      let aligned = NSMutableString(string: analysis?.alignedText ?? text)
+      // A single letter suffices for word boundaries. Selection and
+      // Reading expand the full spelling at the same original offset.
+      for glyph in analysis?.expansions ?? [] {
+        aligned.replaceCharacters(in: NSRange(location: glyph.at, length: 1), with: String(glyph.text.prefix(1)))
+      }
       let range = NSRange(location: 0, length: raw.length)
-      repaired = ReaderPdfRange.words.matches(in: aligned, range: range).compactMap { match in
+      repaired = ReaderPdfRange.words.matches(in: aligned as String, range: range).compactMap { match in
         let span = match.range
-        guard raw.rangeOfCharacter(from: .whitespaces, options: [], range: span).location != NSNotFound,
+        guard raw.substring(with: span) != aligned.substring(with: span),
               lines?.contains(where: { NSIntersectionRange($0.range, span) == span }) != false,
               let bounds = page.selection(for: span)?.bounds(for: page) else { return nil }
         return (span, bounds)

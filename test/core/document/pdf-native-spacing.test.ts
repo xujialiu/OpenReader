@@ -31,7 +31,15 @@ let url = URL(fileURLWithPath: CommandLine.arguments[1])
 if CommandLine.arguments.count > 2 {
   let doc = PDFDocument(url: url)!
   let page = doc.page(at: 0)!
-  if CommandLine.arguments[2] == "--clip-check" {
+  if CommandLine.arguments[2] == "--glyph-map" {
+    let stream = CGPDFContentStreamCreateWithPage(page.pageRef!)
+    defer { CGPDFContentStreamRelease(stream) }
+    let object = CGPDFContentStreamGetResource(stream, "Font", "F")!
+    var face: CGPDFDictionaryRef?
+    precondition(CGPDFObjectGetValue(object, .dictionary, &face))
+    let pairs = PdfPrivateGlyph.unicodePairs(face!, wide: true)
+    print(pairs.keys.sorted().map { String($0) + "=" + String(pairs[$0]!) }.joined(separator: ","))
+  } else if CommandLine.arguments[2] == "--clip-check" {
     print(PdfSpacing.analyze(page, text: page.string!)!.origins.count)
   } else {
     let edits = PdfSpacing.insertions(on: page, text: CommandLine.arguments[2]) ?? []
@@ -41,7 +49,7 @@ if CommandLine.arguments.count > 2 {
   print(try ReaderPdfSource.extract(url.absoluteString))
 }
 `);
-    execFileSync('swiftc', ['modules/open-reader-pdf/ios/PdfSpacing.swift', 'modules/open-reader-pdf/ios/PdfSource.swift', main, '-o', join(tmp, 'read')]);
+    execFileSync('swiftc', ['modules/open-reader-pdf/ios/PdfSpacing.swift', 'modules/open-reader-pdf/ios/PdfPrivateGlyph.swift', 'modules/open-reader-pdf/ios/PdfSource.swift', main, '-o', join(tmp, 'read')]);
     return () => rmSync(tmp, { recursive: true, force: true });
   }, 30000);
 
@@ -72,6 +80,24 @@ if CommandLine.arguments.count > 2 {
   function edits(text: string) {
     return JSON.parse(execFileSync(join(tmp, 'read'), [join(tmp, 'test.pdf'), text], { encoding: 'utf8' }));
   }
+
+  it('bounds private CID ranges and refuses conflicting or incomplete maps (#737)', () => {
+    function pairs(entries: string) {
+      const map = '1 begincodespacerange <0000><FFFF> endcodespacerange ' + entries;
+      writePage('', fonts, '<< /Type /Font /Subtype /Type0 /Encoding /Identity-H /ToUnicode 6 0 R >>', stream(map));
+      return execFileSync(join(tmp, 'read'), [join(tmp, 'test.pdf'), '--glyph-map'], { encoding: 'utf8' }).trim();
+    }
+    expect(pairs('2 beginbfchar <0001> <E01F> <0002> <E01E> endbfchar')).toBe('1=57375,2=57374');
+    expect(pairs('1 beginbfrange <0001><0003><e01d> endbfrange')).toBe('1=57373,2=57374,3=57375');
+    for (const bad of [
+      '2 beginbfchar <0001> <E01F> <0001> <E01E> endbfchar',
+      '2 beginbfrange <0001><0003><e01d> <0003><0004><e01e> endbfrange',
+      '1 beginbfrange <0001><0003><ffff> endbfrange',
+      '1 beginbfrange <0001><0003> endbfrange',
+      '1 beginbfrange <0001><ffff><0000> endbfrange',
+      '1 beginbfchar <0001> <E01F> endbfchar usecmap',
+    ]) expect(pairs(bad)).toBe('');
+  });
 
   it('reads the invoked form while keeping page text and offsets separate (#640)', () => {
     const form = '/Type /XObject /Subtype /Form /BBox [0 0 400 200] /Resources << ' + fonts + ' >>';

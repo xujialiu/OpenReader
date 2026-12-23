@@ -17,7 +17,7 @@ let page = document.page(at: 0)!
 let edits = PdfSpacing.insertions(on: page, text: args[2]) ?? []
 print(String(decoding: try JSONEncoder().encode(edits), as: UTF8.self))
 `);
-    execFileSync('swiftc', ['modules/open-reader-pdf/ios/PdfSpacing.swift', main, '-o', join(tmp, 'read')]);
+    execFileSync('swiftc', ['modules/open-reader-pdf/ios/PdfSpacing.swift', 'modules/open-reader-pdf/ios/PdfPrivateGlyph.swift', main, '-o', join(tmp, 'read')]);
     return () => rmSync(tmp, { recursive: true, force: true });
   }, 30000);
 

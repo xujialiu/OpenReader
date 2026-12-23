@@ -67,6 +67,8 @@ function sameBlocks(a: readonly ReportedBlock[], b: readonly ReportedBlock[]): b
     const other = b[at];
     const breaks = block.lineBreaks ?? [];
     return block.id === other.id && block.text === other.text && block.pdfOriginalText === other.pdfOriginalText &&
+      block.pdfExtraOffsets?.length === other.pdfExtraOffsets?.length &&
+      (block.pdfExtraOffsets ?? []).every((at, i) => at === other.pdfExtraOffsets?.[i]) &&
       block.cfi === other.cfi &&
       block.role === other.role && block.section === other.section && block.item === other.item &&
       block.dropCapEnd === other.dropCapEnd && block.headingNumberEnd === other.headingNumberEnd &&

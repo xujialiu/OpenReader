@@ -25,6 +25,7 @@ final class PdfSpacing {
     let origins: [Origin]
     /// One-for-one spelling corrections in the original UTF-16 coordinates.
     let alignedText: String?
+    let expansions: [PdfInsertion]?
   }
 
   private struct TextState {
@@ -35,6 +36,7 @@ final class PdfSpacing {
     var wordSpacing: CGFloat = 0
     var leading: CGFloat = 0
     var transform: CGAffineTransform? = .identity
+    var glyphTransform: CGAffineTransform? = .identity
   }
 
   private var style = TextState()
@@ -44,7 +46,12 @@ final class PdfSpacing {
   private var greekLetters: [String: [UInt8: String]] = [:]
   private var ligatureMaps: [String: [UInt8: String]] = [:]
   private var replacements: [Int: String] = [:]
+  private var privateFonts: [String: [UInt16: PdfPrivateGlyph]] = [:]
+  private var expansions: [Int: String] = [:]
+  private var conflicts = Set<Int>()
+  private lazy var hasPrivateText = (text as String).utf16.contains { (0xe000...0xf8ff).contains($0) }
   private typealias Matrix = (x: CGFloat, y: CGFloat, scale: CGFloat, vertical: CGFloat)
+  private var glyphPen: Matrix?
   private var lineMatrix: Matrix?
   private var matrix: Matrix?
   private struct PositionedWord {
@@ -178,10 +185,16 @@ final class PdfSpacing {
       guard let info else { return }
       let state = Unmanaged<PdfSpacing>.fromOpaque(info).takeUnretainedValue()
       state.resetPosition()
-      guard let m = PdfSpacing.readMatrix(scanner), let t = state.style.transform
-      else { state.style.transform = nil; return }
-      state.style.transform = CGAffineTransform(a: m.scale, b: 0, c: 0, d: m.vertical, tx: m.x, ty: m.y)
-        .concatenating(t)
+      guard let m = PdfSpacing.readMatrix(scanner, allowReflection: true) else {
+        state.style.transform = nil
+        state.style.glyphTransform = nil
+        return
+      }
+      let change = CGAffineTransform(a: m.scale, b: 0, c: 0, d: m.vertical, tx: m.x, ty: m.y)
+      // Two vertical reflections can cancel before the text object.
+      // Keep the original spacing pass restricted to positive transforms.
+      state.style.glyphTransform = state.style.glyphTransform.map { change.concatenating($0) }
+      state.style.transform = m.vertical > 0 ? state.style.transform.map { change.concatenating($0) } : nil
     }
     CGPDFOperatorTableSetCallback(table, "ET") { _, info in
       guard let info else { return }
@@ -242,7 +255,9 @@ final class PdfSpacing {
     }
     return Analysis(insertions: insertions.isEmpty ? nil : insertions,
                     origins: clipped && state.origins.count < 8192 ? state.origins : [],
-                    alignedText: aligned as String?)
+                    alignedText: aligned as String?,
+                    expansions: state.expansions.isEmpty ? nil : state.expansions.sorted { $0.key < $1.key }
+                      .map { PdfInsertion(at: $0.key, text: $0.value) })
   }
 
   private func scan() -> Bool {
@@ -253,13 +268,13 @@ final class PdfSpacing {
     return true
   }
 
-  private static func readMatrix(_ scanner: CGPDFScannerRef) -> Matrix? {
+  private static func readMatrix(_ scanner: CGPDFScannerRef, allowReflection: Bool = false) -> Matrix? {
     var x: CGPDFReal = 0, y: CGPDFReal = 0
     var a: CGPDFReal = 0, b: CGPDFReal = 0, c: CGPDFReal = 0, d: CGPDFReal = 0
     guard CGPDFScannerPopNumber(scanner, &y), CGPDFScannerPopNumber(scanner, &x),
           CGPDFScannerPopNumber(scanner, &d), CGPDFScannerPopNumber(scanner, &c),
           CGPDFScannerPopNumber(scanner, &b), CGPDFScannerPopNumber(scanner, &a),
-          a > 0, b == 0, c == 0, d > 0 else { return nil }
+          a > 0, b == 0, c == 0, d > 0 || (allowReflection && d < 0) else { return nil }
     return (x, y, a, d)
   }
 
@@ -373,37 +388,11 @@ final class PdfSpacing {
   private func unicodeLigatures(_ font: String) -> [UInt8: String] {
     if let cached = ligatureMaps[font] { return cached }
     ligatureMaps[font] = [:]
-    var mapping: CGPDFStreamRef?
-    var inherited: CGPDFObjectRef?
-    var length: CGPDFInteger = 0
-    var format = CGPDFDataFormat.raw
-    guard let face, CGPDFDictionaryGetStream(face, "ToUnicode", &mapping), let mapping,
-          let dict = CGPDFStreamGetDictionary(mapping),
-          CGPDFDictionaryGetInteger(dict, "Length", &length), (1...8192).contains(length),
-          !CGPDFDictionaryGetObject(dict, "UseCMap", &inherited),
-          let data = CGPDFStreamCopyData(mapping, &format) as Data?, format == .raw, data.count <= 8192,
-          let map = String(data: data, encoding: .ascii),
-          !map.contains("usecmap"), !map.contains("beginbfrange") else { return [:] }
-    let tokens = map.replacingOccurrences(of: "><", with: "> <").split(whereSeparator: \.isNewline)
-      .flatMap { $0.prefix { $0 != "%" }.split(whereSeparator: \.isWhitespace) }
-    func code(_ token: Substring) -> UInt8? {
-      guard token.count == 4, token.first == "<", token.last == ">" else { return nil }
-      return UInt8(token.dropFirst().dropLast(), radix: 16)
-    }
-    guard let space = tokens.firstIndex(of: "begincodespacerange"), space > 0,
-          tokens[space - 1] == "1", tokens.firstIndex(of: "endcodespacerange") == space + 3,
-          let low = code(tokens[space + 1]), let high = code(tokens[space + 2]), low <= high,
-          let begin = tokens.firstIndex(of: "beginbfchar"), begin > space + 3,
-          begin == tokens.lastIndex(of: "beginbfchar"), let count = Int(tokens[begin - 1]),
-          (1...64).contains(count), tokens.firstIndex(of: "endbfchar") == begin + count * 2 + 1
-    else { return [:] }
+    guard let face else { return [:] }
     var result: [UInt8: String] = [:]
-    var seen = Set<UInt8>()
-    for i in 0..<count {
-      let key = tokens[begin + 1 + 2 * i], value = tokens[begin + 2 + 2 * i]
-      guard let byte = code(key), (low...high).contains(byte), seen.insert(byte).inserted else { return [:] }
-      if value.uppercased() == "<FB01>" { result[byte] = "ﬁ" }
-      if value.uppercased() == "<FB02>" { result[byte] = "ﬂ" }
+    for (code, unit) in PdfPrivateGlyph.unicodePairs(face, wide: false) {
+      if unit == 0xfb01 { result[UInt8(code)] = "ﬁ" }
+      if unit == 0xfb02 { result[UInt8(code)] = "ﬂ" }
     }
     ligatureMaps[font] = result
     return result
@@ -516,6 +505,7 @@ final class PdfSpacing {
     previousCompressed = nil
     trailingSpace = nil
     lineMatrix = nil
+    glyphPen = nil
     matrix = nil
   }
 
@@ -604,11 +594,76 @@ final class PdfSpacing {
     return word
   }
 
+  // A private code point has no document-wide meaning. Locate the
+  // individual glyph on the original PDFKit line, including repeats.
+  private func inspectPrivate(_ cid: UInt16, at matrix: Matrix, transform: CGAffineTransform) {
+    guard let font = style.font, hasPrivateText, sameOffsets else { return }
+    if privateFonts[font] == nil {
+      guard privateFonts.count < 128, let face else { return }
+      privateFonts[font] = PdfPrivateGlyph.read(face)
+    }
+    guard let glyph = privateFonts[font]?[cid] else { return }
+    let em = matrix.scale * style.size
+    let right = matrix.x + glyph.width * em
+    // A later private glyph in this same text object can follow
+    // directly after another run without a new positioning operator.
+    glyphPen = (right + style.spacing * matrix.scale, matrix.y, matrix.scale, matrix.vertical)
+    guard let letters = glyph.letters else { return }
+    let point = CGPoint(x: (matrix.x + right) / 2, y: matrix.y + em / 4).applying(transform)
+    guard let line = page.selectionForLine(at: point), line.numberOfTextRanges(on: page) == 1 else { return }
+    let range = NSIntersectionRange(line.range(at: 0, on: page), NSRange(location: 0, length: text.length))
+    guard range.length > 0, range.length <= 512 else { return }
+    var found: Int?
+    for offset in range.location..<NSMaxRange(range) where text.character(at: offset) == glyph.unit {
+      let span = NSRange(location: offset, length: 1)
+      guard let box = page.selection(for: span)?.bounds(for: page).applying(transform.inverted()),
+            abs(box.minX - matrix.x) < em * 0.12, abs(box.maxX - right) < em * 0.12,
+            box.minY <= matrix.y, matrix.y <= box.maxY else { continue }
+      if found != nil { return }
+      found = offset
+    }
+    guard let offset = found, !conflicts.contains(offset) else { return }
+    if letters == " " {
+      func letter(_ i: Int) -> Bool {
+        guard i >= 0, i < text.length else { return false }
+        let c = text.character(at: i)
+        return (65...90).contains(c) || (97...122).contains(c)
+      }
+      guard letter(offset - 1), letter(offset + 1) else { return }
+    }
+    if let prior = expansions[offset], prior != letters {
+      conflicts.insert(offset)
+      expansions.removeValue(forKey: offset)
+    } else { expansions[offset] = letters }
+  }
+
   // Compare the next horizontal text origin with the end of the prior
   // word. Td moves relative to the line origin, not the last glyph.
-  private func positioned(_ bytes: [UInt8], adjustment: CGFloat, breaks: Set<Int>, firstColumn: Int? = nil) {
+  private func positioned(_ bytes: [UInt8], adjustment: CGFloat, breaks: Set<Int>, firstColumn: Int? = nil,
+                          cidAdjustments: [Int: CGFloat] = [:]) {
     defer { matrix = nil }
     let size = style.size
+    // A change to a CID font may follow a kerned run without another
+    // positioning operator. Track that advance separately from Td.
+    let pen = matrix ?? glyphPen
+    glyphPen = nil
+    if depth == 0, let pen, size > 0, style.horizontalScale == 100,
+       let transform = style.glyphTransform, transform.d > 0, hasPrivateText {
+      if !bytes.isEmpty, bytes.count.isMultiple(of: 2), bytes[0] == 0,
+         abs(style.spacing) <= size * 0.05, breaks.isEmpty {
+        glyphPen = pen
+        for i in stride(from: 0, to: bytes.count, by: 2) {
+          guard var origin = glyphPen else { break }
+          glyphPen = nil
+          origin.x -= (cidAdjustments[i] ?? 0) * origin.scale * size
+          let cid = UInt16(bytes[i]) << 8 | UInt16(bytes[i + 1])
+          inspectPrivate(cid, at: origin, transform: transform)
+        }
+        if let last = cidAdjustments[bytes.count] { glyphPen?.x -= last * pen.scale * size }
+      } else if let dx = advance(bytes, adjustment: adjustment) {
+        glyphPen = (pen.x + dx * size * pen.scale, pen.y, pen.scale, pen.vertical)
+      }
+    }
     if let matrix, let transform = style.transform, size > 0, !bytes.isEmpty, origins.count < 8192 {
       let point = CGPoint(x: matrix.x, y: matrix.y).applying(transform)
       if depth == 0, bytes.count == 1, bytes[0] < 32, style.horizontalScale == 100,
@@ -769,6 +824,7 @@ final class PdfSpacing {
     defer { if !complete { resetPosition() } }
     guard (1...512).contains(count) else { return }
     var totalAdjustment: CGFloat = 0
+    var cidAdjustments: [Int: CGFloat] = [:]
     var bytes: [UInt8] = []
     var breaks = Set<Int>()
     var compressed: [Int: CGFloat] = [:]
@@ -787,6 +843,7 @@ final class PdfSpacing {
         if bytes.isEmpty { finishWords() }
         adjustment += number / 1000
         totalAdjustment += number / 1000
+        if bytes.isEmpty || bytes.first == 0 { cidAdjustments[bytes.count, default: 0] += number / 1000 }
         continue
       }
       guard CGPDFArrayGetString(array, i, &value), let value,
@@ -847,7 +904,7 @@ final class PdfSpacing {
       checkCompressedNeighbour(bytes, squeezed, gap: low, confirmed: confirmed)
     }
     let origin = matrix
-    positioned(bytes, adjustment: totalAdjustment, breaks: breaks, firstColumn: firstColumn)
+    positioned(bytes, adjustment: totalAdjustment, breaks: breaks, firstColumn: firstColumn, cidAdjustments: cidAdjustments)
     complete = true
     if let word = positionedWords.last, let end = word.end, bytes.count >= 6, (0.18...0.55).contains(wordGap),
        largestGap - smallestGap < 0.01, abs(spacing) < size * 0.01, adjustment == 0 {

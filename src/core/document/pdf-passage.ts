@@ -58,6 +58,17 @@ function excerpt(source: PdfSource, ranges: readonly PdfRange[], mode: 'original
     const text = mode === 'printed' ? sheet.text : sheet.originalText ?? sheet.text;
     if (!text || start < 0 || start >= end || end > text.length) return null;
     if (i) parts.push({ text: '\n' });
+    function slice(from: number, to: number) {
+      if (mode !== 'printed' || !sheet.expansions) return text.slice(from, to);
+      let part = '';
+      for (const glyph of sheet.expansions) {
+        if (glyph.at < from) continue;
+        if (glyph.at >= to) break;
+        part += text.slice(from, glyph.at) + glyph.text;
+        from = glyph.at + 1;
+      }
+      return part + text.slice(from, to);
+    }
     let cursor = start;
     if (mode !== 'original') {
       for (const { at, text: extra } of sheet.insertions ?? []) {
@@ -67,11 +78,11 @@ function excerpt(source: PdfSource, ranges: readonly PdfRange[], mode: 'original
         // share one offset. Only the letter belongs to the first word.
         const addition = at < end ? extra : extra.endsWith(' ') ? extra.trimEnd() : '';
         if (!addition) continue;
-        parts.push({ text: text.slice(cursor, at) }, { text: addition, inserted: true });
+        parts.push({ text: slice(cursor, at) }, { text: addition, inserted: true });
         cursor = at;
       }
     }
-    parts.push({ text: text.slice(cursor, end) });
+    parts.push({ text: slice(cursor, end) });
   }
   return parts;
 }
@@ -81,7 +92,7 @@ export function matchesSelection(source: PdfSource, ranges: readonly PdfRange[],
   if (selectionText(source, ranges) === text || selectionText(source, ranges, true) === text) return true;
   if (!ranges.some(r => source.pages[r.page]?.insertions?.length)) return false;
   if (matchesEarlier(excerpt(source, ranges, 'legacy'), text)) return true;
-  return ranges.some(r => source.pages[r.page]?.originalText) && matchesEarlier(excerpt(source, ranges, 'printed'), text);
+  return ranges.some(r => source.pages[r.page]?.originalText || source.pages[r.page]?.expansions) && matchesEarlier(excerpt(source, ranges, 'printed'), text);
 }
 
 // An earlier extractor can have recovered only some of the gaps and

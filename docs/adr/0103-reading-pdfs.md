@@ -81,3 +81,11 @@ Group figure labels before detecting columns. Use the caption, the distribution 
 Keep table titles, descriptions, cells and attached notes in PDF Selection Order only. A compact run with the title’s type and repeating margins can contain a single list or long prose cells. Check for a second table title on the same row before inferring a full-width table. A bare number on a line after “see” can belong to a wrapped table reference. PDF plan revision 10 invalidates earlier speech sequences.
 
 Two pages printed the same sentence ending in different columns near the lower edge. Before removing a repeated line as a footer, check whether a line of the same type in its own column ends mid-sentence immediately above it.
+
+## Private glyphs in embedded fonts
+
+Two fonts on a single page mapped the same U+E01F to different glyphs. The first printed fi in “field” and the second printed fl in “reflect”. Another face gave both glyphs a width of 509 units per em. The attributed page returned a fallback Helvetica font with no glyph for the code. Neither the Unicode value nor a measured width identifies the spelling.
+
+For small Identity-H CIDFontType0C subsets, check the explicit ToUnicode map and resolve the CID name in the embedded font through Core Text. Require agreement with its declared advance. Compare the resulting path with individually reviewed outlines. The lookup key is the first 12 bytes of SHA-256 over little-endian Int32 path element kinds followed by their points, with coordinates rounded to tenths at 1000 pt. To review a new shape, render that outline and compare it with the printed word in context before adding its key. No font file or outline is bundled. Leave unknown visible outlines alone. A verified empty glyph with a word-space advance between letters can supply a space.
+
+Track the pen across font changes, including adjustments between two adjacent glyphs. In “fifth” one array drew fi and ft with a separate adjustment between them. Require the expected private unit, both horizontal edges and baseline to agree at exactly one PDFKit interval. Keep that interval for annotation export. Expand the spelling after layout, map all its letters to the original glyph, and project earlier quotations through the added offsets. PDF plan revision 11 refreshes the spoken text.

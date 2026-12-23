@@ -472,6 +472,42 @@ function retainPdfKitSpelling(layout: PdfLayout) {
   }
 }
 
+// Keep layout decisions and the page text in PDFKit coordinates. Only
+// expand after omissions, joins and spacing have established the runs.
+function expandGlyphs(layout: PdfLayout) {
+  if (!layout.source.pages.some(p => p.expansions?.length)) return;
+  for (const [index, block] of layout.blocks.entries()) {
+    const runs: PdfLayout['runs'][number] = [], extra: number[] = [];
+    let from = 0, text = '';
+    for (const run of layout.runs[index]) {
+      const page = layout.source.pages[run.page];
+      let start = run.start;
+      function copy(end: number) {
+        if (end > start) runs.push({ page: run.page, start, end, offset: run.offset + start - run.start + extra.length });
+      }
+      for (const glyph of page.expansions ?? []) {
+        if (glyph.at < start) continue;
+        if (glyph.at >= run.end) break;
+        copy(glyph.at);
+        const at = run.offset + glyph.at - run.start;
+        text += block.text.slice(from, at);
+        runs.push({ page: run.page, start: glyph.at, end: glyph.at + 1,
+          offset: text.length, expandedLength: glyph.text.length });
+        for (let i = 1; i < glyph.text.length; i++) extra.push(text.length + i);
+        text += glyph.text;
+        from = at + 1;
+        start = glyph.at + 1;
+      }
+      copy(run.end);
+    }
+    if (!from) continue;
+    block.pdfOriginalText ??= block.text;
+    if (extra.length) block.pdfExtraOffsets = extra;
+    block.text = text + block.text.slice(from);
+    layout.runs[index] = runs;
+  }
+}
+
 /** Build the one Block sequence used by both Reading and Download (ADR 0103). */
 export function buildPdfLayout(source: PdfSource): PdfLayout {
   const anchors = new Map<string, number>();
@@ -597,6 +633,7 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
   });
   if (silentHeadings.size) layout.silentHeadings = silentHeadings;
   retainPdfKitSpelling(layout);
+  expandGlyphs(layout);
   return layout;
 }
 
@@ -610,16 +647,19 @@ export function pdfRanges(layout: PdfLayout, block: number, start: number, end: 
   while (low < high) {
     const mid = Math.floor((low + high) / 2);
     const run = runs[mid];
-    if (run.offset + run.end - run.start <= start) low = mid + 1;
+    if (run.offset + (run.expandedLength ?? run.end - run.start) <= start) low = mid + 1;
     else high = mid;
   }
   for (let i = low; i < runs.length && runs[i].offset < end; i++) {
     const run = runs[i];
-    ranges.push({
-      page: run.page,
-      start: run.start + Math.max(0, start - run.offset),
-      end: Math.min(run.end, run.start + end - run.offset),
-    });
+    const left = run.expandedLength ? run.start : run.start + Math.max(0, start - run.offset);
+    const right = run.expandedLength ? run.end : Math.min(run.end, run.start + end - run.offset);
+    const last = ranges.at(-1);
+    const previous = runs[i - 1];
+    if (last && last.page === run.page && last.end === left && (run.expandedLength || previous.expandedLength) &&
+        previous.offset + (previous.expandedLength ?? previous.end - previous.start) === run.offset) {
+      last.end = right;
+    } else ranges.push({ page: run.page, start: left, end: right });
   }
   return ranges;
 }
