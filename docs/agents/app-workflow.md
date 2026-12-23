@@ -1,12 +1,15 @@
 # App verification, installation and resource cleanup
 
-Use this pipeline for app changes and requested installation/verification.
+First apply [the verification rule](../../MEMORY/app-change.md#when-to-use-ios-simulator).
+Use this workflow only for the installation, runtime checks or delivery
+that remain. Locally verified work needs no app agent or simulator receipt.
 Release identity-only work on accepted source follows
 [the release workflow](../release-to-app-store.md), reusing functional
 acceptance rather than dispatching installer/tester roles or creating a
 simulator delivery solely for publication.
 
-The parent dispatches the installer, then the tester. The parent performs routine cleanup. Each delegated role has one shared workflow
+The parent dispatches required roles serially and performs routine cleanup.
+Each delegated role has one shared workflow
 under `.agents/`; the definitions under `.codex/agents/`, `.claude/agents/` and
 `.pi/agents/` select the harness's model and effort and point to that workflow.
 Start with those settings. For a GLM quota error, follow the [subagent model fallback](../../.agents/README.md#glm-quota-fallback). Report other model availability failures.
@@ -35,8 +38,9 @@ Before installation or testing, the parent hands off:
   of uncommitted changes, including relevant untracked source files. Keep
   credentials out of these records.
 - The issue/specification, changed interactions, completed checks, remaining
-  risks and required platform coverage.
-- The target UDID selected under the [simulator reuse rule](../../MEMORY/device-testing.md#choose-the-simulator),
+  risks, required observations and targets, and whether
+  [simulator delivery](../../MEMORY/app-change.md#when-to-leave-the-latest-app-running) is required.
+- For simulator work, the target UDID selected under the [simulator reuse rule](../../MEMORY/device-testing.md#choose-the-simulator),
   its existing or newly created status, app variant, Debug/Release configuration
   and Metro endpoint when used. Include the installation receipt for the tester.
 - The attempt directory, completed evidence, spent recovery count and session
@@ -50,12 +54,14 @@ requires a new installation decision and rechecking any invalidated evidence.
 Test-script changes made in a worker's branch return to the parent for
 integration before verification claims depend on them.
 
-## Install, then verify
+## Install when needed, then verify
 
-For an app change, follow [app-change.md](../../MEMORY/app-change.md): set the
-Beta and complete local checks, freeze the source, dispatch `app-installer`,
-then hand its receipt to `app-tester`. Installer PASS establishes installation
-and launch; tester PASS establishes only the behavior actually exercised.
+For simulator verification, reuse an installation if its receipt and runtime
+match the frozen app source and requested variant. Otherwise dispatch
+`app-installer` first. Pass the matching receipt to `app-tester`. Checks on
+other platforms go directly to `app-tester` with the applicable receipts.
+Installer PASS establishes installation and launch. Tester PASS covers only
+the behavior actually exercised.
 
 Simulator OpenReader builds, installation, reinstallation and source-changing
 bundle reloads belong to `app-installer`. A tester needing one returns BLOCKED
@@ -72,19 +78,19 @@ and spent recovery count across handoffs. Changing roles grants no extra
 recovery. Persistent Metro/fixture processes start outside the guard and stay
 in the ledger.
 
-The tester selects relevant platforms from the changed behavior and records
-the selection and omissions. Physical-device checks require an explicit
+The tester records the target selection and omissions. Return any missing
+coverage to the parent for a decision. Physical-device checks require an explicit
 request. Mac coverage retains [Mac installation rules](../../MEMORY/mac-install.md):
 testing does not itself authorize replacing the owner's copy or its data.
 Installation outside a simulator returns to the parent under the applicable
 device guide; it is outside `app-installer`'s scope.
 
 The parent checks raw test results and fixes failures before accepting them.
-If a test changes the installed variant or leaves delivery incomplete, the
-parent sends the final frozen source back to `app-installer`, then resumes any
-checks invalidated by that restoration. Report delivery separately from test
-acceptance. Ordinary delivery leaves the latest app open with playback stopped
-and its Metro running when needed.
+If required delivery is incomplete, for example after a variant switch,
+the parent sends the final frozen source back to `app-installer`, then resumes
+checks invalidated by that restoration. Report required delivery separately
+from test acceptance. Skip restoration solely for inspection when no delivery
+is due.
 
 ## Release after acceptance and authorization
 

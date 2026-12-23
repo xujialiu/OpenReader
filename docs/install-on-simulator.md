@@ -1,8 +1,8 @@
 # Update OpenReader on the iOS Simulator
 
-Use this guide to run the current working-tree code on a local Mac simulator,
-including uncommitted changes.
-The parent assigns this delivery to `app-installer` under the
+Use this guide when [verification or delivery](../MEMORY/app-change.md#when-to-use-ios-simulator)
+requires installing or updating the working-tree app, including uncommitted
+changes. The parent assigns installation to `app-installer` under the
 [app workflow](agents/app-workflow.md), then hands its source/install receipt
 to `app-tester` for functional verification. The installer uses the explicitly
 handed-off authoritative source tree, which may differ from its own workspace.
@@ -122,8 +122,8 @@ xcrun simctl launch SIMULATOR_UDID top.xujialiu.openreader
 
 Keep the existing app data by installing over the app. Do not uninstall the app
 or erase the simulator as part of a routine update.
-Then complete the Metro connection checks above and the interaction verification
-below.
+Then complete the Metro connection checks above and the requested interaction
+checks below.
 
 A build or launch that fails is in Troubleshooting below.
 
@@ -142,7 +142,7 @@ resumes, retaining the same attempt and recovery budget.
    ```
 
 3. Report build, installation, launch, and interaction verification separately. Calling a control handler is not equivalent to testing a physical touch.
-4. Stop playback and leave the latest app open on a convenient page for inspection. For a Debug delivery, also leave the correct Metro process running.
+4. Stop playback. For [required delivery](../MEMORY/app-change.md#when-to-leave-the-latest-app-running), leave the latest app open on a convenient page for inspection with the correct Metro running for Debug.
 
 Purely visual checks do not require playback. When audio is needed, turn that
 simulator's own volume all the way down first — never the Mac's:

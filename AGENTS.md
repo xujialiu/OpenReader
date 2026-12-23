@@ -32,8 +32,8 @@ Each file under `MEMORY/` holds the rules for one kind of work. Read it in full 
 - **Interface** — [MEMORY/interface.md](MEMORY/interface.md): before adding or changing any text, screen, control or drawer the owner sees.
 - **Documentation** — [MEMORY/documentation.md](MEMORY/documentation.md): before saving evidence, writing to `docs/design/`, `docs/adr/`, a guide in `docs/`, `notes/`, `CONTEXT.md` or `README.md`, or when a term or decision changes.
 - **Delegation** — [MEMORY/delegation.md](MEMORY/delegation.md): before handing work to another agent, waiting on one, or running work in parallel.
-- **App workflow** — [docs/agents/app-workflow.md](docs/agents/app-workflow.md): before dispatching `app-installer` or `app-tester`: source identity, serial handoffs and evidence retention.
-- **App change** — [MEMORY/app-change.md](MEMORY/app-change.md): after changing app behavior, dependencies or tracked native configuration: beta version, `app-installer`, `app-tester`, latest app left in the simulator. Release identity-only changes follow the release guide.
+- **App changes and tests** — Read [MEMORY/app-change.md](MEMORY/app-change.md) before choosing checks for a feature, fix or test. Use iOS Simulator only when acceptance requires it or the owner requests it. Changes to app behavior, dependencies or tracked native configuration still advance the Beta. Release identity-only changes follow the release guide.
+- **App workflow** — Read [docs/agents/app-workflow.md](docs/agents/app-workflow.md) before dispatching `app-installer` or `app-tester` for the required checks or delivery.
 - **Device testing** — [MEMORY/device-testing.md](MEMORY/device-testing.md): before running or writing a simulator, device or manual test, or playing any audio.
 - **Finish worktree** — [MEMORY/finish-worktree.md](MEMORY/finish-worktree.md): when the owner says `finish worktree`; verify, merge to `main`, push, close the resolved issues and release this session's resources.
 - **Commits** — [MEMORY/commits.md](MEMORY/commits.md): before writing any commit message.

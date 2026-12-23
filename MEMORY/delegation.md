@@ -47,6 +47,6 @@ For an exceptional cleanup handoff, follow [the cleanup criteria](cleanup.md#whe
 
 A feature built in batches is accepted by the owner one batch at a time. When the owner asks for speed, run every independent piece at once and have the owner accept them together:
 
-- **Implementers**: each works in a sub-worktree of its own. It writes code and unit tests, commits on its branch, and reports the SHA. The main agent merges the branches, runs the checks, and hands the merged tree to one tester.
-- **Simulators**: heavy verification is one admitted lane on this Mac, not one per worktree ([device-testing.md](device-testing.md)). Read `memory_pressure` before booting a session-owned device; an implementer leaves installation and verification to the serial installer/tester handoff rather than starting a competing run. Other sessions' devices and processes remain theirs.
+- **Implementers**: each works in a sub-worktree of its own. It writes code and unit tests, commits on its branch, and reports the SHA. The main agent merges the branches and applies [the verification rule](app-change.md#when-to-use-ios-simulator) once to the merged tree. Hand only the required runtime checks to one tester.
+- **Simulators** — When needed, heavy verification uses one shared lane on this Mac ([device-testing.md](device-testing.md)). Read `memory_pressure` before booting a session-owned device. Implementers leave simulator work to the parent's serial handoff. Other sessions' devices and processes remain theirs.
 - **Work without a simulator**: reviews, and docs on files no one else is editing, run beside the tester. Agents sharing a worktree edit disjoint files and commit only their own paths.

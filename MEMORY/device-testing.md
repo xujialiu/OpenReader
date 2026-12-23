@@ -10,6 +10,7 @@ finish. That includes problems you only worked around.
 
 ## Choose the simulator
 
+First check [whether iOS Simulator is needed](app-change.md#when-to-use-ios-simulator).
 Use the simulator the owner names. Otherwise, reuse an idle simulator that
 matches the required device type and runtime. Prefer one already booted, then
 an existing shutdown device. Create a simulator only when no suitable existing

@@ -217,11 +217,13 @@ show it.
 
 ## 5. From the phone to a loop
 
-The phone says what the state was, not how it got there. Take the state to the
-simulator and build a loop that goes red on it (the diagnosing-bugs skill,
-`test/manual-test/README.md` for the area's recipes). Record the evidence as the
-issue's evidence, with the times, commands and answers, so the next reader does
-not need the phone.
+Use the observed state to reproduce the same failure (the diagnosing-bugs
+skill). A local regression test that fails before the fix and passes after it
+is enough when it covers the fault. If the cause depends on iOS behavior
+such as WebKit suspension, apply [the verification rule](../MEMORY/app-change.md#when-to-use-ios-simulator)
+and use the relevant [device recipe](../test/manual-test/README.md).
+Record the times, commands and results in the issue so the next reader can
+reproduce the fault without the phone.
 
 A Debug Mode build marks the reading page inspectable for Safari's Web
 Inspector (ADR 0054, decision 6). Attaching to it on the phone has not been

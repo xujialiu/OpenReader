@@ -14,9 +14,13 @@ Keep generated Xcode projects and builds outside the repository. For logs and
 screenshots, follow the [evidence storage rule](../../MEMORY/documentation.md#evidence).
 Accept device IDs and artifact destinations as arguments. Load only
 needed credentials from `~/.secrets/openreader/`; never print or commit their values.
-Follow the simulator installation guide, MEMORY/device-testing.md's silence and playback-duration
-requirements, and MEMORY/app-change.md's final-running-app requirement. Choose playback duration for the fact being
-measured, and stop immediately afterwards, including after failures.
+Apply [the verification rule](../../MEMORY/app-change.md#when-to-use-ios-simulator)
+before starting iOS Simulator. Follow the [installation guide](../../docs/install-on-simulator.md)
+for required installs and leave the app open only for
+[required delivery](../../MEMORY/app-change.md#when-to-leave-the-latest-app-running).
+Follow [the silence and playback rules](../../MEMORY/device-testing.md).
+Choose playback duration for the fact being measured, and stop immediately
+afterwards, including after failures.
 
 ## Layout
 
