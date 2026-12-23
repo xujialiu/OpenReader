@@ -70,7 +70,9 @@ saved reference values. Upload history belongs in notes and the confirmed
 
 ## Metadata and review
 
-The decisions are the owner's. Items marked "draft" still need the owner's approval.
+For each authorised release, write and save **What's New** directly in the listing's language. Use the reader-visible changes since the last published version and check them against the release commit. Choose the wording without asking the owner to review or approve it. Follow any specific wording or emphasis the owner supplies.
+
+Other items marked "draft" still need the owner's approval.
 
 **Editing a field from a script**: a value written by script (the native value
 setter plus `input`/`change` events) shows in the field but is not saved.
