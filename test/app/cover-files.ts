@@ -26,7 +26,20 @@ export function fileSystem(disk: { files: Map<string, string>; folders: Set<stri
       disk.files.set(this.uri, typeof text === 'string' ? text : Buffer.from(text).toString('latin1'));
     }
     create() { this.writeSync(''); }
-    open() { return { writeBytes: async (data: Uint8Array) => this.writeSync(data), close() {} }; }
+    get size() { return this.textSync()?.length ?? 0; }
+    open() {
+      const bytes = Buffer.from(this.textSync()!, 'latin1');
+      return {
+        offset: 0,
+        readBytesSync(length: number) {
+          const part = bytes.subarray(this.offset, this.offset + length);
+          this.offset += part.length;
+          return part;
+        },
+        writeBytes: async (data: Uint8Array) => this.writeSync(data),
+        close() {},
+      };
+    }
     async digest() { return createHash('sha256').update(this.textSync()!, 'latin1').digest('hex'); }
     rename(name: string) {
       const target = new File(this.parentDirectory, name);
@@ -41,5 +54,5 @@ export function fileSystem(disk: { files: Map<string, string>; folders: Set<stri
     }
     async copy(to: File) { this.copySync(to); }
   }
-  return { File, Directory, FileMode: { WriteOnly: 'w' }, Paths: { cache: new Directory('file:///cache'), document: new Directory('file:///documents') } };
+  return { File, Directory, FileMode: { ReadOnly: 'r', WriteOnly: 'w' }, Paths: { cache: new Directory('file:///cache'), document: new Directory('file:///documents') } };
 }

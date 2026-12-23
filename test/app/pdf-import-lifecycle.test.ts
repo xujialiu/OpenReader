@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import Module from 'node:module';
 import { File } from 'expo-file-system';
+import { strToU8, zipSync } from 'fflate';
 import { createElement, useEffect } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -299,4 +300,21 @@ it('waits for a new Cover when removal and reimport share a render with the same
   await act(async () => { finish(Uint8Array.of(255, 216, 2, 255, 217)); });
   expect(published.map(item => item.title)).toEqual(['Old', 'New']);
   expect(disk.files.get(published[1].cover)).toBe('\xff\xd8\x02\xff\xd9');
+});
+
+it('retains a declared EPUB Cover and the usual fallback without one (#739)', async () => {
+  const books = ['Illustrated', 'Plain'];
+  for (const title of books) {
+    const id = digest(title);
+    const declaration = title === 'Plain' ? '' : '<item properties="cover-image" href="cover.png" media-type="image/png"/>';
+    documentFile(id, 'epub').writeSync(zipSync({
+      'META-INF/container.xml': strToU8('<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>'),
+      'book.opf': strToU8(`<package><manifest>${declaration}</manifest></package>`),
+      'cover.png': Uint8Array.of(137, 80, 78, 71),
+    }));
+    await play(await openDocument({ id, format: 'epub', publicationId: null, publicationIdSource: 'none' }, title));
+  }
+  expect(published.map(item => item.title)).toEqual(books);
+  expect(disk.files.get(published[0].cover)).toBe('\x89PNG');
+  expect(published[1].cover).toBe('');
 });
