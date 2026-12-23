@@ -29,9 +29,9 @@ same document without a shared catalogue.
 _Avoid_: content id, hash, key, ISBN
 
 **Cover**:
-The picture a Document declares as its own cover, the one the Library shows
-beside its name. A Document that declares none has no Cover, even if its first
-page is a picture.
+The picture that identifies a Document in the Library and Now Playing.
+A PDF's Cover is its first page in file order, even when blank, while other
+Documents have a Cover only if they declare one.
 _Avoid_: thumbnail, artwork, cover image
 
 **Contents**:

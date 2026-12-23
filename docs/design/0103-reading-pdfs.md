@@ -20,6 +20,20 @@ The first release accepts PDFs that open without a password and allow text extra
 
 The same PDF under a new name is the same Document. Changing the file's contents makes a separate Document, even if the only change is an added annotation. This can leave two similar papers in the Library, but a revised edition cannot silently inherit a place in the old one.
 
+## Recognising a PDF by its Cover
+
+Use the first page in file order as the [Cover of every PDF](https://github.com/xujialiu/OpenReader/issues/739), including those already in the Library. There is no need to import them again. A paper can start with prose, a scan with a photograph and a book with a blank page. Even a blank page counts. Looking ahead for a title or the page labelled “1” could give a book a different Cover from the page the reader sees on first opening.
+
+The Library and [Now Playing](0016-the-lock-screen-controls-are-our-own.md) show the same Cover. That makes a paper recognisable while listening. It also means a name, a result or a visible annotation on the first page of the imported PDF can appear on the Lock Screen, in the Dynamic Island and in Control Centre. Saved Highlights and Notes added in OpenReader stay off the Cover.
+
+Fit the whole page in the space available, keeping its original proportions, orientation and colours under either Theme. A landscape slide looks small in a Library row, but filling the space would cut off the ends of its title. In Now Playing the unused space above and below a landscape page is black, just like the space beside a portrait page.
+
+Prepare each Cover on this device when first needed and reuse it. A Library row may briefly show the book icon, but a reader with hundreds of papers can use the Library without waiting for every Cover. Importing, opening and playing a PDF can all proceed while its Cover is being prepared.
+
+Now Playing waits for the result so the app icon never flashes before the Cover. On a complex first page, the sound may start before the Lock Screen controls appear. If the page cannot be drawn, keep the book icon in the Library and show the app icon in Now Playing. Try again the next time the Cover is needed.
+
+Removing a PDF from the Library removes its Cover from this device too. If the reader removes a private report while the first page is still being prepared, no picture of it should be left behind.
+
 ## Which words can be heard
 
 Speech uses the text already present in the PDF. A scan with a usable text layer qualifies. If the scan says one thing and its text layer says another, the voice can repeat the error. The first release leaves recognition of words in images to whoever prepares the PDF. A reader can open and browse an entire volume of photographed pages even when none of them has text to read aloud.
@@ -76,4 +90,4 @@ Reading Progress in the Library measures where the saved sentence begins in the 
 
 The first release covers OpenReader devices. Someone switching between OpenReader and Zotero-OpenReader will still have two separate places in the PDF. A reader can use the page number to find the passage on the desktop in the meantime.
 
-These are acceptance criteria for [issue 624](https://github.com/xujialiu/OpenReader/issues/624). They revisit the reasons [decision 0007](0007-epub-first-other-formats-later.md) deferred PDF. The engineering record is in [ADR 0103](../adr/0103-reading-pdfs.md).
+The original reading experience in [issue 624](https://github.com/xujialiu/OpenReader/issues/624) revisits the reasons [decision 0007](0007-epub-first-other-formats-later.md) deferred PDF. The engineering record is in [ADR 0103](../adr/0103-reading-pdfs.md).
