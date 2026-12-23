@@ -12,6 +12,12 @@ PDFKit displays the original and supplies text selections on Apple devices. [ADR
 
 The offsets are UTF-16 indices in each PDFPage string. A line can have several runs when it spans a wide gutter. Use range selections for geometry because character bounds can diverge from the string indices after ligatures and inserted line breaks. Keep every selectable range on the original page even when it has no place in the speech sequence.
 
+## The first page supplies the Cover
+
+The [PDF Cover](../design/0103-reading-pdfs.md#recognising-a-pdf-by-its-cover) uses page zero of the stored original (#739). PDFKit draws the rotated crop box onto white, including annotations already visible in the file. Opening a separate PDFDocument keeps the reader's selection and OpenReader marks out of the picture. An image-only scan and an empty page both work without text extraction.
+
+The Cover has its own serial queue. Using the queue for inspection and extraction could put a Folder of first pages ahead of the next import or Reading. The longest side is 1024 pixels, the limit of the [Now Playing square](0016-now-playing-is-our-own-native-module.md). The native operation returns the JPEG bytes so the caller can discard a late result before writing the [local Cover](0026-a-coherent-reading-interface.md#covers-are-derived-device-local-data).
+
 ## Why page boundaries cannot be speech boundaries
 
 The EPUB reading copies in [ADR 0097](0097-reading-txt-and-markdown.md) and [ADR 0098](0098-reading-kindle-files.md) let the renderer recover each Block from text nodes and an element CFI. A reflowed copy alone loses the relation to the lines the reader taps on the PDF. Assigning one EPUB section per PDF page would also split sentences. The existing join rule in `src/core/segmenter/rejoin.ts` rejects a change of section or section index.

@@ -22,7 +22,7 @@ Opening a document does not fetch a list just to complete its caption.
 
 The version-1 shared Library schema does not gain thumbnail paths. Covers live
 under `Paths.cache/document-covers`, named by Document Id, and can be rebuilt.
-Visible library rows read the ZIP directory, container, package and declared cover
+For EPUB reading copies, visible Library rows read the ZIP directory, container, package and declared Cover
 only. Inflating the entire archive was rejected: document identity was already
 changed to range reads because hashing the owner's 34 MB novel blocked Hermes for
 14,362 ms (ADR 0004); thumbnails must not reintroduce a whole-document read.
@@ -33,6 +33,13 @@ covers, with 1 MiB XML and 8 MiB image limits. Remote, missing, malformed or
 unsupported covers use the same placeholder; they never stop opening a document.
 `fflate` inflates only selected members and `@xmldom/xmldom` parses the metadata.
 The identity manifest is unchanged; member offsets live in a separate ZIP index.
+
+For a PDF, the [original first page](0103-reading-pdfs.md) supplies the Cover
+(#739). A missing picture can be regenerated from a previously imported PDF
+without changing the Library entry. The picture can contain private text, so
+removing the PDF also invalidates outstanding requests and removes the saved
+Cover. Eviction by the operating system alone would leave that text on disk
+for an unpredictable time.
 
 ## Icons and status
 

@@ -106,9 +106,13 @@ its place (the owner's iPhone, 2026-10-01 14:26 and 14:29).
 
 The reader passes the open Document's Cover as the record's `cover` field: the
 `file://` URI `src/app/document-cover.ts` caches for the Library, or the empty
-string when the Document declares none. `useNowPlaying` shows nothing while that
+string when no Cover is available. `useNowPlaying` shows nothing while that
 lookup is still running (`undefined`, as against `null` for none), so a Document
 with a Cover never shows the icon first.
+
+This applies to the [first page of a PDF](0103-reading-pdfs.md) too (#739).
+Preparing a complex page can delay the first Now Playing publication. Audio
+can start independently. A blank page supplies a picture just as a scan does.
 
 A serial submission queue prepares artwork once per Cover and orders updates across module reloads (#267). Its Cover state also lets a position update after hide throw synchronously. The main queue owns the published Reading, artwork and command targets, and applies title, position and teardown operations in submission order. `publish` never builds
 one: `setPosition` publishes once a second, and a new `MPMediaItemArtwork` each
