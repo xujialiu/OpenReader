@@ -1,3 +1,4 @@
+import { sdtFixture } from './pdf-sdt-fixture';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { asDocumentId, createLocator, readingPlaceAt } from '../../src/core/document';
 import { pdfRanges } from '../../src/core/document/pdf-layout';
@@ -8,7 +9,7 @@ import { SEGMENTATION } from '../../src/core/segmenter/revision';
 import { PDF_REVISION, pdfPlan } from '../../src/offline/pdf-plan';
 import { pdfReadingPercentage } from '../../src/app/pdf-progress';
 
-const native = vi.hoisted(() => ({ readForLayout: vi.fn(), storePreparedPart: vi.fn() }));
+const native = vi.hoisted(() => ({ readForLayout: vi.fn(), readSdt: vi.fn(), forgetExtraction: vi.fn(), storePreparedPart: vi.fn() }));
 vi.mock('expo', () => ({ requireNativeModule: () => native }));
 vi.mock('expo-file-system', () => ({ Paths: {}, File: class {} }));
 vi.mock('../../modules/open-reader-offline', () => ({ offlineNative: null }));
@@ -29,6 +30,7 @@ beforeEach(() => {
   vi.resetModules();
   vi.resetAllMocks();
   native.readForLayout.mockResolvedValue([source, 'stamp']);
+  native.readSdt.mockResolvedValue(sdtFixture(JSON.parse(source), [[0, 1]]));
   native.storePreparedPart.mockResolvedValue(undefined);
 });
 
@@ -47,6 +49,7 @@ it.each([false, true])('materializes an idle import only with a waiting Reader (
   finish([source, 'stamp']);
   await preparation;
   expect(native.readForLayout).toHaveBeenCalledOnce();
+  expect(native.readSdt).toHaveBeenCalledTimes(waiting ? 1 : 0);
   expect(native.storePreparedPart.mock.calls.map(call => call[3])).toEqual(waiting ? ['layout'] : []);
   if (reader) expect((await reader).blocks[0].text).toContain('The office closed.');
 });
@@ -61,13 +64,14 @@ it('restores a fresh process with the same joined sentence, original spelling, s
   expect(JSON.parse(snapshot)).not.toHaveProperty('source');
   native.readForLayout.mockResolvedValue([source, 'stamp', snapshot, split, order]);
   vi.resetModules();
-  const build = vi.spyOn(await import('../../src/core/document/pdf-layout'), 'buildPdfLayout');
+  const build = vi.spyOn(await import('../../src/core/document/pdf-sdt'), 'buildSdtPdfLayout');
   const segment = vi.spyOn(await import('../../src/core/segmenter/sentencex'), 'segmentNarration');
   const margins = vi.spyOn(await import('../../src/core/document/pdf-layout-filter'), 'separateMargins');
   const { pdfNarration } = await import('../../src/core/document/pdf-narration');
   const { selectionOrder } = await import('../../src/core/document/pdf-passage');
   const restored = await (await import('../../src/app/pdf')).loadPdf(id);
   expect(build).not.toHaveBeenCalled();
+  expect(native.readSdt).toHaveBeenCalledExactlyOnceWith('original', id, 'stamp');
   expect(native.storePreparedPart).toHaveBeenCalledTimes(3);
   expect(restored).toEqual(first);
   expect(Object.isFrozen(restored.blocks)).toBe(true);
@@ -100,6 +104,7 @@ it('restores the Contents destination for a silent bibliography heading', async 
     outline: [{ title: 'References', page: 0, depth: 0 }],
   });
   native.readForLayout.mockResolvedValue([data, 'new stamp']);
+  native.readSdt.mockResolvedValue(sdtFixture(JSON.parse(data)));
   const first = await (await import('../../src/app/pdf')).loadPdf(id);
   const target = first.silentHeadings?.get('h0');
   expect(target).toEqual({ page: 0, start: 19, end: 29 });
@@ -119,12 +124,13 @@ it.each(['{', '{}', '{"blocks":[],"runs":[],"pages":[],"anchors":[],"language":"
     expect(native.storePreparedPart).toHaveBeenCalledOnce();
   });
 
-it.each(['missing selection', 'damaged narration', 'different language'])('rebuilds only the needed result after %s', async failure => {
+it.each(['missing selection', 'damaged narration', 'legacy narration', 'different language'])('rebuilds only the needed result after %s', async failure => {
   const first = await (await import('../../src/app/pdf')).loadPdf(id);
   (await import('../../src/core/document/pdf-passage')).selectionOrder(first.source);
   (await import('../../src/core/document/pdf-narration')).pdfNarration(first.blocks, 'en');
   const [layout, order, split] = native.storePreparedPart.mock.calls.map(call => call[4]);
-  native.readForLayout.mockResolvedValue([source, 'stamp', layout, failure === 'damaged narration' ? '{' : split,
+  native.readForLayout.mockResolvedValue([source, 'stamp', layout, failure === 'damaged narration' ? '{' :
+    failure === 'legacy narration' ? JSON.stringify({ language: 'en', utterances: [] }) : split,
     failure === 'missing selection' ? '' : order]);
   native.storePreparedPart.mockClear();
   vi.resetModules();
@@ -135,4 +141,57 @@ it.each(['missing selection', 'damaged narration', 'different language'])('rebui
     .toEqual(segmentNarration(first.blocks, language));
   expect((await import('../../src/core/document/pdf-passage')).selectionOrder(restored.source)).toEqual(JSON.parse(order).order);
   expect(native.storePreparedPart.mock.calls.map(call => call[3])).toEqual([failure === 'missing selection' ? 'selection' : 'narration']);
+});
+
+it.each(['missing runtime', 'refused', 'invalid JSON'])('preserves the original and blocks both speech consumers after %s', async failure => {
+  const { loadPdf } = await import('../../src/app/pdf');
+  const { readPdfPlan } = await import('../../src/offline/pdf-plan');
+  const original = vi.fn();
+  const readSdt = native.readSdt;
+  if (failure === 'missing runtime') Object.assign(native, { readSdt: undefined });
+  else if (failure === 'refused') readSdt.mockRejectedValueOnce(new Error('Unavailable'));
+  else readSdt.mockResolvedValueOnce('{');
+  try {
+    const results = await Promise.allSettled([loadPdf(id, { original }), readPdfPlan(id)]);
+    expect(results.map(r => r.status)).toEqual(['rejected', 'rejected']);
+    expect(original).toHaveBeenCalledExactlyOnceWith(JSON.parse(source));
+    expect(native.storePreparedPart).not.toHaveBeenCalled();
+  } finally { native.readSdt = readSdt; }
+
+  const [layout, plan] = await Promise.all([loadPdf(id), readPdfPlan(id)]);
+  const { pdfNarration } = await import('../../src/core/document/pdf-narration');
+  expect([...new Set(plan.chapters.flatMap(c => c.texts))]).toEqual(
+    pdfNarration(layout.blocks, layout.language).filter(u => u.speakable).map(u => u.text));
+  expect(native.readForLayout).toHaveBeenCalledTimes(2);
+  expect(readSdt).toHaveBeenCalledTimes(failure === 'missing runtime' ? 1 : 2);
+});
+
+it.each(['cancel', 'remove'])('discards the pending SDT reply after %s', async action => {
+  const { loadPdf, forgetPdf } = await import('../../src/app/pdf');
+  let finish!: (sdt: string) => void;
+  native.readSdt.mockReturnValueOnce(new Promise<string>(resolve => { finish = resolve; }));
+  const controller = new AbortController();
+  const old = loadPdf(id, { signal: controller.signal });
+  await vi.waitFor(() => expect(native.readSdt).toHaveBeenCalledOnce());
+  if (action === 'remove') await forgetPdf(id);
+  else controller.abort();
+  finish(sdtFixture(JSON.parse(source), [[0, 1]]));
+  await expect(old).rejects.toThrow('cancelled');
+  expect(native.storePreparedPart).not.toHaveBeenCalled();
+  await loadPdf(id);
+  expect(native.readSdt).toHaveBeenCalledTimes(2);
+  expect(native.storePreparedPart.mock.calls.map(call => call[3])).toEqual(['layout']);
+});
+
+it('rejects an old layout and its narration even when all cached JSON is readable', async () => {
+  const { buildPdfLayout } = await import('../../src/core/document/pdf-layout');
+  const old = buildPdfLayout(JSON.parse(source));
+  const snapshot = JSON.stringify({ ...old, anchors: [...old.anchors] });
+  const speech = JSON.stringify({ language: 'en', utterances: [] });
+  native.readForLayout.mockResolvedValue([source, 'stamp', snapshot, speech]);
+  const layout = await (await import('../../src/app/pdf')).loadPdf(id);
+  expect(native.readSdt).toHaveBeenCalledExactlyOnceWith('original', id, 'stamp');
+  const { pdfNarration } = await import('../../src/core/document/pdf-narration');
+  expect(pdfNarration(layout.blocks, layout.language).length).toBeGreaterThan(0);
+  expect(native.storePreparedPart.mock.calls.map(call => call[3])).toEqual(['layout', 'narration']);
 });

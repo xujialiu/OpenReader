@@ -536,6 +536,8 @@ export function useReading(
    * rather than looking for its words in those (`resolveResume`).
    */
   const resumeRef = useRef<ReadingPlace | null>(resume);
+  // Leave the old PDF position on its original page until an explicit Play.
+  const afterSilentRegion = useRef<number | null>(null);
   /**
    * The last saved place, locally or on another device, independent of the
    * cursor used by taps, skips and Play (#96). A snapshot, not an Utterance
@@ -1005,6 +1007,7 @@ export function useReading(
     // rather than fabricate one, and there is nothing here to seek either.
     if (list.length === 0) return;
     pendingSkipRef.current = null;
+    afterSilentRegion.current = null;
     cancelVoiceChoice();
     // A word tapped, a skip, a contents row: the owner has pointed somewhere, so
     // the bookmark is done asking. The resume's own call clears the ref first, so
@@ -1244,6 +1247,17 @@ export function useReading(
       const stored = resumeRef.current;
       if (!stored) return false;
       const rendered = { spine: renderedRef.current?.spine ?? 0, reported: reportedSectionsRef.current };
+      const silent = pdf?.restoreSilentPosition(stored, next) ?? null;
+      if (silent !== null) {
+        resumeRef.current = null;
+        resumeLostRef.current = null;
+        adoptedPendingRef.current = false;
+        afterSilentRegion.current = silent;
+        atRef.current = null;
+        before?.();
+        setStatus(was => ({ ...was, utterance: null, resume: null, resumeNeedsAttention: false }));
+        return true;
+      }
       const found = resolveResume(stored, next, reported, rendered);
       if (found.outcome === 'waiting') {
         resumeLostRef.current = null;
@@ -1263,7 +1277,7 @@ export function useReading(
       setStatus((was) => ({ ...was, resume: sentence, resumeNeedsAttention: found.moved !== null || found.agreement === 'aligned' }));
       return true;
     },
-    [seekTo],
+    [pdf, seekTo],
   );
 
   /**
@@ -1342,6 +1356,7 @@ export function useReading(
       // of a section still loading starts it over.
       const held = resumeRef.current;
       if (held && samePlace(held, place, dialect)) return true;
+      afterSilentRegion.current = null;
       resumeRef.current = place;
       resumeLostRef.current = null;
       adoptedPendingRef.current = true;
@@ -1381,6 +1396,7 @@ export function useReading(
        * on only if Play asked it to.
        */
       if (next.length === 0) {
+        if (pdf && resumeRef.current && tryResume(next, reported)) return;
         if (pendingSkipRef.current) adopt(next, reported);
         if (seekingRef.current) walkForward(section);
         const waited = pendingSectionRef.current;
@@ -1744,8 +1760,8 @@ export function useReading(
     }
     // A completed but unresolved PDF resume has no starting sentence.
     // Keep an existing local cursor if a later Sync adoption failed.
-    if (pdf && ((!pending && unreadRef.current) || (resumeLostRef.current && atRef.current === null))) {
-      const first = pdf.firstOnPage(loadedRef.current);
+    if (pdf && (afterSilentRegion.current !== null || (!pending && unreadRef.current) || (resumeLostRef.current && atRef.current === null))) {
+      const first = afterSilentRegion.current ?? pdf.firstOnPage(loadedRef.current);
       if (first < 0) {
         playIntent.current = false;
         setStatus(was => ({ ...was, playing: false, buffering: false, note: 'No readable text from this page onward.' }));

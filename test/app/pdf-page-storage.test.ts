@@ -1,3 +1,4 @@
+import { sdtFixture } from './pdf-sdt-fixture';
 import { createElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -8,7 +9,7 @@ import PdfView from '../../src/app/pdf-view';
 import { PdfReader } from '../../src/renderer/pdf-reader';
 
 const disk = vi.hoisted(() => ({
-  files: new Map<string, string>(), full: false, extract: vi.fn(),
+  files: new Map<string, string>(), full: false, extract: vi.fn(), readSdt: vi.fn(),
   source: JSON.stringify({
     outline: [],
     pages: Array.from({ length: 15 }, (_, index) => ({
@@ -26,9 +27,10 @@ vi.mock('../../modules/open-reader-offline', () => ({
     },
   },
 }));
+vi.mock('react-native', () => ({ Button: 'Button', View: 'View' }));
 vi.mock('expo', () => ({
   requireNativeView: () => 'NativePage',
-  requireNativeModule: () => ({ extractCached: disk.extract, forgetExtraction: vi.fn() }),
+  requireNativeModule: () => ({ extractCached: disk.extract, readSdt: disk.readSdt, forgetExtraction: vi.fn() }),
 }));
 vi.mock('expo-file-system', () => ({
   Paths: { document: 'file:///fixture' },
@@ -77,6 +79,7 @@ beforeEach(() => {
   disk.files.clear();
   disk.full = false;
   disk.extract.mockReset().mockResolvedValue(disk.source);
+  disk.readSdt.mockReset().mockResolvedValue(sdtFixture(JSON.parse(disk.source)));
 });
 afterEach(async () => {
   await act(async () => { for (const tree of open) tree.unmount(); });
@@ -175,4 +178,33 @@ it('a late extraction after removal cannot overwrite a fresh layout or Reading P
 it.each(['-1', '1.5', 'invalid', '15'])('falls back to the first page for a stale saved index %s', async value => {
   disk.files.set('file:///fixture/pdf-page-' + id.slice(7), value);
   expect((await mount()).initial).toBe(0);
+});
+
+it('keeps original-page selection during failed preparation and retries in the same view', async () => {
+  let reject!: (error: Error) => void;
+  disk.readSdt.mockReturnValueOnce(new Promise((_, fail) => { reject = fail; }));
+  const pdf = new PdfReader();
+  const ready = vi.fn(), receive = vi.fn(), onPage = vi.fn();
+  let tree!: ReactTestRenderer;
+  await act(async () => {
+    tree = create(createElement(PdfView, { id, uri: 'file:///fixture.pdf', reader: pdf, ready, receive, onPage,
+      opened: vi.fn(), error: vi.fn(), onSkip: vi.fn() }), { createNodeMock: () => ({ command: async () => {} }) });
+    open.add(tree);
+  });
+  const event = (nativeEvent: object) => tree.root.find(n => !!n.props.onPdfEvent).props.onPdfEvent({ nativeEvent });
+  await act(async () => { event({ kind: 'ready', page: 0 }); });
+  const select = () => event({ kind: 'selection', ranges: [{ page: 3, start: 0, end: 8 }], top: 24, bottom: 40 });
+  await act(async () => { event({ kind: 'browse' }); event({ kind: 'page', page: 3 }); select(); });
+  expect(receive).toHaveBeenCalledWith(expect.objectContaining({ text: 'An entry' }));
+  await act(async () => { reject(new Error('Worker unavailable')); });
+  expect(ready).not.toHaveBeenCalled();
+  receive.mockClear();
+  select();
+  expect(receive).toHaveBeenCalledWith(expect.objectContaining({ text: 'An entry' }));
+  const retry = tree.root.findByProps({ title: 'Retry PDF preparation' });
+  await act(async () => { retry.props.onPress(); });
+  expect(ready).toHaveBeenCalledOnce();
+  expect(disk.readSdt).toHaveBeenCalledTimes(2);
+  expect(onPage).toHaveBeenLastCalledWith(3);
+  expect(tree.root.findAllByProps({ title: 'Retry PDF preparation' })).toEqual([]);
 });

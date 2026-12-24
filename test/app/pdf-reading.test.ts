@@ -1,3 +1,4 @@
+import { pdfPlan } from '../../src/offline/pdf-plan';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildPdfLayout, pdfRanges } from '../../src/core/document/pdf-layout';
 import type { PdfPage, PdfSource } from '../../src/core/document/pdf';
@@ -166,4 +167,22 @@ it('orders a Saved Highlight by column after a merge and skips running matter be
   const union = measurePdfHighlight(layout, excerpt(first.slice(0, 2)), [saved])!;
   expect(union.passage.text).toBe('The start\nof the\nright side.');
   expect(selectionRanges(union.passage.cfi)).toEqual(first.slice(0, 3));
+});
+
+it('keeps page-only SDT speech in Download and starts at the complete Utterance on its continuation page', () => {
+  const layout = buildPdfLayout({ outline: [], pages: ['Start here', 'and finish. Later.'].map(text => ({
+    text, lines: [], label: '', width: 500, height: 600,
+  })) });
+  const text = 'Start here and finish. Later.';
+  layout.blocks = [{ ...layout.blocks[0], id: 'b0', cfi: 'pdf:sdt:0:7', text }];
+  layout.pages = [[0, 1]];
+  layout.pageSpans = [[{ page: 0, start: 0, end: 10 }, { page: 1, start: 11, end: text.length }]];
+  layout.runs = [[]];
+  const reader = new PdfReader();
+  reader.attach({ command: async () => {} }, layout, 1, () => {}, () => {}, () => {}, () => {});
+  expect(reader.firstOnPage(segmentDocument(layout.blocks, 'en'))).toBe(0);
+  expect(pdfPlan(layout, pdfRanges).chapters.map(c => c.texts)).toEqual([
+    ['Start here and finish.'], ['Start here and finish.', 'Later.'],
+  ]);
+  reader.detach();
 });

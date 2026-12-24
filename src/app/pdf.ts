@@ -26,7 +26,8 @@ interface Extraction {
   imported: boolean;
   foreground: boolean;
   view?: AbortSignal;
-  consumers: Set<AbortSignal | undefined>;
+  source?: PdfSource;
+  consumers: Map<AbortSignal | undefined, ((source: PdfSource) => void) | undefined>;
 }
 
 const pending = new Map<DocumentId, Extraction>();
@@ -68,7 +69,7 @@ function requestExtraction(id: DocumentId): Extraction {
   if (existing) return existing;
   let start!: () => void;
   const ready = new Promise<void>(resolve => { start = resolve; });
-  const consumers = new Set<AbortSignal | undefined>();
+  const consumers: Extraction['consumers'] = new Map();
   function requireRequest() {
     if (pending.get(id) !== job || (!job.imported && !consumers.size)) throw new Error('PDF load cancelled.');
   }
@@ -76,13 +77,22 @@ function requestExtraction(id: DocumentId): Extraction {
     try {
       requireRequest();
       const readStart = DEBUG_MODE ? performance.now() : 0;
-      const source = await readForPdfLayout(documentFile(id, 'pdf').uri, id);
+      const uri = documentFile(id, 'pdf').uri;
+      const source = await readForPdfLayout(uri, id);
       requireRequest();
       // Idle import has prepared the native source. Only a live consumer
       // needs to parse the source or restore the derived layout.
       if (!consumers.size) return null;
       const layoutStart = DEBUG_MODE ? performance.now() : 0;
-      const layout = materializePdfLayout(id, source);
+      const layout = await materializePdfLayout(uri, id, source, () => {
+        requireRequest();
+        return consumers.size > 0;
+      }, original => {
+        job.source = original;
+        for (const receive of consumers.values()) receive?.(original);
+      });
+      requireRequest();
+      if (!consumers.size || !layout) return null;
       if (DEBUG_MODE && job.view && !job.view.aborted) {
         debugLog('probe', `pdf-open ${shortId(id)} prepared readMs=${Math.round(layoutStart - readStart)} layoutMs=${Math.round(performance.now() - layoutStart)}`);
       }
@@ -109,8 +119,8 @@ export async function prepareImportedPdf(id: DocumentId): Promise<void> {
   await job.work;
 }
 
-export function loadPdf(id: DocumentId, { signal, progress = false }: {
-  signal?: AbortSignal; progress?: boolean;
+export function loadPdf(id: DocumentId, { signal, progress = false, original }: {
+  signal?: AbortSignal; progress?: boolean; original?(source: PdfSource): void;
 } = {}): Promise<PdfLayout> {
   if (signal?.aborted) return Promise.reject(new Error('PDF load cancelled.'));
   if (signal && !progress) {
@@ -128,7 +138,8 @@ export function loadPdf(id: DocumentId, { signal, progress = false }: {
     job.foreground = true;
     if (signal) job.view = signal;
   }
-  job.consumers.add(signal);
+  job.consumers.set(signal, original);
+  if (job.source) original?.(job.source);
   if (signal) {
     const cancel = () => {
       job.consumers.delete(signal);

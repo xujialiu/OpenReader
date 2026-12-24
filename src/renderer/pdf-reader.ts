@@ -1,7 +1,8 @@
 import type { PdfLayout, PdfPage, PdfRange } from '../core/document/pdf';
 import { pdfHit, pdfRanges } from '../core/document/pdf-layout';
 import { intersects, measurePdfHighlight, passageFor, selectionMargins, selectionOrder, selectionRanges, matchesSelection } from '../core/document/pdf-passage';
-import { pdfLocator } from '../core/document/pdf-position';
+import type { ReadingPlace } from '../core/document';
+import { pdfLocator, pdfSilentResume, pdfSpanPages } from '../core/document/pdf-position';
 import { HIGHLIGHT_PALETTE, type HighlightPaintMark } from '../core/document/saved-highlight';
 import type { Utterance } from '../core/segmenter';
 import { wordIndexAt } from './cursor';
@@ -78,6 +79,8 @@ export class PdfReader {
   private following = true;
   private recovery = 0;
   private openingBrowse = false;
+  private reportingBlocks = false;
+  private sourceOnly = false;
   private top = 0;
   private bottom = 0;
   private openBottom?: number;
@@ -96,6 +99,8 @@ export class PdfReader {
   private timer?: ReturnType<typeof setTimeout>;
   private sentence: PdfRange[] = [];
   private word: PdfRange[] = [];
+  private sentencePages: number[] = [];
+  private wordPage?: number;
   private lastSpoken?: { index: number; page: number };
   private start?: { index: number; page: number };
   private blockIndices = new Map<string, number>();
@@ -112,8 +117,10 @@ export class PdfReader {
 
   attach(view: PdfViewHandle, layout: PdfLayout, page: number, receive: (message: WebViewMessage) => void,
     changed: (page: number) => void, notice: (pages: number[]) => void, error: (reason: string) => void,
-    restore = true, openingPage = 0) {
+    restore = true, openingPage = 0, sourceOnly = false) {
     this.view = view;
+    if (this.sourceOnly && !this.following) restore = false;
+    this.sourceOnly = sourceOnly;
     this.layout = layout;
     this.receive = receive;
     this.changed = changed;
@@ -129,25 +136,30 @@ export class PdfReader {
     // Reporting Blocks can synchronously reveal a saved sentence. Resolve
     // that cursor without moving a page already browsed during extraction.
     this.openingBrowse = !restore || !!target;
-    receive({ type: BLOCKS_MESSAGE, sectionIndex: 0, section: 'document.pdf', sizes: null,
+    this.reportingBlocks = true;
+    if (!sourceOnly) receive({ type: BLOCKS_MESSAGE, sectionIndex: 0, section: 'document.pdf', sizes: null,
       anchors: [...layout.anchors], blocks: layout.blocks });
+    this.reportingBlocks = false;
     this.openingBrowse = false;
     // Native may already have opened the local page. A verified Reading
     // Position reveals its own sentence during the Blocks report.
     if (restore && !target) {
       if (this.sentence.length) this.page = this.sentence[0].page;
       else if (this.page !== openingPage) this.command({ kind: 'go', page: this.page });
-      changed(this.page);
+      if (!sourceOnly) changed(this.page);
     }
     if (!restore || target) this.follow(false);
     if (target) this.goToLocation(target);
-    for (const { event, time } of this.pendingTaps) this.event(event, time);
-    this.pendingTaps = [];
+    if (!sourceOnly) {
+      for (const { event, time } of this.pendingTaps) this.event(event, time);
+      this.pendingTaps = [];
+    }
     if (this.contentsRequest !== undefined) this.command({ kind: 'place', request: this.contentsRequest });
   }
 
   detach() {
     clearTimeout(this.timer);
+    this.sourceOnly = false;
     this.layout = undefined;
     this.contentsRequest = undefined;
     this.blockIndices.clear();
@@ -157,6 +169,8 @@ export class PdfReader {
     this.marks = [];
     this.cue = this.lastSpoken = this.start = undefined;
     this.sentence = [];
+    this.sentencePages = [];
+    this.wordPage = undefined;
     this.word = [];
     this.following = true;
     this.recovery++;
@@ -177,13 +191,51 @@ export class PdfReader {
     });
   }
 
+  restoreSilentPosition(position: ReadingPlace, utterances: readonly Utterance[]) {
+    const found = this.layout && pdfSilentResume(this.layout, position, utterances);
+    if (!found) return null;
+    if (!this.openingBrowse) {
+      this.page = found.page;
+      if (!this.reportingBlocks) this.goToLocation('document.pdf#p' + found.page);
+    }
+    return found.utterance;
+  }
+
+  private pagesFor(spans: readonly BlockRange[]) {
+    const layout = this.layout;
+    if (!layout) return [];
+    return [...new Set(spans.flatMap(span => {
+      const block = this.blockIndices.get(span.block);
+      return block === undefined ? [] : pdfSpanPages(layout, block, span.start, span.end, pdfRanges);
+    }))];
+  }
+
   private paintRanges(spans: readonly BlockRange[]) {
     const layout = this.layout;
     if (!layout) return [];
-    const ranges = spans.flatMap(span => {
+    const ranges: PdfRange[] = [];
+    for (const span of spans) {
       const block = this.blockIndices.get(span.block);
-      return block === undefined ? [] : pdfRanges(layout, block, span.start, span.end);
-    });
+      if (block === undefined) return [];
+      // When a word or sentence contains an uncertain occurrence, a paint of
+      // its other half would continue pointing at the wrong spoken position.
+      const runs = layout.runs[block];
+      const text = layout.blocks[block].text;
+      let offset = span.start;
+      let low = 0, high = runs.length;
+      while (low < high) {
+        const mid = (low + high) >>> 1, run = runs[mid];
+        if (run.offset + (run.expandedLength ?? run.end - run.start) <= offset) low = mid + 1;
+        else high = mid;
+      }
+      for (let i = low; i < runs.length && runs[i].offset < span.end; i++) {
+        const run = runs[i];
+        if (/\S/u.test(text.slice(offset, run.offset))) return [];
+        offset = run.offset + (run.expandedLength ?? run.end - run.start);
+      }
+      if (/\S/u.test(text.slice(offset, span.end))) return [];
+      ranges.push(...pdfRanges(layout, block, span.start, span.end));
+    }
     const painted: PdfRange[] = [];
     for (let i = 0; i < ranges.length; i++) {
       const range = ranges[i];
@@ -211,7 +263,7 @@ export class PdfReader {
     if (!layout) return -1;
     const index = utterances.findIndex(u => u.speakable && u.spans.some(span =>
       (layout.pages[span.block]?.at(-1) ?? -1) >= this.page &&
-      pdfRanges(layout, span.block, span.start, span.end).some(r => r.page >= this.page)));
+      pdfSpanPages(layout, span.block, span.start, span.end, pdfRanges).some(page => page >= this.page)));
     this.start = index < 0 ? undefined : { index, page: this.page };
     return index;
   }
@@ -224,19 +276,19 @@ export class PdfReader {
       this.lastSpoken = undefined;
       if (this.start?.index !== cue.utterance) this.start = undefined;
     }
-    if (!this.sentence.length || cue.durationMs <= 0 || (!cue.reveal && !cue.recover)) return;
-    const next = this.sentence[0].page;
+    if (!this.sentencePages.length || cue.durationMs <= 0 || (!cue.reveal && !cue.recover)) return;
+    const next = this.sentencePages[0];
     const previous = this.lastSpoken;
     const from = this.start?.index === cue.utterance ? this.start.page :
       previous && previous.index + 1 === cue.utterance ? previous.page + 1 : next;
     const skipped: number[] = [];
     for (let p = from; p < next; p++) skipped.push(p);
-    for (let i = 1; i < this.sentence.length; i++) {
-      for (let p = this.sentence[i - 1].page + 1; p < this.sentence[i].page; p++) skipped.push(p);
+    for (let i = 1; i < this.sentencePages.length; i++) {
+      for (let p = this.sentencePages[i - 1] + 1; p < this.sentencePages[i]; p++) skipped.push(p);
     }
     if (skipped.length && previous?.index !== cue.utterance) this.notice?.(skipped);
     this.start = undefined;
-    this.lastSpoken = { index: cue.utterance, page: this.sentence.at(-1)!.page };
+    this.lastSpoken = { index: cue.utterance, page: this.sentencePages.at(-1)! };
   }
 
   private follow(on: boolean) {
@@ -248,7 +300,7 @@ export class PdfReader {
 
   setColours(colours: HighlightColours) {
     this.colours = colours;
-    if (this.sentence.length) this.paint();
+    if (this.cue) this.paint();
   }
 
   private paint(follow = this.following && !this.openingBrowse, request?: number) {
@@ -259,6 +311,13 @@ export class PdfReader {
       line: line ? { page: word.page, start: line.start, end: line.end } : undefined,
       sentenceColour: toPicker(this.colours.sentence), wordColour: toPicker(this.colours.word),
       linePosition: this.linePosition });
+    if (follow && !this.word.length && !this.sentence.length) {
+      const page = this.cue?.words?.length ? this.wordPage : this.sentencePages[0];
+      if (page !== undefined && this.page !== page) {
+        this.page = page;
+        this.command({ kind: 'go', page });
+      }
+    }
   }
 
   /** Schedule only known boundaries. Each correction re-anchors the next
@@ -273,7 +332,10 @@ export class PdfReader {
     const elapsed = performance.now() - origin;
     const at = wordIndexAt(words, elapsed);
     const ranges = at < 0 ? [] : this.paintRanges(words[at].ranges);
-    if (first || ranges.length || (at < 0 && this.word.length)) {
+    const page = at < 0 ? this.sentencePages[0] : this.pagesFor(words[at].ranges)[0] ??
+      (this.sentencePages.length === 1 ? this.sentencePages[0] : undefined);
+    if (first || ranges.length || this.word.length || this.wordPage !== page) {
+      this.wordPage = page;
       this.word = ranges;
       this.paint(undefined, request);
     }
@@ -313,6 +375,8 @@ export class PdfReader {
       case 'speak': {
         this.cue = m;
         this.sentence = this.paintRanges(m.utteranceRanges);
+        this.sentencePages = this.pagesFor(m.utteranceRanges);
+        this.wordPage = undefined;
         this.word = [];
         if (m.reveal) this.follow(true);
         // Only a newly spoken sentence can recover Following. Ask native
@@ -336,6 +400,7 @@ export class PdfReader {
         clearTimeout(this.timer);
         this.start = this.lastSpoken = undefined;
         this.sentence = []; this.word = []; this.cue = undefined;
+        this.sentencePages = []; this.wordPage = undefined;
         this.paint(false);
         break;
       case 'browse': this.follow(false); break;
@@ -416,6 +481,7 @@ export class PdfReader {
       } else if (event.kind === 'browse' || event.kind === 'selection' || event.kind === 'page') this.pendingTaps = [];
       return;
     }
+    if (this.sourceOnly && (event.kind === 'browse' || event.kind === 'page' || event.kind === 'selection')) this.pendingTaps = [];
     switch (event.kind) {
       case 'recover':
         if (!this.following && event.request === this.recovery) {
@@ -438,8 +504,14 @@ export class PdfReader {
         const mark = this.marks.find(m => m.ranges.some(r => r.page === event.page &&
           r.start <= event.offset && event.offset < r.end));
         if (mark) {
+          this.pendingTaps = [];
           this.select(mark.ranges, event.y, event.y, mark);
           this.command({ kind: 'select', ranges: mark.ranges });
+          break;
+        }
+        if (this.sourceOnly) {
+          this.pendingTaps.push({ event, time });
+          this.pendingTaps = this.pendingTaps.slice(this.doubleTap ? -2 : -1);
           break;
         }
         const hit = pdfHit(this.layout, event.page, event.offset);

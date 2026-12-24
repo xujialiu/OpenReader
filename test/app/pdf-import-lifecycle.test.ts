@@ -1,3 +1,4 @@
+import { sdtFixture } from './pdf-sdt-fixture';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { File } from 'expo-file-system';
@@ -23,7 +24,7 @@ import { readPdfPlan } from '../../src/offline/pdf-plan';
 // Library, import and duplicate paths use their production stores.
 const disk = vi.hoisted(() => ({
   files: new Map<string, string>(), folders: new Set<string>(), inspect: vi.fn(), cover: vi.fn(), refuse: '', unreadable: '',
-  alert: vi.fn(), extractCached: vi.fn(), forgetExtraction: vi.fn(),
+  alert: vi.fn(), readSdt: vi.fn(), extractCached: vi.fn(), forgetExtraction: vi.fn(),
 }));
 vi.mock('react-native', () => ({ Platform: { OS: 'ios' }, Alert: { alert: disk.alert } }));
 vi.mock('expo', () => ({ requireNativeModule: () => disk }));
@@ -115,6 +116,7 @@ describe('preparing an imported PDF (#741)', () => {
   beforeEach(() => {
     vi.stubGlobal('requestIdleCallback', idle.mockReset());
     disk.extractCached.mockReset().mockResolvedValue(source);
+    disk.readSdt.mockResolvedValue(sdtFixture(JSON.parse(source)));
     disk.forgetExtraction.mockReset().mockResolvedValue(undefined);
     disk.alert.mockReset();
   });

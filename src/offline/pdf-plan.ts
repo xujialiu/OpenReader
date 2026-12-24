@@ -1,5 +1,6 @@
 import type { DocumentId } from '../core/document';
 import { PDF_REVISION, type PdfLayout, type PdfRange } from '../core/document/pdf';
+import { pdfSpanPages } from '../core/document/pdf-position';
 import { pdfNarration } from '../core/document/pdf-narration';
 import type { Chapter, NarrationPlan } from './model';
 
@@ -131,8 +132,7 @@ export function pdfPlan(layout: PdfLayout, ranges: Ranges): NarrationPlan {
     if (!utterance.speakable) continue;
     const touched = new Set<Chapter>();
     for (const { block, start, end } of utterance.spans) {
-      const pages = layout.pages[block];
-      const covered = pages.length === 1 ? pages : ranges(layout, block, start, end).map(r => r.page);
+      const covered = pdfSpanPages(layout, block, start, end, ranges);
       for (const page of covered) {
         if (!entries.length) {
           touched.add(chapters[page]);

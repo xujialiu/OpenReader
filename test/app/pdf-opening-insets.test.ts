@@ -7,6 +7,7 @@ import { buildPdfLayout } from '../../src/core/document/pdf-layout';
 import { PdfReader, type PdfEvent } from '../../src/renderer/pdf-reader';
 
 const load = vi.hoisted(() => vi.fn());
+vi.mock('react-native', () => ({ Button: 'Button', View: 'View' }));
 vi.mock('expo', () => ({ requireNativeView: () => 'NativePage' }));
 vi.mock('../../src/app/pdf', () => ({
   readPdfPage: () => 1, loadPdf: load, openPdfPageWriter: () => ({ save: vi.fn(), close: vi.fn() }),

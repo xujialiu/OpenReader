@@ -1,18 +1,63 @@
 import type { Utterance } from '../segmenter';
 import { compareMatches, searchTextAnchor, type TextAnchor } from './anchor';
-import type { PdfLayout } from './pdf';
-import { createLocator, readingPlaceAt, readLocator, type Place, type PlaceReader } from './position';
+import type { PdfLayout, PdfRange } from './pdf';
+import { createLocator, readingPlaceAt, readLocator, type Place, type PlaceReader, type ReadingPlace } from './position';
 
 /** The shared spec reserves "pdf" for a future cross-product dialect (ADR 0031).
  * Older readers preserve this OpenReader-only format as an opaque item. */
 export const PDF_POSITION_FORMAT = 'openreader-pdf-v1';
 
-export function pdfLocator(text: string): { page: number; start: number } | null {
-  const match = /^pdf:1:(0|[1-9]\d*):(0|[1-9]\d*)$/.exec(text);
+export function pdfLocator(text: string): { page: number; start: number } | { page: number; block: number } | null {
+  const match = /^pdf:(1|sdt):(0|[1-9]\d*):(0|[1-9]\d*)$/.exec(text);
   if (!match) return null;
-  const page = Number(match[1]);
-  const start = Number(match[2]);
-  return Number.isSafeInteger(page) && Number.isSafeInteger(start) ? { page, start } : null;
+  const page = Number(match[2]), value = Number(match[3]);
+  if (!Number.isSafeInteger(page) || !Number.isSafeInteger(value)) return null;
+  return match[1] === '1' ? { page, start: value } : { page, block: value };
+}
+
+/** SDT can locate speech on a page even when neither occurrence in its columns
+ * can be painted. Fully mapped layouts can derive membership from their runs. */
+export function pdfSpanPages(layout: PdfLayout, block: number, start: number, end: number,
+  ranges: (layout: PdfLayout, block: number, start: number, end: number) => PdfRange[]) {
+  const pages = layout.pages[block];
+  if (pages.length === 1) return pages;
+  const spans = layout.pageSpans?.[block];
+  return [...new Set(spans ? spans.filter(s => s.start < end && start < s.end).map(s => s.page)
+    : ranges(layout, block, start, end).map(r => r.page))];
+}
+
+/** A source locator names the start of its old Block. Verify the quotation
+ * within the excluded original text containing that start before advancing. */
+export function pdfSilentResume(layout: PdfLayout, position: ReadingPlace, utterances: readonly Utterance[]) {
+  const loc = pdfLocator(readLocator(position.locator, 'pdf') ?? '');
+  if (!loc || !('start' in loc)) return null;
+  const page = layout.source.pages[loc.page];
+  if (!page) return null;
+  const regions = layout.silentRegions?.filter(r => r.page === loc.page).sort((a, b) => a.start - b.start);
+  if (!regions?.length) return null;
+  const at = regions.findIndex(r => r.start <= loc.start && loc.start < r.end);
+  if (at < 0) return null;
+  const { next } = regions[at];
+  let end = regions[at].end;
+  // Several verified lines can describe a single region. Never cross printed
+  // intervening material or silently choose between conflicting successors.
+  for (const region of regions.slice(at + 1)) {
+    const same = next?.block === region.next?.block && next?.offset === region.next?.offset;
+    if (!same && region.start < end) return null;
+    if (!same || /\S/u.test(page.text.slice(end, region.start))) break;
+    end = Math.max(end, region.end);
+  }
+  const text = page.text.slice(loc.start, end);
+  const match = searchTextAnchor(position.anchor, text, { approximate: false });
+  if (!match || match === 'uncertain' || match.ambiguous) return null;
+  const normalize = (s: string) => s.normalize('NFC').replace(/\s+/gu, ' ').trim();
+  if (normalize(text.slice(match.start, match.end)) !== normalize(position.anchor.exact)) return null;
+  const before = normalize(text.slice(0, match.start));
+  const prefix = normalize(position.anchor.prefix);
+  if (prefix ? !before.endsWith(prefix) : !!before) return null;
+  const utterance = next ? utterances.findIndex(u => u.speakable && u.spans.some(s =>
+    s.block === next.block && s.start <= next.offset && next.offset < s.end)) : -1;
+  return { page: loc.page, utterance };
 }
 
 type PositionBlock = Pick<PdfLayout['blocks'][number], 'text' | 'pdfOriginalText' | 'pdfExtraOffsets' | 'cfi' | 'id'>;

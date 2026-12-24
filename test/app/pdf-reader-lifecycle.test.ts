@@ -16,7 +16,7 @@ const probe = vi.hoisted(() => ({
   cue: (_: number) => {},
 }));
 vi.mock('expo', () => ({ requireNativeView: () => 'NativePage' }));
-vi.mock('react-native', () => ({ useColorScheme: () => 'light' }));
+vi.mock('react-native', () => ({ Button: 'Button', View: 'View', useColorScheme: () => 'light' }));
 vi.mock('@epubjs-react-native/core', () => ({ useReader: () => ({ injectJavascript() {}, goToLocation() {}, changeTheme() {} }) }));
 vi.mock('../../src/app/pdf', () => ({
   loadPdf: probe.load, readPdfPage: probe.read, keepPdfPage() {},
@@ -82,7 +82,7 @@ async function mount(initial = 0, resume: ReadingPlace | null = null, doubleTapT
   return {
     ready, error, onPage, onSkip, pointed, commands,
     event: (nativeEvent: PdfEvent) => act(async () => { native({ nativeEvent }); }),
-    load: () => act(async () => { resolve(layout); }),
+    load: (data = layout) => act(async () => { resolve(data); }),
     press: (action: (reading: Reading) => void) => act(async () => { action(reading); }),
     get status() { return reading.status; },
   };
@@ -291,6 +291,36 @@ describe('PDF Reader and Reading', () => {
     expect(p.commands.filter(c => c.kind === 'go')).toEqual([]);
     await p.press(r => r.play());
     expect(probe.starts).toEqual([1]);
+  });
+
+  it('opens a verified old table position on its page and defers the complete following sentence until Play', async () => {
+    const old = readingPlaceAt(createLocator('pdf', 'pdf:1:1:0'), 'Row 42', 0, 6);
+    const migrated = { ...layout, source: { ...layout.source, pages: layout.source.pages.map((p, i) =>
+      i === 1 ? { ...p, text: 'Row 42' } : p) }, silentRegions: [
+      { page: 1, start: 0, end: 6, next: { block: 2, offset: 1 } },
+    ] };
+    const p = await mount(4, old);
+    await p.event({ kind: 'ready', page: 0 });
+    await p.load(migrated);
+    expect(p.onPage).toHaveBeenLastCalledWith(1);
+    expect(p.status.utterance).toBeNull();
+    expect(probe.starts).toEqual([]);
+    await p.press(r => { expect(r.readingPosition()).toBeNull(); });
+    await p.press(r => r.play());
+    expect(probe.starts).toEqual([2]);
+    expect(p.pointed).not.toHaveBeenCalled();
+  });
+
+  it('keeps Text Anchor recovery when a locator overlaps a silent region but the quotation disagrees', async () => {
+    const saved = readingPlaceAt(createLocator('pdf', 'pdf:1:1:0'), 'Third page.', 0, 11);
+    const data = { ...layout, source: { ...layout.source, pages: layout.source.pages.map((p, i) =>
+      i === 1 ? { ...p, text: 'Row 42' } : p) }, silentRegions: [
+      { page: 1, start: 0, end: 6, next: { block: 2, offset: 1 } },
+    ] };
+    const p = await mount(4, saved);
+    await p.event({ kind: 'ready', page: 0 });
+    await p.load(data);
+    expect(p.status.utterance).toBe(1);
   });
 
   const missing = readingPlaceAt(createLocator('pdf', 'pdf:1:2:0'), 'Missing text.', 0, 13);

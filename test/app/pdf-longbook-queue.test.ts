@@ -1,8 +1,9 @@
+import { sdtFixture } from './pdf-sdt-fixture';
 import { createElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { asDocumentId, createLocator, readingPositionAt, type DocumentId } from '../../src/core/document';
-import { buildPdfLayout } from '../../src/core/document/pdf-layout';
+import { buildSdtPdfLayout } from '../../src/core/document/pdf-sdt';
 import { useReadingPercentage } from '../../src/app/document-progress';
 import { forgetPdf, loadPdf, prepareImportedPdf } from '../../src/app/pdf';
 import PdfView from '../../src/app/pdf-view';
@@ -10,13 +11,14 @@ import { readPdfPlan } from '../../src/offline/pdf-plan';
 import { PdfReader } from '../../src/renderer/pdf-reader';
 
 const extract = vi.hoisted(() => vi.fn<(uri: string) => Promise<string>>());
-vi.mock('expo', () => ({ requireNativeModule: () => ({ extractCached: extract, forgetExtraction: vi.fn() }), requireNativeView: () => 'NativePage' }));
+vi.mock('react-native', () => ({ Button: 'Button', View: 'View' }));
+vi.mock('expo', () => ({ requireNativeModule: () => ({ extractCached: extract, readSdt: async () => sdtFixture(JSON.parse(json)), forgetExtraction: vi.fn() }), requireNativeView: () => 'NativePage' }));
 vi.mock('expo-file-system', () => ({ Paths: { document: 'fixture' }, File: class {} }));
 vi.mock('../../modules/open-reader-offline', () => ({ offlineNative: null }));
 vi.mock('../../src/app/library', () => ({ documentFile: (id: string) => ({ uri: id }) }));
-vi.mock('../../src/core/document/pdf-layout', async importOriginal => {
-  const layout = await importOriginal<typeof import('../../src/core/document/pdf-layout')>();
-  return { ...layout, buildPdfLayout: vi.fn(layout.buildPdfLayout) };
+vi.mock('../../src/core/document/pdf-sdt', async importOriginal => {
+  const layout = await importOriginal<typeof import('../../src/core/document/pdf-sdt')>();
+  return { ...layout, buildSdtPdfLayout: vi.fn(layout.buildSdtPdfLayout) };
 });
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -72,7 +74,7 @@ const calls = () => extract.mock.calls.map(([id]) => id);
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   extract.mockReset().mockResolvedValue(json);
-  vi.mocked(buildPdfLayout).mockClear();
+  vi.mocked(buildSdtPdfLayout).mockClear();
 });
 afterEach(async () => {
   await act(async () => { for (const tree of mounted) tree.unmount(); });
@@ -90,7 +92,7 @@ it('skips abandoned Library rows ahead of a Reader and discards the unused nativ
   const foreground = await loadPdf(c);
   await finish();
   expect(calls()).toEqual([a, c]);
-  expect(buildPdfLayout).toHaveBeenCalledOnce();
+  expect(buildSdtPdfLayout).toHaveBeenCalledOnce();
   expect(await loadPdf(c)).toBe(foreground);
 });
 
@@ -121,13 +123,13 @@ it('takes a waiting import straight to Reading while the other imports only warm
   await mount(c, true);
   await wanted;
   expect(calls()).toEqual([a, c]);
-  expect(buildPdfLayout).toHaveBeenCalledOnce();
+  expect(buildSdtPdfLayout).toHaveBeenCalledOnce();
   await finish();
   await first;
   await vi.advanceTimersByTimeAsync(0);
   await next;
   expect(calls()).toEqual([a, c, b]);
-  expect(buildPdfLayout).toHaveBeenCalledOnce();
+  expect(buildSdtPdfLayout).toHaveBeenCalledOnce();
   await loadPdf(c);
   expect(calls()).toEqual([a, c, b]);
 });
@@ -140,7 +142,7 @@ it('finishes native preparation without a layout when a concurrent Reading leave
   await finish();
   await prepared;
   expect(calls()).toEqual([a]);
-  expect(buildPdfLayout).not.toHaveBeenCalled();
+  expect(buildSdtPdfLayout).not.toHaveBeenCalled();
 });
 
 it('drops a removed import before idle without opening its file', async () => {
@@ -183,7 +185,7 @@ it('skips layout after the only PdfView detaches and allows a later visit', asyn
   const view = await mount(a, true);
   await view.leave();
   await finish();
-  expect(buildPdfLayout).not.toHaveBeenCalled();
+  expect(buildSdtPdfLayout).not.toHaveBeenCalled();
   expect((await loadPdf(a)).blocks).toHaveLength(2);
   expect(calls()).toEqual([a, a]);
 });
@@ -223,7 +225,7 @@ it('lets a new view join a running extraction without resurrecting the old view'
   await finish();
   expect(row.value()).toBe('50');
   expect(calls()).toEqual([a]);
-  expect(buildPdfLayout).toHaveBeenCalledOnce();
+  expect(buildSdtPdfLayout).toHaveBeenCalledOnce();
 });
 
 it('an invalidated reply cannot publish a layout after removal and immediate reimport', async () => {
@@ -235,7 +237,7 @@ it('an invalidated reply cannot publish a layout after removal and immediate rei
   expect(next.value()).toBe('50');
   expect(old.value()).toBe('null');
   expect(calls()).toEqual([a, a]);
-  expect(buildPdfLayout).toHaveBeenCalledOnce();
+  expect(buildSdtPdfLayout).toHaveBeenCalledOnce();
 });
 
 it('reuses a verified result on return but checks a new position even with the same Stamp (#709)', async () => {
@@ -293,7 +295,7 @@ it('asks for the same persistent extraction after the app restarts and discards 
   });
   const forgetExtraction = vi.fn(async (id: string) => { sources.delete(id); });
   const expo = await import('expo');
-  const module = vi.spyOn(expo, 'requireNativeModule').mockReturnValue({ extract, extractCached, forgetExtraction });
+  const module = vi.spyOn(expo, 'requireNativeModule').mockReturnValue({ extract, extractCached, forgetExtraction, readSdt: async () => sdtFixture(JSON.parse(json)) });
   try {
     const first = await loadPdf(c);
     vi.resetModules();

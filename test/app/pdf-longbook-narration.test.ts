@@ -1,3 +1,4 @@
+import { sdtFixture } from './pdf-sdt-fixture';
 import { createElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -12,8 +13,8 @@ import { useReading, type Reading } from '../../src/app/use-reading';
 import { pdfPlan, readPdfPlan } from '../../src/offline/pdf-plan';
 import { PdfReader } from '../../src/renderer/pdf-reader';
 
-const host = vi.hoisted(() => ({ extract: vi.fn(), provider: vi.fn(), engine: vi.fn() }));
-vi.mock('expo', () => ({ requireNativeModule: () => ({ extractCached: host.extract, forgetExtraction: vi.fn() }) }));
+const host = vi.hoisted(() => ({ extract: vi.fn(), readSdt: vi.fn(), provider: vi.fn(), engine: vi.fn() }));
+vi.mock('expo', () => ({ requireNativeModule: () => ({ extractCached: host.extract, readSdt: host.readSdt, forgetExtraction: vi.fn() }) }));
 vi.mock('expo-file-system', () => ({ Paths: { document: 'fixture' }, File: class {} }));
 vi.mock('../../modules/open-reader-offline', () => ({ offlineNative: null }));
 vi.mock('../../src/app/library', () => ({ documentFile: () => ({ uri: 'fixture' }) }));
@@ -46,6 +47,7 @@ function source(last = 'We arrived.') {
 beforeEach(() => {
   vi.clearAllMocks();
   host.extract.mockResolvedValue(JSON.stringify(source()));
+  host.readSdt.mockResolvedValue(sdtFixture(source(), [[0, 1]]));
 });
 afterEach(() => forgetPdf(id));
 
@@ -100,6 +102,7 @@ it('separates languages, replacement layouts and mutable input', async () => {
   expect(vi.mocked(segmentNarration).mock.calls.map(call => call[1])).toEqual(['en', 'de']);
   forgetPdf(id);
   host.extract.mockResolvedValueOnce(JSON.stringify(source('We returned.')));
+  host.readSdt.mockResolvedValueOnce(sdtFixture(source('We returned.'), [[0, 1]]));
   expect((await readPdfPlan(id)).chapters[1].texts.at(-1)).toBe('We returned.');
   expect(segmentNarration).toHaveBeenCalledTimes(3);
   const mutable = buildPdfLayout(source());
