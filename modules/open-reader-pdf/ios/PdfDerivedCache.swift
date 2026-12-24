@@ -4,7 +4,7 @@ import Foundation
 /// Disposable companions to the verified native source record. All operations
 /// use ReaderPdfSource.queue, including removal and late writes.
 struct PdfDerivedCache {
-  enum Part: String, CaseIterable { case layout, narration, selection }
+  enum Part: String, CaseIterable { case layout, narration, selection, sdt }
   let sourceURL: URL
   let part: Part
   var url: URL { sourceURL.appendingPathExtension(part.rawValue) }

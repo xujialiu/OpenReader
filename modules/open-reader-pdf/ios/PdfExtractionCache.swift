@@ -16,6 +16,10 @@ struct PdfExtractionCache {
     return directory.appendingPathComponent(String(digest))
   }
 
+  func companion(_ id: String, part: PdfDerivedCache.Part) -> PdfDerivedCache? {
+    file(id).map { PdfDerivedCache(sourceURL: $0, part: part) }
+  }
+
   func remove(_ id: String) {
     if let url = file(id) {
       try? FileManager.default.removeItem(at: url)
@@ -45,7 +49,7 @@ struct PdfExtractionCache {
 
     // Bump the revision when native text, coordinates or the wire format change.
     let os = ProcessInfo.processInfo.operatingSystemVersionString
-    let header = Data("OpenReader PDF source 2\n\(os)\n\(id)\n".utf8)
+    let header = Data("OpenReader PDF source 3\n\(os)\n\(id)\n".utf8)
     func result(_ source: Data, _ stamp: Data) -> [String] {
       let text = String(decoding: source, as: UTF8.self)
       guard let revision = layoutRevision else { return [text] }

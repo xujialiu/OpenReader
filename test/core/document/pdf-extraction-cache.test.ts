@@ -61,6 +61,8 @@ if args[4] == "remove" {
 
     const [source, stamp] = layout();
     const snapshot = '{"blocks":["fixture"]}';
+    store(stamp, '{"content":[]}', 'sdt');
+    expect(existsSync(record + '.sdt')).toBe(true);
     const companion = record + '.layout';
     store(stamp, snapshot);
     expect(layout()).toEqual([source, stamp, snapshot, '', '']);
@@ -117,6 +119,7 @@ if args[4] == "remove" {
     expect(() => layout()).toThrow();
     writeFileSync(file, original);
     execFileSync(exe, [cache, file, id, 'remove']);
+    expect(existsSync(record + '.sdt')).toBe(false);
     expect(existsSync(record)).toBe(false);
     store(stamp, snapshot);
     expect(existsSync(companion)).toBe(false);

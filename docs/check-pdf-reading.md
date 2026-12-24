@@ -10,7 +10,7 @@ Test what happens when a model's text differs from the PDFKit string. Include a 
 
 Include the cases where the approaches disagree. Inspect the first sentence after a full-width illustration, a bottom affiliation block, and summary prose in a coloured box. Verify that the first column finishes before the second, the footnote remains selectable outside the Reading and the summary is still spoken. Also check a change from two columns to three near the foot of a page. See the [300-document audit](https://github.com/xujialiu/OpenReader/issues/636#issuecomment-7869964919).
 
-Before bundling a worker or model, establish redistribution rights for the code and weights under [ADR 0076](adr/0076-a-contribution-is-licensed-once-more-to-the-author.md). Verify quality on unseen documents and measure first Play inside OpenReader. Keep the [earlier phone measurements](https://github.com/xujialiu/OpenReader/issues/636#issuecomment-7869964606) as comparison data.
+Verify the pinned worker, model assets and published notices against [ADR 0104](adr/0104-zotero-structured-document-text-for-pdf-reading.md#distribution-and-integration-status) and Settings → Acknowledgements. Verify quality on unseen documents and measure first Play inside OpenReader. Keep the [earlier phone measurements](https://github.com/xujialiu/OpenReader/issues/636#issuecomment-7869964606) as comparison data.
 
 ### Reproduce the desktop reference
 

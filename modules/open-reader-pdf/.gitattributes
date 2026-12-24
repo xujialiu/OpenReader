@@ -1,0 +1,10 @@
+# Preserve exact upstream assets and their original licence text.
+ios/ZoteroSDT/worker.bundle binary
+ios/ZoteroSDT/**/*.bcmap binary
+ios/ZoteroSDT/**/*.onnx binary
+ios/ZoteroSDT/**/*.wasm binary
+ios/ZoteroSDT/**/*.bin binary
+ios/ZoteroSDT/**/*.pfb binary
+ios/ZoteroSDT/**/*.ttf binary
+ios/ZoteroSDT/cmaps/LICENSE -text -whitespace
+ios/ZoteroSDT/standard_fonts/LICENSE_* -text -whitespace

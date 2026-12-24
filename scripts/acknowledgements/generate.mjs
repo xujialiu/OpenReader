@@ -31,6 +31,7 @@
  * its text is the thing this file exists to prevent.
  */
 
+import { PDF_SDT } from './pdf-sdt.mjs';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -194,6 +195,7 @@ function between(text, from, to, last) {
 }
 
 async function vendoredText(part) {
+  if (part.repository) return readFileSync(join(ROOT, part.repository), 'utf8');
   if (part.cache) return cached(part.cache, part.url);
   if (part.npm) return npmPacked(part.npm);
   if (part.spdx) {
@@ -285,8 +287,8 @@ async function main() {
   const shipped = new Set(components.keys());
 
   let vendored = 0;
-  for (const entry of VENDORED) {
-    if (!shipped.has(entry.in)) continue;
+  for (const entry of [...VENDORED, ...PDF_SDT]) {
+    if (entry.pod ? !lockfile.includes('  - ' + entry.pod + ' (') : !shipped.has(entry.in)) continue;
     if (entry.linked && !readFileSync(join(ROOT, 'ios', entry.linked.file), 'utf8').includes(entry.linked.contains)) continue;
     const texts = [];
     for (const part of entry.text) texts.push(await vendoredText(part));

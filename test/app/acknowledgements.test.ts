@@ -65,6 +65,14 @@ describe('#111: every component the app ships is acknowledged with its licence t
   });
 });
 
+it('identifies the on-device Zotero worker and model assets in Acknowledgements (#636)', () => {
+  expect(acknowledgement('Zotero document-worker')).toMatchObject({ license: 'AGPL-3.0-only' });
+  expect(acknowledgement('Zotero document-worker')?.text).toContain('Corporation for Digital Scholarship');
+  expect(acknowledgement('Zotero block-seg models')?.note).toContain('clusterer, repair and classifier');
+  expect(acknowledgement('Zotero Structured Document Text')?.version).toBe('1.2.0');
+  expect(acknowledgement('ONNX Runtime Web')?.version).toBe('1.27.0');
+});
+
 describe('#111: the line under a licence', () => {
   const entry = (fields: Partial<Acknowledgement>): Acknowledgement => ({ name: 'x', version: '', license: 'MIT', text: 'x', ...fields });
 

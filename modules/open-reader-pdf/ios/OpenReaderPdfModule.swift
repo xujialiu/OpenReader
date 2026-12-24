@@ -34,8 +34,12 @@ public final class OpenReaderPdfModule: Module {
       return [try ReaderPdfSource.extract(uri)]
     }.runOnQueue(ReaderPdfSource.queue)
 
+    AsyncFunction("readSdt") { (uri: String, id: String, stamp: String) async throws -> String in
+      try await PdfSDTStore.shared.read(uri: uri, id: id, stamp: stamp)
+    }
+
     AsyncFunction("storePreparedPart") { (id: String, stamp: String, revision: String, part: String, json: String) -> Void in
-      guard let kind = PdfDerivedCache.Part(rawValue: part) else { return }
+      guard let kind = PdfDerivedCache.Part(rawValue: part), kind != .sdt else { return }
       PdfExtractionCache.local?.storePreparedPart(json, id: id, stamp: stamp, revision: revision, part: kind)
     }.runOnQueue(ReaderPdfSource.queue)
 

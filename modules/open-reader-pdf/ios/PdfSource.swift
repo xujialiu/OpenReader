@@ -30,17 +30,32 @@ enum ReaderPdfSource {
     return document
   }
 
+  private static func identityDigest() -> SHA256 {
+    var hash = SHA256()
+    hash.update(data: Data("openreader-pdf-v1\n".utf8))
+    return hash
+  }
+
+  private static func finishIdentity(_ hash: SHA256) -> String {
+    "sha256:" + hash.finalize().map { String(format: "%02x", $0) }.joined()
+  }
+
+  static func identity(_ snapshot: Data) -> String {
+    var hash = identityDigest()
+    hash.update(data: snapshot)
+    return finishIdentity(hash)
+  }
+
   static func inspect(_ uri: String) throws -> String {
     guard let url = try open(uri).documentURL else { throw Failure.open }
     do {
       let file = try FileHandle(forReadingFrom: url)
       defer { try? file.close() }
-      var hash = SHA256()
-      hash.update(data: Data("openreader-pdf-v1\n".utf8))
+      var hash = identityDigest()
       while let bytes = try autoreleasepool(invoking: { try file.read(upToCount: 256 * 1024) }), !bytes.isEmpty {
         hash.update(data: bytes)
       }
-      return "sha256:" + hash.finalize().map { String(format: "%02x", $0) }.joined()
+      return finishIdentity(hash)
     } catch {
       throw Failure.read
     }
@@ -62,6 +77,7 @@ enum ReaderPdfSource {
     let text, label: String
     let originalText: String?
     let width, height: CGFloat
+    let pdfTransform: [CGFloat]
     let textRotation: Int?
     let lines: [Line]
     let insertions: [PdfInsertion]?
@@ -129,6 +145,7 @@ enum ReaderPdfSource {
         return Page(text: analysis?.alignedText ?? text, label: page.label ?? String(index + 1),
                     originalText: analysis?.alignedText == nil ? nil : text,
                     width: crop.size.width, height: crop.size.height,
+                    pdfTransform: [crop.transform.a, crop.transform.b, crop.transform.c, crop.transform.d, crop.transform.tx, crop.transform.ty],
                     textRotation: textRotation(on: page, crop: crop, text: text, lines: measured.lines),
                     lines: lines, insertions: analysis?.insertions, expansions: analysis?.expansions,
                     allTextClipped: measured.allTextClipped ? true : nil)

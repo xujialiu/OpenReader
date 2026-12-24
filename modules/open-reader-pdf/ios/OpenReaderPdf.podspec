@@ -10,7 +10,8 @@ Pod::Spec.new do |s|
   s.swift_version = '5.9'
   s.source = { git: '' }
   s.static_framework = true
-  s.frameworks = 'PDFKit', 'CryptoKit'
+  s.frameworks = 'PDFKit', 'CryptoKit', 'WebKit'
   s.dependency 'ExpoModulesCore'
+  s.resources = 'ZoteroSDT'
   s.source_files = '**/*.{h,m,mm,swift}'
 end
