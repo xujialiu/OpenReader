@@ -36,6 +36,8 @@ Removing a PDF from the Library removes its Cover from this device too. If the r
 
 ## Which words can be heard
 
+On a first open, a Document with a single sentence can enable **Play** as soon as that sentence is ready. When more text follows, the Reading should continue from the opening sentence into the next one. A textbook with a short heading should carry straight on into its prose. The reader can browse the printed pages while OpenReader prepares the text.
+
 Speech uses the text already present in the PDF. A scan with a usable text layer qualifies. If the scan says one thing and its text layer says another, the voice can repeat the error. The first release leaves recognition of words in images to whoever prepares the PDF. A reader can open and browse an entire volume of photographed pages even when none of them has text to read aloud.
 
 Consider a report with text on pages 1 and 3 and a photographed letter on page 2. Continue from page 1 to page 3 and tell the reader that page 2 was skipped. Stopping for every picture would break the flow. Passing over a whole letter silently would leave the listener thinking they heard everything. A picture beside prose leaves the prose readable.
