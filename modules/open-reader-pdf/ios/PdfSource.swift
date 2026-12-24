@@ -3,8 +3,8 @@ import CryptoKit
 import Foundation
 import PDFKit
 
-/// Inspection, extraction and Share use one queue. Each call opens its own
-/// PDFDocument, independent of the displayed pages and Cover rendering.
+/// Inspection, extraction and Share requests run serially, independently of
+/// the displayed pages and Cover. A large extraction owns its worker documents.
 enum ReaderPdfSource {
   static let queue = DispatchQueue(label: "openreader.pdf", qos: .userInitiated)
 
@@ -95,7 +95,15 @@ enum ReaderPdfSource {
 
   static func extractData(_ uri: String) throws -> Data {
     let document = try open(uri)
-    let pages = try (0..<document.pageCount).map { index in
+    let source = try batchedSource(document) ?? Source(
+      pages: readPages(document, range: 0..<document.pageCount),
+      outline: outline(document), language: language(document))
+    guard let data = try? JSONEncoder().encode(source) else { throw Failure.read }
+    return data
+  }
+
+  private static func readPages(_ document: PDFDocument, range: Range<Int>) throws -> [Page] {
+    try range.map { index in
       try autoreleasepool {
         guard let page = document.page(at: index) else { throw Failure.read }
         let crop = Crop(page)
@@ -111,9 +119,59 @@ enum ReaderPdfSource {
                     allTextClipped: measured.allTextClipped ? true : nil)
       }
     }
-    let source = Source(pages: pages, outline: outline(document), language: language(document))
-    guard let data = try? JSONEncoder().encode(source) else { throw Failure.read }
-    return data
+  }
+
+  // PDFKit retains decoded page layouts on their document. A new document
+  // per chunk bounds that working set. Both workers read the same immutable
+  // bytes, and each PDFKit object stays on the thread that opened it.
+  private static let chunkSize = 96
+
+  // Each concurrentPerform iteration writes only its own batch. Its caller
+  // reads the two results after both iterations have returned.
+  private final class PageBatch: @unchecked Sendable {
+    let range: Range<Int>
+    var pages: [Page]?
+    init(_ range: Range<Int>) { self.range = range }
+  }
+
+  private static func batchedSource(_ original: PDFDocument) -> Source? {
+    let count = original.pageCount
+    guard count >= 2 * chunkSize, let url = original.documentURL,
+          let bytes = snapshot(url), let metadata = PDFDocument(data: bytes),
+          !metadata.isLocked, metadata.allowsCopying, metadata.pageCount == count else { return nil }
+    let middle = count / 2
+    let batches = [PageBatch(0..<middle), PageBatch(middle..<count)]
+    DispatchQueue.concurrentPerform(iterations: batches.count) { i in
+      let batch = batches[i]
+      var pages: [Page] = []
+      for start in stride(from: batch.range.lowerBound, to: batch.range.upperBound, by: chunkSize) {
+        let end = min(start + chunkSize, batch.range.upperBound)
+        let chunk: [Page]? = autoreleasepool {
+          guard let document = PDFDocument(data: bytes), !document.isLocked,
+                document.allowsCopying, document.pageCount == count else { return nil }
+          return try? readPages(document, range: start..<end)
+        }
+        guard let chunk else { return }
+        pages.append(contentsOf: chunk)
+      }
+      batch.pages = pages
+    }
+    guard let first = batches[0].pages, let last = batches[1].pages else { return nil }
+    return Source(pages: first + last, outline: outline(metadata), language: language(metadata))
+  }
+
+  // Cap the extra input allocation for large scans. A short read, growing
+  // file or unavailable snapshot falls back to the already opened document.
+  private static func snapshot(_ url: URL) -> Data? {
+    do {
+      let file = try FileHandle(forReadingFrom: url)
+      defer { try? file.close() }
+      let size = try file.seekToEnd()
+      guard size > 0, size <= 96 * 1024 * 1024 else { return nil }
+      try file.seek(toOffset: 0)
+      guard let bytes = try file.read(upToCount: Int(size) + 1), bytes.count == size else { return nil }
+      return bytes
+    } catch { return nil }
   }
 
   /// PDFKit returns unrotated page coordinates. The layout uses points from
