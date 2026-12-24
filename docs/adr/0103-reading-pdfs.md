@@ -6,6 +6,8 @@ status: accepted
 
 The [PDF design](../design/0103-reading-pdfs.md) requires a tap on either half of a sentence across two pages to choose the same Utterance. It also allows a reader to select a footnote excluded from speech. Keep the original pages for display and selection. Derive one reading order locally for Reading and Download, with a mapping from the text of each Utterance back to its source ranges on those pages.
 
+[ADR 0104](0104-zotero-structured-document-text-for-pdf-reading.md) selects Zotero Structured Document Text as the source of element types, passage order and cross-page continuations for the planned reader. The implementation described here remains the shipped path.
+
 ## Native pages
 
 PDFKit displays the original and supplies text selections on Apple devices. [ADR 0011](0011-epub-renders-in-a-webview-via-epubjs.md) anticipated a PDF.js WebView. PDFKit lets a selection drive both the on-screen highlight and the quadrilaterals written to a PDF copy. The cost is an Apple-specific renderer alongside the EPUB WebView.

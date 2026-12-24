@@ -50,7 +50,7 @@ Both long single-column Documents and ordinary two-column papers count for relea
 
 Continuous reading includes titles, headings and prose. Leave repeated headers and footers, page numbers, citation markers, footnotes, stand-alone equations and the bibliography on the page. Reading each of those in turn can interrupt an argument for minutes.
 
-Reading and Download skip figures and tables together with their titles, captions and attached notes. A sentence can continue below a diagram or on the next page without a detour through the labels or cells. Someone listening without looking at the page will miss details given only in these regions. The printed text stays visible and selectable. A reference to a figure or table in a sentence stays in that sentence.
+The current reader’s policy is to skip figures and tables together with their titles, captions and attached notes in Reading and Download. The [planned reading order](0104-zotero-structured-document-text-for-pdf-reading.md) includes a table title when identified separately. A sentence can continue below a diagram or on the next page without a detour through the labels or cells. Someone listening without looking at the page will miss details given only in these regions. The printed text stays visible and selectable. A reference to a figure or table in a sentence stays in that sentence.
 
 For example, in “In 2024, the dose was 5 mg [12]”, the voice should keep the year, amount and unit, and omit the citation. The same number in “12 patients” belongs to the sentence. Keep doubtful cases in the Reading. Hearing an occasional running header is preferable to missing a section heading or a line of prose.
 

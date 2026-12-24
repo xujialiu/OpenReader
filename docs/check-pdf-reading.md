@@ -1,16 +1,26 @@
 # Check PDF text, reading order and latency
 
-Use [Reading a PDF](design/0103-reading-pdfs.md) to decide which words belong in the Reading and [ADR 0103](adr/0103-reading-pdfs.md) to check original page ranges. The comparison in [#636](https://github.com/xujialiu/OpenReader/issues/636) is an experiment. OpenReader uses PDFKit and local layout rules.
+The shipped PDFKit reader follows [ADR 0103](adr/0103-reading-pdfs.md). For the planned SDT reader, use [ADR 0104](adr/0104-zotero-structured-document-text-for-pdf-reading.md) for speech membership, order, first Play, position recovery and original-page interaction. The earlier [comparison](https://github.com/xujialiu/OpenReader/issues/636) supplies a control and difficult examples.
 
-## Next comparison
+## Verify the SDT reader
 
-Prioritize a small on-device model that groups lines and classifies passages from text, font and position information. Keep PDFKit for display, taps, Following and selection. Use Zotero's structured text as the reference for this approach and PP-DocLayoutV4 as the visual comparison on difficult pages. Retain the current PDFKit rules as the control. The [phone comparison](https://github.com/xujialiu/OpenReader/issues/636#issuecomment-7869964606) supports testing this route first because of its lower setup and memory costs.
+Import the original PDF alone on an offline device with an empty SDT cache. Compare the locally produced structure and resulting Reading with the expected passages. Check Download against the same sequence. Reopen the document to exercise the cache. On the tagged textbook check the sentence spanning the figure and table. On the untagged article check its separate table title, misclassified data rows, and a pre-upgrade Note on a selectable cell.
 
 Test what happens when a model's text differs from the PDFKit string. Include a ligature expanded to two letters, a word divided at a line break and the same sentence printed twice. Require an unambiguous match to the original passage before using it for a tap, Following or resume. A region label cannot supply missing characters. Exclude pure scans from processing and from scoring. For mixed PDFs, retain the original page numbers and skip pages without text. Record how many were skipped.
 
 Include the cases where the approaches disagree. Inspect the first sentence after a full-width illustration, a bottom affiliation block, and summary prose in a coloured box. Verify that the first column finishes before the second, the footnote remains selectable outside the Reading and the summary is still spoken. Also check a change from two columns to three near the foot of a page. See the [300-document audit](https://github.com/xujialiu/OpenReader/issues/636#issuecomment-7869964919).
 
-This is a priority for evaluation. Shipping a model requires a separate decision about quality on unseen papers, source and weight rights under [ADR 0076](adr/0076-a-contribution-is-licensed-once-more-to-the-author.md), and performance inside OpenReader. The experiment does not establish permission to bundle Zotero's worker or weights.
+Before bundling a worker or model, establish redistribution rights for the code and weights under [ADR 0076](adr/0076-a-contribution-is-licensed-once-more-to-the-author.md). Verify quality on unseen documents and measure first Play inside OpenReader. Keep the [earlier phone measurements](https://github.com/xujialiu/OpenReader/issues/636#issuecomment-7869964606) as comparison data.
+
+### Reproduce the desktop reference
+
+From the repository root on macOS, compare a PDF with the SDT already generated for the same attachment. The command reads the locally installed Zotero worker and model assets. It generates the new pack from the PDF before reading the reference, reports the worker time, and compares the processor, schema, source metadata, page catalog and content. A mismatch exits nonzero without printing the private text. Set `ZOTERO_APP` for a nonstandard application path.
+
+```sh
+node scripts/check-pdf-sdt.cjs "/path/to/attachment.pdf" "/path/to/.zotero-sdt-cache"
+```
+
+This checks agreement with that Zotero installation. Independently inspect speech exclusions on the printed page and measure the first usable Reading on iPhone.
 
 ## Start with the printed page
 

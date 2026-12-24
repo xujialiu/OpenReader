@@ -49,9 +49,12 @@ The text a document sets most of its characters in: its paragraphs, as against
 its headings, notes and small print.
 _Avoid_: running text, main text
 
+**Structured Document Text (SDT)**:
+Zotero’s representation of a document as ordered passages. It identifies elements such as a paragraph, caption or table and can connect parts of a passage across pages.
+
 **PDF Reading Order**:
 The sequence of passages a PDF offers for Reading and Download, including
-headings and prose. Figures, tables and their captions are outside this order.
+headings, prose and separately identified table titles. Table cells, figure labels and figure captions are outside this order.
 A sentence can continue in another column or on another page.
 _Avoid_: Body Text, file order
 
