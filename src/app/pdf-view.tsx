@@ -1,5 +1,5 @@
 import { requireNativeView } from 'expo';
-import { useCallback, useEffect, useRef, useState, type Ref } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import { Button, View, type NativeSyntheticEvent, type ViewProps } from 'react-native';
 import type { DocumentId } from '../core/document';
 import { debugLog, shortId } from '../debug/debug-log';
@@ -53,6 +53,11 @@ export default function PdfView({ id, uri, hasPosition, reader, receive, opened,
   const sourceOnly = useRef(false);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+
+  useLayoutEffect(() => {
+    reader.setRetryHeader(failed);
+    return () => reader.setRetryHeader(false);
+  }, [reader, failed]);
 
   function changed(page: number) {
     if (current.current === page || !active.current) return;
@@ -129,7 +134,11 @@ export default function PdfView({ id, uri, hasPosition, reader, receive, opened,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reader, id, attempt]);
 
-  return <><NativePage ref={bind} uri={uri} initialPage={hasPosition ? 0 : localPage} measureOpeningTiles={DEBUG_MODE}
+  return <>
+    {failed && <View style={{ paddingTop: reader.insets.top, alignItems: 'center' }}>
+      <Button title="Retry PDF preparation" onPress={() => { setFailed(false); setAttempt(n => n + 1); }} />
+    </View>}
+    <NativePage key="original" ref={bind} uri={uri} initialPage={hasPosition ? 0 : localPage} measureOpeningTiles={DEBUG_MODE}
     initialInsets={initialInsets} style={{ flex: 1 }} onPdfEvent={({ nativeEvent }) => {
     if (!active.current) return;
     if (nativeEvent.kind === 'openingTiles') {
@@ -154,8 +163,5 @@ export default function PdfView({ id, uri, hasPosition, reader, receive, opened,
       reader.event(nativeEvent);
     }
   }} />
-    {failed && <View style={{ position: 'absolute', alignSelf: 'center', top: reader.insets.top }}>
-      <Button title="Retry PDF preparation" onPress={() => { setFailed(false); setAttempt(n => n + 1); }} />
-    </View>}
   </>;
 }

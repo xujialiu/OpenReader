@@ -202,6 +202,9 @@ it('keeps original-page selection during failed preparation and retries in the s
   select();
   expect(receive).toHaveBeenCalledWith(expect.objectContaining({ text: 'An entry' }));
   const retry = tree.root.findByProps({ title: 'Retry PDF preparation' });
+  // The error action takes a row of its own so the original stays readable.
+  expect(retry.parent?.props.style).toMatchObject({ alignItems: 'center', paddingTop: expect.any(Number) });
+  expect(retry.parent?.props.style.position).toBeUndefined();
   await act(async () => { retry.props.onPress(); });
   expect(ready).toHaveBeenCalledOnce();
   expect(disk.readSdt).toHaveBeenCalledTimes(2);

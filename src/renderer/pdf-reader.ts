@@ -81,6 +81,7 @@ export class PdfReader {
   private reportingBlocks = false;
   private sourceOnly = false;
   private top = 0;
+  private retryHeader = false;
   private bottom = 0;
   private openBottom?: number;
   private linePosition = 0.5;
@@ -178,8 +179,16 @@ export class PdfReader {
     this.changed = this.error = this.notice = undefined;
   }
 
+  // The retry control occupies its own row below the navigation bar.
+  // In that state the native viewport begins below both controls.
+  setRetryHeader(shown: boolean) {
+    if (this.retryHeader === shown) return;
+    this.retryHeader = shown;
+    this.sendInsets();
+  }
+
   private sendInsets() {
-    this.command({ kind: 'insets', ...this.insets });
+    this.command({ kind: 'insets', ...this.insets, top: this.retryHeader ? 0 : this.top });
   }
 
   private command(value: { kind: string; [key: string]: unknown }) {
