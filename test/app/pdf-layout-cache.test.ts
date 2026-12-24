@@ -150,13 +150,17 @@ it.each(['missing runtime', 'refused', 'invalid JSON'])('preserves the original 
   const { loadPdf } = await import('../../src/app/pdf');
   const { readPdfPlan } = await import('../../src/offline/pdf-plan');
   const original = vi.fn();
+  let extracted!: (parts: string[]) => void;
+  native.readForLayout.mockImplementationOnce(() => new Promise<string[]>(resolve => { extracted = resolve; }));
   const readSdt = native.readSdt;
   if (failure === 'missing runtime') Object.assign(native, { readSdt: undefined });
   else if (failure === 'refused') readSdt.mockRejectedValueOnce(new Error('Unavailable'));
   else readSdt.mockResolvedValueOnce('{');
   try {
-    const results = await Promise.allSettled([loadPdf(id, { original }), readPdfPlan(id)]);
-    expect(results.map(r => r.status)).toEqual(['rejected', 'rejected']);
+    const results = Promise.allSettled([loadPdf(id, { original }), readPdfPlan(id)]);
+    await vi.dynamicImportSettled(); // Download has loaded its planner and joined the pending PDF.
+    extracted([source, 'stamp']);
+    expect((await results).map(r => r.status)).toEqual(['rejected', 'rejected']);
     expect(original).toHaveBeenCalledExactlyOnceWith(JSON.parse(source));
     expect(native.storePreparedPart).not.toHaveBeenCalled();
   } finally { native.readSdt = readSdt; }

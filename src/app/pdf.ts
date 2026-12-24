@@ -27,7 +27,7 @@ interface Extraction {
   foreground: boolean;
   view?: AbortSignal;
   source?: PdfSource;
-  consumers: Map<AbortSignal | undefined, ((source: PdfSource) => void) | undefined>;
+  consumers: Set<{ original?(source: PdfSource): void }>;
 }
 
 const pending = new Map<DocumentId, Extraction>();
@@ -69,7 +69,7 @@ function requestExtraction(id: DocumentId): Extraction {
   if (existing) return existing;
   let start!: () => void;
   const ready = new Promise<void>(resolve => { start = resolve; });
-  const consumers: Extraction['consumers'] = new Map();
+  const consumers: Extraction['consumers'] = new Set();
   function requireRequest() {
     if (pending.get(id) !== job || (!job.imported && !consumers.size)) throw new Error('PDF load cancelled.');
   }
@@ -89,7 +89,7 @@ function requestExtraction(id: DocumentId): Extraction {
         return consumers.size > 0;
       }, original => {
         job.source = original;
-        for (const receive of consumers.values()) receive?.(original);
+        for (const consumer of consumers) consumer.original?.(original);
       });
       requireRequest();
       if (!consumers.size || !layout) return null;
@@ -138,11 +138,12 @@ export function loadPdf(id: DocumentId, { signal, progress = false, original }: 
     job.foreground = true;
     if (signal) job.view = signal;
   }
-  job.consumers.set(signal, original);
+  const consumer = { original };
+  job.consumers.add(consumer);
   if (job.source) original?.(job.source);
   if (signal) {
     const cancel = () => {
-      job.consumers.delete(signal);
+      job.consumers.delete(consumer);
       if (!job.consumers.size && !job.imported && waiting.delete(job)) job.start();
     };
     signal.addEventListener('abort', cancel, { once: true });
