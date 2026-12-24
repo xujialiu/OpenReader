@@ -1,5 +1,5 @@
 import type { HighlightGroup, HighlightPaintMark, Passage } from './saved-highlight';
-import type { PdfLayout, PdfRange, PdfSource } from './pdf';
+import type { PdfCacheEntry, PdfLayout, PdfRange, PdfSource } from './pdf';
 import { separateMargins, orderedLines } from './pdf-layout-filter';
 import { uprightSource } from './pdf-layout-order';
 
@@ -7,11 +7,26 @@ import { uprightSource } from './pdf-layout-order';
 // speech. Suppress only running matter between the two selected endpoints.
 const orders = new WeakMap<PdfSource, PdfRange[][]>();
 const margins = new WeakMap<PdfRange[][], PdfRange[]>();
+export interface PdfSelectionOrder { order: PdfRange[][]; margins: PdfRange[] }
+const storedOrders = new WeakMap<PdfSource, PdfCacheEntry<PdfSelectionOrder>>();
+
+export function registerPdfSelectionCache(source: PdfSource, entry: PdfCacheEntry<PdfSelectionOrder>) {
+  storedOrders.set(source, entry);
+}
 
 export function selectionOrder(source: PdfSource): PdfRange[][] {
   const saved = orders.get(source);
   if (saved) return saved;
   const original = source;
+  const cache = storedOrders.get(source);
+  const prepared = cache?.read();
+  if (prepared && Array.isArray(prepared.order) && prepared.order.length === source.pages.length &&
+      prepared.order.every(Array.isArray) && Array.isArray(prepared.margins)) {
+    orders.set(source, prepared.order);
+    margins.set(prepared.order, prepared.margins);
+    storedOrders.delete(source);
+    return prepared.order;
+  }
   source = uprightSource(source);
   const { content } = separateMargins(source);
   const outside: PdfRange[] = [];
@@ -21,6 +36,8 @@ export function selectionOrder(source: PdfSource): PdfRange[][] {
   });
   orders.set(original, result);
   margins.set(result, outside);
+  cache?.write({ order: result, margins: outside });
+  storedOrders.delete(original);
   return result;
 }
 

@@ -1,11 +1,9 @@
 import type { DocumentId } from '../core/document';
-import type { PdfLayout, PdfRange } from '../core/document/pdf';
+import { PDF_REVISION, type PdfLayout, type PdfRange } from '../core/document/pdf';
 import { pdfNarration } from '../core/document/pdf-narration';
 import type { Chapter, NarrationPlan } from './model';
 
-/** Raise when the PDF reading order, exclusions or coverage change. The
- * shared sentence rules have their own SEGMENTATION revision. */
-export const PDF_REVISION = 11;
+export { PDF_REVISION };
 
 type Ranges = (layout: PdfLayout, block: number, start: number, end: number) => PdfRange[];
 

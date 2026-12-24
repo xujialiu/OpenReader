@@ -1,5 +1,9 @@
 import type { Block, BlockRole } from '../segmenter';
 
+/** Raise when PDF reading order, selection, exclusions or coverage change. Shared
+ * sentence rules have their own SEGMENTATION revision. */
+export const PDF_REVISION = 11;
+
 /** A continuous sequence with one stable original-page Locator per Block. */
 interface PdfBlock extends Block {
   /** Earlier PDFKit spelling, used only when checking a saved position. */
@@ -61,6 +65,12 @@ export interface PdfSource {
   pages: PdfPage[];
   outline: PdfOutline[];
   language?: string;
+}
+
+/** Optional storage for a completed result. A first consumer reads or computes it. */
+export interface PdfCacheEntry<T> {
+  read(): T | undefined;
+  write(value: T): void;
 }
 
 /** A source slice at this UTF-16 offset in the Block. */
