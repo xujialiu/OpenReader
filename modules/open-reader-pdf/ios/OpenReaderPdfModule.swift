@@ -29,6 +29,16 @@ public final class OpenReaderPdfModule: Module {
       return try ReaderPdfSource.extract(uri)
     }.runOnQueue(ReaderPdfSource.queue)
 
+    AsyncFunction("readForLayout") { (uri: String, id: String, revision: String) -> [String] in
+      if let cache = PdfExtractionCache.local { return try cache.read(uri, id: id, layoutRevision: revision) }
+      return [try ReaderPdfSource.extract(uri)]
+    }.runOnQueue(ReaderPdfSource.queue)
+
+    AsyncFunction("storePreparedPart") { (id: String, stamp: String, revision: String, part: String, json: String) -> Void in
+      guard let kind = PdfDerivedCache.Part(rawValue: part) else { return }
+      PdfExtractionCache.local?.storePreparedPart(json, id: id, stamp: stamp, revision: revision, part: kind)
+    }.runOnQueue(ReaderPdfSource.queue)
+
     AsyncFunction("forgetExtraction") { (id: String) -> Void in
       PdfExtractionCache.local?.remove(id)
     }.runOnQueue(ReaderPdfSource.queue)

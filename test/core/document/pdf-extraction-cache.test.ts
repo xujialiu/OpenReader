@@ -26,6 +26,13 @@ let args = CommandLine.arguments
 let cache = PdfExtractionCache(directory: URL(fileURLWithPath: args[1]))
 if args[4] == "remove" {
   cache.remove(args[3])
+} else if args[4] == "store" {
+  cache.storePreparedPart(args[7], id: args[3], stamp: args[6], revision: args[5], part: PdfDerivedCache.Part(rawValue: args[8])!)
+} else if args[4] == "layout" {
+  do {
+    let parts = try cache.read(URL(fileURLWithPath: args[2]).absoluteString, id: args[3], layoutRevision: args[5])
+    print(String(decoding: try JSONEncoder().encode(parts), as: UTF8.self))
+  } catch { exit(1) }
 } else {
   do {
     print(try cache.extract(URL(fileURLWithPath: args[2]).absoluteString, id: args[3]))
@@ -35,19 +42,57 @@ if args[4] == "remove" {
 }
 `);
     const exe = join(dir, 'probe');
-    const sources = ['PdfPrivateGlyph', 'PdfSpacing', 'PdfSource', 'PdfExtractionCache'];
+    const sources = ['PdfPrivateGlyph', 'PdfSpacing', 'PdfSource', 'PdfDerivedCache', 'PdfExtractionCache'];
     execFileSync('swiftc', [...sources.map(name => `modules/open-reader-pdf/ios/${name}.swift`), main, '-o', exe]);
     const original = sheet('First page.');
     const digest = createHash('sha256').update('openreader-pdf-v1\n').update(original).digest('hex');
     const id = 'sha256:' + digest;
     const file = join(dir, 'book.pdf'), cache = join(dir, 'cache'), record = join(cache, digest);
     const read = (root = cache) => JSON.parse(execFileSync(exe, [root, file, id, 'read'], { encoding: 'utf8' }));
+    const layout = (revision = '1/11', root = cache): string[] =>
+      JSON.parse(execFileSync(exe, [root, file, id, 'layout', revision], { encoding: 'utf8' }));
+    const store = (stamp: string, json: string, part = 'layout') => execFileSync(exe, [cache, file, id, 'store', '1/11', stamp, json, part]);
     writeFileSync(file, original);
     const expected = read();
     expect(expected.pages[0].text).toContain('First page.');
     utimesSync(record, 100, 100);
     expect(read()).toEqual(expected);
     expect(statSync(record).mtimeMs).toBe(100000);
+
+    const [source, stamp] = layout();
+    const snapshot = '{"blocks":["fixture"]}';
+    const companion = record + '.layout';
+    store(stamp, snapshot);
+    expect(layout()).toEqual([source, stamp, snapshot, '', '']);
+    store(stamp, 'split', 'narration');
+    store(stamp, 'order', 'selection');
+    expect(layout()).toEqual([source, stamp, snapshot, 'split', 'order']);
+    writeFileSync(record + '.narration', readFileSync(record + '.selection'));
+    expect(layout()).toEqual([source, stamp, snapshot, '', 'order']);
+    rmSync(record + '.selection');
+    expect(layout()).toEqual([source, stamp, snapshot, '', '']);
+    expect(layout('1/12')).toEqual([source, stamp]);
+    const intact = readFileSync(companion);
+    const corrupt = Buffer.from(intact);
+    corrupt[corrupt.length - 2] ^= 1;
+    for (const bad of [corrupt, intact.subarray(0, 19)]) {
+      writeFileSync(companion, bad);
+      expect(layout()).toEqual([source, stamp]);
+      store(stamp, snapshot);
+      expect(layout().at(2)).toBe(snapshot);
+    }
+
+    // Two intact source records can belong to the same original, e.g. after
+    // a language correction. The derived result belongs only to its exact bytes.
+    const originalRecord = readFileSync(record);
+    const start = originalRecord.indexOf(source);
+    expect(start).toBeGreaterThan(32);
+    const changed = Buffer.from(JSON.stringify({ ...JSON.parse(source), language: 'de' }));
+    writeFileSync(record, Buffer.concat([originalRecord.subarray(0, start - 32), createHash('sha256').update(changed).digest(), changed]));
+    expect(layout()).toHaveLength(2);
+    store(stamp, 'late completion');
+    expect(readFileSync(companion)).toEqual(intact);
+    writeFileSync(record, originalRecord);
 
     const complete = readFileSync(record);
     const damaged = Buffer.from(complete);
@@ -66,14 +111,21 @@ if args[4] == "remove" {
 
     writeFileSync(file, sheet('Other page.'));
     expect(read().pages[0].text).toContain('Other page.');
+    expect(layout()).toHaveLength(1);
     rmSync(file);
     expect(() => read()).toThrow();
+    expect(() => layout()).toThrow();
     writeFileSync(file, original);
     execFileSync(exe, [cache, file, id, 'remove']);
     expect(existsSync(record)).toBe(false);
+    store(stamp, snapshot);
+    expect(existsSync(companion)).toBe(false);
+    expect(existsSync(record + '.narration')).toBe(false);
+    expect(existsSync(record + '.selection')).toBe(false);
     expect(read()).toEqual(expected);
     // A regular file cannot hold cache entries. Reading must still work.
     expect(read(file)).toEqual(expected);
+    expect(layout('1/11', file)).toHaveLength(1);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
