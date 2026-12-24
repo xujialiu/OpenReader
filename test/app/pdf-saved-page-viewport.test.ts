@@ -46,6 +46,7 @@ class ReaderPdfView {
   var handles = (isAdjusting: false, visible: false)
   ${part('private var current', 'required init')}
   func refresh() {}
+  func reportOpeningTiles() {}
   func stopGlide() {}
   func follow(animate: Bool) {}
   func onPdfEvent(_ event: [String: Any]) {}

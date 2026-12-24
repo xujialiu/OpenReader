@@ -53,7 +53,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { type ReadingPlace, type ReadingPosition, readLocator } from '../core/document';
 import { anchoredStart, contentsOf, currentRow, type NavigationEntry, type ReadingSpineItem } from '../core/document/contents';
 import { MULTILINGUAL, type ProviderId } from '../core/providers/types';
-import { cutText, debugLog } from '../debug/debug-log';
+import { cutText, debugLog, shortId } from '../debug/debug-log';
 import { onDebugNote } from '../debug/debug-note';
 import { DEBUG_MODE } from '../debug/mode';
 import { chapterOf, useNowPlaying } from '../now-playing';
@@ -1005,6 +1005,17 @@ export function ReadingView({
   }, [status, snapshot]);
 
 
+  const transportEnabled = (!pdf || (pdfLayout !== null && status.known > 0)) &&
+    (savedVoice || ready.ready || status.playing || awaitingSync || (settings.savedCompatible || !settings.enabledProviders.includes(settings.provider)) || !settings.voice.trim());
+  const loggedPlay = useRef(false);
+  useEffect(() => {
+    if (DEBUG_MODE && pdf && !loggedPlay.current && shown && !hidePlayer && !collapsed &&
+        !status.playing && !awaitingSync && transportEnabled) {
+      loggedPlay.current = true;
+      debugLog('probe', `pdf-open ${shortId(document.identity.id)} play-enabled known=${status.known}`);
+    }
+  }, [pdf, shown, hidePlayer, collapsed, status.playing, awaitingSync, transportEnabled, document.identity.id, status.known]);
+
   return (
     // Inset the measured viewport, not just the EPUB's text. Its tables, images
     // and percentage Margins then share the actual usable reading width (#346).
@@ -1058,7 +1069,7 @@ export function ReadingView({
         buffering={status.buffering || awaitingSync}
         collapsed={collapsed}
         onCollapsed={setCollapsed}
-        enabled={(!pdf || (pdfLayout !== null && status.known > 0)) && (savedVoice || ready.ready || status.playing || awaitingSync || (settings.savedCompatible || !settings.enabledProviders.includes(settings.provider)) || !settings.voice.trim())}
+        enabled={transportEnabled}
         voiceInUse={voiceInUse}
         notes={notes}
         onPlay={() => { if (((settings.savedCompatible || !settings.enabledProviders.includes(settings.provider)) && inventoryReady(document.identity.id) && !savedVoice) || !settings.voice.trim()) setVoicesOpen(true); else play(); }}

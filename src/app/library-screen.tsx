@@ -7,12 +7,13 @@
 import { highlightDeletionNotice } from './saved-highlight-store';
 import { useIsFocused } from '@react-navigation/native';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Alert, FlatList, StyleSheet, Text, View } from 'react-native';
+import { Alert, FlatList, StyleSheet, Text, View, type GestureResponderEvent } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { type LibraryKey, LibraryKeys } from '../../modules/open-reader-library-keys';
 import { asDocumentId, type LibraryEntry } from '../core/document';
 import { needsReadingCopy } from '../core/document/identity';
+import { debugLog, shortId } from '../debug/debug-log';
 import { directFolderCounts, type FolderId, folderAt, folderPath, folderSubtree, type LibraryTarget, targetKey } from '../core/folders';
 import { formatBytes, occupied, removeDownloads, requestInventory } from '../offline/runtime';
 import { DocumentRow, FolderRow, HeaderButton, INK, Note } from './controls';
@@ -287,9 +288,11 @@ export function LibraryScreen({ navigation, route }: ScreenProps<'Library' | 'Fo
         : <LibraryDocument entry={item.entry} focused={focused} present={present.has(item.entry.id)} disabled={selectionLocked}
           path={searching ? folderPath(tree, tree.documents[item.entry.id] ?? null) : undefined}
           selected={selection.active ? selectedKeys.has(targetKey(rowTarget(item))) : undefined}
-          onPress={sweep.guard(() => {
+          onPress={sweep.guard((event: GestureResponderEvent) => {
             if (selection.active) selection.toggle(rowTarget(item));
             else {
+              if (item.entry.format === 'pdf') debugLog('probe',
+                `pdf-open ${shortId(item.entry.id)} library-row held=${reading.current?.id === item.entry.id} touchUptimeMs=${event?.nativeEvent?.timestamp}`);
               closeActions();
               search.openingResult(item.entry.id);
               navigation.navigate('Reader', { id: item.entry.id });
@@ -334,7 +337,7 @@ export function LibraryScreen({ navigation, route }: ScreenProps<'Library' | 'Fo
   </View>;
 }
 function rowTarget(row: Row): LibraryTarget { return { kind: row.kind, id: row.kind === 'folder' ? row.folder.id : row.entry.id }; }
-function LibraryDocument({ entry, focused, present, path, onPress, onActions, disabled, selected }: { entry: LibraryEntry; focused: boolean; present: boolean; path?: string; onPress(): void; onActions(): void; disabled?: boolean; selected?: boolean }) {
+function LibraryDocument({ entry, focused, present, path, onPress, onActions, disabled, selected }: { entry: LibraryEntry; focused: boolean; present: boolean; path?: string; onPress(event: GestureResponderEvent): void; onActions(): void; disabled?: boolean; selected?: boolean }) {
   const cover = useDocumentCover(entry, present);
   const measure = present && path === undefined && (focused || entry.format !== 'pdf');
   const percentage = useReadingPercentage(entry.id, measure ? entry.position : null);

@@ -14,7 +14,8 @@ import {
 interface PageBounds { x: number; y: number; width: number; height: number }
 
 export type PdfEvent =
-  | { kind: 'ready' | 'page'; page: number }
+  | { kind: 'ready'; page: number; geometryMs?: number; nativeReadyAtMs?: number; nativeReadyUptimeMs?: number }
+  | { kind: 'page'; page: number }
   | { kind: 'place'; request: number; page: number; bounds?: PageBounds }
   | { kind: 'recover'; request: number }
   | { kind: 'error'; detail: string }
