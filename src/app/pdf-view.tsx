@@ -1,10 +1,10 @@
 import { requireNativeView } from 'expo';
 import { useCallback, useEffect, useRef, useState, type Ref } from 'react';
-import type { NativeSyntheticEvent, ViewProps } from 'react-native';
+import { Button, View, type NativeSyntheticEvent, type ViewProps } from 'react-native';
 import type { DocumentId } from '../core/document';
 import { debugLog, shortId } from '../debug/debug-log';
 import { DEBUG_MODE } from '../debug/mode';
-import type { PdfLayout } from '../core/document/pdf';
+import type { PdfLayout, PdfSource } from '../core/document/pdf';
 import type { PdfEvent, PdfInsets, PdfReader, PdfViewHandle } from '../renderer/pdf-reader';
 import { loadPdf, openPdfPageWriter, readPdfPage } from './pdf';
 
@@ -30,12 +30,13 @@ interface Props {
   receive(message: unknown): void;
   opened(language: string): void;
   ready(layout: PdfLayout): void;
+  original?(source: PdfSource): void;
   onPage(page: number): void;
   onSkip(pages: number[]): void;
   error(reason: string): void;
 }
 
-export default function PdfView({ id, uri, hasPosition, reader, receive, opened, ready, onPage, onSkip, error }: Props) {
+export default function PdfView({ id, uri, hasPosition, reader, receive, opened, ready, original, onPage, onSkip, error }: Props) {
   const view = useRef<PdfViewHandle>(null);
   const [localPage] = useState(() => readPdfPage(id));
   // Native can lay out the saved page before a command sent at mount
@@ -43,11 +44,15 @@ export default function PdfView({ id, uri, hasPosition, reader, receive, opened,
   const [initialInsets, setInitialInsets] = useState(() => reader.insets);
   const openingPage = useRef<number | null>(null);
   const installed = useRef(false);
+  const browsed = useRef(false);
   const active = useRef(true);
   const current = useRef<number | null>(null);
   const save = useRef<ReturnType<typeof setTimeout> | null>(null);
   const writer = useRef<ReturnType<typeof openPdfPageWriter> | null>(null);
   const layout = useRef<PdfLayout | null>(null);
+  const sourceOnly = useRef(false);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   function changed(page: number) {
     if (current.current === page || !active.current) return;
@@ -63,15 +68,19 @@ export default function PdfView({ id, uri, hasPosition, reader, receive, opened,
     const data = layout.current;
     layout.current = null;
     installed.current = true;
-    const restore = current.current === null;
-    const page = current.current ?? (data.source.pages[localPage] ? localPage : 0);
-    opened(data.language);
+    const restore = !browsed.current;
+    const fallback = sourceOnly.current ? openingPage.current : localPage;
+    const page = current.current ?? (data.source.pages[fallback] ? fallback : 0);
+    if (!sourceOnly.current) opened(data.language);
     const attachStart = DEBUG_MODE ? performance.now() : 0;
-    reader.attach(view.current, data, page, receive, changed, onSkip, error, restore, openingPage.current);
+    reader.attach(view.current, data, page, receive, changed, onSkip, error, restore, openingPage.current, sourceOnly.current);
     if (DEBUG_MODE) {
       debugLog('probe', `pdf-open ${shortId(id)} attached page=${current.current} restore=${restore} attachMs=${Math.round(performance.now() - attachStart)}`);
     }
-    ready(data);
+    if (sourceOnly.current) {
+      onPage(current.current ?? page);
+      original?.(data.source);
+    } else ready(data);
   }
 
   const bind = useCallback((handle: PdfViewHandle | null) => {
@@ -86,26 +95,41 @@ export default function PdfView({ id, uri, hasPosition, reader, receive, opened,
 
   useEffect(() => {
     active.current = true;
-    const controller = new AbortController();
     writer.current = openPdfPageWriter(id);
-    void loadPdf(id, { signal: controller.signal }).then(data => {
-      if (controller.signal.aborted) return;
-      layout.current = data;
-      install();
-    }).catch(e => { if (!controller.signal.aborted) error(e instanceof Error ? e.message : String(e)); });
     return () => {
       active.current = false;
-      controller.abort();
       if (save.current) clearTimeout(save.current);
       writer.current?.close(current.current);
       writer.current = null;
     };
+  }, [id]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let receivedSource = false;
+    void loadPdf(id, { signal: controller.signal, original(source) {
+      if (controller.signal.aborted) return;
+      receivedSource = true;
+      sourceOnly.current = true;
+      layout.current = { source, language: source.language?.trim() || 'en', blocks: [], runs: [], pages: [], anchors: new Map() };
+      install();
+    } }).then(data => {
+      if (controller.signal.aborted) return;
+      sourceOnly.current = false;
+      layout.current = data;
+      install();
+    }).catch(e => {
+      if (controller.signal.aborted) return;
+      setFailed(true);
+      if (!receivedSource) error(e instanceof Error ? e.message : String(e));
+    });
+    return () => controller.abort();
     // Each view belongs to exactly one Document. Changing a callback must
     // never reload the document or move the reader to the opening page.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reader, id]);
+  }, [reader, id, attempt]);
 
-  return <NativePage ref={bind} uri={uri} initialPage={hasPosition ? 0 : localPage} measureOpeningTiles={DEBUG_MODE}
+  return <><NativePage ref={bind} uri={uri} initialPage={hasPosition ? 0 : localPage} measureOpeningTiles={DEBUG_MODE}
     initialInsets={initialInsets} style={{ flex: 1 }} onPdfEvent={({ nativeEvent }) => {
     if (!active.current) return;
     if (nativeEvent.kind === 'openingTiles') {
@@ -120,11 +144,18 @@ export default function PdfView({ id, uri, hasPosition, reader, receive, opened,
     } else {
       // The canvas can already be interactive while loadPdf is pending.
       // A drag within the opening page need not emit a page change.
+      if (nativeEvent.kind === 'browse' || (!installed.current && nativeEvent.kind === 'page' && openingPage.current !== null)) {
+        browsed.current = true;
+      }
       if (!installed.current && openingPage.current !== null) {
         if (nativeEvent.kind === 'page') changed(nativeEvent.page);
         if (nativeEvent.kind === 'browse' && current.current === null) changed(openingPage.current);
       }
       reader.event(nativeEvent);
     }
-  }} />;
+  }} />
+    {failed && <View style={{ position: 'absolute', alignSelf: 'center', top: reader.insets.top }}>
+      <Button title="Retry PDF preparation" onPress={() => { setFailed(false); setAttempt(n => n + 1); }} />
+    </View>}
+  </>;
 }

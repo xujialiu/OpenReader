@@ -1,3 +1,4 @@
+import { pdfSpanPages } from './pdf-position';
 import { continuesSentence, endsMidSentence } from '../segmenter/rejoin';
 import type { PdfLayout, PdfPage, PdfRange, PdfSource } from './pdf';
 import {
@@ -666,17 +667,18 @@ export function pdfRanges(layout: PdfLayout, block: number, start: number, end: 
 
 /** A single Utterance can touch fewer pages than the paragraph that contains it. */
 export function pdfPages(layout: PdfLayout, block: number, start: number, end: number): number[] {
-  return [...new Set(pdfRanges(layout, block, start, end).map(range => range.page))];
+  return pdfSpanPages(layout, block, start, end, pdfRanges);
 }
 
 /** A tap on material excluded from speech leaves the Reading untouched. */
 export function pdfHit(layout: PdfLayout, page: number, offset: number): { block: number; offset: number } | null {
   const first = layout.anchors.get('p' + page);
   if (first === undefined || !Number.isInteger(offset) || offset < 0) return null;
-  // Source offsets can go backwards within a page (two interleaved columns).
+  // An explicit continuation can visit the next page before a later Block
+  // on this one. Check physical membership independently of speech order.
   for (let block = first; block < layout.runs.length; block++) {
+    if (!layout.pages[block].includes(page)) continue;
     for (const run of layout.runs[block]) {
-      if (run.page > page) return null;
       if (run.page === page && run.start <= offset && offset < run.end) {
         return { block, offset: run.offset + offset - run.start };
       }

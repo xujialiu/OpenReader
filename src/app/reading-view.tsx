@@ -46,7 +46,7 @@ import { IllustrationView, type OpenIllustration } from './illustration-view';
 import { Reader, useReader } from '@epubjs-react-native/core';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { PdfReader, skippedPages } from '../renderer/pdf-reader';
-import type { PdfLayout } from '../core/document/pdf';
+import type { PdfLayout, PdfSource } from '../core/document/pdf';
 import { pdfNavigation } from './pdf-navigation';
 import { AppState, type LayoutChangeEvent, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -318,6 +318,8 @@ export function ReadingView({
   }, [fileSystem, shown]);
   const [pdf] = useState(() => document.identity.format === 'pdf' ? new PdfReader() : undefined);
   const [pdfLayout, setPdfLayout] = useState<PdfLayout | null>(null);
+  const [originalPdf, setOriginalPdf] = useState<PdfSource | null>(null);
+  const pdfSource = pdfLayout?.source ?? originalPdf;
   const [pdfPage, setPdfPage] = useState(0);
   const [skipped, setSkipped] = useState<number[]>([]);
   const rememberSkip = useCallback((pages: number[]) =>
@@ -593,8 +595,8 @@ export function ReadingView({
    * `subitems: any[]`; `NavigationEntry` is the structural subset
    * `core/document/contents.ts` will trust, and nesting comes from `subitems`.
    */
-  const contents = useMemo(() => contentsOf(pdfLayout ? pdfNavigation(pdfLayout.source) : toc as readonly NavigationEntry[],
-    status.spineHrefs), [pdfLayout, toc, status.spineHrefs]);
+  const contents = useMemo(() => contentsOf(pdfSource ? pdfNavigation(pdfSource) : toc as readonly NavigationEntry[],
+    status.spineHrefs), [pdfSource, toc, status.spineHrefs]);
 
   /**
    * The Sleep Timer (#326, ADR 0088), held here because this view lives as
@@ -1026,7 +1028,8 @@ export function ReadingView({
         {size && pdf ? (
           <Suspense fallback={<Waiting words={`Opening ${document.title}…`} />}>
             <PdfView uri={document.packageUri} reader={pdf} id={document.identity.id} hasPosition={!!position || !!adopted}
-              onSkip={rememberSkip} onPage={setPdfPage} error={setDisplayError} ready={setPdfLayout}
+              onSkip={rememberSkip} onPage={setPdfPage} error={setDisplayError} original={setOriginalPdf}
+              ready={layout => { setOriginalPdf(null); setDisplayError(null); setPdfLayout(layout); }}
               opened={reading.opened} receive={reading.bridge.readerProps.onWebViewMessage} />
           </Suspense>
         ) : size ? (
@@ -1092,7 +1095,7 @@ export function ReadingView({
       /> : null}
 
       <SavedHighlights key={document.identity.id} document={document.identity.id} bridge={reading.bridge} lookup={lookup} contents={contents}
-        pdf={pdfLayout?.source} anchors={status.anchors} listOpen={!!highlightList} closeList={closeHighlights}
+        pdf={pdfSource ?? undefined} anchors={status.anchors} listOpen={!!highlightList} closeList={closeHighlights}
         renderLookup={(highlight) => <LookupDrawer {...highlight}
           lookup={lookup} service={settings.lookup.service} onScreenChange={setLookupOnScreen}
           onService={(service) => setSettings((was) => ({ ...was, lookup: { ...was.lookup, service } }))} />} />
@@ -1103,7 +1106,7 @@ export function ReadingView({
         contents={contents}
         spineKnown={status.spineHrefs.length > 0}
         place={contentsPlace}
-        pdf={pdfLayout ? { page: pdfPage, source: pdfLayout.source } : undefined}
+        pdf={pdfSource ? { page: pdfPage, source: pdfSource } : undefined}
         onGo={pdf ? reading.bridge.browse : reading.goToSection}
         downloaded={downloaded}
       />

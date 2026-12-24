@@ -6,6 +6,10 @@ import { useReading, type Reading } from '../../src/app/use-reading';
 import PdfView from '../../src/app/pdf-view';
 import { createLocator, readingPlaceAt, type DocumentId, type ReadingPlace } from '../../src/core/document';
 import type { PdfLayout } from '../../src/core/document/pdf';
+import { pdfNarration } from '../../src/core/document/pdf-narration';
+import { pdfReadingPlace } from '../../src/core/document/pdf-position';
+import { buildSdtPdfLayout } from '../../src/core/document/pdf-sdt';
+import { sdtFixture } from './pdf-sdt-fixture';
 import { buildPdfLayout } from '../../src/core/document/pdf-layout';
 import { PdfReader, type PdfEvent } from '../../src/renderer/pdf-reader';
 
@@ -16,7 +20,7 @@ const probe = vi.hoisted(() => ({
   cue: (_: number) => {},
 }));
 vi.mock('expo', () => ({ requireNativeView: () => 'NativePage' }));
-vi.mock('react-native', () => ({ useColorScheme: () => 'light' }));
+vi.mock('react-native', () => ({ Button: 'Button', View: 'View', useColorScheme: () => 'light' }));
 vi.mock('@epubjs-react-native/core', () => ({ useReader: () => ({ injectJavascript() {}, goToLocation() {}, changeTheme() {} }) }));
 vi.mock('../../src/app/pdf', () => ({
   loadPdf: probe.load, readPdfPage: probe.read, keepPdfPage() {},
@@ -82,7 +86,7 @@ async function mount(initial = 0, resume: ReadingPlace | null = null, doubleTapT
   return {
     ready, error, onPage, onSkip, pointed, commands,
     event: (nativeEvent: PdfEvent) => act(async () => { native({ nativeEvent }); }),
-    load: () => act(async () => { resolve(layout); }),
+    load: (data = layout) => act(async () => { resolve(data); }),
     press: (action: (reading: Reading) => void) => act(async () => { action(reading); }),
     get status() { return reading.status; },
   };
@@ -291,6 +295,45 @@ describe('PDF Reader and Reading', () => {
     expect(p.commands.filter(c => c.kind === 'go')).toEqual([]);
     await p.press(r => r.play());
     expect(probe.starts).toEqual([1]);
+  });
+
+  it('opens a verified old table position on its page and defers the complete following sentence until Play', async () => {
+    const source = { outline: [], pages: ['It rained. The path leads', '1. Row 42.\nto the lake. We left.'].map(text => {
+      let offset = 0;
+      return { text, width: 500, height: 600, label: '', lines: text.split('\n').map((row, i) => {
+        const start = offset;
+        offset += row.length + 1;
+        return { start, end: offset - 1, x: 50, y: 80 + 60 * i, width: 260, height: 12 };
+      }) };
+    }) };
+    const prior = buildPdfLayout(source);
+    const cell = pdfNarration(prior.blocks, prior.language).find(u => u.text.includes('Row 42'))!;
+    const old = pdfReadingPlace(cell, prior.blocks)!;
+    const structure = JSON.parse(sdtFixture(source, [[0, 2]]));
+    structure.content[1].type = 'table';
+    const migrated = buildSdtPdfLayout(source, structure);
+    const p = await mount(0, old);
+    await p.event({ kind: 'ready', page: 0 });
+    await p.load(migrated);
+    expect(p.onPage).toHaveBeenLastCalledWith(1);
+    expect(p.status.utterance).toBeNull();
+    expect(probe.starts).toEqual([]);
+    await p.press(r => { expect(r.readingPosition()).toBeNull(); });
+    await p.press(r => r.play());
+    expect(probe.starts).toEqual([1]);
+    expect(p.pointed).not.toHaveBeenCalled();
+  });
+
+  it('keeps Text Anchor recovery when a locator overlaps a silent region but the quotation disagrees', async () => {
+    const saved = readingPlaceAt(createLocator('pdf', 'pdf:1:1:0'), 'Third page.', 0, 11);
+    const data = { ...layout, source: { ...layout.source, pages: layout.source.pages.map((p, i) =>
+      i === 1 ? { ...p, text: 'Row 42' } : p) }, silentRegions: [
+      { page: 1, start: 0, end: 6, next: { block: 2, offset: 1 } },
+    ] };
+    const p = await mount(4, saved);
+    await p.event({ kind: 'ready', page: 0 });
+    await p.load(data);
+    expect(p.status.utterance).toBe(1);
   });
 
   const missing = readingPlaceAt(createLocator('pdf', 'pdf:1:2:0'), 'Missing text.', 0, 13);

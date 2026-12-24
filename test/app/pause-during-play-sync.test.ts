@@ -1,3 +1,4 @@
+import { sdtFixture } from './pdf-sdt-fixture';
 import { createElement, useEffect, useMemo, useState } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -126,12 +127,16 @@ vi.mock('expo', () => ({
   requireOptionalNativeModule: () => null,
   requireNativeModule: () => ({
     cover: world.cover,
-    extractCached: async () => JSON.stringify({ outline: [], pages: [{
-      text: 'Sentence one.', width: 500, height: 600, label: '',
-      lines: [{ start: 0, end: 13, x: 50, y: 80, width: 100, height: 12 }],
-    }] }),
+    extractCached: async () => JSON.stringify(paperSource()),
+    readSdt: async () => sdtFixture(paperSource()),
   }),
 }));
+function paperSource() {
+  return { outline: [], pages: [{
+      text: 'Sentence one.', width: 500, height: 600, label: '',
+      lines: [{ start: 0, end: 13, x: 50, y: 80, width: 100, height: 12 }],
+  }] };
+}
 // The Library's disk.
 vi.mock('../../src/app/library', () => ({
   documentFile: (_id: string, format: string) => ({ exists: format === 'pdf', uri: 'file:///fixture/paper.pdf' }),

@@ -1,5 +1,8 @@
+import { pdfPlan } from '../../src/offline/pdf-plan';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { buildPdfLayout, pdfRanges } from '../../src/core/document/pdf-layout';
+import { buildSdtPdfLayout } from '../../src/core/document/pdf-sdt';
+import { sdtFixture } from './pdf-sdt-fixture';
+import { buildPdfLayout, pdfHit, pdfRanges } from '../../src/core/document/pdf-layout';
 import type { PdfPage, PdfSource } from '../../src/core/document/pdf';
 import { measurePdfHighlight, passageFor, selectionOrder, selectionRanges } from '../../src/core/document/pdf-passage';
 import { createLocator, readingPositionAt, type DocumentId, type LibraryEntry } from '../../src/core/document';
@@ -166,4 +169,58 @@ it('orders a Saved Highlight by column after a merge and skips running matter be
   const union = measurePdfHighlight(layout, excerpt(first.slice(0, 2)), [saved])!;
   expect(union.passage.text).toBe('The start\nof the\nright side.');
   expect(selectionRanges(union.passage.cfi)).toEqual(first.slice(0, 3));
+});
+
+it('keeps page-only SDT speech in Download and starts at the complete Utterance on its continuation page', () => {
+  const layout = buildPdfLayout({ outline: [], pages: ['Start here', 'and finish. Later.'].map(text => ({
+    text, lines: [], label: '', width: 500, height: 600,
+  })) });
+  const text = 'Start here and finish. Later.';
+  layout.blocks = [{ ...layout.blocks[0], id: 'b0', cfi: 'pdf:sdt:0:7', text }];
+  layout.pages = [[0, 1]];
+  layout.pageSpans = [[{ page: 0, start: 0, end: 10 }, { page: 1, start: 11, end: text.length }]];
+  layout.runs = [[]];
+  const reader = new PdfReader();
+  reader.attach({ command: async () => {} }, layout, 1, () => {}, () => {}, () => {}, () => {});
+  expect(reader.firstOnPage(segmentDocument(layout.blocks, 'en'))).toBe(0);
+  expect(pdfPlan(layout, pdfRanges).chapters.map(c => c.texts)).toEqual([
+    ['Start here and finish.'], ['Start here and finish.', 'Later.'],
+  ]);
+  reader.detach();
+});
+
+it('finds the caption back on an earlier physical page after a cross-page continuation', () => {
+  const first = page('The journey continued');
+  const title = 'Table of travel times.';
+  for (const [text, y] of [[title, 290], ['42 minutes', 308]] as const) {
+    const start = first.text.length + 1;
+    first.text += '\n' + text;
+    first.lines.push({ start, end: start + text.length, x: 50, y, width: 180, height: 16 });
+  }
+  const source = { outline: [], pages: [first, page('A separate observation.'), page('across the bay.')] };
+  const structure = JSON.parse(sdtFixture(source, [[0, 4]]));
+  structure.content[1].type = 'caption';
+  structure.content[2].type = 'table';
+  const layout = buildSdtPdfLayout(source, structure);
+  const utterances = segmentDocument(layout.blocks, layout.language);
+  expect(utterances.map(u => u.text)).toEqual(['The journey continued across the bay.', title, 'A separate observation.']);
+  expect(layout.pages).toEqual([[0], [2], [0], [1]]);
+  const offset = first.lines[1].start + 2;
+  expect(pdfHit(layout, 0, offset)).toEqual({ block: 2, offset: 2 });
+  const reader = new PdfReader(), messages: WebViewMessage[] = [];
+  const notice = vi.fn();
+  reader.attach({ command: async () => {} }, layout, 0, m => messages.push(m), () => {}, notice, () => {});
+  reader.send({ kind: 'contentsPlace', request: 1 });
+  reader.event({ kind: 'place', request: 1, page: 0, bounds: { x: 0, y: 285, width: 500, height: 22 } });
+  expect(messages.at(-1)).toMatchObject({ place: { sectionIndex: 0, block: 2 } });
+  reader.event({ kind: 'tap', page: 0, offset, x: 60, y: 294 });
+  expect(messages.at(-1)).toMatchObject({ type: 'openreader:tap', block: layout.blocks[2].id, offset: 2 });
+  reader.event({ kind: 'page', page: 1 });
+  expect(reader.firstOnPage(utterances)).toBe(2);
+  reader.event({ kind: 'page', page: 2 });
+  expect(reader.firstOnPage(utterances)).toBe(0);
+  reader.send(speakMessage({ utterance: 0, duration: 1, rate: 1, words: null }, utterances,
+    layout.blocks.map(b => b.id), { reveal: true, recover: true })!);
+  expect(notice).not.toHaveBeenCalled();
+  reader.detach();
 });

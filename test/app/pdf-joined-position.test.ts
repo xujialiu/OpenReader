@@ -154,3 +154,18 @@ it('keeps UTF-16 offsets before a decomposed accent and does not count a later m
   expect(resolve(page, saved(1, 'The cat slept.'))).toMatchObject({ ...resumed, utterance: 2 });
   expect(resolve(page, saved(7, 'The cat slept.'))).toMatchObject({ outcome: 'lost', why: 'ambiguous' });
 });
+
+it('round-trips an SDT-only block locator and verifies its quotation after Sync', () => {
+  const layout = paper('Same words.', 'Same words.');
+  layout.blocks[1].cfi = 'pdf:sdt:1:29';
+  layout.runs[1] = [];
+  const saved = roundTrip(readingPlaceAt(createLocator('pdf', 'pdf:sdt:1:29'), 'Same words.', 0, 11));
+  expect(resolve(layout, saved)).toMatchObject({ ...resumed, moved: null });
+});
+
+it('measures a verified silent position at the following speech even if the old words are spoken elsewhere', () => {
+  const layout = paper('Same words.', 'Final sentence.');
+  layout.source.pages.push({ ...layout.source.pages[0] });
+  layout.silentRegions = [{ page: 2, start: 0, end: 11, next: { block: 1, offset: 0 } }];
+  expect(pdfReadingPercentage(layout, saved(2, 'Same words.'))).toBe(pdfReadingPercentage(layout, saved(1, 'Final sentence.')));
+});

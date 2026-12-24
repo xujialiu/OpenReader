@@ -81,12 +81,12 @@ it('restores the untimed lead-in after an early clock correction and honours a h
   reader.detach();
 });
 
-it('holds the last word for a timing without a source range', () => {
+it('returns to the verified Utterance for a timing without a source range', () => {
   vi.useFakeTimers();
   const { reader, cue, latest } = mounted();
   reader.send({ ...cue, words: [...cue.words!, { atMs: 200, ranges: [] }] });
   vi.advanceTimersByTime(220);
-  expect(latest().word).toEqual([{ page: 0, start: 0, end: 3 }]);
+  expect(latest()).toMatchObject({ sentence: [{ page: 0, start: 0, end: 16 }], word: [] });
   reader.detach();
 });
 
@@ -171,5 +171,32 @@ it.each([
   const { reader, latest } = mounted();
   reader.send({ kind: 'followOnly', on, linksAsText });
   expect(latest()).toEqual({ kind: 'lock', locked: on, linksAsText });
+  reader.detach();
+});
+
+it.each([true, false])('clears an ambiguous occurrence and resumes on the next verified word, following=%s', following => {
+  vi.useFakeTimers();
+  const { reader, command, cue } = mounted();
+  const pages = ['First', 'Echo Echo', 'Last'].map(text => ({ text, width: 500, height: 600, label: '', lines: [] }));
+  const text = 'First Echo Last';
+  const block = { text, section: 'document.pdf', sectionIndex: 0, role: 'paragraph' as const, id: 'b0', cfi: 'pdf:sdt:0:0' };
+  reader.attach({ command }, {
+    blocks: [block], runs: [[{ page: 0, start: 0, end: 5, offset: 0 }, { page: 2, start: 0, end: 4, offset: 11 }]],
+    pages: [[0, 1, 2]], pageSpans: [[{ page: 0, start: 0, end: 5 }, { page: 1, start: 6, end: 10 },
+      { page: 2, start: 11, end: 15 }]], source: { pages, outline: [] }, anchors: new Map(), language: 'en',
+  }, 0, () => {}, () => {}, () => {}, () => {});
+  if (!following) reader.event({ kind: 'browse' });
+  const range = (start: number, end: number) => ({ block: 'b0', start, end });
+  reader.send({ ...cue, utteranceRanges: [{ ...range(0, 15), text }], words: [
+    { atMs: 0, ranges: [range(0, 5)] }, { atMs: 100, ranges: [range(6, 10)] }, { atMs: 200, ranges: [range(11, 15)] },
+  ] });
+  const sent = () => command.mock.calls.map(([json]) => JSON.parse(json));
+  const paint = () => sent().filter(c => c.kind === 'paint').at(-1);
+  expect(paint()).toMatchObject({ sentence: [], word: [{ page: 0, start: 0, end: 5 }], follow: following });
+  vi.advanceTimersByTime(110);
+  expect(paint()).toMatchObject({ sentence: [], word: [] });
+  expect(sent().filter(c => c.kind === 'go')).toEqual(following ? [{ kind: 'go', page: 1 }] : []);
+  vi.advanceTimersByTime(100);
+  expect(paint()).toMatchObject({ sentence: [], word: [{ page: 2, start: 0, end: 4 }], follow: following });
   reader.detach();
 });
