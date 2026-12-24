@@ -20,6 +20,7 @@ export function pdfLocator(text: string): { page: number; start: number } | { pa
 export function pdfSpanPages(layout: PdfLayout, block: number, start: number, end: number,
   ranges: (layout: PdfLayout, block: number, start: number, end: number) => PdfRange[]) {
   const pages = layout.pages[block];
+  if (!pages || !(end > Math.max(0, start)) || start >= layout.blocks[block].text.length) return [];
   if (pages.length === 1) return pages;
   const spans = layout.pageSpans?.[block];
   return [...new Set(spans ? spans.filter(s => s.start < end && start < s.end).map(s => s.page)

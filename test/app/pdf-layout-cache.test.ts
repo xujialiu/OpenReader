@@ -202,3 +202,31 @@ it('rejects an old layout and its narration even when all cached JSON is readabl
   expect(pdfNarration(layout.blocks, layout.language).length).toBeGreaterThan(0);
   expect(native.storePreparedPart.mock.calls.map(call => call[3])).toEqual(['layout', 'narration']);
 });
+
+it('gives Reading and Download the same SDT order while the omitted original line stays selectable', async () => {
+  const lines = ['A printed label.', 'An earlier printed sentence.', 'The introduction.'];
+  let offset = 0;
+  const page = { text: lines.join('\n'), label: '1', width: 500, height: 600, lines: lines.map((text, i) => {
+    const line = { start: offset, end: offset + text.length, x: 52, y: 80 + 24 * i, width: 220, height: 12 };
+    offset = line.end + 1;
+    return line;
+  }) };
+  const source = { pages: [page], outline: [] };
+  const structure = JSON.parse(sdtFixture(source));
+  structure.content = [structure.content[2], structure.content[1]];
+  structure.catalog.pages[0].contentRange = [[0], [2]];
+  native.readForLayout.mockResolvedValue([JSON.stringify(source), 'stamp']);
+  native.readSdt.mockResolvedValue(JSON.stringify(structure));
+  const { loadPdf } = await import('../../src/app/pdf');
+  const { readPdfPlan } = await import('../../src/offline/pdf-plan');
+  const { pdfNarration } = await import('../../src/core/document/pdf-narration');
+  const { pdfHit } = await import('../../src/core/document/pdf-layout');
+  const [layout, plan] = await Promise.all([loadPdf(id), readPdfPlan(id)]);
+  const expected = [lines[2], lines[1]];
+  expect(pdfNarration(layout.blocks, layout.language).map(u => u.text)).toEqual(expected);
+  expect(plan.chapters[0].texts).toEqual(expected);
+  expect(pdfHit(layout, 0, 2)).toBeNull();
+  expect(pdfHit(layout, 0, page.lines[2].start + 1)).toMatchObject({ block: 0 });
+  expect(matchesSelection(layout.source, [{ page: 0, start: 0, end: lines[0].length }], lines[0])).toBe(true);
+  expect(native.readSdt).toHaveBeenCalledOnce();
+});

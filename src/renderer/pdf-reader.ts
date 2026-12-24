@@ -1,8 +1,8 @@
 import type { PdfLayout, PdfPage, PdfRange } from '../core/document/pdf';
-import { pdfHit, pdfRanges } from '../core/document/pdf-layout';
+import { pdfHit, pdfPages, pdfRanges } from '../core/document/pdf-layout';
 import { intersects, measurePdfHighlight, passageFor, selectionMargins, selectionOrder, selectionRanges, matchesSelection } from '../core/document/pdf-passage';
 import type { ReadingPlace } from '../core/document';
-import { pdfLocator, pdfSilentResume, pdfSpanPages } from '../core/document/pdf-position';
+import { pdfLocator, pdfSilentResume } from '../core/document/pdf-position';
 import { HIGHLIGHT_PALETTE, type HighlightPaintMark } from '../core/document/saved-highlight';
 import type { Utterance } from '../core/segmenter';
 import { wordIndexAt } from './cursor';
@@ -44,8 +44,7 @@ function visibleBlock(layout: PdfLayout, page: number, bounds?: PageBounds) {
     if (block !== undefined && (first === undefined || block < first) && inView(range)) first = block;
   }
   if (pageStart !== null) for (let i = pageStart; i < (first ?? layout.runs.length); i++) {
-    if (layout.pages[i][0] > page) break;
-    if (layout.runs[i].some(inView)) return i;
+    if (layout.pages[i].includes(page) && layout.runs[i].some(inView)) return i;
   }
   return first ?? pageStart;
 }
@@ -206,7 +205,7 @@ export class PdfReader {
     if (!layout) return [];
     return [...new Set(spans.flatMap(span => {
       const block = this.blockIndices.get(span.block);
-      return block === undefined ? [] : pdfSpanPages(layout, block, span.start, span.end, pdfRanges);
+      return block === undefined ? [] : pdfPages(layout, block, span.start, span.end);
     }))];
   }
 
@@ -261,9 +260,20 @@ export class PdfReader {
   firstOnPage(utterances: readonly Utterance[]) {
     const layout = this.layout;
     if (!layout) return -1;
-    const index = utterances.findIndex(u => u.speakable && u.spans.some(span =>
-      (layout.pages[span.block]?.at(-1) ?? -1) >= this.page &&
-      pdfSpanPages(layout, span.block, span.start, span.end, pdfRanges).some(page => page >= this.page)));
+    let index = -1, nearest = Infinity;
+    for (const [i, utterance] of utterances.entries()) {
+      if (!utterance.speakable) continue;
+      for (const { block, start, end } of utterance.spans) {
+        if (!layout.pages[block].some(p => this.page <= p && p < nearest)) continue;
+        for (const page of pdfPages(layout, block, start, end)) {
+          if (this.page <= page && page < nearest) {
+            index = i;
+            nearest = page;
+          }
+        }
+      }
+      if (nearest === this.page) break;
+    }
     this.start = index < 0 ? undefined : { index, page: this.page };
     return index;
   }
@@ -282,9 +292,17 @@ export class PdfReader {
     const from = this.start?.index === cue.utterance ? this.start.page :
       previous && previous.index + 1 === cue.utterance ? previous.page + 1 : next;
     const skipped: number[] = [];
-    for (let p = from; p < next; p++) skipped.push(p);
+    const gap = (from: number, to: number) => {
+      for (let page = from; page < to; page++) {
+        const anchor = this.layout?.anchors.get('p' + page);
+        // SDT may speak this page later, after the current continuation.
+        if (anchor !== undefined && this.layout?.pages[anchor]?.includes(page)) continue;
+        skipped.push(page);
+      }
+    };
+    gap(from, next);
     for (let i = 1; i < this.sentencePages.length; i++) {
-      for (let p = this.sentencePages[i - 1] + 1; p < this.sentencePages[i]; p++) skipped.push(p);
+      gap(this.sentencePages[i - 1] + 1, this.sentencePages[i]);
     }
     if (skipped.length && previous?.index !== cue.utterance) this.notice?.(skipped);
     this.start = undefined;
