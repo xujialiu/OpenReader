@@ -14,6 +14,8 @@ The offsets are UTF-16 indices in each PDFPage string. A line can have several r
 
 ## Reuse native extraction across launches
 
+After a new PDF enters the Library, an idle request starts preparing its native source. Opening the same Document or starting a Download promotes a queued request or joins one already extracting. Waiting imports stay in JavaScript so the next foreground Document can go ahead of them. A native extraction already in progress runs to completion. Only a consumer that needs the layout triggers JSON parsing and layout construction. A failed preparation leaves the original available for retry.
+
 Reading, Library progress and Download share the PDFKit source cached in `Library/Caches/openreader-pdf-sources` (#740). On a new in-memory load, check the original's readability and Document Id. Each disk record binds the extracted UTF-8 bytes to that Id, the OS version and the native extraction revision, and carries a SHA-256 checksum of the payload. Bump the revision when native text, geometry or the encoded schema changes. JavaScript rebuilds layout and Utterances from the source and verifies the saved sentence on each cold open.
 
 Missing, obsolete or damaged records are regenerated. Atomic replacement and deletion share the serial extraction queue. The original PDF remains sufficient when storage is full or the system purges the cache. A 971-page source occupied 10.1 MB and took roughly ten seconds to extract on the host. A cache hit including verification of the original took 63–66 ms.
