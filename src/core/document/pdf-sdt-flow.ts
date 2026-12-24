@@ -62,11 +62,43 @@ function isPanelChart(nodes: SdtNode[], rects: number[][][], i: number) {
   return new Set(scales.map(scale => scale.trim())).size < scales.length;
 }
 
+// SDT sometimes gives only the right column of a figure legend its caption
+// type. Match the bounded left column without extending the ordinary float scan.
+function leftLegendParagraphs(nodes: SdtNode[], rects: number[][][], image: number): SdtNode[] {
+  const graphic = rects[image][0];
+  if (rects[image].length !== 1 || nodes[image].type !== 'image') return [];
+
+  const left = image + 1;
+  let right = left;
+  while (right <= left + 1 && nodes[right]?.type === 'paragraph' && nodes[right].flowClass === 'auxiliary' &&
+      !nodes[right].previousPart && !nodes[right].nextPart && rects[right].length === 1) right++;
+  if (right === left || nodes[right]?.type !== 'caption' || nodes[right].flowClass !== 'auxiliary' ||
+      rects[right].length !== 1 || !/^[A-Z]{2,8},\s+\p{L}/u.test(plain(nodes[right]).trim())) return [];
+
+  const opening = rects[left][0], caption = rects[right][0], gap = graphic[2] - opening[4];
+  if (gap <= 12 || gap > 15 || caption[0] !== graphic[0] || Math.abs(caption[4] - opening[4]) > 2 ||
+      caption[1] >= graphic[3]) return [];
+  for (let i = left; i < right; i++) {
+    const line = rects[i][0];
+    if (line[0] !== graphic[0] || line[3] <= graphic[1] || line[3] >= caption[1] || line[2] < caption[2] - 2) return [];
+    if (i !== left && (line[4] > opening[2] + 1 || !adjacent(opening, line))) return [];
+  }
+
+  // A panel label may intervene between the figure title and the image.
+  for (let i = image - 1; nodes[i]?.type === 'caption' && rects[i].length === 1; i--) {
+    const box = rects[i][0];
+    if (box[0] !== graphic[0] || box[3] <= graphic[1] || box[1] >= graphic[3]) break;
+    if (box[2] >= graphic[4] && FIGURE_LABEL.test(plain(nodes[i]).trim())) return nodes.slice(left, right);
+    if (box[1] < graphic[1] || box[3] > graphic[3] || box[2] < graphic[2] || box[4] > graphic[4]) break;
+  }
+  return [];
+}
+
 function auxiliaryPolicy(nodes: SdtNode[]) {
   const silent = new Set<SdtNode>(), titles = new Set<SdtNode>(), associated = new Set<SdtNode>();
   const rects = nodes.map(n => n.anchor?.pageRects?.filter(validRect) ?? []);
   const touches = (i: number, j: number) => rects[i].some(a => rects[j].some(b => adjacent(a, b)));
-  const charts = new Set(nodes.filter((_, i) => isPanelChart(nodes, rects, i)));
+  const formerFigureParagraphs = new Set(nodes.filter((_, i) => isPanelChart(nodes, rects, i)));
   const objects = nodes.flatMap((node, i) => ['table', 'image'].includes(node.type!) ? [i] : []);
   for (const [i, node] of nodes.entries()) {
     if (node.type !== 'caption') continue;
@@ -102,7 +134,12 @@ function auxiliaryPolicy(nodes: SdtNode[]) {
       }
     }
   }
-  return { silent, associated, charts };
+  for (const image of objects) {
+    for (const paragraph of leftLegendParagraphs(nodes, rects, image)) {
+      if (!silent.has(paragraph)) formerFigureParagraphs.add(paragraph);
+    }
+  }
+  return { silent, associated, formerFigureParagraphs };
 }
 
 export interface PhysicalPart {
@@ -112,7 +149,7 @@ export interface PhysicalPart {
   silent: boolean;
   // True only for figure/table material that can retire an old speech position.
   object: boolean;
-  formerChart: boolean;
+  formerFigureParagraph: boolean;
 }
 
 export function physicalParts(doc: PdfStructuredText) {
@@ -125,14 +162,14 @@ export function physicalParts(doc: PdfStructuredText) {
     for (const [i, node] of nodes.entries()) {
       const ref = [...path, i], rects = node.anchor?.pageRects?.filter(validRect) ?? parentRects;
       if (node.type === 'heading' && node.flowClass !== 'excluded' && !excluded) bibliography = BIBLIOGRAPHY.test(plain(node).trim());
-      const formerChart = !excluded && !bibliography && !node.reference && auxiliary.charts.has(node);
-      const float = object || formerChart || ['image', 'table'].includes(node.type!) || auxiliary.associated.has(node);
-      const silent = formerChart || excluded || bibliography || auxiliary.silent.has(node) || node.flowClass === 'excluded' ||
+      const formerFigureParagraph = !excluded && !bibliography && !node.reference && auxiliary.formerFigureParagraphs.has(node);
+      const float = object || formerFigureParagraph || ['image', 'table'].includes(node.type!) || auxiliary.associated.has(node);
+      const silent = formerFigureParagraph || excluded || bibliography || auxiliary.silent.has(node) || node.flowClass === 'excluded' ||
         node.reference === true || ['image', 'table', 'note', 'math'].includes(node.type!);
       if (node.content?.some(n => n.type)) {
         collect(node.content, ref, rects, silent, float);
       } else {
-        const part = { node, ref, rects, silent, object: float && silent, formerChart };
+        const part = { node, ref, rects, silent, object: float && silent, formerFigureParagraph };
         parts.push(part);
         byNode.set(node, part);
       }
@@ -155,8 +192,8 @@ export function physicalParts(doc: PdfStructuredText) {
         chain.push(part);
       } else {
         chain = undefined;
-        // Keep a marker in logical order for positions saved before this chart was excluded.
-        if (part?.formerChart) chains.push([part]);
+        // Keep a marker in logical order for positions saved before this figure text was excluded.
+        if (part?.formerFigureParagraph) chains.push([part]);
         if (!part) n.content?.forEach(visit);
       }
       const next: SdtNode | undefined = resolve(doc, n.nextPart);

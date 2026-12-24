@@ -13,7 +13,7 @@ interface Fragment {
   part: PhysicalPart;
   boxes: Box[];
   location?: { block: number; offset: number };
-  afterChart?: number;
+  afterFigureText?: number;
 }
 
 function catalogPage(doc: PdfStructuredText, ref: number[]) {
@@ -139,8 +139,8 @@ function appendBlocks(layout: PdfLayout, chains: PhysicalPart[][], { fragments }
   for (const [item, chain] of chains.entries()) {
     let previous: Fragment | undefined;
     for (const part of chain) for (const f of fragments.get(part)!) {
-      if (part.formerChart) {
-        f.afterChart = layout.blocks.length;
+      if (part.formerFigureParagraph) {
+        f.afterFigureText = layout.blocks.length;
         continue;
       }
       const role = part.node.type === 'heading' ? 'heading' : 'paragraph';
@@ -221,12 +221,12 @@ function anchorLayout(layout: PdfLayout, structure: PdfStructuredText, parts: Ph
       targets.set(f, target);
       if (f.part.object) {
         let next = target?.location;
-        if (f.afterChart !== undefined) {
-          next = f.afterChart < layout.blocks.length ? { block: f.afterChart, offset: 0 } : undefined;
+        if (f.afterFigureText !== undefined) {
+          next = f.afterFigureText < layout.blocks.length ? { block: f.afterFigureText, offset: 0 } : undefined;
         }
         for (const range of mergeRanges(f.runs)) {
           const first = f.runs[0];
-          const formerText = f.afterChart !== undefined && first.offset === 0 && range.start === first.start ? f.text : undefined;
+          const formerText = f.afterFigureText !== undefined && first.offset === 0 && range.start === first.start ? f.text : undefined;
           layout.silentRegions!.push({ ...range, next, formerText });
         }
       }

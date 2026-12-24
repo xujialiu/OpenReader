@@ -48,10 +48,10 @@ export function pdfSilentResume(layout: PdfLayout, position: ReadingPlace, utter
     if (!same || /\S/u.test(page.text.slice(end, region.start))) break;
     end = Math.max(end, region.end);
   }
-  // A previous SDT Reading may have followed the panels in a different
+  // A previous SDT Reading may have followed the figure text in a different
   // order from PDFPage.string. Require its Block start and complete context.
   const formerText = regions[at].start === loc.start ? regions[at].formerText : undefined;
-  if (!formerText || !matchesFormerChart(formerText, position.anchor)) {
+  if (!formerText || !matchesFormerText(formerText, position.anchor)) {
     const text = page.text.slice(loc.start, end);
     const match = searchTextAnchor(position.anchor, text, { approximate: false });
     if (!match || match === 'uncertain' || match.ambiguous) return null;
@@ -66,7 +66,7 @@ export function pdfSilentResume(layout: PdfLayout, position: ReadingPlace, utter
   return { page: loc.page, utterance };
 }
 
-function matchesFormerChart(text: string, anchor: TextAnchor) {
+function matchesFormerText(text: string, anchor: TextAnchor) {
   const match = searchTextAnchor(anchor, text, { approximate: false });
   if (!match || match === 'uncertain' || match.ambiguous) return false;
   const stored = createTextAnchor(text, match.start, match.end);

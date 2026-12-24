@@ -127,6 +127,35 @@ it.each([
   expect(layout.blocks.map(block => block.text)).toContain(text);
 });
 
+it.each([
+  ['paired legend', 'Figure 2. Tide levels', 'HW, high water.', 124, true],
+  ['no figure title', 'Summary', 'HW, high water.', 124, false],
+  ['ordinary right caption', 'Figure 2. Tide levels', 'However, the scale varies.', 124, false],
+  ['misaligned columns', 'Figure 2. Tide levels', 'HW, high water.', 145, false],
+] as const)('limits suppression across a 14 pt gap to the verified left column: %s', (_, title, right, rightY, paired) => {
+  const left = 'Width indicates the number of samples.', continuation = 'LW, low water.';
+  const body = 'See Figure 2 for details.', sidebar = 'An independent observation.';
+  const rows: Row[] = [[title, 20, 25, 220], ['Panel A', 90, 100, 30], ['Image', 30, 100, 320],
+    [left, 20, 124, 150], [continuation, 20, 136, 120], [right, 185, rightY, 160],
+    [sidebar, 185, rightY + 11, 160], [body, 20, 200, 200]];
+  const types = ['caption', 'caption', 'image', 'paragraph', 'paragraph', 'caption', 'paragraph', 'paragraph'];
+  const contents = rows.map(([text, x, y, w], i) => node(types[i], text, 0, x, y, w,
+    i === 7 ? {} : { flowClass: 'auxiliary' }));
+  contents[5].anchor!.pageRects![0][2] -= 12; // The right column spans both left lines.
+  const source = { pages: [sheet(rows)], outline: [] };
+  const layout = project(source, contents);
+  const expected = paired ? [sidebar, body] : [left, continuation, sidebar, body];
+  expect(pdfNarration(layout.blocks, 'en').map(u => u.text)).toEqual(expected);
+  expect(pdfPlan(layout, pdfRanges).chapters[0].texts).toEqual(expected);
+  for (const i of [3, 4]) {
+    const { start, end } = source.pages[0].lines[i];
+    expect(passageFor(layout, [{ page: 0, start, end }])?.text).toBe(rows[i][0]);
+    expect(pdfHit(layout, 0, start) === null).toBe(paired);
+  }
+  const singleLeft = project(source, contents.filter((_, i) => i !== 4));
+  expect(singleLeft.blocks.map(b => b.text)).toEqual(expected.filter(text => text !== continuation));
+});
+
 it('retains nested listitem boundaries and follows reciprocal full paths independently of the initial letter', () => {
   const rows: Row[] = [['The ship entered', 5, 10, 150], ['a separate item', 5, 35, 150], ['New York.', 5, 60, 150]];
   const list = (content: Node[]) => ({ type: 'list', content });

@@ -2,7 +2,7 @@ import type { Block, BlockRole } from '../segmenter';
 
 /** Raise when PDF reading order, selection, exclusions or coverage change. Shared
  * sentence rules have their own SEGMENTATION revision. */
-export const PDF_REVISION = 15;
+export const PDF_REVISION = 16;
 
 /** A continuous sequence with one stable original-page Locator per Block. */
 interface PdfBlock extends Block {
@@ -97,7 +97,7 @@ export interface PdfLayout {
   /** Verified original ranges outside speech and their subsequent body location, if any. */
   silentRegions?: (PdfRange & {
     next?: { block: number; offset: number };
-    /** Old SDT spelling, only on the verified start range of a formerly spoken chart. */
+    /** Old SDT spelling, only on the verified start range of a formerly spoken figure paragraph. */
     formerText?: string;
   })[];
   language: string;
