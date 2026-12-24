@@ -22,7 +22,9 @@ The layout, Utterances and PDF Selection Order can each be reused across process
 
 Missing, obsolete or damaged records are regenerated. Atomic replacement and deletion share the serial extraction queue. The original PDF remains sufficient when storage is full or the system purges the cache. A 971-page source occupied 10.1 MB and took roughly ten seconds to extract on the host. A cache hit including verification of the original took 63–66 ms.
 
-For a cache miss on a PDF of at least 192 pages and at most 96 MiB, two workers read the same immutable input. Each uses its own PDFDocument and releases it after at most 96 pages to bound PDFKit's retained layout objects. Join the results in file order. Other sizes, unavailable snapshots and failed batches use serial extraction. On the 971-page control, this change and a narrower punctuation search reduced median complete native extraction and cache publication from 11,561 to 4,920 ms. All 21,641 Utterances and 57,317 projected ranges matched the serial control.
+For a cache miss on a PDF of at least 192 pages and at most 96 MiB, two to four workers read the same immutable input. Each uses its own PDFDocument. The workers divide a 192-page budget so that increasing concurrency shortens the lifetime of each PDFDocument. Worker count depends on page count and active processors. Low Power Mode or serious thermal pressure limits it to two. Join the results in file order. Other sizes, unavailable snapshots and failed batches use serial extraction.
+
+On the 971-page Mac control, the original two-worker implementation and a narrower punctuation search reduced median complete native extraction and cache publication from 11,561 to 4,920 ms. All 21,641 Utterances and 57,317 projected ranges matched the serial control. In a separate paired run the adaptive implementation took 3,527 ms against 5,071 ms with two workers, with identical decoded sources.
 
 ## The first page supplies the Cover
 

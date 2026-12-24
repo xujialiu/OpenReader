@@ -49,10 +49,10 @@ FileHandle.standardOutput.write(try ReaderPdfSource.extractData(uri))
       writeFileSync(file, sheets(first, count));
       return JSON.parse(execFileSync(exe, [file], { encoding: 'utf8' }));
     }
-    const large = read(0, 211);
-    const expected = [read(0, 80), read(80, 80), read(160, 51)].flatMap(source => source.pages);
+    const large = read(0, 409);
+    const expected = [read(0, 139), read(139, 139), read(278, 131)].flatMap(source => source.pages);
     expect(large.language).toBe('en-US');
-    expect(large.outline).toEqual([expect.objectContaining({ title: 'Last page', page: 210, depth: 0 })]);
+    expect(large.outline).toEqual([expect.objectContaining({ title: 'Last page', page: 408, depth: 0 })]);
     expect(large.pages).toEqual(expected);
     expect(large.pages[105].text).toBe('');
     expect(large.pages[106].text).toContain('Sheet 106.');
