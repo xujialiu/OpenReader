@@ -5,11 +5,18 @@ import { PdfReader, skippedPages } from '../../src/renderer/pdf-reader';
 
 afterEach(() => vi.useRealTimers());
 
-function mounted() {
+function mounted(rows = ['The word begins.']) {
   const reader = new PdfReader();
+  const text = rows.join('\n');
+  let start = 0;
+  const lines = rows.map((row, i) => {
+    const end = start + row.length;
+    const line = { start, end, x: 40, y: 90 + i * 14, width: 260, height: 14 };
+    start = end + 1;
+    return line;
+  });
   const layout = buildPdfLayout({
-    pages: [{ label: '', text: 'The word begins.', width: 480, height: 800,
-      lines: [{ start: 0, end: 16, x: 40, y: 90, width: 260, height: 14 }] }],
+    pages: [{ label: '', text, width: 480, height: 800, lines }],
     outline: [],
   });
   const command = vi.fn(async (_json: string) => {});
@@ -17,11 +24,32 @@ function mounted() {
   reader.attach({ command }, layout, 0, m => received.push(m), () => {}, () => {}, () => {});
   const cue: SpeakMessage = {
     kind: 'speak', utterance: 0, reveal: false, recover: true, durationMs: 1000,
-    utteranceRanges: [{ block: 'b0', start: 0, end: 16, text: 'The word begins.' }],
+    utteranceRanges: [{ block: 'b0', start: 0, end: layout.blocks[0].text.length, text: layout.blocks[0].text }],
     words: [{ atMs: 100, ranges: [{ block: 'b0', start: 0, end: 3 }] }],
   };
   return { reader, cue, received, command, latest: () => JSON.parse(command.mock.calls.at(-1)![0]) };
 }
+
+it('paints discretionary hyphens inside a word and at a wrap while skipping citations (#742)', () => {
+  const first = 'The ret\u00adi\u00adnal lay\u00ad';
+  const second = 'ers[12] align.';
+  const { reader, cue, latest } = mounted([first, second]);
+  expect(cue.utteranceRanges[0].text).toBe('The retinal layers align.');
+  const range = (start: number, end: number) => ({ page: 0, start, end });
+  const nextLine = first.length + 1;
+  const sentence = [range(0, first.length), range(nextLine, nextLine + 3),
+    range(nextLine + second.indexOf('align'), nextLine + second.length)];
+  function paint(word: string) {
+    const start = cue.utteranceRanges[0].text.indexOf(word);
+    reader.send({ ...cue, words: [{ atMs: 0, ranges: [{ block: 'b0', start, end: start + word.length }] }] });
+    return latest();
+  }
+  expect(paint('retinal')).toMatchObject({ sentence, word: [range(4, first.indexOf(' lay'))] });
+  expect(paint('layers')).toMatchObject({ sentence, word: [
+    range(first.indexOf('lay'), first.length), range(nextLine, nextLine + 3),
+  ] });
+  reader.detach();
+});
 
 it('counts physical pages and adds distinct PDF labels without duplicating numbers', () => {
   const pages = ['1', 'ii', 'iii', '4', '5', '6', ' 7 ', '1'].map(label =>

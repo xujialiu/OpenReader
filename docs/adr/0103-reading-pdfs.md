@@ -38,6 +38,8 @@ The EPUB reading copies in [ADR 0097](0097-reading-txt-and-markdown.md) and [ADR
 
 Keep page coordinates independent of magnification. Removing a repeated heading or joining a word broken across lines can leave one spoken range with several source ranges. A tap, Following and a Word Timing all need the same correspondence. In the absence of Word Timings, mark the Utterance under [ADR 0005](0005-word-level-highlighting-is-required.md). A Saved Highlight can span pages and include text outside the Reading, so its source ranges must survive independently of speech segmentation.
 
+PDFKit left gaps of 1.214 and 1.192 points between the three spoken slices of “retinal” on one printed line (#742). Omit U+00AD from speech. When painting an Utterance or a timed word, include discretionary hyphens in the preceding range and join the following selected text on the same printed line. A wrapped word keeps a separate rectangle on each line.
+
 Download uses the same Utterances as live Reading. Both pages touched by a sentence can require its Clip. The Download must count that dependency on each selected page while synthesizing and playing the sentence once. Removing one page releases only its own claim on shared audio.
 
 ## Identity and resume

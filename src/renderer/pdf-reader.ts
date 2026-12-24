@@ -177,11 +177,32 @@ export class PdfReader {
     });
   }
 
-  private ranges(spans: readonly BlockRange[]) {
-    return spans.flatMap(span => {
+  private paintRanges(spans: readonly BlockRange[]) {
+    const layout = this.layout;
+    if (!layout) return [];
+    const ranges = spans.flatMap(span => {
       const block = this.blockIndices.get(span.block);
-      return !this.layout || block === undefined ? [] : pdfRanges(this.layout, block, span.start, span.end);
+      return block === undefined ? [] : pdfRanges(layout, block, span.start, span.end);
     });
+    const painted: PdfRange[] = [];
+    for (let i = 0; i < ranges.length; i++) {
+      const range = ranges[i];
+      painted.push(range);
+      const page = layout.source.pages[range.page];
+      if (page.text[range.end] !== '\u00ad') continue;
+      // A silent discretionary hyphen can occupy visible width in PDFKit.
+      // Extend its preceding selection only as far as the printed line.
+      const line = page.lines.find(l => l.start <= range.start && range.end < l.end);
+      while (line && range.end < line.end && page.text[range.end] === '\u00ad') {
+        range.end++;
+        const next = ranges[i + 1];
+        if (next?.page === range.page && next.start === range.end && next.end <= line.end) {
+          range.end = next.end;
+          i++;
+        }
+      }
+    }
+    return painted;
   }
 
   /** Test actual spans, since the page can start halfway through a Block. */
@@ -251,7 +272,7 @@ export class PdfReader {
     }
     const elapsed = performance.now() - origin;
     const at = wordIndexAt(words, elapsed);
-    const ranges = at < 0 ? [] : this.ranges(words[at].ranges);
+    const ranges = at < 0 ? [] : this.paintRanges(words[at].ranges);
     if (first || ranges.length || (at < 0 && this.word.length)) {
       this.word = ranges;
       this.paint(undefined, request);
@@ -291,7 +312,7 @@ export class PdfReader {
     switch (m.kind) {
       case 'speak': {
         this.cue = m;
-        this.sentence = this.ranges(m.utteranceRanges);
+        this.sentence = this.paintRanges(m.utteranceRanges);
         this.word = [];
         if (m.reveal) this.follow(true);
         // Only a newly spoken sentence can recover Following. Ask native
