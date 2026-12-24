@@ -61,9 +61,14 @@ export async function importDocument(library: Library, source: File,
   const { entry, duplicate } = added;
   if (!duplicate) {
     complete();
-    if (entry.format === 'pdf') return;
-    // Prepare only the saved EPUB. A tap or a Download can join the same
-    // operation. Preparation never owns navigation or rolls back registration.
+    if (entry.format === 'pdf') {
+      const { prepareImportedPdf } = await import('./pdf');
+      if (library.current(entry.id)) void prepareImportedPdf(entry.id).catch((error: unknown) => {
+        debugLog('document', `PDF preparation ended for ${shortId(entry.id)}: ${String(error)}`);
+      });
+      return;
+    }
+    // A tap or a Download can join the same EPUB preparation.
     debugLog('document', `preparing imported ${shortId(entry.id)}`);
     void openDocument(entry, entry.title).catch((error: unknown) => {
       debugLog('document', `preparation failed for ${shortId(entry.id)}: ${String(error)}`);

@@ -24,7 +24,7 @@ const disk = vi.hoisted(() => ({
 vi.mock('react-native', () => ({
   Platform: { OS: 'ios' }, Alert: { alert: disk.alert }, Linking: { getInitialURL: disk.initialURL, addEventListener: disk.listen },
 }));
-vi.mock('/src/app/pdf', () => ({ inspectPdf: disk.inspectPdf }));
+vi.mock('/src/app/pdf', () => ({ inspectPdf: disk.inspectPdf, prepareImportedPdf: vi.fn(async () => {}) }));
 vi.mock('expo-file-system', () => {
   class File {
     static pickFileAsync = disk.pick;
