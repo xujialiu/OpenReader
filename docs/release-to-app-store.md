@@ -5,8 +5,9 @@
 When the owner asks to increase the release version, for example
 `发布版本+0.0.1`, apply the requested increment, upload the three-copy set and
 submit its formal copy for App Store review. This request is the explicit
-upload and submission decision; do not ask again which stage to reach. Keep
-manual App Store release. Each authorized upload includes adding its free test build to the existing external TestFlight group `public`.
+upload and submission decision. App Store submissions default to automatic
+release after approval. Choose manual release only when the owner explicitly
+requests it for that version. Each authorized upload includes adding its free test build to the existing external TestFlight group `public`.
 
 Version increments use the named component. For `发布版本+0.1.0`, increase
 the minor number by one and reset the patch number to zero. For example,
@@ -31,8 +32,7 @@ before starting it.
 The requested upload/submission also authorizes its necessary identity
 commit, `main`/tag pushes and release records. Complete those actions without
 asking again whether to continue. Ask when a new owner decision changes the
-scope. App Store submission follows the requested stage, and publication on
-the App Store requires the owner’s release decision. Keep the three-copy Upload Set and exact formal-build
+scope. An upload-only request ends at upload and TestFlight routing. Keep the three-copy Upload Set and exact formal-build
 selection rules below.
 
 ## Prepare and upload
@@ -103,7 +103,9 @@ selection rules below.
   for fields, screenshots, the review key and reuse of review-flow evidence.
   Select the exact formal build from the confirmed ledger and recheck
   the Draft Submission. A newer free/Debug build is not a substitute.
-- **Release:** preserve manual release; the owner decides when to publish.
+- Under **App Store Version Release**, select **Automatically release this version** by default.
+  Select **Manually release this version** only for an explicit manual-release request for this version.
+  Save and verify the selection before submission, and include it in the submission receipt.
 - **Public link or README badges:** read [badge diagnostics](testflight-badge.md)
   when checking what testers can install or changing installation badges.
 

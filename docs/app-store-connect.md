@@ -153,7 +153,7 @@ screenshots back through the API; the screenshot count alone is not completion.
 - **Content rights:** the owner answers. The app shows documents the person adds themselves, and ships none.
 - **Category:** Books (saved).
 - **Copyright:** 2026 Xujia Liu.
-- **Release after approval:** manual.
+- Set **App Store Version Release** before submitting each formal version, using the [release workflow](release-to-app-store.md#app-store-submission-and-release).
 - **A new version** (the + beside iOS App) copies the description, What's New, keywords, URLs, copyright and review notes from the last one, but not the review attachment. Update What's New for the release. The notes' first line names the formal build under review (`Review notes for OpenReader 1.0.3 (16), …`); replace that build with the new formal one. Add Build as soon as the formal copy reads `VALID`, while the free and Debug copies are still uploading or processing: the picker then lists the formal build alone. Add for Review can warn "Newer Build Available" because free/Debug copies have higher numbers. Keep the exact formal build from [versions.md](versions.md) selected and recheck the Draft Submission before submitting for review. A newer or odd-numbered build is not evidence of the formal role.
 - **Screenshots**
   - The iPhone App Preview shows PDF Following at 3.2× in Light appearance. Preserve it when replacing screenshots. Check both assetDeliveryState and videoDeliveryState on appPreviews and verify the source checksum.
