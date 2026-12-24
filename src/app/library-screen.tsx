@@ -93,10 +93,12 @@ export function LibraryScreen({ navigation, route }: ScreenProps<'Library' | 'Fo
     library.assertWritable();
     reading.end(document);
     await removeDownloads(document);
-    const pdf = library.current(document)?.format === 'pdf' ? await import('./pdf') : null;
-    if (!pdf) await discardEpubPublication(document);
+    if (library.current(document)?.format === 'pdf') {
+      const { removeLibraryPdf } = await import('./pdf');
+      return removeLibraryPdf(library, document);
+    }
+    await discardEpubPublication(document);
     library.remove(document);
-    await pdf?.forgetPdf(document);
   };
   /**
    * Search's results while it has a query, the Folder's own rows otherwise

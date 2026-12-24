@@ -9,6 +9,7 @@ import { HIGHLIGHT_PALETTE, type SavedHighlight } from '../core/document/saved-h
 import { documentFile } from './library';
 import { nativePdf } from './pdf-native';
 import { pdfReadingPercentage } from './pdf-progress';
+import type { Library } from './use-library';
 
 export async function inspectPdf(uri: string): Promise<DocumentId> {
   const id = asDocumentId(await nativePdf().inspect(uri));
@@ -184,7 +185,7 @@ export function openPdfPageWriter(id: DocumentId) {
   };
 }
 
-export function forgetPdf(id: DocumentId) {
+export async function forgetPdf(id: DocumentId) {
   pageWriters.delete(id);
   percentages.delete(id);
   const job = pending.get(id);
@@ -200,6 +201,19 @@ export function forgetPdf(id: DocumentId) {
   const file = localPage(id);
   try { if (file.exists) file.delete(); } catch { /* Best-effort removal of view state. */ }
   return nativePdf().forgetExtraction(id);
+}
+
+export async function removeLibraryPdf(library: Library, id: DocumentId) {
+  if (!library.current(id)) return;
+  try {
+    library.remove(id);
+  } catch (error) {
+    // Removing highlights or the original can fail after the catalogue commits.
+    // Revoke the job immediately and let the caller report that cleanup error.
+    if (!library.current(id)) void forgetPdf(id).catch(() => {});
+    throw error;
+  }
+  return forgetPdf(id);
 }
 
 export async function exportPdf(uri: string, destination: string, marks: readonly SavedHighlight[]) {

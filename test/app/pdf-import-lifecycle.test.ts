@@ -15,7 +15,7 @@ import { useDocumentCover } from '../../src/app/document-cover';
 import { openDocument, type OpenDocument } from '../../src/app/document';
 import { importDocument } from '../../src/app/import-document';
 import { documentFile, readLibrary } from '../../src/app/library';
-import { forgetPdf, loadPdf } from '../../src/app/pdf';
+import { forgetPdf, loadPdf, removeLibraryPdf } from '../../src/app/pdf';
 import { useLibrary, type Library } from '../../src/app/use-library';
 import { readPdfPlan } from '../../src/offline/pdf-plan';
 
@@ -115,9 +115,11 @@ describe('preparing an imported PDF (#741)', () => {
   beforeEach(() => {
     vi.stubGlobal('requestIdleCallback', idle.mockReset());
     disk.extractCached.mockReset().mockResolvedValue(source);
+    disk.forgetExtraction.mockReset().mockResolvedValue(undefined);
     disk.alert.mockReset();
   });
   afterEach(async () => {
+    disk.forgetExtraction.mockReset().mockResolvedValue(undefined);
     await forgetPdf(id);
     idle.mock.lastCall?.[0]();
     vi.unstubAllGlobals();
@@ -177,19 +179,64 @@ describe('preparing an imported PDF (#741)', () => {
     expect(disk.extractCached).not.toHaveBeenCalled();
   });
 
-  it('discards a deleted preparation and gives reimport of the same bytes a new extraction', async () => {
+  it('preserves the active extraction when the catalogue refuses deletion', async () => {
+    let finish!: (json: string) => void;
+    disk.extractCached.mockReturnValueOnce(new Promise<string>(resolve => { finish = resolve; }));
+    await importPaper();
+    await runIdle();
+    disk.refuse = 'library.json';
+    await act(async () => {
+      await expect(removeLibraryPdf(library, id)).rejects.toThrow('Refused');
+    });
+    expect(readLibrary().entries.map(entry => entry.id)).toEqual([id]);
+    expect(disk.forgetExtraction).not.toHaveBeenCalled();
+    const reading = loadPdf(id);
+    finish(source);
+    expect((await reading).source.pages[0].text).toBe(text);
+    expect(disk.extractCached).toHaveBeenCalledOnce();
+  });
+
+  it('reports a native cleanup failure after a successful removal and skips a second delete', async () => {
+    await importPaper();
+    const error = new Error('Native cleanup failed');
+    disk.forgetExtraction.mockRejectedValueOnce(error);
+    await act(async () => { await expect(removeLibraryPdf(library, id)).rejects.toBe(error); });
+    expect(library.current(id)).toBeNull();
+    await removeLibraryPdf(library, id);
+    await runIdle();
+    expect(disk.forgetExtraction).toHaveBeenCalledExactlyOnceWith(id);
+    expect(disk.extractCached).not.toHaveBeenCalled();
+  });
+
+  it.each(['success', 'Saved Highlights', 'original'])('invalidates once after committed removal with %s and isolates the reimport', async outcome => {
     let finishOld!: (json: string) => void;
     disk.extractCached.mockReturnValueOnce(new Promise<string>(resolve => { finishOld = resolve; }));
     await importPaper();
     await runIdle();
     const old = loadPdf(id);
-    await act(async () => { library.remove(id); await forgetPdf(id); });
+    const cleanupError = new Error(outcome);
+    const refuse = () => { throw cleanupError; };
+    const fault = outcome === 'original' ? vi.spyOn(File.prototype, 'delete').mockImplementationOnce(refuse)
+      : outcome === 'Saved Highlights' ? vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementationOnce(refuse) : null;
+    let failNativeCleanup: ((error: Error) => void) | undefined;
+    try {
+      await act(async () => {
+        if (fault) {
+          disk.forgetExtraction.mockImplementationOnce(() => new Promise<void>((_, reject) => { failNativeCleanup = reject; }));
+          await expect(removeLibraryPdf(library, id)).rejects.toBe(cleanupError);
+        } else await removeLibraryPdf(library, id);
+      });
+    } finally { fault?.mockRestore(); }
+    expect(readLibrary().entries).toEqual([]);
     await importPaper();
     // Immediate Reading takes the reimport before its idle callback.
-    const fresh = await loadPdf(id);
-    finishOld('invalid');
+    const reading = loadPdf(id);
+    finishOld(source);
+    failNativeCleanup?.(new Error('Native cleanup failed'));
     await expect(old).rejects.toThrow('cancelled');
+    const fresh = await reading;
     await runIdle();
+    expect(disk.forgetExtraction).toHaveBeenCalledExactlyOnceWith(id);
     expect(await loadPdf(id)).toBe(fresh);
     expect(fresh.source.pages[0].text).toBe(text);
     expect(disk.extractCached).toHaveBeenCalledTimes(2);
