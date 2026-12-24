@@ -17,6 +17,8 @@ On a simulator, the data container comes from `xcrun simctl get_app_container "$
 
 A qualifying Debug trace has `library-row held=false`, a new `[document] opening`, and a new native ready for the same Document. Returning via the Reading Button or tapping the row while its Reading is parked has a separate lifecycle.
 
+Use **Import file** or a real Files handoff to measure production import preparation. The Debug harness's `add` command registers an entry directly through the Library store and skips idle PDF preparation. Label a tap on such an entry as a staged cold control. Include the handoff-to-registration interval and the registration-to-tap lead when comparing normal imports.
+
 ## Capture the two observations
 
 Use the [shared simulator lane and readiness check](../kit/ios-verification.md) on the assigned simulator. A Debug build containing **both the JS and native changes** provides the diagnostic milestones. Screen measurements work on an older comparison build as well. Use a stable capture with frame timestamps, an expanded Player, Tap Lock off and unobstructed content. Capture a full-resolution screenshot from the same recording setup for each reference.
@@ -61,6 +63,8 @@ python3 "$kit" trace "$OUT/attempt.log" --page "$EXPECTED_INDEX" > "$OUT/stages.
 ```
 
 The clock origin is the RN iOS native touch release in uptime milliseconds. The native ready event samples uptime and wall time together to align the JS log stamps. A clock change, held Reading, missing input timestamp or mixed trials invalidates this comparison. `geometryLoopMs` covers PDFKit page geometry. Native ready follows canvas creation and tile dispatch. `attached` follows JS restoration/dispatch, while `play-enabled` records a React commit with the actual enabled prop. At the first one-finger drag, the canvas checks the current resolution's installed images cover the visible PDF area, excluding overscan. It reports the latest assignment among those images, their page indices and the first real scroll offset change greater than one point. Image assignment can precede final placement and presentation. When gestures or tiles are missing, retain the remaining milestones and inspect the recording.
+
+For a Debug build that logs the `prepared` milestone, `sourceRequestMs` includes the native queue, source and cache work, bridge transfer and return to JavaScript. An import may already be in flight at the tap. `layoutPreparationMs` covers JavaScript layout materialization, and `readerAttachMs` covers the synchronous attach call. These are durations with different starting points. Memory hits skip the source request.
 
 ## Host control
 

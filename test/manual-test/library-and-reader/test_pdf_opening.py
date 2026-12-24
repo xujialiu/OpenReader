@@ -73,6 +73,13 @@ class PdfOpeningTest(unittest.TestCase):
             self.assertEqual(result["lastVisibleTileImageAssignedMs"], 170)
             self.assertEqual(result["gestureMovedMs"], 210)
             self.assertIsNone(result["jsPlayEnabledMs"])
+            self.assertIsNone(result["sourceRequestMs"])
+            log.write_text(trial.replace(line(160, "attached page=16 restore=true"),
+                                         line(125, "prepared readMs=95 layoutMs=19") +
+                                         line(160, "attached page=16 restore=true attachMs=32")))
+            prepared = json.loads(subprocess.check_output(command))
+            self.assertEqual([prepared["sourceRequestMs"], prepared["layoutPreparationMs"],
+                              prepared["readerAttachMs"]], [95, 19, 32])
             log.write_text(trial.replace("held=false", "held=true"))
             self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
 

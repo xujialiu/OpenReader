@@ -5,6 +5,7 @@ import type { PdfLayout, PdfSource } from '../core/document/pdf';
 import { matchesSelection, selectionRanges, selectionText } from '../core/document/pdf-passage';
 import { HIGHLIGHT_PALETTE, type SavedHighlight } from '../core/document/saved-highlight';
 import { debugLog, shortId } from '../debug/debug-log';
+import { DEBUG_MODE } from '../debug/mode';
 import { documentFile } from './library';
 import { materializePdfLayout, readForPdfLayout } from './pdf-layout-cache';
 import { nativePdf } from './pdf-native';
@@ -74,12 +75,17 @@ function requestExtraction(id: DocumentId): Extraction {
   const work = ready.then(async () => {
     try {
       requireRequest();
+      const readStart = DEBUG_MODE ? performance.now() : 0;
       const source = await readForPdfLayout(documentFile(id, 'pdf').uri, id);
       requireRequest();
       // Idle import has prepared the native source. Only a live consumer
       // needs to parse the source or restore the derived layout.
       if (!consumers.size) return null;
+      const layoutStart = DEBUG_MODE ? performance.now() : 0;
       const layout = materializePdfLayout(id, source);
+      if (DEBUG_MODE && job.view && !job.view.aborted) {
+        debugLog('probe', `pdf-open ${shortId(id)} prepared readMs=${Math.round(layoutStart - readStart)} layoutMs=${Math.round(performance.now() - layoutStart)}`);
+      }
       // Checking a different Library row should not evict the book in use.
       if (job.foreground || !last?.view || last.view.aborted) last = { id, layout, view: job.view };
       return layout;

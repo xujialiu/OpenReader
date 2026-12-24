@@ -43,6 +43,10 @@ def trace(log, page):
     def delta(ms):
         return round(ms - origin, 1)
 
+    def duration(stage, field):
+        value = data.get(stage, (None, {}))[1].get(field)
+        return float(value) if value is not None else None
+
     if delta(row) < -2 or ready["nativeReadyAtMs"] < row - 2:
         raise ValueError("Touch, native and Debug Log clocks are inconsistent")
     _, drag = data.get("first-drag", (None, {}))
@@ -53,6 +57,9 @@ def trace(log, page):
         "geometryLoopMs": round(ready["geometryMs"], 1), "nativeReadyMs": delta(ready["nativeReadyAtMs"]),
         "nativeReadyPage": ready["page"], "jsReceivedReadyMs": delta(data["native-ready"][0]),
         "layoutSource": data.get("reader-layout", (None, {}))[1].get("source"),
+        "sourceRequestMs": duration("prepared", "readMs"),
+        "layoutPreparationMs": duration("prepared", "layoutMs"),
+        "readerAttachMs": duration("attached", "attachMs"),
         "jsAttachedMs": delta(data["attached"][0]) if "attached" in data else None,
         "jsReportedPage": data.get("attached", (None, {}))[1].get("page"),
         "jsPlayEnabledMs": delta(data["play-enabled"][0]) if "play-enabled" in data else None,

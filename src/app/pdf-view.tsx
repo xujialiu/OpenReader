@@ -66,8 +66,11 @@ export default function PdfView({ id, uri, hasPosition, reader, receive, opened,
     const restore = current.current === null;
     const page = current.current ?? (data.source.pages[localPage] ? localPage : 0);
     opened(data.language);
+    const attachStart = DEBUG_MODE ? performance.now() : 0;
     reader.attach(view.current, data, page, receive, changed, onSkip, error, restore, openingPage.current);
-    debugLog('probe', `pdf-open ${shortId(id)} attached page=${current.current} restore=${restore}`);
+    if (DEBUG_MODE) {
+      debugLog('probe', `pdf-open ${shortId(id)} attached page=${current.current} restore=${restore} attachMs=${Math.round(performance.now() - attachStart)}`);
+    }
     ready(data);
   }
 
