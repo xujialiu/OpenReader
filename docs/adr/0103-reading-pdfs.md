@@ -22,6 +22,8 @@ The layout, Utterances and PDF Selection Order can each be reused across process
 
 Missing, obsolete or damaged records are regenerated. Atomic replacement and deletion share the serial extraction queue. The original PDF remains sufficient when storage is full or the system purges the cache. A 971-page source occupied 10.1 MB and took roughly ten seconds to extract on the host. A cache hit including verification of the original took 63–66 ms.
 
+For a cache miss on a PDF of at least 192 pages and at most 96 MiB, two workers read the same immutable input. Each uses its own PDFDocument and releases it after at most 96 pages to bound PDFKit's retained layout objects. Join the results in file order. Other sizes, unavailable snapshots and failed batches use serial extraction. On the 971-page control, this change and a narrower punctuation search reduced median complete native extraction and cache publication from 11,561 to 4,920 ms. All 21,641 Utterances and 57,317 projected ranges matched the serial control.
+
 ## The first page supplies the Cover
 
 The [PDF Cover](../design/0103-reading-pdfs.md#recognising-a-pdf-by-its-cover) uses page zero of the stored original (#739). PDFKit draws the rotated crop box onto white, including annotations already visible in the file. Opening a separate PDFDocument keeps the reader's selection and OpenReader marks out of the picture. An image-only scan and an empty page both work without text extraction.

@@ -25,6 +25,16 @@ that measured each. Add a new one there, and its run to that day's `notes/`.
   .muxed)` throws `The passed media type 'muxx' is not supported` — ask
   `.video`.
 
+- For PDF Opening Time on an iPhone without screen recording, a signed XCTest
+  runner can bracket each screenshot and Library touch with uptime timestamps.
+  Compare the settled page with an independently verified reference, then send
+  a coordinate swipe and verify recognizable content moved. Check that Play is
+  enabled and hittable separately. Report bounds from the individual samples.
+  Sparse frames leave the intervals between captures unobserved. In the
+  971-page immediate-import trial a nine-second sampling window ended before
+  Play became available. A new import with a 60-second observation deadline
+  captured the transition. See [the PDF measurement guide](../library-and-reader/pdf-opening.md).
+
 ## Physical iPhone logs and the lock screen's state (#66)
 
 - **A physical LLDB connection is not a stopped, inspectable process** (#578). A batch device attach reported only connected. Every expression was refused, detach reported “Process must be launched”, and the previously verified app PID disappeared. No native hierarchy or cause of exit was established. Keep the live app out of this batch path. Capture the screenshot, Debug Log, `say` and a page probe first. Read `[lookup] drawer=… playerMounted=…` for a missing lookup sheet. Use an owned simulator for debugger experiments. Any future physical attach needs explicit permission for the interruption and a proven stop and detach procedure.
