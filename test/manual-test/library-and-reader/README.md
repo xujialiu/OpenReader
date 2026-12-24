@@ -917,6 +917,8 @@ Run `bash test/manual-test/kit/run-probe.sh PdfRangeProbe UDID OUTPUT --mode col
 
 ## PDF tile edges (#730)
 
+For Library tap, visible tile completion, swipe and Play measurements, use the [PDF opening probe](pdf-opening.md).
+
 Use a booted iPhone simulator and the current Xcode iOS Simulator SDK. From the repository root, run the production canvas on a generated blank PDF. This probe needs no Metro, speech service or installed OpenReader.
 
 ```sh
