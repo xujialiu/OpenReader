@@ -10,13 +10,13 @@ In a tagged textbook, SDT linked a body paragraph across a figure and a table to
 
 ## Table titles in Reading and Download
 
-Speak a table title once when SDT supplies it as a separate caption. When SDT includes the title in the table block, skip the whole block. Skip column headings, data rows and attached table notes. Keep ordinary references to the table in prose. Reading and Download apply this policy to the same sequence.
+Skip a table title whether SDT supplies it as a separate caption or includes it in the table block (#745). Its original PDFKit range remains selectable. PDF plan revision 14 rebuilds earlier speech layouts and prompts Download coverage to be rechecked under the shared policy. Skip column headings, data rows and attached table notes. Keep ordinary references to the table in prose. Reading and Download apply this policy to the same sequence.
 
-The two examples serve as acceptance cases. On physical pages 28–29 of the textbook, the sentence continues past Table 1-1, including its embedded title. On physical page 3 of the journal article, the separate title is spoken once. The grid, the two data rows classified together as an auxiliary paragraph, and the attached notes stay silent. An independent paragraph beside a table remains eligible for Reading. The association of rows and notes with the table must be verified independently of their SDT type.
+The two examples serve as acceptance cases. On physical pages 28–29 of the textbook, the sentence continues past Table 1-1, including its embedded title. On physical page 3 of the journal article, the separate title stays selectable and the entire table page has zero speakable Utterances. The grid, the two data rows classified together as an auxiliary paragraph, and the attached notes stay silent. An independent paragraph beside a table remains eligible for Reading. The association of rows and notes with the table must be verified independently of their SDT type.
 
 ## Figures in Reading and Download
 
-Skip the labels inside a figure and its caption, including a caption represented as a separate SDT block. Keep figure references in ordinary prose. The speech policy therefore needs to associate a standalone caption with its figure or table. Its SDT type alone cannot determine whether to speak it.
+Skip the labels inside a figure and its caption, including a caption represented as a separate SDT block. Keep figure references in ordinary prose. Keep verified caption associations with their figures or tables for resuming from a newly silent position.
 
 On physical pages 28–29 of the textbook, Reading must follow the SDT continuation across Figure 1-2 and Table 1-1. The figure’s five panel letters and separate caption stay outside both Reading and Download. Verify that the sentence starting before the figure and ending below the table forms one Utterance, and that the earlier sentence referring to both objects remains in Reading.
 

@@ -138,7 +138,7 @@ function appendBlocks(layout: PdfLayout, chains: PhysicalPart[][], { fragments }
   for (const [item, chain] of chains.entries()) {
     let previous: Fragment | undefined;
     for (const part of chain) for (const f of fragments.get(part)!) {
-      const role = part.node.type === 'heading' || part.node.type === 'caption' ? 'heading' : 'paragraph';
+      const role = part.node.type === 'heading' ? 'heading' : 'paragraph';
       const current = layout.blocks.length;
       let block = current, offset = 0;
       if (previous) {
@@ -202,11 +202,11 @@ function anchorLayout(layout: PdfLayout, structure: PdfStructuredText, parts: Ph
     const group = fragments.get(parts[i])!;
     for (let j = group.length - 1; j >= 0; j--) {
       const f = group[j];
-      if (f.location && f.part.node.type !== 'caption') nextBody = f;
+      if (f.location) nextBody = f;
       if (!f.part.silent) continue;
       // Some auxiliary floats are listed after an entire page's body. A
       // continuation printed below the float still precedes the next page.
-      const below = f.part.object ? byPage[f.page].find(body => body.location && body.part.node.type !== 'caption' &&
+      const below = f.part.object ? byPage[f.page].find(body => body.location &&
         (body.part.node.previousPart || nextBody?.page !== f.page) && body.boxes.some(b => {
           const column = f.boxes.filter(a =>
             Math.min(b.right, a.right) - Math.max(b.left, a.left) > (b.right - b.left) / 2);

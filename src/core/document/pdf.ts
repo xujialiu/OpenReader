@@ -2,7 +2,7 @@ import type { Block, BlockRole } from '../segmenter';
 
 /** Raise when PDF reading order, selection, exclusions or coverage change. Shared
  * sentence rules have their own SEGMENTATION revision. */
-export const PDF_REVISION = 13;
+export const PDF_REVISION = 14;
 
 /** A continuous sequence with one stable original-page Locator per Block. */
 interface PdfBlock extends Block {

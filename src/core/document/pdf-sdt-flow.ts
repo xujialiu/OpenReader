@@ -40,18 +40,16 @@ function auxiliaryPolicy(nodes: SdtNode[]) {
     if (node.type !== 'caption') continue;
     const title = plain(node).trim();
     const nearby = objects.filter(j => touches(i, j));
-    // An unnumbered caption directly before or after the grid also
-    // qualifies when it is outside the cells and has no competing figure.
+    // A title stays silent but bounds the scan for attached rows and notes.
+    // An unnumbered caption can establish the same boundary beside its grid.
     const border = nearby.some(j => Math.abs(i - j) === 1 && nodes[j].type === 'table' &&
       rects[i].every(a => rects[j].every(b => a[0] !== b[0] || a[2] >= b[4] - 1 || b[2] >= a[4] - 1 ||
         a[1] >= b[3] - 1 || b[1] >= a[3] - 1)));
     const note = TABLE_NOTE.test(title);
     if (!FIGURE_LABEL.test(title) && nearby.some(j => nodes[j].type === 'table') &&
         (TABLE_LABEL.test(title) || (border && !note && nearby.every(j => nodes[j].type === 'table')))) titles.add(node);
-    else {
-      silent.add(node);
-      if (nearby.length || FIGURE_LABEL.test(title) || TABLE_LABEL.test(title)) associated.add(node);
-    }
+    silent.add(node);
+    if (nearby.length || FIGURE_LABEL.test(title) || TABLE_LABEL.test(title)) associated.add(node);
   }
 
   // The worker sometimes emits cells and attached notes as successive

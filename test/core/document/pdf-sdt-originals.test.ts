@@ -38,19 +38,18 @@ function replay(name: string, native: string) {
 }
 
 describe.skipIf(!directory)('ADR 0104 private original replays', () => {
-  it('speaks the separate journal table title once and keeps the printed silent cell selectable', () => {
+  it('skips the entire journal table page and keeps the printed title and cell selectable', () => {
     const { layout, pages, probes } = replay('paper', 'paper/native');
     expect(layout.source.pages).toHaveLength(10);
     const [title, cell] = probes;
-    const first = pdfHit(layout, title.page, title.start)!;
-    expect(pages[title.page].texts).toHaveLength(2);
-    expect(pages[title.page].texts.join(' ')).toBe(title.text);
-    expect(pdfRanges(layout, first.block, first.offset, first.offset + title.text.length))
-      .toEqual([{ page: title.page, start: title.start, end: title.end }]);
-    expect(pdfHit(layout, cell.page, cell.start)).toBeNull();
-    const region = layout.silentRegions!.find(r => r.page === cell.page && r.start <= cell.start && r.end >= cell.end)!;
-    expect(region.next?.block).toBe(layout.anchors.get('p3'));
-    expect(layout.pages[region.next!.block]).toEqual([3]);
+    expect(pages[title.page].texts).toEqual([]);
+    expect(layout.pages.every(group => !group.includes(title.page))).toBe(true);
+    for (const probe of [title, cell]) {
+      expect(pdfHit(layout, probe.page, probe.start)).toBeNull();
+      const region = layout.silentRegions!.find(r => r.page === probe.page && r.start <= probe.start && r.end >= probe.end)!;
+      expect(region.next?.block).toBe(layout.anchors.get('p3'));
+      expect(layout.pages[region.next!.block]).toEqual([3]);
+    }
   });
 
   it('resolves the printed halves of the textbook sentence to one Utterance owned by both pages', () => {

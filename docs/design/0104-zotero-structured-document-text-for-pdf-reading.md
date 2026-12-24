@@ -8,7 +8,7 @@ On the first open of a long book, the reader can turn to the page they want whil
 
 If preparation fails and the phone has no usable reading order saved for the PDF, the reader can keep browsing the original pages and retry. Reading and Download become available when preparation succeeds.
 
-A table with a separate title introduces itself once. The listener then continues past the column headings, data and table notes. When the title is part of the table itself, the voice skips the whole table. A sentence that mentions a table is still read in full. The printed table stays available for selection.
+The voice skips the entire table, including its title, column headings, data and table notes. A title printed separately from the grid is skipped too. A sentence that mentions a table is still read in full. The printed table stays available for selection.
 
 A figure can sit between two halves of a sentence. The voice joins those halves, skipping the labels inside the figure and its caption. A reference to the figure within a sentence stays audible, and the printed caption remains selectable.
 

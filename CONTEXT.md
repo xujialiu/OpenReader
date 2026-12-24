@@ -54,7 +54,7 @@ Zotero’s representation of a document as ordered passages. It identifies eleme
 
 **PDF Reading Order**:
 The sequence of passages a PDF offers for Reading and Download, including
-headings, prose and separately identified table titles. Table cells, figure labels and figure captions are outside this order.
+headings and prose. Table titles, table cells, figure labels and figure captions are outside this order.
 A sentence can continue in another column or on another page.
 _Avoid_: Body Text, file order
 

@@ -62,15 +62,17 @@ it('rejoins the explicit page continuation past a figure and embedded table titl
     .toEqual({ block: 1, offset: 0 });
 });
 
-it('uses table geometry with the caption and keeps both independent and detached auxiliary prose', () => {
-  const values = ['Table 3. Lake depth', 'Depth in metres', 'Shallow 12 8 6', 'a Depth at low tide.',
+it.each(['Table 3. Lake depth', 'Lake depth'])('skips the caption “%s” and keeps independent and detached prose', title => {
+  const values = [title, 'Depth in metres', 'Shallow 12 8 6', 'a Depth at low tide.',
     'The second site has an outlet.', 'Detached 5 6 7', 'See Table 3.'];
   const rows: Row[] = values.map((text, i) => [text, 10, i === 5 ? 240 : 20 + i * 12, 150]);
   const types = ['caption', 'table', 'paragraph', 'paragraph', 'paragraph', 'paragraph', 'paragraph'];
   const layout = project({ outline: [], pages: [sheet(rows)] }, rows.map(([t, x, y, w], i) =>
     node(types[i], t, 0, x, y, w, i < 6 ? { flowClass: 'auxiliary' } : undefined)));
-  expect(layout.blocks.map(b => b.text)).toEqual([values[0], ...values.slice(4)]);
-  expect(pdfRanges(layout, 0, 0, values[0].length)).toEqual([{ page: 0, start: 0, end: values[0].length }]);
+  expect(layout.blocks.map(b => b.text)).toEqual(values.slice(4));
+  expect(pdfHit(layout, 0, 0)).toBeNull();
+  expect(passageFor(layout, [{ page: 0, start: 0, end: title.length }])?.text).toBe(title);
+  expect(pdfPlan(layout, pdfRanges).chapters[0].texts).toEqual(values.slice(4));
 });
 
 it('retains nested listitem boundaries and follows reciprocal full paths independently of the initial letter', () => {

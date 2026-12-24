@@ -4,7 +4,7 @@ The shipped PDFKit reader follows [ADR 0103](adr/0103-reading-pdfs.md). For the 
 
 ## Verify the SDT reader
 
-Import the original PDF alone on an offline device with an empty SDT cache. Compare the locally produced structure and resulting Reading with the expected passages. Check Download against the same sequence. Reopen the document to exercise the cache. On the tagged textbook check the sentence spanning the figure and table. On the untagged article check its separate table title, misclassified data rows, and a pre-upgrade Note on a selectable cell.
+Import the original PDF alone on an offline device with an empty SDT cache. Compare the locally produced structure and resulting Reading with the expected passages. Check Download against the same sequence. Reopen the document to exercise the cache. On the tagged textbook check the sentence spanning the figure and table. On the untagged article verify that the whole table page, including its separate title, contributes no Utterances or Download text. Check original selection of the title and a pre-upgrade Note on a selectable cell.
 
 Test what happens when a model's text differs from the PDFKit string. Include a ligature expanded to two letters, a word divided at a line break and the same sentence printed twice. Require an unambiguous match to the original passage before using it for a tap, Following or resume. A region label cannot supply missing characters. Exclude pure scans from processing and from scoring. For mixed PDFs, retain the original page numbers and skip pages without text. Record how many were skipped.
 

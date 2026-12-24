@@ -189,21 +189,20 @@ it('keeps page-only SDT speech in Download and starts at the complete Utterance 
   reader.detach();
 });
 
-it('finds the caption back on an earlier physical page after a cross-page continuation', () => {
+it('finds prose back on an earlier physical page after a cross-page continuation', () => {
   const first = page('The journey continued');
-  const title = 'Table of travel times.';
-  for (const [text, y] of [[title, 290], ['42 minutes', 308]] as const) {
+  const prose = 'Travel times varied.';
+  for (const [text, y] of [[prose, 290], ['42 minutes', 308]] as const) {
     const start = first.text.length + 1;
     first.text += '\n' + text;
     first.lines.push({ start, end: start + text.length, x: 50, y, width: 180, height: 16 });
   }
   const source = { outline: [], pages: [first, page('A separate observation.'), page('across the bay.')] };
   const structure = JSON.parse(sdtFixture(source, [[0, 4]]));
-  structure.content[1].type = 'caption';
   structure.content[2].type = 'table';
   const layout = buildSdtPdfLayout(source, structure);
   const utterances = segmentDocument(layout.blocks, layout.language);
-  expect(utterances.map(u => u.text)).toEqual(['The journey continued across the bay.', title, 'A separate observation.']);
+  expect(utterances.map(u => u.text)).toEqual(['The journey continued across the bay.', prose, 'A separate observation.']);
   expect(layout.pages).toEqual([[0], [2], [0], [1]]);
   const offset = first.lines[1].start + 2;
   expect(pdfHit(layout, 0, offset)).toEqual({ block: 2, offset: 2 });
