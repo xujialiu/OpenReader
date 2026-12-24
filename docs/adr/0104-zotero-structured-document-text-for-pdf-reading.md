@@ -30,6 +30,8 @@ The original pages are browsable during preparation. Prioritize the current Read
 
 For acceptance, open the textbook with an empty SDT cache and browse to the page where the sentence resumes below Table 1-1. Verify that the first Utterance includes the beginning on the preceding page, that the following Utterance is the one found in the complete SDT, and that finishing preparation introduces no omission, repetition or reordering. Measure time to a browsable page, time to Play and time to the complete SDT separately.
 
+The first integrated build waits for the complete SDT on a cold open. The worker finalizes repeated page matter and paragraph links with document-wide context. Agreement between two partial windows is insufficient evidence for early Play. An eight-page control classifies a recurring heading differently from both its two- and four-page prefixes. Target-prioritized stable Play remains an outstanding acceptance condition.
+
 ## Failed preparation
 
 When preparation fails for the entire PDF and there is no usable SDT cache, keep the original pages available for Browsing and offer a retry. Reading and Download wait for valid SDT. The legacy PDFKit speech sequence cannot serve as a fallback for either operation.
