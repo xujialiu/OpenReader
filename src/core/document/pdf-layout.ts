@@ -207,7 +207,7 @@ function sameParagraph(a: ReadingLine, b: ReadingLine, spellings: Set<string>): 
   if (a.page !== b.page) return b.page === a.page + 1 && midSentence && a.role === 'paragraph';
   const height = Math.max(a.height, b.height);
   const advance = b.y - a.y;
-  const wordWrap = /\p{L}[-‐‑]$/u.test(a.text) || a.softBreak;
+  const wordWrap = /\p{L}[-‐‑]$/u.test(a.text.slice(-3)) || a.softBreak;
   if (wordWrap && (a.column !== b.column || advance > height * 2) && printedWrap(a, b, spellings)) return true;
   if (height && advance >= height * 0.6 && midSentence && continuesSentence(b.text)) {
     // The centered last line of a quotation or caption can fall entirely
@@ -248,7 +248,7 @@ const CJK_START = /^[\p{Script=Han}\u3040-\u30ff，。、；：！？」』）]/
 function separator(a: string, b: string): string {
   if (/https?:\/\/\S+\/$/u.test(a)) return '';
   if (/[-‐‑]$/u.test(a) || /^[,.;:!?%)\]]/u.test(b)) return '';
-  if (CJK_END.test(a) && CJK_START.test(b)) return '';
+  if (CJK_END.test(a.slice(-2)) && CJK_START.test(b)) return '';
   return ' ';
 }
 
