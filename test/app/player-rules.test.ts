@@ -156,7 +156,7 @@ describe('coming back to a book resumes the reading, not only the page (ADR 0008
     // the order below to differ.
     const reading = code('use-reading.ts');
     expect(reading.match(/resolveResume\(/g)).toHaveLength(1);
-    const attempt = within(reading, 'const tryResume = useCallback(', '[seekTo],');
+    const attempt = within(reading, 'const tryResume = useCallback(', '[pdf, seekTo],');
     expect(attempt).toContain('resolveResume(stored, next, reported, rendered)');
     // What has rendered goes with it, so a place waits for its own section rather
     // than being found in whatever reported first — a contents page (#51).
@@ -172,7 +172,9 @@ describe('coming back to a book resumes the reading, not only the page (ADR 0008
     // have handed it to the engine before `seekTo` names it — seeking into the old
     // list lands somewhere else entirely. `before` is that `adopt`, handed in by
     // `handleBlocks`; the contents tap has the same ordering for the same reason.
-    const resume = within(code('use-reading.ts'), 'const tryResume = useCallback(', '[seekTo],');
+    const attempt = within(code('use-reading.ts'), 'const tryResume = useCallback(', '[pdf, seekTo],');
+    const resume = within(attempt, 'const found = resolveResume(', '[pdf, seekTo],');
+    expect(resume).toContain('atRef.current = found.utterance;');
     expect(resume.indexOf('atRef.current = found.utterance;')).toBeLessThan(resume.indexOf('before?.();'));
     expect(resume.indexOf('before?.();')).toBeLessThan(resume.indexOf('seekTo(found.utterance);'));
   });
@@ -279,10 +281,10 @@ describe('changing the Voice keeps the place (ADR 0025, notes/NOTES_2026-09-20.m
     expect(cleanup).toContain('void engine?.dispose();');
     expect(cleanup).not.toContain('atRef.current = null;');
     expect(cleanup).not.toContain('utterance: null,');
-    // The one place the cursor is cleared is a renumbering that could not find its
-    // sentence again, because that sentence's own section changed (#46): every
-    // other renumbering carries the cursor across (`carryUtterance`).
-    expect(reading.match(/atRef\.current = null;/g)).toHaveLength(1);
+    // Only a lost renumbering (#46) or a verified old position in newly
+    // silent PDF material (#636) clears the cursor. A Voice change does neither.
+    expect(reading.match(/atRef\.current = null;/g)).toHaveLength(2);
+    pin(within(reading, 'if (silent !== null) {', 'const found = resolveResume('), 'atRef.current = null;', 'silent PDF resume');
     pin(within(reading, 'const adopt = useCallback(', '}, [placeOf, cancelPendingSkip'), 'atRef.current = null;', 'use-reading.ts, adopt');
   });
 
