@@ -8,6 +8,12 @@ This guide holds the steps and the facts they depend on. An install is routine
 and is recorded nowhere: its build, installation and launch go in the reply
 (MEMORY/documentation.md).
 
+## Routine installation
+
+Run `scripts/install-on-iphone` in the checkout to install. It selects the paired physical iPhone, checks dependencies and the patched EPUB reader, builds the current Debug role in Release configuration and verifies the signed app. It copies the previous Debug Log before installing over the existing app, checks the installed Version and Build Number, and launches OpenReader. The output gives the backup directory, Debug Note count and a separate result for each delivery step. Run with `IPHONE_UDID` set when more than one paired iPhone is present.
+
+Each attempt has a private receipt directory under `/tmp/openreader-install-iphone-*`. Its `install.log` contains the detailed tool output. Repeated runs reuse the checkout's DerivedData and module cache. The manual steps below cover setup and troubleshooting.
+
 ## Facts
 
 - Workspace `ios/OpenReader.xcworkspace`, scheme `OpenReader`, bundle ID

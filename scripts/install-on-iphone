@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Build this checkout, preserve the Debug Log, install and launch on the paired iPhone."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+KIT = ROOT / 'test/manual-test/kit'
+BUNDLE = 'top.xujialiu.openreader'
+
+
+def install(output):
+    os.chdir(ROOT)
+    os.environ.update(EXPO_PUBLIC_OPENREADER_VARIANT='debug', CI='1')
+    log = output / 'install.log'
+
+    def run(*command, check=True, cwd=ROOT):
+        with log.open('a') as handle:
+            result = subprocess.run(command, stdout=handle, stderr=subprocess.STDOUT, cwd=cwd)
+        if check and result.returncode:
+            raise RuntimeError(f'{command[0]} failed ({result.returncode}). See {log}')
+        return result.returncode
+
+    def device_json(name, *args):
+        receipt = output / (name + '.json')
+        run('xcrun', 'devicectl', *args, '--json-output', receipt)
+        return json.loads(receipt.read_bytes())['result']
+
+    devices = device_json('devices', 'list', 'devices')['devices']
+    phones = [d for d in devices if d['hardwareProperties'].get('reality') == 'physical'
+              and d['hardwareProperties'].get('deviceType') == 'iPhone'
+              and d['connectionProperties'].get('pairingState') == 'paired']
+    requested = os.environ.get('IPHONE_UDID')
+    if requested:
+        phones = [d for d in phones if requested in (d['identifier'], d['hardwareProperties']['udid'])]
+    if len(phones) != 1:
+        raise RuntimeError('Select one paired physical iPhone with IPHONE_UDID. Run xcrun devicectl list devices.')
+    target = phones[0]['hardwareProperties']['udid']
+    print('Target:', phones[0]['deviceProperties']['name'], flush=True)
+    run('xcodebuild', '-version')
+    identities = subprocess.check_output(['security', 'find-identity', '-v', '-p', 'codesigning'], text=True)
+    if 'Apple Development:' not in identities:
+        raise RuntimeError('A valid Apple Development signing identity is required.')
+
+    print('Checking dependencies and local OPF support…', flush=True)
+    opf = ['npx', '--no-install', 'vitest', 'run', 'test/app/reader-file-system.test.ts', '-t', 'opens a local OPF']
+    repaired = run('npm', 'ls', '--depth=0', '--omit=dev', check=False) != 0 or run(*opf, check=False) != 0
+    if repaired:
+        run('npm', 'ci')
+        run('npm', 'ls', '--depth=0', '--omit=dev')
+        run(*opf)
+
+    # Include uncommitted native inputs, deleted files and changes to pod source globs.
+    paths = subprocess.check_output(['git', 'ls-files', '-coz', '--exclude-standard', '--',
+                                     'app.config.ts', 'package*.json', 'src/build', 'modules',
+                                     'assets', 'plugins', 'patches']).split(b'\0')
+    digest = hashlib.sha256()
+    for raw in sorted(filter(None, paths)):
+        path = Path(os.fsdecode(raw))
+        if path.is_file():
+            digest.update(raw + b'\0' + hashlib.sha256(path.read_bytes()).digest())
+    stamp = ROOT / 'ios/.openreader-iphone-inputs'
+    workspace = ROOT / 'ios/OpenReader.xcworkspace'
+    signature = digest.hexdigest()
+    plist = ROOT / 'ios/OpenReader/Info.plist'
+    identity = json.loads(subprocess.check_output(['node', '--require', 'tsx/cjs', '-e',
+        "console.log(JSON.stringify(require('./src/build/build-variant').buildIdentity(" +
+        "require('./src/build/app-version').APP_VERSION,'debug')))"]))
+    import plistlib
+    info = plistlib.loads(plist.read_bytes()) if plist.is_file() else {}
+    stale = (not workspace.is_dir() or not stamp.exists() or stamp.read_text() != signature
+             or info.get('OpenReaderBuildVariant') != 'debug'
+             or info.get('CFBundleVersion') != identity['buildNumber']
+             or info.get('CFBundleShortVersionString') != identity['version'])
+    if stale:
+        print('Preparing the Debug native project…', flush=True)
+        run('npx', '--no-install', 'expo', 'prebuild', '--platform', 'ios', '--no-clean', '--no-install')
+    if stale or repaired or not Path('node_modules/expo-sqlite/ios/sqlite3.h').is_file():
+        run('pod', 'install', cwd=ROOT / 'ios')
+        stamp.write_text(signature)
+
+    key = ROOT.name + '-' + hashlib.sha256(os.fsencode(ROOT)).hexdigest()[:10]
+    derived = Path('/tmp') / ('openreader-iphone-' + key)
+    build = ['xcodebuild', '-workspace', workspace, '-scheme', 'OpenReader', '-configuration', 'Release',
+             '-destination', 'id=' + target, '-derivedDataPath', derived, '-allowProvisioningUpdates',
+             '-allowProvisioningDeviceRegistration', 'ENABLE_USER_SCRIPT_SANDBOXING=NO',
+             'CLANG_MODULE_CACHE_PATH=/tmp/openreader-iphone-module-cache-' + key, '-quiet', 'build']
+    print('Building', identity['shownVersion'], flush=True)
+    run(*build)
+    app = derived / 'Build/Products/Release-iphoneos/OpenReader.app'
+    run('node', '--require', 'tsx/cjs', 'scripts/verify-build.ts', '--app', app, '--variant', 'debug')
+    run('codesign', '--verify', '--deep', '--strict', app)
+    print('Build verified:', identity['shownVersion'], flush=True)
+
+    common = ['--device', target, '--domain-type', 'appDataContainer', '--domain-identifier', BUNDLE]
+    def files(folder, name):
+        return device_json(name, 'device', 'info', 'files', *common, '--subdirectory', folder, '--no-recurse')['files']
+
+    installed = device_json('before', 'device', 'info', 'apps', '--device', target, '--bundle-id', BUNDLE)['apps']
+    backup = output / 'debug-log'
+    if installed and any(f['name'] == 'Application Support' for f in files('Library', 'library')) and any(
+            f['name'] == 'debug-log' for f in files('Library/Application Support', 'support')):
+        run('xcrun', 'devicectl', 'device', 'copy', 'from', *common,
+            '--source', 'Library/Application Support/debug-log', '--destination', backup)
+        # debug-notes.py returns 1 when the copy contains no notes.
+        notes = subprocess.run([sys.executable, KIT / 'debug-notes.py', backup], capture_output=True, text=True)
+        (output / 'notes.txt').write_text(notes.stdout + notes.stderr)
+        if notes.returncode not in (0, 1) or 'Traceback' in notes.stderr:
+            raise RuntimeError(f'Cannot inspect Debug Notes. See {output / "notes.txt"}')
+        print('Debug Log:', backup, '—', notes.stderr.strip() if notes.returncode == 0 else '0 Debug Notes', flush=True)
+    else:
+        print('No previous Debug Log.', flush=True)
+
+    device_json('install', 'device', 'install', 'app', '--device', target, app)
+    apps = device_json('installed', 'device', 'info', 'apps', '--device', target, '--bundle-id', BUNDLE)['apps']
+    if not any(a['bundleIdentifier'] == BUNDLE and a['version'] == identity['version']
+               and a['bundleVersion'] == identity['buildNumber'] for a in apps):
+        raise RuntimeError('Installed version does not match the verified build.')
+    print('Installed:', identity['shownVersion'], flush=True)
+    device_json('launch', 'device', 'process', 'launch', '--device', target, BUNDLE)
+    print('Launched:', BUNDLE, flush=True)
+
+
+if __name__ == '__main__':
+    if len(sys.argv) == 1:
+        receipt = Path(tempfile.mkdtemp(prefix='openreader-install-iphone-', dir='/tmp'))
+        print('Install logs:', receipt, flush=True)
+        sys.exit(subprocess.call([sys.executable, KIT / 'ios_guard.py', 'run', '--wait', '900', '--timeout', '3600',
+                                  '--record', receipt / 'phase.json', '--', __file__, '--run', receipt]))
+    if len(sys.argv) == 3 and sys.argv[1] == '--run':
+        subprocess.run([sys.executable, KIT / 'ios_guard.py', 'check-owner'], check=True)
+        try:
+            install(Path(sys.argv[2]))
+        except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
+            sys.exit(str(error))
+    else:
+        print(__doc__ + '\nUsage: scripts/install-on-iphone  (optional target: IPHONE_UDID)', file=sys.stderr)
+        sys.exit(0 if sys.argv[1:] in (['--help'], ['-h']) else 2)
