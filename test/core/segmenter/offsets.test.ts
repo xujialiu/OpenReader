@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import * as graphemes from '../../../src/core/segmenter/graphemes';
 import { segmentBlock, segmentBlocks, type Utterance } from '../../../src/core/segmenter';
 import { splitWithSentencex } from '../../../src/core/segmenter/sentencex';
 import type { SplitSentences } from '../../../src/core/segmenter/sentences';
@@ -31,6 +32,17 @@ function offsets(utterances: readonly Utterance[]): [number, number][] {
 }
 
 describe('offsets into the Block', () => {
+  it('splits ordinary short prose without building a grapheme index (#741)', () => {
+    const index = vi.spyOn(graphemes, 'clustersOf');
+    try {
+      const text = '  Café closed.\u00a0 Next day.  ';
+      const utterances = segmentBlock(text, 'en', { ...options, maxLength: 4096 });
+      expect(utterances.map(u => u.text)).toEqual(['Café closed.', 'Next day.']);
+      expect(offsets(utterances)).toEqual([[2, 14], [16, 25]]);
+      expect(index).not.toHaveBeenCalled();
+    } finally { index.mockRestore(); }
+  });
+
   it('reports the span of each sentence, trimmed, in UTF-16 code units', () => {
     const text = 'This is first sentence. This is another one.';
     const utterances = segmentBlock(text, 'en', options);
@@ -121,6 +133,13 @@ describe('offsets into the Block', () => {
     expect(utterances.map((u) => u.text)).toEqual(['จบ.', ' \u0e33 ก']);
     expect(offsets(utterances)).toEqual([[0, 3], [5, 9]]);
     checkSpans(utterances, [{ text }]);
+  });
+
+  it('keeps a space attached to a preceding Unicode prepend character at a trim boundary', () => {
+    const text = 'One\u0600  ';
+    const utterances = segmentBlock(text, 'en', { splitSentences: () => [text] });
+    expect(utterances.map(u => u.text)).toEqual(['One\u0600 ']);
+    expect(offsets(utterances)).toEqual([[0, 5]]);
   });
 
   it('keeps an astral character and a flag whole', () => {

@@ -316,7 +316,8 @@ export function readingOrder(lines: Line[], width: number, table?: Set<Line>): L
   // detached label beside a narrow inset can cause the same inversion.
   for (let i = 0; i + 2 < result.length; i++) {
     const end = result[i];
-    if (!end.height || !/\p{L}{2}[-‐]$/u.test(end.text) || table?.has(end)) continue;
+    // Two Unicode letters and the hyphen occupy at most five UTF-16 units.
+    if (!end.height || !/\p{L}{2}[-‐]$/u.test(end.text.slice(-5)) || table?.has(end)) continue;
     let j = i + 1;
     while (j < result.length && result[j].x + result[j].width <= end.x + 1 &&
         (result[j].column === end.column || result[j].column === 'full') && !table?.has(result[j])) j++;

@@ -54,6 +54,12 @@ it('uses spellings beyond the next page to retain a printed hyphen', () => {
   expect(hyphenated.ranges![0].end).toBe(closed.ranges![0].end + 1);
 });
 
+it('joins a line ending in a supplementary Han character without inserting a space', () => {
+  const { first, ranges } = open([page(['山𠮷', 110], ['川。', 123])]);
+  expect(first.text).toBe('山𠮷川。');
+  expect(ranges).toEqual([{ page: 0, start: 0, end: 3 }, { page: 0, start: 4, end: 6 }]);
+});
+
 it('uses distant reference numbering to distinguish flattened citations in the opening line', () => {
   const prefix = [page(['We found,1 three shells.'], ['We counted,2 two stones.', 175],
     ['We measured,3 four footprints.', 205]), page(), page()];

@@ -75,15 +75,39 @@ export interface SpanOptions {
  */
 export function sentenceSpans(text: string, language: string, split: SplitSentences, options: SpanOptions = {}): Span[] {
   if (!text) return [];
-  const clusters = clustersOf(text);
-  const located = locate(text, split(language, text));
-  const spans = located ? tidy(clusters, located) : tidy(clusters, [{ start: 0, end: text.length }]);
+  const located = locate(text, split(language, text)) ?? [{ start: 0, end: text.length }];
+  let clusters: Clusters | undefined;
+  const index = () => clusters ??= clustersOf(text);
+  const spans = trimAtKnownCuts(text, located) ?? tidy(index(), located);
   // Remove just the first boundary, retaining the original whitespace
   // and any real sentence breaks later in the heading (#706).
   if (spans.length > 1 && spans[0].end === options.headingNumberEnd) {
     spans.splice(0, 2, { start: spans[0].start, end: spans[1].end });
   }
-  return options.maxLength && options.maxLength > 0 ? capped(text, clusters, spans, options.maxLength) : spans;
+  const max = options.maxLength;
+  return max && max > 0 && spans.some(span => span.end - span.start > max)
+    ? capped(text, index(), spans, max) : spans;
+}
+
+// Only the cuts need proof. Two adjacent Latin-1 code units always break
+// apart except for CRLF. Anything else at a cut goes through the Unicode
+// segmenter. Complex graphemes entirely inside a sentence need no index.
+function trimAtKnownCuts(text: string, spans: Span[]): Span[] | undefined {
+  function known(at: number) {
+    if (at === 0 || at === text.length) return true;
+    const before = text.charCodeAt(at - 1), after = text.charCodeAt(at);
+    return before <= 0xff && after <= 0xff && !(before === 13 && after === 10);
+  }
+  const trimmed: Span[] = [];
+  for (const { start, end } of spans) {
+    if (!known(start) || !known(end)) return;
+    const piece = text.slice(start, end);
+    const left = end - piece.trimStart().length;
+    const right = start + piece.trimEnd().length;
+    if (!known(left) || !known(right)) return;
+    if (left < right) trimmed.push({ start: left, end: right });
+  }
+  return trimmed;
 }
 
 const NON_SPACE = /\S/u;
