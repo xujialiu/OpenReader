@@ -39,6 +39,8 @@ export interface PdfLine {
 }
 
 export interface PdfPage {
+  /** PDF user space to displayed crop coordinates [a, b, c, d, tx, ty]. */
+  pdfTransform?: number[];
   text: string;
   /** Unmodified PDFKit text when a verified same-length glyph correction changed text. */
   originalText?: string;
@@ -90,6 +92,10 @@ export interface PdfLayout {
   silentHeadings?: Map<string, PdfRange>;
   /** Distinct physical pages in reading order for each Block. */
   pages: number[][];
+  /** Physical page membership in half-open UTF-16 offsets of each speech Block. */
+  pageSpans?: { page: number; start: number; end: number }[][];
+  /** Verified original ranges outside speech and their subsequent body location, if any. */
+  silentRegions?: (PdfRange & { next?: { block: number; offset: number } })[];
   language: string;
   /** In Block order, then reading order, which can differ from PDFPage.string order. */
   runs: PdfRun[][];
