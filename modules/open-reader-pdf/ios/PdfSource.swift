@@ -124,10 +124,10 @@ enum ReaderPdfSource {
   // PDFKit retains decoded page layouts on their document. A new document
   // per chunk bounds that working set. Both workers read the same immutable
   // bytes, and each PDFKit object stays on the thread that opened it.
-  private static let chunkSize = 96
+  private static let pageBudget = 192
 
   // Each concurrentPerform iteration writes only its own batch. Its caller
-  // reads the two results after both iterations have returned.
+  // reads the results after every iteration has returned.
   private final class PageBatch: @unchecked Sendable {
     let range: Range<Int>
     var pages: [Page]?
@@ -136,11 +136,18 @@ enum ReaderPdfSource {
 
   private static func batchedSource(_ original: PDFDocument) -> Source? {
     let count = original.pageCount
-    guard count >= 2 * chunkSize, let url = original.documentURL,
+    guard count >= pageBudget, let url = original.documentURL,
           let bytes = snapshot(url), let metadata = PDFDocument(data: bytes),
           !metadata.isLocked, metadata.allowsCopying, metadata.pageCount == count else { return nil }
-    let middle = count / 2
-    let batches = [PageBatch(0..<middle), PageBatch(middle..<count)]
+    let system = ProcessInfo.processInfo
+    let conservePower = system.isLowPowerModeEnabled || system.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
+    // Only add workers when each has enough pages to amortize opening PDFKit
+    // documents. Share the same decoded-page budget and leave cores for the UI.
+    let workers = conservePower ? 2 : min(4, count / 96, max(2, system.activeProcessorCount - 2))
+    let chunkSize = pageBudget / workers
+    let batches = (0..<workers).map { worker in
+      PageBatch((worker * count / workers)..<((worker + 1) * count / workers))
+    }
     DispatchQueue.concurrentPerform(iterations: batches.count) { i in
       let batch = batches[i]
       var pages: [Page] = []
@@ -156,8 +163,13 @@ enum ReaderPdfSource {
       }
       batch.pages = pages
     }
-    guard let first = batches[0].pages, let last = batches[1].pages else { return nil }
-    return Source(pages: first + last, outline: outline(metadata), language: language(metadata))
+    var ordered: [Page] = []
+    ordered.reserveCapacity(count)
+    for batch in batches {
+      guard let pages = batch.pages else { return nil }
+      ordered.append(contentsOf: pages)
+    }
+    return Source(pages: ordered, outline: outline(metadata), language: language(metadata))
   }
 
   // Cap the extra input allocation for large scans. A short read, growing
