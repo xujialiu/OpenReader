@@ -31,10 +31,42 @@ function tableMaterial(node: SdtNode, previous: SdtNode) {
     (continuesNote && !/[.!?。]$/u.test(earlier) && /\p{L}/u.test(earlier));
 }
 
+// Some vector charts have no SDT image. Their internal panel captions sit
+// inside one large auxiliary paragraph between the figure title and legend.
+function isPanelChart(nodes: SdtNode[], rects: number[][][], i: number) {
+  const node = nodes[i];
+  if (node.type !== 'paragraph' || node.flowClass !== 'auxiliary' || node.nextPart || node.previousPart ||
+      rects[i].length !== 1 || nodes[i + 1]?.type !== 'caption' || nodes[i + 1].flowClass !== 'auxiliary') return false;
+  const [box] = rects[i];
+  function bordersChart(j: number, above: boolean) {
+    if (rects[j].length !== 1) return false;
+    const [r] = rects[j];
+    const overlap = Math.min(box[3], r[3]) - Math.max(box[1], r[1]);
+    const gap = above ? r[2] - box[4] : box[2] - r[4];
+    return r[0] === box[0] && overlap >= 0.6 * Math.min(r[3] - r[1], box[3] - box[1]) &&
+      gap >= 0 && gap <= 3 * (r[4] - r[2]);
+  }
+  const legend = plain(nodes[i + 1]).trim();
+  if (!bordersChart(i + 1, false) || FIGURE_LABEL.test(legend) || TABLE_LABEL.test(legend)) return false;
+  let title = i - 1;
+  while (nodes[title]?.type === 'caption' && nodes[title].flowClass === 'auxiliary' &&
+    rects[title].length === 1 && rects[title].every(r => r[0] === box[0] &&
+      box[1] <= r[1] && box[2] <= r[2] && r[3] <= box[3] && r[4] <= box[4])) title--;
+  if (title === i - 1 || nodes[title]?.type !== 'caption' ||
+      !FIGURE_LABEL.test(plain(nodes[title]).trim()) || !bordersChart(title, true)) return false;
+
+  // Multiple panels share the same axis. Independent auxiliary prose near
+  // a figure stays eligible even if it contains individual measurements.
+  const tokens = plain(node).trim().replace(/\s+/gu, ' ');
+  const scales = tokens.match(/(?:^| )[−-]?\d+(?:\.\d+)?(?: [−-]?\d+(?:\.\d+)?){2,}(?= |$)/gu) ?? [];
+  return new Set(scales.map(scale => scale.trim())).size < scales.length;
+}
+
 function auxiliaryPolicy(nodes: SdtNode[]) {
   const silent = new Set<SdtNode>(), titles = new Set<SdtNode>(), associated = new Set<SdtNode>();
   const rects = nodes.map(n => n.anchor?.pageRects?.filter(validRect) ?? []);
   const touches = (i: number, j: number) => rects[i].some(a => rects[j].some(b => adjacent(a, b)));
+  const charts = new Set(nodes.filter((_, i) => isPanelChart(nodes, rects, i)));
   const objects = nodes.flatMap((node, i) => ['table', 'image'].includes(node.type!) ? [i] : []);
   for (const [i, node] of nodes.entries()) {
     if (node.type !== 'caption') continue;
@@ -70,7 +102,7 @@ function auxiliaryPolicy(nodes: SdtNode[]) {
       }
     }
   }
-  return { silent, associated };
+  return { silent, associated, charts };
 }
 
 export interface PhysicalPart {
@@ -80,6 +112,7 @@ export interface PhysicalPart {
   silent: boolean;
   // True only for figure/table material that can retire an old speech position.
   object: boolean;
+  formerChart: boolean;
 }
 
 export function physicalParts(doc: PdfStructuredText) {
@@ -92,13 +125,14 @@ export function physicalParts(doc: PdfStructuredText) {
     for (const [i, node] of nodes.entries()) {
       const ref = [...path, i], rects = node.anchor?.pageRects?.filter(validRect) ?? parentRects;
       if (node.type === 'heading' && node.flowClass !== 'excluded' && !excluded) bibliography = BIBLIOGRAPHY.test(plain(node).trim());
-      const float = object || ['image', 'table'].includes(node.type!) || auxiliary.associated.has(node);
-      const silent = excluded || bibliography || auxiliary.silent.has(node) || node.flowClass === 'excluded' ||
+      const formerChart = !excluded && !bibliography && !node.reference && auxiliary.charts.has(node);
+      const float = object || formerChart || ['image', 'table'].includes(node.type!) || auxiliary.associated.has(node);
+      const silent = formerChart || excluded || bibliography || auxiliary.silent.has(node) || node.flowClass === 'excluded' ||
         node.reference === true || ['image', 'table', 'note', 'math'].includes(node.type!);
       if (node.content?.some(n => n.type)) {
         collect(node.content, ref, rects, silent, float);
       } else {
-        const part = { node, ref, rects, silent, object: float && silent };
+        const part = { node, ref, rects, silent, object: float && silent, formerChart };
         parts.push(part);
         byNode.set(node, part);
       }
@@ -121,6 +155,8 @@ export function physicalParts(doc: PdfStructuredText) {
         chain.push(part);
       } else {
         chain = undefined;
+        // Keep a marker in logical order for positions saved before this chart was excluded.
+        if (part?.formerChart) chains.push([part]);
         if (!part) n.content?.forEach(visit);
       }
       const next: SdtNode | undefined = resolve(doc, n.nextPart);

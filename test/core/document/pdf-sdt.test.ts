@@ -3,7 +3,7 @@ import type { PdfPage, PdfSource } from '../../../src/core/document/pdf';
 import { pdfHit, pdfRanges } from '../../../src/core/document/pdf-layout';
 import { pdfNarration } from '../../../src/core/document/pdf-narration';
 import { passageFor, selectionRanges } from '../../../src/core/document/pdf-passage';
-import { pdfReadingPlace } from '../../../src/core/document/pdf-position';
+import { pdfReadingPlace, pdfSilentResume } from '../../../src/core/document/pdf-position';
 import { buildSdtPdfLayout, type PdfStructuredText } from '../../../src/core/document/pdf-sdt';
 import { pdfPlan } from '../../../src/offline/pdf-plan';
 
@@ -73,6 +73,58 @@ it.each(['Table 3. Lake depth', 'Lake depth'])('skips the caption “%s” and k
   expect(pdfHit(layout, 0, 0)).toBeNull();
   expect(passageFor(layout, [{ page: 0, start: 0, end: title.length }])?.text).toBe(title);
   expect(pdfPlan(layout, pdfRanges).chapters[0].texts).toEqual(values.slice(4));
+});
+
+it('skips panel labels grouped as a chart paragraph and resumes after them in Reading order (#746)', () => {
+  const before = 'Figure 7 shows the';
+  const after = 'daily totals.';
+  const title = 'Figure 7. Counts by day';
+  const labels = 'A Morning 0 5 10 B Evening 0 5 10';
+  const panel = 'First survey';
+  const legend = 'Panels A and B show both surveys.';
+  const prose = 'An independent observation.';
+  const aux = { flowClass: 'auxiliary' };
+  const rows: Row[] = [[title, 20, 30, 180], ['A', 25, 60, 8], [panel, 38, 80, 90],
+    [labels.slice(2), 30, 105, 220], [legend, 20, 146, 210], [before, 20, 190, 240]];
+  const source = { outline: [], pages: [sheet(rows), sheet([[after, 20, 30, 140],
+    ['Discussion', 20, 70, 120], [prose, 20, 110, 150]])] };
+  const chart = node('paragraph', labels, 0, 20, 55, 260, {
+    ...aux, anchor: { pageRects: [[0, 20, 470, 280, 545]] },
+  });
+  const contents = [
+    node('paragraph', before, 0, 20, 190, 240, { nextPart: [5] }),
+    node('caption', title, 0, 20, 30, 180, aux), node('caption', panel, 0, 38, 80, 90, aux),
+    chart, node('caption', legend, 0, 20, 146, 210, aux),
+    node('paragraph', after, 1, 20, 30, 140, { previousPart: [0] }),
+    node('heading', 'Discussion', 1, 20, 70, 120), node('paragraph', prose, 1, 20, 110, 150, aux),
+  ];
+  // With an independent title, the same paragraph is still eligible for speech.
+  const old = project(source, contents.map((n, i) => i === 1 ? { ...n, content: [{ text: 'Survey' }] } : n));
+  const oldCue = pdfNarration(old.blocks, 'en').find(u => u.text === labels)!;
+  const saved = pdfReadingPlace(oldCue, old.blocks)!;
+  const layout = project(source, contents);
+  const us = pdfNarration(layout.blocks, 'en');
+  expect(us.map(u => u.text)).toEqual([before + ' ' + after, 'Discussion', prose]);
+  expect(pdfPlan(layout, pdfRanges).chapters.flatMap(c => c.texts)).not.toContain(labels);
+  const start = source.pages[0].lines[1].start;
+  expect(passageFor(layout, [{ page: 0, start, end: start + 1 }])?.text).toBe('A');
+  expect(pdfHit(layout, 0, start)).toBeNull();
+  expect(pdfSilentResume(layout, saved, us)).toEqual({ page: 0, utterance: 1 });
+  expect(pdfSilentResume(layout, { ...saved, anchor: { ...saved.anchor, exact: 'Unrelated' } }, us)).toBeNull();
+});
+
+it.each([
+  ['an independent auxiliary paragraph', 'The counts were 1 2 3 in the survey.', 40, 'Panels A and B.'],
+  ['a panel caption in the other column', 'A 0 5 10 B 0 5 10', 250, 'Panels A and B.'],
+  ['a new figure title below the paragraph', 'A 0 5 10 B 0 5 10', 40, 'Figure 9. The next survey.'],
+] as const)('keeps speech for %s near a chart', (_, text, panelX, legend) => {
+  const rows: Row[] = [['Figure 8. Survey', 20, 25, 150], ['Morning', panelX, 70, 60],
+    [text, 35, 110, 160], [legend, 20, 150, 170]];
+  const aux = { flowClass: 'auxiliary' };
+  const nodes = rows.map(([value, x, y, w]) => node('caption', value, 0, x, y, w, aux));
+  nodes[2] = { ...nodes[2], type: 'paragraph', anchor: { pageRects: [[0, 20, 470, 220, 550]] } };
+  const layout = project({ pages: [sheet(rows)], outline: [] }, nodes);
+  expect(layout.blocks.map(block => block.text)).toContain(text);
 });
 
 it('retains nested listitem boundaries and follows reciprocal full paths independently of the initial letter', () => {

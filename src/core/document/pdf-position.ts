@@ -1,5 +1,5 @@
 import type { Utterance } from '../segmenter';
-import { compareMatches, searchTextAnchor, type TextAnchor } from './anchor';
+import { compareMatches, createTextAnchor, searchTextAnchor, type TextAnchor } from './anchor';
 import type { PdfLayout, PdfRange } from './pdf';
 import { createLocator, readingPlaceAt, readLocator, type Place, type PlaceReader, type ReadingPlace } from './position';
 
@@ -48,17 +48,29 @@ export function pdfSilentResume(layout: PdfLayout, position: ReadingPlace, utter
     if (!same || /\S/u.test(page.text.slice(end, region.start))) break;
     end = Math.max(end, region.end);
   }
-  const text = page.text.slice(loc.start, end);
-  const match = searchTextAnchor(position.anchor, text, { approximate: false });
-  if (!match || match === 'uncertain' || match.ambiguous) return null;
-  const normalize = (s: string) => s.normalize('NFC').replace(/\s+/gu, ' ').trim();
-  if (normalize(text.slice(match.start, match.end)) !== normalize(position.anchor.exact)) return null;
-  const before = normalize(text.slice(0, match.start));
-  const prefix = normalize(position.anchor.prefix);
-  if (prefix ? !before.endsWith(prefix) : !!before) return null;
+  // A previous SDT Reading may have followed the panels in a different
+  // order from PDFPage.string. Require its Block start and complete context.
+  const formerText = regions[at].start === loc.start ? regions[at].formerText : undefined;
+  if (!formerText || !matchesFormerChart(formerText, position.anchor)) {
+    const text = page.text.slice(loc.start, end);
+    const match = searchTextAnchor(position.anchor, text, { approximate: false });
+    if (!match || match === 'uncertain' || match.ambiguous) return null;
+    const normalize = (s: string) => s.normalize('NFC').replace(/\s+/gu, ' ').trim();
+    if (normalize(text.slice(match.start, match.end)) !== normalize(position.anchor.exact)) return null;
+    const before = normalize(text.slice(0, match.start));
+    const prefix = normalize(position.anchor.prefix);
+    if (prefix ? !before.endsWith(prefix) : !!before) return null;
+  }
   const utterance = next ? utterances.findIndex(u => u.speakable && u.spans.some(s =>
     s.block === next.block && s.start <= next.offset && next.offset < s.end)) : -1;
   return { page: loc.page, utterance };
+}
+
+function matchesFormerChart(text: string, anchor: TextAnchor) {
+  const match = searchTextAnchor(anchor, text, { approximate: false });
+  if (!match || match === 'uncertain' || match.ambiguous) return false;
+  const stored = createTextAnchor(text, match.start, match.end);
+  return anchor.exact === stored.exact && anchor.prefix === stored.prefix && anchor.suffix === stored.suffix;
 }
 
 type PositionBlock = Pick<PdfLayout['blocks'][number], 'text' | 'pdfOriginalText' | 'pdfExtraOffsets' | 'cfi' | 'id'>;

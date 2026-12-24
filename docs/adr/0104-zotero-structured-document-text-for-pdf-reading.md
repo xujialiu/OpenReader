@@ -20,6 +20,8 @@ Skip the labels inside a figure and its caption, including a caption represented
 
 On physical pages 28–29 of the textbook, Reading must follow the SDT continuation across Figure 1-2 and Table 1-1. The figure’s five panel letters and separate caption stay outside both Reading and Download. Verify that the sentence starting before the figure and ending below the table forms one Utterance, and that the earlier sentence referring to both objects remains in Reading.
 
+SDT can represent a vector chart as an auxiliary paragraph containing the panel labels and repeated axis scales. When internal panel captions lie inside that paragraph and the figure title and closing caption bound it on the same page, exclude the paragraph from Reading and Download. Revision 15 rebuilds prepared layouts and narration. At the verified original start of a formerly spoken chart, its SDT quotation and context can confirm an old Reading Position even when PDFKit lists the labels in another order. On Play, continue at the next target in logical Reading order (#746).
+
 ## Local preparation on iPhone
 
 In the first release of the SDT reader, the PDF itself is sufficient input. Importing a supported text-layer PDF from Files must work on an offline iPhone. OpenReader generates SDT on that device, caches it for the same document and reuses it on reopening. Acceptance starts with a PDF that has never been opened in Zotero and an empty SDT cache. Check the first Reading against the reference, then reopen offline and verify reuse. This requirement covers document preparation. Audio availability continues to follow the selected Provider and existing Downloads.
