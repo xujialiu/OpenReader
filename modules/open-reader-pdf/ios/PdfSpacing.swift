@@ -340,17 +340,22 @@ final class PdfSpacing {
   // At a change of font PDFKit can give a wide punctuation advance to
   // the preceding token instead of returning a space. Only split where
   // the measured advance and surrounding characters support a boundary.
+  // Start every alternative at literal punctuation so ICU can skip ordinary
+  // prose. At an opening quote the preceding letter owns the measured advance.
   private static let punctuation = try! NSRegularExpression(
-    pattern: #"(?<=\d),(?=\d+–\d)|\.(?=[A-Z][a-z])|(?<=[a-z ])([a-z])(?=“)"#
+    pattern: #",(?<=\d,)(?=\d+–\d)|\.(?=[A-Z][a-z])|“(?<=[a-z ]([a-z])“)"#
   )
 
   private func punctuationSpaces() {
     let span = NSRange(location: 0, length: text.length)
     for match in Self.punctuation.matches(in: text as String, range: span) {
-      guard let box = page.selection(for: match.range)?.bounds(for: page),
-            box.width > box.height * (match.range(at: 1).location == NSNotFound ? 0.30 : 0.42)
+      let letter = match.range(at: 1)
+      let isLetter = letter.location != NSNotFound
+      let range = isLetter ? letter : match.range
+      guard let box = page.selection(for: range)?.bounds(for: page),
+            box.width > box.height * (isLetter ? 0.42 : 0.30)
       else { continue }
-      corrections[NSMaxRange(match.range)] = " "
+      corrections[NSMaxRange(range)] = " "
     }
   }
 
