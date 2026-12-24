@@ -104,7 +104,10 @@ it('restores the Contents destination for a silent bibliography heading', async 
     outline: [{ title: 'References', page: 0, depth: 0 }],
   });
   native.readForLayout.mockResolvedValue([data, 'new stamp']);
-  native.readSdt.mockResolvedValue(sdtFixture(JSON.parse(data)));
+  const structure = JSON.parse(sdtFixture(JSON.parse(data)));
+  Object.assign(structure.content[1], { type: 'heading', level: 1, flowClass: 'excluded' });
+  Object.assign(structure.content[2], { reference: true, flowClass: 'excluded' });
+  native.readSdt.mockResolvedValue(JSON.stringify(structure));
   const first = await (await import('../../src/app/pdf')).loadPdf(id);
   const target = first.silentHeadings?.get('h0');
   expect(target).toEqual({ page: 0, start: 19, end: 29 });

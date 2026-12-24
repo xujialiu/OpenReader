@@ -1254,6 +1254,7 @@ export function useReading(
         adoptedPendingRef.current = false;
         afterSilentRegion.current = silent;
         atRef.current = null;
+        bridgeRef.current?.clear();
         before?.();
         setStatus(was => ({ ...was, utterance: null, resume: null, resumeNeedsAttention: false }));
         return true;
@@ -1333,6 +1334,8 @@ export function useReading(
       // and the arrival effect passes the same adoption on the render after
       // (#105). Taken, and nothing moves. Landing it again would seek the
       // sentence back to its start, and keeping it would do that at the pause.
+      const migrated = reachedRef.current.place;
+      if (afterSilentRegion.current !== null && migrated && samePlace(migrated, place, dialect)) return true;
       const at = atRef.current;
       const here = resumeRef.current === null && at !== null ? placeAt(at) : null;
       if (here && samePlace(here, place, dialect)) {

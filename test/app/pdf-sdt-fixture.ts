@@ -3,7 +3,12 @@ import type { PdfSource } from '../../src/core/document/pdf';
 /** One SDT paragraph per printed line. Each pair in links is a verified
  * continuation between two top-level blocks, just as in the worker JSON. */
 export function sdtFixture(source: PdfSource, links: [number, number][] = []) {
-  const pages = source.pages.map(p => ({ viewRect: [0, 0, p.width, p.height], label: p.label }));
+  let ordinal = 0;
+  const pages = source.pages.map(p => {
+    const start = ordinal;
+    ordinal += p.lines.length;
+    return { viewRect: [0, 0, p.width, p.height], label: p.label, contentRange: [[start], [ordinal]] };
+  });
   const content = source.pages.flatMap((p, page) => p.lines.map(l => {
     let text = p.text.slice(l.start, l.end);
     for (const e of (p.expansions ?? []).slice().reverse()) {
