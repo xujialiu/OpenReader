@@ -67,7 +67,7 @@ import PDFKit
 print(try ReaderPdfSource.extract(URL(fileURLWithPath: CommandLine.arguments[1]).absoluteString))
 `);
   const exe = join(tmp, 'probe');
-  execFileSync('swiftc', ['modules/open-reader-pdf/ios/PdfSpacing.swift', 'modules/open-reader-pdf/ios/PdfPrivateGlyph.swift', 'modules/open-reader-pdf/ios/PdfSource.swift', main, '-o', exe]);
+  execFileSync('swiftc', ['modules/open-reader-pdf/ios/PdfSpacing.swift', 'modules/open-reader-pdf/ios/PdfPrivateGlyph.swift', 'modules/open-reader-pdf/ios/PdfTaggedRegions.swift', 'modules/open-reader-pdf/ios/PdfSource.swift', main, '-o', exe]);
   return JSON.parse(execFileSync(exe, [join(tmp, 'test.pdf')], { encoding: 'utf8' }));
 }
 

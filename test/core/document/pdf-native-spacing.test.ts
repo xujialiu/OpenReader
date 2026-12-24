@@ -49,7 +49,7 @@ if CommandLine.arguments.count > 2 {
   print(try ReaderPdfSource.extract(url.absoluteString))
 }
 `);
-    execFileSync('swiftc', ['modules/open-reader-pdf/ios/PdfSpacing.swift', 'modules/open-reader-pdf/ios/PdfPrivateGlyph.swift', 'modules/open-reader-pdf/ios/PdfSource.swift', main, '-o', join(tmp, 'read')]);
+    execFileSync('swiftc', ['modules/open-reader-pdf/ios/PdfSpacing.swift', 'modules/open-reader-pdf/ios/PdfPrivateGlyph.swift', 'modules/open-reader-pdf/ios/PdfTaggedRegions.swift', 'modules/open-reader-pdf/ios/PdfSource.swift', main, '-o', join(tmp, 'read')]);
     return () => rmSync(tmp, { recursive: true, force: true });
   }, 30000);
 
@@ -80,6 +80,55 @@ if CommandLine.arguments.count > 2 {
   function edits(text: string) {
     return JSON.parse(execFileSync(join(tmp, 'read'), [join(tmp, 'test.pdf'), text], { encoding: 'utf8' }));
   }
+
+  it('joins the prose across tagged figures and tables while leaving their text selectable (#743)', () => {
+    const sheet = (contents: number) => '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 350 520] ' +
+      '/CropBox [20 30 320 500] /Resources << ' + fonts + ' >> /Contents ' + contents + ' 0 R >>';
+    const line = (y: number, text: string) => `BT /F 12 Tf 40 ${y} Td (${text}) Tj ET\n`;
+    for (const rotation of [0, 90]) {
+      writePdf([
+        '<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 8 0 R >>',
+        `<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 /Rotate ${rotation} >>`,
+        sheet(5), face,
+        stream(line(360, 'See Figure 2 and Table 3.') + line(320, 'The river is') +
+          '/Figure <</MCID 0>> BDC ' + line(220, 'Panel key') + ' EMC'),
+        sheet(7),
+        stream('/TD <</MCID 0>> BDC ' + line(380, 'Sample row') + ' EMC ' + line(320, 'running east.')),
+        '<< /Type /StructTreeRoot /K [9 0 R 10 0 R] /RoleMap << /Diagram /Figure >> ' +
+          '/ClassMap << /Plot << /O /Layout /BBox [38 213 106 235] >> >> >>',
+        '<< /S /Diagram /Pg 3 0 R /K 0 /P 8 0 R /C [/Plot 0] >>',
+        '<< /S /Table /P 8 0 R /K 11 0 R /A [<< /O /Layout /BBox [38 373 125 395] >> 0] >>',
+        '<< /S /TR /P 10 0 R /K [<< /S /TD /Pg 6 0 R /K 0 >> << /S /TD >>] >>',
+      ]);
+      const source = extract();
+      const layout = buildPdfLayout(source);
+      const spoken = pdfNarration(layout.blocks, 'en').filter(u => u.speakable).map(u => u.text);
+      expect(spoken).toEqual(['See Figure 2 and Table 3.', 'The river is running east.']);
+      const plan = pdfPlan(layout, pdfRanges);
+      expect(plan.chapters.map(c => c.texts)).toEqual([spoken, [spoken[1]]]);
+      const selected = selectionOrder(source);
+      expect(selectionText(source, selected[0])).toContain('Panel key');
+      expect(selectionText(source, selected[1])).toContain('Sample row');
+    }
+  });
+
+  it('keeps prose under backgrounds, shared table bounds and partial line overlaps (#743)', () => {
+    const sheet = (contents: number) => '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 320 480] ' +
+      '/Resources << ' + fonts + ' >> /Contents ' + contents + ' 0 R >>';
+    const rows = stream('BT /F 12 Tf 40 240 Td (Visitors can follow the path.) Tj ET');
+    writePdf([
+      '<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 8 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 >>', sheet(5), face, rows, sheet(7), rows,
+      '<< /Type /StructTreeRoot /K [9 0 R 10 0 R 11 0 R] >>',
+      '<< /S /Figure /Pg 3 0 R /K 0 /A << /O /Layout /BBox [0 0 320 480] >> >>',
+      '<< /S /Table /K [<< /S /TD /Pg 3 0 R /K 1 >> << /S /TD /Pg 6 0 R /K 0 >>] ' +
+        '/A << /O /Layout /BBox [30 230 220 260] >> >>',
+      '<< /S /Figure /Pg 6 0 R /K 1 /A << /O /Layout /BBox [60 230 180 260] >> >>',
+    ]);
+    const layout = buildPdfLayout(extract());
+    const spoken = pdfNarration(layout.blocks, 'en').filter(u => u.speakable);
+    expect(spoken.map(u => u.text)).toEqual(['Visitors can follow the path.', 'Visitors can follow the path.']);
+  });
 
   it('bounds private CID ranges and refuses conflicting or incomplete maps (#737)', () => {
     function pairs(entries: string) {

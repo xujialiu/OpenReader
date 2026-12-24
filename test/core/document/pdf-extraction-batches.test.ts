@@ -42,7 +42,7 @@ let uri = URL(fileURLWithPath: CommandLine.arguments[1]).absoluteString
 FileHandle.standardOutput.write(try ReaderPdfSource.extractData(uri))
 `);
     const exe = join(dir, 'extract');
-    execFileSync('swiftc', [...['PdfSpacing', 'PdfPrivateGlyph', 'PdfSource'].map(name =>
+    execFileSync('swiftc', [...['PdfSpacing', 'PdfPrivateGlyph', 'PdfTaggedRegions', 'PdfSource'].map(name =>
       'modules/open-reader-pdf/ios/' + name + '.swift'), main, '-o', exe]);
     function read(first: number, count: number): PdfSource {
       const file = join(dir, 'book.pdf');

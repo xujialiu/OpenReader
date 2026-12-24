@@ -42,7 +42,7 @@ if args[4] == "remove" {
 }
 `);
     const exe = join(dir, 'probe');
-    const sources = ['PdfPrivateGlyph', 'PdfSpacing', 'PdfSource', 'PdfDerivedCache', 'PdfExtractionCache'];
+    const sources = ['PdfPrivateGlyph', 'PdfSpacing', 'PdfTaggedRegions', 'PdfSource', 'PdfDerivedCache', 'PdfExtractionCache'];
     execFileSync('swiftc', [...sources.map(name => `modules/open-reader-pdf/ios/${name}.swift`), main, '-o', exe]);
     const original = sheet('First page.');
     const digest = createHash('sha256').update('openreader-pdf-v1\n').update(original).digest('hex');

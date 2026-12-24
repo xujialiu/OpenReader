@@ -524,7 +524,7 @@ export function buildPdfLayout(source: PdfSource): PdfLayout {
     const data = source.pages[page];
     if (!data?.text.trim()) return;
     const { titles, visible } = content(page);
-    const lines = orderedLines(visible, data);
+    const lines = orderedLines(visible, data).filter(line => !line.taggedObject);
     const body = bodyHeight(lines, data);
     const ordered = withoutFootnotes(lines, data, body);
     // Small chart labels can outnumber the body lines below a figure.

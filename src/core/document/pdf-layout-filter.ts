@@ -245,7 +245,7 @@ export function separateMargins(source: PdfSource) {
     markTableText(lines, data.width);
     const visible = lines.filter((line, i, all) => {
       if (panels.has(line)) return false;
-      if (line.diagramCaption) return true;
+      if (line.diagramCaption || line.taggedObject) return true;
       if (i && margin(line, data) === 'bottom' && continuesCaption(all[i - 1], line, data)) {
         line.captionAfter = all[i - 1].start;
         return true;

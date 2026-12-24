@@ -74,6 +74,7 @@ enum ReaderPdfSource {
   }
 
   private struct Line: Encodable {
+    var taggedObject: Bool?
     var citations: [Citation]?
     let start, end: Int
     let x, y, width, height: CGFloat
@@ -96,13 +97,14 @@ enum ReaderPdfSource {
   static func extractData(_ uri: String) throws -> Data {
     let document = try open(uri)
     let source = try batchedSource(document) ?? Source(
-      pages: readPages(document, range: 0..<document.pageCount),
+      pages: readPages(document, range: 0..<document.pageCount, regions: PdfTaggedRegions.read(document.documentRef)),
       outline: outline(document), language: language(document))
     guard let data = try? JSONEncoder().encode(source) else { throw Failure.read }
     return data
   }
 
-  private static func readPages(_ document: PDFDocument, range: Range<Int>) throws -> [Page] {
+  private static func readPages(_ document: PDFDocument, range: Range<Int>,
+                                regions: [Int: [PdfTaggedRegion]]) throws -> [Page] {
     try range.map { index in
       try autoreleasepool {
         guard let page = document.page(at: index) else { throw Failure.read }
@@ -111,11 +113,24 @@ enum ReaderPdfSource {
         let range = NSRange(location: 0, length: text.utf16.count)
         let analysis = PdfSpacing.analyze(page, text: text)
         let measured = readingLines(on: page, crop: crop, text: text, range: range, origins: analysis?.origins ?? [])
+        var lines = measured.lines
+        if let regions = regions[index] {
+          let displayed = CGRect(origin: .zero, size: crop.size)
+          let boxes = regions.compactMap { $0.displayed(in: displayed, transform: crop.transform) }
+          for i in lines.indices {
+            // Preserve a mixed line that extends outside the printed object.
+            // PDFKit's typographic rectangle can overhang a glyph slightly.
+            let rect = lines[i].bounds
+            if !rect.isEmpty && boxes.contains(where: { $0.insetBy(dx: -1, dy: -1).contains(rect) }) {
+              lines[i].taggedObject = true
+            }
+          }
+        }
         return Page(text: analysis?.alignedText ?? text, label: page.label ?? String(index + 1),
                     originalText: analysis?.alignedText == nil ? nil : text,
                     width: crop.size.width, height: crop.size.height,
                     textRotation: textRotation(on: page, crop: crop, text: text, lines: measured.lines),
-                    lines: measured.lines, insertions: analysis?.insertions, expansions: analysis?.expansions,
+                    lines: lines, insertions: analysis?.insertions, expansions: analysis?.expansions,
                     allTextClipped: measured.allTextClipped ? true : nil)
       }
     }
@@ -139,6 +154,7 @@ enum ReaderPdfSource {
     guard count >= pageBudget, let url = original.documentURL,
           let bytes = snapshot(url), let metadata = PDFDocument(data: bytes),
           !metadata.isLocked, metadata.allowsCopying, metadata.pageCount == count else { return nil }
+    let regions = PdfTaggedRegions.read(metadata.documentRef)
     let system = ProcessInfo.processInfo
     let conservePower = system.isLowPowerModeEnabled || system.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
     // Only add workers when each has enough pages to amortize opening PDFKit
@@ -156,7 +172,7 @@ enum ReaderPdfSource {
         let chunk: [Page]? = autoreleasepool {
           guard let document = PDFDocument(data: bytes), !document.isLocked,
                 document.allowsCopying, document.pageCount == count else { return nil }
-          return try? readPages(document, range: start..<end)
+          return try? readPages(document, range: start..<end, regions: regions)
         }
         guard let chunk else { return }
         pages.append(contentsOf: chunk)

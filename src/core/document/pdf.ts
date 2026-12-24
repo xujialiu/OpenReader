@@ -2,7 +2,7 @@ import type { Block, BlockRole } from '../segmenter';
 
 /** Raise when PDF reading order, selection, exclusions or coverage change. Shared
  * sentence rules have their own SEGMENTATION revision. */
-export const PDF_REVISION = 11;
+export const PDF_REVISION = 12;
 
 /** A continuous sequence with one stable original-page Locator per Block. */
 interface PdfBlock extends Block {
@@ -26,6 +26,8 @@ export interface PdfRange {
 
 /** Crop-relative points after rotation, measured right and down from the top left. */
 export interface PdfLine {
+  /** Entire line lies inside a page-resolved tagged Figure or Table. */
+  taggedObject?: boolean;
   start: number;
   end: number;
   /** Raised numeric links, in the same page offsets as the line. */

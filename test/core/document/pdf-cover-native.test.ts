@@ -22,7 +22,7 @@ describe.runIf(process.platform === 'darwin')('PDF Cover JPEG (#739)', () => {
   let dir: string;
   beforeAll(() => {
     dir = mkdtempSync(join(tmpdir(), 'pdf-cover-'));
-    const sources = ['PdfSpacing', 'PdfPrivateGlyph', 'PdfSource', 'ReaderPdfViewText', 'PdfCover'];
+    const sources = ['PdfSpacing', 'PdfPrivateGlyph', 'PdfTaggedRegions', 'PdfSource', 'ReaderPdfViewText', 'PdfCover'];
     execFileSync('swiftc', [
       ...sources.map(name => `modules/open-reader-pdf/ios/${name}.swift`),
       'test/core/document/pdf-cover-probe.swift', '-o', join(dir, 'probe'),
