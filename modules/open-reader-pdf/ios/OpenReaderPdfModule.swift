@@ -39,6 +39,9 @@ public final class OpenReaderPdfModule: Module {
 
     View(ReaderPdfView.self) {
       Events("onPdfEvent")
+      Prop("measureOpeningTiles", false) { (view: ReaderPdfView, enabled: Bool) in
+        view.measureOpeningTiles = enabled
+      }
       Prop("uri") { (view: ReaderPdfView, uri: String) in
         view.open(uri)
       }

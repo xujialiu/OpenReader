@@ -6,6 +6,7 @@ import { buildPdfLayout } from '../core/document/pdf-layout';
 import { publishPdfBlocks } from '../core/document/pdf-narration';
 import { matchesSelection, selectionRanges, selectionText } from '../core/document/pdf-passage';
 import { HIGHLIGHT_PALETTE, type SavedHighlight } from '../core/document/saved-highlight';
+import { debugLog, shortId } from '../debug/debug-log';
 import { documentFile } from './library';
 import { nativePdf } from './pdf-native';
 import { pdfReadingPercentage } from './pdf-progress';
@@ -79,6 +80,10 @@ export function loadPdf(id: DocumentId, { signal, progress = false }: {
   signal?: AbortSignal; progress?: boolean;
 } = {}): Promise<PdfLayout> {
   if (signal?.aborted) return Promise.reject(new Error('PDF load cancelled.'));
+  if (signal && !progress) {
+    const source = last?.id === id ? 'memory' : pending.has(id) ? 'in-flight' : 'new';
+    debugLog('probe', `pdf-open ${shortId(id)} reader-layout source=${source}`);
+  }
   if (last?.id === id) {
     if (!progress && signal) last.view = signal;
     return Promise.resolve(last.layout);

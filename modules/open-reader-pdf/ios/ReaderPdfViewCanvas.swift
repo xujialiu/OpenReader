@@ -7,6 +7,7 @@ import UIKit
 final class ReaderPdfBook {
   let document: PDFDocument
   let pages: [ReaderPdfPage]
+  let geometryMs: Double
   fileprivate let renderer: PageRenderer
 
   @concurrent static func load(_ uri: String) async -> sending ReaderPdfBook? {
@@ -18,6 +19,7 @@ final class ReaderPdfBook {
           let document = PDFDocument(url: url), !document.isLocked, document.allowsCopying,
           document.pageCount > 0, let renderer = PageRenderer(url) else { return nil }
     var pages: [ReaderPdfPage] = []
+    let start = ProcessInfo.processInfo.systemUptime
     for index in 0..<document.pageCount {
       guard !Task.isCancelled, let geometry = autoreleasepool(invoking: {
         document.page(at: index).flatMap(ReaderPdfPage.init)
@@ -27,6 +29,7 @@ final class ReaderPdfBook {
     self.document = document
     self.renderer = renderer
     self.pages = pages
+    geometryMs = (ProcessInfo.processInfo.systemUptime - start) * 1000
   }
 }
 
@@ -92,6 +95,7 @@ private extension UIColor {
 // Multiply preserves the ink even at full highlight opacity.
 private final class Tile: UIImageView {
   var request: Task<Void, Never>?
+  var imageAtMs: Double?
   deinit { request?.cancel() }
   var original: UIImage? { didSet { repaint() } }
   var ink: [Ink] = [] { didSet { if ink != oldValue { repaint() } } }
@@ -139,6 +143,7 @@ private final class Tile: UIImageView {
 final class ReaderPdfCanvas: UIView {
   let book: ReaderPdfBook
   let frames: [CGRect]
+  var measureOpeningTiles = false
   private var tiles: [TileKey: Tile] = [:]
   private var previousLevel: [Tile] = []
   private var resolution: CGFloat = 0
@@ -295,10 +300,43 @@ final class ReaderPdfCanvas: UIView {
                                       factor: factor, resolution: resolution)
       guard let self, let tile, !Task.isCancelled else { return }
       tile.original = image
+      if measureOpeningTiles, image != nil { tile.imageAtMs = Date().timeIntervalSince1970 * 1000 }
       if tiles.values.allSatisfy({ $0.original != nil }) {
         for old in previousLevel { old.removeFromSuperview() }
         previousLevel.removeAll()
       }
     }
+  }
+
+  // Sample once on the first one-finger drag. Count only raster belonging to
+  // the current scale in the unobscured viewport, including adjacent pages.
+  func openingTiles(in viewport: CGRect) -> [String: Any] {
+    let area = viewport.intersection(bounds)
+    var event: [String: Any] = ["kind": "openingTiles", "complete": false]
+    guard !area.isEmpty else { return event }
+    var expected: CGFloat = 0, installed: CGFloat = 0
+    var count = 0, lastImageAt: Double = 0
+    var pages: [Int] = []
+    for page in page(at: area.minY)...page(at: area.maxY) {
+      let part = frames[page].intersection(area)
+      if !part.isEmpty {
+        pages.append(page)
+        expected += part.width * part.height
+      }
+    }
+    for tile in tiles.values {
+      let part = tile.frame.intersection(area)
+      guard !part.isEmpty, let at = tile.imageAtMs else { continue }
+      count += 1
+      installed += part.width * part.height
+      lastImageAt = max(lastImageAt, at)
+    }
+    event["pages"] = pages
+    event["images"] = count
+    if expected > 0 && count > 0 && abs(expected - installed) < 0.001 {
+      event["complete"] = true
+      event["lastImageAtMs"] = lastImageAt
+    }
+    return event
   }
 }

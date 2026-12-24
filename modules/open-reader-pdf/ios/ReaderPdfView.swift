@@ -97,6 +97,8 @@ extension UIScrollView {
 final class ReaderPdfView: ExpoView, UIScrollViewDelegate {
   let onPdfEvent = EventDispatcher()
   var initialPage = 0
+  var measureOpeningTiles = false
+  private var openingDragY: CGFloat?
 
   private let scroll = UIScrollView()
   private let handles = ReaderPdfSelection()
@@ -135,6 +137,7 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate {
   func open(_ uri: String) {
     guard self.uri != uri else { return }
     self.uri = uri
+    openingDragY = nil
     opening = nil
     waiting.removeAll()
     handles.order = ReaderPdfOrder()
@@ -177,6 +180,7 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate {
     if let book = opening {
       opening = nil
       let view = ReaderPdfCanvas(book: book, width: bounds.width)
+      view.measureOpeningTiles = measureOpeningTiles
       canvas = view
       handles.canvas = view
       scroll.addSubview(view)
@@ -206,7 +210,9 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate {
     if !first && previous != bounds.size { follow(animate: false) }
     refresh()
     if first {
-      onPdfEvent(["kind": "ready", "page": current])
+      onPdfEvent(["kind": "ready", "page": current, "geometryMs": canvas?.book.geometryMs ?? 0,
+                  "nativeReadyUptimeMs": ProcessInfo.processInfo.systemUptime * 1000,
+                  "nativeReadyAtMs": Date().timeIntervalSince1970 * 1000])
       for command in waiting { apply(command) }
       waiting.removeAll()
     }
@@ -315,17 +321,37 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate {
     glidingTo = nil
     requestedPage = nil
     guard !scrollView.isZooming, scrollView.panGestureRecognizer.numberOfTouches < 2 else { return }
+    reportOpeningTiles()
     following = nil
     onPdfEvent(["kind": "browse"])
   }
 
-  func scrollViewDidScroll(_ scrollView: UIScrollView) { refresh() }
+  func scrollViewDidScroll(_ scrollView: UIScrollView) {
+    if let start = openingDragY, scrollView.isDragging, abs(scrollView.contentOffset.y - start) > 1 {
+      openingDragY = nil
+      onPdfEvent(["kind": "openingMovement", "deltaY": scrollView.contentOffset.y - start,
+                  "movedAtMs": Date().timeIntervalSince1970 * 1000])
+    }
+    refresh()
+  }
+
+  private func reportOpeningTiles() {
+    guard let canvas, canvas.measureOpeningTiles else { return }
+    canvas.measureOpeningTiles = false
+    openingDragY = scroll.contentOffset.y
+    let viewport = scroll.readerPdfViewport.visible(from: scroll.contentOffset)
+    var sample = canvas.openingTiles(in: canvas.convert(viewport, from: scroll))
+    sample["dragAtMs"] = Date().timeIntervalSince1970 * 1000
+    sample["page"] = current
+    onPdfEvent(sample)
+  }
   func scrollViewDidZoom(_ scrollView: UIScrollView) { refresh() }
   func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
     follow(animate: false)
     refresh()
   }
   func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+    openingDragY = nil
     if !decelerate { follow(animate: false) }
   }
   func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { follow(animate: false) }

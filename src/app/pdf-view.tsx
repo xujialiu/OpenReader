@@ -2,16 +2,22 @@ import { requireNativeView } from 'expo';
 import { useCallback, useEffect, useRef, useState, type Ref } from 'react';
 import type { NativeSyntheticEvent, ViewProps } from 'react-native';
 import type { DocumentId } from '../core/document';
+import { debugLog, shortId } from '../debug/debug-log';
+import { DEBUG_MODE } from '../debug/mode';
 import type { PdfLayout } from '../core/document/pdf';
 import type { PdfEvent, PdfInsets, PdfReader, PdfViewHandle } from '../renderer/pdf-reader';
 import { loadPdf, openPdfPageWriter, readPdfPage } from './pdf';
 
 interface PdfProps extends ViewProps {
   uri: string;
+  measureOpeningTiles?: boolean;
   initialPage: number;
   initialInsets: PdfInsets;
   ref: Ref<PdfViewHandle>;
-  onPdfEvent(event: NativeSyntheticEvent<PdfEvent>): void;
+  onPdfEvent(event: NativeSyntheticEvent<PdfEvent | {
+    kind: 'openingTiles'; page: number; pages?: number[]; images?: number; complete: boolean;
+    lastImageAtMs?: number; dragAtMs: number;
+  } | { kind: 'openingMovement'; deltaY: number; movedAtMs: number }>): void;
 }
 
 const NativePage = requireNativeView<PdfProps>('OpenReaderPdf');
@@ -61,6 +67,7 @@ export default function PdfView({ id, uri, hasPosition, reader, receive, opened,
     const page = current.current ?? (data.source.pages[localPage] ? localPage : 0);
     opened(data.language);
     reader.attach(view.current, data, page, receive, changed, onSkip, error, restore, openingPage.current);
+    debugLog('probe', `pdf-open ${shortId(id)} attached page=${current.current} restore=${restore}`);
     ready(data);
   }
 
@@ -95,11 +102,16 @@ export default function PdfView({ id, uri, hasPosition, reader, receive, opened,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reader, id]);
 
-  return <NativePage ref={bind} uri={uri} initialPage={hasPosition ? 0 : localPage}
+  return <NativePage ref={bind} uri={uri} initialPage={hasPosition ? 0 : localPage} measureOpeningTiles={DEBUG_MODE}
     initialInsets={initialInsets} style={{ flex: 1 }} onPdfEvent={({ nativeEvent }) => {
     if (!active.current) return;
-    if (nativeEvent.kind === 'error') error(nativeEvent.detail);
+    if (nativeEvent.kind === 'openingTiles') {
+      debugLog('probe', `pdf-open ${shortId(id)} first-drag ${JSON.stringify(nativeEvent)}`);
+    } else if (nativeEvent.kind === 'openingMovement') {
+      debugLog('probe', `pdf-open ${shortId(id)} moved ${JSON.stringify(nativeEvent)}`);
+    } else if (nativeEvent.kind === 'error') error(nativeEvent.detail);
     else if (nativeEvent.kind === 'ready') {
+      debugLog('probe', `pdf-open ${shortId(id)} native-ready ${JSON.stringify(nativeEvent)}`);
       openingPage.current = nativeEvent.page;
       install();
     } else {

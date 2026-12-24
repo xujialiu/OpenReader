@@ -19,7 +19,7 @@
 import { Host, Menu, RNHostView, Toggle, type ToggleProps } from '@expo/ui/swift-ui';
 import { accessibilityAddTraits, accessibilityElement, accessibilityLabel, disabled as nativeDisabled, menuOrder } from '@expo/ui/swift-ui/modifiers';
 import { Children, createContext, isValidElement, useContext, useMemo, useState, type ReactNode } from 'react';
-import type { ColorValue, TextStyle } from 'react-native';
+import type { ColorValue, GestureResponderEvent, TextStyle } from 'react-native';
 import { DynamicColorIOS, Image, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { type ReadingAccent } from './accent';
@@ -665,7 +665,7 @@ export function HeaderButton({ label, icon, title, onPress, disabled }: {
  * says the whole name, and says it once.
  */
 export function DocumentRow({ title, progress, cover, wholePage, onPress, onLongPress, onActions, disabled, selected }: {
-  title: string; progress: string; cover?: string | null; wholePage?: boolean; onPress(): void; onLongPress?(): void; onActions(): void; disabled?: boolean; selected?: boolean;
+  title: string; progress: string; cover?: string | null; wholePage?: boolean; onPress(event: GestureResponderEvent): void; onLongPress?(): void; onActions(): void; disabled?: boolean; selected?: boolean;
 }) {
   const [failed, setFailed] = useState<string | null>(null);
   const image = cover && failed !== cover ? cover : null;
@@ -687,7 +687,7 @@ export function FolderRow({ title, summary, onPress, onActions, disabled, select
 /** One layout for both kinds: shared height, illustration column, title, second line and action hit target. */
 function LibraryRow({ title, summary, label, actionsLabel, illustration, onPress, onLongPress, onActions, disabled, selected }: {
   title: string; summary: string; label: string; actionsLabel: string; illustration: ReactNode;
-  onPress(): void; onLongPress?(): void; onActions(): void; disabled?: boolean; selected?: boolean;
+  onPress(event: GestureResponderEvent): void; onLongPress?(): void; onActions(): void; disabled?: boolean; selected?: boolean;
 }) {
   const { fontScale } = useWindowDimensions();
   return <View>
