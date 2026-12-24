@@ -60,7 +60,7 @@ function extraction(id: DocumentId): Extraction {
   }
   const work = ready.then(async () => {
     requireConsumer();
-    const json = await nativePdf().extract(documentFile(id, 'pdf').uri);
+    const json = await nativePdf().extractCached(documentFile(id, 'pdf').uri, id);
     requireConsumer();
     const layout = buildPdfLayout(JSON.parse(json) as PdfSource);
     publishPdfBlocks(layout.blocks);
@@ -166,6 +166,7 @@ export function forgetPdf(id: DocumentId) {
   if (last?.id === id) last = undefined;
   const file = localPage(id);
   try { if (file.exists) file.delete(); } catch { /* Best-effort removal of view state. */ }
+  return nativePdf().forgetExtraction(id);
 }
 
 export async function exportPdf(uri: string, destination: string, marks: readonly SavedHighlight[]) {

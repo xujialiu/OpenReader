@@ -96,7 +96,7 @@ export function LibraryScreen({ navigation, route }: ScreenProps<'Library' | 'Fo
     const pdf = library.current(document)?.format === 'pdf' ? await import('./pdf') : null;
     if (!pdf) await discardEpubPublication(document);
     library.remove(document);
-    pdf?.forgetPdf(document);
+    await pdf?.forgetPdf(document);
   };
   /**
    * Search's results while it has a query, the Folder's own rows otherwise

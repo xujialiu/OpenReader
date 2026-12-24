@@ -12,6 +12,12 @@ PDFKit displays the original and supplies text selections on Apple devices. [ADR
 
 The offsets are UTF-16 indices in each PDFPage string. A line can have several runs when it spans a wide gutter. Use range selections for geometry because character bounds can diverge from the string indices after ligatures and inserted line breaks. Keep every selectable range on the original page even when it has no place in the speech sequence.
 
+## Reuse native extraction across launches
+
+Reading, Library progress and Download share the PDFKit source cached in `Library/Caches/openreader-pdf-sources` (#740). On a new in-memory load, check the original's readability and Document Id. Each disk record binds the extracted UTF-8 bytes to that Id, the OS version and the native extraction revision, and carries a SHA-256 checksum of the payload. Bump the revision when native text, geometry or the encoded schema changes. JavaScript rebuilds layout and Utterances from the source and verifies the saved sentence on each cold open.
+
+Missing, obsolete or damaged records are regenerated. Atomic replacement and deletion share the serial extraction queue. The original PDF remains sufficient when storage is full or the system purges the cache. A 971-page source occupied 10.1 MB and took roughly ten seconds to extract on the host. A cache hit including verification of the original took 63–66 ms.
+
 ## The first page supplies the Cover
 
 The [PDF Cover](../design/0103-reading-pdfs.md#recognising-a-pdf-by-its-cover) uses page zero of the stored original (#739). PDFKit draws the rotated crop box onto white, including annotations already visible in the file. Opening a separate PDFDocument keeps the reader's selection and OpenReader marks out of the picture. An image-only scan and an empty page both work without text extraction.

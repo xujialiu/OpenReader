@@ -13,7 +13,7 @@ import { pdfPlan, readPdfPlan } from '../../src/offline/pdf-plan';
 import { PdfReader } from '../../src/renderer/pdf-reader';
 
 const host = vi.hoisted(() => ({ extract: vi.fn(), provider: vi.fn(), engine: vi.fn() }));
-vi.mock('expo', () => ({ requireNativeModule: () => ({ extract: host.extract }) }));
+vi.mock('expo', () => ({ requireNativeModule: () => ({ extractCached: host.extract, forgetExtraction: vi.fn() }) }));
 vi.mock('expo-file-system', () => ({ Paths: { document: 'fixture' }, File: class {} }));
 vi.mock('../../modules/open-reader-offline', () => ({ offlineNative: null }));
 vi.mock('../../src/app/library', () => ({ documentFile: () => ({ uri: 'fixture' }) }));

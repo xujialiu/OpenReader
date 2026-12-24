@@ -24,6 +24,15 @@ public final class OpenReaderPdfModule: Module {
       try ReaderPdfSource.extract(uri)
     }.runOnQueue(ReaderPdfSource.queue)
 
+    AsyncFunction("extractCached") { (uri: String, id: String) -> String in
+      if let cache = PdfExtractionCache.local { return try cache.extract(uri, id: id) }
+      return try ReaderPdfSource.extract(uri)
+    }.runOnQueue(ReaderPdfSource.queue)
+
+    AsyncFunction("forgetExtraction") { (id: String) -> Void in
+      PdfExtractionCache.local?.remove(id)
+    }.runOnQueue(ReaderPdfSource.queue)
+
     AsyncFunction("annotate") { (uri: String, destination: String, marks: String) in
       try ReaderPdfSource.export(uri, destination, marks)
     }.runOnQueue(ReaderPdfSource.queue)

@@ -28,7 +28,7 @@ vi.mock('../../modules/open-reader-offline', () => ({
 }));
 vi.mock('expo', () => ({
   requireNativeView: () => 'NativePage',
-  requireNativeModule: () => ({ extract: disk.extract }),
+  requireNativeModule: () => ({ extractCached: disk.extract, forgetExtraction: vi.fn() }),
 }));
 vi.mock('expo-file-system', () => ({
   Paths: { document: 'file:///fixture' },

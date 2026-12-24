@@ -90,6 +90,10 @@ enum ReaderPdfSource {
   }
 
   static func extract(_ uri: String) throws -> String {
+    String(decoding: try extractData(uri), as: UTF8.self)
+  }
+
+  static func extractData(_ uri: String) throws -> Data {
     let document = try open(uri)
     let pages = try (0..<document.pageCount).map { index in
       try autoreleasepool {
@@ -109,7 +113,7 @@ enum ReaderPdfSource {
     }
     let source = Source(pages: pages, outline: outline(document), language: language(document))
     guard let data = try? JSONEncoder().encode(source) else { throw Failure.read }
-    return String(decoding: data, as: UTF8.self)
+    return data
   }
 
   /// PDFKit returns unrotated page coordinates. The layout uses points from

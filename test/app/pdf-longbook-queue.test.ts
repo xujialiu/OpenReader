@@ -10,7 +10,7 @@ import { readPdfPlan } from '../../src/offline/pdf-plan';
 import { PdfReader } from '../../src/renderer/pdf-reader';
 
 const extract = vi.hoisted(() => vi.fn<(uri: string) => Promise<string>>());
-vi.mock('expo', () => ({ requireNativeModule: () => ({ extract }), requireNativeView: () => 'NativePage' }));
+vi.mock('expo', () => ({ requireNativeModule: () => ({ extractCached: extract, forgetExtraction: vi.fn() }), requireNativeView: () => 'NativePage' }));
 vi.mock('expo-file-system', () => ({ Paths: { document: 'fixture' }, File: class {} }));
 vi.mock('../../modules/open-reader-offline', () => ({ offlineNative: null }));
 vi.mock('../../src/app/library', () => ({ documentFile: (id: string) => ({ uri: id }) }));
@@ -223,4 +223,32 @@ it('clears a verified percentage when the Document is removed and retries after 
   await failed.leave();
   expect((await mount(a)).value()).toBe('50');
   expect(calls()).toEqual([a, a, a]);
+});
+
+it('asks for the same persistent extraction after the app restarts and discards it on removal (#740)', async () => {
+  const sources = new Map<string, string>();
+  const extractCached = vi.fn(async (uri: string, id: string) => {
+    const saved = sources.get(id);
+    if (saved !== undefined) return saved;
+    const source = await extract(uri);
+    sources.set(id, source);
+    return source;
+  });
+  const forgetExtraction = vi.fn(async (id: string) => { sources.delete(id); });
+  const expo = await import('expo');
+  const module = vi.spyOn(expo, 'requireNativeModule').mockReturnValue({ extract, extractCached, forgetExtraction });
+  try {
+    const first = await loadPdf(c);
+    vi.resetModules();
+    const restarted = await import('../../src/app/pdf');
+    const reopened = await restarted.loadPdf(c);
+    expect(reopened.blocks).toEqual(first.blocks);
+    expect(extract).toHaveBeenCalledTimes(1);
+    expect(extractCached).toHaveBeenCalledWith(c, c);
+    await restarted.forgetPdf(c);
+    await restarted.loadPdf(c);
+    expect(extract).toHaveBeenCalledTimes(2);
+  } finally {
+    module.mockRestore();
+  }
 });

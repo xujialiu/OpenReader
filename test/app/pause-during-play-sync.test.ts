@@ -126,7 +126,7 @@ vi.mock('expo', () => ({
   requireOptionalNativeModule: () => null,
   requireNativeModule: () => ({
     cover: world.cover,
-    extract: async () => JSON.stringify({ outline: [], pages: [{
+    extractCached: async () => JSON.stringify({ outline: [], pages: [{
       text: 'Sentence one.', width: 500, height: 600, label: '',
       lines: [{ start: 0, end: 13, x: 50, y: 80, width: 100, height: 12 }],
     }] }),
