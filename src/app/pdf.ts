@@ -2,12 +2,11 @@ import { File, Paths } from 'expo-file-system';
 import { offlineNative } from '../../modules/open-reader-offline';
 import { asDocumentId, type DocumentId, type ReadingPosition } from '../core/document';
 import type { PdfLayout, PdfSource } from '../core/document/pdf';
-import { buildPdfLayout } from '../core/document/pdf-layout';
-import { publishPdfBlocks } from '../core/document/pdf-narration';
 import { matchesSelection, selectionRanges, selectionText } from '../core/document/pdf-passage';
 import { HIGHLIGHT_PALETTE, type SavedHighlight } from '../core/document/saved-highlight';
 import { debugLog, shortId } from '../debug/debug-log';
 import { documentFile } from './library';
+import { materializePdfLayout, readForPdfLayout } from './pdf-layout-cache';
 import { nativePdf } from './pdf-native';
 import { pdfReadingPercentage } from './pdf-progress';
 import type { Library } from './use-library';
@@ -75,13 +74,12 @@ function requestExtraction(id: DocumentId): Extraction {
   const work = ready.then(async () => {
     try {
       requireRequest();
-      const json = await nativePdf().extractCached(documentFile(id, 'pdf').uri, id);
+      const source = await readForPdfLayout(documentFile(id, 'pdf').uri, id);
       requireRequest();
-      // extractCached has already attempted to save the source. Leave it
-      // unparsed unless a row, Reading or Download is waiting for a layout.
+      // Idle import has prepared the native source. Only a live consumer
+      // needs to parse the source or restore the derived layout.
       if (!consumers.size) return null;
-      const layout = buildPdfLayout(JSON.parse(json) as PdfSource);
-      publishPdfBlocks(layout.blocks);
+      const layout = materializePdfLayout(id, source);
       // Checking a different Library row should not evict the book in use.
       if (job.foreground || !last?.view || last.view.aborted) last = { id, layout, view: job.view };
       return layout;

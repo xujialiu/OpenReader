@@ -1,36 +1,49 @@
 import type { Block, Utterance } from '../segmenter';
 import { segmentNarration } from '../segmenter/sentencex';
-import type { PdfLayout } from './pdf';
+import type { PdfCacheEntry, PdfLayout } from './pdf';
 
 // One completed PDF reports one continuous section. Its Blocks can serve
 // Reader, Library and Download until the last holder releases the array.
-interface Narration {
+export interface PdfNarration {
   language: string;
   utterances: readonly Utterance[];
 }
 
-const published = new WeakMap<readonly Block[], Narration | null>();
+const published = new WeakMap<readonly Block[], { value?: PdfNarration; cache?: PdfCacheEntry<PdfNarration> }>();
 
-export function publishPdfBlocks(blocks: PdfLayout['blocks']) {
+export function publishPdfBlocks(blocks: PdfLayout['blocks'], cache?: PdfCacheEntry<PdfNarration>) {
   for (const block of blocks) {
     if (block.pdfExtraOffsets) Object.freeze(block.pdfExtraOffsets);
     if (block.lineBreaks) Object.freeze(block.lineBreaks);
     Object.freeze(block);
   }
   Object.freeze(blocks);
-  published.set(blocks, null);
+  published.set(blocks, { cache });
 }
 
-export function pdfNarration(blocks: readonly Block[], language: string): readonly Utterance[] {
-  const snapshot = published.get(blocks);
-  if (snapshot === undefined) return segmentNarration(blocks, language);
-  if (snapshot?.language === language) return snapshot.utterances;
-  const utterances = segmentNarration(blocks, language);
+function freezeNarration({ language, utterances }: PdfNarration): PdfNarration {
   for (const utterance of utterances) {
     for (const span of utterance.spans) Object.freeze(span);
     Object.freeze(utterance.spans);
     Object.freeze(utterance);
   }
-  published.set(blocks, { language, utterances: Object.freeze(utterances) });
-  return utterances;
+  return { language, utterances: Object.freeze(utterances) };
+}
+
+export function pdfNarration(blocks: readonly Block[], language: string): readonly Utterance[] {
+  const state = published.get(blocks);
+  if (!state) return segmentNarration(blocks, language);
+  if (state.value?.language === language) return state.value.utterances;
+  const saved = state.cache?.read();
+  if (saved?.language === language && Array.isArray(saved.utterances)) {
+    try {
+      state.value = freezeNarration(saved);
+      state.cache = undefined;
+      return state.value.utterances;
+    } catch { /* Rebuild an incomplete saved split. */ }
+  }
+  state.value = freezeNarration({ language, utterances: segmentNarration(blocks, language) });
+  state.cache?.write(state.value);
+  state.cache = undefined;
+  return state.value.utterances;
 }
