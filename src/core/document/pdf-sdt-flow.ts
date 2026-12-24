@@ -32,7 +32,7 @@ function tableMaterial(node: SdtNode, previous: SdtNode) {
 }
 
 function auxiliaryPolicy(nodes: SdtNode[]) {
-  const silent = new Set<SdtNode>(), titles = new Set<SdtNode>();
+  const silent = new Set<SdtNode>(), titles = new Set<SdtNode>(), associated = new Set<SdtNode>();
   const rects = nodes.map(n => n.anchor?.pageRects?.filter(validRect) ?? []);
   const touches = (i: number, j: number) => rects[i].some(a => rects[j].some(b => adjacent(a, b)));
   const objects = nodes.flatMap((node, i) => ['table', 'image'].includes(node.type!) ? [i] : []);
@@ -48,7 +48,10 @@ function auxiliaryPolicy(nodes: SdtNode[]) {
     const note = TABLE_NOTE.test(title);
     if (!FIGURE_LABEL.test(title) && nearby.some(j => nodes[j].type === 'table') &&
         (TABLE_LABEL.test(title) || (border && !note && nearby.every(j => nodes[j].type === 'table')))) titles.add(node);
-    else silent.add(node);
+    else {
+      silent.add(node);
+      if (nearby.length || FIGURE_LABEL.test(title) || TABLE_LABEL.test(title)) associated.add(node);
+    }
   }
 
   // The worker sometimes emits cells and attached notes as successive
@@ -64,11 +67,12 @@ function auxiliaryPolicy(nodes: SdtNode[]) {
         if (nodes[origin].type === 'table' && n.type === 'paragraph' &&
             !tableMaterial(n, nodes[from])) break;
         silent.add(n);
+        associated.add(n);
         from = i;
       }
     }
   }
-  return silent;
+  return { silent, associated };
 }
 
 export interface PhysicalPart {
@@ -90,8 +94,8 @@ export function physicalParts(doc: PdfStructuredText) {
     for (const [i, node] of nodes.entries()) {
       const ref = [...path, i], rects = node.anchor?.pageRects?.filter(validRect) ?? parentRects;
       if (node.type === 'heading' && node.flowClass !== 'excluded' && !excluded) bibliography = BIBLIOGRAPHY.test(plain(node).trim());
-      const float = object || ['image', 'table', 'caption', 'note'].includes(node.type!) || auxiliary.has(node);
-      const silent = excluded || bibliography || auxiliary.has(node) || node.flowClass === 'excluded' ||
+      const float = object || ['image', 'table'].includes(node.type!) || auxiliary.associated.has(node);
+      const silent = excluded || bibliography || auxiliary.silent.has(node) || node.flowClass === 'excluded' ||
         node.reference === true || ['image', 'table', 'note', 'math'].includes(node.type!);
       if (node.content?.some(n => n.type)) {
         collect(node.content, ref, rects, silent, float);

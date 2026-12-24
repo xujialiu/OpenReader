@@ -214,7 +214,9 @@ function anchorLayout(layout: PdfLayout, structure: PdfStructuredText, parts: Ph
         })) : undefined;
       const target = below ?? nextBody;
       targets.set(f, target);
-      for (const range of mergeRanges(f.runs)) layout.silentRegions!.push({ ...range, next: target?.location });
+      if (f.part.object) {
+        for (const range of mergeRanges(f.runs)) layout.silentRegions!.push({ ...range, next: target?.location });
+      }
     }
   }
 

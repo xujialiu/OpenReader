@@ -142,6 +142,7 @@ it('retains SDT bibliography, note and citation exclusions and navigates to the 
   ns[2].reference = true;
   const page = sheet(rows);
   const layout = project({ pages: [page], outline: [{ title: 'References', page: 0, depth: 0 }] }, ns);
+  expect(layout.silentRegions).toEqual([]);
   expect(layout.blocks.map(b => b.text)).toEqual(['We observed birds.', 'Appendix', rows[5][0]]);
   expect(pdfHit(layout, 0, page.text.indexOf('1'))).toBeNull();
   expect(pdfHit(layout, 0, page.text.indexOf('.'))).toEqual({ block: 0, offset: 17 });
