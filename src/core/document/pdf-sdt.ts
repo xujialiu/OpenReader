@@ -1,0 +1,280 @@
+import { continuesSentence, endsMidSentence } from '../segmenter/rejoin';
+import type { PdfLayout, PdfRange, PdfRun, PdfSource } from './pdf';
+import { isCitation, physicalParts, plain, type PhysicalPart } from './pdf-sdt-flow';
+import { displayRect, mappedText, type Box, type PdfStructuredText, type SdtNode, type TextPiece } from './pdf-sdt-geometry';
+import { pageAlignment, spokenFragment } from './pdf-sdt-ranges';
+
+export type { PdfStructuredText } from './pdf-sdt-geometry';
+
+interface Fragment {
+  page: number;
+  text: string;
+  runs: PdfRun[];
+  part: PhysicalPart;
+  boxes: Box[];
+  location?: { block: number; offset: number };
+}
+
+function catalogPage(doc: PdfStructuredText, ref: number[]) {
+  // PDF page ranges are half open. A container ref can prefix a leaf.
+  const compare = (a: number[], b: number[]) => {
+    for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i] - b[i];
+    return a.length - b.length;
+  };
+  const end = [...ref];
+  end[end.length - 1]++;
+  return doc.catalog.pages.findIndex(p => p.contentRange?.length === 2 &&
+    compare(p.contentRange[0], ref) <= 0 && compare(end, p.contentRange[1]) <= 0);
+}
+
+function endsInSoftHyphen(node: SdtNode) {
+  const last = node.content?.at(-1)?.anchor?.textMap;
+  if (!last) return false;
+  try { return !!(JSON.parse(last).at(-1)?.[0] & 1); } catch { return false; }
+}
+
+// Two independent SDT regions cannot both claim the same native occurrence.
+// Check before deriving physical locators, tap ranges or silent destinations.
+function removeConflicts(fragments: Fragment[], length: number) {
+  const claimed = new Uint8Array(length);
+  for (const f of fragments) for (const r of f.runs) {
+    for (let i = r.start; i < r.end; i++) claimed[i] = claimed[i] ? 2 : 1;
+  }
+  if (!claimed.includes(2)) return;
+  for (const f of fragments) {
+    const runs: PdfRun[] = [];
+    for (const run of f.runs) {
+      for (let start = run.start; start < run.end;) {
+        while (start < run.end && claimed[start] === 2) start++;
+        let end = start;
+        while (end < run.end && claimed[end] === 1) end++;
+        if (end > start) runs.push({ ...run, start, end, offset: run.offset + start - run.start });
+        start = end;
+      }
+    }
+    f.runs = runs;
+  }
+}
+
+function mergeRanges(runs: PdfRun[]): PdfRange[] {
+  const ranges: PdfRange[] = [];
+  for (const { page, start, end } of runs) {
+    const last = ranges.at(-1);
+    if (last?.end === start && last.page === page) last.end = end;
+    else ranges.push({ page, start, end });
+  }
+  return ranges;
+}
+
+function originalSpellings(layout: PdfLayout) {
+  layout.blocks.forEach((block, i) => {
+    let original = '', from = 0;
+    const extra: number[] = [];
+    for (const run of layout.runs[i]) {
+      const page = layout.source.pages[run.page];
+      if (!run.expandedLength && page.originalText === undefined) continue;
+      const raw = (page.originalText ?? page.text).slice(run.start, run.end);
+      const length = run.expandedLength ?? run.end - run.start;
+      if (block.text.slice(run.offset, run.offset + length) === raw) continue;
+      original += block.text.slice(from, run.offset) + raw;
+      from = run.offset + length;
+      for (let j = raw.length; j < length; j++) extra.push(run.offset + j);
+    }
+    if (from) block.pdfOriginalText = original + block.text.slice(from);
+    if (extra.length) block.pdfExtraOffsets = extra;
+  });
+}
+
+interface FragmentIndex {
+  fragments: Map<PhysicalPart, Fragment[]>;
+  byPage: Fragment[][];
+}
+
+function alignParts(source: PdfSource, structure: PdfStructuredText, parts: PhysicalPart[]): FragmentIndex {
+  const alignments = source.pages.map((p, i) => pageAlignment(p, structure.catalog.pages[i], i));
+  const fragments = new Map<PhysicalPart, Fragment[]>();
+  const byPage: Fragment[][] = source.pages.map(() => []);
+
+  for (const part of parts) {
+    const groups: { page: number; pieces: TextPiece[] }[] = [];
+    let pending = '';
+    for (const child of part.node.content ?? []) {
+      if (child.text === undefined) continue;
+      const omit = !part.silent && isCitation(structure, child);
+      for (const piece of mappedText(child, part.rects)) {
+        const pages = [...new Set(piece.rects.map(r => r[0]))];
+        if (!piece.text.trim() && pages.length !== 1) {
+          pending += piece.text;
+          continue;
+        }
+        if (pages.length > 1) throw new Error('A PDF text fragment has no distinct physical page.');
+        const page = pages[0] ?? catalogPage(structure, part.ref);
+        if (!source.pages[page]) throw new Error('A PDF text fragment is outside the document.');
+        let group = groups.at(-1);
+        if (group?.page !== page) groups.push(group = { page, pieces: [] });
+        if (pending) group.pieces.push({ text: pending, rects: [] });
+        pending = '';
+        group.pieces.push(omit ? { ...piece, omit: true } : piece);
+      }
+    }
+    const physical: Fragment[] = [];
+    for (const { page, pieces } of groups) {
+      const alignment = alignments[page];
+      const { text, runs } = spokenFragment(pieces, alignment);
+      if (!text.trim()) continue;
+      const transform = alignment.transform;
+      const boxes = transform ? part.rects.filter(r => r[0] === page).map(r => displayRect(r, transform)) : [];
+      const f = { page, text, runs, part, boxes };
+      physical.push(f);
+      byPage[page].push(f);
+    }
+    fragments.set(part, physical);
+  }
+  byPage.forEach((fs, page) => removeConflicts(fs, source.pages[page].text.length));
+  return { fragments, byPage };
+}
+
+function appendBlocks(layout: PdfLayout, chains: PhysicalPart[][], { fragments }: FragmentIndex) {
+  for (const [item, chain] of chains.entries()) {
+    let previous: Fragment | undefined;
+    for (const part of chain) for (const f of fragments.get(part)!) {
+      const role = part.node.type === 'heading' || part.node.type === 'caption' ? 'heading' : 'paragraph';
+      const current = layout.blocks.length;
+      let block = current, offset = 0;
+      if (previous) {
+        const last = layout.blocks[current - 1];
+        const linked = part !== previous.part;
+        const drop = linked && last.text.endsWith('-') && /^[a-z]/.test(f.text);
+        const gap = linked && !drop && !endsInSoftHyphen(previous.part.node) &&
+          /[\p{L}\p{N}]$/u.test(last.text) && /^[\p{L}\p{N}]/u.test(f.text) ? ' ' : '';
+        const automaticGap = /\s$/u.test(last.text) || /^\s/u.test(f.text) ? '' : ' ';
+        // Preserve separate physical Blocks wherever the shared segmenter
+        // reproduces SDT's join exactly. For a split word, initial capital,
+        // or punctuation the explicit link has to win over its EPUB heuristic.
+        if (drop || automaticGap !== gap || role !== 'paragraph' || last.role !== 'paragraph' ||
+            !endsMidSentence(last.text) || !continuesSentence(f.text) || !/\p{L}/u.test(last.text)) {
+          block = current - 1;
+          if (drop) {
+            last.text = last.text.slice(0, -1);
+            const runs = layout.runs[block], r = runs.at(-1);
+            if (r && r.offset + (r.expandedLength ?? r.end - r.start) > last.text.length) {
+              if (--r.end <= r.start) runs.pop();
+            }
+            layout.pageSpans![block].at(-1)!.end--;
+          }
+          last.text += gap;
+          offset = last.text.length;
+          last.text += f.text;
+        }
+      }
+      if (block === current) {
+        const first = f.runs[0];
+        const cfi = first?.offset === 0 ? 'pdf:1:' + f.page + ':' + first.start : 'pdf:sdt:' + f.page + ':' + block;
+        const headingNumber = part.node.type === 'heading' ? /^\d+(?:\.\d+)*\.(?=\s)/u.exec(f.text) : null;
+        layout.blocks.push({
+          id: 'b' + block, cfi, section: 'document.pdf', sectionIndex: 0, item: role === 'heading' ? undefined : item,
+          role, text: f.text, headingNumberEnd: headingNumber?.[0].length,
+        });
+        layout.pages.push([]);
+        layout.pageSpans!.push([]);
+        layout.runs.push([]);
+      }
+      f.location = { block, offset };
+      const pages = layout.pages[block];
+      if (!pages.includes(f.page)) pages.push(f.page);
+      layout.pageSpans![block].push({ page: f.page, start: offset, end: offset + f.text.length });
+      for (const r of f.runs) layout.runs[block].push({ ...r, offset: r.offset + offset });
+      if (!layout.anchors.has('p' + f.page)) layout.anchors.set('p' + f.page, block);
+      previous = f;
+    }
+  }
+}
+
+function anchorLayout(layout: PdfLayout, structure: PdfStructuredText, parts: PhysicalPart[], { fragments, byPage }: FragmentIndex) {
+  let nextBlock = layout.blocks.length;
+  for (let page = layout.source.pages.length - 1; page >= 0; page--) {
+    nextBlock = layout.anchors.get('p' + page) ?? nextBlock;
+    layout.anchors.set('p' + page, nextBlock);
+  }
+  const targets = new Map<Fragment, Fragment | undefined>();
+  let nextBody: Fragment | undefined;
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const group = fragments.get(parts[i])!;
+    for (let j = group.length - 1; j >= 0; j--) {
+      const f = group[j];
+      if (f.location && f.part.node.type !== 'caption') nextBody = f;
+      if (!f.part.silent) continue;
+      // Some auxiliary floats are listed after an entire page's body. A
+      // continuation printed below the float still precedes the next page.
+      const below = f.part.object ? byPage[f.page].find(body => body.location && body.part.node.type !== 'caption' &&
+        (body.part.node.previousPart || nextBody?.page !== f.page) && body.boxes.some(b => {
+          const column = f.boxes.filter(a =>
+            Math.min(b.right, a.right) - Math.max(b.left, a.left) > (b.right - b.left) / 2);
+          return column.length && column.every(a => b.top >= a.bottom - 1);
+        })) : undefined;
+      const target = below ?? nextBody;
+      targets.set(f, target);
+      for (const range of mergeRanges(f.runs)) layout.silentRegions!.push({ ...range, next: target?.location });
+    }
+  }
+
+  // Contents is PDFKit's native outline. Prefer the SDT outline's exact
+  // content ref on the same page, then the heading's text and destination.
+  const byRef = new Map<string, Fragment[]>();
+  for (const part of parts) {
+    const fs = fragments.get(part)!;
+    if (!fs.length) continue;
+    for (let length = 1; length <= part.ref.length; length++) {
+      const ref = part.ref.slice(0, length).join('.');
+      if (!byRef.has(ref)) byRef.set(ref, fs);
+    }
+  }
+  const headings = new Map<string, Fragment[]>(), catalog = new Map<string, Fragment[]>();
+  const key = (title: string) => title.trim().normalize('NFKC').replace(/\s+/gu, ' ').toLowerCase();
+  const add = (named: Map<string, Fragment[]>, title: string, fs: Fragment[]) => {
+    const name = key(title), known = named.get(name) ?? [];
+    named.set(name, known.concat(fs));
+  };
+  for (const part of parts) if (part.node.type === 'heading') add(headings, plain(part.node), fragments.get(part)!);
+  function outline(entries: NonNullable<PdfStructuredText['catalog']['outline']>) {
+    for (const entry of entries) {
+      const fs = entry.ref && byRef.get(entry.ref.join('.'));
+      if (fs) add(catalog, entry.title, fs);
+      if (entry.children) outline(entry.children);
+    }
+  }
+  outline(structure.catalog.outline ?? []);
+  layout.source.outline.forEach(({ page, title, y }, i) => {
+    const refs = catalog.get(key(title))?.filter(f => f.page === page);
+    const namedHere = refs?.length ? refs : headings.get(key(title))?.filter(f => f.page === page);
+    const possible = namedHere?.length ? namedHere : y ? byPage[page]?.filter(f => f.location) ?? [] : [];
+    let best = possible[0];
+    if (y !== undefined && y > 0) {
+      const distance = (f: Fragment) => Math.min(...f.boxes.map(b => Math.abs(y - b.top)));
+      for (const f of possible) if (distance(f) < distance(best)) best = f;
+    }
+    const anchor = 'h' + i;
+    const target = best?.location ?? targets.get(best)?.location;
+    layout.anchors.set(anchor, target?.block ?? (best?.part.silent ? layout.blocks.length : layout.anchors.get('p' + page)) ?? layout.blocks.length);
+    if (best?.part.silent && best.runs[0]) {
+      const { start, end } = best.runs[0];
+      (layout.silentHeadings ??= new Map()).set(anchor, { page, start, end });
+    }
+  });
+}
+
+/** Project one complete SDT into Reading order with original PDFKit selection coordinates. */
+export function buildSdtPdfLayout(source: PdfSource, structure: PdfStructuredText): PdfLayout {
+  if (!/^1\.2\.\d+$/.test(structure.schemaVersion) || !Array.isArray(structure.content) ||
+      structure.catalog?.pages?.length !== source.pages.length) throw new Error('Incompatible PDF structured text.');
+  const layout: PdfLayout = {
+    source, language: source.language?.trim() || 'en', blocks: [], anchors: new Map(),
+    pages: [], runs: [], pageSpans: [], silentRegions: [],
+  };
+  const { parts, chains } = physicalParts(structure);
+  const index = alignParts(source, structure, parts);
+  appendBlocks(layout, chains, index);
+  anchorLayout(layout, structure, parts, index);
+  originalSpellings(layout);
+  return layout;
+}

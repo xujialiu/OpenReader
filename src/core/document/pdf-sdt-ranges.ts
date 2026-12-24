@@ -1,0 +1,180 @@
+import type { PdfPage, PdfRun } from './pdf';
+import { coincides, displayRect, pageTransform, type Box, type SdtPage, type TextPiece } from './pdf-sdt-geometry';
+
+interface Spelling {
+  text: string;
+  // For each UTF-16 unit in the comparison string, its unmodified offset.
+  offsets: number[];
+}
+
+function spelling(raw: string, expansions?: Map<number, string>, base = 0): Spelling {
+  let text = '';
+  const offsets: number[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const glyph = raw[i];
+    if (/[\s\u00ad]/u.test(glyph)) continue;
+    const letters = expansions?.get(base + i) ?? (/[ﬀ-ﬆ]/u.test(glyph) ? glyph.normalize('NFKC') : glyph);
+    text += letters;
+    for (let j = 0; j < letters.length; j++) offsets.push(base + i);
+  }
+  return { text, offsets };
+}
+
+interface NativeLine {
+  box: Box;
+  spelling: Spelling;
+}
+
+export interface SdtAlignment {
+  transform?: number[];
+  align(pieces: TextPiece[]): PdfRun[];
+}
+
+export function pageAlignment(page: PdfPage, info: SdtPage, pageIndex: number): SdtAlignment {
+  const transform = pageTransform(page, info);
+  const expansions = new Map(page.expansions?.map(g => [g.at, g.text]));
+  const lines: NativeLine[] = [];
+  for (const l of page.lines) {
+    if (l.end > page.text.length || l.start < 0 || l.end <= l.start || !(l.width > 0 && l.height > 0)) continue;
+    const box = { left: l.x, top: l.y, right: l.x + l.width, bottom: l.y + l.height };
+    const s = spelling(page.text.slice(l.start, l.end), expansions, l.start);
+    if (s.text) lines.push({ box, spelling: s });
+  }
+
+  function align(pieces: TextPiece[]): PdfRun[] {
+    const text = pieces.map(p => p.text).join('');
+    const quote = text.trim();
+    if (!quote) return [];
+    if (!transform) {
+      // Without a common coordinate system only a unique verbatim quote
+      // on this page is evidence. It must still belong to measured lines.
+      const first = page.text.indexOf(quote);
+      if (first < 0 || page.text.indexOf(quote, first + 1) >= 0) return [];
+      const offset = text.indexOf(quote), end = first + quote.length;
+      const ranges: PdfRun[] = [];
+      for (const line of page.lines) {
+        const start = Math.max(first, line.start), stop = Math.min(end, line.end);
+        if (stop > start && line.width > 0 && line.height > 0) ranges.push({
+          page: pageIndex, start, end: stop, offset: offset + start - first,
+        });
+      }
+      return ranges.sort((a, b) => a.offset - b.offset);
+    }
+    const windows = new Map<NativeLine, { start: number; end: number }[]>();
+    let offset = 0;
+    for (const piece of pieces) {
+      const start = offset;
+      offset += piece.text.length;
+      if (!piece.text.trim()) continue;
+      const rects = piece.rects.filter(r => r[0] === pageIndex).map(r => displayRect(r, transform));
+      for (const line of lines) {
+        if (!rects.some(r => coincides(line.box, r))) continue;
+        const spans = windows.get(line);
+        if (!spans) windows.set(line, [{ start, end: offset }]);
+        else {
+          const last = spans[spans.length - 1];
+          if (!text.slice(last.end, start).trim()) last.end = offset;
+          else spans.push({ start, end: offset });
+        }
+      }
+    }
+
+    // Every candidate must agree on the original occurrence. In particular,
+    // never choose the first of two identical lines intersecting a broad box.
+    const hits = new Int32Array(text.length).fill(-1);
+    const assign = (at: number, native: number) => {
+      if (hits[at] === -1) hits[at] = native;
+      else if (hits[at] !== native) hits[at] = -2;
+    };
+    for (const [line, spans] of windows) {
+      const native = line.spelling;
+      for (const { start, end } of spans) {
+        const sdt = spelling(text.slice(start, end), undefined, start);
+        if (!sdt.text) continue;
+        let lineText = native.text;
+        if (lineText.endsWith('-') && lineText.length > 1 && !sdt.text.includes(lineText) &&
+            sdt.text.includes(lineText.slice(0, -1))) lineText = lineText.slice(0, -1);
+        const matchLine = sdt.text.length >= lineText.length;
+        const haystack = matchLine ? sdt.text : lineText;
+        const needle = matchLine ? lineText : sdt.text;
+        const found = haystack.indexOf(needle);
+        if (found < 0) continue;
+        const repeated = haystack.indexOf(needle, found + 1) >= 0;
+        for (let m = found; m >= 0; m = repeated ? haystack.indexOf(needle, m + 1) : -1) {
+          const si = matchLine ? m : 0, ni = matchLine ? 0 : m;
+          if (!matchLine) {
+            const left = native.offsets[ni], right = native.offsets[ni + needle.length - 1] + 1;
+            const word = (ch: string | undefined) => !!ch && /[\p{L}\p{N}]/u.test(ch);
+            if ((!word(text[sdt.offsets[0] - 1]) && word(page.text[left]) && word(page.text[left - 1])) ||
+                (!word(text[sdt.offsets.at(-1)! + 1]) && word(page.text[right - 1]) && word(page.text[right]))) continue;
+          }
+          // A single letter inside an expanded ligature cannot verify that
+          // glyph. A complete match can map several letters to one offset.
+          if (native.offsets[ni] === native.offsets[ni - 1] ||
+              native.offsets[ni + needle.length] === native.offsets[ni + needle.length - 1]) continue;
+          for (let k = 0; k < needle.length; k++) {
+            assign(sdt.offsets[si + k], repeated ? -2 : native.offsets[ni + k]);
+          }
+        }
+      }
+    }
+
+    // Whitespace has a range only when both adjoining matches enclose the
+    // very same characters in PDFKit. Inserted spaces have no native offset.
+    for (const m of text.matchAll(/\s+/gu)) {
+      const at = m.index, stop = at + m[0].length, before = hits[at - 1], after = hits[stop];
+      if (before >= 0 && after >= 0 && after === before + m[0].length + 1 &&
+          page.text.slice(before + 1, after) === m[0]) {
+        for (let i = at; i < stop; i++) hits[i] = before + 1 + i - at;
+      }
+    }
+
+    const result: PdfRun[] = [];
+    for (let i = 0; i < hits.length;) {
+      const at = i++, native = hits[at];
+      if (native < 0) continue;
+      while (i < hits.length && hits[i] === native) i++;
+      const run: PdfRun = { page: pageIndex, start: native, end: native + 1, offset: at };
+      if (i - at > 1) run.expandedLength = i - at;
+      else {
+        while (i < hits.length && hits[i] === run.end && hits[i + 1] !== hits[i]) {
+          i++;
+          run.end++;
+        }
+      }
+      result.push(run);
+    }
+    return result;
+  }
+  return { transform, align };
+}
+
+// Align the complete printed line before removing an inline citation. Both
+// sides of the marker can then retain their verified offsets on that line.
+export function spokenFragment(pieces: TextPiece[], alignment: SdtAlignment) {
+  const aligned = alignment.align(pieces);
+  if (!pieces.some(p => p.omit)) return { text: pieces.map(p => p.text).join(''), runs: aligned };
+  let text = '', at = 0, index = 0;
+  const runs: PdfRun[] = [];
+  for (const piece of pieces) {
+    const end = at + piece.text.length;
+    if (!piece.omit) {
+      while (index < aligned.length) {
+        const run = aligned[index];
+        if (run.offset >= end) break;
+        const runEnd = run.offset + (run.expandedLength ?? run.end - run.start);
+        const left = Math.max(at, run.offset), right = Math.min(end, runEnd);
+        if (left < right) runs.push({
+          ...run, start: run.expandedLength ? run.start : run.start + left - run.offset,
+          end: run.expandedLength ? run.end : run.start + right - run.offset,
+          offset: text.length + left - at, expandedLength: run.expandedLength ? right - left : undefined,
+        });
+        if (runEnd > end) break;
+        index++;
+      }
+      text += piece.text;
+    }
+    at = end;
+  }
+  return { text, runs };
+}
