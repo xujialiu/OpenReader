@@ -17,7 +17,7 @@ const shell = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
 const playback = vi.hoisted(() => ({ report: null as null | ((playing: boolean, buffering: boolean) => void) }));
 const readingProgress = vi.hoisted(() => ({ value: null as number | null }));
 const disk = vi.hoisted(() => ({ files: new Map<string, string>(), folders: new Set<string>(), cover: vi.fn() }));
-const files = vi.hoisted(() => ({ forgetPdf: vi.fn(), remove: vi.fn(), documentFile: vi.fn((id: string) => ({ exists: true, uri: 'file:///' + id })) }));
+const files = vi.hoisted(() => ({ forgetExtraction: vi.fn(), remove: vi.fn(), documentFile: vi.fn((id: string) => ({ exists: true, uri: 'file:///' + id })) }));
 const sweeping = vi.hoisted(() => ({ enabled: false, refuse: false }));
 const insets = vi.hoisted(() => ({ top: 0, bottom: 0, left: 0, right: 0 }));
 const hosts = vi.hoisted(() => async (...names: string[]) => {
@@ -47,7 +47,10 @@ vi.mock('../../src/app/controls', async importOriginal => ({
 }));
 vi.mock('../../src/app/document-progress', () => ({ useReadingPercentage: () => readingProgress.value }));
 vi.mock('expo-file-system', async () => (await import('./cover-files')).fileSystem(disk));
-vi.mock('expo', () => ({ requireNativeModule: () => ({ cover: disk.cover }) }));
+vi.mock('expo', () => ({
+  requireNativeModule: () => ({ cover: disk.cover, forgetExtraction: files.forgetExtraction }),
+  requireOptionalNativeModule: () => null,
+}));
 vi.mock('../../src/app/epub-publication', () => ({ discardEpubPublication: vi.fn() }));
 vi.mock('../../src/app/document', () => ({
   pickDocument: vi.fn(),
@@ -55,7 +58,6 @@ vi.mock('../../src/app/document', () => ({
 }));
 vi.mock('../../src/app/import-document', () => ({ importDocument: vi.fn() }));
 vi.mock('../../src/app/library', () => ({ documentFile: files.documentFile }));
-vi.mock('/src/app/pdf', () => ({ forgetPdf: files.forgetPdf }));
 vi.mock('../../src/app/drawer', async () => {
   const { createElement: element } = await import('react');
   return { ...await hosts('DrawerScroll', 'DrawerRow', 'DrawerRowText', 'DrawerFooter', 'DrawerChevron'),
@@ -536,6 +538,7 @@ it('shows a PDF as present and forgets its layout on deletion without touching E
   entries = [{ ...entries[0], format: 'pdf' }];
   const { id } = entries[0];
   files.documentFile.mockClear();
+  files.remove.mockImplementationOnce((id: string) => { entries = entries.filter(entry => entry.id !== id); });
   vi.mocked(discardEpubPublication).mockClear();
   const page = await open(null);
   try {
@@ -547,7 +550,7 @@ it('shows a PDF as present and forgets its layout on deletion without touching E
     await act(async () => page.nodes('ReaderActions')[0].props.onDelete());
     const buttons = vi.mocked(Alert.alert).mock.lastCall![2]!;
     await act(async () => buttons.find((button) => button.text === 'Delete')!.onPress!());
-    await vi.waitFor(() => expect(files.forgetPdf).toHaveBeenCalledExactlyOnceWith(id));
+    await vi.waitFor(() => expect(files.forgetExtraction).toHaveBeenCalledExactlyOnceWith(id));
     expect(files.remove).toHaveBeenCalledWith(id);
     expect(discardEpubPublication).not.toHaveBeenCalled();
   } finally { await page.close(); }

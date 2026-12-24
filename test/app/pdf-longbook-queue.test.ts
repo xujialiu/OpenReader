@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { asDocumentId, createLocator, readingPositionAt, type DocumentId } from '../../src/core/document';
 import { buildPdfLayout } from '../../src/core/document/pdf-layout';
 import { useReadingPercentage } from '../../src/app/document-progress';
-import { forgetPdf, loadPdf } from '../../src/app/pdf';
+import { forgetPdf, loadPdf, prepareImportedPdf } from '../../src/app/pdf';
 import PdfView from '../../src/app/pdf-view';
 import { readPdfPlan } from '../../src/offline/pdf-plan';
 import { PdfReader } from '../../src/renderer/pdf-reader';
@@ -109,6 +109,63 @@ it('lets Download take a waiting book immediately and shares the work with its r
   expect(calls()).toEqual([a, c, b]);
   expect(first.value()).toBe('50');
   expect(other.value()).toBe('50');
+});
+
+it('takes a waiting import straight to Reading while the other imports only warm their native sources', async () => {
+  const finish = delayFirst();
+  const first = prepareImportedPdf(a);
+  const next = prepareImportedPdf(b);
+  const wanted = prepareImportedPdf(c);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(calls()).toEqual([a]);
+  await mount(c, true);
+  await wanted;
+  expect(calls()).toEqual([a, c]);
+  expect(buildPdfLayout).toHaveBeenCalledOnce();
+  await finish();
+  await first;
+  await vi.advanceTimersByTimeAsync(0);
+  await next;
+  expect(calls()).toEqual([a, c, b]);
+  expect(buildPdfLayout).toHaveBeenCalledOnce();
+  await loadPdf(c);
+  expect(calls()).toEqual([a, c, b]);
+});
+
+it('finishes native preparation without a layout when a concurrent Reading leaves', async () => {
+  const finish = delayFirst();
+  const prepared = prepareImportedPdf(a);
+  const reading = await mount(a, true);
+  await reading.leave();
+  await finish();
+  await prepared;
+  expect(calls()).toEqual([a]);
+  expect(buildPdfLayout).not.toHaveBeenCalled();
+});
+
+it('drops a removed import before idle without opening its file', async () => {
+  const prepared = prepareImportedPdf(a);
+  await forgetPdf(a);
+  await expect(prepared).rejects.toThrow('cancelled');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(calls()).toEqual([]);
+});
+
+it('keeps queued imports behind a Download while PDFKit drains a deleted import', async () => {
+  const finish = delayFirst();
+  const deleted = prepareImportedPdf(a);
+  const next = prepareImportedPdf(b);
+  await vi.advanceTimersByTimeAsync(0);
+  await forgetPdf(a);
+  await vi.advanceTimersByTimeAsync(0);
+  await readPdfPlan(c);
+  expect(calls()).toEqual([a, c]);
+  const cancelled = expect(deleted).rejects.toThrow('cancelled');
+  await finish();
+  await cancelled;
+  await vi.advanceTimersByTimeAsync(0);
+  await next;
+  expect(calls()).toEqual([a, c, b]);
 });
 
 it('keeps an extraction needed by a foreground consumer after a Library row goes away', async () => {

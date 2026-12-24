@@ -10,6 +10,7 @@ import { debugLog, shortId } from '../debug/debug-log';
 import { documentFile } from './library';
 import { nativePdf } from './pdf-native';
 import { pdfReadingPercentage } from './pdf-progress';
+import type { Library } from './use-library';
 
 export async function inspectPdf(uri: string): Promise<DocumentId> {
   const id = asDocumentId(await nativePdf().inspect(uri));
@@ -21,7 +22,8 @@ export async function inspectPdf(uri: string): Promise<DocumentId> {
 // after completion so visiting a Library never pins all of its text in memory.
 interface Extraction {
   start(): void;
-  work: Promise<PdfLayout>;
+  work: Promise<PdfLayout | null>;
+  imported: boolean;
   foreground: boolean;
   view?: AbortSignal;
   consumers: Set<AbortSignal | undefined>;
@@ -30,50 +32,77 @@ interface Extraction {
 const pending = new Map<DocumentId, Extraction>();
 let last: { id: DocumentId; layout: PdfLayout; view?: AbortSignal } | undefined;
 
-// PDFKit runs extraction on a serial queue. Submit just one Library check
-// at a time so a Reader or Download can go next, even for a waiting row.
+// Keep speculative requests in JS until the native queue is free. A Reader
+// or Download can then go next, even when many files were just imported.
 const waiting = new Set<Extraction>();
-let checking: Extraction | undefined;
+const running = new Set<Extraction>();
+let idleScheduled = false;
+
+function start(job: Extraction) {
+  waiting.delete(job);
+  running.add(job);
+  job.start();
+}
 
 function advance() {
-  if (checking) return;
-  checking = waiting.values().next().value;
-  if (checking) {
-    waiting.delete(checking);
-    checking.start();
+  if (running.size || !waiting.size) return;
+  for (const job of waiting) {
+    if (job.consumers.size) {
+      start(job); // A visible Library row needs its Reading Progress.
+      return;
+    }
   }
+  if (idleScheduled) return;
+  idleScheduled = true;
+  const whenIdle = () => {
+    idleScheduled = false;
+    const next = waiting.values().next().value;
+    if (!running.size && next) start(next);
+  };
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(whenIdle);
+  else setTimeout(whenIdle, 0);
 }
 
-function release(job: Extraction) {
-  if (waiting.delete(job)) job.start(); // Settle a cancelled row without opening the file.
-  if (checking === job) {
-    checking = undefined;
-    advance();
-  }
-}
-
-function extraction(id: DocumentId): Extraction {
+function requestExtraction(id: DocumentId): Extraction {
+  const existing = pending.get(id);
+  if (existing) return existing;
   let start!: () => void;
   const ready = new Promise<void>(resolve => { start = resolve; });
   const consumers = new Set<AbortSignal | undefined>();
-  function requireConsumer() {
-    if (pending.get(id) !== job || !consumers.size) throw new Error('PDF load cancelled.');
+  function requireRequest() {
+    if (pending.get(id) !== job || (!job.imported && !consumers.size)) throw new Error('PDF load cancelled.');
   }
   const work = ready.then(async () => {
-    requireConsumer();
-    const json = await nativePdf().extractCached(documentFile(id, 'pdf').uri, id);
-    requireConsumer();
-    const layout = buildPdfLayout(JSON.parse(json) as PdfSource);
-    publishPdfBlocks(layout.blocks);
-    // Checking a different Library row should not evict the book in use.
-    if (job.foreground || !last?.view || last.view.aborted) last = { id, layout, view: job.view };
-    return layout;
-  }).finally(() => {
-    if (pending.get(id) === job) pending.delete(id);
-    release(job);
+    try {
+      requireRequest();
+      const json = await nativePdf().extractCached(documentFile(id, 'pdf').uri, id);
+      requireRequest();
+      // extractCached has already attempted to save the source. Leave it
+      // unparsed unless a row, Reading or Download is waiting for a layout.
+      if (!consumers.size) return null;
+      const layout = buildPdfLayout(JSON.parse(json) as PdfSource);
+      publishPdfBlocks(layout.blocks);
+      // Checking a different Library row should not evict the book in use.
+      if (job.foreground || !last?.view || last.view.aborted) last = { id, layout, view: job.view };
+      return layout;
+    } finally {
+      if (pending.get(id) === job) pending.delete(id);
+      running.delete(job);
+      advance();
+    }
   });
-  const job: Extraction = { start, work, consumers, foreground: false };
+  const job: Extraction = { start, work, consumers, foreground: false, imported: false };
+  pending.set(id, job);
+  waiting.add(job);
   return job;
+}
+
+export async function prepareImportedPdf(id: DocumentId): Promise<void> {
+  if (last?.id === id) return;
+  const job = requestExtraction(id);
+  job.imported = true;
+  advance();
+  await job.work;
 }
 
 export function loadPdf(id: DocumentId, { signal, progress = false }: {
@@ -88,11 +117,7 @@ export function loadPdf(id: DocumentId, { signal, progress = false }: {
     if (!progress && signal) last.view = signal;
     return Promise.resolve(last.layout);
   }
-  const job = pending.get(id) ?? extraction(id);
-  if (!pending.has(id)) {
-    pending.set(id, job);
-    waiting.add(job);
-  }
+  const job = requestExtraction(id);
   // A Download has no view lifetime. It keeps a shared request alive
   // even after all of the attached views have gone away.
   if (!progress) {
@@ -103,15 +128,18 @@ export function loadPdf(id: DocumentId, { signal, progress = false }: {
   if (signal) {
     const cancel = () => {
       job.consumers.delete(signal);
-      if (!job.consumers.size && waiting.delete(job)) job.start();
+      if (!job.consumers.size && !job.imported && waiting.delete(job)) job.start();
     };
     signal.addEventListener('abort', cancel, { once: true });
     const clear = () => signal.removeEventListener('abort', cancel);
     void job.work.then(clear, clear);
   }
-  if (!progress && waiting.delete(job)) job.start();
+  if (!progress && waiting.has(job)) start(job);
   advance();
-  return job.work;
+  return job.work.then(layout => {
+    if (!layout) throw new Error('PDF load cancelled.');
+    return layout;
+  });
 }
 
 // A move or rename preserves the position object. A new sentence or Sync
@@ -162,16 +190,35 @@ export function openPdfPageWriter(id: DocumentId) {
   };
 }
 
-export function forgetPdf(id: DocumentId) {
+export async function forgetPdf(id: DocumentId) {
   pageWriters.delete(id);
   percentages.delete(id);
   const job = pending.get(id);
   pending.delete(id);
-  if (job) release(job);
+  if (job) {
+    if (waiting.delete(job)) job.start(); // Settle without opening the deleted file.
+    // Removing a running import cannot cancel PDFKit. Keep further imports
+    // behind it in JS so a foreground request can still go next.
+    if (!job.imported) running.delete(job);
+    advance();
+  }
   if (last?.id === id) last = undefined;
   const file = localPage(id);
   try { if (file.exists) file.delete(); } catch { /* Best-effort removal of view state. */ }
   return nativePdf().forgetExtraction(id);
+}
+
+export async function removeLibraryPdf(library: Library, id: DocumentId) {
+  if (!library.current(id)) return;
+  try {
+    library.remove(id);
+  } catch (error) {
+    // Removing highlights or the original can fail after the catalogue commits.
+    // Revoke the job immediately and let the caller report that cleanup error.
+    if (!library.current(id)) void forgetPdf(id).catch(() => {});
+    throw error;
+  }
+  return forgetPdf(id);
 }
 
 export async function exportPdf(uri: string, destination: string, marks: readonly SavedHighlight[]) {

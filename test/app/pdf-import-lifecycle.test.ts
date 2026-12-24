@@ -4,7 +4,7 @@ import { File } from 'expo-file-system';
 import { strToU8, zipSync } from 'fflate';
 import { createElement, useEffect } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { reportCover, scanCover, slideCover } from './cover-files';
 import { installNowPlayingDouble } from '../now-playing/native-double';
 
@@ -15,15 +15,18 @@ import { useDocumentCover } from '../../src/app/document-cover';
 import { openDocument, type OpenDocument } from '../../src/app/document';
 import { importDocument } from '../../src/app/import-document';
 import { documentFile, readLibrary } from '../../src/app/library';
+import { forgetPdf, loadPdf, removeLibraryPdf } from '../../src/app/pdf';
 import { useLibrary, type Library } from '../../src/app/use-library';
+import { readPdfPlan } from '../../src/offline/pdf-plan';
 
 // Only native calls and files are doubled. The folder, display names,
 // Library, import and duplicate paths use their production stores.
 const disk = vi.hoisted(() => ({
   files: new Map<string, string>(), folders: new Set<string>(), inspect: vi.fn(), cover: vi.fn(), refuse: '', unreadable: '',
+  alert: vi.fn(), extractCached: vi.fn(), forgetExtraction: vi.fn(),
 }));
-vi.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
-vi.mock('expo', () => ({ requireNativeModule: () => ({ inspect: disk.inspect, cover: disk.cover }) }));
+vi.mock('react-native', () => ({ Platform: { OS: 'ios' }, Alert: { alert: disk.alert } }));
+vi.mock('expo', () => ({ requireNativeModule: () => disk }));
 vi.mock('../../src/app/epub-publication', () => ({ prepareEpubPublication: vi.fn() }));
 vi.mock('expo-file-system', async () => (await import('./cover-files')).fileSystem(disk));
 vi.mock('../../modules/open-reader-offline', () => ({
@@ -101,6 +104,143 @@ beforeEach(async () => {
 afterEach(async () => {
   await act(async () => { tree.unmount(); player?.unmount(); player = undefined; });
   expect([...disk.files.keys(), ...disk.folders].filter(path => path.includes('/.import-'))).toEqual([]);
+});
+
+describe('preparing an imported PDF (#741)', () => {
+  const idle = vi.fn<(start: () => void) => void>();
+  const text = 'The rain fell.';
+  const source = JSON.stringify({ outline: [], pages: [{ label: '1', text, width: 320, height: 480,
+    lines: [{ start: 0, end: text.length, x: 30, y: 100, width: 80, height: 12 }] }] });
+
+  beforeEach(() => {
+    vi.stubGlobal('requestIdleCallback', idle.mockReset());
+    disk.extractCached.mockReset().mockResolvedValue(source);
+    disk.forgetExtraction.mockReset().mockResolvedValue(undefined);
+    disk.alert.mockReset();
+  });
+  afterEach(async () => {
+    disk.forgetExtraction.mockReset().mockResolvedValue(undefined);
+    await forgetPdf(id);
+    idle.mock.lastCall?.[0]();
+    vi.unstubAllGlobals();
+  });
+  const importPaper = (file = fixture('Files/Paper.pdf'), open = vi.fn()) =>
+    act(async () => { await importDocument(library, file, { move: false }, open); });
+  const runIdle = () => act(async () => { idle.mock.lastCall![0](); });
+
+  it('starts on the saved original before a tap and joins Reading and Download to that single extraction', async () => {
+    let finish!: (json: string) => void;
+    disk.extractCached.mockReturnValueOnce(new Promise<string>(resolve => { finish = resolve; }));
+    const open = vi.fn();
+    await importPaper(fixture('Files/Paper.pdf'), open);
+    expect(library.current(id)?.title).toBe('Paper');
+    expect(open).not.toHaveBeenCalled();
+    expect(disk.extractCached).not.toHaveBeenCalled();
+    await runIdle();
+    expect(disk.extractCached).toHaveBeenCalledExactlyOnceWith(documentFile(id, 'pdf').uri, id);
+    const reading = loadPdf(id, { signal: new AbortController().signal });
+    const download = readPdfPlan(id);
+    await vi.dynamicImportSettled();
+    finish(source);
+    expect((await reading).blocks).toHaveLength(1);
+    expect((await download).chapters[0].texts).toEqual([text]);
+    expect(disk.extractCached).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the registered PDF available for a Download retry when idle extraction fails', async () => {
+    disk.extractCached.mockRejectedValueOnce(new Error('Source temporarily unavailable'));
+    await importPaper();
+    await runIdle();
+    expect(disk.extractCached).toHaveBeenCalledTimes(1);
+    expect(library.current(id)?.title).toBe('Paper');
+    expect((await readPdfPlan(id)).chapters[0].texts).toEqual([text]);
+    expect(disk.extractCached).toHaveBeenCalledTimes(2);
+  });
+
+  it('leaves both duplicate choices, cancelled Keep Both and a refused registration out of the queue', async () => {
+    await act(async () => { await library.add(fixture('Files/Paper.pdf'), { move: false }); });
+    const open = vi.fn();
+    const choose = (index: number) => disk.alert.mockImplementationOnce((_title, _message, buttons) => buttons[index].onPress());
+    choose(0);
+    await importPaper(fixture('Files/Renamed.pdf'), open);
+    expect(open).not.toHaveBeenCalled();
+    choose(1);
+    await importPaper(fixture('Files/Renamed.pdf'), open);
+    expect(open).toHaveBeenCalledExactlyOnceWith(id);
+    choose(0);
+    await importPaper(fixture('Other/Paper.pdf', bytes + 'New edition'));
+    disk.refuse = 'library.json';
+    await act(async () => {
+      await expect(importDocument(library, fixture('Other/Separate.pdf', bytes + 'Separate'), { move: false }, open))
+        .rejects.toThrow('Refused');
+    });
+    expect(readLibrary().entries.map(entry => entry.id)).toEqual([id]);
+    expect(idle).not.toHaveBeenCalled();
+    expect(disk.extractCached).not.toHaveBeenCalled();
+  });
+
+  it('preserves the active extraction when the catalogue refuses deletion', async () => {
+    let finish!: (json: string) => void;
+    disk.extractCached.mockReturnValueOnce(new Promise<string>(resolve => { finish = resolve; }));
+    await importPaper();
+    await runIdle();
+    disk.refuse = 'library.json';
+    await act(async () => {
+      await expect(removeLibraryPdf(library, id)).rejects.toThrow('Refused');
+    });
+    expect(readLibrary().entries.map(entry => entry.id)).toEqual([id]);
+    expect(disk.forgetExtraction).not.toHaveBeenCalled();
+    const reading = loadPdf(id);
+    finish(source);
+    expect((await reading).source.pages[0].text).toBe(text);
+    expect(disk.extractCached).toHaveBeenCalledOnce();
+  });
+
+  it('reports a native cleanup failure after a successful removal and skips a second delete', async () => {
+    await importPaper();
+    const error = new Error('Native cleanup failed');
+    disk.forgetExtraction.mockRejectedValueOnce(error);
+    await act(async () => { await expect(removeLibraryPdf(library, id)).rejects.toBe(error); });
+    expect(library.current(id)).toBeNull();
+    await removeLibraryPdf(library, id);
+    await runIdle();
+    expect(disk.forgetExtraction).toHaveBeenCalledExactlyOnceWith(id);
+    expect(disk.extractCached).not.toHaveBeenCalled();
+  });
+
+  it.each(['success', 'Saved Highlights', 'original'])('invalidates once after committed removal with %s and isolates the reimport', async outcome => {
+    let finishOld!: (json: string) => void;
+    disk.extractCached.mockReturnValueOnce(new Promise<string>(resolve => { finishOld = resolve; }));
+    await importPaper();
+    await runIdle();
+    const old = loadPdf(id);
+    const cleanupError = new Error(outcome);
+    const refuse = () => { throw cleanupError; };
+    const fault = outcome === 'original' ? vi.spyOn(File.prototype, 'delete').mockImplementationOnce(refuse)
+      : outcome === 'Saved Highlights' ? vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementationOnce(refuse) : null;
+    let failNativeCleanup: ((error: Error) => void) | undefined;
+    try {
+      await act(async () => {
+        if (fault) {
+          disk.forgetExtraction.mockImplementationOnce(() => new Promise<void>((_, reject) => { failNativeCleanup = reject; }));
+          await expect(removeLibraryPdf(library, id)).rejects.toBe(cleanupError);
+        } else await removeLibraryPdf(library, id);
+      });
+    } finally { fault?.mockRestore(); }
+    expect(readLibrary().entries).toEqual([]);
+    await importPaper();
+    // Immediate Reading takes the reimport before its idle callback.
+    const reading = loadPdf(id);
+    finishOld(source);
+    failNativeCleanup?.(new Error('Native cleanup failed'));
+    await expect(old).rejects.toThrow('cancelled');
+    const fresh = await reading;
+    await runIdle();
+    expect(disk.forgetExtraction).toHaveBeenCalledExactlyOnceWith(id);
+    expect(await loadPdf(id)).toBe(fresh);
+    expect(fresh.source.pages[0].text).toBe(text);
+    expect(disk.extractCached).toHaveBeenCalledTimes(2);
+  });
 });
 
 it.each([true, false])('keeps the inspected bytes through Keep Both with move=%s (#678)', async move => {
