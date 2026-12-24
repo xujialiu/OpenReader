@@ -137,6 +137,14 @@ if CommandLine.arguments.count > 2 {
     expect(edits('Anefficientroute')).toEqual([{ at: 2, text: ' ' }, { at: 11, text: ' ' }]);
   });
 
+  it('puts measured punctuation spaces after a comma or stop and before an opening quote (#741)', () => {
+    const courier = '<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>';
+    writePage('BT /F 12 Tf 40 600 Td (1,2\\2263.Aa bc\\223D q\\223E Az\\223 x.AT 5,9\\226N) Tj ET', fonts, courier);
+    const p = extract().pages[0];
+    expect(p.text).toBe('1,2–3.Aa bc“D q“E Az“ x.AT 5,9–N');
+    expect(p.insertions).toEqual([2, 6, 11, 15].map(at => ({ at, text: ' ' })));
+  });
+
   it('measures short words across separately drawn spaces and relative moves (#647)', () => {
     const font = '<< /Type /Font /Subtype /Type1 /BaseFont /Courier /FirstChar 32 /LastChar 122 ' +
       '/Encoding << /Differences [32 /m] >> /Widths [' + '500 '.repeat(91) + '] >>';
