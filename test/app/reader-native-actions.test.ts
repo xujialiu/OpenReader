@@ -6,7 +6,7 @@ import { ReaderScreen } from '../../src/app/reader-screen';
 
 const held = vi.hoisted(() => ({ current: { id: 'book', chrome: true, opened: true, samplePage: vi.fn() }, show: vi.fn(), left: vi.fn(), setBarHeight: vi.fn(), landscapeEdge: null as 'left' | 'right' | null, setLandscapeEdge: vi.fn(), showVoice: vi.fn() }));
 const theme = vi.hoisted(() => ({ colors: { background: '#111114' } }));
-vi.mock('@react-navigation/native', () => ({ useTheme: () => theme }));
+vi.mock('@react-navigation/native', () => ({ useIsFocused: () => true, useTheme: () => theme }));
 vi.mock('../../modules/open-reader-window', () => ({ WindowTraitsObserver: 'WindowTraitsObserver' }));
 vi.mock('react-native', () => ({ StyleSheet: { create: (styles: unknown) => styles }, Text: 'Text', View: 'View' }));
 vi.mock('@react-navigation/elements', () => ({ useHeaderHeight: () => 82 }));

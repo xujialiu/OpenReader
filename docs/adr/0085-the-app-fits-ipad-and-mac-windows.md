@@ -9,6 +9,14 @@ The owner approved a trial implementation of iPad support and a resizable
 Apple-silicon Mac window, with the existing navigation and one Reading.
 Dimensions are provisional, not measurements of an ideal layout.
 
+## Reading in landscape on an ordinary iPhone (#748)
+
+The observer in the Reader’s own window reports navigation focus to the scene. The application delegate on iOS 17–26, the scene delegate on iOS 27 and the phone root controller consult the same orientation policy. A focused Reader admits portrait and both landscape sides. Leaving it restores the ordinary phone’s portrait mask. A scene with positive Duo hinge evidence uses the Duo policy across routes. iPad and Mac use the configured orientations.
+
+The scene’s effective interface orientation identifies the phone’s original top edge, including a direct turn between landscape sides with identical window dimensions. The Reader draws its two-line title along that edge and places independently upright Back and More actions buttons at its ends. The page reserves the side width across collapse and expansion to keep the Document’s scale and line breaks stable. The covered and reserved top-bar heights are both zero in this arrangement.
+
+The expanded Player takes the available width between the safe edges and the title rail. It spends inter-button spacing before splitting into two rows. The Voice picker has one owner across both orientations. More actions dismisses before the existing Voice drawer opens, so dismissing Voice returns directly to the Document.
+
 ## The same iOS app, one scene
 
 `app.config.ts` sets `supportsTablet: true` and `requireFullScreen: false`.

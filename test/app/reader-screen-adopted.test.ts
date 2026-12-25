@@ -26,7 +26,7 @@ interface Seen {
   adopted: { at: number; position: ReadingPosition } | null;
 }
 
-vi.mock('@react-navigation/native', () => ({ useTheme: () => ({ colors: { background: '#fff' } }) }));
+vi.mock('@react-navigation/native', () => ({ useIsFocused: () => true, useTheme: () => ({ colors: { background: '#fff' } }) }));
 vi.mock('../../modules/open-reader-window', () => ({ WindowTraitsObserver: () => null }));
 const seen = vi.hoisted(() => [] as Seen[]);
 /** Each open waits here until the test lets it finish, as reading a 34 MB file does. */

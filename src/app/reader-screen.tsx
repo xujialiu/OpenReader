@@ -28,13 +28,13 @@
  */
 
 import { useHeaderHeight } from '@react-navigation/elements';
-import { useTheme } from '@react-navigation/native';
+import { useIsFocused, useTheme } from '@react-navigation/native';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { type LayoutChangeEvent, type NativeSyntheticEvent, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PortalHost } from 'react-native-teleport';
 
-import { type VerticalBarEdge, WindowTraitsObserver } from '../../modules/open-reader-window';
+import { type WindowTraits, WindowTraitsObserver } from '../../modules/open-reader-window';
 import { DEBUG_MODE } from '../debug/mode';
 import { AppearanceSheet } from './appearance-sheet';
 import { HeaderButton, INK, Note } from './controls';
@@ -51,6 +51,7 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
   const { id } = route.params;
   const { settings, setSettings, library } = useShell();
   const { colors } = useTheme();
+  const focused = useIsFocused();
   const reading = useHeldReading();
   const entry = useMemo(() => library.entries.find((one) => one.id === id) ?? null, [library.entries, id]);
   const [appearance, setAppearance] = useState(false);
@@ -65,9 +66,7 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
   const [verticalBar, setVerticalBar] = useState(false);
   const [titleHeight, setTitleHeight] = useState(0);
   const { landscapeEdge, setLandscapeEdge } = reading;
-  const observeVerticalBar = useCallback((event: NativeSyntheticEvent<{
-    edge: VerticalBarEdge; phoneLandscapeEdge?: 'left' | 'right' | null;
-  }>) => {
+  const observeVerticalBar = useCallback((event: NativeSyntheticEvent<WindowTraits>) => {
     setVerticalBar(event.nativeEvent.edge !== 'none');
     setLandscapeEdge(event.nativeEvent.phoneLandscapeEdge ?? null);
   }, [setLandscapeEdge]);
@@ -174,7 +173,7 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
     <View style={[styles.screen, { paddingTop: insets.top }]}>
       {/* Where the page is moved to while this screen shows it (`reading-host.tsx`). */}
       <PortalHost name={readerSlot(id)} style={styles.slot} />
-      <WindowTraitsObserver style={styles.traitObserver} pointerEvents="none" onVerticalBarChange={observeVerticalBar} />
+      <WindowTraitsObserver readerFocused={focused} style={styles.traitObserver} pointerEvents="none" onVerticalBarChange={observeVerticalBar} />
       {verticalBar && !landscapeEdge ? (
         <View testID="ReaderTitleOverlay" pointerEvents="none" onLayout={measureTitle}
           accessibilityElementsHidden={!chrome}
