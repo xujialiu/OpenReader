@@ -954,3 +954,9 @@ The probe taps the row and turns the phone landscape right. It drags from the le
 ## Navigate to Settings while the phone stays sideways
 
 Stage Library and run `bash test/manual-test/kit/run-probe.sh PhoneSidewaysNavigationProbe SIMULATOR_UDID OUTPUT_DIR`. The probe turns the device landscape right, taps Settings, checks for General, taps Back and checks for the Library settings button again. Inspect all three attachments, and check the orientation events between the taps for an unexpected portrait transition. It leaves the device sideways for a separate cold launch check. It does not launch the app or test startup.
+
+## Scroll between the floating Reader buttons
+
+Stage an expanded, paused Document with several screens of scrollable content and no setup notice. Use Night Sky R639 in dark appearance for the white PDF edge check, then a reflowable Document. Run `bash test/manual-test/kit/run-probe.sh PhoneReaderGapProbe SIMULATOR_UDID OUTPUT_DIR` for each. The probe leaves the phone landscape left. It scrolls up first to make room for a downward drag from the screen midpoint at the measured button center height.
+
+Compare the before-gap and after-gap attachments. Require the page landmarks to move down under stationary controls, with no system sheet. A green test alone only proves gesture dispatch and Reader controls. Check hidden-left and hidden-right against the expanded captures for the same page origin. Read the top row between the buttons in display orientation, applying the PNG orientation metadata. For EPUB, use `kit/probes/duo-viewport.js` and `kit/probes/renderer-state.js` with the harness to compare the scroll container height to the landscape window height.
