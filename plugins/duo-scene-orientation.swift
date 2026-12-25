@@ -1,11 +1,15 @@
+import OpenReaderWindow
+
 // App-owned extension of Expo's generated scene, not a second scene lifecycle.
-class SceneDelegate: ExpoAppSceneDelegate {
-#if canImport(UIKit, _version: 9127.0.85)
+class SceneDelegate: ExpoAppSceneDelegate, ReaderWindowScene {
+  private weak var focusedReader: (any ReaderWindowObserver)?
   // A nullable hinge update is not a hardware classification. Keep positive
   // evidence for this scene session even during a transient hierarchy change.
   private var hingeSession: String?
+#if canImport(UIKit, _version: 9127.0.85)
   private weak var observedWindow: UIWindow?
   private var hingeObservation: (any UIInteraction)?
+#endif
 
   override func scene(
     _ scene: UIScene,
@@ -13,30 +17,35 @@ class SceneDelegate: ExpoAppSceneDelegate {
     options connectionOptions: UIScene.ConnectionOptions
   ) {
     super.scene(scene, willConnectTo: session, options: connectionOptions)
-    if #available(iOS 27.1, *), let windowScene = scene as? UIWindowScene {
-      observeHinge(in: windowScene)
-    }
+    guard let windowScene = scene as? UIWindowScene, phonePolicy(for: windowScene) != nil else { return }
+    installPhoneRoot(in: windowScene)
+#if canImport(UIKit, _version: 9127.0.85)
+    if #available(iOS 27.1, *) { observeHinge(in: windowScene) }
+#endif
   }
 
   override func sceneDidBecomeActive(_ scene: UIScene) {
     super.sceneDidBecomeActive(scene)
-    if #available(iOS 27.1, *), let windowScene = scene as? UIWindowScene {
-      observeHinge(in: windowScene)
-      if hingeSession == windowScene.session.persistentIdentifier {
-        refreshOrientations(in: windowScene)
-      }
-    }
+    guard let windowScene = scene as? UIWindowScene, phonePolicy(for: windowScene) != nil else { return }
+    installPhoneRoot(in: windowScene)
+#if canImport(UIKit, _version: 9127.0.85)
+    if #available(iOS 27.1, *) { observeHinge(in: windowScene) }
+#endif
+    refreshOrientations(in: windowScene)
+    focusedReader?.publishWindowTraits()
   }
 
   override func sceneDidDisconnect(_ scene: UIScene) {
+    focusedReader = nil
+#if canImport(UIKit, _version: 9127.0.85)
     if let observation = hingeObservation { observedWindow?.removeInteraction(observation) }
     hingeObservation = nil
     observedWindow = nil
-    // A reconnect of the same scene retains positive evidence; another scene
-    // cannot use it because the supported-mask query compares session ids.
+#endif
     super.sceneDidDisconnect(scene)
   }
 
+#if canImport(UIKit, _version: 9127.0.85)
   @available(iOS 27.1, *)
   private func observeHinge(in scene: UIWindowScene) {
     guard scene.traitCollection.userInterfaceIdiom == .phone,
@@ -54,41 +63,71 @@ class SceneDelegate: ExpoAppSceneDelegate {
       NSLog("[OpenReader orientation] positive hinge evidence for the phone scene")
 #endif
       self.refreshOrientations(in: scene)
+      self.focusedReader?.publishWindowTraits()
     }
     hingeObservation = observation
     window.addInteraction(observation)
   }
+#endif
 
-  @available(iOS 27.0, *)
-  func supportedInterfaceOrientations(for windowScene: UIWindowScene) -> UIInterfaceOrientationMask {
-    duoInterfaceOrientations(for: windowScene) ?? configuredOrientations()
+  func phonePolicy(for scene: UIWindowScene) -> ReaderPhonePolicy? {
+    ReaderPhonePolicy(idiom: scene.traitCollection.userInterfaceIdiom,
+      isIOSAppOnMac: ProcessInfo.processInfo.isiOSAppOnMac,
+      hasHinge: hingeSession == scene.session.persistentIdentifier, readerFocused: focusedReader != nil)
   }
 
-  // Positive evidence belongs to this phone scene, not to API availability.
-  func duoInterfaceOrientations(for windowScene: UIWindowScene) -> UIInterfaceOrientationMask? {
-    let fallback = configuredOrientations()
-    guard windowScene.traitCollection.userInterfaceIdiom == .phone,
-      hingeSession == windowScene.session.persistentIdentifier else { return nil }
-    return fallback.union(.landscape)
-  }
-
-  @available(iOS 27.1, *)
-  private func refreshOrientations(in scene: UIWindowScene) {
-    guard duoInterfaceOrientations(for: scene) != nil,
-      let window, window.windowScene === scene,
-      let content = window.rootViewController else { return }
-    // UIKit also queries the root controller, whose default still reports the
-    // portrait plist mask. Keep Expo's existing controller/React view intact
-    // as a child; only the confirmed Duo gets this native policy container.
-    if !(content is DuoOrientationContainer) {
-      window.rootViewController = DuoOrientationContainer(content: content) { [weak self, weak scene, weak content] in
-        guard let self, let scene else { return content?.supportedInterfaceOrientations ?? .portrait }
-        return self.supportedInterfaceOrientations(for: scene)
-      }
+  func setReaderFocused(_ focused: Bool, observer: any ReaderWindowObserver) {
+    guard let scene = window?.windowScene, let previous = phonePolicy(for: scene) else { return }
+    if focused {
+      focusedReader = observer
+    } else if focusedReader === observer {
+      focusedReader = nil
     }
-    window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+    if previous != phonePolicy(for: scene) { refreshOrientations(in: scene) }
+  }
+
+  // iOS 27 queries the scene. Earlier UIKit asks AppDelegate for this window.
+  @available(iOS 27.0, *)
+  @objc(supportedInterfaceOrientationsForWindowScene:)
+  func supportedInterfaceOrientations(for windowScene: UIWindowScene) -> UIInterfaceOrientationMask {
+    phonePolicy(for: windowScene)?.orientations ?? configuredOrientations()
+  }
+
+  // UIKit delivers a 180-degree rotation here even when view dimensions stay equal.
+  func windowScene(_ windowScene: UIWindowScene, didUpdate previousCoordinateSpace: UICoordinateSpace,
+                   interfaceOrientation previousInterfaceOrientation: UIInterfaceOrientation,
+                   traitCollection previousTraitCollection: UITraitCollection) {
+    focusedReader?.publishWindowTraits()
+  }
+
+  @available(iOS 26.0, *)
+  func windowScene(_ windowScene: UIWindowScene, didUpdateEffectiveGeometry previousEffectiveGeometry: UIWindowScene.Geometry) {
+    focusedReader?.publishWindowTraits()
+  }
+
+  private func installPhoneRoot(in scene: UIWindowScene) {
+    guard let window, window.windowScene === scene, let content = window.rootViewController,
+      !(content is DuoOrientationContainer) else { return }
+    // react-native-screens queries the root mask too. Keep Expo's React view
+    // and controller intact, under one policy container for the phone scene.
+    window.rootViewController = DuoOrientationContainer(content: content) { [weak self, weak scene] in
+      guard let self, let scene else { return .portrait }
+      return self.phonePolicy(for: scene)?.orientations ?? self.configuredOrientations()
+    }
+  }
+
+  private func refreshOrientations(in scene: UIWindowScene) {
+    guard let policy = phonePolicy(for: scene), let root = window?.rootViewController else { return }
+    root.setNeedsUpdateOfSupportedInterfaceOrientations()
+    var top = root
+    while let presented = top.presentedViewController { top = presented }
+    if top !== root { top.setNeedsUpdateOfSupportedInterfaceOrientations() }
     guard scene.activationState == .foregroundActive else { return }
-    scene.requestGeometryUpdate(.iOS(interfaceOrientations: supportedInterfaceOrientations(for: scene))) { error in
+    // Reader admits both landscape sides and lets UIKit autorotate under the
+    // system lock. Leaving a landscape Reader must also restore Library portrait.
+    let returningToPortrait = policy == .portrait && scene.effectiveGeometry.interfaceOrientation.isLandscape
+    guard policy == .duo || returningToPortrait else { return }
+    scene.requestGeometryUpdate(.iOS(interfaceOrientations: policy.orientations)) { error in
 #if DEBUG
       let failure = error as NSError
       NSLog("[OpenReader orientation] system declined geometry request: %@ %ld", failure.domain, failure.code)
@@ -121,11 +160,8 @@ class SceneDelegate: ExpoAppSceneDelegate {
     let base = parsed("UISupportedInterfaceOrientations")
     return base.isEmpty ? (tablet ? .all : .allButUpsideDown) : base
   }
-#endif
 }
 
-#if canImport(UIKit, _version: 9127.0.85)
-@available(iOS 27.1, *)
 private final class DuoOrientationContainer: UIViewController {
   private let content: UIViewController
   private let orientations: @MainActor () -> UIInterfaceOrientationMask
@@ -154,6 +190,7 @@ private final class DuoOrientationContainer: UIViewController {
   }
 
   override var supportedInterfaceOrientations: UIInterfaceOrientationMask { orientations() }
+  @available(iOS 26.0, *)
   override var prefersInterfaceOrientationLocked: Bool { false }
   override var childForStatusBarStyle: UIViewController? { content }
   override var childForStatusBarHidden: UIViewController? { content }
@@ -161,4 +198,3 @@ private final class DuoOrientationContainer: UIViewController {
   override var childForHomeIndicatorAutoHidden: UIViewController? { content }
   override var childForScreenEdgesDeferringSystemGestures: UIViewController? { content }
 }
-#endif

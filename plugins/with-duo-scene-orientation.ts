@@ -6,6 +6,7 @@ const START = '// openreader-duo-orientation:start';
 const END = '// openreader-duo-orientation:end';
 const EMPTY_SCENE = /^class SceneDelegate\s*:\s*ExpoAppSceneDelegate\s*\{\s*(?:\/\/ Extension point for config plugins\.\s*)?\}/gm;
 const EXPO_IMPORT = /^(?:internal )?import Expo[ \t]*$/m;
+const APP_CLASS = /^class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider \{$/gm;
 const OLD_APP_START = '// openreader-duo-application:start';
 const OLD_APP_END = '// openreader-duo-application:end';
 
@@ -37,9 +38,28 @@ export function withoutLegacyDuoOrientation(source: string): string {
   return source.replace(/^[ \t]*\/\/ openreader-duo-application:start\r?\n[\s\S]*?^[ \t]*\/\/ openreader-duo-application:end\r?\n/gm, '');
 }
 
+/** Before iOS 27, UIKit intersects the application delegate's mask with the
+ * root (or presented) controller. Expo otherwise returns the portrait plist. */
+export function phoneApplicationSource(source: string): string {
+  const clean = withoutLegacyDuoOrientation(source);
+  if ((clean.match(APP_CLASS)?.length ?? 0) !== 1 || clean.includes('supportedInterfaceOrientationsFor')) {
+    throw new Error('[with-duo-scene-orientation] Expected one Expo AppDelegate without another orientation callback.');
+  }
+  return clean.replace(APP_CLASS, (declaration) => `${declaration}
+  ${OLD_APP_START}
+  override func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+    if let scene = (window ?? self.window)?.windowScene, let delegate = scene.delegate as? SceneDelegate,
+       let policy = delegate.phonePolicy(for: scene) {
+      return policy.orientations
+    }
+    return super.application(application, supportedInterfaceOrientationsFor: window)
+  }
+  ${OLD_APP_END}`);
+}
+
 const withDuoSceneOrientation: ConfigPlugin = (config) => {
   config = withAppDelegate(config, (mod) => {
-    mod.modResults.contents = withoutLegacyDuoOrientation(mod.modResults.contents);
+    mod.modResults.contents = phoneApplicationSource(mod.modResults.contents);
     return mod;
   });
   return withDangerousMod(config, ['ios', (mod) => {

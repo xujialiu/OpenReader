@@ -5,14 +5,14 @@ import { join, resolve } from 'node:path';
 import type { ExportedConfig } from 'expo/config-plugins';
 import { describe, expect, it } from 'vitest';
 import config from '../app.config';
-import withDuoSceneOrientation, { duoSceneSource, withoutLegacyDuoOrientation } from '../plugins/with-duo-scene-orientation';
+import withDuoSceneOrientation, { duoSceneSource, phoneApplicationSource, withoutLegacyDuoOrientation } from '../plugins/with-duo-scene-orientation';
 
 const policy = readFileSync(new URL('../plugins/duo-scene-orientation.swift', import.meta.url), 'utf8');
 const template = 'import Expo\n\nclass SceneDelegate: ExpoAppSceneDelegate {\n}\n';
 const appTemplate = 'internal import Expo\n\n@main\nclass AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider {\n  // upstream factory/lifecycle\n}\n';
 
-describe('the Duo exception extends the upstream scene instead of broadening every phone (#346)', () => {
-  it('registers the narrow policy without changing the ordinary phone or tablet configuration', () => {
+describe('Reader and Duo orientation extend the upstream scene (#346, #748)', () => {
+  it('keeps the portrait launch fallback and resizable tablet configuration', () => {
     expect(config.plugins).toContain('./plugins/with-duo-scene-orientation.ts');
     expect(config.orientation).toBe('portrait');
     expect(config.ios).toMatchObject({ supportsTablet: true, requireFullScreen: false });
@@ -47,7 +47,11 @@ describe('the Duo exception extends the upstream scene instead of broadening eve
       const source = readFileSync(join(native, 'HelloWorld', 'SceneDelegate.swift'), 'utf8');
       expect(duoSceneSource(source, policy)).toContain('UIHingeInteraction');
       const application = readFileSync(join(native, 'HelloWorld', 'AppDelegate.swift'), 'utf8');
-      expect(withoutLegacyDuoOrientation(application)).toBe(application);
+      const updated = phoneApplicationSource(application);
+      expect(phoneApplicationSource(updated)).toBe(updated);
+      expect(withoutLegacyDuoOrientation(updated)).toBe(application);
+      expect(updated).toContain('delegate.phonePolicy(for: scene)');
+      expect(updated).toContain('super.application(application, supportedInterfaceOrientationsFor: window)');
       expect(application).toContain('return super.application(application, didFinishLaunchingWithOptions: launchOptions)');
       expect(application).toContain('class ReactNativeDelegate: ExpoReactNativeFactoryDelegate');
       expect(readFileSync(join(native, 'HelloWorld.xcodeproj', 'project.pbxproj'), 'utf8')).toContain('SceneDelegate.swift in Sources');
@@ -82,7 +86,7 @@ describe('the Duo exception extends the upstream scene instead of broadening eve
         modRequest: { projectRoot: resolve('.'), platformProjectRoot: directory, projectName: 'OpenReader',
           modName: 'appDelegate', platform: 'ios', introspect: false },
       });
-      expect(application.modResults.contents).toBe(appTemplate);
+      expect(application.modResults.contents).toBe(phoneApplicationSource(appTemplate));
       expect(readFileSync(join(directory, 'OpenReader', 'SceneDelegate.swift'), 'utf8')).toContain('supportedInterfaceOrientations(for windowScene:');
     } finally { rmSync(directory, { recursive: true, force: true }); }
   });
@@ -95,33 +99,29 @@ describe('the Duo exception extends the upstream scene instead of broadening eve
     expect(() => withoutLegacyDuoOrientation(`${appTemplate}// openreader-duo-application:start`)).toThrow(/inconsistent owned/);
   });
 
-  it('uses the same positive scene policy at the root without creating another React view', () => {
-    const refresh = policy.slice(policy.indexOf('private func refreshOrientations'), policy.indexOf('private func configuredOrientations'));
-    expect(refresh).toContain('guard duoInterfaceOrientations(for: scene) != nil');
-    expect(refresh).toContain('if !(content is DuoOrientationContainer)');
-    expect(refresh).toContain('DuoOrientationContainer(content: content)');
-    expect(refresh).toContain('[weak self, weak scene, weak content]');
+  it('uses the same phone policy at the scene and root on both sides of iOS 27', () => {
+    expect(policy).toContain('phonePolicy(for: windowScene)?.orientations ?? configuredOrientations()');
+    expect(policy).toContain('self.phonePolicy(for: scene)?.orientations ?? self.configuredOrientations()');
+    expect(policy).toContain('if previous != phonePolicy(for: scene) { refreshOrientations(in: scene) }');
+    expect(policy).toContain('else if focusedReader === observer');
+    expect(policy).toContain('root.setNeedsUpdateOfSupportedInterfaceOrientations()');
+    expect(policy).toContain('guard policy == .duo || returningToPortrait else { return }');
+    expect(policy).toContain('policy == .portrait && scene.effectiveGeometry.interfaceOrientation.isLandscape');
     expect(policy).toContain('addChild(content)');
-    expect(policy).toContain('view.addSubview(hosted)');
     expect(policy).toContain('content.didMove(toParent: self)');
-    expect(policy).toContain('supportedInterfaceOrientations: UIInterfaceOrientationMask { orientations() }');
     expect(policy).toContain('childForStatusBarStyle: UIViewController? { content }');
     expect(policy).toContain('childForHomeIndicatorAutoHidden: UIViewController? { content }');
-    expect(policy).toContain('let tablet = UIDevice.current.userInterfaceIdiom == .pad');
-    expect(policy).not.toMatch(/startReactNative|RCTRootView\(|UIWindow\(/);
+    expect(policy).not.toMatch(/startReactNative|RCTRootView\(|UIWindow\(|UIDevice\.current\.orientation/);
   });
 
-  it('guards the native API and requires positive scene-scoped hinge evidence', () => {
-    // Source contract only. The SDK build and actual scene masks/rotation are
-    // separate native gates; this does not simulate UIKit orientation policy.
+  it('requires positive scene-scoped hinge evidence and publishes changes even across equal-sized landscapes', () => {
     expect(policy).toContain('#if canImport(UIKit, _version: 9127.0.85)');
     expect(policy).toContain('if #available(iOS 27.1, *)');
-    expect(policy).toContain('scene.traitCollection.userInterfaceIdiom == .phone');
     expect(policy).toContain('update.hinge != nil');
-    expect(policy).toContain('hingeSession == windowScene.session.persistentIdentifier');
-    expect(policy).toContain('fallback.union(.landscape)');
+    expect(policy).toContain('hingeSession == scene.session.persistentIdentifier');
     expect(policy).toContain('UISupportedInterfaceOrientations~ipad');
+    expect(policy).toMatch(/didUpdateEffectiveGeometry[^{}]+\{\s*focusedReader\?\.publishWindowTraits/);
+    expect(policy).toMatch(/didUpdate previousCoordinateSpace[^{}]+\{\s*focusedReader\?\.publishWindowTraits/);
     expect(policy).not.toMatch(/hinge\.angle|hinge\.status|UIScreen\.main|UIDevice\.current\.model|setValue\(/);
-    expect(policy).not.toContain('startReactNative');
   });
 });
