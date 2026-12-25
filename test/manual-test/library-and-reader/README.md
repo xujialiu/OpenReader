@@ -950,3 +950,7 @@ For the return path, start in portrait Library with the desired row fully visibl
 From portrait Library with the desired row fully visible, run `bash test/manual-test/kit/run-probe.sh PhoneReaderEdgeProbe SIMULATOR_UDID OUTPUT_DIR --mode "DOCUMENT TITLE" -only-testing:testInteractiveBack`. To bring a lower row into view first, start at the top and use `-only-testing:testStageRow` with a separate output directory. Use the title exactly as Library displays it, without the progress and format suffix.
 
 The probe taps the row and turns the phone landscape right. It drags from the left edge to 19% and 83% of the width, holding each for 1.2 seconds before release. Capture a simulator screenshot during each hold to verify Library actually appears behind the moving Reader. A cancelled gesture and a missed gesture can leave identical final frames. Inspect the attachments after release for a readable landscape Reader and then portrait Library. The last tap must reopen the Document. No playback is required.
+
+## Navigate to Settings while the phone stays sideways
+
+Stage Library and run `bash test/manual-test/kit/run-probe.sh PhoneSidewaysNavigationProbe SIMULATOR_UDID OUTPUT_DIR`. The probe turns the device landscape right, taps Settings, checks for General, taps Back and checks for the Library settings button again. Inspect all three attachments, and check the orientation events between the taps for an unexpected portrait transition. It leaves the device sideways for a separate cold launch check. It does not launch the app or test startup.
