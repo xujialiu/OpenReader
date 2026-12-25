@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { CARD_MARGIN, CARD_PADDING, cardWidth, playerBottomGap, playerLayout } from '../../src/app/player-layout';
+import { CARD_MARGIN, CARD_PADDING, cardWidth, landscapePlayerLayout, playerBottomGap, playerLayout } from '../../src/app/player-layout';
 
 /** Usable safe width, not the full window behind a system side reservation. */
 const card = (width: number, scale = 1, border = 0.5) => cardWidth(width, 600, scale, border);
@@ -87,4 +87,30 @@ it('returns to the same compact layout after width and text-size changes', () =>
   layout(320);
   expect(layout(382)).toEqual(before);
   expect(layout(382, 0.823)).toEqual(before);
+});
+
+it.each([
+  // Eleven full targets total 512 at default size and 728 at the largest.
+  [1, 512], [3.571, 728],
+])('closes the landscape gaps and spends only recoverable clearance at font scale %s', (scale, targets) => {
+  for (const border of [0, 1 / 3, 0.5, 1]) {
+    const needed = targets + 2 * (CARD_PADDING + border);
+    const landscape = (usable: number) => landscapePlayerLayout(usable, scale, border);
+    const roomy = landscape(needed + 40);
+    expect(roomy.card).toBeCloseTo(needed + 40 - 2 * CARD_MARGIN);
+    expect(roomy.singleRow).toBe(true);
+    for (const spare of [24, 20, 12]) {
+      expect(landscape(needed + spare)).toMatchObject({ card: needed, singleRow: true });
+    }
+    const split = landscape(needed + 11.99);
+    expect(split.singleRow).toBe(false);
+    expect(split.card).toBeCloseTo(needed + 11.99 - 2 * CARD_MARGIN);
+  }
+});
+
+it('moves Contents and speed off the five transport targets only when their fallback row is too narrow', () => {
+  // The five playback targets take 228 points. Contents and the fully scaled
+  // speed need 52 and 186, with another 41 for margins, padding and borders.
+  expect(landscapePlayerLayout(507, 3.571, 0.5)).toMatchObject({ singleRow: false, transportFits: true });
+  expect(landscapePlayerLayout(506.99, 3.571, 0.5)).toMatchObject({ singleRow: false, transportFits: false });
 });

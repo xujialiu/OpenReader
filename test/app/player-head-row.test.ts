@@ -138,6 +138,20 @@ describe('the head row (#325, after Speechify\'s card)', () => {
     expect(all[1][0]).toBe('Contents');
   });
 
+  it('centres Play between equal Contents and speed targets in the compact transport (#115)', async () => {
+    const { root, view } = await player();
+    try {
+      const play = root.find(node => String(node.type) === 'Pressable' && node.props.accessibilityLabel === 'Play');
+      const row = play.parent!.parent!;
+      expect(style(row).justifyContent).toBe('space-between');
+      const children = row.children.filter((child): child is ReactTestInstance => typeof child !== 'string');
+      expect(children.map(child => child.props.label ?? name(child))).toEqual([
+        'Contents', 'Previous paragraph', 'Previous sentence', 'Play', 'Next sentence', 'Next paragraph', 'SpeedBubble',
+      ]);
+      expect(Object.assign({}, ...children[0].props.style({ pressed: false })).width).toBe(children[6].props.width);
+    } finally { await act(async () => view.unmount()); }
+  });
+
   it('adds only the Contents/speed row when the transport alone is crowded (#348)', async () => {
     dimensions.width = 375;
     const { root, view } = await player();
@@ -260,6 +274,63 @@ describe('the head row (#325, after Speechify\'s card)', () => {
     expect(lock(on.root).props.accessibilityLabel).toBe('Unlock Taps');
     expect(lock(on.root).findByType('Icon' as never).props).toMatchObject({ name: 'lock', color: 'blue' });
     expect(lock(off.root).findByType('Icon' as never).props).toMatchObject({ name: 'unlock', color: 'ink' });
+  });
+});
+
+describe('the phone landscape Player (#748)', () => {
+  const playback = Array(5).fill('Transport');
+  const single = ['FollowingMark', 'TapLockButton', 'Contents', ...playback, 'SpeedBubble', 'SleepTimerButton', 'Collapse the player'];
+  const head = ['FollowingMark', 'TapLockButton', 'SleepTimerButton', 'Collapse the player'];
+  const transport = ['Contents', ...playback, 'SpeedBubble'];
+
+  it.each(['left', 'right'] as const)('counts the %s rail and both safe insets exactly once', async edge => {
+    Object.assign(dimensions, { width: 667, height: 375 });
+    Object.assign(insets, { left: 32, right: 24 });
+    const props = { phoneLandscape: true, landscapeRail: { edge, width: 70 } };
+    const p = await player(props);
+    try {
+      const room = p.root.find(node => String(node.type) === 'View' && style(node).justifyContent === 'flex-end');
+      expect(style(room)).toMatchObject({ left: edge === 'left' ? 102 : 32, right: edge === 'right' ? 94 : 24 });
+      // 541 usable, exactly the minimum for all eleven targets.
+      expect(rows(p.root)).toEqual([single]);
+      await act(async () => p.view.update(createElement(Player, { ...p.props, landscapeRail: { edge, width: 71 } })));
+      expect(rows(p.root)).toEqual([head, transport]);
+      await act(async () => p.view.update(createElement(Player, { ...p.props, collapsed: true })));
+      const button = p.root.find(node => String(node.type) === 'ReadingButton');
+      expect(style(button.parent!).right).toBe(16 + insets.right);
+    } finally { await act(async () => p.view.unmount()); }
+  });
+
+  it('keeps state, notes and direct operations across rotation and both landscape fallbacks', async () => {
+    const sleep: SleepTimerState = { ...OFF, choice: 30, left: 29 * 60_000 };
+    const notes = [{ said: 'A reading problem', attention: true }];
+    const p = await player({ collapsed: true, playing: true, tapLock: true, sleep, following: false, notes });
+    const labels = () => p.root.findAll(node => String(node.type) === 'Pressable').map(node => node.props.accessibilityLabel);
+    try {
+      expect(labels()).toContain('Choose a Voice');
+      for (const [usable, expected] of [
+        [757, [single]],
+        [507, [head, transport]],
+        [418, [['Contents', 'SleepTimerButton', 'Collapse the player', 'SpeedBubble'], ['FollowingMark', 'TapLockButton', ...playback]]],
+      ] as const) {
+        Object.assign(insets, { left: 32, right: 20 });
+        Object.assign(dimensions, { width: usable + 32 + 20 + 52, height: 375, fontScale: 3.571 });
+        await act(async () => p.view.update(createElement(Player, { ...p.props, phoneLandscape: true, landscapeRail: { edge: 'left', width: 52 } })));
+        expect(rows(p.root)).toEqual(expected);
+        expect(labels()).not.toContain('Choose a Voice');
+        expect(labels()).toEqual(expect.arrayContaining(['Unlock Taps', 'Return to the reading', 'Contents',
+          'Previous paragraph', 'Previous sentence', 'Pause', 'Next sentence', 'Next paragraph', 'Collapse the player']));
+        expect(labels().filter(label => String(label).startsWith('Playback speed,'))).toHaveLength(1);
+        expect(p.root.findByType(SleepTimerButton).props.sleep).toBe(sleep);
+        const note = p.root.find(node => String(node.type) === 'ScrollView');
+        expect(note.findByType('Text' as never).props.children).toBe(notes[0].said);
+      }
+      await act(async () => p.view.update(createElement(Player, p.props)));
+      expect(labels()).toContain('Choose a Voice');
+      expect(p.root.findByType(SleepTimerButton).props.sleep).toBe(sleep);
+      for (const callback of [p.props.onRate, p.props.onTapLock, p.props.onCollapsed, p.props.onSleep, p.props.onVoices,
+        p.props.onPlay, p.props.onPause, p.props.onSkip, p.props.onReturn]) expect(callback).not.toHaveBeenCalled();
+    } finally { await act(async () => p.view.unmount()); }
   });
 });
 

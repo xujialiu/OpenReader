@@ -34,13 +34,14 @@ beforeEach(() => {
   Object.assign(insets, { top: 0, right: 0, bottom: 34, left: 0 });
 });
 
-async function player() {
+async function player(overrides: Partial<PlayerProps> = {}) {
   const props: PlayerProps = {
     settings: DEFAULT_SETTINGS, playing: false, collapsed: false, enabled: true,
     voiceInUse: null, notes: [], following: true, barHeight: 0,
     onCollapsed: vi.fn(), onPlay: vi.fn(), onPause: vi.fn(), onSkip: vi.fn(), onRate: vi.fn(),
     onContents: vi.fn(), onVoices: vi.fn(), onReturn: vi.fn(), onHeight: vi.fn(), onOpenHeight: vi.fn(),
     tapLock: false, onTapLock: vi.fn(), sleep: { choice: null, left: 0, since: null, expired: false }, chapterOffered: true, onSleep: vi.fn(),
+    ...overrides,
   };
   let view!: ReactTestRenderer;
   await act(async () => { view = create(createElement(Player, props)); });
@@ -51,8 +52,9 @@ async function player() {
     toggle: () => act(async () => view.root.findAll((node) => String(node.type) === 'Pressable' &&
       String(node.props.accessibilityLabel).startsWith('Playback speed,'))[0].props.onPress()),
     dismiss: () => act(async () => bubble().props.onIsPresentedChange(false)),
-    update: (next: Partial<typeof dimensions>) => act(async () => {
+    update: (next: Partial<typeof dimensions>, changed: Partial<PlayerProps> = {}) => act(async () => {
       Object.assign(dimensions, next);
+      Object.assign(props, changed);
       view.update(createElement(Player, { ...props }));
     }),
     unmount: () => act(async () => view.unmount()),
@@ -131,6 +133,24 @@ describe('player speed popover geometry (#124)', () => {
       expect(Object.assign({}, ...body.props.style).width).toBe('100%');
       const preferred = content.findAll((node) => String(node.type) === 'Group')[0].props.modifiers[0].frame;
       expect(preferred).toEqual({ minWidth: 0, idealWidth: 302, maxWidth: 302 });
+    } finally { await p.unmount(); }
+  });
+
+  it('closes on a Reader rail edge change and sizes the landscape bubble to the usable width', async () => {
+    Object.assign(dimensions, { width: 568, height: 320, fontScale: 3.571 });
+    Object.assign(insets, { left: 52, right: 52 });
+    const p = await player({ phoneLandscape: true, landscapeRail: { edge: 'left', width: 64 } });
+    try {
+      // At the largest text size the label asks for a 361-point bubble.
+      const group = () => p.root().find(node => String(node.type) === 'Group');
+      expect(group().props.modifiers[0].frame.idealWidth).toBe(352);
+      await p.toggle();
+      expect(p.open()).toBe(true);
+      await p.update({}, { landscapeRail: { edge: 'right', width: 64 } });
+      expect(p.open()).toBe(false);
+      await p.toggle();
+      await p.update({});
+      expect(p.open()).toBe(true);
     } finally { await p.unmount(); }
   });
 

@@ -45,7 +45,8 @@
  *   parent). On an iPhone 16 Pro at the default size the card is 102 points
  *   tall and stands 20 above the bottom: 122 points of the page, against 184
  *   for the first version with a row of its own for the lock and the timer,
- *   and 134 before either existed.
+ *   and 134 before either existed. On a phone in landscape the Voice name
+ *   gives way to one row of controls whenever the usable width allows (#748).
  *
  * Transport icons share their visual language with Zotero-TTS (design 0026).
  */
@@ -62,7 +63,8 @@ import { INK, useAccent, useBorders } from './controls';
 import { Icon, type IconName } from './icon';
 import { LAYOUT_WIDTH } from './layout-widths';
 import { LoadingSpinner } from './loading-spinner';
-import { CARD_PADDING, CARD_RADIUS_BOTTOM, CARD_RADIUS_TOP, cardWidth, playerBottomGap, playerLayout } from './player-layout';
+import { CARD_PADDING, CARD_RADIUS_BOTTOM, CARD_RADIUS_TOP, cardWidth, ICON_TARGET, landscapePlayerLayout,
+  PLAY_TARGET, playerBottomGap, playerLayout, TRANSPORT_END } from './player-layout';
 import { READING_BUTTON_PLACE, ReadingButton } from './reading-button';
 import { type AppSettings, PROVIDER_LABELS } from './settings';
 import type { SleepChoice } from './sleep-timer';
@@ -79,19 +81,6 @@ import type { SleepTimerState } from './use-sleep-timer';
  */
 const PLAYER_PADDING_TOP = 6;
 const PLAYER_PADDING_BOTTOM = CARD_PADDING;
-
-/**
- * The width of each end of the transport row: Contents at the left, the speed at
- * the right (#115).
- *
- * One number for both, because the row spreads its buttons with equal gaps, and
- * Play is in its middle only while the two ends are as wide as each other. With
- * Contents at 44 and the speed at 58, Play sat 7 points left of the player's
- * centre, under a Voice name that is centred (#70). 58 was the speed's; 52
- * since the Player became a card (#325), which still holds `1.00×` and lets the
- * row fit the 350 points inside the card on a 390-point phone.
- */
-const TRANSPORT_END = 52;
 
 /**
  * How a held stepper button repeats, and why it is not simply "fast".
@@ -117,6 +106,9 @@ export interface PlayerProps {
   settings: AppSettings;
   playing: boolean;
   buffering?: boolean;
+  phoneLandscape?: boolean;
+  /** Width of the expanded Reader rail, in addition to the physical side's safe inset. */
+  landscapeRail?: { edge: 'left' | 'right'; width: number };
   /**
    * Whether the player is down to its one button.
    *
@@ -220,6 +212,8 @@ export function Player({
   settings,
   playing,
   buffering = false,
+  phoneLandscape = false,
+  landscapeRail,
   collapsed,
   onCollapsed,
   enabled,
@@ -246,13 +240,18 @@ export function Player({
   const { width, height, fontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   // The row must fit the usable card, not the window behind system side bars.
-  const card = cardWidth(width - insets.left - insets.right, LAYOUT_WIDTH.player, fontScale, StyleSheet.hairlineWidth);
+  const rail = phoneLandscape ? landscapeRail : undefined;
+  const left = insets.left + (rail?.edge === 'left' ? rail.width : 0);
+  const right = insets.right + (rail?.edge === 'right' ? rail.width : 0);
+  const usable = width - left - right;
+  const landscape = phoneLandscape ? landscapePlayerLayout(usable, fontScale, StyleSheet.hairlineWidth) : null;
+  const card = landscape?.card ?? cardWidth(usable, LAYOUT_WIDTH.player, fontScale, StyleSheet.hairlineWidth);
   const layout = playerLayout(card, fontScale, StyleSheet.hairlineWidth);
   const bottomGap = playerBottomGap(insets.bottom);
   /** How far a head-row control's 44-point touch area reaches past its drawn row, above and below. */
   const headReach = (layout.headEnd - layout.headHeight) / 2;
   const [speedOpen, setSpeedOpen] = useState(false);
-  const geometry = `${fontScale}:${width}:${height}:${insets.left}:${insets.right}:${bottomGap}`;
+  const geometry = `${fontScale}:${width}:${height}:${left}:${right}:${phoneLandscape}:${bottomGap}`;
   const [speedGeometry, setSpeedGeometry] = useState(geometry);
   // Close before children commit against a moved popover anchor, not in an
   // effect after that commit. Remembering the dimensions also keeps it closed
@@ -297,15 +296,7 @@ export function Player({
     [onOpenHeight, bottomGap],
   );
 
-  const voice = <View style={styles.voiceSlot}>
-    <Pressable accessibilityRole="button" accessibilityLabel="Choose a Voice" onPress={onVoices}
-      style={({ pressed }) => [styles.voice, { minHeight: layout.headEnd }, pressed && styles.pressed]}>
-      {/* Wraps rather than being cut short (#101). A longer name can make
-          the head taller; only an independently crowded head moves it (#348). */}
-      <Text style={styles.voiceLabel}>{voiceLine(settings, voiceInUse)}</Text>
-    </Pressable>
-  </View>;
-
+  const mark = <FollowingMark following={following} onReturn={onReturn} size={layout.headEnd} />;
   if (collapsed && notes.length === 0) {
     return (
       // `box-none` so the strip the button sits in does not eat taps on the text
@@ -317,11 +308,42 @@ export function Player({
     );
   }
 
+  const lock = <TapLockButton on={tapLock} onPress={() => onTapLock(!tapLock)}
+    width={landscape || layout.splitVoice ? ICON_TARGET : layout.sideWidth} height={layout.headEnd} />;
+  const timer = <SleepTimerButton sleep={sleep} chapterOffered={chapterOffered} onSleep={onSleep}
+    width={layout.sideWidth} height={layout.headEnd} />;
+  const collapse = <Pressable accessibilityRole="button" accessibilityLabel="Collapse the player"
+    onPress={() => onCollapsed(true)} style={({ pressed }) => [styles.chevronTap,
+      { width: landscape ? ICON_TARGET : layout.headEnd, height: layout.headEnd }, pressed && styles.pressed]}>
+    <Icon name="down" color={INK.quiet} size={20} />
+  </Pressable>;
+  const contents = <Pressable accessibilityRole="button" accessibilityLabel="Contents" onPress={onContents}
+    style={({ pressed }) => [styles.footTap, !landscape && !layout.splitTransport && { width: layout.endWidth }, pressed && styles.pressed]}>
+    <Icon name="contents" color={INK.text} />
+  </Pressable>;
+  const playback = <>
+    <Transport icon="previousParagraph" label="Previous paragraph" onPress={() => onSkip('previous-paragraph')} disabled={!enabled} />
+    <Transport icon="previous" label="Previous sentence" onPress={() => onSkip('previous-sentence')} disabled={!enabled} />
+    <Transport loading={buffering} icon={playing ? 'pause' : 'play'} label={playing ? 'Pause' : 'Play'} primary onPress={toggle} disabled={!enabled} />
+    <Transport icon="next" label="Next sentence" onPress={() => onSkip('next-sentence')} disabled={!enabled} />
+    <Transport icon="nextParagraph" label="Next paragraph" onPress={() => onSkip('next-paragraph')} disabled={!enabled} />
+  </>;
+  const speed = <SpeedBubble rate={settings.rate} onRate={onRate} open={speedOpen} onOpen={setSpeedOpen}
+    width={layout.endWidth} height={layout.rateHeight} landscapeWidth={landscape ? usable : undefined} />;
+  const voice = !landscape && <View style={styles.voiceSlot}>
+    <Pressable accessibilityRole="button" accessibilityLabel="Choose a Voice" onPress={onVoices}
+      style={({ pressed }) => [styles.voice, { minHeight: layout.headEnd }, pressed && styles.pressed]}>
+      {/* Wraps rather than being cut short (#101). A longer name can make
+          the head taller; only an independently crowded head moves it (#348). */}
+      <Text style={styles.voiceLabel}>{voiceLine(settings, voiceInUse)}</Text>
+    </Pressable>
+  </View>;
+
   return (
     // The room the open player may take, from the bottom of the navigation bar
     // to the bottom of the screen (#312); it sits at the bottom of it and grows
     // upwards. `box-none`, so the part it does not cover is still the page.
-    <View style={[styles.room, { top: barHeight, left: insets.left, right: insets.right }]} pointerEvents="box-none">
+    <View style={[styles.room, { top: barHeight, left, right }]} pointerEvents="box-none">
     <View style={[styles.player, { borderColor: borders.line, width: card, marginBottom: bottomGap }]} onLayout={measure} onTouchStart={onTouchStart}>
       {/* Remounted on a text-size change (ADR 0061), and nothing else is. */}
       <View key={fontScale} style={styles.rows}>
@@ -338,54 +360,33 @@ export function Player({
           notes above them (onOpenHeight, #71). The box carries the gap the
           player puts between its rows. */}
       <View style={styles.controls} onLayout={measureControls}>
-        {/* 44 points tall, for the touch areas, and drawn as 32: the row
-            reaches past its place above and below (#325). */}
-        <View style={[styles.head, { marginVertical: -headReach, flexWrap: layout.splitVoice ? 'wrap' : 'nowrap' }]}>
-          {/* A or M with the Tap Lock, and opposite them the Sleep Timer with
-              the collapse arrow: two sides of one width, so the name is centred
-              on the whole player (#70, #325). */}
-          <View style={styles.headSide}>
-            <FollowingMark following={following} onReturn={onReturn} size={layout.headEnd} />
-            {/* As wide as the Sleep Timer while the name sits between them;
-                its icon alone once the name has a row of its own, so both
-                sides fit at the largest text size on an iPhone SE. */}
-            <TapLockButton on={tapLock} onPress={() => onTapLock(!tapLock)} width={layout.splitVoice ? 44 : layout.sideWidth} height={layout.headEnd} />
+        {landscape ? (
+          landscape.singleRow ? <View style={styles.transport}>
+            {mark}{lock}{contents}{playback}{speed}{timer}{collapse}
+          </View> : <>
+            {/* Keep the five transport buttons together. If the scaled speed
+                crowds that row, exchange its two ends for A/M and Tap Lock. */}
+            <View style={[styles.transport, styles.wrap]}>
+              {landscape.transportFits ? <>{mark}{lock}{timer}{collapse}</> : <>{contents}{timer}{collapse}{speed}</>}
+            </View>
+            <View style={[styles.transport, styles.wrap]}>
+              {landscape.transportFits ? <>{contents}{playback}{speed}</> : <>{mark}{lock}{playback}</>}
+            </View>
+          </>
+        ) : <>
+          <View style={[styles.head, { marginVertical: -headReach, flexWrap: layout.splitVoice ? 'wrap' : 'nowrap' }]}>
+            <View style={styles.headSide}>{mark}{lock}</View>
+            {!layout.splitVoice ? voice : null}
+            <View style={styles.headSide}>{timer}{collapse}</View>
           </View>
-          {/* Only the name opens the Voices: its button hugs the text, and a tap
-              beside it lands on this plain box and does nothing. */}
-          {!layout.splitVoice ? voice : null}
-          <View style={styles.headSide}>
-            <SleepTimerButton sleep={sleep} chapterOffered={chapterOffered} onSleep={onSleep}
-              width={layout.sideWidth} height={layout.headEnd} />
-            <Pressable accessibilityRole="button" accessibilityLabel="Collapse the player"
-              onPress={() => onCollapsed(true)} style={({ pressed }) => [styles.chevronTap, { width: layout.headEnd, height: layout.headEnd }, pressed && styles.pressed]}>
-              <Icon name="down" color={INK.quiet} size={20} />
-            </Pressable>
+          {layout.splitVoice ? <View style={{ marginVertical: -headReach }}>{voice}</View> : null}
+          <View style={styles.transport}>
+            {!layout.splitTransport ? contents : null}
+            {playback}
+            {!layout.splitTransport ? speed : null}
           </View>
-        </View>
-        {layout.splitVoice ? <View style={{ marginVertical: -headReach }}>{voice}</View> : null}
-
-        <View style={styles.transport}>
-          {!layout.splitTransport ? <Pressable accessibilityRole="button" accessibilityLabel="Contents" onPress={onContents}
-            style={({ pressed }) => [styles.footTap, { width: layout.endWidth }, pressed && styles.pressed]}>
-            <Icon name="contents" color={INK.text} />
-          </Pressable> : null}
-          <Transport icon="previousParagraph" label="Previous paragraph" onPress={() => onSkip('previous-paragraph')} disabled={!enabled} />
-          <Transport icon="previous" label="Previous sentence" onPress={() => onSkip('previous-sentence')} disabled={!enabled} />
-          <Transport loading={buffering} icon={playing ? 'pause' : 'play'} label={playing ? 'Pause' : 'Play'} primary onPress={toggle} disabled={!enabled} />
-          <Transport icon="next" label="Next sentence" onPress={() => onSkip('next-sentence')} disabled={!enabled} />
-          <Transport icon="nextParagraph" label="Next paragraph" onPress={() => onSkip('next-paragraph')} disabled={!enabled} />
-          {!layout.splitTransport ? <SpeedBubble rate={settings.rate} onRate={onRate} open={speedOpen} onOpen={setSpeedOpen}
-            width={layout.endWidth} height={layout.rateHeight} /> : null}
-        </View>
-        {layout.splitTransport ? <View style={styles.transport}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Contents" onPress={onContents}
-            style={({ pressed }) => [styles.footTap, pressed && styles.pressed]}>
-            <Icon name="contents" color={INK.text} />
-          </Pressable>
-          <SpeedBubble rate={settings.rate} onRate={onRate} open={speedOpen} onOpen={setSpeedOpen}
-            width={layout.endWidth} height={layout.rateHeight} />
-        </View> : null}
+          {layout.splitTransport ? <View style={styles.transport}>{contents}{speed}</View> : null}
+        </>}
       </View>
       </View>
       {/* A tap outside the phone's bubble closes it, and without this it also
@@ -500,14 +501,16 @@ function Transport({
  *
  * `Host` is the size the label's tap target always was; the label fills it.
  */
-function SpeedBubble({ rate, onRate, open, onOpen, width, height }: {
+function SpeedBubble({ rate, onRate, open, onOpen, width, height, landscapeWidth }: {
   rate: number; onRate(next: number): void; open: boolean; onOpen(open: boolean): void; width: number; height: number;
+  landscapeWidth?: number;
 }) {
   const shown = snapRate(rate).toFixed(2);
   const { width: windowWidth, fontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const beside = insets.left > 0 || insets.right > 0;
-  const bubbleWidth = Math.max(0, Math.min(windowWidth - insets.left - insets.right - 48, Math.max(196, Math.ceil(64 * fontScale + 132))));
+  const beside = landscapeWidth !== undefined || insets.left > 0 || insets.right > 0;
+  const usable = landscapeWidth ?? (windowWidth - insets.left - insets.right);
+  const bubbleWidth = Math.max(0, Math.min(usable - 48, Math.max(196, Math.ceil(64 * fontScale + 132))));
   return (
     // The Player already places the card clear of system controls/home bar.
     // A second SwiftUI bottom inset clipped this 44-point Host to 42.33 on
@@ -645,13 +648,13 @@ const styles = StyleSheet.create({
     borderRadius: 22,
     height: 48,
     justifyContent: 'center',
-    minWidth: 44,
+    minWidth: ICON_TARGET,
     paddingHorizontal: 0,
   },
   // A circle, as tall as the player already was. It was 56 wide by 52 tall, a
   // capsule that read as an oval (#48); a larger circle would make the player
   // taller, and every point of it is a point of the page it covers.
-  buttonPrimary: { backgroundColor: INK.text, width: 52, minWidth: 52, height: 52, borderRadius: 26 },
+  buttonPrimary: { backgroundColor: INK.text, width: PLAY_TARGET, minWidth: PLAY_TARGET, height: PLAY_TARGET, borderRadius: 26 },
   chevronTap: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   headSide: { alignItems: 'center', flexDirection: 'row', flexShrink: 0 },
   collapsed: { alignItems: 'flex-end', ...READING_BUTTON_PLACE },
@@ -704,6 +707,7 @@ const styles = StyleSheet.create({
   // `hitSlop` making up the 44-point target.
   step: { alignItems: 'center', backgroundColor: INK.line, borderRadius: 18, height: 36, justifyContent: 'center', width: 36 },
   transport: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between' },
+  wrap: { flexWrap: 'wrap', rowGap: 4 },
   voice: { alignItems: 'center', justifyContent: 'center', maxWidth: '100%', minWidth: 44 },
   voiceLabel: { ...TEXT.subhead, color: INK.text, textAlign: 'center' },
   voiceSlot: { alignItems: 'center', flexShrink: 1, flexGrow: 1 },
