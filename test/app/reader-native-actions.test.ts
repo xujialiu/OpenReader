@@ -20,7 +20,7 @@ vi.mock('../../src/app/reading-host', () => ({ useHeldReading: () => held, reade
 vi.mock('../../src/app/appearance-sheet', () => ({ AppearanceSheet: 'AppearanceSheet' }));
 vi.mock('../../src/app/reader-actions', () => ({ ReaderActions: 'ReaderActions' }));
 vi.mock('../../src/app/reader-title', () => ({ ReaderTitle: 'ReaderTitle' }));
-vi.mock('../../src/app/controls', () => ({ HeaderButton: 'HeaderButton', Note: 'Note', INK: {} }));
+vi.mock('../../src/app/controls', () => ({ HeaderButton: 'HeaderButton', LandscapeHeaderButton: 'LandscapeHeaderButton', Note: 'Note', INK: {} }));
 vi.mock('../../src/app/walkthrough-harness', () => ({ useHarnessCommands: () => {} }));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const ofType = (name: string) => (node: ReactTestInstance) => String(node.type) === name;
@@ -156,8 +156,8 @@ describe('More actions participates in the native bar arrangement (#362)', () =>
 });
 
 describe('ordinary iPhone landscape reading (#748)', () => {
-  it.each(['left', 'right'] as const)('uses the native untitled header with the camera on the %s', async edge => {
-    const navigation = { setOptions: vi.fn() };
+  it.each(['left', 'right'] as const)('places only the two glass controls above the viewport with the camera on the %s', async edge => {
+    const navigation = { setOptions: vi.fn(), goBack: vi.fn() };
     const screen = () => createElement(ReaderScreen, { navigation, route: { params: { id: 'book' } } } as never);
     let view!: ReactTestRenderer;
     held.landscapeEdge = edge;
@@ -165,17 +165,24 @@ describe('ordinary iPhone landscape reading (#748)', () => {
     await act(async () => { view = create(screen()); });
     try {
       const options = () => Object.assign({}, ...navigation.setOptions.mock.calls.map(([value]) => value));
-      expect(options()).toMatchObject({ headerTitle: '', headerTransparent: true, headerShown: true,
+      expect(options()).toMatchObject({ headerTitle: '', headerTransparent: true, headerShown: false,
         headerStyle: { backgroundColor: 'transparent' } });
-      expect(view.root.find(ofType('PortalHost')).parent!.props.style[1].paddingTop).toBe(82);
+      const row = view.root.findByProps({ testID: 'LandscapeReaderButtons' });
+      const slot = view.root.find(ofType('PortalHost')).parent!;
+      expect(row.parent!.children.indexOf(row)).toBeLessThan(row.parent!.children.indexOf(slot));
+      expect(row.props.style[0]).toMatchObject({ flexDirection: 'row', justifyContent: 'space-between' });
+      expect(row.findAll(ofType('LandscapeHeaderButton')).map(b => b.props.systemImage)).toEqual(['chevron.backward', 'ellipsis']);
+      await act(async () => row.findByProps({ label: 'Back' }).props.onPress());
+      expect(navigation.goBack).toHaveBeenCalledOnce();
       expect(held.setBarHeight).toHaveBeenLastCalledWith(0);
-      await act(async () => options().unstable_headerRightItems()[0].onPress());
+      await act(async () => row.findByProps({ label: 'More actions' }).props.onPress());
       const actions = view.root.find(ofType('ReaderActions'));
       await act(async () => actions.props.onOpenVoice());
       expect(held.showVoice).toHaveBeenCalledWith('book');
       held.current.chrome = false;
       await act(async () => view.update(screen()));
-      expect(view.root.find(ofType('PortalHost')).parent!.props.style[1].paddingTop).toBe(0);
+      expect(view.root.findAllByProps({ testID: 'LandscapeReaderButtons' })).toHaveLength(0);
+      expect(view.root.find(ofType('PortalHost')).parent).toBe(slot);
       expect(navigation.setOptions.mock.calls.filter(([option]) => 'headerShown' in option).at(-1)?.[0].headerShown).toBe(false);
     } finally {
       held.landscapeEdge = null;

@@ -37,7 +37,7 @@ import { PortalHost } from 'react-native-teleport';
 import { type WindowTraits, WindowTraitsObserver } from '../../modules/open-reader-window';
 import { DEBUG_MODE } from '../debug/mode';
 import { AppearanceSheet } from './appearance-sheet';
-import { HeaderButton, INK, Note } from './controls';
+import { HeaderButton, INK, LandscapeHeaderButton, Note } from './controls';
 import { ReaderActions } from './reader-actions';
 import { ReaderTitle } from './reader-title';
 import { readerSlot, useHeldReading } from './reading-host';
@@ -137,8 +137,8 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
    */
   const chrome = mine?.chrome ?? true;
   useLayoutEffect(() => {
-    navigation.setOptions({ headerTransparent: true, headerShown: chrome });
-  }, [navigation, chrome]);
+    navigation.setOptions({ headerTransparent: true, headerShown: chrome && !landscapeEdge });
+  }, [navigation, chrome, landscapeEdge]);
   const insets = useSafeAreaInsets();
   const headerHeight = useHeaderHeight();
   /**
@@ -163,14 +163,32 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
     if (String(command.do) === 'appearsheet') setAppearance(Boolean(command.on));
   }, 'screen');
 
-  // The transparent landscape header contains only the system's two buttons.
-  // Keep even edge-to-edge PDF ink below their actual native height while shown.
-  const pageTop = landscapeEdge && chrome ? Math.max(insets.top, headerHeight) : insets.top;
   const waiting = !entry || !mine?.opened;
   return (
-    <View style={[styles.screen, { paddingTop: pageTop }]}>
-      {/* Where the page is moved to while this screen shows it (`reading-host.tsx`). */}
-      <PortalHost name={readerSlot(id)} style={styles.slot} />
+    <View style={[styles.screen, { paddingTop: insets.top }]}>
+      {landscapeEdge && chrome ? (
+        <View testID="LandscapeReaderButtons" pointerEvents="box-none" style={[styles.cornerButtons,
+          { paddingLeft: Math.max(16, insets.left), paddingRight: Math.max(16, insets.right) }]}>
+          <LandscapeHeaderButton label="Back" systemImage="chevron.backward" onPress={navigation.goBack} />
+          <LandscapeHeaderButton label="More actions" systemImage="ellipsis" onPress={() => setActions(true)} />
+        </View>
+      ) : null}
+      <View style={styles.slot}>
+        {/* Where the page is moved to while this screen shows it (`reading-host.tsx`). */}
+        <PortalHost name={readerSlot(id)} style={styles.slot} />
+        {waiting ? (
+          <View style={[StyleSheet.absoluteFill, styles.waiting, { marginLeft: insets.left, marginRight: insets.right }]}>
+            <Text style={styles.waitingWords}>{entry && !mine?.note ? `Reading ${title}…` : `${title} would not open.`}</Text>
+            {entry ? null : (
+              <Note attention>
+                That book is not in the Library. It may have been opened by a version of the app that has since been
+                replaced, or the Library file may be one this build will not rewrite — the Library screen says which.
+              </Note>
+            )}
+            {mine?.note ? <Note attention>{mine.note}</Note> : null}
+          </View>
+        ) : null}
+      </View>
       <WindowTraitsObserver style={styles.traitObserver} pointerEvents="none" onVerticalBarChange={observeVerticalBar} />
       {verticalBar && !landscapeEdge ? (
         <View testID="ReaderTitleOverlay" pointerEvents="none" onLayout={measureTitle}
@@ -179,19 +197,6 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
           <ReaderTitle title={title} reserveButtons={false} />
         </View>
       ) : null}
-      {waiting ? (
-        <View style={[StyleSheet.absoluteFill, styles.waiting, { top: pageTop, marginLeft: insets.left, marginRight: insets.right }]}>
-          <Text style={styles.waitingWords}>{entry && !mine?.note ? `Reading ${title}…` : `${title} would not open.`}</Text>
-          {entry ? null : (
-            <Note attention>
-              That book is not in the Library. It may have been opened by a version of the app that has since been
-              replaced, or the Library file may be one this build will not rewrite — the Library screen says which.
-            </Note>
-          )}
-          {mine?.note ? <Note attention>{mine.note}</Note> : null}
-        </View>
-      ) : null}
-
       {/*
         * The Appearance is the app's and not this book's (`settings.ts`), so it is
         * written back into the same settings every other screen edits — and it
@@ -216,6 +221,7 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
 const styles = StyleSheet.create({
   screen: { backgroundColor: INK.page, flex: 1 },
   slot: { flex: 1 },
+  cornerButtons: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 2 },
   traitObserver: { position: 'absolute', width: 1, height: 1, top: 0, left: 0 },
   titleOverlay: { position: 'absolute', top: 0, paddingVertical: 8, alignItems: 'center', backgroundColor: INK.page },
   waiting: { alignItems: 'flex-start', backgroundColor: INK.page, gap: 12, justifyContent: 'center', padding: 24 },
