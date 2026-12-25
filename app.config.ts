@@ -92,8 +92,7 @@ const config: ExpoConfig = {
    * when the two differ.
    */
   version: BUILD.version,
-  // Launch fallback. On iPhone, the scene and root controller admit landscape
-  // for the focused Reader and for all routes with confirmed Duo hinge evidence.
+  // Android uses the shared orientation setting. iOS declares its own mask below.
   orientation: 'portrait',
   /**
    * #83. Everything the icon is lives in `assets/icon/`, and its one source is
@@ -161,6 +160,11 @@ const config: ExpoConfig = {
      * reason (docs/app-store-connect.md has the sentence).
      */
     infoPlist: {
+      UISupportedInterfaceOrientations: [
+        'UIInterfaceOrientationPortrait',
+        'UIInterfaceOrientationLandscapeLeft',
+        'UIInterfaceOrientationLandscapeRight',
+      ],
       OpenReaderBuildVariant: BUILD.variant,
       NSAppTransportSecurity: { NSAllowsArbitraryLoads: true },
     },
@@ -223,8 +227,7 @@ const config: ExpoConfig = {
       granularPermissions: [],
     }],
     ['./plugins/with-release-variant.ts', { variant: BUILD.variant }],
-    // SDK 58 owns the scene lifecycle (ADR 0018). This extends only its scene's
-    // orientation policy and supplies the matching pre-iOS 27 application callback.
+    // The scene reports window geometry and extends orientation support on Duo.
     './plugins/with-duo-scene-orientation.ts',
 
     /**

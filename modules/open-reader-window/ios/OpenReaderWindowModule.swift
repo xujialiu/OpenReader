@@ -15,8 +15,8 @@ public final class OpenReaderWindowModule: Module {
     Constant("isIOSAppOnMac") { ProcessInfo.processInfo.isiOSAppOnMac }
     View(WindowTraitsView.self) {
       Events("onVerticalBarChange")
-      Prop("readerFocused", false) { (view: WindowTraitsView, focused: Bool) in
-        view.readerFocused = focused
+      Prop("readerFocused", false) { (view: WindowTraitsView, enabled: Bool) in
+        view.watchesPhoneEdge = enabled
       }
     }
   }
@@ -29,17 +29,16 @@ private struct LandscapeDrawer: ViewModifier {
   }
 }
 
-/** A noninteractive observer inside the actual reader window. No global window lookup. */
-final class WindowTraitsView: ExpoView, ReaderWindowObserver {
+/// Observe the containing scene, independently for each mounted view.
+final class WindowTraitsView: ExpoView {
   let onVerticalBarChange = EventDispatcher()
-  var readerFocused = false {
+  var watchesPhoneEdge = false {
     didSet {
-      guard oldValue != readerFocused else { return }
-      updateFocus()
+      guard oldValue != watchesPhoneEdge else { return }
+      observeWindowGeometry()
       publishWindowTraits()
     }
   }
-  private weak var host: (any ReaderWindowScene)?
   private var eventsReady = false
   private var lastTraits: ReaderWindowTraits?
 
@@ -59,7 +58,7 @@ final class WindowTraitsView: ExpoView, ReaderWindowObserver {
   override func didMoveToWindow() {
     super.didMoveToWindow()
     eventsReady = false
-    updateFocus()
+    observeWindowGeometry()
     lastTraits = nil
     guard let window else { return }
     // Native event props have been attached by the time this queued delivery runs.
@@ -70,30 +69,24 @@ final class WindowTraitsView: ExpoView, ReaderWindowObserver {
     }
   }
 
-  override func didMoveToSuperview() {
-    super.didMoveToSuperview()
-    // An unmount can remove the observer after its parent has left the window.
-    if superview == nil { updateFocus() }
-  }
-
   override func layoutSubviews() {
     super.layoutSubviews()
     publishWindowTraits()
   }
 
-  private func updateFocus() {
-    // A full-screen Reader illustration temporarily detaches its presenting
-    // hierarchy. Navigation focus or actual removal ends the Reader policy.
-    if window == nil && superview != nil && readerFocused { return }
-    let next = window?.windowScene?.delegate as? any ReaderWindowScene
-    if host !== next {
-      host?.setReaderFocused(false, observer: self)
-      host = next
-    }
-    host?.setReaderFocused(readerFocused, observer: self)
+  private func observeWindowGeometry() {
+    let center = NotificationCenter.default
+    center.removeObserver(self, name: .openReaderWindowTraitsDidChange, object: nil)
+    guard watchesPhoneEdge, let scene = window?.windowScene else { return }
+    center.addObserver(self, selector: #selector(windowTraitsDidChange(_:)),
+                       name: .openReaderWindowTraitsDidChange, object: scene)
   }
 
-  func publishWindowTraits() {
+  @objc private func windowTraitsDidChange(_ notification: Notification) {
+    publishWindowTraits()
+  }
+
+  private func publishWindowTraits() {
     guard eventsReady, let scene = window?.windowScene else { return }
     let edge: String
 #if canImport(UIKit, _version: 9127.0.85)
@@ -109,10 +102,10 @@ final class WindowTraitsView: ExpoView, ReaderWindowObserver {
 #else
     edge = "none"
 #endif
-    let phoneEdge = readerFocused
-      ? host?.phonePolicy(for: scene)?.originalTopEdge(in: scene.effectiveGeometry.interfaceOrientation)
-      : nil
-    let traits = ReaderWindowTraits(edge: edge, phoneLandscapeEdge: phoneEdge)
+    let host = scene.delegate as? any ReaderWindowScene
+    let traits = ReaderWindowTraits(edge: edge, watchPhoneEdge: watchesPhoneEdge,
+      idiom: scene.traitCollection.userInterfaceIdiom, isIOSAppOnMac: ProcessInfo.processInfo.isiOSAppOnMac,
+      hasHinge: host?.hasHinge(in: scene), orientation: scene.effectiveGeometry.interfaceOrientation)
     guard traits != lastTraits else { return }
     lastTraits = traits
     onVerticalBarChange(traits.event)

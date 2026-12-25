@@ -5,16 +5,15 @@ import { join, resolve } from 'node:path';
 import type { ExportedConfig } from 'expo/config-plugins';
 import { describe, expect, it } from 'vitest';
 import config from '../app.config';
-import withDuoSceneOrientation, { duoSceneSource, phoneApplicationSource, withoutLegacyDuoOrientation } from '../plugins/with-duo-scene-orientation';
+import withDuoSceneOrientation, { duoSceneSource, withoutLegacyDuoOrientation } from '../plugins/with-duo-scene-orientation';
 
 const policy = readFileSync(new URL('../plugins/duo-scene-orientation.swift', import.meta.url), 'utf8');
 const template = 'import Expo\n\nclass SceneDelegate: ExpoAppSceneDelegate {\n}\n';
 const appTemplate = 'internal import Expo\n\n@main\nclass AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider {\n  // upstream factory/lifecycle\n}\n';
 
 describe('Reader and Duo orientation extend the upstream scene (#346, #748)', () => {
-  it('keeps the portrait launch fallback and resizable tablet configuration', () => {
+  it('extends the existing Expo scene for Duo and window traits', () => {
     expect(config.plugins).toContain('./plugins/with-duo-scene-orientation.ts');
-    expect(config.orientation).toBe('portrait');
     expect(config.ios).toMatchObject({ supportsTablet: true, requireFullScreen: false });
     expect(config.plugins).not.toContain('./plugins/with-ui-scene-lifecycle.ts');
   });
@@ -52,11 +51,7 @@ describe('Reader and Duo orientation extend the upstream scene (#346, #748)', ()
       expect(scene.slice(scene.indexOf('@objc(SceneDelegate)'), scene.indexOf('class SceneDelegate'))).not.toMatch(/^.*import /m);
       expect(duoSceneSource(scene, policy)).toBe(scene);
       const application = readFileSync(join(native, 'HelloWorld', 'AppDelegate.swift'), 'utf8');
-      const updated = phoneApplicationSource(application);
-      expect(phoneApplicationSource(updated)).toBe(updated);
-      expect(withoutLegacyDuoOrientation(updated).replace('internal import OpenReaderWindow\n', '')).toBe(application);
-      expect(updated).toContain('delegate.phonePolicy(for: scene)');
-      expect(updated).toContain('super.application(application, supportedInterfaceOrientationsFor: window)');
+      expect(withoutLegacyDuoOrientation(application)).toBe(application);
       expect(application).toContain('return super.application(application, didFinishLaunchingWithOptions: launchOptions)');
       expect(application).toContain('class ReactNativeDelegate: ExpoReactNativeFactoryDelegate');
       expect(readFileSync(join(native, 'HelloWorld.xcodeproj', 'project.pbxproj'), 'utf8')).toContain('SceneDelegate.swift in Sources');
@@ -91,42 +86,44 @@ describe('Reader and Duo orientation extend the upstream scene (#346, #748)', ()
         modRequest: { projectRoot: resolve('.'), platformProjectRoot: directory, projectName: 'OpenReader',
           modName: 'appDelegate', platform: 'ios', introspect: false },
       });
-      expect(application.modResults.contents).toBe(phoneApplicationSource(appTemplate));
+      expect(application.modResults.contents).toBe(appTemplate);
       expect(readFileSync(join(directory, 'OpenReader', 'SceneDelegate.swift'), 'utf8')).toContain('supportedInterfaceOrientations(for windowScene:');
     } finally { rmSync(directory, { recursive: true, force: true }); }
   });
 
-  it('removes only the owned legacy-callback experiment on non-clean prebuilds', () => {
-    const owned = '  // openreader-duo-application:start\n  func oldExperiment() {}\n  // openreader-duo-application:end\n';
+  it('removes the old route-dependent orientation override on incremental prebuilds', () => {
+    const owned = '  // openreader-duo-application:start\n  override func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask { .portrait }\n  // openreader-duo-application:end\n';
     const previous = appTemplate.replace('  // upstream factory/lifecycle', `${owned}  // upstream factory/lifecycle`);
     expect(withoutLegacyDuoOrientation(previous)).toBe(appTemplate);
     expect(withoutLegacyDuoOrientation(withoutLegacyDuoOrientation(previous))).toBe(appTemplate);
     expect(() => withoutLegacyDuoOrientation(`${appTemplate}// openreader-duo-application:start`)).toThrow(/inconsistent owned/);
   });
 
-  it('uses the same phone policy at the scene and root on both sides of iOS 27', () => {
-    expect(policy).toContain('phonePolicy(for: windowScene)?.orientations ?? configuredOrientations()');
-    expect(policy).toContain('self.phonePolicy(for: scene)?.orientations ?? self.configuredOrientations()');
-    expect(policy).toContain('if previous != phonePolicy(for: scene) { refreshOrientations(in: scene) }');
-    expect(policy).toContain('else if focusedReader === observer');
-    expect(policy).toContain('root.setNeedsUpdateOfSupportedInterfaceOrientations()');
-    expect(policy).toContain('guard policy == .duo || returningToPortrait else { return }');
-    expect(policy).toContain('policy == .portrait && scene.effectiveGeometry.interfaceOrientation.isLandscape');
-    expect(policy).toContain('addChild(content)');
-    expect(policy).toContain('content.didMove(toParent: self)');
-    expect(policy).toContain('childForStatusBarStyle: UIViewController? { content }');
-    expect(policy).toContain('childForHomeIndicatorAutoHidden: UIViewController? { content }');
-    expect(policy).not.toMatch(/startReactNative|RCTRootView\(|UIWindow\(|UIDevice\.current\.orientation/);
+  it('applies the all-orientations container and geometry request only to a confirmed Duo', () => {
+    const refresh = policy.slice(policy.indexOf('private func refreshDuoOrientations'));
+    expect(refresh.indexOf('guard hasHinge(in: scene)')).toBeGreaterThanOrEqual(0);
+    expect(refresh.indexOf('window.rootViewController = DuoOrientationContainer')).toBeGreaterThan(refresh.indexOf('guard hasHinge(in: scene)'));
+    expect(refresh).toContain('scene.requestGeometryUpdate(.iOS(interfaceOrientations: .all))');
+    expect(refresh).toContain('addChild(content)');
+    expect(refresh).toContain('content.didMove(toParent: self)');
+    expect(refresh).toContain('supportedInterfaceOrientations: UIInterfaceOrientationMask { .all }');
+    expect(policy.match(/requestGeometryUpdate/g)).toHaveLength(1);
+    expect(policy).toContain('if hasHinge(in: windowScene) { return .all }');
+    expect(policy).toContain('ExpoAppDelegateSubscriberManager.application(.shared, supportedInterfaceOrientationsFor: window)');
+    expect(policy).not.toMatch(/readerFocused|pendingPortraitReturn|transitionCoordinator|UIDevice\.current\.orientation/);
   });
 
-  it('requires positive scene-scoped hinge evidence and publishes changes even across equal-sized landscapes', () => {
+  it('reports geometry changes to interested views in that scene, including equal-size landscape swaps', () => {
     expect(policy).toContain('#if canImport(UIKit, _version: 9127.0.85)');
-    expect(policy).toContain('if #available(iOS 27.1, *)');
     expect(policy).toContain('update.hinge != nil');
     expect(policy).toContain('hingeSession == scene.session.persistentIdentifier');
-    expect(policy).toContain('UISupportedInterfaceOrientations~ipad');
-    expect(policy).toMatch(/didUpdateEffectiveGeometry[^{}]+\{\s*focusedReader\?\.publishWindowTraits/);
-    expect(policy).toMatch(/didUpdate previousCoordinateSpace[^{}]+\{\s*focusedReader\?\.publishWindowTraits/);
-    expect(policy).not.toMatch(/hinge\.angle|hinge\.status|UIScreen\.main|UIDevice\.current\.model|setValue\(/);
+    const geometry = policy.slice(0, policy.indexOf('#if canImport'));
+    expect(geometry).toContain('didUpdate previousCoordinateSpace');
+    expect(geometry).toContain('didUpdateEffectiveGeometry');
+    expect(geometry.match(/post\(name: \.openReaderWindowTraitsDidChange, object: windowScene\)/g)).toHaveLength(2);
+    const observer = readFileSync('modules/open-reader-window/ios/OpenReaderWindowModule.swift', 'utf8');
+    expect(observer).toContain('removeObserver(self, name: .openReaderWindowTraitsDidChange');
+    expect(observer).toContain('guard watchesPhoneEdge, let scene = window?.windowScene else { return }');
+    expect(observer).toContain('name: .openReaderWindowTraitsDidChange, object: scene)');
   });
 });

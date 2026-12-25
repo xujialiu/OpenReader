@@ -190,15 +190,22 @@ describe('ADR 0086: one prebuild identity per release role (#324)', () => {
 });
 
 describe('#108: a fresh prebuild is one App Store Connect accepts', () => {
-  it('supports resizable iPad apps while retaining portrait iPhone orientation (#319)', () => {
+  it('ships an app-wide iPhone rotation mask, all iPad orientations and Android portrait (#319, #748)', () => {
     expect(config.ios?.supportsTablet).toBe(true);
     expect(config.ios?.requireFullScreen).toBe(false);
-    expect(config.orientation).toBe('portrait');
-    // The installed SDK's writers, not a second hand-written config mapping.
-    const plist = IOSConfig.RequiresFullScreen.setRequiresFullScreen(config, IOSConfig.Orientation.setOrientation(config, {}));
+    // Run Expo's full mod chain, including its per-platform Info.plist override.
+    const output = execFileSync(process.execPath, ['node_modules/expo/bin/cli', 'config', '--type', 'introspect', '--json'],
+      { encoding: 'utf8' });
+    const { ios, android } = JSON.parse(output)._internal.modResults;
+    const plist = ios.infoPlist;
+    const activity = android.manifest.manifest.application[0].activity.find(
+      (entry: { $: Record<string, string> }) => entry.$['android:name'] === '.MainActivity');
+    expect(activity.$['android:screenOrientation']).toBe('portrait');
     expect(IOSConfig.DeviceFamily.getDeviceFamilies(config)).toEqual([1, 2]);
     expect(plist.UIRequiresFullScreen).toBe(false);
-    expect(plist.UISupportedInterfaceOrientations).toEqual(['UIInterfaceOrientationPortrait', 'UIInterfaceOrientationPortraitUpsideDown']);
+    expect(plist.UISupportedInterfaceOrientations).toEqual([
+      'UIInterfaceOrientationPortrait', 'UIInterfaceOrientationLandscapeLeft', 'UIInterfaceOrientationLandscapeRight',
+    ]);
     expect(plist['UISupportedInterfaceOrientations~ipad']).toEqual([
       'UIInterfaceOrientationPortrait', 'UIInterfaceOrientationPortraitUpsideDown',
       'UIInterfaceOrientationLandscapeLeft', 'UIInterfaceOrientationLandscapeRight',
