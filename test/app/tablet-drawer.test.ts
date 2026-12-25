@@ -498,8 +498,9 @@ describe('the window-relative native tablet/Mac Drawer contract (#361)', () => {
 });
 
 it('keeps native sheet detents in compact height only for the ordinary landscape Reader (#748)', async () => {
+  const props = { visible: true, onClose: vi.fn(), title: 'Voice', children: null };
   const render = (landscape: boolean) => createElement(PhoneLandscapeReader.Provider, { value: landscape },
-    createElement(Drawer, { visible: true, onClose: vi.fn(), title: 'Voice', children: null }));
+    createElement(Drawer, props));
   await act(async () => { mounted = create(render(true)); });
   const modifiers = () => view().root.find(node => String(node.type) === 'Group').props.modifiers;
   expect(modifiers()).toContainEqual({ $type: 'openReaderLandscapeDrawer' });

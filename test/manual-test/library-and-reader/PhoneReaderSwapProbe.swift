@@ -58,5 +58,7 @@ extension PhoneReaderSwapProbe {
     add(shot)
     print("PROBE-RETURN frame=\(app.frame) row=\(row.exists)")
     XCTAssertEqual(result, .completed, "Expected a hittable Library row after Back")
+    row.tap()
+    XCTAssertTrue(app.buttons["Collapse the player"].waitForExistence(timeout: 10), "Library row failed to reopen the Reader")
   }
 }

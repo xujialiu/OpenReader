@@ -1,6 +1,7 @@
 // App-owned extension of Expo's generated scene, not a second scene lifecycle.
 class SceneDelegate: ExpoAppSceneDelegate, ReaderWindowScene {
   private weak var focusedReader: (any ReaderWindowObserver)?
+  private var pendingPortraitReturn: UUID?
   // A nullable hinge update is not a hardware classification. Keep positive
   // evidence for this scene session even during a transient hierarchy change.
   private var hingeSession: String?
@@ -35,6 +36,7 @@ class SceneDelegate: ExpoAppSceneDelegate, ReaderWindowScene {
 
   override func sceneDidDisconnect(_ scene: UIScene) {
     focusedReader = nil
+    pendingPortraitReturn = nil
 #if canImport(UIKit, _version: 9127.0.85)
     if let observation = hingeObservation { observedWindow?.removeInteraction(observation) }
     hingeObservation = nil
@@ -71,17 +73,47 @@ class SceneDelegate: ExpoAppSceneDelegate, ReaderWindowScene {
   func phonePolicy(for scene: UIWindowScene) -> ReaderPhonePolicy? {
     ReaderPhonePolicy(idiom: scene.traitCollection.userInterfaceIdiom,
       isIOSAppOnMac: ProcessInfo.processInfo.isiOSAppOnMac,
-      hasHinge: hingeSession == scene.session.persistentIdentifier, readerFocused: focusedReader != nil)
+      hasHinge: hingeSession == scene.session.persistentIdentifier, readerFocused: focusedReader != nil || pendingPortraitReturn != nil)
   }
 
   func setReaderFocused(_ focused: Bool, observer: any ReaderWindowObserver) {
     guard let scene = window?.windowScene, let previous = phonePolicy(for: scene) else { return }
     if focused {
       focusedReader = observer
+      pendingPortraitReturn = nil
     } else if focusedReader === observer {
       focusedReader = nil
+      if previous == .reader && scene.effectiveGeometry.interfaceOrientation.isLandscape {
+        let request = UUID()
+        pendingPortraitReturn = request
+        // Fabric detaches the Reader before native-stack finishes its pop.
+        // Keep the old mask until UIKit has removed the outgoing snapshot.
+        DispatchQueue.main.async { [weak self, weak scene] in
+          guard let self, let scene, self.pendingPortraitReturn == request else { return }
+          let finish = { [weak self, weak scene] in
+            guard let self, let scene, self.pendingPortraitReturn == request else { return }
+            self.pendingPortraitReturn = nil
+            self.refreshOrientations(in: scene)
+          }
+          if let transition = self.navigationTransition(in: self.window?.rootViewController),
+             transition.animate(alongsideTransition: nil, completion: { _ in
+               DispatchQueue.main.async { finish() }
+             }) { return }
+          finish()
+        }
+      }
     }
     if previous != phonePolicy(for: scene) { refreshOrientations(in: scene) }
+  }
+
+  private func navigationTransition(in controller: UIViewController?) -> UIViewControllerTransitionCoordinator? {
+    guard let controller else { return nil }
+    if let navigation = controller as? UINavigationController,
+       let transition = navigation.transitionCoordinator { return transition }
+    for child in controller.children {
+      if let transition = navigationTransition(in: child) { return transition }
+    }
+    return nil
   }
 
   // iOS 27 queries the scene. Earlier UIKit asks AppDelegate for this window.
