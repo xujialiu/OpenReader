@@ -29,7 +29,7 @@
 
 import { useHeaderHeight } from '@react-navigation/elements';
 import { useTheme } from '@react-navigation/native';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { type LayoutChangeEvent, type NativeSyntheticEvent, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PortalHost } from 'react-native-teleport';
@@ -38,6 +38,7 @@ import { type VerticalBarEdge, WindowTraitsObserver } from '../../modules/open-r
 import { DEBUG_MODE } from '../debug/mode';
 import { AppearanceSheet } from './appearance-sheet';
 import { HeaderButton, INK, Note } from './controls';
+import { LANDSCAPE_TITLE_WIDTH } from './layout-widths';
 import { ReaderActions } from './reader-actions';
 import { ReaderTitle } from './reader-title';
 import { readerSlot, useHeldReading } from './reading-host';
@@ -63,9 +64,14 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
   }
   const [verticalBar, setVerticalBar] = useState(false);
   const [titleHeight, setTitleHeight] = useState(0);
-  const observeVerticalBar = useCallback((event: NativeSyntheticEvent<{ edge: VerticalBarEdge }>) => {
+  const { landscapeEdge, setLandscapeEdge } = reading;
+  const observeVerticalBar = useCallback((event: NativeSyntheticEvent<{
+    edge: VerticalBarEdge; phoneLandscapeEdge?: 'left' | 'right' | null;
+  }>) => {
     setVerticalBar(event.nativeEvent.edge !== 'none');
-  }, []);
+    setLandscapeEdge(event.nativeEvent.phoneLandscapeEdge ?? null);
+  }, [setLandscapeEdge]);
+  useEffect(() => () => setLandscapeEdge(null), [setLandscapeEdge]);
   const measureTitle = useCallback((event: LayoutChangeEvent) => {
     const height = event.nativeEvent.layout.height;
     if (height > 0) setTitleHeight(height);
@@ -136,8 +142,8 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
    */
   const chrome = mine?.chrome ?? true;
   useLayoutEffect(() => {
-    navigation.setOptions({ headerTransparent: true, headerShown: chrome });
-  }, [navigation, chrome]);
+    navigation.setOptions({ headerTransparent: true, headerShown: chrome && !landscapeEdge });
+  }, [navigation, chrome, landscapeEdge]);
   const insets = useSafeAreaInsets();
   const headerHeight = useHeaderHeight();
   /**
@@ -147,10 +153,16 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
    */
   const shownBar = headerHeight - insets.top;
   const { setBarHeight } = reading;
+  const previousTopBar = useRef(0);
   useEffect(() => {
+    if (landscapeEdge) {
+      setBarHeight(0);
+      return;
+    }
     const height = verticalBar ? titleHeight : shownBar;
-    if (height > 0) setBarHeight(height);
-  }, [shownBar, verticalBar, titleHeight, setBarHeight]);
+    if (height > 0) previousTopBar.current = height;
+    if (previousTopBar.current > 0) setBarHeight(previousTopBar.current);
+  }, [landscapeEdge, shownBar, verticalBar, titleHeight, setBarHeight]);
 
   // WALKTHROUGH-HARNESS
   useHarnessCommands((command: HarnessCommand) => {
@@ -163,7 +175,7 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
       {/* Where the page is moved to while this screen shows it (`reading-host.tsx`). */}
       <PortalHost name={readerSlot(id)} style={styles.slot} />
       <WindowTraitsObserver style={styles.traitObserver} pointerEvents="none" onVerticalBarChange={observeVerticalBar} />
-      {verticalBar ? (
+      {verticalBar && !landscapeEdge ? (
         <View testID="ReaderTitleOverlay" pointerEvents="none" onLayout={measureTitle}
           accessibilityElementsHidden={!chrome}
           style={[styles.titleOverlay, { left: insets.left, right: insets.right, opacity: chrome ? 1 : 0 }]}>
@@ -183,6 +195,10 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
         </View>
       ) : null}
 
+      {landscapeEdge && chrome ? (
+        <LandscapeTitleBar edge={landscapeEdge} title={title} onBack={navigation.goBack} onActions={() => setActions(true)} />
+      ) : null}
+
       {/*
         * The Appearance is the app's and not this book's (`settings.ts`), so it is
         * written back into the same settings every other screen edits — and it
@@ -197,8 +213,35 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
         onChange={(edit) => setSettings((was) => ({ ...was, appearance: edit(was.appearance) }))}
       />
       {actions ? <ReaderActions document={id} appearance samplePage={mine?.samplePage}
+        onOpenVoice={landscapeEdge && mine?.opened ? () => reading.showVoice(id) : undefined}
         onHighlights={mine?.opened ? () => { setActions(false); reading.showHighlights(id); } : undefined}
         debugNote={DEBUG_MODE} onClose={() => setActions(false)} /> : null}
+    </View>
+  );
+}
+
+/** The portrait bar's left end becomes the bottom end when the phone turns left. */
+function LandscapeTitleBar({ edge, title, onBack, onActions }: {
+  edge: 'left' | 'right'; title: string; onBack(): void; onActions(): void;
+}) {
+  const insets = useSafeAreaInsets();
+  const [titleLength, setTitleLength] = useState(0);
+  const left = edge === 'left';
+  return (
+    <View testID="LandscapeTitleBar" style={[styles.sideBar, {
+      [edge]: insets[edge], top: insets.top, bottom: insets.bottom,
+      flexDirection: left ? 'column-reverse' : 'column',
+    }]}>
+      <HeaderButton label="Back" icon="previous" onPress={onBack} />
+      <View style={styles.sideTitle} pointerEvents="none"
+        onLayout={({ nativeEvent }) => setTitleLength(Math.max(0, nativeEvent.layout.height - 8))}>
+        {titleLength > 0 ? <View style={[styles.turnedTitle, {
+          width: titleLength, transform: [{ rotate: left ? '-90deg' : '90deg' }],
+        }]}>
+          <ReaderTitle title={title} availableWidth={titleLength} />
+        </View> : null}
+      </View>
+      <HeaderButton label="More actions" icon="more" onPress={onActions} />
     </View>
   );
 }
@@ -206,6 +249,9 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
 const styles = StyleSheet.create({
   screen: { backgroundColor: INK.page, flex: 1 },
   slot: { flex: 1 },
+  sideBar: { alignItems: 'center', backgroundColor: INK.page, position: 'absolute', width: LANDSCAPE_TITLE_WIDTH },
+  sideTitle: { flex: 1, width: '100%', alignItems: 'center', justifyContent: 'center' },
+  turnedTitle: { position: 'absolute', alignItems: 'center', justifyContent: 'center' },
   traitObserver: { position: 'absolute', width: 1, height: 1, top: 0, left: 0 },
   titleOverlay: { position: 'absolute', top: 0, paddingVertical: 8, alignItems: 'center', backgroundColor: INK.page },
   waiting: { alignItems: 'flex-start', backgroundColor: INK.page, gap: 12, justifyContent: 'center', padding: 24 },

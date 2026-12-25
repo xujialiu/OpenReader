@@ -82,8 +82,8 @@ function chooseShareFormat(source: ConvertedFormat): Promise<DocumentFormat | nu
  * note written and the drawer open, with the failure under the rows, as a
  * failed Share is. Cancel writes nothing and leaves the menu as it was.
  */
-export function ReaderActions({ document, onClose, onDelete, onSelect, onHighlights, samplePage, appearance = false, movable = false, debugNote = false }: {
-  document: DocumentId; onClose(): void; onDelete?(): void; onSelect?(): void; onHighlights?(): void;
+export function ReaderActions({ document, onClose, onDelete, onSelect, onHighlights, onOpenVoice, samplePage, appearance = false, movable = false, debugNote = false }: {
+  document: DocumentId; onClose(): void; onDelete?(): void; onSelect?(): void; onHighlights?(): void; onOpenVoice?(): void;
   samplePage?: SamplePage; appearance?: boolean; movable?: boolean; debugNote?: boolean;
 }) {
   const { library, settings, setSettings } = useShell();
@@ -95,6 +95,7 @@ export function ReaderActions({ document, onClose, onDelete, onSelect, onHighlig
   const current = held?.id === document ? held : null;
   const place = current?.place ?? (samplePage || entry?.format === 'pdf' ? null : placeOf(entry?.position ?? null));
   const [page, setPage] = useState<Page>('menu');
+  const [openVoiceAfterDismissal, setOpenVoiceAfterDismissal] = useState<(() => void) | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [sharing, setSharing] = useState(false);
   /** The Debug Note's time while its alert is up (#305), or null. */
@@ -107,6 +108,7 @@ export function ReaderActions({ document, onClose, onDelete, onSelect, onHighlig
   // Another Document's `…`, touched in the Library behind the open drawer, opens that Document's menu afresh: a page kept from the last one, a move page above all, would act on the new Document unnoticed (#151).
   const [shown, setShown] = useState(document);
   if (shown !== document) {
+    setOpenVoiceAfterDismissal(null);
     setShown(document); setPage('menu'); setRenaming(false); setFailure(null); setSelectAll(null); move.restart();
   }
   // The one Voice (ADR 0089): what Download writes, and what its checks are about.
@@ -136,10 +138,15 @@ export function ReaderActions({ document, onClose, onDelete, onSelect, onHighlig
   const header = page === 'menu'
     ? { titleLeft: true as const, title: entry.title, action: { icon: 'share' as const, label: 'Share', onPress: share, disabled: sharing } }
     : page === 'move' ? move.header : { title: TITLES[page], onBack: back ? () => setPage(back) : undefined, action: (page === 'download' || page === 'manage') && selectAll ? selectAll : undefined };
-  return <Drawer visible onClose={onClose} selectionFooter={page === 'download' || page === 'manage'} {...header}>
+  return <Drawer visible={!openVoiceAfterDismissal} onClose={() => { if (!openVoiceAfterDismissal) onClose(); }}
+    onDismiss={openVoiceAfterDismissal ? () => { onClose(); openVoiceAfterDismissal(); } : undefined}
+    selectionFooter={page === 'download' || page === 'manage'} {...header}>
     {page === 'menu' ? <DrawerScroll>
       {appearance ? <DrawerRow icon="appearance" onPress={() => setPage('appearance')} accessory={<DrawerChevron />}>
         <DrawerRowText>Appearance</DrawerRowText>
+      </DrawerRow> : null}
+      {onOpenVoice ? <DrawerRow icon="speaker" onPress={() => setOpenVoiceAfterDismissal(() => onOpenVoice)} accessory={<DrawerChevron />}>
+        <DrawerRowText>Voice</DrawerRowText>
       </DrawerRow> : null}
       {onHighlights ? <DrawerRow icon="highlights" onPress={onHighlights} accessory={<DrawerChevron />}>
         <DrawerRowText>Highlights</DrawerRowText>

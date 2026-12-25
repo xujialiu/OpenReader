@@ -421,7 +421,7 @@ describe('the navigation bar comes and goes with the player, and floats (#67, AD
     // An opaque bar gives its height back to the page when it hides, the WebView
     // resizes, and epub.js destroys every view on a resize (the blank open).
     const screen = code('reader-screen.tsx');
-    pin(screen, 'navigation.setOptions({ headerTransparent: true, headerShown: chrome });', 'reader-screen.tsx');
+    pin(screen, 'navigation.setOptions({ headerTransparent: true, headerShown: chrome && !landscapeEdge });', 'reader-screen.tsx');
     pin(screen, '{ paddingTop: insets.top }', 'reader-screen.tsx');
   });
 
@@ -431,7 +431,8 @@ describe('the navigation bar comes and goes with the player, and floats (#67, AD
     // Since #68 the Reading holds it, so it also outlives the Reader screen.
     const screen = code('reader-screen.tsx');
     pin(screen, 'const height = verticalBar ? titleHeight : shownBar;', 'reader-screen.tsx');
-    pin(screen, 'if (height > 0) setBarHeight(height);', 'reader-screen.tsx');
+    pin(screen, 'if (height > 0) previousTopBar.current = height;', 'reader-screen.tsx');
+    pin(screen, 'if (previousTopBar.current > 0) setBarHeight(previousTopBar.current);', 'reader-screen.tsx');
   });
 
   it('leaves a Reading Button that shows the player and never plays or pauses', () => {
@@ -477,7 +478,7 @@ describe('the Document’s name in the bar takes two lines before it is cut (#85
     const title = code('reader-title.tsx');
     pin(title, 'export const TITLE_SIDE = 81;', 'reader-title.tsx');
     pin(title, 'const side = reserveButtons ? TITLE_SIDE : 16;', 'reader-title.tsx');
-    pin(title, 'const room = Math.max(0, width - insets.left - insets.right - 2 * side);', 'reader-title.tsx');
+    pin(title, 'const room = availableWidth ?? Math.max(0, width - insets.left - insets.right - 2 * side);', 'reader-title.tsx');
     pin(title, 'maxWidth: room', 'reader-title.tsx');
   });
 });

@@ -13,9 +13,30 @@ or Contents sidebar, or facing pages. The first task is to make the existing
 reading experience work at different sizes, not to replace it with a second
 interface.
 
-The iPhone stays in portrait. The iPad supports portrait and landscape, and the
+The original iPhone layout used portrait. The iPad supports portrait and landscape, and the
 window sizes the system allows. On Mac, the owner can drag the window larger
 or smaller above a usable minimum size; that minimum is still to be settled.
+
+On ordinary iPhone, landscape is now planned for the reading page of every
+Document. Turning the phone gives a wide PDF table more room, and the same
+gesture works when reading an EPUB.
+
+Turning the phone preserves the choice to show or hide the controls. The
+title bar stays along the phone’s original top edge. After a quarter turn to
+the left, the Document title runs along the left short edge and the buttons
+turn in place so their symbols read upright. This leaves the top of the
+landscape page available for reading.
+
+The expanded Player sits along the bottom long edge. To change the Voice in
+landscape, open **More actions** (…), then tap **Voice** to open the existing
+Voice drawer. Closing it returns directly to the Document.
+
+Moving the Voice name off the Player leaves room for the other controls in
+one row. When space is tight, the gaps between controls narrow first. If the
+buttons still cannot fit at their usual touch sizes, the Player uses two
+rows. Tap Lock and Sleep Timer stay directly accessible in either layout.
+Manually collapsing the Player hides the title bar with it and leaves the
+Reading Button to bring both back.
 
 Decision [0092](0092-duo-keeps-the-current-reading-task.md) agrees a Duo-specific
 exception: both displays follow the orientations and windows the system

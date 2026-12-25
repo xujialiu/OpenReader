@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { ReaderScreen } from '../../src/app/reader-screen';
 
-const held = vi.hoisted(() => ({ current: { id: 'book', chrome: true, opened: true, samplePage: vi.fn() }, show: vi.fn(), left: vi.fn(), setBarHeight: vi.fn() }));
+const held = vi.hoisted(() => ({ current: { id: 'book', chrome: true, opened: true, samplePage: vi.fn() }, show: vi.fn(), left: vi.fn(), setBarHeight: vi.fn(), landscapeEdge: null as 'left' | 'right' | null, setLandscapeEdge: vi.fn(), showVoice: vi.fn() }));
 const theme = vi.hoisted(() => ({ colors: { background: '#111114' } }));
 vi.mock('@react-navigation/native', () => ({ useTheme: () => theme }));
 vi.mock('../../modules/open-reader-window', () => ({ WindowTraitsObserver: 'WindowTraitsObserver' }));
@@ -148,6 +148,41 @@ describe('More actions participates in the native bar arrangement (#362)', () =>
       expect(header().headerStyle).toEqual({ backgroundColor: theme.colors.background });
       expect(view.root.find(ofType('PortalHost'))).toBe(slot);
     } finally {
+      held.current.chrome = true;
+      await act(async () => view.unmount());
+    }
+  });
+});
+
+describe('ordinary iPhone landscape reading (#748)', () => {
+  it.each(['left', 'right'] as const)('turns the title along the %s edge and leaves both button icons upright', async edge => {
+    const navigation = { setOptions: vi.fn(), goBack: vi.fn() };
+    const screen = () => createElement(ReaderScreen, { navigation, route: { params: { id: 'book' } } } as never);
+    let view!: ReactTestRenderer;
+    held.landscapeEdge = edge;
+    held.current.chrome = true;
+    await act(async () => { view = create(screen()); });
+    try {
+      const rail = view.root.findByProps({ testID: 'LandscapeTitleBar' });
+      expect(held.setBarHeight).toHaveBeenLastCalledWith(0);
+      expect(rail.props.style[1].flexDirection).toBe(edge === 'left' ? 'column-reverse' : 'column');
+      const titleSlot = rail.find(node => typeof node.props.onLayout === 'function');
+      await act(async () => titleSlot.props.onLayout({ nativeEvent: { layout: { height: 285 } } }));
+      const title = rail.find(ofType('ReaderTitle'));
+      expect(title.props.availableWidth).toBe(277);
+      expect(title.parent!.props.style[1].transform[0].rotate).toBe(edge === 'left' ? '-90deg' : '90deg');
+      await act(async () => rail.findByProps({ label: 'Back' }).props.onPress());
+      expect(navigation.goBack).toHaveBeenCalledOnce();
+      await act(async () => rail.findByProps({ label: 'More actions' }).props.onPress());
+      const actions = view.root.find(ofType('ReaderActions'));
+      await act(async () => actions.props.onOpenVoice());
+      expect(held.showVoice).toHaveBeenCalledWith('book');
+      held.current.chrome = false;
+      await act(async () => view.update(screen()));
+      expect(view.root.findAllByProps({ testID: 'LandscapeTitleBar' })).toHaveLength(0);
+      expect(navigation.setOptions.mock.calls.filter(([option]) => 'headerShown' in option).at(-1)?.[0].headerShown).toBe(false);
+    } finally {
+      held.landscapeEdge = null;
       held.current.chrome = true;
       await act(async () => view.unmount());
     }

@@ -1,5 +1,15 @@
 # The Library and the reader
 
+## Landscape reading on ordinary iPhone
+
+Stage an open Document in portrait with the Player expanded, playback paused and no notice forcing the Player open. Run the probe for a PDF and for a reflowable Document. It changes the device orientation, measures the title controls and Player rows, opens **More actions** and **Voice** by touch, then checks collapse, rotation and return to the Library. Inspect the retained screenshots for the direction of the title lettering and visible Document content.
+
+```sh
+bash test/manual-test/kit/run-probe.sh PhoneLandscapeReaderProbe SIMULATOR_UDID OUTPUT_DIR
+```
+
+For the two-row case, set a larger system text size on a narrow iPhone where the buttons require a second row, stage the Document again and pass `--mode two-rows`. Restore the prior text size afterwards. The probe does not play audio.
+
 ## Keyboard on entering a Note
 
 Prepare a disposable Saved Highlight and open its Note editor. Establish a visible English software keyboard first. On the simulator a Mac key event can leave the keyboard keys in the accessibility tree below the bottom of the screen.

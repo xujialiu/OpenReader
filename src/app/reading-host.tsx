@@ -70,6 +70,9 @@ export interface ReadingHandle {
   /** The Reader for `id` is on screen: keep the Reading if it is this one, or end it and open this one. */
   show(id: DocumentId): void;
   showHighlights(id: DocumentId): void;
+  showVoice(id: DocumentId): void;
+  landscapeEdge: 'left' | 'right' | null;
+  setLandscapeEdge(edge: 'left' | 'right' | null): void;
   /** The Reader for `id` has gone: keep the Reading if it is playing, end it if it is not. */
   left(id: DocumentId): void;
   /** End the Reading of `id`, whatever it is doing: the document is being deleted. */
@@ -124,6 +127,8 @@ export function ReadingHost({ children }: { children: ReactNode }) {
   const [live, setLive] = useState<Pick<HeldReading, 'playing' | 'buffering' | 'chrome' | 'place' | 'samplePage' | 'pendingModel' | 'voiceError'> & { id: DocumentId | null }>(
     { id: null, playing: false, buffering: false, chrome: true, place: null },
   );
+  const [landscapeEdge, setLandscapeEdge] = useState<'left' | 'right' | null>(null);
+  const [voiceDocument, showVoice] = useState<DocumentId | null>(null);
   const [barHeight, setBarHeight] = useState(0);
   /** Read by `left`, which runs in a cleanup and must see the state of now, not of the render it closed over. */
   const playingRef = useRef(false);
@@ -140,6 +145,7 @@ export function ReadingHost({ children }: { children: ReactNode }) {
   const [highlightList, showHighlights] = useState<DocumentId | null>(null);
   const left = useCallback((id: DocumentId) => {
     showHighlights((was) => was === id ? null : was);
+    showVoice((was) => was === id ? null : was);
     setHeld((was) => {
       if (!was || was.id !== id) return was;
       return playingRef.current ? { ...was, shown: false } : null;
@@ -150,6 +156,10 @@ export function ReadingHost({ children }: { children: ReactNode }) {
   }, []);
 
   const heldId = held?.id ?? null;
+  const setVoicesOpen = useCallback((open: boolean) => {
+    if (open) showVoice(heldId);
+    else showVoice((was) => was === heldId ? null : was);
+  }, [heldId]);
   const mine = live.id !== null && live.id === heldId;
   useEffect(() => {
     playingRef.current = mine && live.playing;
@@ -322,9 +332,12 @@ export function ReadingHost({ children }: { children: ReactNode }) {
       end,
       setBarHeight,
       showHighlights,
+      showVoice,
+      landscapeEdge,
+      setLandscapeEdge,
       chooseVoice,
     }),
-    [held, live, mine, show, left, end, chooseVoice],
+    [held, live, mine, show, left, end, landscapeEdge, chooseVoice],
   );
 
   return (
@@ -348,6 +361,9 @@ export function ReadingHost({ children }: { children: ReactNode }) {
           <View style={styles.page} accessibilityElementsHidden={!held.shown}
             importantForAccessibility={held.shown ? 'auto' : 'no-hide-descendants'}>
           <ReadingView
+            landscapeEdge={held.shown ? landscapeEdge : null}
+            voicesOpen={held.shown && voiceDocument === held.id}
+            setVoicesOpen={setVoicesOpen}
             highlightList={held.shown && highlightList === held.id}
             closeHighlights={closeHighlights}
             shown={held.shown}

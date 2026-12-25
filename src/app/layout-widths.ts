@@ -6,3 +6,6 @@ export const LAYOUT_WIDTH = {
   player: 600,
   drawer: 580,
 } as const;
+
+/** Room for the Reader's existing two-line title on the original short edge. */
+export const LANDSCAPE_TITLE_WIDTH = 54;

@@ -133,3 +133,19 @@ it('enables Share again when the system sheet is dismissed', async () => {
   expect(shareDocument).toHaveBeenLastCalledWith(book, true, 'epub');
   expect(onClose).not.toHaveBeenCalled();
 });
+
+it('hands landscape Voice selection to its drawer after More actions finishes dismissing', async () => {
+  const onOpenVoice = vi.fn();
+  await act(async () => { view = create(createElement(ReaderActions, { document: book.id, onClose, onOpenVoice })); });
+  const drawer = () => view.root.find(node => String(node.type) === 'Drawer').props;
+  await act(async () => view.root.findByProps({ icon: 'speaker' }).props.onPress());
+  expect(drawer().visible).toBe(false);
+  await act(async () => drawer().onClose());
+  expect(onClose).not.toHaveBeenCalled();
+  expect(onOpenVoice).not.toHaveBeenCalled();
+  // Rotating back to portrait during dismissal still completes the tapped action.
+  await act(async () => view.update(createElement(ReaderActions, { document: book.id, onClose })));
+  await act(async () => drawer().onDismiss());
+  expect(onClose).toHaveBeenCalledOnce();
+  expect(onOpenVoice).toHaveBeenCalledOnce();
+});

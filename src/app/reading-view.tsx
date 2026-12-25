@@ -49,6 +49,7 @@ import { PdfReader, skippedPages } from '../renderer/pdf-reader';
 import type { PdfLayout, PdfSource } from '../core/document/pdf';
 import { pdfNavigation } from './pdf-navigation';
 import { AppState, type LayoutChangeEvent, StyleSheet, Text, View } from 'react-native';
+import { LANDSCAPE_TITLE_WIDTH } from './layout-widths';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { type ReadingPlace, type ReadingPosition, readLocator } from '../core/document';
 import { anchoredStart, contentsOf, currentRow, type NavigationEntry, type ReadingSpineItem } from '../core/document/contents';
@@ -111,6 +112,9 @@ const PAGE_RESTART_WINDOW_MS = 60_000;
 export type SamplePage = (receive: (place: ReadingSpineItem | null) => void) => void;
 
 export interface ReadingViewProps {
+  landscapeEdge: 'left' | 'right' | null;
+  voicesOpen: boolean;
+  setVoicesOpen(open: boolean): void;
   highlightList?: boolean;
   closeHighlights?(): void;
   /** The held Reading can live above the navigator while its page is hidden. */
@@ -255,7 +259,7 @@ function highlightLine(status: ReadingStatus): string | null {
 }
 
 export function ReadingView({
-  highlightList, closeHighlights, shown,
+  landscapeEdge, voicesOpen, setVoicesOpen, highlightList, closeHighlights, shown,
   document,
   settings,
   keyPresence,
@@ -361,12 +365,11 @@ export function ReadingView({
       if (place && opening.current === request) setVisiblePlace(place);
     });
   };
-  const [voicesOpen, setVoicesOpen] = useState(false);
   const closeContents = useCallback(() => {
     opening.current++;
     setVisiblePlace(undefined);
   }, []);
-  const closeVoices = useCallback(() => setVoicesOpen(false), []);
+  const closeVoices = useCallback(() => setVoicesOpen(false), [setVoicesOpen]);
   /**
    * Parked, the view closes its Drawers (#214, ADR 0049). A Reading left
    * playing keeps this view behind the navigator, and a Drawer still asked for
@@ -382,7 +385,7 @@ export function ReadingView({
     setVoicesOpen(false);
     setIllustration(null);
     setIllustrationError(false);
-  }, [shown, closeHighlights, closeContents]);
+  }, [shown, closeHighlights, closeContents, setVoicesOpen]);
   /** Down to the Reading Button, or the whole strip and the navigation bar with it (#67). Here rather than in the player because pausing re-opens both, and the pause is this screen's. */
   const [collapsed, setCollapsed] = useState(false);
   /**
@@ -1022,7 +1025,8 @@ export function ReadingView({
     // Inset the measured viewport, not just the EPUB's text. Its tables, images
     // and percentage Margins then share the actual usable reading width (#346).
     // The absolutely positioned Player applies the same side insets itself.
-    <View style={[styles.screen, { paddingLeft: insets.left, paddingRight: insets.right }]}
+    <View style={[styles.screen, { paddingLeft: insets.left + (landscapeEdge === 'left' ? LANDSCAPE_TITLE_WIDTH : 0),
+        paddingRight: insets.right + (landscapeEdge === 'right' ? LANDSCAPE_TITLE_WIDTH : 0) }]}
       onTouchEnd={reading.bridge.releaseSelection} onTouchCancel={reading.bridge.releaseSelection}>
       <View style={styles.document} onLayout={measure}>
         {size && pdf ? (
@@ -1067,6 +1071,8 @@ export function ReadingView({
         if (status.playing || status.buffering) reading.returnToReading();
       }} /> : null}
       {!hidePlayer ? <Player
+        phoneLandscape={!!landscapeEdge}
+        landscapeRail={landscapeEdge ? { edge: landscapeEdge, width: LANDSCAPE_TITLE_WIDTH } : undefined}
         settings={settings}
         playing={status.playing || awaitingSync}
         buffering={status.buffering || awaitingSync}
