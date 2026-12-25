@@ -1,9 +1,17 @@
 import ExpoModulesCore
 import UIKit
+import SwiftUI
+import ExpoUI
 
 public final class OpenReaderWindowModule: Module {
   public func definition() -> ModuleDefinition {
     Name("OpenReaderWindow")
+    OnCreate {
+      ViewModifierRegistry.register("openReaderLandscapeDrawer") { _, _, _ in LandscapeDrawer() }
+    }
+    OnDestroy {
+      ViewModifierRegistry.unregister("openReaderLandscapeDrawer")
+    }
     Constant("isIOSAppOnMac") { ProcessInfo.processInfo.isiOSAppOnMac }
     View(WindowTraitsView.self) {
       Events("onVerticalBarChange")
@@ -11,6 +19,13 @@ public final class OpenReaderWindowModule: Module {
         view.readerFocused = focused
       }
     }
+  }
+}
+
+// Keep the native detents and dismiss gesture in the short landscape window.
+private struct LandscapeDrawer: ViewModifier {
+  func body(content: Content) -> some View {
+    content.presentationCompactAdaptation(horizontal: .automatic, vertical: .none)
   }
 }
 

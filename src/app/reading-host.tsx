@@ -37,6 +37,7 @@ import { debugLog, shortId } from '../debug/debug-log';
 import { prioritizeRecheck, setReadingPlays } from '../offline/runtime';
 
 import { openDocument, type OpenDocument } from './document';
+import { PhoneLandscapeReader } from './reader-landscape';
 import { ReadingView, type ReadingViewProps, type SamplePage } from './reading-view';
 import { useShell } from './routes';
 import { speechProvider } from '../core/providers/recording';
@@ -342,6 +343,7 @@ export function ReadingHost({ children }: { children: ReactNode }) {
 
   return (
     <ReadingContext.Provider value={handle}>
+      <PhoneLandscapeReader.Provider value={!!(held?.shown && landscapeEdge)}>
       {/*
         * Behind the navigator, and the size of the Reader's slot: the page's
         * place while the Reader is not on screen. Nothing is ever seen or
@@ -387,6 +389,7 @@ export function ReadingHost({ children }: { children: ReactNode }) {
         ) : null}
       </Portal>
       {children}
+      </PhoneLandscapeReader.Provider>
     </ReadingContext.Provider>
   );
 }

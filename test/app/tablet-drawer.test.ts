@@ -2,6 +2,7 @@ import { cloneElement, createContext, createElement, useEffect, type ReactElemen
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { PhoneLandscapeReader } from '../../src/app/reader-landscape';
 import { Drawer } from '../../src/app/drawer';
 import { drawerDetentHeight } from '../../src/app/drawer-height';
 import { LookupDrawer } from '../../src/app/lookup-drawer';
@@ -32,6 +33,7 @@ vi.mock('react-native', () => ({
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => safeArea }));
 vi.mock('@expo/ui/swift-ui', () => ({ BottomSheet: 'BottomSheet', Group: 'Group', Host: 'Host', RNHostView: 'RNHostView' }));
 vi.mock('@expo/ui/swift-ui/modifiers', () => ({
+  createModifier: (type: string) => ({ $type: type }),
   onAppear: (appear: () => void) => ({ appear }), onDisappear: (disappear: () => void) => ({ disappear }),
   environment: () => ({}), ignoreSafeArea: (safeArea: unknown) => ({ safeArea }), presentationBackground: () => ({}), presentationDragIndicator: () => ({}),
   frame: (value: unknown) => ({ frame: value }),
@@ -493,4 +495,14 @@ describe('the window-relative native tablet/Mac Drawer contract (#361)', () => {
     expect(back).toHaveBeenCalledOnce();
     expect(action).toHaveBeenCalledOnce();
   });
+});
+
+it('keeps native sheet detents in compact height only for the ordinary landscape Reader (#748)', async () => {
+  const render = (landscape: boolean) => createElement(PhoneLandscapeReader.Provider, { value: landscape },
+    createElement(Drawer, { visible: true, onClose: vi.fn(), title: 'Voice', children: null }));
+  await act(async () => { mounted = create(render(true)); });
+  const modifiers = () => view().root.find(node => String(node.type) === 'Group').props.modifiers;
+  expect(modifiers()).toContainEqual({ $type: 'openReaderLandscapeDrawer' });
+  await act(async () => view().update(render(false)));
+  expect(modifiers()).not.toContainEqual({ $type: 'openReaderLandscapeDrawer' });
 });
