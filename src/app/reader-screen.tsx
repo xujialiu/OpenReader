@@ -28,7 +28,7 @@
  */
 
 import { useHeaderHeight } from '@react-navigation/elements';
-import { useIsFocused, useTheme } from '@react-navigation/native';
+import { useTheme } from '@react-navigation/native';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { type LayoutChangeEvent, type NativeSyntheticEvent, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -37,8 +37,7 @@ import { PortalHost } from 'react-native-teleport';
 import { type WindowTraits, WindowTraitsObserver } from '../../modules/open-reader-window';
 import { DEBUG_MODE } from '../debug/mode';
 import { AppearanceSheet } from './appearance-sheet';
-import { HeaderButton, INK, LandscapeHeaderButton, Note } from './controls';
-import { LANDSCAPE_TITLE_WIDTH } from './layout-widths';
+import { HeaderButton, INK, Note } from './controls';
 import { ReaderActions } from './reader-actions';
 import { ReaderTitle } from './reader-title';
 import { readerSlot, useHeldReading } from './reading-host';
@@ -51,7 +50,6 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
   const { id } = route.params;
   const { settings, setSettings, library } = useShell();
   const { colors } = useTheme();
-  const focused = useIsFocused();
   const reading = useHeldReading();
   const entry = useMemo(() => library.entries.find((one) => one.id === id) ?? null, [library.entries, id]);
   const [appearance, setAppearance] = useState(false);
@@ -65,12 +63,10 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
   }
   const [verticalBar, setVerticalBar] = useState(false);
   const [titleHeight, setTitleHeight] = useState(0);
-  const { landscapeEdge, setLandscapeEdge } = reading;
+  const { landscapeEdge } = reading;
   const observeVerticalBar = useCallback((event: NativeSyntheticEvent<WindowTraits>) => {
     setVerticalBar(event.nativeEvent.edge !== 'none');
-    setLandscapeEdge(event.nativeEvent.phoneLandscapeEdge ?? null);
-  }, [setLandscapeEdge]);
-  useEffect(() => () => setLandscapeEdge(null), [setLandscapeEdge]);
+  }, []);
   const measureTitle = useCallback((event: LayoutChangeEvent) => {
     const height = event.nativeEvent.layout.height;
     if (height > 0) setTitleHeight(height);
@@ -104,13 +100,13 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
     navigation.setOptions({
       // Still set: the back button's long-press menu names the screen by it.
       title,
-      // An empty native title removes the horizontal band while keeping the
-      // system's vertical Back/More items. The two-line title floats below.
-      headerTitle: verticalBar ? '' : () => <ReaderTitle title={title} />,
+      // Leave only the system buttons in phone landscape. On Duo's vertical
+      // bar the existing two-line title is drawn separately below.
+      headerTitle: verticalBar || landscapeEdge ? '' : () => <ReaderTitle title={title} />,
       // An explicit undefined overrides the navigator's page colour and makes
       // the floating horizontal bar see-through (#366). Paint it, not its layout.
       // The empty vertical bar stays clear above its own opaque title overlay.
-      headerStyle: { backgroundColor: verticalBar ? 'transparent' : colors.background },
+      headerStyle: { backgroundColor: verticalBar || landscapeEdge ? 'transparent' : colors.background },
       // UIKit places a native item in Duo's vertical bar; a custom React view
       // stays in the horizontal header. Other platforms keep the existing view.
       unstable_headerRightItems: () => [{
@@ -120,7 +116,7 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
       }],
       headerRight: () => <HeaderButton label="More actions" icon="more" onPress={() => setActions(true)} />,
     });
-  }, [navigation, title, verticalBar, colors.background]);
+  }, [navigation, title, verticalBar, landscapeEdge, colors.background]);
 
   const mine = reading.current?.id === id ? reading.current : null;
 
@@ -141,14 +137,13 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
    */
   const chrome = mine?.chrome ?? true;
   useLayoutEffect(() => {
-    navigation.setOptions({ headerTransparent: true, headerShown: chrome && !landscapeEdge });
-  }, [navigation, chrome, landscapeEdge]);
+    navigation.setOptions({ headerTransparent: true, headerShown: chrome });
+  }, [navigation, chrome]);
   const insets = useSafeAreaInsets();
   const headerHeight = useHeaderHeight();
   /**
-   * The positive title-band height survives hiding chrome. A horizontal bar
-   * reports its native height; with a vertical bar the title overlay is measured
-   * instead. Neither hide/show path changes the reader slot or WebView size.
+   * Outside ordinary phone landscape the renderer positions text clear of
+   * the floating bar. In phone landscape the viewport itself clears it.
    */
   const shownBar = headerHeight - insets.top;
   const { setBarHeight } = reading;
@@ -168,12 +163,15 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
     if (String(command.do) === 'appearsheet') setAppearance(Boolean(command.on));
   }, 'screen');
 
+  // The transparent landscape header contains only the system's two buttons.
+  // Keep even edge-to-edge PDF ink below their actual native height while shown.
+  const pageTop = landscapeEdge && chrome ? Math.max(insets.top, headerHeight) : insets.top;
   const waiting = !entry || !mine?.opened;
   return (
-    <View style={[styles.screen, { paddingTop: insets.top }]}>
+    <View style={[styles.screen, { paddingTop: pageTop }]}>
       {/* Where the page is moved to while this screen shows it (`reading-host.tsx`). */}
       <PortalHost name={readerSlot(id)} style={styles.slot} />
-      <WindowTraitsObserver readerFocused={focused} style={styles.traitObserver} pointerEvents="none" onVerticalBarChange={observeVerticalBar} />
+      <WindowTraitsObserver style={styles.traitObserver} pointerEvents="none" onVerticalBarChange={observeVerticalBar} />
       {verticalBar && !landscapeEdge ? (
         <View testID="ReaderTitleOverlay" pointerEvents="none" onLayout={measureTitle}
           accessibilityElementsHidden={!chrome}
@@ -182,7 +180,7 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
         </View>
       ) : null}
       {waiting ? (
-        <View style={[StyleSheet.absoluteFill, styles.waiting, { marginLeft: insets.left, marginRight: insets.right }]}>
+        <View style={[StyleSheet.absoluteFill, styles.waiting, { top: pageTop, marginLeft: insets.left, marginRight: insets.right }]}>
           <Text style={styles.waitingWords}>{entry && !mine?.note ? `Reading ${title}…` : `${title} would not open.`}</Text>
           {entry ? null : (
             <Note attention>
@@ -192,10 +190,6 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
           )}
           {mine?.note ? <Note attention>{mine.note}</Note> : null}
         </View>
-      ) : null}
-
-      {landscapeEdge && chrome ? (
-        <LandscapeTitleBar edge={landscapeEdge} title={title} onBack={navigation.goBack} onActions={() => setActions(true)} />
       ) : null}
 
       {/*
@@ -219,38 +213,9 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
   );
 }
 
-/** The portrait bar's left end becomes the bottom end when the phone turns left. */
-function LandscapeTitleBar({ edge, title, onBack, onActions }: {
-  edge: 'left' | 'right'; title: string; onBack(): void; onActions(): void;
-}) {
-  const insets = useSafeAreaInsets();
-  const [titleLength, setTitleLength] = useState(0);
-  const left = edge === 'left';
-  return (
-    <View testID="LandscapeTitleBar" style={[styles.sideBar, {
-      [edge]: insets[edge], top: insets.top, bottom: insets.bottom,
-      flexDirection: left ? 'column-reverse' : 'column',
-    }]}>
-      <LandscapeHeaderButton label="Back" systemImage="chevron.backward" onPress={onBack} />
-      <View style={styles.sideTitle} pointerEvents="none"
-        onLayout={({ nativeEvent }) => setTitleLength(Math.max(0, nativeEvent.layout.height - 8))}>
-        {titleLength > 0 ? <View style={[styles.turnedTitle, {
-          width: titleLength, transform: [{ rotate: left ? '-90deg' : '90deg' }],
-        }]}>
-          <ReaderTitle title={title} availableWidth={titleLength} />
-        </View> : null}
-      </View>
-      <LandscapeHeaderButton label="More actions" systemImage="ellipsis" onPress={onActions} />
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   screen: { backgroundColor: INK.page, flex: 1 },
   slot: { flex: 1 },
-  sideBar: { alignItems: 'center', backgroundColor: INK.page, position: 'absolute', width: LANDSCAPE_TITLE_WIDTH },
-  sideTitle: { flex: 1, width: '100%', alignItems: 'center', justifyContent: 'center' },
-  turnedTitle: { position: 'absolute', alignItems: 'center', justifyContent: 'center' },
   traitObserver: { position: 'absolute', width: 1, height: 1, top: 0, left: 0 },
   titleOverlay: { position: 'absolute', top: 0, paddingVertical: 8, alignItems: 'center', backgroundColor: INK.page },
   waiting: { alignItems: 'flex-start', backgroundColor: INK.page, gap: 12, justifyContent: 'center', padding: 24 },

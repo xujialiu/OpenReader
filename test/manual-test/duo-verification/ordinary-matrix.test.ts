@@ -33,7 +33,7 @@ describe('the ordinary matrix references real, current tools', () => {
     'test/manual-test/kit/ios_ready.py',
     'test/manual-test/kit/run-probe.sh',
     'test/manual-test/settings/SettingsVersionProbe.swift',
-    'test/manual-test/kit/PhonePortraitPolicyProbe.swift',
+    'test/manual-test/kit/PhoneOrientationProbe.swift',
     'test/manual-test/kit/alert-input.py',
     'test/manual-test/kit/ax.py',
     'test/manual-test/kit/hx.cjs',
@@ -63,12 +63,12 @@ describe('the ordinary matrix references real, current tools', () => {
 });
 
 describe('the ordinary probes print the evidence markers the matrix requires', () => {
-  it('PhonePortraitPolicyProbe records PROBE-POLICY frame lines and never launches', () => {
-    const probe = root('test/manual-test/kit/PhonePortraitPolicyProbe.swift');
+  it('PhoneOrientationProbe records PROBE-POLICY frame lines and never launches', () => {
+    const probe = root('test/manual-test/kit/PhoneOrientationProbe.swift');
     expect(probe).toContain('PROBE-POLICY');
     expect(probe).toContain('bundleIdentifier: "top.xujialiu.openreader"');
     expect(probe).not.toMatch(/launch\(\)/);
-    expect(probe).toMatch(/portrait policy broken/);
+    expect(probe).toContain('XCTAssertGreaterThan(during.width, during.height');
   });
 
   it('IpadRotationProbe asserts the system orientation took and shoots XCUIScreen.main', () => {

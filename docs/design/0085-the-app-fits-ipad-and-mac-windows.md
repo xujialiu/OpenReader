@@ -17,31 +17,15 @@ The original iPhone layout used portrait. The iPad supports portrait and landsca
 window sizes the system allows. On Mac, the owner can drag the window larger
 or smaller above a usable minimum size; that minimum is still to be settled.
 
-On an ordinary iPhone, the reading page of every Document supports landscape. Turning the phone gives a wide PDF table more room, and the same
-gesture works when reading an EPUB.
+On an ordinary iPhone, Library, Settings and every Document follow the way the phone is held. Someone reading a wide PDF can return to Library, open a Folder and choose another Document while holding the phone sideways throughout.
 
-Turning the phone preserves the choice to show or hide the controls. The
-title bar stays along the phone’s original top edge. After a quarter turn to
-the left, the Document title runs along the left short edge and the buttons
-turn in place so their symbols read upright. This leaves the top of the
-landscape page available for reading. The Document extends to the opposite short edge. Back and More actions have the same system glass treatment as the navigation buttons in portrait on phones that support it.
+In either landscape direction the reading page shows Back at the upper-left corner and More actions at the upper-right corner. The two glass buttons take the place of the Document title. The visible page starts just below the buttons so even text printed to the very edge of a PDF stays readable. At the camera end the page clears the cutout. At the opposite end it uses the full available width.
 
-The expanded Player sits along the bottom long edge. Its four corners use the curve of its upper corners in portrait. To change the Voice in
-landscape, open **More actions** (…), then tap **Voice** to open the existing
-Voice drawer. Closing it returns directly to the Document.
+The expanded Player sits along the bottom long edge. Its four corners use the curve of its upper corners in portrait. Its controls share a row until their gaps have narrowed and the buttons need a second row. Tap Lock and Sleep Timer stay directly accessible. More actions offers Voice and opens the existing Voice drawer. Closing it returns directly to the Document.
 
-Moving the Voice name off the Player leaves room for the other controls in
-one row. When space is tight, the gaps between controls narrow first. If the
-buttons still cannot fit at their usual touch sizes, the Player uses two
-rows. Tap Lock and Sleep Timer stay directly accessible in either layout.
-Manually collapsing the Player hides the title bar with it and leaves the
-Reading Button to bring both back.
+Turning the phone preserves the choice to show or hide controls. Collapsing the Player hides both upper buttons and releases their space for the page. The Reading Button brings the controls back.
 
-Decision [0092](0092-duo-keeps-the-current-reading-task.md) agrees a Duo-specific
-exception: both displays follow the orientations and windows the system
-permits, without deliberately broadening ordinary iPhone orientation settings.
-That exception is an agreed requirement pending implementation and verification,
-not evidence that the existing portrait configuration provides it.
+Both Duo displays follow the orientations and windows the system permits under [decision 0092](0092-duo-keeps-the-current-reading-task.md).
 
 There is one OpenReader window. It can sit beside another app, but this work
 does not add a second OpenReader window or a command to open one. The existing
@@ -54,9 +38,7 @@ window. An iPad-sized reading experience and a resizable Mac window address
 that limitation without asking the owner to learn another way of reaching the
 Document, its Contents or its controls.
 
-The earlier release deliberately kept only the tested phone layout. Keeping
-the iPhone in portrait preserves that experience while the new work is checked
-on iPad and Mac.
+The original iPad and Mac release kept the tested portrait layout on iPhone. The later iPhone design extends rotation to navigation as well as reading, so opening or leaving a Document preserves the current direction.
 
 A resizable window and several windows solve different problems. Reading
 beside another app needs only the former. Several OpenReader windows would
@@ -69,9 +51,7 @@ remembers, none of which is necessary to enlarge the page.
   switching Documents or browsing Contents quicker, and facing pages could
   use a wide window differently. Both change the reading interface rather
   than merely let it fit the available space, so neither is part of this work.
-- **Landscape on iPhone.** It could be useful on a phone held sideways, but it
-  would add another layout to validate without addressing the owner's Mac
-  window problem.
+- **Landscape on iPhone in the initial iPad release.** This was deferred to the later iPhone work described above.
 - **Several OpenReader windows.** The owner cannot keep two Documents open in
   separate app windows as part of this change. The benefit of doing so is
   deferred rather than bundled into support for a larger page.

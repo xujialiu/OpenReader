@@ -97,7 +97,7 @@ import { drawerDetentHeight } from './drawer-height';
 import { DRAWER_LIST, drawerRowText } from './drawer-list';
 import { createDrawerTurns } from './drawer-turns';
 import { Icon, type IconName } from './icon';
-import { PhoneLandscapeReader } from './reader-landscape';
+import { PhoneLandscape } from './reader-landscape';
 import { LAYOUT_WIDTH } from './layout-widths';
 import { LoadingSpinner } from './loading-spinner';
 import { useShell } from './routes';
@@ -299,7 +299,7 @@ export function Drawer({ visible, title, heading, onClose, onDismiss, onScreenCh
   // #361: a native form fraction is relative to the form, not this window.
   // Fitted ideal geometry keeps the native card near the bottom; the detent
   // independently requests the owner's share of the actual app window.
-  const landscapeReader = useContext(PhoneLandscapeReader);
+  const phoneLandscape = useContext(PhoneLandscape);
   const opening: PresentationDetent = tablet
     ? { height: window.height * settings.drawerHeight / 100 }
     : { height: drawerDetentHeight(settings.drawerHeight, { width: window.width, height: window.height, bottomInset: insets.bottom }) };
@@ -322,7 +322,7 @@ export function Drawer({ visible, title, heading, onClose, onDismiss, onScreenCh
             onSelectionChange: (detent) => setExpanded(detent === DRAWER.expanded),
           } : undefined),
           presentationDragIndicator('visible'),
-          ...(landscapeReader ? [createModifier('openReaderLandscapeDrawer')] : []),
+          ...(phoneLandscape ? [createModifier('openReaderLandscapeDrawer')] : []),
           presentationBackgroundInteraction({ type: 'enabledUpThrough', detent: opening }),
           presentationBackground(colours.page),
           environment('colorScheme', colours.scheme),

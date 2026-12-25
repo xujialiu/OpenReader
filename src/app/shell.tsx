@@ -57,6 +57,7 @@ import { ProvidersScreen } from './providers-screen';
 import { purchaseScreen } from './purchase-ui';
 import { ReaderScreen } from './reader-screen';
 import { navigationRef, ShellContext, type RootStackParamList, type Shell } from './routes';
+import { WindowTraitsObserver, type PhoneLandscapeEdge } from '../../modules/open-reader-window';
 import { ReadingHost } from './reading-host';
 import { configureConsent } from './consent';
 import { askWithAlert } from './consent-alert';
@@ -121,6 +122,7 @@ export function OpenReader() {
 }
 
 function ReaderShell({ initial, upgrade }: { initial: AppSettings | null; upgrade(): void }) {
+  const [landscapeEdge, setLandscapeEdge] = useState<PhoneLandscapeEdge | null>(null);
   const [loaded, updateSettings] = useState(initial);
   const settings = loaded ?? DEFAULT_SETTINGS;
   const settingsRef = useRef(loaded);
@@ -433,8 +435,10 @@ function ReaderShell({ initial, upgrade }: { initial: AppSettings | null; upgrad
             * area is read above the navigator's own provider.
             */}
           <SafeAreaProvider>
+          <WindowTraitsObserver readerFocused pointerEvents="none" style={{ position: 'absolute', width: 1, height: 1 }}
+            onVerticalBarChange={({ nativeEvent }) => setLandscapeEdge(nativeEvent.phoneLandscapeEdge ?? null)} />
           <PortalProvider>
-          <ReadingHost>
+          <ReadingHost landscapeEdge={landscapeEdge}>
           <NavigationContainer ref={navigationRef} theme={navigationTheme} initialState={initialNavigation} onReady={() => setNavigationReady(true)}>
             <Stack.Navigator
               initialRouteName="Library"

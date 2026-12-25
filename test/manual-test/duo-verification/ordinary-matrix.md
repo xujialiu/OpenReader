@@ -86,23 +86,17 @@ later authorized, originals untouched, outside Git.
 
 ## Ordinary phone
 
-### P1 — portrait policy preserved
+### P1 — ordinary iPhone rotation
 
-Existing probe: [kit/PhonePortraitPolicyProbe.swift](../kit/PhonePortraitPolicyProbe.swift)
+Existing probe: [kit/PhoneOrientationProbe.swift](../kit/PhoneOrientationProbe.swift)
 (attaches to the RUNNING app; never launches; never taps Play).
 
 ```sh
-bash test/manual-test/kit/run-probe.sh PhonePortraitPolicyProbe "$UDID_PHONE" \
+bash test/manual-test/kit/run-probe.sh PhoneOrientationProbe "$UDID_PHONE" \
   "$OUT/phone-policy" -collect-test-diagnostics never
 ```
 
-Preconditions: app foreground on Library or an open Reader, playback stopped,
-device physically upright. Expected raw evidence: `PROBE-POLICY` lines in
-`test.log` showing `before` frame portrait (width<height), the landscape
-attempt frame EQUAL to before, the return, plus the three `policy-*`
-screenshots. The XCUIDevice orientation getter is recorded, never asserted.
-A frame change under the attempt is a FAIL (portrait policy broken), not a
-flaky gesture, unless a separate delivery control shows the input never landed.
+Start in portrait on Library or Settings with playback stopped. The `PROBE-POLICY` entries and three captures must show a portrait frame, a landscape frame and a return to the original portrait dimensions. The device orientation getter alone does not establish that the app rotated.
 
 ### P2 — phone focus guards (critical C1)
 
@@ -345,7 +339,7 @@ npm run typecheck
 node --check test/manual-test/duo-verification/duo-pending-lookup.cjs
 bash -n test/manual-test/duo-verification/duo-visible-definition.sh
 swiftc -frontend -parse test/manual-test/place-and-following/IpadRotationProbe.swift
-swiftc -frontend -parse test/manual-test/kit/PhonePortraitPolicyProbe.swift
+swiftc -frontend -parse test/manual-test/kit/PhoneOrientationProbe.swift
 swiftc -frontend -parse test/manual-test/place-and-following/DuoCaretTypeProbe.swift
 python3 test/manual-test/duo-verification/ordinary-matrix.test.ts   # via npx vitest
 ```

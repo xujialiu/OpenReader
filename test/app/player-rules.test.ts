@@ -421,8 +421,8 @@ describe('the navigation bar comes and goes with the player, and floats (#67, AD
     // An opaque bar gives its height back to the page when it hides, the WebView
     // resizes, and epub.js destroys every view on a resize (the blank open).
     const screen = code('reader-screen.tsx');
-    pin(screen, 'navigation.setOptions({ headerTransparent: true, headerShown: chrome && !landscapeEdge });', 'reader-screen.tsx');
-    pin(screen, '{ paddingTop: insets.top }', 'reader-screen.tsx');
+    pin(screen, 'navigation.setOptions({ headerTransparent: true, headerShown: chrome });', 'reader-screen.tsx');
+    pin(screen, 'const pageTop = landscapeEdge && chrome ? Math.max(insets.top, headerHeight) : insets.top;', 'reader-screen.tsx');
   });
 
   it('remembers the bar’s height while it is hidden', () => {
@@ -446,7 +446,7 @@ describe('the navigation bar comes and goes with the player, and floats (#67, AD
 describe('the Document’s name in the bar takes two lines before it is cut (#85, ADR 0057)', () => {
   it('is the app’s own title in the reader, and still the screen’s title for the back menu', () => {
     const screen = code('reader-screen.tsx');
-    pin(screen, "headerTitle: verticalBar ? '' : () => <ReaderTitle title={title} />,", 'reader-screen.tsx');
+    pin(screen, "headerTitle: verticalBar || landscapeEdge ? '' : () => <ReaderTitle title={title} />,", 'reader-screen.tsx');
     pin(screen, '<ReaderTitle title={title} reserveButtons={false} />', 'reader-screen.tsx');
     // The back button's long-press menu names the screen by `title`.
     pin(screen, '      title,\n', 'reader-screen.tsx');
@@ -478,7 +478,7 @@ describe('the Document’s name in the bar takes two lines before it is cut (#85
     const title = code('reader-title.tsx');
     pin(title, 'export const TITLE_SIDE = 81;', 'reader-title.tsx');
     pin(title, 'const side = reserveButtons ? TITLE_SIDE : 16;', 'reader-title.tsx');
-    pin(title, 'const room = availableWidth ?? Math.max(0, width - insets.left - insets.right - 2 * side);', 'reader-title.tsx');
+    pin(title, 'const room = Math.max(0, width - insets.left - insets.right - 2 * side);', 'reader-title.tsx');
     pin(title, 'maxWidth: room', 'reader-title.tsx');
   });
 });

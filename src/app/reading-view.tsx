@@ -49,7 +49,7 @@ import { PdfReader, skippedPages } from '../renderer/pdf-reader';
 import type { PdfLayout, PdfSource } from '../core/document/pdf';
 import { pdfNavigation } from './pdf-navigation';
 import { AppState, type LayoutChangeEvent, StyleSheet, Text, View } from 'react-native';
-import { documentSidePadding, LANDSCAPE_TITLE_WIDTH } from './layout-widths';
+import { documentSidePadding } from './layout-widths';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { type ReadingPlace, type ReadingPosition, readLocator } from '../core/document';
 import { anchoredStart, contentsOf, currentRow, type NavigationEntry, type ReadingSpineItem } from '../core/document/contents';
@@ -1071,7 +1071,6 @@ export function ReadingView({
       }} /> : null}
       {!hidePlayer ? <Player
         phoneLandscape={!!landscapeEdge}
-        landscapeRail={landscapeEdge ? { edge: landscapeEdge, width: LANDSCAPE_TITLE_WIDTH } : undefined}
         settings={settings}
         playing={status.playing || awaitingSync}
         buffering={status.buffering || awaitingSync}

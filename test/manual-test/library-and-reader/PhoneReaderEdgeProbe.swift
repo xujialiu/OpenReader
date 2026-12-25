@@ -59,7 +59,7 @@ final class PhoneReaderEdgeProbe: XCTestCase {
       let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
         let frame = self.app.frame
         return cancel ? frame.width > frame.height && self.app.buttons["Back"].isHittable
-          : frame.width < frame.height && item.exists && item.isHittable
+          : frame.width > frame.height && item.exists && item.isHittable
       }, object: nil)
       let result = XCTWaiter.wait(for: [settled], timeout: 10)
       capture(cancel ? "edge-cancelled" : "edge-completed")

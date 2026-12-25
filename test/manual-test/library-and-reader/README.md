@@ -2,7 +2,7 @@
 
 ## Landscape reading on ordinary iPhone
 
-Stage an open Document in portrait with the Player expanded, playback paused and no notice forcing the Player open. Run the probe for a PDF and for a reflowable Document. It changes the device orientation, measures the title controls and Player rows, opens **More actions** and **Voice** by touch, then checks collapse, rotation and return to the Library. Inspect the retained screenshots for the direction of the title lettering and visible Document content.
+Stage an open Document in portrait with the Player expanded, playback paused and no notice forcing the Player open. Run the probe for a PDF and for a reflowable Document. It changes the device orientation, measures the title controls and Player rows, opens **More actions** and **Voice** by touch, then checks collapse, rotation and return to the Library. Inspect the retained screenshots for a title-free top edge, glass buttons above the page and readable Document content.
 
 ```sh
 bash test/manual-test/kit/run-probe.sh PhoneLandscapeReaderProbe SIMULATOR_UDID OUTPUT_DIR
@@ -941,12 +941,12 @@ Expect zero failures at 3.2×, 2.6×, 3.8× and fit width. The probe checks bitm
 
 ## Inspect a paused iPhone Reader after a direct swap
 
-Stage an expanded, paused Document. Run `bash test/manual-test/kit/run-probe.sh PhoneReaderSwapProbe SIMULATOR_UDID OUTPUT_DIR -only-testing:testRightToLeftSwap`. It checks the actual window and More actions side on a right-to-left swap and leaves the device landscape left. Inspect both attachments for upright controls, title direction and readable content. The Play label alone cannot prove audio state. Restore portrait manually when landscape delivery is unnecessary.
+Stage an expanded, paused Document. Run `bash test/manual-test/kit/run-probe.sh PhoneReaderSwapProbe SIMULATOR_UDID OUTPUT_DIR -only-testing:testRightToLeftSwap`. It checks the actual landscape window and the fixed upper-corner buttons on a right-to-left swap and leaves the device landscape left. Inspect both attachments for upright controls, absence of the Document title and readable content. The Play label alone cannot prove audio state. Restore portrait manually when landscape delivery is unnecessary.
 
-For the return path, start in portrait Library with the desired row fully visible and run the same command with `--mode "DOCUMENT TITLE" -only-testing:testLibraryRoundTrip` instead of the swap method. Use a unique title. Inspect the retained Library image after Back. The frame alone can be portrait while the previous landscape Reader still covers the rows.
+For the return path, start in portrait Library with the desired row fully visible and run the same command with `--mode "DOCUMENT TITLE" -only-testing:testLibraryRoundTrip` instead of the swap method. Use a unique title. Inspect the retained Library image after Back. The Library must stay landscape and accept another tap on the Document.
 
 ## Cancel and complete a landscape Back gesture
 
 From portrait Library with the desired row fully visible, run `bash test/manual-test/kit/run-probe.sh PhoneReaderEdgeProbe SIMULATOR_UDID OUTPUT_DIR --mode "DOCUMENT TITLE" -only-testing:testInteractiveBack`. To bring a lower row into view first, start at the top and use `-only-testing:testStageRow` with a separate output directory. Use the title exactly as Library displays it, without the progress and format suffix.
 
-The probe taps the row and turns the phone landscape right. It drags from the left edge to 19% and 83% of the width, holding each for 1.2 seconds before release. Capture a simulator screenshot during each hold to verify Library actually appears behind the moving Reader. A cancelled gesture and a missed gesture can leave identical final frames. Inspect the attachments after release for a readable landscape Reader and then portrait Library. The last tap must reopen the Document. No playback is required.
+The probe taps the row and turns the phone landscape right. It drags from the left edge to 19% and 83% of the width, holding each for 1.2 seconds before release. Capture a simulator screenshot during each hold to verify Library actually appears behind the moving Reader. A cancelled gesture and a missed gesture can leave identical final frames. Inspect the attachments after release for a readable landscape Reader and then landscape Library. The last tap must reopen the Document. No playback is required.

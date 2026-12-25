@@ -37,7 +37,7 @@ import { debugLog, shortId } from '../debug/debug-log';
 import { prioritizeRecheck, setReadingPlays } from '../offline/runtime';
 
 import { openDocument, type OpenDocument } from './document';
-import { PhoneLandscapeReader } from './reader-landscape';
+import { PhoneLandscape } from './reader-landscape';
 import { ReadingView, type ReadingViewProps, type SamplePage } from './reading-view';
 import { useShell } from './routes';
 import { speechProvider } from '../core/providers/recording';
@@ -73,7 +73,6 @@ export interface ReadingHandle {
   showHighlights(id: DocumentId): void;
   showVoice(id: DocumentId): void;
   landscapeEdge: 'left' | 'right' | null;
-  setLandscapeEdge(edge: 'left' | 'right' | null): void;
   /** The Reader for `id` has gone: keep the Reading if it is playing, end it if it is not. */
   left(id: DocumentId): void;
   /** End the Reading of `id`, whatever it is doing: the document is being deleted. */
@@ -116,7 +115,9 @@ interface Opened {
   adoptedAt: number | null;
 }
 
-export function ReadingHost({ children }: { children: ReactNode }) {
+export function ReadingHost({ children, landscapeEdge = null }: {
+  children: ReactNode; landscapeEdge?: 'left' | 'right' | null;
+}) {
   const { settings, setSettings, library, secretRevisions, sync } = useShell();
   const insets = useSafeAreaInsets();
   const [held, setHeld] = useState<{ id: DocumentId; shown: boolean; opened: Opened | null; note: string | null } | null>(null);
@@ -128,7 +129,6 @@ export function ReadingHost({ children }: { children: ReactNode }) {
   const [live, setLive] = useState<Pick<HeldReading, 'playing' | 'buffering' | 'chrome' | 'place' | 'samplePage' | 'pendingModel' | 'voiceError'> & { id: DocumentId | null }>(
     { id: null, playing: false, buffering: false, chrome: true, place: null },
   );
-  const [landscapeEdge, setLandscapeEdge] = useState<'left' | 'right' | null>(null);
   const [voiceDocument, showVoice] = useState<DocumentId | null>(null);
   const [barHeight, setBarHeight] = useState(0);
   /** Read by `left`, which runs in a cleanup and must see the state of now, not of the render it closed over. */
@@ -335,7 +335,6 @@ export function ReadingHost({ children }: { children: ReactNode }) {
       showHighlights,
       showVoice,
       landscapeEdge,
-      setLandscapeEdge,
       chooseVoice,
     }),
     [held, live, mine, show, left, end, landscapeEdge, chooseVoice],
@@ -343,7 +342,7 @@ export function ReadingHost({ children }: { children: ReactNode }) {
 
   return (
     <ReadingContext.Provider value={handle}>
-      <PhoneLandscapeReader.Provider value={!!(held?.shown && landscapeEdge)}>
+      <PhoneLandscape.Provider value={!!landscapeEdge}>
       {/*
         * Behind the navigator, and the size of the Reader's slot: the page's
         * place while the Reader is not on screen. Nothing is ever seen or
@@ -363,7 +362,7 @@ export function ReadingHost({ children }: { children: ReactNode }) {
           <View style={styles.page} accessibilityElementsHidden={!held.shown}
             importantForAccessibility={held.shown ? 'auto' : 'no-hide-descendants'}>
           <ReadingView
-            landscapeEdge={held.shown ? landscapeEdge : null}
+            landscapeEdge={landscapeEdge}
             voicesOpen={held.shown && voiceDocument === held.id}
             setVoicesOpen={setVoicesOpen}
             highlightList={held.shown && highlightList === held.id}
@@ -389,7 +388,7 @@ export function ReadingHost({ children }: { children: ReactNode }) {
         ) : null}
       </Portal>
       {children}
-      </PhoneLandscapeReader.Provider>
+      </PhoneLandscape.Provider>
     </ReadingContext.Provider>
   );
 }

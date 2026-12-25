@@ -136,17 +136,17 @@ describe('player speed popover geometry (#124)', () => {
     } finally { await p.unmount(); }
   });
 
-  it('closes on a Reader rail edge change and sizes the landscape bubble to the usable width', async () => {
+  it('sizes the landscape bubble to the available safe width and closes it on resize', async () => {
     Object.assign(dimensions, { width: 568, height: 320, fontScale: 3.571 });
     Object.assign(insets, { left: 52, right: 52 });
-    const p = await player({ phoneLandscape: true, landscapeRail: { edge: 'left', width: 64 } });
+    const p = await player({ phoneLandscape: true });
     try {
       // At the largest text size the label asks for a 361-point bubble.
       const group = () => p.root().find(node => String(node.type) === 'Group');
-      expect(group().props.modifiers[0].frame.idealWidth).toBe(352);
+      expect(group().props.modifiers[0].frame.idealWidth).toBe(361);
       await p.toggle();
       expect(p.open()).toBe(true);
-      await p.update({}, { landscapeRail: { edge: 'right', width: 64 } });
+      await p.update({ width: 560 });
       expect(p.open()).toBe(false);
       await p.toggle();
       await p.update({});

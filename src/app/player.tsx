@@ -107,8 +107,6 @@ export interface PlayerProps {
   playing: boolean;
   buffering?: boolean;
   phoneLandscape?: boolean;
-  /** Width of the expanded Reader rail, in addition to the physical side's safe inset. */
-  landscapeRail?: { edge: 'left' | 'right'; width: number };
   /**
    * Whether the player is down to its one button.
    *
@@ -213,7 +211,6 @@ export function Player({
   playing,
   buffering = false,
   phoneLandscape = false,
-  landscapeRail,
   collapsed,
   onCollapsed,
   enabled,
@@ -240,9 +237,7 @@ export function Player({
   const { width, height, fontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   // The row must fit the usable card, not the window behind system side bars.
-  const rail = phoneLandscape ? landscapeRail : undefined;
-  const left = insets.left + (rail?.edge === 'left' ? rail.width : 0);
-  const right = insets.right + (rail?.edge === 'right' ? rail.width : 0);
+  const { left, right } = insets;
   const usable = width - left - right;
   const landscape = phoneLandscape ? landscapePlayerLayout(usable, fontScale, StyleSheet.hairlineWidth) : null;
   const card = landscape?.card ?? cardWidth(usable, LAYOUT_WIDTH.player, fontScale, StyleSheet.hairlineWidth);

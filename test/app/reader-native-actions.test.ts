@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { documentSidePadding } from '../../src/app/layout-widths';
 import { ReaderScreen } from '../../src/app/reader-screen';
 
-const held = vi.hoisted(() => ({ current: { id: 'book', chrome: true, opened: true, samplePage: vi.fn() }, show: vi.fn(), left: vi.fn(), setBarHeight: vi.fn(), landscapeEdge: null as 'left' | 'right' | null, setLandscapeEdge: vi.fn(), showVoice: vi.fn() }));
+const held = vi.hoisted(() => ({ current: { id: 'book', chrome: true, opened: true, samplePage: vi.fn() }, show: vi.fn(), left: vi.fn(), setBarHeight: vi.fn(), landscapeEdge: null as 'left' | 'right' | null, showVoice: vi.fn() }));
 const theme = vi.hoisted(() => ({ colors: { background: '#111114' } }));
 vi.mock('@react-navigation/native', () => ({ useIsFocused: () => true, useTheme: () => theme }));
 vi.mock('../../modules/open-reader-window', () => ({ WindowTraitsObserver: 'WindowTraitsObserver' }));
@@ -20,7 +20,7 @@ vi.mock('../../src/app/reading-host', () => ({ useHeldReading: () => held, reade
 vi.mock('../../src/app/appearance-sheet', () => ({ AppearanceSheet: 'AppearanceSheet' }));
 vi.mock('../../src/app/reader-actions', () => ({ ReaderActions: 'ReaderActions' }));
 vi.mock('../../src/app/reader-title', () => ({ ReaderTitle: 'ReaderTitle' }));
-vi.mock('../../src/app/controls', () => ({ HeaderButton: 'HeaderButton', LandscapeHeaderButton: 'LandscapeHeaderButton', Note: 'Note', INK: {} }));
+vi.mock('../../src/app/controls', () => ({ HeaderButton: 'HeaderButton', Note: 'Note', INK: {} }));
 vi.mock('../../src/app/walkthrough-harness', () => ({ useHarnessCommands: () => {} }));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const ofType = (name: string) => (node: ReactTestInstance) => String(node.type) === name;
@@ -156,32 +156,26 @@ describe('More actions participates in the native bar arrangement (#362)', () =>
 });
 
 describe('ordinary iPhone landscape reading (#748)', () => {
-  it.each(['left', 'right'] as const)('turns the title along the %s edge and leaves both button icons upright', async edge => {
-    const navigation = { setOptions: vi.fn(), goBack: vi.fn() };
+  it.each(['left', 'right'] as const)('uses the native untitled header with the camera on the %s', async edge => {
+    const navigation = { setOptions: vi.fn() };
     const screen = () => createElement(ReaderScreen, { navigation, route: { params: { id: 'book' } } } as never);
     let view!: ReactTestRenderer;
     held.landscapeEdge = edge;
     held.current.chrome = true;
     await act(async () => { view = create(screen()); });
     try {
-      const rail = view.root.findByProps({ testID: 'LandscapeTitleBar' });
+      const options = () => Object.assign({}, ...navigation.setOptions.mock.calls.map(([value]) => value));
+      expect(options()).toMatchObject({ headerTitle: '', headerTransparent: true, headerShown: true,
+        headerStyle: { backgroundColor: 'transparent' } });
+      expect(view.root.find(ofType('PortalHost')).parent!.props.style[1].paddingTop).toBe(82);
       expect(held.setBarHeight).toHaveBeenLastCalledWith(0);
-      expect(rail.props.style[1].flexDirection).toBe(edge === 'left' ? 'column-reverse' : 'column');
-      const titleSlot = rail.find(node => typeof node.props.onLayout === 'function');
-      await act(async () => titleSlot.props.onLayout({ nativeEvent: { layout: { height: 285 } } }));
-      const title = rail.find(ofType('ReaderTitle'));
-      expect(title.props.availableWidth).toBe(277);
-      expect(title.parent!.props.style[1].transform[0].rotate).toBe(edge === 'left' ? '-90deg' : '90deg');
-      expect(rail.findAll(ofType('LandscapeHeaderButton')).map(item => item.props.systemImage)).toEqual(['chevron.backward', 'ellipsis']);
-      await act(async () => rail.findByProps({ label: 'Back' }).props.onPress());
-      expect(navigation.goBack).toHaveBeenCalledOnce();
-      await act(async () => rail.findByProps({ label: 'More actions' }).props.onPress());
+      await act(async () => options().unstable_headerRightItems()[0].onPress());
       const actions = view.root.find(ofType('ReaderActions'));
       await act(async () => actions.props.onOpenVoice());
       expect(held.showVoice).toHaveBeenCalledWith('book');
       held.current.chrome = false;
       await act(async () => view.update(screen()));
-      expect(view.root.findAllByProps({ testID: 'LandscapeTitleBar' })).toHaveLength(0);
+      expect(view.root.find(ofType('PortalHost')).parent!.props.style[1].paddingTop).toBe(0);
       expect(navigation.setOptions.mock.calls.filter(([option]) => 'headerShown' in option).at(-1)?.[0].headerShown).toBe(false);
     } finally {
       held.landscapeEdge = null;
@@ -193,7 +187,7 @@ describe('ordinary iPhone landscape reading (#748)', () => {
 
 it('lets the Document reach the original bottom edge on either side of a landscape phone', () => {
   const insets = { left: 62, right: 62 };
-  expect(documentSidePadding(insets, 'left')).toEqual({ paddingLeft: 116, paddingRight: 0 });
-  expect(documentSidePadding(insets, 'right')).toEqual({ paddingLeft: 0, paddingRight: 116 });
+  expect(documentSidePadding(insets, 'left')).toEqual({ paddingLeft: 62, paddingRight: 0 });
+  expect(documentSidePadding(insets, 'right')).toEqual({ paddingLeft: 0, paddingRight: 62 });
   expect(documentSidePadding({ left: 17, right: 84 }, null)).toEqual({ paddingLeft: 17, paddingRight: 84 });
 });

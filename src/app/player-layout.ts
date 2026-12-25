@@ -82,7 +82,7 @@ export function cardWidth(usableWidth: number, cap: number, fontScale = 1, borde
   return needed;
 }
 
-/** The caller has already removed both safe insets and the expanded Reader rail. */
+/** The caller has already removed both safe insets. */
 export function landscapePlayerLayout(usableWidth: number, fontScale: number, borderWidth = 0) {
   const { endWidth, headEnd, sideWidth } = targetSizes(fontScale);
   const transport = TRANSPORT_END + PLAYBACK_WIDTH + endWidth;

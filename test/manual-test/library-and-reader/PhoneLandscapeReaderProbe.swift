@@ -31,19 +31,17 @@ final class PhoneLandscapeReaderProbe: XCTestCase {
     XCTAssertTrue(collapse.waitForExistence(timeout: 8))
     XCTAssertTrue(app.buttons["Choose a Voice"].exists)
     capture("portrait-reader")
-    // In device landscapeLeft the original top edge is on the reader's left.
     for side in [UIDeviceOrientation.landscapeLeft, .landscapeRight] {
       XCUIDevice.shared.orientation = side
       let left = side == .landscapeLeft
-      wait("Expected the title controls on the original top edge") {
+      let back = app.buttons["Back"].firstMatch
+      wait("Expected Back and More actions at opposite top corners") {
         let frame = self.app.frame
-        return frame.width > frame.height && self.more.isHittable &&
-          (left ? self.more.frame.midX < frame.midX : self.more.frame.midX > frame.midX)
+        return frame.width > frame.height && self.more.isHittable && back.isHittable &&
+          back.frame.midX < frame.midX && self.more.frame.midX > frame.midX &&
+          max(back.frame.midY, self.more.frame.midY) < frame.height / 4
       }
-      let back = app.buttons["Back"]
-      XCTAssertTrue(back.isHittable)
-      XCTAssertEqual(more.frame.midX, back.frame.midX, accuracy: 2)
-      XCTAssertEqual(more.frame.midY < back.frame.midY, left)
+      XCTAssertEqual(more.frame.midY, back.frame.midY, accuracy: 4)
       XCTAssertFalse(app.buttons["Choose a Voice"].exists)
       let play = app.buttons["Play"]
       let next = app.buttons["Next sentence"]
@@ -93,8 +91,8 @@ final class PhoneLandscapeReaderProbe: XCTestCase {
     show.tap()
     XCTAssertTrue(more.waitForExistence(timeout: 8))
     app.buttons["Back"].tap()
-    wait("Leaving a landscape Reader should restore portrait") {
-      self.app.frame.width < self.app.frame.height && !self.collapse.exists
+    wait("Leaving a landscape Reader should keep landscape") {
+      self.app.frame.width > self.app.frame.height && !self.collapse.exists
     }
   }
 }

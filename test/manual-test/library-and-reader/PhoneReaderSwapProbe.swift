@@ -15,7 +15,8 @@ final class PhoneReaderSwapProbe: XCTestCase {
       let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
         let frame = app.frame
         return frame.width > frame.height && more.isHittable &&
-          (left ? more.frame.midX < frame.midX : more.frame.midX > frame.midX)
+          more.frame.midX > frame.midX && more.frame.midY < frame.midY &&
+          app.buttons["Back"].firstMatch.frame.midX < frame.midX
       }, object: nil)
       XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 10), .completed)
       XCTAssertTrue(app.buttons["Back"].isHittable)
@@ -49,7 +50,7 @@ extension PhoneReaderSwapProbe {
     XCTAssertEqual(XCTWaiter.wait(for: [landscape], timeout: 10), .completed)
     app.buttons["Back"].tap()
     let library = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-      app.frame.width < app.frame.height && row.isHittable
+      app.frame.width > app.frame.height && row.isHittable
     }, object: nil)
     let result = XCTWaiter.wait(for: [library], timeout: 10)
     let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
