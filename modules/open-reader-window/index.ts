@@ -14,6 +14,7 @@ export const isIOSAppOnMac = Platform.OS === 'ios' &&
   requireNativeModule<{ isIOSAppOnMac: boolean }>('OpenReaderWindow').isIOSAppOnMac;
 
 interface WindowTraitsProps extends ViewProps {
+  /** Subscribe this view to the ordinary iPhone camera edge wherever it is mounted. */
   readerFocused?: boolean;
   onVerticalBarChange(event: NativeSyntheticEvent<WindowTraits>): void;
 }
