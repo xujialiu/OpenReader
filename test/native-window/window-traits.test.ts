@@ -14,10 +14,11 @@ describe('the window-trait observation boundary (#362)', () => {
     const { WindowTraitsObserver, isIOSAppOnMac } = await import('../../modules/open-reader-window');
     expect(isIOSAppOnMac).toBe(true);
     const onVerticalBarChange = vi.fn();
-    const element = WindowTraitsObserver({ onVerticalBarChange, pointerEvents: 'none' });
+    const element = WindowTraitsObserver({ onVerticalBarChange, readerFocused: true, pointerEvents: 'none' });
     expect(native.view).toHaveBeenCalledExactlyOnceWith('OpenReaderWindow');
     expect(element?.props.onVerticalBarChange).toBe(onVerticalBarChange);
     expect(element?.props.pointerEvents).toBe('none');
+    expect(element?.props.readerFocused).toBe(true);
   });
 
   it('requires no Apple view on another platform', async () => {

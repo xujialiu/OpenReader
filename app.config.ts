@@ -92,6 +92,8 @@ const config: ExpoConfig = {
    * when the two differ.
    */
   version: BUILD.version,
+  // Launch fallback. On iPhone, the scene and root controller admit landscape
+  // for the focused Reader and for all routes with confirmed Duo hinge evidence.
   orientation: 'portrait',
   /**
    * #83. Everything the icon is lives in `assets/icon/`, and its one source is
@@ -106,7 +108,7 @@ const config: ExpoConfig = {
 
   ios: {
     /**
-     * #319, ADR 0085. iPhone stays portrait; Expo's tablet configuration adds
+     * #319, ADR 0085. Expo's tablet configuration adds
      * all four iPad orientations independently. Multitasking also permits a
      * resizable iPad-app window on Apple silicon Macs. Expo's scene manifest still
      * declares one scene: a resizable window is not multiple app windows.
@@ -222,7 +224,7 @@ const config: ExpoConfig = {
     }],
     ['./plugins/with-release-variant.ts', { variant: BUILD.variant }],
     // SDK 58 owns the scene lifecycle (ADR 0018). This extends only its scene's
-    // orientation policy after positive hinge evidence; ordinary masks stay put.
+    // orientation policy and supplies the matching pre-iOS 27 application callback.
     './plugins/with-duo-scene-orientation.ts',
 
     /**
