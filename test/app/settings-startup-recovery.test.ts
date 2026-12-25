@@ -30,6 +30,7 @@ vi.mock('expo-file-system', () => ({
     }
   },
 }));
+vi.mock('../../modules/open-reader-window', () => ({ WindowTraitsObserver: 'WindowTraitsObserver' }));
 vi.mock('../../modules/open-reader-offline', () => ({
   offlineNative: { writeJson(_uri: string, text: string) {
     if (disk.failWrite) throw new Error('Settings write refused');
