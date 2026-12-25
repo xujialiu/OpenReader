@@ -22,13 +22,7 @@ SwiftUI promoted compact-height sheets to full screen, removing the Voice drawer
 ## The same iOS app, one scene
 
 `app.config.ts` sets `supportsTablet: true` and `requireFullScreen: false`.
-`orientation: 'portrait'` remains unchanged. The installed Expo 58 writers
-produce device families `[1, 2]`, portrait and upside-down portrait for the
-base orientation key, and all four orientations for
-`UISupportedInterfaceOrientations~ipad`. The latter comes from Expo's
-`RequiresFullScreen` plugin independently of the phone's orientation.
-`test/app-config.test.ts` runs those installed writers rather than repeating
-that mapping in an app-owned implementation.
+The shared portrait setting applies to Android. The iOS Info.plist declares portrait and both landscape sides for the iPhone. The iPad-specific key includes all four orientations. `test/app-config.test.ts` runs the Expo 58 mod chain and checks both the iOS plist and the Android manifest.
 
 Expo SDK 58's upstream scene manifest declares
 `UIApplicationSupportsMultipleScenes: false`; #345 retires the custom scene

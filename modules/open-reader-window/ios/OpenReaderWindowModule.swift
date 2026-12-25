@@ -15,7 +15,7 @@ public final class OpenReaderWindowModule: Module {
     Constant("isIOSAppOnMac") { ProcessInfo.processInfo.isiOSAppOnMac }
     View(WindowTraitsView.self) {
       Events("onVerticalBarChange")
-      Prop("readerFocused", false) { (view: WindowTraitsView, enabled: Bool) in
+      Prop("watchPhoneEdge", false) { (view: WindowTraitsView, enabled: Bool) in
         view.watchesPhoneEdge = enabled
       }
     }

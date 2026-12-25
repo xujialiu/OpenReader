@@ -435,7 +435,7 @@ function ReaderShell({ initial, upgrade }: { initial: AppSettings | null; upgrad
             * area is read above the navigator's own provider.
             */}
           <SafeAreaProvider>
-          <WindowTraitsObserver readerFocused pointerEvents="none" style={{ position: 'absolute', width: 1, height: 1 }}
+          <WindowTraitsObserver watchPhoneEdge pointerEvents="none" style={{ position: 'absolute', width: 1, height: 1 }}
             onVerticalBarChange={({ nativeEvent }) => setLandscapeEdge(nativeEvent.phoneLandscapeEdge ?? null)} />
           <PortalProvider>
           <ReadingHost landscapeEdge={landscapeEdge}>

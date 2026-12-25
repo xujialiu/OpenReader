@@ -15,7 +15,7 @@ export const isIOSAppOnMac = Platform.OS === 'ios' &&
 
 interface WindowTraitsProps extends ViewProps {
   /** Subscribe this view to the ordinary iPhone camera edge wherever it is mounted. */
-  readerFocused?: boolean;
+  watchPhoneEdge?: boolean;
   onVerticalBarChange(event: NativeSyntheticEvent<WindowTraits>): void;
 }
 
