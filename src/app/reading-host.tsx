@@ -350,7 +350,7 @@ export function ReadingHost({ children, landscapeEdge = null }: {
         * what matters: the view keeps the one it had in the slot, so no resize
         * reaches epub.js.
         */}
-      <Portal hostName={held?.shown ? readerSlot(held.id) : undefined} style={[styles.parked, { top: insets.top }]}>
+      <Portal hostName={held?.shown ? readerSlot(held.id) : undefined} style={[styles.parked, { top: landscapeEdge ? 0 : insets.top }]}>
         {opened && held ? (
           /*
            * Hidden from VoiceOver while parked. The page is behind the navigator,

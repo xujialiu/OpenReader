@@ -19,11 +19,11 @@ or smaller above a usable minimum size; that minimum is still to be settled.
 
 On an ordinary iPhone, Library, Settings and every Document follow the way the phone is held. Someone reading a wide PDF can return to Library, open a Folder and choose another Document while holding the phone sideways throughout.
 
-In either landscape direction the reading page shows Back at the upper-left corner and More actions at the upper-right corner. The two glass buttons take the place of the Document title. The visible page starts just below the buttons so even text printed to the very edge of a PDF stays readable. At the camera end the page clears the cutout. At the opposite end it uses the full available width.
+In either landscape direction the reading page shows Back at the upper-left corner and More actions at the upper-right corner. The two glass buttons take the place of the Document title. The Document fills the space behind and between the two buttons, up to the top edge. Printed content passes under the glass as the reader scrolls. At the camera end the page clears the cutout. At the opposite end it uses the full available width.
 
 The expanded Player sits along the bottom long edge. Its four corners use the curve of its upper corners in portrait. Its controls share a row until their gaps have narrowed and the buttons need a second row. Tap Lock and Sleep Timer stay directly accessible. More actions offers Voice and opens the existing Voice drawer. Closing it returns directly to the Document.
 
-Turning the phone preserves the choice to show or hide controls. Collapsing the Player hides both upper buttons and releases their space for the page. The Reading Button brings the controls back.
+Turning the phone preserves the choice to show or hide controls. Collapsing the Player hides both upper buttons while the page keeps its size. The Reading Button brings the controls back.
 
 Both Duo displays follow the orientations and windows the system permits under [decision 0092](0092-duo-keeps-the-current-reading-task.md).
 

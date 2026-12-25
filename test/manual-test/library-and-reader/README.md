@@ -2,7 +2,7 @@
 
 ## Landscape reading on ordinary iPhone
 
-Stage an open Document in portrait with the Player expanded, playback paused and no notice forcing the Player open. Run the probe for a PDF and for a reflowable Document. It changes the device orientation, measures the title controls and Player rows, opens **More actions** and **Voice** by touch, then checks collapse, rotation and return to the Library. Inspect the retained screenshots for a title-free top edge, glass buttons above the page and readable Document content.
+Stage an open Document in portrait with the Player expanded, playback paused and no notice forcing the Player open. Run the probe for a PDF and for a reflowable Document. It changes the device orientation, measures the title controls and Player rows, opens **More actions** and **Voice** by touch, then checks collapse, rotation and return to the Library. In dark appearance with a white PDF, inspect both landscape captures for page pixels at the top edge between the two glass buttons. Start a scroll between them and check that the page moves. Collapsing the buttons keeps the same viewport height.
 
 ```sh
 bash test/manual-test/kit/run-probe.sh PhoneLandscapeReaderProbe SIMULATOR_UDID OUTPUT_DIR

@@ -422,7 +422,7 @@ describe('the navigation bar comes and goes with the player, and floats (#67, AD
     // resizes, and epub.js destroys every view on a resize (the blank open).
     const screen = code('reader-screen.tsx');
     pin(screen, 'navigation.setOptions({ headerTransparent: true, headerShown: chrome && !landscapeEdge });', 'reader-screen.tsx');
-    pin(screen, '{ paddingTop: insets.top }', 'reader-screen.tsx');
+    pin(screen, '{ paddingTop: landscapeEdge ? 0 : insets.top }', 'reader-screen.tsx');
   });
 
   it('remembers the bar’s height while it is hidden', () => {

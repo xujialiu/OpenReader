@@ -143,7 +143,7 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
   const headerHeight = useHeaderHeight();
   /**
    * Outside ordinary phone landscape the renderer positions text clear of
-   * the floating bar. In phone landscape the viewport itself clears it.
+   * the floating bar. In phone landscape only the two buttons cover the page.
    */
   const shownBar = headerHeight - insets.top;
   const { setBarHeight } = reading;
@@ -165,14 +165,7 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
 
   const waiting = !entry || !mine?.opened;
   return (
-    <View style={[styles.screen, { paddingTop: insets.top }]}>
-      {landscapeEdge && chrome ? (
-        <View testID="LandscapeReaderButtons" pointerEvents="box-none" style={[styles.cornerButtons,
-          { paddingLeft: Math.max(16, insets.left), paddingRight: Math.max(16, insets.right) }]}>
-          <LandscapeHeaderButton label="Back" systemImage="chevron.backward" onPress={navigation.goBack} />
-          <LandscapeHeaderButton label="More actions" systemImage="ellipsis" onPress={() => setActions(true)} />
-        </View>
-      ) : null}
+    <View style={[styles.screen, { paddingTop: landscapeEdge ? 0 : insets.top }]}>
       <View style={styles.slot}>
         {/* Where the page is moved to while this screen shows it (`reading-host.tsx`). */}
         <PortalHost name={readerSlot(id)} style={styles.slot} />
@@ -189,6 +182,13 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
           </View>
         ) : null}
       </View>
+      {landscapeEdge && chrome ? (
+        <View testID="LandscapeReaderButtons" pointerEvents="box-none" style={[styles.cornerButtons,
+          { top: insets.top, paddingLeft: Math.max(16, insets.left), paddingRight: Math.max(16, insets.right) }]}>
+          <LandscapeHeaderButton label="Back" systemImage="chevron.backward" onPress={navigation.goBack} />
+          <LandscapeHeaderButton label="More actions" systemImage="ellipsis" onPress={() => setActions(true)} />
+        </View>
+      ) : null}
       <WindowTraitsObserver style={styles.traitObserver} pointerEvents="none" onVerticalBarChange={observeVerticalBar} />
       {verticalBar && !landscapeEdge ? (
         <View testID="ReaderTitleOverlay" pointerEvents="none" onLayout={measureTitle}
@@ -221,7 +221,10 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
 const styles = StyleSheet.create({
   screen: { backgroundColor: INK.page, flex: 1 },
   slot: { flex: 1 },
-  cornerButtons: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 2 },
+  cornerButtons: {
+    position: 'absolute', left: 0, right: 0, flexDirection: 'row',
+    alignItems: 'center', justifyContent: 'space-between', paddingVertical: 2,
+  },
   traitObserver: { position: 'absolute', width: 1, height: 1, top: 0, left: 0 },
   titleOverlay: { position: 'absolute', top: 0, paddingVertical: 8, alignItems: 'center', backgroundColor: INK.page },
   waiting: { alignItems: 'flex-start', backgroundColor: INK.page, gap: 12, justifyContent: 'center', padding: 24 },

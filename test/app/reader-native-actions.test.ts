@@ -156,7 +156,7 @@ describe('More actions participates in the native bar arrangement (#362)', () =>
 });
 
 describe('ordinary iPhone landscape reading (#748)', () => {
-  it.each(['left', 'right'] as const)('places only the two glass controls above the viewport with the camera on the %s', async edge => {
+  it.each(['left', 'right'] as const)('floats only the two glass controls over the full-height viewport with the camera on the %s', async edge => {
     const navigation = { setOptions: vi.fn(), goBack: vi.fn() };
     const screen = () => createElement(ReaderScreen, { navigation, route: { params: { id: 'book' } } } as never);
     let view!: ReactTestRenderer;
@@ -169,7 +169,12 @@ describe('ordinary iPhone landscape reading (#748)', () => {
         headerStyle: { backgroundColor: 'transparent' } });
       const row = view.root.findByProps({ testID: 'LandscapeReaderButtons' });
       const slot = view.root.find(ofType('PortalHost')).parent!;
-      expect(row.parent!.children.indexOf(row)).toBeLessThan(row.parent!.children.indexOf(slot));
+      expect(row.parent).toBe(slot.parent);
+      expect(row.parent!.children.indexOf(row)).toBeGreaterThan(row.parent!.children.indexOf(slot));
+      expect(row.props.pointerEvents).toBe('box-none');
+      expect(Object.assign({}, ...row.props.style)).toMatchObject({ position: 'absolute', left: 0, right: 0, top: 0 });
+      expect(Object.assign({}, ...row.props.style).backgroundColor).toBeUndefined();
+      expect(Object.assign({}, ...slot.parent!.props.style).paddingTop).toBe(0);
       expect(row.props.style[0]).toMatchObject({ flexDirection: 'row', justifyContent: 'space-between' });
       expect(row.findAll(ofType('LandscapeHeaderButton')).map(b => b.props.systemImage)).toEqual(['chevron.backward', 'ellipsis']);
       await act(async () => row.findByProps({ label: 'Back' }).props.onPress());
