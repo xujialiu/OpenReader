@@ -10,6 +10,12 @@ const APP_CLASS = /^class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryPr
 const OLD_APP_START = '// openreader-duo-application:start';
 const OLD_APP_END = '// openreader-duo-application:end';
 
+// ExpoModulesProvider imports the local pod at internal access in this target.
+function withWindowImport(source: string): string {
+  return source.includes('internal import OpenReaderWindow') ? source
+    : source.replace(EXPO_IMPORT, '$&\ninternal import OpenReaderWindow');
+}
+
 /** Own only the generated subclass. Expo still creates and forwards the scene. */
 export function duoSceneSource(source: string, policy: string): string {
   const starts = source.split(START).length - 1;
@@ -24,7 +30,7 @@ export function duoSceneSource(source: string, policy: string): string {
     throw new Error('[with-duo-scene-orientation] Expected one empty ExpoAppSceneDelegate subclass; inspect the changed upstream template or another plugin.');
   }
   const imports = /^(?:internal )?import UIKit[ \t]*$/m.test(clean) ? clean : clean.replace(EXPO_IMPORT, '$&\nimport UIKit');
-  return imports.replace(EMPTY_SCENE, () => `${START}\n${policy.trim()}\n${END}`);
+  return withWindowImport(imports).replace(EMPTY_SCENE, () => `${START}\n${policy.trim()}\n${END}`);
 }
 
 /** Remove the unneeded beta12 experiment on non-clean prebuilds. Fresh
@@ -45,7 +51,7 @@ export function phoneApplicationSource(source: string): string {
   if ((clean.match(APP_CLASS)?.length ?? 0) !== 1 || clean.includes('supportedInterfaceOrientationsFor')) {
     throw new Error('[with-duo-scene-orientation] Expected one Expo AppDelegate without another orientation callback.');
   }
-  return clean.replace(APP_CLASS, (declaration) => `${declaration}
+  return withWindowImport(clean).replace(APP_CLASS, (declaration) => `${declaration}
   ${OLD_APP_START}
   override func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
     if let scene = (window ?? self.window)?.windowScene, let delegate = scene.delegate as? SceneDelegate,

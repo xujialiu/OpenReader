@@ -45,11 +45,16 @@ describe('Reader and Duo orientation extend the upstream scene (#346, #748)', ()
       execFileSync('tar', ['-xf', resolve('node_modules/expo/template.tgz'), '-C', directory]);
       const native = join(directory, 'package', 'ios');
       const source = readFileSync(join(native, 'HelloWorld', 'SceneDelegate.swift'), 'utf8');
-      expect(duoSceneSource(source, policy)).toContain('UIHingeInteraction');
+      const scene = duoSceneSource(source, policy);
+      expect(scene).toContain('UIHingeInteraction');
+      expect(scene.indexOf('internal import OpenReaderWindow')).toBeGreaterThanOrEqual(0);
+      expect(scene.indexOf('internal import OpenReaderWindow')).toBeLessThan(scene.indexOf('@objc(SceneDelegate)'));
+      expect(scene.slice(scene.indexOf('@objc(SceneDelegate)'), scene.indexOf('class SceneDelegate'))).not.toMatch(/^.*import /m);
+      expect(duoSceneSource(scene, policy)).toBe(scene);
       const application = readFileSync(join(native, 'HelloWorld', 'AppDelegate.swift'), 'utf8');
       const updated = phoneApplicationSource(application);
       expect(phoneApplicationSource(updated)).toBe(updated);
-      expect(withoutLegacyDuoOrientation(updated)).toBe(application);
+      expect(withoutLegacyDuoOrientation(updated).replace('internal import OpenReaderWindow\n', '')).toBe(application);
       expect(updated).toContain('delegate.phonePolicy(for: scene)');
       expect(updated).toContain('super.application(application, supportedInterfaceOrientationsFor: window)');
       expect(application).toContain('return super.application(application, didFinishLaunchingWithOptions: launchOptions)');

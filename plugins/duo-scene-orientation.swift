@@ -1,5 +1,3 @@
-import OpenReaderWindow
-
 // App-owned extension of Expo's generated scene, not a second scene lifecycle.
 class SceneDelegate: ExpoAppSceneDelegate, ReaderWindowScene {
   private weak var focusedReader: (any ReaderWindowObserver)?
