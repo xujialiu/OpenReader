@@ -17,6 +17,10 @@ The scene’s effective interface orientation identifies the phone’s original 
 
 The expanded Player takes the available width between the safe edges and the title rail. It spends inter-button spacing before splitting into two rows. The Voice picker has one owner across both orientations. More actions dismisses before the existing Voice drawer opens, so dismissing Voice returns directly to the Document.
 
+SwiftUI promotes a sheet to full screen in a compact-height phone window by default. In the landscape Reader this removed the Voice drawer’s grabber. The local window module registers a SwiftUI modifier with Expo UI to keep the native sheet adaptation in short windows. Opening and dismissing the Voice drawer by touch exercises the same picker used in portrait.
+
+A native-stack pop and an orientation change can overlap. Restoring portrait as soon as Fabric detaches the Reader left its stretched landscape snapshot covering the Library. Keep the Reader mask during the native navigation transition, then restore portrait after completion. A newly focused Reader cancels a pending restoration. The round-trip check opens a Document by tapping its Library row, rotates, taps Back, and taps the same Library row again. The edge-swipe check covers cancellation and completion.
+
 ## The same iOS app, one scene
 
 `app.config.ts` sets `supportsTablet: true` and `requireFullScreen: false`.

@@ -17,8 +17,7 @@ The original iPhone layout used portrait. The iPad supports portrait and landsca
 window sizes the system allows. On Mac, the owner can drag the window larger
 or smaller above a usable minimum size; that minimum is still to be settled.
 
-On ordinary iPhone, landscape is now planned for the reading page of every
-Document. Turning the phone gives a wide PDF table more room, and the same
+On an ordinary iPhone, the reading page of every Document supports landscape. Turning the phone gives a wide PDF table more room, and the same
 gesture works when reading an EPUB.
 
 Turning the phone preserves the choice to show or hide the controls. The
