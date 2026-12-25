@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 
+import { documentSidePadding } from '../../src/app/layout-widths';
 import { ReaderScreen } from '../../src/app/reader-screen';
 
 const held = vi.hoisted(() => ({ current: { id: 'book', chrome: true, opened: true, samplePage: vi.fn() }, show: vi.fn(), left: vi.fn(), setBarHeight: vi.fn(), landscapeEdge: null as 'left' | 'right' | null, setLandscapeEdge: vi.fn(), showVoice: vi.fn() }));
@@ -19,7 +20,7 @@ vi.mock('../../src/app/reading-host', () => ({ useHeldReading: () => held, reade
 vi.mock('../../src/app/appearance-sheet', () => ({ AppearanceSheet: 'AppearanceSheet' }));
 vi.mock('../../src/app/reader-actions', () => ({ ReaderActions: 'ReaderActions' }));
 vi.mock('../../src/app/reader-title', () => ({ ReaderTitle: 'ReaderTitle' }));
-vi.mock('../../src/app/controls', () => ({ HeaderButton: 'HeaderButton', Note: 'Note', INK: {} }));
+vi.mock('../../src/app/controls', () => ({ HeaderButton: 'HeaderButton', LandscapeHeaderButton: 'LandscapeHeaderButton', Note: 'Note', INK: {} }));
 vi.mock('../../src/app/walkthrough-harness', () => ({ useHarnessCommands: () => {} }));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const ofType = (name: string) => (node: ReactTestInstance) => String(node.type) === name;
@@ -171,6 +172,7 @@ describe('ordinary iPhone landscape reading (#748)', () => {
       const title = rail.find(ofType('ReaderTitle'));
       expect(title.props.availableWidth).toBe(277);
       expect(title.parent!.props.style[1].transform[0].rotate).toBe(edge === 'left' ? '-90deg' : '90deg');
+      expect(rail.findAll(ofType('LandscapeHeaderButton')).map(item => item.props.systemImage)).toEqual(['chevron.backward', 'ellipsis']);
       await act(async () => rail.findByProps({ label: 'Back' }).props.onPress());
       expect(navigation.goBack).toHaveBeenCalledOnce();
       await act(async () => rail.findByProps({ label: 'More actions' }).props.onPress());
@@ -187,4 +189,11 @@ describe('ordinary iPhone landscape reading (#748)', () => {
       await act(async () => view.unmount());
     }
   });
+});
+
+it('lets the Document reach the original bottom edge on either side of a landscape phone', () => {
+  const insets = { left: 62, right: 62 };
+  expect(documentSidePadding(insets, 'left')).toEqual({ paddingLeft: 116, paddingRight: 0 });
+  expect(documentSidePadding(insets, 'right')).toEqual({ paddingLeft: 0, paddingRight: 116 });
+  expect(documentSidePadding({ left: 17, right: 84 }, null)).toEqual({ paddingLeft: 17, paddingRight: 84 });
 });

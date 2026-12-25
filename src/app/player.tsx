@@ -344,7 +344,7 @@ export function Player({
     // to the bottom of the screen (#312); it sits at the bottom of it and grows
     // upwards. `box-none`, so the part it does not cover is still the page.
     <View style={[styles.room, { top: barHeight, left, right }]} pointerEvents="box-none">
-    <View style={[styles.player, { borderColor: borders.line, width: card, marginBottom: bottomGap }]} onLayout={measure} onTouchStart={onTouchStart}>
+    <View style={[styles.player, phoneLandscape && styles.landscapeCorners, { borderColor: borders.line, width: card, marginBottom: bottomGap }]} onLayout={measure} onTouchStart={onTouchStart}>
       {/* Remounted on a text-size change (ADR 0061), and nothing else is. */}
       <View key={fontScale} style={styles.rows}>
       {/* The one part that may scroll, and only once the room above runs out:
@@ -693,6 +693,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: CARD_PADDING,
     paddingTop: PLAYER_PADDING_TOP,
   },
+  landscapeCorners: { borderBottomLeftRadius: CARD_RADIUS_TOP, borderBottomRightRadius: CARD_RADIUS_TOP },
   pressed: { opacity: 0.65 },
   rateTap: { alignItems: 'center', flex: 1, justifyContent: 'center' },
   room: { bottom: 0, justifyContent: 'flex-end', left: 0, position: 'absolute', right: 0 },

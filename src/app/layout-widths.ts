@@ -9,3 +9,10 @@ export const LAYOUT_WIDTH = {
 
 /** Room for the Reader's existing two-line title on the original short edge. */
 export const LANDSCAPE_TITLE_WIDTH = 54;
+
+/** Only the camera end of an ordinary landscape iPhone interrupts the page. */
+export function documentSidePadding(insets: { left: number; right: number }, titleEdge: 'left' | 'right' | null) {
+  if (titleEdge === 'left') return { paddingLeft: insets.left + LANDSCAPE_TITLE_WIDTH, paddingRight: 0 };
+  if (titleEdge === 'right') return { paddingLeft: 0, paddingRight: insets.right + LANDSCAPE_TITLE_WIDTH };
+  return { paddingLeft: insets.left, paddingRight: insets.right };
+}

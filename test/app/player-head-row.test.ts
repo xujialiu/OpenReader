@@ -291,6 +291,9 @@ describe('the phone landscape Player (#748)', () => {
     try {
       const room = p.root.find(node => String(node.type) === 'View' && style(node).justifyContent === 'flex-end');
       expect(style(room)).toMatchObject({ left: edge === 'left' ? 102 : 32, right: edge === 'right' ? 94 : 24 });
+      const card = p.root.find(node => String(node.type) === 'View' && style(node).borderCurve === 'continuous');
+      expect(style(card)).toMatchObject({ borderTopLeftRadius: 24, borderTopRightRadius: 24,
+        borderBottomLeftRadius: 24, borderBottomRightRadius: 24 });
       // 541 usable, exactly the minimum for all eleven targets.
       expect(rows(p.root)).toEqual([single]);
       await act(async () => p.view.update(createElement(Player, { ...p.props, landscapeRail: { edge, width: 71 } })));

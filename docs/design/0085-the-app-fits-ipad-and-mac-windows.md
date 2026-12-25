@@ -24,9 +24,9 @@ Turning the phone preserves the choice to show or hide the controls. The
 title bar stays along the phone’s original top edge. After a quarter turn to
 the left, the Document title runs along the left short edge and the buttons
 turn in place so their symbols read upright. This leaves the top of the
-landscape page available for reading.
+landscape page available for reading. The Document extends to the opposite short edge. Back and More actions have the same system glass treatment as the navigation buttons in portrait on phones that support it.
 
-The expanded Player sits along the bottom long edge. To change the Voice in
+The expanded Player sits along the bottom long edge. Its four corners use the curve of its upper corners in portrait. To change the Voice in
 landscape, open **More actions** (…), then tap **Voice** to open the existing
 Voice drawer. Closing it returns directly to the Document.
 

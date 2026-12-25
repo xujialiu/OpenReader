@@ -37,7 +37,7 @@ import { PortalHost } from 'react-native-teleport';
 import { type WindowTraits, WindowTraitsObserver } from '../../modules/open-reader-window';
 import { DEBUG_MODE } from '../debug/mode';
 import { AppearanceSheet } from './appearance-sheet';
-import { HeaderButton, INK, Note } from './controls';
+import { HeaderButton, INK, LandscapeHeaderButton, Note } from './controls';
 import { LANDSCAPE_TITLE_WIDTH } from './layout-widths';
 import { ReaderActions } from './reader-actions';
 import { ReaderTitle } from './reader-title';
@@ -231,7 +231,7 @@ function LandscapeTitleBar({ edge, title, onBack, onActions }: {
       [edge]: insets[edge], top: insets.top, bottom: insets.bottom,
       flexDirection: left ? 'column-reverse' : 'column',
     }]}>
-      <HeaderButton label="Back" icon="previous" onPress={onBack} />
+      <LandscapeHeaderButton label="Back" systemImage="chevron.backward" onPress={onBack} />
       <View style={styles.sideTitle} pointerEvents="none"
         onLayout={({ nativeEvent }) => setTitleLength(Math.max(0, nativeEvent.layout.height - 8))}>
         {titleLength > 0 ? <View style={[styles.turnedTitle, {
@@ -240,7 +240,7 @@ function LandscapeTitleBar({ edge, title, onBack, onActions }: {
           <ReaderTitle title={title} availableWidth={titleLength} />
         </View> : null}
       </View>
-      <HeaderButton label="More actions" icon="more" onPress={onActions} />
+      <LandscapeHeaderButton label="More actions" systemImage="ellipsis" onPress={onActions} />
     </View>
   );
 }

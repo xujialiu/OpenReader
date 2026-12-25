@@ -49,7 +49,7 @@ import { PdfReader, skippedPages } from '../renderer/pdf-reader';
 import type { PdfLayout, PdfSource } from '../core/document/pdf';
 import { pdfNavigation } from './pdf-navigation';
 import { AppState, type LayoutChangeEvent, StyleSheet, Text, View } from 'react-native';
-import { LANDSCAPE_TITLE_WIDTH } from './layout-widths';
+import { documentSidePadding, LANDSCAPE_TITLE_WIDTH } from './layout-widths';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { type ReadingPlace, type ReadingPosition, readLocator } from '../core/document';
 import { anchoredStart, contentsOf, currentRow, type NavigationEntry, type ReadingSpineItem } from '../core/document/contents';
@@ -1024,9 +1024,8 @@ export function ReadingView({
   return (
     // Inset the measured viewport, not just the EPUB's text. Its tables, images
     // and percentage Margins then share the actual usable reading width (#346).
-    // The absolutely positioned Player applies the same side insets itself.
-    <View style={[styles.screen, { paddingLeft: insets.left + (landscapeEdge === 'left' ? LANDSCAPE_TITLE_WIDTH : 0),
-        paddingRight: insets.right + (landscapeEdge === 'right' ? LANDSCAPE_TITLE_WIDTH : 0) }]}
+    // The floating Player measures its own safe touch area separately.
+    <View style={[styles.screen, documentSidePadding(insets, landscapeEdge)]}
       onTouchEnd={reading.bridge.releaseSelection} onTouchCancel={reading.bridge.releaseSelection}>
       <View style={styles.document} onLayout={measure}>
         {size && pdf ? (
