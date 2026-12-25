@@ -938,3 +938,9 @@ python3 test/manual-test/kit/ios_guard.py run --wait 90 --timeout 100 \
 ```
 
 Expect zero failures at 3.2×, 2.6×, 3.8× and fit width. The probe checks bitmap dimensions and corner colours on both plain and highlighted tiles. A 1025th row or column can leave a black line inside a page. For a screen check, follow the voice across a two-column paper. Check the words, their highlight and the spaces between them on both sides of a tile boundary. The probe cannot establish onscreen placement or timing.
+
+## Inspect a paused iPhone Reader after a direct swap
+
+Stage an expanded, paused Document. Run `bash test/manual-test/kit/run-probe.sh PhoneReaderSwapProbe SIMULATOR_UDID OUTPUT_DIR -only-testing:testRightToLeftSwap`. It checks the actual window and More actions side on a right-to-left swap and leaves the device landscape left. Inspect both attachments for upright controls, title direction and readable content. The Play label alone cannot prove audio state. Restore portrait manually when landscape delivery is unnecessary.
+
+For the return path, start in portrait Library with the desired row fully visible and run the same command with `--mode "DOCUMENT TITLE" -only-testing:testLibraryRoundTrip` instead of the swap method. Use a unique title. Inspect the retained Library image after Back. The frame alone can be portrait while the previous landscape Reader still covers the rows.
