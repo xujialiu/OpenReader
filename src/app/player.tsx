@@ -305,7 +305,10 @@ export function Player({
       // `box-none` so the strip the button sits in does not eat taps on the text
       // beside it: with the controls hidden, tapping the page is the reading
       // position moving, and a band of dead page would be a puzzle.
-      <View style={[styles.collapsed, { right: READING_BUTTON_PLACE.right + insets.right }]} pointerEvents="box-none" onLayout={measure} onTouchStart={onTouchStart}>
+      // Keep this wrapper distinct from the open room, which has no onLayout.
+      // Otherwise Fabric can skip the button's repeated frame on the next collapse (#750).
+      <View key="reading-button" style={[styles.collapsed, { right: READING_BUTTON_PLACE.right + insets.right }]}
+        pointerEvents="box-none" onLayout={measure} onTouchStart={onTouchStart}>
         <ReadingButton playing={playing} buffering={buffering} label="Show the player" onPress={() => onCollapsed(false)} />
       </View>
     );
