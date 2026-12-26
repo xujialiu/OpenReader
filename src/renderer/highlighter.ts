@@ -4111,7 +4111,7 @@ ${EPUB_GUARDS_SOURCE}
           // the first visible line instead, using epub.js's same mapping API
           // without currentLocation's layout side effect. A section ending
           // entirely under the bar is passed over for the next visible one.
-          if (barCovered > 0 && this.container) {
+          if (this.container) {
             var edge = this.container.getBoundingClientRect().top + barCovered;
             var contents = rendition.getContents();
             for (var i = 0; i < visible.length; i++) {
@@ -4122,10 +4122,17 @@ ${EPUB_GUARDS_SOURCE}
               var bounds = frame.getBoundingClientRect();
               if (bounds.bottom <= edge) continue;
               var from = Math.max(0, edge - bounds.top);
-              var mapped = this.mapping.page(content, content.cfiBase, from, from + 1);
-              if (!mapped.start) continue;
+              // Text mapping skips an illustration and returns the paragraph
+              // after it. Keep the picture under the visible edge instead (#763).
+              var doc = content.document;
+              var hit = doc.elementFromPoint && doc.elementFromPoint(bounds.width / 2, from + 1);
+              var picture = hit && hit.closest && hit.closest('img, svg');
+              var start = picture && content.cfiFromNode(picture);
+              if (!start && !barCovered) break;
+              if (!start) start = this.mapping.page(content, content.cfiBase, from, from + 1).start;
+              if (!start) continue;
               visible = visible.slice(i);
-              visible[0] = Object.assign({}, entry, { mapping: { start: mapped.start, end: entry.mapping.end } });
+              visible[0] = Object.assign({}, entry, { mapping: { start: start, end: entry.mapping.end } });
               break;
             }
           }

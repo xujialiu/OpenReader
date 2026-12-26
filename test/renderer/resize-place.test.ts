@@ -12,7 +12,7 @@ const source = (require('@epubjs-react-native/core/lib/commonjs/epubjs.js') as {
  * location/redisplay methods. Only browser geometry/mapping and view layout
  * application are doubled. currentLocation MUST retain its layout side effect:
  * A stale last-reported location is exactly what a resize during scrolling sees. */
-function page(patched: boolean, covered = 0) {
+function page(patched: boolean, covered = 0, image = false) {
   const module = { exports: {} as { Rendition: { prototype: { requireManager(name: string): { prototype: object } } } } };
   const global: Record<string, unknown> = {
     module, exports: module.exports, require: () => function JSZip() {},
@@ -30,11 +30,16 @@ function page(patched: boolean, covered = 0) {
   const display = vi.fn();
   let viewport = { width: 800, height: 800 };
   const layout = { width: 800, height: 800, calculate(width: number, height: number) { this.width = width; this.height = height; } };
+  const picture: { closest(): object } = { closest: () => picture };
   const rendition = Object.assign(Object.create(proto), {
     location: { start: { cfi: 'earlier-passage' } }, display,
-    getContents: () => [{ sectionIndex: 3, cfiBase: '/6/8', document: {
-      defaultView: { frameElement: { getBoundingClientRect: () => ({ top: 0, bottom: 2000 }) } },
-    } }],
+    getContents: () => [{ sectionIndex: 3, cfiBase: '/6/8',
+      cfiFromNode: (node: object) => node === picture ? 'epubcfi(illustration)' : '',
+      document: {
+        elementFromPoint: (x: number, y: number) => image && x === 400 && y >= covered && y < covered + 200 ? picture : null,
+        defaultView: { frameElement: { getBoundingClientRect: () => ({ top: 0, bottom: 2000, width: 800 }) } },
+      },
+    }],
     emit: vi.fn(),
     book: {
       locations: { locationFromCfi: () => null }, pageList: { pageFromCfi: () => -1 },
@@ -101,6 +106,13 @@ describe('resize keeps the current upper passage, not the last reported one (#31
     const p = page(true, 54);
     p.resize(375, 476);
     expect(p.display).toHaveBeenCalledExactlyOnceWith('epubcfi(visible-below-header)');
+  });
+
+  it.each([0, 54])('keeps an image at the visible edge with a %i-point bar (#763)', covered => {
+    const p = page(true, covered, true);
+    p.nextPassage('paragraph-after-the-image');
+    p.resize(375, 700);
+    expect(p.display).toHaveBeenCalledExactlyOnceWith('epubcfi(illustration)');
   });
 
   it('maps the last screen before the taller viewport can clamp its scroll offset (#753)', () => {
