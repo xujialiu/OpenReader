@@ -44,7 +44,7 @@ import { useLookup } from './use-lookup';
 import { illustrationSource } from './illustration-page';
 import { IllustrationView, type OpenIllustration } from './illustration-view';
 import { Reader, useReader } from '@epubjs-react-native/core';
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { PdfReader, skippedPages } from '../renderer/pdf-reader';
 import type { PdfLayout, PdfSource } from '../core/document/pdf';
 import { pdfNavigation } from './pdf-navigation';
@@ -95,8 +95,6 @@ import { type HarnessCommand, hlog, probeScript, statusLine, useHarnessCommands 
  * owner was listening to. The Reading's end writes unconditionally, so the
  * ordinary way out loses nothing at all.
  */
-const PdfView = lazy(() => import('./pdf-view'));
-
 const POSITION_INTERVAL_MS = 10_000;
 
 /**
@@ -352,6 +350,20 @@ export function ReadingView({
   }, [playing, buffering, pendingVoice, voiceError, onState]);
   const voices = useVoiceLists(settings);
   const [displayError, setDisplayError] = useState<string | null>(null);
+  // Start loading on PDF entry, alongside viewport measurement. A Suspense
+  // retry kept the first ready native page unmounted for another 300 ms (#765).
+  const [pdfModule, setPdfModule] = useState<typeof import('./pdf-view')>();
+  const PdfView = pdfModule?.default;
+  useEffect(() => {
+    if (!pdf) return;
+    let current = true;
+    void import('./pdf-view').then(module => {
+      if (current) setPdfModule(module);
+    }, error => {
+      if (current) setDisplayError(error instanceof Error ? error.message : String(error));
+    });
+    return () => { current = false; };
+  }, [pdf]);
   // undefined means closed. An open Contents may have no identifiable page yet.
   const [visiblePlace, setVisiblePlace] = useState<ReadingSpineItem | null>();
   const contentsOpen = visiblePlace !== undefined;
@@ -1029,14 +1041,12 @@ export function ReadingView({
     <SafeAreaView style={styles.screen} edges={documentSafeEdges(landscapeEdge)}
       onTouchEnd={reading.bridge.releaseSelection} onTouchCancel={reading.bridge.releaseSelection}>
       <View style={styles.document} onLayout={measure}>
-        {size && pdf ? (
-          <Suspense fallback={<Waiting words={`Opening ${document.title}…`} />}>
-            <PdfView uri={document.packageUri} reader={pdf} id={document.identity.id} hasPosition={!!position || !!adopted}
-              onSkip={rememberSkip} onPage={setPdfPage} error={setDisplayError} original={setOriginalPdf}
-              ready={layout => { setOriginalPdf(null); setDisplayError(null); setPdfLayout(layout); }}
-              opened={reading.opened} receive={reading.bridge.readerProps.onWebViewMessage} />
-          </Suspense>
-        ) : size ? (
+        {size && pdf && PdfView ? (
+          <PdfView uri={document.packageUri} reader={pdf} id={document.identity.id} hasPosition={!!position || !!adopted}
+            onSkip={rememberSkip} onPage={setPdfPage} error={setDisplayError} original={setOriginalPdf}
+            ready={layout => { setOriginalPdf(null); setDisplayError(null); setPdfLayout(layout); }}
+            opened={reading.opened} receive={reading.bridge.readerProps.onWebViewMessage} />
+        ) : size && !pdf ? (
           <Reader
             key={page.generation}
             src={document.packageUri}
