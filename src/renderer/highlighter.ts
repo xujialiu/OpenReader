@@ -1029,6 +1029,7 @@ ${constants}
   var lookupKeepBrowsing = false;
   var beforeLookupBrowsing = false;
   var lookupTop = null;
+  var browsedDuringLookup = false;
   var selectionDoc = null;
   // The lookup's range belongs to its task, not an iframe resize destroys.
   // Ephemeral only: this is not a Reading Position and never crosses the bridge.
@@ -1076,6 +1077,7 @@ ${constants}
   function holdForLookup() {
     if (lookupHeld) return;
     beforeLookupBrowsing = browsing;
+    browsedDuringLookup = false;
     var stage = scroller();
     lookupTop = stage ? stage.scrollTop : null;
     lookupHeld = true;
@@ -1383,6 +1385,9 @@ ${constants}
     clearTimeout(selectionTimer);
     selectionTimer = setTimeout(finishSelection, 180);
   }
+  function lookupScrolled(stage) {
+    return stage && lookupTop !== null && Math.abs(stage.scrollTop - lookupTop) > DRAG_PX;
+  }
   function closeLookup(resumeFollow) {
     clearTimeout(selectionTimer);
     selectionPending = false;
@@ -1396,8 +1401,7 @@ ${constants}
     lookupHeld = false;
     // A previously paused reader can browse above the Drawer. Keep M available
     // on close. A resumed Reading releases Browsing with its first cue (#590).
-    var stage = scroller();
-    if (!resumeFollow && stage && lookupTop !== null && Math.abs(stage.scrollTop - lookupTop) > DRAG_PX) beforeLookupBrowsing = true;
+    if (!resumeFollow && (browsedDuringLookup || lookupScrolled(scroller()))) beforeLookupBrowsing = true;
     lookupTop = null;
     setBrowsing(beforeLookupBrowsing);
     lookupKeepBrowsing = beforeLookupBrowsing;
@@ -2308,6 +2312,7 @@ ${PARAGRAPH_SPACING_SOURCE}
      every finger down, the one landing included. Passive, like every touch
      listener here. */
   function forgetResizeAnchor() {
+    if (lookupHeld && lookupTop === null && scroller()) lookupTop = scroller().scrollTop;
     resizeAnchor = null;
   }
 
@@ -4069,6 +4074,9 @@ ${EPUB_GUARDS_SOURCE}
     }
     var steady = move !== null && Math.abs(move) < 1 ? still + 1 : 0;
     if (move !== null && Math.abs(move) >= 1) nudge(move);
+    // Reflow changes the pixel offset of the same passage. A drag cancels
+    // the anchor, so only layout corrections update this baseline (#762).
+    if (anchor.lookup && lookupHeld && stage) lookupTop = stage.scrollTop;
     // Keep the target after settling. One native drag can resize again after
     // several quiet frames; raw viewport start now includes text UNDER the bar.
     // Recapturing it walks backwards. Only a new owner action releases it.
@@ -4131,6 +4139,7 @@ ${EPUB_GUARDS_SOURCE}
           report('could not capture the page before a resize: ' + error);
         }
       }
+      if (lookupHeld && resizeAnchor && lookupScrolled(this.container)) browsedDuringLookup = true;
       if (style) style.maxHeight = '';
       try {
         return resize.call(this, width, height, target);
@@ -4176,7 +4185,10 @@ ${EPUB_GUARDS_SOURCE}
   var resizedPage = false;
   rendition.on('resized', function () {
     // Invalidate an older frame loop while retaining its text across the drag.
-    if (resizeAnchor) resizeAnchor = { cfi: resizeAnchor.cfi, section: resizeAnchor.section };
+    if (resizeAnchor) {
+      resizeAnchor = { cfi: resizeAnchor.cfi, section: resizeAnchor.section, lookup: lookupHeld };
+      if (lookupHeld) lookupTop = null;
+    }
     resizedPage = true;
     if (rendition.location && rendition.location.start) return;
     if (onScreen === null || displaying) return;
