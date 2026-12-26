@@ -30,6 +30,9 @@ final class PhoneLandscapeReaderProbe: XCTestCase {
     XCUIDevice.shared.orientation = .portrait
     XCTAssertTrue(collapse.waitForExistence(timeout: 8))
     XCTAssertTrue(app.buttons["Choose a Voice"].exists)
+    let portraitBack = app.navigationBars.buttons.firstMatch.frame
+    let portraitMore = more.frame
+    print("PORTRAIT Back=\(portraitBack) More=\(portraitMore)")
     capture("portrait-reader")
     for side in [UIDeviceOrientation.landscapeLeft, .landscapeRight] {
       XCUIDevice.shared.orientation = side
@@ -42,6 +45,12 @@ final class PhoneLandscapeReaderProbe: XCTestCase {
           max(back.frame.midY, self.more.frame.midY) < frame.height / 4
       }
       XCTAssertEqual(more.frame.midY, back.frame.midY, accuracy: 4)
+      // Portrait More actions exposes its 36 pt inner item to XCTest.
+      // Its visible 44 pt glass matches Back. Inspect all three captures for ink and glass.
+      for actual in [back.frame, more.frame] {
+        XCTAssertEqual(actual.width, portraitBack.width, accuracy: 1)
+        XCTAssertEqual(actual.height, portraitBack.height, accuracy: 1)
+      }
       XCTAssertFalse(app.buttons["Choose a Voice"].exists)
       let play = app.buttons["Play"]
       let next = app.buttons["Next sentence"]

@@ -103,6 +103,8 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- **Measure the visible glass separately from the accessibility frame (#749).** On iPhone 17 Pro with iOS 27.0, portrait More actions reported 36 × 36 pt while its glass measured 132 px at 3×, the same as Back. Comparing the landscape button to that inner frame rejected a 44 pt button. Use portrait Back for the outer frame check, then compare each symbol and glass circle with its own portrait capture.
+
 - **Check the actual Library after a landscape Back (#748).** On OpenReader1, iOS 27.0, the window returned to 402 × 874 and the Player disappeared from accessibility while a stretched Reader still covered Library. A portrait frame and a missing Collapse button alone gave a false pass. Use PhoneReaderSwapProbe.testLibraryRoundTrip with a visible row and inspect its screenshot. Stage Library again only after recording the result. MobileBuildMCP tap and touch both reported success without opening a PDF here, while XCTest tapped a visible row and reached Reader.
 - **Check both the Voice heading and the Sheet Grabber (#748).** A full-screen landscape presentation showed Voice without the grabber. The compact-height sheet correction restored the detent and allowed a real grabber drag. Debug LogBox warnings can cover the Player despite correct button frames. Clear temporary warnings for screenshots and restore the original logging behavior afterwards.
 
