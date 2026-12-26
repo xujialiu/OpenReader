@@ -34,7 +34,7 @@ vi.mock('../../src/renderer', async () => ({
     host.page = page;
     const noop = () => {};
     return {
-      show: host.shown, goTo: noop, hold: noop, clear: noop, setUtterances: noop, setInset: noop,
+      readerProps: { onWebViewMessage: noop }, show: host.shown, goTo: noop, hold: noop, clear: noop, setUtterances: noop, setInset: noop,
       setOpenPlayer: noop, setLinePosition: noop, setScrolling: noop, setBar: noop, setAppearance: noop,
       setTheme: noop, setTapLock: noop, setFollowOnly: noop, releaseSelection: noop, resumeFollowing: noop,
     };
@@ -61,6 +61,7 @@ vi.mock('../../src/app/use-voices', () => ({ useVoiceLists: () => ({ voicesOf: (
 vi.mock('../../src/app/voice-catalog', () => ({ knownVoice: () => null }));
 vi.mock('../../src/app/controls', () => ({ INK: { page: '#fff', quiet: '#888' } }));
 vi.mock('../../src/app/walkthrough-harness', () => ({ hlog() {}, useHarnessCommands() {} }));
+vi.mock('../../src/app/pdf-view-module', () => ({ loadPdfViewComponent: () => () => null }));
 vi.mock('../../src/app/document', () => ({
   openDocument: async (entry: LibraryEntry) => ({ identity: entry, title: entry.title, packageUri: 'file:///paper.pdf' }),
 }));

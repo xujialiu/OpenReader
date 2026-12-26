@@ -1,6 +1,7 @@
 import { createElement, useEffect } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { loadPdfViewComponent } from '../../src/app/pdf-view-module';
 import { type ReadingHandle, ReadingHost, useHeldReading } from '../../src/app/reading-host';
 import { type AppSettings, DEFAULT_SETTINGS } from '../../src/app/settings';
 import type { DocumentId, LibraryEntry } from '../../src/core/document';
@@ -118,7 +119,10 @@ vi.mock('../../src/app/body-text-sizes', () => ({ readBodyTextSize: () => null, 
 vi.mock('../../src/translation/services', () => ({ lookup: async () => { throw new Error('not in this test'); } }));
 vi.mock('../../src/translation/pronunciation-audio', () => ({ playPronunciation: async () => {} }));
 // The view's children.
-vi.mock('../../src/app/pdf-view', () => ({ default: (props: { id: DocumentId }) => createElement('PdfPage', props) }));
+vi.mock('../../src/app/pdf-view-module', () => {
+  function PdfPage(props: { id: DocumentId }) { return createElement('PdfPage', props); }
+  return { loadPdfViewComponent: vi.fn(() => PdfPage) };
+});
 vi.mock('../../src/app/contents-sheet', () => ({ ContentsSheet: () => null }));
 vi.mock('../../src/app/voice-sheet', () => ({ VoiceSheet: () => null }));
 vi.mock('../../src/app/saved-highlights', () => ({ SavedHighlights: ({ renderLookup }: { renderLookup(): unknown }) => renderLookup() }));
@@ -220,6 +224,7 @@ const lockLines = () => world.log.filter((line) => line.includes('tap lock'));
 const told = () => world.told.filter((on, at) => at === 0 || on !== world.told[at - 1]);
 
 beforeEach(() => {
+  vi.mocked(loadPdfViewComponent).mockClear();
   world.page = null; world.player = null; world.told = []; world.log = [];
   world.renderer = null; world.rendererMounts = 0; world.canRun = null;
   Object.assign(insets, { top: 62, bottom: 34, left: 0, right: 0 });
@@ -455,20 +460,38 @@ describe('the Tap Lock is not a setting (#336)', () => {
   });
 });
 
-it('commits the first PDF page as soon as the module and the viewport are ready (#765)', async () => {
+it('mounts the PDF on entry before JS receives any viewport measurement (#765)', async () => {
   const epub = ENTRIES[0];
   ENTRIES[0] = { ...epub, format: 'pdf' };
   let tree: ReactTestRenderer | undefined;
   try {
     tree = await mountReader();
-    await act(async () => { await vi.dynamicImportSettled(); });
-    const viewport = tree.root.find(node => String(node.type) === 'View' && typeof node.props.onLayout === 'function');
-    // Inspect this commit. Flushing later retries would hide the first-open wait.
-    act(() => viewport.props.onLayout({ nativeEvent: { layout: { width: 402, height: 812 } } }));
+    // UIKit already knows the bounds. Keep the JS layout event outstanding.
     expect(tree.root.findAll(node => String(node.type) === 'PdfPage').map(node => node.props.id)).toEqual([DOCUMENT]);
     expect(world.rendererMounts).toBe(0);
+    expect(loadPdfViewComponent).toHaveBeenCalledOnce();
   } finally {
     await act(async () => { tree?.unmount(); });
     ENTRIES[0] = epub;
+  }
+});
+
+it('loads the PDF component only on PDF entry and reports an unavailable component on that Reader', async () => {
+  const previous = ENTRIES[1];
+  ENTRIES[1] = { ...previous, format: 'pdf' };
+  const tree = await mountReader();
+  try {
+    expect(held()).toMatchObject({ id: DOCUMENT, opened: true });
+    expect(loadPdfViewComponent).not.toHaveBeenCalled();
+    vi.mocked(loadPdfViewComponent).mockImplementationOnce(() => { throw new Error('PDF view unavailable'); });
+    await show(OTHER);
+    expect(held()).toMatchObject({ id: OTHER, opened: false, note: 'PDF view unavailable' });
+    await leave(OTHER);
+    await show(OTHER);
+    expect(held()).toMatchObject({ id: OTHER, opened: true, note: null });
+    expect(loadPdfViewComponent).toHaveBeenCalledTimes(2);
+  } finally {
+    await act(async () => { tree.unmount(); });
+    ENTRIES[1] = previous;
   }
 });

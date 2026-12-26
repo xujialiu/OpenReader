@@ -80,10 +80,8 @@ export class PdfReader {
   private openingBrowse = false;
   private reportingBlocks = false;
   private sourceOnly = false;
-  private top = 0;
-  private retryHeader = false;
-  private bottom = 0;
-  private openBottom?: number;
+  private insets: PdfInsets = { top: 0, bottom: 0 };
+  private readonly insetListeners = new Set<() => void>();
   private linePosition = 0.5;
   private continuous = false;
   private sequence = 0;
@@ -105,14 +103,18 @@ export class PdfReader {
   private start?: { index: number; page: number };
   private blockIndices = new Map<string, number>();
 
-  get insets(): PdfInsets {
-    return { top: this.top, bottom: this.bottom, openBottom: this.openBottom };
-  }
+  getInsets = () => this.insets;
 
-  // Keep measurements live until attach.
-  mount(view: PdfViewHandle) {
-    this.view = view;
-    if (this.top || this.bottom) this.sendInsets();
+  subscribeInsets = (listener: () => void) => {
+    this.insetListeners.add(listener);
+    return () => { this.insetListeners.delete(listener); };
+  };
+
+  private setInsets(next: PdfInsets) {
+    const { top, bottom, openBottom } = this.insets;
+    if (next.top === top && next.bottom === bottom && next.openBottom === openBottom) return;
+    this.insets = next;
+    for (const listener of this.insetListeners) listener();
   }
 
   attach(view: PdfViewHandle, layout: PdfLayout, page: number, receive: (message: WebViewMessage) => void,
@@ -179,20 +181,7 @@ export class PdfReader {
     this.changed = this.error = this.notice = undefined;
   }
 
-  // The retry control occupies its own row below the navigation bar.
-  // In that state the native viewport begins below both controls.
-  setRetryHeader(shown: boolean) {
-    if (this.retryHeader === shown) return;
-    this.retryHeader = shown;
-    this.sendInsets();
-  }
-
-  private sendInsets() {
-    this.command({ kind: 'insets', ...this.insets, top: this.retryHeader ? 0 : this.top });
-  }
-
   private command(value: { kind: string; [key: string]: unknown }) {
-    if (!this.layout && value.kind !== 'insets') return;
     const view = this.view;
     if (view) void view.command(JSON.stringify(value)).catch(e => {
       if (view === this.view) this.error?.(String(e));
@@ -442,12 +431,10 @@ export class PdfReader {
         }
         break;
       case 'inset':
+        this.setInsets({ top: this.insets.top, bottom: Math.max(m.bottomPx, m.openPx), openBottom: m.openPx || undefined });
+        break;
       case 'bar':
-        if (m.kind === 'inset') {
-          this.bottom = Math.max(m.bottomPx, m.openPx);
-          this.openBottom = m.openPx || undefined;
-        } else this.top = m.reservedPx;
-        this.sendInsets();
+        this.setInsets({ ...this.insets, top: m.reservedPx });
         break;
       case 'contentsPlace':
         this.contentsRequest = m.request;
