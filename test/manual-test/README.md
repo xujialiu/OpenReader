@@ -103,6 +103,12 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- **A silent launch can still list Voices (#766, #767).** The shell prefetches each enabled Provider on mount. For an authorized disposable simulator run with no Provider requests, back up settings and harness privately, start with an empty `enabledProviders` in the disposable settings and restore the original list through the Debug settings patch after the last launch. Verify the persisted settings and harness against their original hashes and check the Debug Log from the first test launch.
+
+- **Time each AXe batch touch separately (#766).** Even consecutive `touch` steps probed orientation again and Back arrived after PDF recovery finished. Timestamp verbose HID send and completion lines for each down and up, then compare them with the movie and `pdf-resume` before claiming overlap.
+
+- **Check the PDF cover cache entry type before cleanup (#766).** Unlinking a newly staged `document-covers/pdf-…` entry failed with EPERM because it was a directory. Compare the pre-run inventory and move only the new fixture directory into private scratch while the app is stopped.
+
 - **Keep the movie’s original PTS (#759, #761, #765).** With two frames at the same presentation time, ffprobe’s best_effort_timestamp_time jumped backward to a decode time. Read pts_time for every frame, require nondecreasing times and the same decoded image count, and keep both frames at a tie. Keep the time series separate from any sequential PNG numbering. For the installed AXe use `touch -x X -y Y` and `swipe --delta 4`. It rejected `--x`, `--y` and `--steps`. A drag scheduled 500 ms after an AXe row command reached the PDF more than two seconds after touch release. Read actual native drag and movement times in the Debug Log.
 
 - **Separate Reader rotation from teardown (#750, #756, #758, #760).** A failed file scroll assertion left Xcode collecting diagnostics until the test deadline. Keep the raw failure, use `-collect-test-diagnostics never` for focused reruns, then check the live pose after relaunch. The phone remained sideways. A fast drag from y372 did not move the message on an 874 × 402 window. A slower drag from y274 to y50 held for 0.3 s moved it 55.67 pt. Inspect both endpoints. A missing iframe alongside a correct outer width can be a real blank Reader. Check the screenshot and the renderer queue log. Resample an unexpected inset before changing orientation.
