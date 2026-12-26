@@ -17,6 +17,8 @@ A window observer above navigation publishes the current camera edge across rout
 
 A physical iPhone reported matching 62-point horizontal safe insets, leaving a 186-pixel strip beyond the PDF at the original bottom end. The Document reserves only the camera-side inset in landscape. The Player measures its two safe insets independently and narrows spacing before adding a second row.
 
+The landscape buttons match the visible portrait navigation items (#749). SwiftUI's large icon-only glass buttons sized themselves to their symbols, producing 42.67 pt for Back and 36 pt for More actions. Both portrait glass circles measured 44 pt, although UIKit exposed a 36 pt accessibility frame for More actions. Each landscape button now frames its SF Symbol at 44 × 44 pt, with a 22 pt medium font, a circular interaction shape and native interactive glass on iOS 26 and later. Compare screenshots to check the glass and symbol weights. Accessibility frames alone miss the visible portrait ring.
+
 SwiftUI promoted compact-height sheets to full screen, removing the Voice drawer’s grabber. The window's landscape state selects the compact-height sheet adaptation for Drawer presenters in both the Reading and the navigator. More actions finishes dismissing before Voice opens, so dismissing Voice returns directly to the Document.
 
 ## The same iOS app, one scene

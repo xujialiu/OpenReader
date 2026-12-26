@@ -16,8 +16,11 @@
  * checked, because it is no longer something an eye can check.
  */
 
-import { Button, Host, Menu, RNHostView, Toggle, type ToggleProps } from '@expo/ui/swift-ui';
-import { accessibilityAddTraits, accessibilityElement, accessibilityLabel, buttonBorderShape, buttonStyle, controlSize, disabled as nativeDisabled, labelStyle, menuOrder } from '@expo/ui/swift-ui/modifiers';
+import { Button, Host, Image as SymbolImage, Menu, RNHostView, Toggle, type ToggleProps } from '@expo/ui/swift-ui';
+import {
+  accessibilityAddTraits, accessibilityElement, accessibilityLabel, buttonStyle, contentShape,
+  disabled as nativeDisabled, font, frame, glassEffect, menuOrder, shapes,
+} from '@expo/ui/swift-ui/modifiers';
 import { Children, createContext, isValidElement, useContext, useMemo, useState, type ReactNode } from 'react';
 import type { ColorValue, GestureResponderEvent, TextStyle } from 'react-native';
 import { DynamicColorIOS, Image, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View } from 'react-native';
@@ -633,16 +636,21 @@ export function Note({ children, attention, accessibilityLabel }: {
   return <Text style={[styles.note, attention && styles.noteAttention]} accessibilityLabel={accessibilityLabel}>{children}</Text>;
 }
 
-/** Native bar-button material for the landscape Reader's corner buttons. */
+/** Match the portrait navigation item's glass circle independently of the symbol's intrinsic size (#749). */
 export function LandscapeHeaderButton({ label, systemImage, onPress }: {
   label: string; systemImage: 'ellipsis' | 'chevron.backward'; onPress(): void;
 }) {
   const scheme = useContext(SchemeContext) ?? 'light';
-  return <Host matchContents colorScheme={scheme} seedColor={PALETTE[scheme].text} ignoreSafeArea="all">
-    <Button label={label} systemImage={systemImage} onPress={onPress} modifiers={[
-      labelStyle('iconOnly'), buttonStyle(Number.parseInt(String(Platform.Version), 10) >= 26 ? 'glass' : 'bordered'),
-      buttonBorderShape('circle'), controlSize('large'), accessibilityLabel(label),
-    ]} />
+  const hasGlass = Number.parseInt(String(Platform.Version), 10) >= 26;
+  return <Host matchContents colorScheme={scheme} ignoreSafeArea="all">
+    <Button onPress={onPress} modifiers={[
+      buttonStyle('plain'), accessibilityLabel(label),
+      ...(hasGlass ? [glassEffect({ glass: { variant: 'regular', interactive: true }, shape: 'circle' })] : []),
+    ]}>
+      <SymbolImage systemName={systemImage} modifiers={[
+        font({ size: 22, weight: 'medium' }), frame({ width: 44, height: 44 }), contentShape(shapes.circle()),
+      ]} />
+    </Button>
   </Host>;
 }
 
