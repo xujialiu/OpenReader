@@ -110,6 +110,7 @@ const PAGE_RESTART_WINDOW_MS = 60_000;
 export type SamplePage = (receive: (place: ReadingSpineItem | null) => void) => void;
 
 export interface ReadingViewProps {
+  PdfView: typeof import('./pdf-view').default | null;
   landscapeEdge: 'left' | 'right' | null;
   voicesOpen: boolean;
   setVoicesOpen(open: boolean): void;
@@ -272,6 +273,7 @@ export function ReadingView({
   onChrome,
   onState,
   onSection,
+  PdfView,
 }: ReadingViewProps) {
   const fileSystem = useReaderFileSystem('visible', document.identity.id);
   const { sync, library, setSettings } = useShell();
@@ -350,20 +352,6 @@ export function ReadingView({
   }, [playing, buffering, pendingVoice, voiceError, onState]);
   const voices = useVoiceLists(settings);
   const [displayError, setDisplayError] = useState<string | null>(null);
-  // Start loading on PDF entry, alongside viewport measurement. A Suspense
-  // retry kept the first ready native page unmounted for another 300 ms (#765).
-  const [pdfModule, setPdfModule] = useState<typeof import('./pdf-view')>();
-  const PdfView = pdfModule?.default;
-  useEffect(() => {
-    if (!pdf) return;
-    let current = true;
-    void import('./pdf-view').then(module => {
-      if (current) setPdfModule(module);
-    }, error => {
-      if (current) setDisplayError(error instanceof Error ? error.message : String(error));
-    });
-    return () => { current = false; };
-  }, [pdf]);
   // undefined means closed. An open Contents may have no identifiable page yet.
   const [visiblePlace, setVisiblePlace] = useState<ReadingSpineItem | null>();
   const contentsOpen = visiblePlace !== undefined;
@@ -1041,7 +1029,7 @@ export function ReadingView({
     <SafeAreaView style={styles.screen} edges={documentSafeEdges(landscapeEdge)}
       onTouchEnd={reading.bridge.releaseSelection} onTouchCancel={reading.bridge.releaseSelection}>
       <View style={styles.document} onLayout={measure}>
-        {size && pdf && PdfView ? (
+        {pdf && PdfView ? (
           <PdfView uri={document.packageUri} reader={pdf} id={document.identity.id} hasPosition={!!position || !!adopted}
             onSkip={rememberSkip} onPage={setPdfPage} error={setDisplayError} original={setOriginalPdf}
             ready={layout => { setOriginalPdf(null); setDisplayError(null); setPdfLayout(layout); }}

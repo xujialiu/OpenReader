@@ -36,6 +36,7 @@ import type { ProviderId } from '../core/providers/types';
 import { debugLog, shortId } from '../debug/debug-log';
 import { prioritizeRecheck, setReadingPlays } from '../offline/runtime';
 
+import { loadPdfViewComponent } from './pdf-view-module';
 import { openDocument, type OpenDocument } from './document';
 import { PhoneLandscape } from './reader-landscape';
 import { ReadingView, type ReadingViewProps, type SamplePage } from './reading-view';
@@ -108,6 +109,7 @@ export function readerSlot(id: DocumentId): string {
 }
 
 interface Opened {
+  PdfView: ReadingViewProps['PdfView'];
   document: OpenDocument;
   /** The entry's place when it was opened: both things that read it happen once, at the open. */
   position: ReadingPosition | null;
@@ -220,7 +222,9 @@ export function ReadingHost({ children, landscapeEdge = null }: {
     openDocument(entry, entry.title)
       .then((document) => {
         debugLog('document', `opened ${shortId(heldId)} in ${Date.now() - started} ms`);
-        if (alive) setHeld((was) => (was?.id === heldId ? { ...was, opened: { document, position: entry.position, adoptedAt } } : was));
+        if (!alive) return;
+        const PdfView = document.identity.format === 'pdf' ? loadPdfViewComponent() : null;
+        setHeld((was) => (was?.id === heldId ? { ...was, opened: { document, PdfView, position: entry.position, adoptedAt } } : was));
       })
       .catch((problem: unknown) => {
         const said = problem instanceof Error ? problem.message : String(problem);
@@ -369,6 +373,7 @@ export function ReadingHost({ children, landscapeEdge = null }: {
           <View style={styles.page} accessibilityElementsHidden={!held.shown}
             importantForAccessibility={held.shown ? 'auto' : 'no-hide-descendants'}>
           <ReadingView
+            PdfView={opened.PdfView}
             landscapeEdge={landscapeEdge}
             voicesOpen={held.shown && voiceDocument === held.id}
             setVoicesOpen={setVoicesOpen}

@@ -1,6 +1,6 @@
 import type { DocumentId } from '../core/document';
 import { PDF_REVISION, type PdfCacheEntry, type PdfLayout, type PdfRange, type PdfSource } from '../core/document/pdf';
-import { buildSdtPdfLayout, type PdfStructuredText } from '../core/document/pdf-sdt';
+import type { PdfStructuredText } from '../core/document/pdf-sdt';
 import { publishPdfBlocks } from '../core/document/pdf-narration';
 import { registerPdfSelectionCache } from '../core/document/pdf-passage';
 import { SEGMENTATION } from '../core/segmenter/revision';
@@ -63,7 +63,11 @@ export async function materializePdfLayout(uri: string, id: DocumentId,
   if (!layout) {
     original(source);
     try {
-      const raw = await nativePdf().readSdt(uri, id, stamp ?? '');
+      // Prepared books need only restore(). Load the builder alongside the
+      // native structured text when this PDF actually needs a new layout.
+      const [raw, { buildSdtPdfLayout }] = await Promise.all([
+        nativePdf().readSdt(uri, id, stamp ?? ''), import('../core/document/pdf-sdt'),
+      ]);
       if (!hasConsumer()) return null;
       const structure: PdfStructuredText = JSON.parse(raw);
       layout = buildSdtPdfLayout(source, structure);

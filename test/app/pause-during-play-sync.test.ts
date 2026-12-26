@@ -1,3 +1,4 @@
+import PdfView from '../../src/app/pdf-view';
 import { sdtFixture } from './pdf-sdt-fixture';
 import { createElement, useEffect, useMemo, useState } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
@@ -121,6 +122,7 @@ vi.mock('../../src/offline/runtime', () => ({
     },
   }),
 }));
+vi.mock('../../src/app/pdf-view-module', () => ({ loadPdfViewComponent: () => PdfView }));
 vi.mock('expo-file-system', async () => (await import('./cover-files')).fileSystem(world.disk));
 vi.mock('expo', () => ({
   requireNativeView: () => 'NativePage',
@@ -493,13 +495,7 @@ async function playPdf(cover: Promise<Uint8Array>) {
     tree = create(createElement(ShellProbe), { createNodeMock: () => ({ command: async () => {} }) });
   });
   await settle();
-  await act(async () => {
-    vi.advanceTimersByTime(0);
-    tree!.root.find(node => typeof node.props.onLayout === 'function').props.onLayout({
-      nativeEvent: { layout: { width: 380, height: 700 } },
-    });
-  });
-  await act(async () => { await vi.dynamicImportSettled(); });
+  await act(async () => { vi.advanceTimersByTime(0); });
   await act(async () => {
     tree!.root.find(node => !!node.props.onPdfEvent).props.onPdfEvent({ nativeEvent: { kind: 'ready', page: 0 } });
   });

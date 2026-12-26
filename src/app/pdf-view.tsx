@@ -1,5 +1,5 @@
 import { requireNativeView } from 'expo';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Ref } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type Ref } from 'react';
 import { Button, View, type NativeSyntheticEvent, type ViewProps } from 'react-native';
 import type { DocumentId } from '../core/document';
 import { debugLog, shortId } from '../debug/debug-log';
@@ -39,9 +39,8 @@ interface Props {
 export default function PdfView({ id, uri, hasPosition, reader, receive, opened, ready, original, onPage, onSkip, error }: Props) {
   const view = useRef<PdfViewHandle>(null);
   const [localPage] = useState(() => readPdfPage(id));
-  // Native can lay out the saved page before a command sent at mount
-  // reaches the view. Bind the known measurements with the opening props.
-  const [initialInsets, setInitialInsets] = useState(() => reader.insets);
+  // The native prop applies on first layout and whenever either bar changes.
+  const insets = useSyncExternalStore(reader.subscribeInsets, reader.getInsets);
   const openingPage = useRef<number | null>(null);
   const installed = useRef(false);
   const browsed = useRef(false);
@@ -53,11 +52,6 @@ export default function PdfView({ id, uri, hasPosition, reader, receive, opened,
   const sourceOnly = useRef(false);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
-
-  useLayoutEffect(() => {
-    reader.setRetryHeader(failed);
-    return () => reader.setRetryHeader(false);
-  }, [reader, failed]);
 
   function changed(page: number) {
     if (current.current === page || !active.current) return;
@@ -90,12 +84,7 @@ export default function PdfView({ id, uri, hasPosition, reader, receive, opened,
 
   const bind = useCallback((handle: PdfViewHandle | null) => {
     view.current = handle;
-    if (!handle) return reader.detach();
-    reader.mount(handle);
-    // A measurement can also arrive between the first render and mount.
-    const now = reader.insets;
-    setInitialInsets(first => first.top === now.top && first.bottom === now.bottom && first.openBottom === now.openBottom
-      ? first : now);
+    if (!handle) reader.detach();
   }, [reader]);
 
   useEffect(() => {
@@ -135,11 +124,11 @@ export default function PdfView({ id, uri, hasPosition, reader, receive, opened,
   }, [reader, id, attempt]);
 
   return <>
-    {failed && <View style={{ paddingTop: reader.insets.top, alignItems: 'center' }}>
+    {failed && <View style={{ paddingTop: insets.top, alignItems: 'center' }}>
       <Button title="Retry PDF preparation" onPress={() => { setFailed(false); setAttempt(n => n + 1); }} />
     </View>}
     <NativePage key="original" ref={bind} uri={uri} initialPage={hasPosition ? 0 : localPage} measureOpeningTiles={DEBUG_MODE}
-    initialInsets={initialInsets} style={{ flex: 1 }} onPdfEvent={({ nativeEvent }) => {
+    initialInsets={failed ? { ...insets, top: 0 } : insets} style={{ flex: 1 }} onPdfEvent={({ nativeEvent }) => {
     if (!active.current) return;
     if (nativeEvent.kind === 'openingTiles') {
       debugLog('probe', `pdf-open ${shortId(id)} first-drag ${JSON.stringify(nativeEvent)}`);

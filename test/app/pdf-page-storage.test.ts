@@ -184,6 +184,7 @@ it('keeps original-page selection during failed preparation and retries in the s
   let reject!: (error: Error) => void;
   disk.readSdt.mockReturnValueOnce(new Promise((_, fail) => { reject = fail; }));
   const pdf = new PdfReader();
+  pdf.send({ kind: 'bar', coveredPx: 43, reservedPx: 43 });
   const ready = vi.fn(), receive = vi.fn(), onPage = vi.fn();
   let tree!: ReactTestRenderer;
   await act(async () => {
@@ -203,10 +204,13 @@ it('keeps original-page selection during failed preparation and retries in the s
   expect(receive).toHaveBeenCalledWith(expect.objectContaining({ text: 'An entry' }));
   const retry = tree.root.findByProps({ title: 'Retry PDF preparation' });
   // The error action takes a row of its own so the original stays readable.
-  expect(retry.parent?.props.style).toMatchObject({ alignItems: 'center', paddingTop: expect.any(Number) });
+  const insets = () => tree.root.find(n => !!n.props.onPdfEvent).props.initialInsets;
+  expect(insets().top).toBe(0);
+  expect(retry.parent?.props.style).toMatchObject({ alignItems: 'center', paddingTop: 43 });
   expect(retry.parent?.props.style.position).toBeUndefined();
   await act(async () => { retry.props.onPress(); });
   expect(ready).toHaveBeenCalledOnce();
+  expect(insets().top).toBe(43);
   expect(disk.readSdt).toHaveBeenCalledTimes(2);
   expect(onPage).toHaveBeenLastCalledWith(3);
   expect(tree.root.findAllByProps({ title: 'Retry PDF preparation' })).toEqual([]);
