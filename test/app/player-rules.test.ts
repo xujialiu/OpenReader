@@ -432,8 +432,8 @@ describe('the navigation bar comes and goes with the player, and floats (#67, AD
     // Since #68 the Reading holds it, so it also outlives the Reader screen.
     const screen = code('reader-screen.tsx');
     pin(screen, 'const height = verticalBar ? titleHeight : shownBar;', 'reader-screen.tsx');
-    pin(screen, 'if (height > 0) previousTopBar.current = height;', 'reader-screen.tsx');
-    pin(screen, 'if (previousTopBar.current > 0) setBarHeight(previousTopBar.current);', 'reader-screen.tsx');
+    pin(screen, 'if (height > 0) setBarHeight(height);', 'reader-screen.tsx');
+    pin(code('reading-host.tsx'), 'barHeight={landscapeEdge ? 0 : barHeight}', 'reading-host.tsx');
   });
 
   it('leaves a Reading Button that shows the player and never plays or pauses', () => {

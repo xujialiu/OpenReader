@@ -160,6 +160,7 @@ describe('ordinary iPhone landscape reading (#748)', () => {
     const navigation = { setOptions: vi.fn(), goBack: vi.fn() };
     const screen = () => createElement(ReaderScreen, { navigation, route: { params: { id: 'book' } } } as never);
     let view!: ReactTestRenderer;
+    held.setBarHeight.mockClear();
     held.landscapeEdge = edge;
     held.current.chrome = true;
     await act(async () => { view = create(screen()); });
@@ -174,7 +175,7 @@ describe('ordinary iPhone landscape reading (#748)', () => {
       expect(row.findAll(ofType('LandscapeHeaderButton')).map(b => b.props.systemImage)).toEqual(['chevron.backward', 'ellipsis']);
       await act(async () => row.findByProps({ label: 'Back' }).props.onPress());
       expect(navigation.goBack).toHaveBeenCalledOnce();
-      expect(held.setBarHeight).toHaveBeenLastCalledWith(0);
+      expect(held.setBarHeight).not.toHaveBeenCalled();
       await act(async () => row.findByProps({ label: 'More actions' }).props.onPress());
       const actions = view.root.find(ofType('ReaderActions'));
       await act(async () => actions.props.onOpenVoice());

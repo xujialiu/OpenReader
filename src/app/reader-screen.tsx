@@ -29,7 +29,7 @@
 
 import { useHeaderHeight } from '@react-navigation/elements';
 import { useTheme } from '@react-navigation/native';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { type LayoutChangeEvent, type NativeSyntheticEvent, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PortalHost } from 'react-native-teleport';
@@ -147,16 +147,13 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
    */
   const shownBar = headerHeight - insets.top;
   const { setBarHeight } = reading;
-  const previousTopBar = useRef(0);
   useEffect(() => {
-    if (landscapeEdge) {
-      setBarHeight(0);
-      return;
-    }
+    // ReadingHost keeps the last positive measurement through collapse,
+    // landscape and time spent behind Library (#750).
+    if (landscapeEdge || (!chrome && !verticalBar)) return;
     const height = verticalBar ? titleHeight : shownBar;
-    if (height > 0) previousTopBar.current = height;
-    if (previousTopBar.current > 0) setBarHeight(previousTopBar.current);
-  }, [landscapeEdge, shownBar, verticalBar, titleHeight, setBarHeight]);
+    if (height > 0) setBarHeight(height);
+  }, [landscapeEdge, chrome, shownBar, verticalBar, titleHeight, setBarHeight]);
 
   // WALKTHROUGH-HARNESS
   useHarnessCommands((command: HarnessCommand) => {

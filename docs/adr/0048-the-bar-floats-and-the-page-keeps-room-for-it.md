@@ -39,8 +39,15 @@ On windows where UIKit reports a vertical bar, native Back/More items remain in 
   the inset.
 - **The page keeps room for the bar.** `reservedPx` is the bar's height whether
   or not it is shown. `reader-screen.tsx` takes it from `useHeaderHeight() - top
-  inset` and holds the last positive value, because the header height is 0
-  while the header is hidden. In the WebView `reserve()` writes one rule into a
+  inset`. Since #750, `ReadingHost` holds the last positive value through
+  collapse, turns and time behind Library. Ordinary iPhone landscape always
+  sends zero without erasing the portrait measurement. A first open in
+  landscape followed by a collapsed turn to portrait has no such measurement.
+  Native-stack reports zero while hidden, so the provisional phone reservation
+  is 54 points on iOS 26 and later (the measurement below) or 44 on earlier
+  versions (the stack's standard portrait height). The next visible native
+  report replaces it. Devices with different native metrics can still see a
+  one-time correction. In the WebView `reserve()` writes one rule into a
   `<style id="openreader-bar">` in the top document,
   `.epub-container::before { content: ""; display: block; height: Npx; }`, and
   `landBelowBar()` wraps the view class's `offset()` to subtract it.
