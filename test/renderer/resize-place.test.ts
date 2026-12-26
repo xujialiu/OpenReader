@@ -41,11 +41,14 @@ function page(patched: boolean, covered = 0) {
       spine: { first: () => ({ index: 0 }), last: () => ({ index: 100 }) },
     },
   });
+  const style = { maxHeight: '', overflowAnchor: '' };
+  // The DOM can clamp scrollTop before the debounced window resize reaches epub.js.
+  const height = () => Math.min(viewport.height, parseFloat(style.maxHeight) || Infinity);
   const manager = Object.assign(Object.create(Manager.prototype), {
     _stageSize: { width: 800, height: 800 },
-    stage: { size: (width = viewport.width, height = viewport.height) => ({ width, height }) },
+    stage: { size: () => ({ width: viewport.width, height: height() }) },
     bounds: () => ({}), viewSettings: {}, layout, isPaginated: false, setLayout: vi.fn(),
-    container: { getBoundingClientRect: () => ({ top: 0 }) },
+    container: { style, getBoundingClientRect: () => ({ top: 0 }) },
     mapping: { page: (_contents: unknown, _base: string, start: number) => ({
       start: start === 54 ? 'epubcfi(visible-below-header)' : fresh, end: 'end',
     }) },
@@ -78,6 +81,13 @@ function page(patched: boolean, covered = 0) {
       viewport = { width, height };
       return manager.resize(width, height, target);
     },
+    growAtEnd() {
+      viewport = { width: 600, height: 1200 };
+      // 2000px of content, previously scrolled to 1200px in an 800px viewport.
+      if (2000 - height() < 1200) fresh = 'earlier-text-after-clamp';
+      manager.resize();
+      return { height: manager._stageSize.height, displayedHeight: height() };
+    },
     nextPassage: (cfi: string) => { fresh = cfi; visible = true; },
     userBrowses: () => { environment.resizeAnchor = null; },
     loseReportedLocation: () => { rendition.location = undefined; },
@@ -91,6 +101,13 @@ describe('resize keeps the current upper passage, not the last reported one (#31
     const p = page(true, 54);
     p.resize(375, 476);
     expect(p.display).toHaveBeenCalledExactlyOnceWith('epubcfi(visible-below-header)');
+  });
+
+  it('maps the last screen before the taller viewport can clamp its scroll offset (#753)', () => {
+    const p = page(true);
+    const size = p.growAtEnd();
+    expect(p.display).toHaveBeenCalledExactlyOnceWith('epubcfi(/6/8!/4/2/10:7)');
+    expect(size).toEqual({ height: 1200, displayedHeight: 1200 });
   });
 
   it('unmodified epub.js goes back to its stale reported passage', () => {

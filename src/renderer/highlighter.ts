@@ -4054,6 +4054,18 @@ ${EPUB_GUARDS_SOURCE}
 
   function keepPlaceOnResize(manager) {
     if (!manager || manager.openreaderKeepsResizePlace) return;
+    // The window can grow before epub.js receives its debounced resize.
+    // Keep the old scroll range until we have mapped the upper line. Otherwise
+    // the browser clamps scrollTop near the end and we capture earlier text.
+    // Let the bar spacer move the text with it, without a second adjustment
+    // from the browser's own scroll anchoring (#753).
+    var style = manager.container && manager.container.style;
+    function keepHeight() {
+      if (style && manager._stageSize && manager._stageSize.height > 0)
+        style.maxHeight = manager._stageSize.height + 'px';
+    }
+    if (style) style.overflowAnchor = 'none';
+    keepHeight();
     var resize = manager.resize;
     manager.resize = function (width, height, target) {
       lookupResize = lookupHeld && lookupSelection ? { selection: lookupSelection, focus: lookupFocus } : null;
@@ -4095,7 +4107,12 @@ ${EPUB_GUARDS_SOURCE}
           report('could not capture the page before a resize: ' + error);
         }
       }
-      return resize.call(this, width, height, target);
+      if (style) style.maxHeight = '';
+      try {
+        return resize.call(this, width, height, target);
+      } finally {
+        keepHeight();
+      }
     };
     manager.openreaderKeepsResizePlace = true;
   }
