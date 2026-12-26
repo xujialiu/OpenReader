@@ -330,7 +330,8 @@ describe('the player names the Voice, and a resume is not an error (design 0020)
   it('looks the Voice up in the list the Provider published', () => {
     pin(view, 'voiceInList(voices.voicesOf(settings.provider), settings.voice)', 'reading-view.tsx');
     pin(view, 'voiceInUse={voiceInUse}', 'reading-view.tsx');
-    pin(player, '{voiceLine(settings, voiceInUse)}', 'player.tsx');
+    pin(player, 'voiceLine(settings, voiceInUse)', 'player.tsx');
+    pin(player, '<Text style={styles.voiceLabel}>{label}</Text>', 'player.tsx');
     // Internal ids are not user-facing captions (design 0026).
     expect(player).not.toContain('return `${provider} · ${settings.voice}`');
   });

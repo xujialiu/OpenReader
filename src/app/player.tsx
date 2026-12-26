@@ -173,8 +173,8 @@ export interface PlayerProps {
    * The Line Position is measured above this rather than above `onHeight`'s
    * band, which grows with every note and shrinks to one button when collapsed
    * (ADR 0050). Measured from the controls themselves, so it is reported only
-   * when they change — not when a note comes or goes, and not while collapsed,
-   * when they are not drawn and the last height stands.
+   * when they change. A turn while collapsed still needs the new reference
+   * height, so showing the controls again keeps the same Line Position.
    */
   onOpenHeight(height: number): void;
   /**
@@ -284,16 +284,23 @@ export function Player({
   );
   // The controls plus what the player puts around them, which is the whole open
   // player whenever no note is showing: its padding and its hairline border.
+  // A wrapped Voice can change the height even if the number of rows stays
+  // the same. Reuse a measurement only for the same card and label (#750).
+  const label = phoneLandscape ? '' : voiceLine(settings, voiceInUse);
+  const measurement = `${card}:${fontScale}:${bottomGap}:${phoneLandscape}:${label}`;
+  const [measuredFor, setMeasuredFor] = useState<string | null>(null);
   const measureControls = useCallback(
     (event: LayoutChangeEvent) => {
+      setMeasuredFor(measurement);
       onOpenHeight(event.nativeEvent.layout.height + PLAYER_PADDING_TOP + PLAYER_PADDING_BOTTOM + 2 * StyleSheet.hairlineWidth + bottomGap);
     },
-    [onOpenHeight, bottomGap],
+    [onOpenHeight, bottomGap, measurement],
   );
 
   const mark = <FollowingMark following={following} onReturn={onReturn} size={layout.headEnd} />;
+  let button = null;
   if (collapsed && notes.length === 0) {
-    return (
+    button = (
       // `box-none` so the strip the button sits in does not eat taps on the text
       // beside it: with the controls hidden, tapping the page is the reading
       // position moving, and a band of dead page would be a puzzle.
@@ -301,12 +308,15 @@ export function Player({
         <ReadingButton playing={playing} buffering={buffering} label="Show the player" onPress={() => onCollapsed(false)} />
       </View>
     );
+    if (measuredFor === measurement) return button;
   }
 
   const lock = <TapLockButton on={tapLock} onPress={() => onTapLock(!tapLock)}
     width={landscape || layout.splitVoice ? ICON_TARGET : layout.sideWidth} height={layout.headEnd} />;
-  const timer = <SleepTimerButton sleep={sleep} chapterOffered={chapterOffered} onSleep={onSleep}
-    width={layout.sideWidth} height={layout.headEnd} />;
+  // Fixed-size native hosts have no role in a hidden layout pass.
+  const timerSize = { width: layout.sideWidth, height: layout.headEnd };
+  const timer = button ? <View style={timerSize} /> :
+    <SleepTimerButton sleep={sleep} chapterOffered={chapterOffered} onSleep={onSleep} {...timerSize} />;
   const collapse = <Pressable accessibilityRole="button" accessibilityLabel="Collapse the player"
     onPress={() => onCollapsed(true)} style={({ pressed }) => [styles.chevronTap,
       { width: landscape ? ICON_TARGET : layout.headEnd, height: layout.headEnd }, pressed && styles.pressed]}>
@@ -323,25 +333,31 @@ export function Player({
     <Transport icon="next" label="Next sentence" onPress={() => onSkip('next-sentence')} disabled={!enabled} />
     <Transport icon="nextParagraph" label="Next paragraph" onPress={() => onSkip('next-paragraph')} disabled={!enabled} />
   </>;
-  const speed = <SpeedBubble rate={settings.rate} onRate={onRate} open={speedOpen} onOpen={setSpeedOpen}
-    width={layout.endWidth} height={layout.rateHeight} landscapeWidth={landscape ? usable : undefined} />;
+  const speedSize = { width: layout.endWidth, height: layout.rateHeight };
+  const speed = button ? <View style={speedSize} /> :
+    <SpeedBubble rate={settings.rate} onRate={onRate} open={speedOpen} onOpen={setSpeedOpen}
+      {...speedSize} landscapeWidth={landscape ? usable : undefined} />;
   const voice = !landscape && <View style={styles.voiceSlot}>
     <Pressable accessibilityRole="button" accessibilityLabel="Choose a Voice" onPress={onVoices}
       style={({ pressed }) => [styles.voice, { minHeight: layout.headEnd }, pressed && styles.pressed]}>
       {/* Wraps rather than being cut short (#101). A longer name can make
           the head taller; only an independently crowded head moves it (#348). */}
-      <Text style={styles.voiceLabel}>{voiceLine(settings, voiceInUse)}</Text>
+      <Text style={styles.voiceLabel}>{label}</Text>
     </Pressable>
   </View>;
 
-  return (
+  const panel = (
     // The room the open player may take, from the bottom of the navigation bar
     // to the bottom of the screen (#312); it sits at the bottom of it and grows
     // upwards. `box-none`, so the part it does not cover is still the page.
-    <View style={[styles.room, { top: barHeight, left, right }]} pointerEvents="box-none">
-    <View style={[styles.player, phoneLandscape && styles.landscapeCorners, { borderColor: borders.line, width: card, marginBottom: bottomGap }]} onLayout={measure} onTouchStart={onTouchStart}>
-      {/* Remounted on a text-size change (ADR 0061), and nothing else is. */}
-      <View key={fontScale} style={styles.rows}>
+    <View style={[styles.room, { top: barHeight, left, right }, button && styles.measuring]}
+      pointerEvents={button ? 'none' : 'box-none'} accessibilityElementsHidden={!!button}
+      importantForAccessibility={button ? 'no-hide-descendants' : 'auto'}>
+    <View style={[styles.player, phoneLandscape && styles.landscapeCorners, { borderColor: borders.line, width: card, marginBottom: bottomGap }]}
+      onLayout={button ? undefined : measure} onTouchStart={button ? undefined : onTouchStart}>
+      {/* A changed bottom gap also needs a fresh report when the rows themselves
+          keep their size. A hidden measurement lasts only until onLayout. */}
+      <View key={button ? measurement : `${fontScale}:${bottomGap}`} style={styles.rows}>
       {/* The one part that may scroll, and only once the room above runs out:
           it gives way first, and does not bounce while the notes fit (#312). */}
       {notes.length > 0 ? (
@@ -390,11 +406,12 @@ export function Player({
           2026-09-23). The page and the header take no such tap. Laid over the
           player and nothing else, so an outside tap only closes, as the phone's
           own bubbles and the drawer this replaced both behave. */}
-      {speedOpen ? <Pressable style={StyleSheet.absoluteFill} onPress={closeSpeed}
+      {speedOpen && !button ? <Pressable style={StyleSheet.absoluteFill} onPress={closeSpeed}
         accessible={false} importantForAccessibility="no-hide-descendants" /> : null}
     </View>
     </View>
   );
+  return button ? <>{button}{panel}</> : panel;
 }
 
 /**
@@ -666,6 +683,7 @@ const styles = StyleSheet.create({
   // the letter at 13 in the system font (#71).
   mark: { alignItems: 'center', borderRadius: 4, minHeight: 26, justifyContent: 'center', minWidth: 27, padding: 4 },
   markLetter: { ...TEXT_EMPHASIZED.footnote, color: INK.text },
+  measuring: { opacity: 0 },
   note: { ...TEXT.caption1, color: INK.quiet },
   noteAttention: { color: INK.attention },
   // A scroll view grows by default; this one only ever gives way.

@@ -396,3 +396,35 @@ describe('the Sleep Timer menu', () => {
     expect(b.onSleep).toHaveBeenLastCalledWith(null);
   });
 });
+
+it('remeasures the open rows on a collapsed turn without covering the page or exposing extra controls (#750)', async () => {
+  const p = await player();
+  const controls = () => p.root.find(node => String(node.type) === 'View' && style(node).flexShrink === 0
+    && style(node).gap === 4 && typeof node.props.onLayout === 'function');
+  const report = (height: number) => act(async () => controls().props.onLayout({ nativeEvent: { layout: { height } } }));
+  try {
+    await report(88);
+    expect(p.props.onOpenHeight).toHaveBeenLastCalledWith(123);
+    for (const [width, height, side, bottom, controlsHeight, openHeight] of [
+      [874, 402, 62, 21, 52, 87], [402, 874, 0, 34, 88, 123],
+      [375, 667, 0, 0, 136, 163], [375, 667, 0, 34, 136, 171],
+    ]) {
+      Object.assign(dimensions, { width, height });
+      Object.assign(insets, { left: side, right: side, bottom });
+      await act(async () => p.view.update(createElement(Player, { ...p.props, collapsed: true, phoneLandscape: width > height })));
+      const button = p.root.find(node => String(node.type) === 'ReadingButton');
+      await act(async () => button.parent!.props.onLayout({ nativeEvent: { layout: { height: 52 } } }));
+      expect(p.props.onHeight).toHaveBeenLastCalledWith(52);
+      const hidden = p.root.find(node => node.props.accessibilityElementsHidden === true && node.props.pointerEvents === 'none');
+      expect(style(hidden).opacity).toBe(0);
+      expect(hidden.props.importantForAccessibility).toBe('no-hide-descendants');
+      expect(hidden.findAll(node => String(node.type) === 'ReadingButton')).toHaveLength(0);
+      expect(rows(hidden)).toHaveLength(width > height ? 1 : width === 402 ? 2 : 3);
+      await report(controlsHeight);
+      expect(p.props.onOpenHeight).toHaveBeenLastCalledWith(openHeight);
+      expect(p.props.onHeight).toHaveBeenLastCalledWith(52);
+      expect(p.root.findAll(node => String(node.type) === 'Pressable')).toHaveLength(0);
+    }
+    expect(p.props.onCollapsed).not.toHaveBeenCalled();
+  } finally { await act(async () => p.view.unmount()); }
+});
