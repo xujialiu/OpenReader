@@ -1,6 +1,7 @@
 import { createElement, type ReactNode } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
+import { CompactSelection } from '../../src/app/selection-button';
 import { DownloadContent } from '../../src/app/download-sheet';
 import type { ReadingSpineItem } from '../../src/core/document/contents';
 import type { Chapter, DownloadTask, OfflineVoice } from '../../src/offline/model';
@@ -26,7 +27,7 @@ const hosts = vi.hoisted(() => async (...names: string[]) => {
 });
 vi.mock('react-native', async () => ({ ...await hosts('View', 'Text', 'Pressable', 'ActivityIndicator', 'ScrollView'),
   Animated: { Value: class { interpolate() { return '0deg'; } }, View: 'AnimatedView' },
-  StyleSheet: { create: (styles: unknown) => styles }, Alert: { alert: mock.alert },
+  useWindowDimensions: () => ({ fontScale: 1 }), StyleSheet: { create: (styles: unknown) => styles }, Alert: { alert: mock.alert },
 }));
 vi.mock('react-native-gesture-handler', () => hosts('GestureDetector'));
 vi.mock('../../src/app/controls', async () => ({ ...await hosts('ChoiceMenu'), INK: {}, useAccent: () => ({}), useBorders: () => ({}) }));
@@ -449,13 +450,12 @@ it('scrolls details with the same chapter list when Manage runs out of height (#
     });
     const list = () => tree.root.find(node => node.props.openAt !== undefined);
     const original = list();
-    const page = tree.root.findAll(node => String(node.type) === 'View')[0];
     const chapter = () => tree.root.findByProps({ id: '1' }).findByProps({ accessibilityRole: 'checkbox' });
     await act(async () => chapter().props.onPress());
-    const rows = tree.root.findAll(node => String(node.type) === 'View' && !!node.props.onLayout);
+    const [, page, details, bulk] = tree.root.findAll(node => String(node.type) === 'View' && !!node.props.onLayout);
     await act(async () => {
-      rows[1].props.onLayout({ nativeEvent: { layout: { height: 68 } } });
-      rows[2].props.onLayout({ nativeEvent: { layout: { height: 52 } } });
+      details.props.onLayout({ nativeEvent: { layout: { height: 68 } } });
+      bulk.props.onLayout({ nativeEvent: { layout: { height: 52 } } });
     });
     for (const height of [320, 105, 70, 320]) {
       await act(async () => page.props.onLayout({ nativeEvent: { layout: { height } } }));
@@ -486,4 +486,54 @@ it('allows Manage downloads to wrap below the count in a narrow window (#752)', 
     expect(link.props.style.maxWidth).toBe('100%');
     expect(link.parent!.parent!.props.style.flexWrap).toBe('wrap');
   } finally { if (tree) await act(async () => tree.unmount()); }
+});
+
+it.each([false, true])('keeps the opening chapter clear of the summary and action in a short wide sheet (Manage %s, #752)', async manage => {
+  const chapter = { id: 'c', title: 'River Crossing', parent: null, depth: 0, texts: ['Text'], section: 0 };
+  mock.chapters = [chapter];
+  mock.progress.set('c', { count: manage ? 1 : 0, complete: manage });
+  mock.document = manage ? 30 : 0;
+  let tree!: ReactTestRenderer;
+  const render = (compact: boolean) => createElement(CompactSelection.Provider, { value: compact },
+    createElement(DownloadContent, {
+      document: 'book', title: 'Book', voice: { provider: 'azure', voice: 'v', label: 'Bella' },
+      place: null, manage, onManage: vi.fn(), onSelectAll: vi.fn(),
+    }));
+  try {
+    await act(async () => { tree = create(render(true)); });
+    const list = tree.root.find(node => node.props.openAt !== undefined);
+    const checkbox = () => list.findByProps({ accessibilityRole: 'checkbox' });
+    let selected = false;
+    for (const [width, height, compact, sideBySide] of [
+      [540, 121, true, true], [402, 320, false, false], [540, 121, true, true],
+      [540, 80, true, true], [390, 190, true, false], [540, 280, false, false],
+    ] as const) {
+      await act(async () => tree.update(render(compact)));
+      const body = tree.root.findAll(node => String(node.type) === 'View')[0];
+      await act(async () => body.props.onLayout({ nativeEvent: { layout: { width, height } } }));
+      expect(tree.root.find(node => node.props.openAt !== undefined)).toBe(list);
+      const style = Object.assign({}, ...[body.props.style].flat());
+      expect(style.flexDirection === 'row').toBe(sideBySide);
+      if (sideBySide) {
+        // At the measured opening the full 121 pt below the title belong to
+        // the list. Its first 52 pt chapter has no metadata above or footer over it.
+        expect(list.props.ListHeaderComponent).toBeUndefined();
+        const summary = body.find(node => String(node.type) === 'ScrollView');
+        expect(summary.findAll(node => String(node.type) === 'Text' && node.props.children === (manage ? '10 bytes saved' : '0 chapters downloaded'))).toHaveLength(1);
+        const column = summary.parent!.parent!;
+        expect(column.findAll(node => node === list)).toHaveLength(0);
+        expect(column.findAll(node => String(node.type) === 'Pressable' &&
+          node.props.accessibilityLabel === `${manage ? 'Delete' : 'Download'} selected (${Number(selected)})`)).toHaveLength(1);
+      }
+      expect(checkbox().props.accessibilityState.checked).toBe(selected);
+      await act(async () => checkbox().props.onPress());
+      selected = !selected;
+      expect(checkbox().props.accessibilityState.checked).toBe(selected);
+    }
+  } finally {
+    if (tree) await act(async () => tree.unmount());
+    mock.chapters = [];
+    mock.progress.clear();
+    mock.document = 30;
+  }
 });

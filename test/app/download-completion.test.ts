@@ -25,7 +25,7 @@ import { BLOCK_WALK } from '../../src/renderer/highlighter';
 const mock = vi.hoisted(() => ({ repository: null as unknown, settings: null as unknown, requests: 0 }));
 vi.mock('react-native', () => ({
   AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) }, Platform: { OS: 'ios' },
-  StyleSheet: { create: <T,>(styles: T) => styles }, Alert: { alert() {} },
+  useWindowDimensions: () => ({ fontScale: 1 }), StyleSheet: { create: <T,>(styles: T) => styles }, Alert: { alert() {} },
   ActivityIndicator: 'ActivityIndicator', Pressable: 'Pressable', Text: 'Text', View: 'View',
 }));
 vi.mock('react-native-gesture-handler', () => ({ GestureDetector: ({ children }: { children: unknown }) => children }));

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
 import { recordingProvider, speechProvider } from '../core/providers/recording';
 import type { ReadingSpineItem } from '../core/document/contents';
@@ -15,7 +15,7 @@ import { chapterCount, downloadedChapters, listedInManage, marker, readingChapte
 import { DRAWER, DrawerList, DrawerRow, DrawerRowText, type DrawerAction } from './drawer';
 import { DRAWER_LIST } from './drawer-list';
 import { Icon } from './icon';
-import { SelectionButton } from './selection-button';
+import { CompactSelection, SelectionButton } from './selection-button';
 import { useSweep } from './use-sweep';
 import { TEXT } from './text-styles';
 
@@ -31,6 +31,8 @@ const STATE_LINE: Partial<Record<TaskState, string>> = {
 /** The two deletes share a row: each takes the row's height, and a little either side, to be pressed. */
 const DELETE_SLOP = { top: DRAWER.row.padding, bottom: DRAWER.row.padding, left: 8, right: 8 };
 const MARKER_WIDTH = 24;
+// A column must fit the normal selection label and its two 25 pt side insets.
+const MIN_DOWNLOAD_COLUMN = 220;
 function stateLine(task: DownloadTask, unit: 'chapter' | 'page') {
   if (task.state === 'preparing') return `Preparing selected ${unit}…`;
   if (task.state === 'done') return chapterCount(task.failed.length, 'failed', unit);
@@ -50,8 +52,9 @@ function stateLine(task: DownloadTask, unit: 'chapter' | 'page') {
  *
  * Over the list: the voice with Switch voice at its end, the count, and the
  * download's state with Pause all or Resume all at its end. Manage has a
- * row of bulk deletion actions below the chapters. In a short drawer these
- * details scroll with the chapters. The selection action stays fixed.
+ * row of bulk deletion actions below the chapters. A short, wide sheet puts
+ * the details beside the chapters. On narrower sheets crowded details scroll
+ * with the chapters. The selection action stays fixed.
  *
  * **Switch voice** (#329) is the phone's own menu of the Voices this Document
  * has Offline Narration in, in the Fish Audio Model shown: the way back to
@@ -316,9 +319,12 @@ export function DownloadContent({ document, title, voice, playing, place, sample
   };
 
   const { ref: sweepRef, ...sweepList } = sweep.list;
-  // Measure the space between the title and the fixed selection action.
-  // If pinning the details and bulk actions leaves less than one chapter,
-  // let them scroll at the head of the same list. No nested virtualized list.
+  // The native sheet can be much narrower than the landscape window. Its
+  // measured width decides whether chapters and controls fit side by side.
+  const compact = useContext(CompactSelection);
+  const { fontScale } = useWindowDimensions();
+  const [width, setWidth] = useState(0);
+  const columns = !!plan && compact && width >= 2 * MIN_DOWNLOAD_COLUMN * Math.max(1, fontScale);
   const [room, setRoom] = useState(Infinity);
   const [detailsHeight, setDetailsHeight] = useState(0);
   const [bulkHeight, setBulkHeight] = useState(0);
@@ -361,10 +367,11 @@ export function DownloadContent({ document, title, voice, playing, place, sample
       </View>
     </DrawerRow>
   </View> : null;
-  const scrollDetails = room < detailsHeight + (bulk ? bulkHeight : 0) + DRAWER_LIST.rowHeight;
-  return <>
+  // In one column keep details pinned only if a chapter still fits below.
+  const pinned = !columns && room >= detailsHeight + (bulk ? bulkHeight : 0) + DRAWER_LIST.rowHeight;
+  return <View style={[styles.page, columns && styles.columns]} onLayout={event => setWidth(event.nativeEvent.layout.width)}>
     <View style={styles.page} onLayout={event => setRoom(event.nativeEvent.layout.height)}>
-      {plan && !scrollDetails ? details : null}
+      {plan && pinned ? details : null}
       {!plan ? <ScrollView>
         {details}
         <View style={styles.preparing}>
@@ -375,22 +382,27 @@ export function DownloadContent({ document, title, voice, playing, place, sample
         {bulk}
       </ScrollView> : <GestureDetector gesture={sweep.gesture}>
         {/* openAt is read on mount. Only the first page reply can reposition the list. */}
-        <DrawerList key={visiblePlace ? 'measured' : 'initial'} {...sweepList} listRef={sweepRef} data={visible} openAt={hereIndex > 0 ? hereIndex : null} style={styles.list}
+        <DrawerList key={visiblePlace ? 'measured' : 'initial'} testID="download-chapters" {...sweepList} listRef={sweepRef} data={visible} openAt={hereIndex > 0 ? hereIndex : null} style={styles.list}
           keyExtractor={(c) => c.id} renderItem={({ item }) => chapterRow(item)}
-          ListHeaderComponent={scrollDetails ? <>{details}{bulk}</> : undefined}
+          ListHeaderComponent={!columns && !pinned ? <>{details}{bulk}</> : undefined}
           ListEmptyComponent={!manage ? <Text style={[styles.secondary, styles.empty]}>No readable text in this document.</Text> : undefined} />
       </GestureDetector>}
-      {plan && !scrollDetails ? bulk : null}
+      {plan && pinned ? bulk : null}
     </View>
-    {savedOnly && !manage ? <Text style={[styles.secondary, styles.empty]}>Only saved audio is available for this voice.</Text>
-      : <SelectionButton action={manage ? 'Delete' : 'Download'} count={chosen.length} onPress={act}
-      disabled={!progressReady || !downloads.downloadsReady() || !choice.voice || !!downloads.downloadError()} />}
-  </>;
+    <View style={columns ? styles.summaryColumn : undefined}>
+      {columns ? <ScrollView style={styles.page}>{details}{bulk}</ScrollView> : null}
+      {savedOnly && !manage ? <Text style={[styles.secondary, styles.empty]}>Only saved audio is available for this voice.</Text>
+        : <SelectionButton action={manage ? 'Delete' : 'Download'} count={chosen.length} onPress={act}
+            disabled={!progressReady || !downloads.downloadsReady() || !choice.voice || !!downloads.downloadError()} />}
+    </View>
+  </View>;
 }
 
 const styles = StyleSheet.create({
   // Leave the selection action at the bottom whatever the list holds.
   page: { flex: 1 },
+  columns: { flexDirection: 'row' },
+  summaryColumn: { width: '50%' },
   lines: { gap: 4, paddingBottom: 8, paddingLeft: DRAWER.row.textInset, paddingRight: DRAWER.row.inset },
   line: { alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', columnGap: 16, rowGap: 4 },
   grow: { flexGrow: 1, flexShrink: 1, flexBasis: 96 },
