@@ -224,6 +224,20 @@ behavioral requirements. The unattributed inspection-time crash and recurring
 simulator-volume resets are separately tracked in #357 and #358, not silently
 counted as application fixes.
 
+## Measured Document width during a turn (#760)
+
+In a host replay, an 874-point window with 62-point side insets became
+402 points wide before React received the zero insets. The measured page
+went from 812 to 278 to 402 points. The opposite ordering avoided the
+intermediate reflow. Turning sideways with stale zeros gave 874 instead
+of 812 points.
+
+`ReadingView` now selects horizontal edges on the native `SafeAreaView`.
+The camera edge alone applies in ordinary iPhone landscape. Both sides apply
+elsewhere. The existing child measurement drives the renderer and Margins.
+The host checks double native inset delivery. Camera-edge changes are a
+separate scene signal, and their timing still needs runtime verification.
+
 ## Location reads do not consume the native resize (#359)
 
 The side-effect-free capture in `keepPlaceOnResize` is not enough: epub.js's

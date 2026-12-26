@@ -29,8 +29,8 @@
 
 import { useHeaderHeight } from '@react-navigation/elements';
 import { useTheme } from '@react-navigation/native';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { type LayoutChangeEvent, type NativeSyntheticEvent, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { type LayoutChangeEvent, type NativeSyntheticEvent, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PortalHost } from 'react-native-teleport';
 
@@ -39,6 +39,7 @@ import { DEBUG_MODE } from '../debug/mode';
 import { AppearanceSheet } from './appearance-sheet';
 import { HeaderButton, INK, LandscapeHeaderButton, Note } from './controls';
 import { ReaderActions } from './reader-actions';
+import { LANDSCAPE_BUTTON_HEIGHT } from './reader-landscape';
 import { ReaderTitle } from './reader-title';
 import { readerSlot, useHeldReading } from './reading-host';
 import { type ScreenProps, useShell } from './routes';
@@ -147,22 +148,22 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
    */
   const shownBar = headerHeight - insets.top;
   const { setBarHeight } = reading;
-  const previousTopBar = useRef(0);
   useEffect(() => {
-    if (landscapeEdge) {
-      setBarHeight(0);
-      return;
-    }
+    // ReadingHost keeps the last positive measurement through collapse,
+    // landscape and time spent behind Library (#750).
+    if (landscapeEdge || (!chrome && !verticalBar)) return;
     const height = verticalBar ? titleHeight : shownBar;
-    if (height > 0) previousTopBar.current = height;
-    if (previousTopBar.current > 0) setBarHeight(previousTopBar.current);
-  }, [landscapeEdge, shownBar, verticalBar, titleHeight, setBarHeight]);
+    if (height > 0) setBarHeight(height);
+  }, [landscapeEdge, chrome, shownBar, verticalBar, titleHeight, setBarHeight]);
 
   // WALKTHROUGH-HARNESS
   useHarnessCommands((command: HarnessCommand) => {
     if (String(command.do) === 'appearsheet') setAppearance(Boolean(command.on));
   }, 'screen');
 
+  // Keep short messages centered. Longer copy can scroll from below the
+  // header to above the home indicator, without resizing the page.
+  const waitingTop = landscapeEdge ? insets.top + LANDSCAPE_BUTTON_HEIGHT : verticalBar ? titleHeight : shownBar;
   const waiting = !entry || !mine?.opened;
   return (
     <View style={[styles.screen, { paddingTop: landscapeEdge ? 0 : insets.top }]}>
@@ -170,7 +171,9 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
         {/* Where the page is moved to while this screen shows it (`reading-host.tsx`). */}
         <PortalHost name={readerSlot(id)} style={styles.slot} />
         {waiting ? (
-          <View style={[StyleSheet.absoluteFill, styles.waiting, { marginLeft: insets.left, marginRight: insets.right }]}>
+          <ScrollView key={id} alwaysBounceVertical={false}
+            style={[StyleSheet.absoluteFill, styles.waiting, { marginLeft: insets.left, marginRight: insets.right }]}
+            contentContainerStyle={[styles.waitingContent, { paddingVertical: Math.max(24, waitingTop, insets.bottom) }]}>
             <Text style={styles.waitingWords}>{entry && !mine?.note ? `Reading ${title}…` : `${title} would not open.`}</Text>
             {entry ? null : (
               <Note attention>
@@ -179,7 +182,7 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
               </Note>
             )}
             {mine?.note ? <Note attention>{mine.note}</Note> : null}
-          </View>
+          </ScrollView>
         ) : null}
       </View>
       {landscapeEdge && chrome ? (
@@ -227,6 +230,7 @@ const styles = StyleSheet.create({
   },
   traitObserver: { position: 'absolute', width: 1, height: 1, top: 0, left: 0 },
   titleOverlay: { position: 'absolute', top: 0, paddingVertical: 8, alignItems: 'center', backgroundColor: INK.page },
-  waiting: { alignItems: 'flex-start', backgroundColor: INK.page, gap: 12, justifyContent: 'center', padding: 24 },
+  waiting: { backgroundColor: INK.page },
+  waitingContent: { alignItems: 'flex-start', flexGrow: 1, gap: 12, justifyContent: 'center', paddingHorizontal: 24 },
   waitingWords: { ...TEXT.subhead, color: INK.quiet },
 });

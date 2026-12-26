@@ -27,7 +27,7 @@
  */
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Portal } from 'react-native-teleport';
 
@@ -130,7 +130,14 @@ export function ReadingHost({ children, landscapeEdge = null }: {
     { id: null, playing: false, buffering: false, chrome: true, place: null },
   );
   const [voiceDocument, showVoice] = useState<DocumentId | null>(null);
+  // The landscape controls reserve no strip, even while parked. Keep the
+  // measured portrait height for the return trip. With a landscape first
+  // open and a collapsed Player, native-stack reports zero until Show. Seed
+  // that case with the phone bar from ADR 0048 (44 before iOS 26).
   const [barHeight, setBarHeight] = useState(0);
+  if (landscapeEdge && barHeight === 0) {
+    setBarHeight(Number.parseInt(String(Platform.Version), 10) >= 26 ? 54 : 44);
+  }
   /** Read by `left`, which runs in a cleanup and must see the state of now, not of the render it closed over. */
   const playingRef = useRef(false);
 
@@ -379,7 +386,7 @@ export function ReadingHost({ children, landscapeEdge = null }: {
             onVoice={setVoice}
             onVoiceChooser={onVoiceChooser}
             onReached={reached}
-            barHeight={barHeight}
+            barHeight={landscapeEdge ? 0 : barHeight}
             onChrome={onChrome}
             onState={onState}
             onSection={onSection}

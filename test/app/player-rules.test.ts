@@ -330,7 +330,8 @@ describe('the player names the Voice, and a resume is not an error (design 0020)
   it('looks the Voice up in the list the Provider published', () => {
     pin(view, 'voiceInList(voices.voicesOf(settings.provider), settings.voice)', 'reading-view.tsx');
     pin(view, 'voiceInUse={voiceInUse}', 'reading-view.tsx');
-    pin(player, '{voiceLine(settings, voiceInUse)}', 'player.tsx');
+    pin(player, 'voiceLine(settings, voiceInUse)', 'player.tsx');
+    pin(player, '<Text style={styles.voiceLabel}>{label}</Text>', 'player.tsx');
     // Internal ids are not user-facing captions (design 0026).
     expect(player).not.toContain('return `${provider} · ${settings.voice}`');
   });
@@ -431,8 +432,8 @@ describe('the navigation bar comes and goes with the player, and floats (#67, AD
     // Since #68 the Reading holds it, so it also outlives the Reader screen.
     const screen = code('reader-screen.tsx');
     pin(screen, 'const height = verticalBar ? titleHeight : shownBar;', 'reader-screen.tsx');
-    pin(screen, 'if (height > 0) previousTopBar.current = height;', 'reader-screen.tsx');
-    pin(screen, 'if (previousTopBar.current > 0) setBarHeight(previousTopBar.current);', 'reader-screen.tsx');
+    pin(screen, 'if (height > 0) setBarHeight(height);', 'reader-screen.tsx');
+    pin(code('reading-host.tsx'), 'barHeight={landscapeEdge ? 0 : barHeight}', 'reading-host.tsx');
   });
 
   it('leaves a Reading Button that shows the player and never plays or pauses', () => {

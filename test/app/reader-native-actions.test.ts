@@ -2,14 +2,14 @@ import { createElement } from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 
-import { documentSidePadding } from '../../src/app/layout-widths';
+import { documentSafeEdges } from '../../src/app/layout-widths';
 import { ReaderScreen } from '../../src/app/reader-screen';
 
-const held = vi.hoisted(() => ({ current: { id: 'book', chrome: true, opened: true, samplePage: vi.fn() }, show: vi.fn(), left: vi.fn(), setBarHeight: vi.fn(), landscapeEdge: null as 'left' | 'right' | null, showVoice: vi.fn() }));
+const held = vi.hoisted(() => ({ current: { id: 'book', chrome: true, opened: true, note: null as string | null, samplePage: vi.fn() }, show: vi.fn(), left: vi.fn(), setBarHeight: vi.fn(), landscapeEdge: null as 'left' | 'right' | null, showVoice: vi.fn() }));
 const theme = vi.hoisted(() => ({ colors: { background: '#111114' } }));
 vi.mock('@react-navigation/native', () => ({ useIsFocused: () => true, useTheme: () => theme }));
 vi.mock('../../modules/open-reader-window', () => ({ WindowTraitsObserver: 'WindowTraitsObserver' }));
-vi.mock('react-native', () => ({ StyleSheet: { create: (styles: unknown) => styles }, Text: 'Text', View: 'View' }));
+vi.mock('react-native', () => ({ ScrollView: 'ScrollView', StyleSheet: { create: (styles: unknown) => styles }, Text: 'Text', View: 'View' }));
 vi.mock('@react-navigation/elements', () => ({ useHeaderHeight: () => 82 }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 34, left: 0, right: 84 }) }));
 vi.mock('react-native-teleport', () => ({ PortalHost: 'PortalHost' }));
@@ -160,6 +160,7 @@ describe('ordinary iPhone landscape reading (#748)', () => {
     const navigation = { setOptions: vi.fn(), goBack: vi.fn() };
     const screen = () => createElement(ReaderScreen, { navigation, route: { params: { id: 'book' } } } as never);
     let view!: ReactTestRenderer;
+    held.setBarHeight.mockClear();
     held.landscapeEdge = edge;
     held.current.chrome = true;
     await act(async () => { view = create(screen()); });
@@ -179,7 +180,7 @@ describe('ordinary iPhone landscape reading (#748)', () => {
       expect(row.findAll(ofType('LandscapeHeaderButton')).map(b => b.props.systemImage)).toEqual(['chevron.backward', 'ellipsis']);
       await act(async () => row.findByProps({ label: 'Back' }).props.onPress());
       expect(navigation.goBack).toHaveBeenCalledOnce();
-      expect(held.setBarHeight).toHaveBeenLastCalledWith(0);
+      expect(held.setBarHeight).not.toHaveBeenCalled();
       await act(async () => row.findByProps({ label: 'More actions' }).props.onPress());
       const actions = view.root.find(ofType('ReaderActions'));
       await act(async () => actions.props.onOpenVoice());
@@ -198,8 +199,44 @@ describe('ordinary iPhone landscape reading (#748)', () => {
 });
 
 it('lets the Document reach the original bottom edge on either side of a landscape phone', () => {
-  const insets = { left: 62, right: 62 };
-  expect(documentSidePadding(insets, 'left')).toEqual({ paddingLeft: 62, paddingRight: 0 });
-  expect(documentSidePadding(insets, 'right')).toEqual({ paddingLeft: 0, paddingRight: 62 });
-  expect(documentSidePadding({ left: 17, right: 84 }, null)).toEqual({ paddingLeft: 17, paddingRight: 84 });
+  expect(documentSafeEdges('left')).toEqual(['left']);
+  expect(documentSafeEdges('right')).toEqual(['right']);
+  expect(documentSafeEdges(null)).toEqual(['left', 'right']);
+});
+
+it('lets a long file-open message scroll clear of the Reader controls after a turn (#756)', async () => {
+  const navigation = { setOptions: vi.fn() };
+  const screen = (id: string) => createElement(ReaderScreen, { navigation, route: { params: { id } } } as never);
+  let view!: ReactTestRenderer;
+  held.current.opened = false;
+  held.landscapeEdge = 'left';
+  try {
+    await act(async () => { view = create(screen('book')); });
+    const slot = view.root.find(ofType('PortalHost'));
+    const status = () => view.root.find(ofType('ScrollView'));
+    expect(status().find(ofType('Text')).props.children).toBe('Reading A Document…');
+    held.current.note = 'A Document is in the Library but its file is not on this device any more. The entry is kept. Add the book again to read it.';
+    for (const side of ['left', 'right', null] as const) {
+      held.landscapeEdge = side;
+      await act(async () => view.update(screen('book')));
+      expect(view.root.find(ofType('PortalHost'))).toBe(slot);
+      expect(status().find(ofType('Note')).props.children).toBe(held.current.note);
+      expect(status().find(ofType('Text')).props.numberOfLines).toBeUndefined();
+      const content = Object.assign({}, ...[status().props.contentContainerStyle].flat());
+      expect(content).toMatchObject({ flexGrow: 1, justifyContent: 'center' });
+      expect(content.paddingVertical).toBeGreaterThanOrEqual(side ? 48 : 82);
+      expect(Object.assign({}, ...status().props.style)).toMatchObject({ marginLeft: 0, marginRight: 84 });
+    }
+    await act(async () => view.update(screen('missing')));
+    expect(status().find(ofType('Note')).props.children).toContain('not in the Library');
+    held.current.opened = true;
+    held.current.note = null;
+    await act(async () => view.update(screen('book')));
+    expect(view.root.findAll(ofType('ScrollView'))).toHaveLength(0);
+  } finally {
+    held.current.opened = true;
+    held.current.note = null;
+    held.landscapeEdge = null;
+    await act(async () => view.unmount());
+  }
 });

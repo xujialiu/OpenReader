@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import { ReaderScreen } from '../../src/app/reader-screen';
+import { ReadingView } from '../../src/app/reading-view';
 import { ReadingHost } from '../../src/app/reading-host';
 import { DEFAULT_SETTINGS } from '../../src/app/settings';
 import { createLocator, type DocumentId, type LibraryEntry, type ReadingPosition, readingPlaceAt, stampPlace } from '../../src/core/document';
@@ -33,7 +34,7 @@ const seen = vi.hoisted(() => [] as Seen[]);
 const opening = vi.hoisted(() => new Map<string, () => void>());
 const shell = vi.hoisted(() => ({ current: null as unknown }));
 
-vi.mock('react-native', () => ({ StyleSheet: { create: <T,>(styles: T) => styles }, Text: 'Text', View: 'View' }));
+vi.mock('react-native', () => ({ Platform: { OS: 'ios', Version: '27.0' }, ScrollView: 'ScrollView', StyleSheet: { create: <T,>(styles: T) => styles }, Text: 'Text', View: 'View' }));
 vi.mock('../../src/app/reading-view', () => ({
   ReadingView: (props: { document: { identity: { id: string } }; position: Seen['position']; adopted: Seen['adopted'] }) => {
     seen.push({ id: props.document.identity.id, position: props.position, adopted: props.adopted });
@@ -49,14 +50,15 @@ vi.mock('../../src/app/document', () => ({
 vi.mock('../../src/app/routes', () => ({ useShell: () => shell.current }));
 vi.mock('../../src/app/appearance-sheet', () => ({ AppearanceSheet: () => null }));
 vi.mock('../../src/app/reader-actions', () => ({ ReaderActions: () => null }));
-vi.mock('../../src/app/controls', () => ({ HeaderButton: () => null, Note: () => null, INK: { page: '#fff', quiet: '#888' } }));
+vi.mock('../../src/app/controls', () => ({ HeaderButton: () => null, LandscapeHeaderButton: () => null, Note: () => null, INK: { page: '#fff', quiet: '#888' } }));
 vi.mock('../../src/app/use-provider-secrets', () => ({ useProviderKey: () => ({ presence: { state: 'held' } }) }));
 vi.mock('../../src/app/walkthrough-harness', () => ({ useHarnessCommands: () => {} }));
 vi.mock('../../src/offline/runtime', () => ({ prioritizeRecheck: () => {}, setReadingPlays: () => {} }));
 // The bar's height (#67), as native-stack reports it on an iPhone 17: a 62-point
 // status bar and a 54-point bar.
-vi.mock('@react-navigation/elements', () => ({ useHeaderHeight: () => 116 }));
-vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 62, bottom: 34, left: 0, right: 0 }) }));
+const native = vi.hoisted(() => ({ header: 116, top: 62 }));
+vi.mock('@react-navigation/elements', () => ({ useHeaderHeight: () => native.header }));
+vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: native.top, bottom: 34, left: 0, right: 0 }) }));
 // The move itself is native; here the page is simply rendered where the host is.
 vi.mock('react-native-teleport', () => ({ Portal: ({ children }: { children: unknown }) => children, PortalHost: () => null }));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -93,6 +95,7 @@ function library(entries: readonly LibraryEntry[], adoptedAt: Partial<Record<Doc
       adoptedAt,
       current: (id: DocumentId) => entries.find((one) => one.id === id) ?? null,
       opened: () => {},
+      heard: () => {},
       reached: () => {},
     },
   };
@@ -170,4 +173,44 @@ describe('the place the Reader hands over as adopted (#55)', () => {
     expect(seen.at(-1)).toEqual({ id: B, position: deskB, adopted: null });
     await r.close();
   });
+});
+
+it.each(['left', 'right'] as const)('keeps the portrait reservation when the Reader starts on the %s and turns while collapsed (#750)', async edge => {
+  library([entry(A, null)], {});
+  let tree!: ReactTestRenderer;
+  const render = (side: 'left' | 'right' | null, header: number, parked = false) => {
+    native.top = side ? 0 : 62;
+    native.header = header;
+    const screen = createElement(ReaderScreen, { route: { params: { id: A } }, navigation: { setOptions() {} } } as never);
+    const host = { landscapeEdge: side, children: parked ? null : screen };
+    return createElement(ReadingHost, host);
+  };
+  const page = () => tree.root.findByType(ReadingView).props;
+  try {
+    await act(async () => { tree = create(render(edge, 0)); });
+    await act(async () => opening.get(A)!());
+    expect(page().barHeight).toBe(0);
+    await act(async () => page().onChrome(false));
+    await act(async () => tree.update(render(null, 0)));
+    expect(page().barHeight).toBe(54);
+    // An actual report supersedes the provisional height, even if the next
+    // turn happens while the Reading is parked behind Library.
+    await act(async () => page().onChrome(true));
+    await act(async () => tree.update(render(null, 118)));
+    expect(page().barHeight).toBe(56);
+    await act(async () => page().onState(true, false));
+    await act(async () => page().onChrome(false));
+    await act(async () => tree.update(render(null, 0, true)));
+    expect(page().shown).toBe(false);
+    await act(async () => tree.update(render(edge, 0, true)));
+    expect(page().barHeight).toBe(0);
+    await act(async () => tree.update(render(null, 0, true)));
+    expect(page().barHeight).toBe(56);
+    await act(async () => tree.update(render(null, 0)));
+    expect(page().shown).toBe(true);
+    expect(page().barHeight).toBe(56);
+  } finally {
+    Object.assign(native, { header: 116, top: 62 });
+    await act(async () => tree.unmount());
+  }
 });

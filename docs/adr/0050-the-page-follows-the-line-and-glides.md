@@ -141,13 +141,19 @@ text the program runs.
   aims at `bounds.top + (clientHeight − openPlayer) × LINE_POSITION`, and falls
   back to `covered` until `openPlayer` is known. `openPlayer` is the new
   `InsetMessage.openPx`: the open player's height **without notes**. `player.tsx`
-  wraps the head and transport rows in one `View` (it carries the rows' `gap: 6`,
-  so the layout is unchanged), and reports that box's height plus the player's
-  padding (4 + 28) and its two hairline borders through `onOpenHeight`. The box
-  holds no note, so a note coming or going sends nothing, and while the player is
-  collapsed the box is not drawn, so the last height stands. `visibleOf()` and
-  `covered` are unchanged: they still decide what counts as within the visible
-  page for a glide, and the tall-Utterance rule still uses the container's top.
+  measures the control rows together, then adds the card padding, borders
+  and bottom gap. Notes change only the visible band.
+  - **Resizing while collapsed (#750).** Reusing the previous open height
+    across a turn left the 402-point portrait layout's 123-point reference
+    in a landscape window where the Player needed 87 points. A host replay
+    with half-point borders and a 402-point viewport put the 50% target at
+    139.5 instead of 157.5. When the card width, layout, bottom gap, text
+    scale or displayed Voice changes, the collapsed Player measures the same
+    rows invisibly once. The fixed-size speed and timer hosts give their
+    dimensions to plain views. The Reading Button remains the only touch
+    and accessibility target and reports the visible band independently.
+  - `visibleOf()` and `covered` still decide what counts as within the visible
+    page for a glide, and the tall-Utterance rule still uses the container's top.
   - A note on the player moved the target in batch 1. While paused, the probe's
     own note made `covered` 174.7, and the page was placed against it. When the
     note went away at Play, the line sat 87 px above the new middle.
