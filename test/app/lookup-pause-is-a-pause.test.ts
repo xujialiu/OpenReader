@@ -64,7 +64,7 @@ vi.mock('react-native', () => ({
   Text: 'Text', View: 'View', useColorScheme: () => 'light',
 }));
 vi.mock('@react-navigation/native', () => ({ createNavigationContainerRef: () => ({}) }));
-vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 62, bottom: 34, left: 0, right: 0 }) }));
+vi.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'View', useSafeAreaInsets: () => ({ top: 62, bottom: 34, left: 0, right: 0 }) }));
 vi.mock('react-native-teleport', () => ({ Portal: ({ children }: { children: unknown }) => children, PortalHost: () => null }));
 vi.mock('@epubjs-react-native/core', () => {
   function injectJavascript(code: string) {

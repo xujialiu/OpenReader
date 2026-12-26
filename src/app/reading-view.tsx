@@ -49,8 +49,8 @@ import { PdfReader, skippedPages } from '../renderer/pdf-reader';
 import type { PdfLayout, PdfSource } from '../core/document/pdf';
 import { pdfNavigation } from './pdf-navigation';
 import { AppState, type LayoutChangeEvent, StyleSheet, Text, View } from 'react-native';
-import { documentSidePadding } from './layout-widths';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { documentSafeEdges } from './layout-widths';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { type ReadingPlace, type ReadingPosition, readLocator } from '../core/document';
 import { anchoredStart, contentsOf, currentRow, type NavigationEntry, type ReadingSpineItem } from '../core/document/contents';
 import { MULTILINGUAL, type ProviderId } from '../core/providers/types';
@@ -285,7 +285,6 @@ export function ReadingView({
    */
   // WALKTHROUGH-HARNESS: `injectJavascript` is the harness's only probe into the WebView.
   const { getMeta, toc, injectJavascript, currentLocation } = useReader();
-  const insets = useSafeAreaInsets();
   /**
    * `readLocator` rather than reaching into the position: a `Locator` is opaque
    * by construction (ADR 0007) and this is its one door — it hands back the CFI
@@ -1024,8 +1023,10 @@ export function ReadingView({
   return (
     // Inset the measured viewport, not just the EPUB's text. Its tables, images
     // and percentage Margins then share the actual usable reading width (#346).
+    // Apply the edges in native layout. On a turn JS can still have the
+    // previous insets when the new bounds first reach the page (#760).
     // The floating Player measures its own safe touch area separately.
-    <View style={[styles.screen, documentSidePadding(insets, landscapeEdge)]}
+    <SafeAreaView style={styles.screen} edges={documentSafeEdges(landscapeEdge)}
       onTouchEnd={reading.bridge.releaseSelection} onTouchCancel={reading.bridge.releaseSelection}>
       <View style={styles.document} onLayout={measure}>
         {size && pdf ? (
@@ -1124,7 +1125,7 @@ export function ReadingView({
         error={status.voiceError}
         onChoose={chooseVoice}
       />
-    </View>
+    </SafeAreaView>
   );
 }
 

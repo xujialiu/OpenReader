@@ -46,7 +46,18 @@ vi.mock('react-native', () => ({
   AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) }, Platform: { OS: 'ios' },
   StyleSheet: { create: <T,>(styles: T) => styles }, Text: 'Text', View: 'View', useColorScheme: () => 'light',
 }));
-vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => insets }));
+// Native padding follows the window during layout, before the JS context
+// receives the same insets. Keep the two sources independent (#760).
+const nativeInsets = vi.hoisted(() => ({ left: 0, right: 0 }));
+vi.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => insets,
+  SafeAreaView: ({ edges, style, ...props }: { edges: string[]; style: unknown }) => createElement('View', {
+    ...props, style: [style, {
+      paddingLeft: edges.includes('left') ? nativeInsets.left : 0,
+      paddingRight: edges.includes('right') ? nativeInsets.right : 0,
+    }],
+  }),
+}));
 vi.mock('react-native-teleport', () => ({ Portal: ({ children }: { children: unknown }) => children, PortalHost: () => null }));
 vi.mock('@epubjs-react-native/core', () => ({
   Reader: (props: NonNullable<typeof world.renderer>) => {
@@ -211,6 +222,7 @@ beforeEach(() => {
   world.page = null; world.player = null; world.told = []; world.log = [];
   world.renderer = null; world.rendererMounts = 0; world.canRun = null;
   Object.assign(insets, { top: 62, bottom: 34, left: 0, right: 0 });
+  Object.assign(nativeInsets, { left: 0, right: 0 });
 });
 
 describe('the Tap Lock, for one visit to the reader (#336)', () => {
@@ -359,6 +371,7 @@ describe('the measured reading viewport (#344)', () => {
       // deliver its resulting content width through the real measurement path.
       for (const [left, right] of [[0, 84], [84, 0], [20, 44], [0, 0]]) {
         Object.assign(insets, { left, right });
+        Object.assign(nativeInsets, { left, right });
         await act(async () => tree.update(createElement(ReadingHost, null, createElement(Reader))));
         const style = Object.assign({}, ...[page().props.style].flat(Infinity));
         expect(style).toMatchObject({ paddingLeft: left, paddingRight: right });
@@ -368,6 +381,36 @@ describe('the measured reading viewport (#344)', () => {
         expect(held()).toMatchObject({ id: DOCUMENT, playing: false });
         expect(world.player!.tapLock).toBe(true);
         expect((world.shell as { settings: AppSettings }).settings.appearance).toEqual(SETTINGS.appearance);
+      }
+    } finally { await act(async () => tree.unmount()); }
+  });
+
+  it('measures the new Document width before the JS side insets catch up (#760)', async () => {
+    const tree = await open();
+    try {
+      await press(true);
+      for (const [edge, width, left, right, expected] of [
+        ['left', 874, 62, 62, 812], [null, 402, 0, 0, 402],
+        ['right', 874, 62, 62, 812], ['left', 874, 44, 20, 830],
+        ['right', 874, 44, 20, 854], [null, 402, 0, 0, 402],
+        [null, 466, 0, 84, 382], [null, 678, 84, 0, 594],
+      ] as const) {
+        Object.assign(nativeInsets, { left, right });
+        const props = { landscapeEdge: edge, children: createElement(Reader) };
+        // The same native bounds must produce the same measured width on
+        // both sides of the asynchronous update.
+        for (const delivered of [false, true]) {
+          if (delivered) Object.assign(insets, nativeInsets);
+          await act(async () => tree.update(createElement(ReadingHost, props)));
+          const page = tree.root.find(node => String(node.type) === 'View' && typeof node.props.onTouchEnd === 'function');
+          const style = Object.assign({}, ...[page.props.style].flat(Infinity));
+          const viewport = page.find(node => String(node.type) === 'View' && typeof node.props.onLayout === 'function');
+          const layout = { width: width - style.paddingLeft - style.paddingRight, height: edge ? 402 : 812 };
+          await act(async () => viewport.props.onLayout({ nativeEvent: { layout } }));
+          expect(world.renderer?.width).toBe(expected);
+          expect(world.rendererMounts).toBe(1);
+          expect(world.player!.tapLock).toBe(true);
+        }
       }
     } finally { await act(async () => tree.unmount()); }
   });

@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 
-import { documentSidePadding } from '../../src/app/layout-widths';
+import { documentSafeEdges } from '../../src/app/layout-widths';
 import { ReaderScreen } from '../../src/app/reader-screen';
 
 const held = vi.hoisted(() => ({ current: { id: 'book', chrome: true, opened: true, note: null as string | null, samplePage: vi.fn() }, show: vi.fn(), left: vi.fn(), setBarHeight: vi.fn(), landscapeEdge: null as 'left' | 'right' | null, showVoice: vi.fn() }));
@@ -194,10 +194,9 @@ describe('ordinary iPhone landscape reading (#748)', () => {
 });
 
 it('lets the Document reach the original bottom edge on either side of a landscape phone', () => {
-  const insets = { left: 62, right: 62 };
-  expect(documentSidePadding(insets, 'left')).toEqual({ paddingLeft: 62, paddingRight: 0 });
-  expect(documentSidePadding(insets, 'right')).toEqual({ paddingLeft: 0, paddingRight: 62 });
-  expect(documentSidePadding({ left: 17, right: 84 }, null)).toEqual({ paddingLeft: 17, paddingRight: 84 });
+  expect(documentSafeEdges('left')).toEqual(['left']);
+  expect(documentSafeEdges('right')).toEqual(['right']);
+  expect(documentSafeEdges(null)).toEqual(['left', 'right']);
 });
 
 it('lets a long file-open message scroll clear of the Reader controls after a turn (#756)', async () => {

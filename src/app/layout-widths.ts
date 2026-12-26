@@ -8,8 +8,6 @@ export const LAYOUT_WIDTH = {
 } as const;
 
 /** Only the camera end of an ordinary landscape iPhone interrupts the page. */
-export function documentSidePadding(insets: { left: number; right: number }, cameraEdge: 'left' | 'right' | null) {
-  if (cameraEdge === 'left') return { paddingLeft: insets.left, paddingRight: 0 };
-  if (cameraEdge === 'right') return { paddingLeft: 0, paddingRight: insets.right };
-  return { paddingLeft: insets.left, paddingRight: insets.right };
+export function documentSafeEdges(cameraEdge: 'left' | 'right' | null) {
+  return cameraEdge ? [cameraEdge] as const : ['left', 'right'] as const;
 }
