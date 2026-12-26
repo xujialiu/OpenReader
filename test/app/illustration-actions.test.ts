@@ -1,6 +1,16 @@
 import { File } from 'expo-file-system';
+import { createElement } from 'react';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { actOnIllustration } from '../../src/app/illustration-actions';
+import { IllustrationView } from '../../src/app/illustration-view';
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+vi.mock('react-native', () => ({
+  Pressable: 'Pressable', Modal: 'Modal', View: 'View', StyleSheet: { create: (styles: unknown) => styles },
+}));
+vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 24, bottom: 20, left: 0, right: 0 }) }));
+vi.mock('../../src/app/walkthrough-harness', () => ({ useHarnessCommands() {} }));
 
 const native = vi.hoisted(() => ({
   copy: vi.fn(), share: vi.fn(), create: vi.fn(), permission: vi.fn(),
@@ -44,7 +54,7 @@ describe('full-screen illustration actions', () => {
 
   it('gives the system sheet the original JPEG and its popover anchor', async () => {
     const anchor = { x: 42, y: 90, width: 44, height: 44 };
-    await actOnIllustration('share', source, png, open, anchor);
+    await actOnIllustration('share', source, png, open, () => anchor);
     expect(native.share).toHaveBeenCalledWith(source, { mimeType: 'image/jpeg', anchor });
     expect(png).not.toHaveBeenCalled();
   });
@@ -73,6 +83,41 @@ describe('full-screen illustration actions', () => {
     expect(native.create).toHaveBeenCalledWith(expect.stringMatching(/\.png$/));
     expect(native.share).toHaveBeenCalledWith(expect.stringMatching(/\.png$/), expect.objectContaining({ mimeType: 'image/png' }));
     expect(png).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, number, number, number, number]>([
+    ['portrait to landscape', 648, 1104, 1008, 744],
+    ['landscape to portrait', 1008, 744, 648, 1104],
+    ['window resize', 1008, 744, 588, 524],
+    ['landscape entry', 1008, 744, 1008, 744],
+  ])('anchors Share to the button after image preparation, %s (#751)', async (_, x, y, nextX, nextY) => {
+    const image = { page: 'file:///viewer.html', root: 'file:///', src: 'data:image/png;base64,' + strip, background: '#fff' };
+    let bounds = { x, y, width: 44, height: 44 };
+    let finish!: () => void;
+    native.write.mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve; }));
+    let viewer!: ReactTestRenderer;
+    await act(async () => {
+      viewer = create(createElement(IllustrationView, { image, onClose: vi.fn() }), {
+        createNodeMock: node => (node.props as { accessibilityLabel?: string }).accessibilityLabel === 'Share illustration'
+          ? { getBoundingClientRect: () => bounds } : null,
+      });
+    });
+    try {
+      const web = viewer.root.find(node => String(node.type) === 'WebView');
+      await act(async () => web.props.onMessage({ nativeEvent: { data: 'ready' } }));
+      const button = viewer.root.findByProps({ accessibilityLabel: 'Share illustration' });
+      await act(async () => {
+        button.props.onPress({ nativeEvent: { pageX: x + 22, pageY: y + 22, locationX: 22, locationY: 22 } });
+        await vi.dynamicImportSettled();
+      });
+      expect(native.write).toHaveBeenCalledOnce();
+      expect(native.share).not.toHaveBeenCalled();
+      bounds = { ...bounds, x: nextX, y: nextY };
+      await act(async () => finish());
+      expect(native.share).toHaveBeenCalledExactlyOnceWith(expect.any(String), { mimeType: 'image/png', anchor: bounds });
+    } finally {
+      await act(async () => viewer.unmount());
+    }
   });
 
   it('saves the rendered full vector to Photos with add-only access', async () => {

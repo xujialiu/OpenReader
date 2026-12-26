@@ -33,7 +33,7 @@ export async function actOnIllustration(
   src: string,
   renderPng: (dataUri: string) => Promise<string>,
   stillOpen: () => boolean,
-  anchor?: Sharing.SharingOptions['anchor'],
+  shareAnchor?: () => Sharing.SharingOptions['anchor'],
 ): Promise<void> {
   const source = src.startsWith('file:') ? new File(src) : null;
   const header = source ? '' : src.slice(0, src.indexOf(','));
@@ -85,6 +85,7 @@ export async function actOnIllustration(
     if (!stillOpen()) return;
     if (action === 'save') await Asset.create(file.uri);
     else {
+      const anchor = shareAnchor?.();
       handedToSheet = true;
       await Sharing.shareAsync(file.uri, { mimeType: mime, anchor });
     }
