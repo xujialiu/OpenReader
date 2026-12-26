@@ -21,7 +21,7 @@ import { accessibilityAddTraits, accessibilityElement, accessibilityLabel, butto
 import { Children, createContext, isValidElement, useContext, useMemo, useState, type ReactNode } from 'react';
 import type { ColorValue, GestureResponderEvent, TextStyle } from 'react-native';
 import { DynamicColorIOS, Image, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { type ReadingAccent } from './accent';
 import { FolderArtwork } from './folder-artwork';
 import { Icon, type IconName } from './icon';
@@ -232,12 +232,13 @@ const SETTINGS = {
  * and the lowest of them (Fish Audio's own voices) sits where the keyboard rises.
  */
 export function SettingsPage({ children }: { children: ReactNode }) {
-  const insets = useSafeAreaInsets();
   return (
-    <ScrollView style={[styles.settingsPage, { marginLeft: insets.left, marginRight: insets.right }]} contentContainerStyle={styles.settingsBody}
-      keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets>
-      {children}
-    </ScrollView>
+    <SafeAreaView mode="margin" edges={['left', 'right']} style={styles.settingsPage}>
+      <ScrollView contentContainerStyle={styles.settingsBody}
+        keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets>
+        {children}
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 

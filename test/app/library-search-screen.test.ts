@@ -1,6 +1,7 @@
 import { createElement, type ReactNode } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { columnFrame } from './safe-width';
 import { reportCover, scanCover, slideCover } from './cover-files';
 import { Alert } from 'react-native';
 import { removeDownloads, requestInventory } from '../../src/offline/runtime';
@@ -36,7 +37,7 @@ vi.mock('react-native', async () => {
   };
 });
 vi.mock('@react-navigation/native', () => ({ useIsFocused: () => true }));
-vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => insets }));
+vi.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'SafeAreaView', useSafeAreaInsets: () => insets }));
 vi.mock('react-native-gesture-handler', () => hosts('GestureDetector'));
 vi.mock('../../src/app/routes', () => ({ useShell: () => shell.current }));
 vi.mock('@expo/ui/swift-ui', () => ({}));
@@ -161,6 +162,7 @@ async function open(at: string | null = 'inner', assertWritable = () => {}) {
     (() => NativeItem[]) | undefined)?.() ?? [];
   return {
     navigation, leave, visit, moveEntries, nodes, drawer, row, field, keys, items,
+    back: () => { top = { key: 'folder', name: props.route.name }; },
     reading: () => reading,
     options: () => options,
     async menu() {
@@ -303,6 +305,31 @@ it('releases Library actions when another screen takes focus from outside the Li
   } finally { await page.close(); }
 });
 
+it('uses portrait width on the first layout after Back from a sideways PDF (#759)', async () => {
+  entries = [{ ...entries[0], format: 'pdf' }];
+  const page = await open(null);
+  try {
+    const list = page.nodes('FlatList')[0];
+    expect(columnFrame(list, 402, 0, 0)).toEqual({ x: 0, width: 402 });
+    await act(async () => page.nodes('DocumentRow')[0].props.onPress());
+    expect(page.navigation.navigate).toHaveBeenCalledWith('Reader', { id: entries[0].id });
+    await act(async () => page.reading().show(entries[0].id));
+    Object.assign(insets, { left: 62, right: 62, bottom: 21 });
+    await page.update();
+    page.back();
+    await act(async () => page.reading().left(entries[0].id));
+    await page.update();
+    expect(columnFrame(list, 874, 62, 62)).toEqual({ x: 62, width: 750 });
+    // Native bounds are upright. React still holds 62 pt on both sides.
+    expect(columnFrame(list, 402, 0, 0)).toEqual({ x: 0, width: 402 });
+    Object.assign(insets, { left: 0, right: 0, bottom: 34 });
+    await page.update();
+    expect(page.nodes('FlatList')[0]).toBe(list);
+    expect(columnFrame(list, 874, 62, 62)).toEqual({ x: 62, width: 750 });
+    expect(columnFrame(list, 1180, 0, 0)).toEqual({ x: 190, width: 800 });
+  } finally { await page.close(); }
+});
+
 describe('Library Search through the real page and actions Drawer (#332, #339)', () => {
   it('keeps the list, search and selected actions inside live horizontal safe areas (#346)', async () => {
     const page = await open();
@@ -315,11 +342,15 @@ describe('Library Search through the real page and actions Drawer (#332, #339)',
         Object.assign(insets, { left, right });
         await page.update();
         const style = (value: unknown) => Object.assign({}, ...[value].flat(Infinity));
-        expect(style(page.nodes('View')[0].props.style)).toMatchObject({ paddingLeft: left, paddingRight: right });
+        const frame = { x: left, width: 466 - left - right };
+        expect(columnFrame(page.nodes('FlatList')[0], 466, left, right)).toEqual(frame);
+        expect(columnFrame(page.field()!, 466, left, right)).toEqual(frame);
+        expect(page.nodes('SafeAreaView')[0].props).toMatchObject({ mode: 'margin', edges: ['left', 'right'] });
         const action = page.nodes('LibrarySelectionAction')[0];
+        expect(columnFrame(action, 466, left, right)).toEqual(frame);
         const ancestors = [];
         for (let node = action.parent; node; node = node.parent) ancestors.push(style(node.props.style));
-        expect(ancestors).toContainEqual(expect.objectContaining({ position: 'absolute', left, right }));
+        expect(ancestors).toContainEqual(expect.objectContaining({ position: 'absolute', left: 0, right: 0 }));
         expect(page.field()!.props.query).toBe('body');
         expect(page.items('right')).toMatchObject([{ label: 'Cancel' }]);
       }
