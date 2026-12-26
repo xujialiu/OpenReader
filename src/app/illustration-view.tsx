@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Alert, Modal, Pressable, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, Alert, Modal, Pressable, type PressableInstance, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import WebView from 'react-native-webview';
 import { DEBUG_MODE } from '../debug/mode';
@@ -19,6 +19,7 @@ export function IllustrationView({ image, onClose }: { image: OpenIllustration; 
   const source = useMemo(() => ({ uri: image.page }), [image.page]);
   const script = useMemo(() => illustrationScript(image.src, image.background), [image.src, image.background]);
   const view = useRef<WebView<unknown>>(null);
+  const shareButton = useRef<PressableInstance>(null);
   const insets = useSafeAreaInsets();
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -53,7 +54,15 @@ export function IllustrationView({ image, onClose }: { image: OpenIllustration; 
     });
   }
 
-  async function operate(action: IllustrationAction, anchor: { x: number; y: number; width: number; height: number }) {
+  // Rotation or a window resize can move the button while the picture is prepared.
+  function shareAnchor() {
+    const bounds = shareButton.current?.getBoundingClientRect();
+    if (!bounds || !bounds.width || !bounds.height) return undefined;
+    const { x, y, width, height } = bounds;
+    return { x, y, width, height };
+  }
+
+  async function operate(action: IllustrationAction) {
     if (working.current || !ready) return;
     working.current = true;
     setBusy(true);
@@ -62,7 +71,7 @@ export function IllustrationView({ image, onClose }: { image: OpenIllustration; 
     try {
       const { actOnIllustration } = await import('./illustration-actions');
       if (!open.current) return;
-      await actOnIllustration(action, image.src, renderPng, () => open.current, anchor);
+      await actOnIllustration(action, image.src, renderPng, () => open.current, shareAnchor);
       if (action !== 'share' && open.current) {
         setChecked(action);
         AccessibilityInfo.announceForAccessibility(action === 'save' ? 'Saved' : 'Copied');
@@ -106,12 +115,9 @@ export function IllustrationView({ image, onClose }: { image: OpenIllustration; 
         }} />
       <View style={[styles.actions, { bottom: insets.bottom + 12, right: insets.right + 16 }]}>
         {(['share', 'save', 'copy'] as const).map(action => (
-          <Pressable key={action}
+          <Pressable key={action} ref={action === 'share' ? shareButton : undefined}
             accessibilityRole="button" accessibilityLabel={{ share: 'Share illustration', save: 'Save illustration', copy: 'Copy illustration' }[action]}
-            disabled={!ready || busy} onPress={({ nativeEvent }) => {
-              const { pageX, pageY, locationX, locationY } = nativeEvent;
-              void operate(action, { x: pageX - locationX, y: pageY - locationY, width: 44, height: 44 });
-            }}
+            disabled={!ready || busy} onPress={() => { void operate(action); }}
             style={({ pressed }) => [styles.button, pressed && styles.pressed]}>
             <Icon name={checked === action ? 'check' : action === 'save' ? 'download' : action}
               size={23} color="white" strokeWidth={2.1} />
