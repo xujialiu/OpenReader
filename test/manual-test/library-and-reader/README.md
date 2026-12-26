@@ -945,6 +945,20 @@ Stage an expanded, paused Document. Run `bash test/manual-test/kit/run-probe.sh 
 
 For the return path, start in portrait Library with the desired row fully visible and run the same command with `--mode "DOCUMENT TITLE" -only-testing:testLibraryRoundTrip` instead of the swap method. Use a unique title. Inspect the retained Library image after Back. The Library must stay landscape and accept another tap on the Document.
 
+## Record Library return through rotation and Back
+
+Start in portrait Library with two read PDFs showing distinct known percentages, an unrelated EPUB and an unread PDF visible. Put the first PDF near the top so it stays hittable sideways. Use unique titles without a vertical bar. Start a continuous simulator recording before the test. In the same [guarded phase](../kit/ios-verification.md), run
+
+```sh
+bash test/manual-test/kit/run-probe.sh PhoneLibraryReturnProbe SIMULATOR_UDID OUTPUT_DIR \
+  --mode 'left|PDF TITLE|EPUB TITLE' -only-testing:testReturnToLibrary
+```
+
+Use `right` for the other device direction. The probe attaches to the running app, taps the PDF, turns sideways, taps Back, turns upright in Library, then taps the EPUB and Back. It never plays audio. Stop recording with SIGINT after Library settles. Confirm rendered text in both Reader attachments. A passing XCTest establishes the route and eventual visibility of the tapped PDF percentage. Score both transients separately from the recording.
+
+- Compare the artwork and action edges on several rows against the initial portrait frame throughout the upright turn. Track the navigation buttons too. Distinguish a moving rotation animation from rows still narrowed after the navigation buttons reach their portrait positions.
+- Starting at the first legible subtitle prefixes during EPUB Back, verify both PDF percentages frame by frame through settle. Check that the EPUB keeps its own percentage and the unread PDF stays at Not started. Use original frame timestamps and report any gap across the change.
+
 ## Cancel and complete a landscape Back gesture
 
 From portrait Library with the desired row fully visible, run `bash test/manual-test/kit/run-probe.sh PhoneReaderEdgeProbe SIMULATOR_UDID OUTPUT_DIR --mode "DOCUMENT TITLE" -only-testing:testInteractiveBack`. To bring a lower row into view first, start at the top and use `-only-testing:testStageRow` with a separate output directory. Use the title exactly as Library displays it, without the progress and format suffix.
