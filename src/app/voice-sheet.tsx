@@ -35,7 +35,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { ProviderId } from '../core/providers/types';
 
-import { Drawer, DrawerFooter, DrawerMenuRow } from './drawer';
+import { Drawer, DrawerFooter, DrawerMenuRow, DrawerScroll } from './drawer';
 import { PROVIDER_LABELS, type AppSettings } from './settings';
 import { useFishModels } from './use-fish-models';
 import type { VoiceLists } from './use-voices';
@@ -62,7 +62,7 @@ export interface VoiceSheetProps {
 export function VoiceSheet({ visible, onClose, ...props }: VoiceSheetProps) {
   return (
     <Drawer visible={visible} title="Voice" onClose={onClose}>
-      <VoicePicker {...props} />
+      <DrawerScroll><VoicePicker {...props} /></DrawerScroll>
     </Drawer>
   );
 }

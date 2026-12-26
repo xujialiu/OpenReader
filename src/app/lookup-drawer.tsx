@@ -1,5 +1,5 @@
 import * as Clipboard from 'expo-clipboard';
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Host, Picker, Text as SwiftText } from '@expo/ui/swift-ui';
 import { pickerStyle, tag } from '@expo/ui/swift-ui/modifiers';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -9,7 +9,7 @@ import { INK, useAccent } from './controls';
 import { DRAWER, Drawer, DrawerMenuRow } from './drawer';
 import { Icon } from './icon';
 import { NoteEditor } from './note-editor';
-import { SelectionButton } from './selection-button';
+import { CompactSelection, SelectionButton } from './selection-button';
 import { TRANSLATION_SERVICES } from './translation-screen';
 import type { LookupHandle } from './use-lookup';
 import { TEXT, TEXT_EMPHASIZED } from './text-styles';
@@ -161,6 +161,7 @@ function LookupResult({ lookup, service, onService }: {
   // A new network result has not been copied, even if the preceding result was.
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { setCopied(false); setCopyError(false); }, [lookup.result]);
+  const compact = useContext(CompactSelection);
   const selection = lookup.selection;
   if (!selection) return null;
   const copy = async () => {
@@ -168,31 +169,35 @@ function LookupResult({ lookup, service, onService }: {
     try { await Clipboard.setStringAsync(lookup.result.text); setCopied(true); setCopyError(false); }
     catch { setCopyError(true); }
   };
+  const menu = selection.mode === 'translation' ? <DrawerMenuRow label="Service" choices={TRANSLATION_SERVICES} chosen={service}
+    onChoose={(next) => { setCopied(false); onService(next); }} /> : null;
   return <View testID="lookup-drawer" style={styles.drawer}>
-    {selection.mode === 'translation' ? <DrawerMenuRow label="Service" choices={TRANSLATION_SERVICES} chosen={service}
-      onChoose={(next) => { setCopied(false); onService(next); }} /> : null}
-    <ScrollView style={styles.scroll} contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
-      <Text style={styles.word} numberOfLines={selection.mode === 'dictionary' ? 3 : 2}>{selection.text}</Text>
-      {lookup.result?.phonetic ? <Text style={styles.phonetic}>{lookup.result.phonetic}</Text> : null}
-      {lookup.result?.pronunciations.length ? <View style={styles.audioRow}>
-        {lookup.result.pronunciations.map((audio) => <Pressable key={audio.url} accessibilityRole="button" accessibilityLabel={`Play ${audio.label} pronunciation`}
-          onPress={() => lookup.pronounce(audio.url)} style={styles.audio}>
-          <Icon name="play" color={accent.reading} size={18} /><Text style={action}>{audio.label}</Text>
-        </Pressable>)}
-        {lookup.pronouncing ? <ActivityIndicator color={accent.reading} size="small" accessibilityLabel="Playing pronunciation" /> : null}
-      </View> : null}
-      {lookup.loading || selection.selecting ? <ActivityIndicator style={styles.loading} color={accent.reading} accessibilityLabel="Looking up selection" /> : null}
-      {lookup.error ? <View><Text style={styles.error}>{lookup.error}</Text><Pressable accessibilityRole="button" onPress={lookup.retry} style={styles.retry}><Text style={action}>Retry</Text></Pressable></View> : null}
-      {lookup.result ? <>
-        <Text selectable style={styles.definition}>{lookup.result.text}</Text>
-        <View style={styles.footer}><Text style={styles.source}>{lookup.result.source}</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel="Copy result" onPress={() => { void copy(); }} style={styles.copy}>
-            <Text style={action}>{copied ? 'Copied' : 'Copy result'}</Text>
-          </Pressable>
-        </View>
-      </> : null}
-      {lookup.audioError ? <Text style={styles.error}>{lookup.audioError}</Text> : null}
-      {copyError ? <Text style={styles.error}>Could not copy. Try again.</Text> : null}
+    {!compact && menu}
+    <ScrollView style={styles.scroll} keyboardShouldPersistTaps="handled">
+      {compact && menu}
+      <View style={styles.body}>
+        <Text style={styles.word} numberOfLines={selection.mode === 'dictionary' ? 3 : 2}>{selection.text}</Text>
+        {lookup.result?.phonetic ? <Text style={styles.phonetic}>{lookup.result.phonetic}</Text> : null}
+        {lookup.result?.pronunciations.length ? <View style={styles.audioRow}>
+          {lookup.result.pronunciations.map((audio) => <Pressable key={audio.url} accessibilityRole="button" accessibilityLabel={`Play ${audio.label} pronunciation`}
+            onPress={() => lookup.pronounce(audio.url)} style={styles.audio}>
+            <Icon name="play" color={accent.reading} size={18} /><Text style={action}>{audio.label}</Text>
+          </Pressable>)}
+          {lookup.pronouncing ? <ActivityIndicator color={accent.reading} size="small" accessibilityLabel="Playing pronunciation" /> : null}
+        </View> : null}
+        {lookup.loading || selection.selecting ? <ActivityIndicator style={styles.loading} color={accent.reading} accessibilityLabel="Looking up selection" /> : null}
+        {lookup.error ? <View><Text style={styles.error}>{lookup.error}</Text><Pressable accessibilityRole="button" onPress={lookup.retry} style={styles.retry}><Text style={action}>Retry</Text></Pressable></View> : null}
+        {lookup.result ? <>
+          <Text selectable style={styles.definition}>{lookup.result.text}</Text>
+          <View style={styles.footer}><Text style={styles.source}>{lookup.result.source}</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel="Copy result" onPress={() => { void copy(); }} style={styles.copy}>
+              <Text style={action}>{copied ? 'Copied' : 'Copy result'}</Text>
+            </Pressable>
+          </View>
+        </> : null}
+        {lookup.audioError ? <Text style={styles.error}>{lookup.audioError}</Text> : null}
+        {copyError ? <Text style={styles.error}>Could not copy. Try again.</Text> : null}
+      </View>
     </ScrollView>
   </View>;
 }
@@ -211,7 +216,7 @@ const styles = StyleSheet.create({
   phonetic: { ...TEXT.subhead, color: INK.quiet }, source: { ...TEXT.footnote, color: INK.quiet },
   action: { ...TEXT.body },
   error: { ...TEXT.subhead, color: INK.attention },
-  audioRow: { flexDirection: 'row', alignItems: 'center', gap: 20 }, audio: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44 },
-  footer: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  audioRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 20 }, audio: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44 },
+  footer: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' },
   retry: { alignSelf: 'flex-start', paddingVertical: 12 }, copy: { padding: 12 }, loading: { paddingVertical: 18 },
 });

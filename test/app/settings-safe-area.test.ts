@@ -1,6 +1,7 @@
 import { createElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
+import { columnFrame } from './safe-width';
 import { FieldRow, SettingsGroup, SettingsPage, ValueRow } from '../../src/app/controls';
 
 const dimensions = vi.hoisted(() => ({ fontScale: 1 }));
@@ -10,7 +11,7 @@ vi.mock('react-native', () => ({
   StyleSheet: { create: <T,>(styles: T) => styles }, ScrollView: 'ScrollView',
   Text: 'Text', TextInput: 'TextInput', View: 'View', useWindowDimensions: () => dimensions,
 }));
-vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => insets }));
+vi.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'SafeAreaView', useSafeAreaInsets: () => insets }));
 vi.mock('@expo/ui/swift-ui', () => ({ Host: 'Host', Menu: 'Menu', Toggle: 'Toggle', RNHostView: 'RNHostView' }));
 vi.mock('@expo/ui/swift-ui/modifiers', () => ({
   disabled: Boolean, menuOrder: String, accessibilityElement: String, accessibilityLabel: String,
@@ -29,11 +30,15 @@ describe('Settings stays inside the usable horizontal window (#346)', () => {
     await act(async () => { view = create(page()); });
     try {
       const field = view.root.find((node) => String(node.type) === 'FieldProbe');
-      for (const [left, right] of [[0, 84], [84, 0], [20, 44], [0, 0]]) {
+      const original = view.root.find(node => String(node.type) === 'ScrollView');
+      for (const [width, left, right] of [[874, 62, 62], [402, 0, 0], [466, 0, 84], [466, 84, 0], [375, 20, 44], [402, 0, 0]]) {
+        // The first native layout precedes React's inset update (#759).
+        expect(columnFrame(original, width, left, right)).toEqual({ x: left, width: width - left - right });
         Object.assign(insets, { left, right });
         await act(async () => view.update(page()));
         const scroll = view.root.find((node) => String(node.type) === 'ScrollView');
-        expect(Object.assign({}, ...[scroll.props.style].flat(Infinity))).toMatchObject({ marginLeft: left, marginRight: right });
+        expect(scroll).toBe(original);
+        expect(columnFrame(scroll, width, left, right)).toEqual({ x: left, width: width - left - right });
         expect(scroll.props).toMatchObject({ keyboardShouldPersistTaps: 'handled', keyboardDismissMode: 'interactive', automaticallyAdjustKeyboardInsets: true });
         expect(scroll.props.contentContainerStyle).toMatchObject({ maxWidth: 680, paddingHorizontal: 20 });
         expect(view.root.find((node) => String(node.type) === 'FieldProbe')).toBe(field);

@@ -36,7 +36,7 @@ const world = vi.hoisted(() => ({
 
 vi.mock('react-native', () => ({
   AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) }, Platform: { OS: 'ios' },
-  StyleSheet: { create: <T,>(styles: T) => styles }, Text: 'Text', View: 'View', useColorScheme: () => 'light',
+  StyleSheet: { create: <T,>(styles: T) => styles }, Text: 'Text', View: 'View', ScrollView: 'ScrollView', useColorScheme: () => 'light',
 }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 62, bottom: 34, left: 0, right: 0 }) }));
 vi.mock('react-native-teleport', () => ({ Portal: ({ children }: { children: unknown }) => children, PortalHost: () => null }));
@@ -104,7 +104,7 @@ vi.mock('../../src/app/contents-sheet', async (original) => {
   } };
 });
 vi.mock('../../src/app/drawer', () => ({
-  Drawer: 'Drawer', DrawerFooter: 'Footer', DrawerRow: 'Row', DrawerRowText: 'Label',
+  Drawer: 'Drawer', DrawerFooter: 'Footer', DrawerScroll: 'DrawerScroll', DrawerRow: 'Row', DrawerRowText: 'Label',
   DrawerList: ({ data, renderItem }: { data: unknown[]; renderItem(info: {item: unknown; index: number}): React.ReactElement }) =>
     data.map((item, index) => createElement('View', { key: index }, renderItem({ item, index }))),
 }));

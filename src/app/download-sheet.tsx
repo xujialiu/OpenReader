@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
-import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
 import { recordingProvider, speechProvider } from '../core/providers/recording';
 import type { ReadingSpineItem } from '../core/document/contents';
@@ -13,6 +13,7 @@ import { ChoiceMenu, INK, useAccent, useBorders } from './controls';
 import { DownloadRing } from './download-ring';
 import { chapterCount, downloadedChapters, listedInManage, marker, readingChapter, voiceChoices, voiceKey, type Marker } from './download-rows';
 import { DRAWER, DrawerList, DrawerRow, DrawerRowText, type DrawerAction } from './drawer';
+import { DRAWER_LIST } from './drawer-list';
 import { Icon } from './icon';
 import { SelectionButton } from './selection-button';
 import { useSweep } from './use-sweep';
@@ -48,9 +49,9 @@ function stateLine(task: DownloadTask, unit: 'chapter' | 'page') {
  * them. Two fingers over the list select the rows under them (#57, ADR 0045).
  *
  * Over the list: the voice with Switch voice at its end, the count, and the
- * download's state with Pause all or Resume all at its end. Under it, fixed
- * whatever the list is scrolled to: Download selected, or on Manage, Delete all
- * audio and Delete all other voices audio on one row, and Delete selected.
+ * download's state with Pause all or Resume all at its end. Manage has a
+ * row of bulk deletion actions below the chapters. In a short drawer these
+ * details scroll with the chapters. The selection action stays fixed.
  *
  * **Switch voice** (#329) is the phone's own menu of the Voices this Document
  * has Offline Narration in, in the Fish Audio Model shown: the way back to
@@ -315,45 +316,41 @@ export function DownloadContent({ document, title, voice, playing, place, sample
   };
 
   const { ref: sweepRef, ...sweepList } = sweep.list;
-  return <View style={styles.page}>
-    <View style={styles.lines}>
-      {choice.provider === 'fish' ? <Text style={styles.voice}>Model · {PROVIDER_LABELS.fish} · {choice.model}</Text> : null}
-      <View style={styles.line}>
-        <Text style={[styles.voice, styles.grow]}>Voice · {choice.label || 'Choose a voice in the player'}</Text>
-        {switchable.some((entry) => entry.value !== shownKey) ? <View style={styles.switchVoice}>
-          <ChoiceMenu label="Switch voice" choices={switchable} chosen={shownKey} onChoose={switchTo}>
-            <View style={styles.switchWords}><Text style={link}>Switch voice</Text></View>
-          </ChoiceMenu>
-        </View> : null}
-      </View>
-      {downloads.downloadError() ? <Text style={styles.error}>{downloads.downloadError()}</Text> : null}
-      {plan && !progressReady ? <Text style={styles.secondary}>Checking saved downloads…</Text> : null}
-      {plan ? <View style={styles.line}>
-        <Text style={[styles.secondary, styles.grow]}>{manage ? `${downloads.formatBytes(keptBytes)} saved` : chapterCount(completed, 'downloaded', unit)}</Text>
-        {!manage && manageable ? <Pressable accessibilityRole="button" onPress={() => onManage(true)} hitSlop={8} style={styles.manage}>
-          <Text style={link}>Manage downloads</Text><Icon name="next" color={accent.reading} size={16} strokeWidth={2} />
-        </Pressable> : null}
-      </View> : null}
-      {status ? <View style={styles.line}>
-        <Text style={[styles.secondary, styles.grow]}>{stateLine(status, unit)}{status.error ? `\n${status.error}` : ''}</Text>
-        {status.state === 'done' ? status.failed.length ? <Pressable accessibilityRole="button" hitSlop={8} onPress={() => downloads.toggleTask(status)}>
-          <Text style={link}>Retry failed</Text>
-        </Pressable> : null : <Pressable accessibilityRole="button" hitSlop={8} onPress={() => downloads.toggleTask(status)}>
-          <Text style={link}>{downloads.goesOn(status) ? 'Pause all' : 'Resume all'}</Text>
-        </Pressable>}
+  // Measure the space between the title and the fixed selection action.
+  // If pinning the details and bulk actions leaves less than one chapter,
+  // let them scroll at the head of the same list. No nested virtualized list.
+  const [room, setRoom] = useState(Infinity);
+  const [detailsHeight, setDetailsHeight] = useState(0);
+  const [bulkHeight, setBulkHeight] = useState(0);
+  const details = <View style={styles.lines} onLayout={event => setDetailsHeight(event.nativeEvent.layout.height)}>
+    {choice.provider === 'fish' ? <Text style={styles.voice}>Model · {PROVIDER_LABELS.fish} · {choice.model}</Text> : null}
+    <View style={styles.line}>
+      <Text style={[styles.voice, styles.grow]}>Voice · {choice.label || 'Choose a voice in the player'}</Text>
+      {switchable.some((entry) => entry.value !== shownKey) ? <View style={styles.switchVoice}>
+        <ChoiceMenu label="Switch voice" choices={switchable} chosen={shownKey} onChoose={switchTo}>
+          <View style={styles.switchWords}><Text style={link}>Switch voice</Text></View>
+        </ChoiceMenu>
       </View> : null}
     </View>
-    {!plan ? <View style={styles.preparing}>
-      {state?.state !== 'failed' ? <ActivityIndicator /> : null}
-      <Text style={styles.secondary}>{state?.error ?? 'Loading contents…'}</Text>
-      {state?.state === 'failed' ? <Pressable onPress={() => downloads.requestPlan(document, title)}><Text style={link}>Try again</Text></Pressable> : null}
-    </View> : <GestureDetector gesture={sweep.gesture}>
-      {/* openAt is read on mount. Only the first page reply can reposition the list. */}
-      <DrawerList key={visiblePlace ? 'measured' : 'initial'} {...sweepList} listRef={sweepRef} data={visible} openAt={hereIndex > 0 ? hereIndex : null} style={styles.list}
-        keyExtractor={(c) => c.id} renderItem={({ item }) => chapterRow(item)}
-        ListEmptyComponent={!manage ? <Text style={[styles.secondary, styles.empty]}>No readable text in this document.</Text> : undefined} />
-    </GestureDetector>}
-    {manage && totalBytes > 0 ? <DrawerRow>
+    {downloads.downloadError() ? <Text style={styles.error}>{downloads.downloadError()}</Text> : null}
+    {plan && !progressReady ? <Text style={styles.secondary}>Checking saved downloads…</Text> : null}
+    {plan ? <View style={styles.line}>
+      <Text style={[styles.secondary, styles.grow]}>{manage ? `${downloads.formatBytes(keptBytes)} saved` : chapterCount(completed, 'downloaded', unit)}</Text>
+      {!manage && manageable ? <Pressable accessibilityRole="button" onPress={() => onManage(true)} hitSlop={8} style={styles.manage}>
+        <Text style={link}>Manage downloads</Text><Icon name="next" color={accent.reading} size={16} strokeWidth={2} />
+      </Pressable> : null}
+    </View> : null}
+    {status ? <View style={styles.line}>
+      <Text style={[styles.secondary, styles.grow]}>{stateLine(status, unit)}{status.error ? `\n${status.error}` : ''}</Text>
+      {status.state === 'done' ? status.failed.length ? <Pressable accessibilityRole="button" hitSlop={8} onPress={() => downloads.toggleTask(status)}>
+        <Text style={link}>Retry failed</Text>
+      </Pressable> : null : <Pressable accessibilityRole="button" hitSlop={8} onPress={() => downloads.toggleTask(status)}>
+        <Text style={link}>{downloads.goesOn(status) ? 'Pause all' : 'Resume all'}</Text>
+      </Pressable>}
+    </View> : null}
+  </View>;
+  const bulk = manage && totalBytes > 0 ? <View onLayout={event => setBulkHeight(event.nativeEvent.layout.height)}>
+    <DrawerRow>
       <View style={styles.deletes}>
         <Pressable accessibilityRole="button" onPress={deleteEverything} hitSlop={DELETE_SLOP} style={({ pressed }) => pressed && styles.pressed}>
           <DrawerRowText style={styles.destructive}>Delete all audio</DrawerRowText>
@@ -362,28 +359,50 @@ export function DownloadContent({ document, title, voice, playing, place, sample
           <DrawerRowText style={[styles.destructive, styles.trailing]}>Delete all other voices audio</DrawerRowText>
         </Pressable> : null}
       </View>
-    </DrawerRow> : null}
+    </DrawerRow>
+  </View> : null;
+  const scrollDetails = room < detailsHeight + (bulk ? bulkHeight : 0) + DRAWER_LIST.rowHeight;
+  return <>
+    <View style={styles.page} onLayout={event => setRoom(event.nativeEvent.layout.height)}>
+      {plan && !scrollDetails ? details : null}
+      {!plan ? <ScrollView>
+        {details}
+        <View style={styles.preparing}>
+          {state?.state !== 'failed' ? <ActivityIndicator /> : null}
+          <Text style={styles.secondary}>{state?.error ?? 'Loading contents…'}</Text>
+          {state?.state === 'failed' ? <Pressable onPress={() => downloads.requestPlan(document, title)}><Text style={link}>Try again</Text></Pressable> : null}
+        </View>
+        {bulk}
+      </ScrollView> : <GestureDetector gesture={sweep.gesture}>
+        {/* openAt is read on mount. Only the first page reply can reposition the list. */}
+        <DrawerList key={visiblePlace ? 'measured' : 'initial'} {...sweepList} listRef={sweepRef} data={visible} openAt={hereIndex > 0 ? hereIndex : null} style={styles.list}
+          keyExtractor={(c) => c.id} renderItem={({ item }) => chapterRow(item)}
+          ListHeaderComponent={scrollDetails ? <>{details}{bulk}</> : undefined}
+          ListEmptyComponent={!manage ? <Text style={[styles.secondary, styles.empty]}>No readable text in this document.</Text> : undefined} />
+      </GestureDetector>}
+      {plan && !scrollDetails ? bulk : null}
+    </View>
     {savedOnly && !manage ? <Text style={[styles.secondary, styles.empty]}>Only saved audio is available for this voice.</Text>
       : <SelectionButton action={manage ? 'Delete' : 'Download'} count={chosen.length} onPress={act}
       disabled={!progressReady || !downloads.downloadsReady() || !choice.voice || !!downloads.downloadError()} />}
-  </View>;
+  </>;
 }
 
 const styles = StyleSheet.create({
-  // The whole drawer under the header, so the button stays at its bottom whatever the list holds.
+  // Leave the selection action at the bottom whatever the list holds.
   page: { flex: 1 },
   lines: { gap: 4, paddingBottom: 8, paddingLeft: DRAWER.row.textInset, paddingRight: DRAWER.row.inset },
-  line: { alignItems: 'center', flexDirection: 'row', gap: 16 },
-  grow: { flex: 1 },
+  line: { alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', columnGap: 16, rowGap: 4 },
+  grow: { flexGrow: 1, flexShrink: 1, flexBasis: 96 },
   voice: { ...TEXT.subhead, color: INK.text },
   secondary: { ...TEXT.footnote, color: INK.quiet },
   error: { ...TEXT.footnote, color: INK.text },
-  link: { ...TEXT.subhead },
-  manage: { alignItems: 'center', flexDirection: 'row', gap: 2 },
+  link: { ...TEXT.subhead, flexShrink: 1 },
+  manage: { alignItems: 'center', flexDirection: 'row', gap: 2, maxWidth: '100%' },
   // The menu's words, pressable a little either side as Manage downloads is (`hitSlop` 8), without moving the line.
-  switchVoice: { margin: -8 },
+  switchVoice: { margin: -8, maxWidth: '100%' },
   switchWords: { padding: 8 },
-  preparing: { alignItems: 'center', flex: 1, gap: 14, padding: 20 },
+  preparing: { alignItems: 'center', gap: 14, padding: 20 },
   // Fills what the lines and the button leave it, so the button is at the drawer's bottom.
   list: { flexGrow: 1 },
   empty: { paddingLeft: DRAWER.row.textInset, paddingTop: 12 },
@@ -397,7 +416,7 @@ const styles = StyleSheet.create({
   column: { width: MARKER_WIDTH },
   destructive: { color: INK.attention },
   // Delete all audio at the row's left, Delete all other voices audio at its right end (#586).
-  deletes: { flexDirection: 'row', gap: 16, justifyContent: 'space-between' },
+  deletes: { flexDirection: 'row', flexWrap: 'wrap', gap: 16, justifyContent: 'space-between' },
   trailing: { textAlign: 'right' },
   pressed: { opacity: 0.65 },
 });

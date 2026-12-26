@@ -3,6 +3,8 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { PhoneLandscape } from '../../src/app/reader-landscape';
+import { HighlightPage } from '../../src/app/highlight-section';
+import { DEFAULT_APPEARANCE } from '../../src/renderer/highlighter';
 import { Drawer } from '../../src/app/drawer';
 import { drawerDetentHeight } from '../../src/app/drawer-height';
 import { LookupDrawer } from '../../src/app/lookup-drawer';
@@ -10,7 +12,8 @@ import { useLookup, type LookupHandle } from '../../src/app/use-lookup';
 import type { SavedHighlight } from '../../src/core/document/saved-highlight';
 import { SavedHighlights } from '../../src/app/saved-highlights';
 import { readHighlights, saveHighlight, saveHighlightNote } from '../../src/app/saved-highlight-store';
-import { EMPTY_CONTENTS } from '../../src/core/document/contents';
+import { ContentsSheet } from '../../src/app/contents-sheet';
+import { contentsOf, EMPTY_CONTENTS } from '../../src/core/document/contents';
 import { SELECTION_MESSAGE, type SelectionMessage } from '../../src/renderer/messages';
 import type { ReaderBridge } from '../../src/renderer/reader-bridge';
 import { DEFAULT_LOOKUP } from '../../src/translation/settings';
@@ -31,8 +34,9 @@ vi.mock('react-native', () => ({
   useWindowDimensions: () => screen,
 }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => safeArea }));
-vi.mock('@expo/ui/swift-ui', () => ({ BottomSheet: 'BottomSheet', Group: 'Group', Host: 'Host', RNHostView: 'RNHostView' }));
+vi.mock('@expo/ui/swift-ui', () => ({ Picker: 'Picker', Text: 'SwiftText', BottomSheet: 'BottomSheet', Group: 'Group', Host: 'Host', RNHostView: 'RNHostView' }));
 vi.mock('@expo/ui/swift-ui/modifiers', () => ({
+  pickerStyle: String, tag: String,
   createModifier: (type: string) => ({ $type: type }),
   onAppear: (appear: () => void) => ({ appear }), onDisappear: (disappear: () => void) => ({ disappear }),
   environment: () => ({}), ignoreSafeArea: (safeArea: unknown) => ({ safeArea }), presentationBackground: () => ({}), presentationDragIndicator: () => ({}),
@@ -49,6 +53,7 @@ vi.mock('../../src/app/controls', () => ({
   useBorders: () => ({}),
 }));
 vi.mock('../../src/app/icon', () => ({ Icon: 'Icon' }));
+vi.mock('../../modules/open-reader-palette', () => ({ NativePalette: 'Palette' }));
 vi.mock('expo-clipboard', () => ({}));
 vi.mock('../../src/app/translation-screen', () => ({ TRANSLATION_SERVICES: [] }));
 vi.mock('../../src/app/routes', () => ({ useShell: () => ({ settings }) }));
@@ -506,4 +511,60 @@ it('keeps native sheet detents in compact height only for the ordinary landscape
   expect(modifiers()).toContainEqual({ $type: 'openReaderLandscapeDrawer' });
   await act(async () => view().update(render(false)));
   expect(modifiers()).not.toContainEqual({ $type: 'openReaderLandscapeDrawer' });
+});
+
+describe('short Drawer content (#752)', () => {
+  it('keeps Contents explanations readable without crowding out the list at large text sizes', async () => {
+    const contents = contentsOf([{ id: '1', label: 'Chapter', href: 'unknown', subitems: [] }], []);
+    const props = { visible: true, onClose: vi.fn(), spineKnown: false, place: null, onGo: vi.fn(), downloaded: new Set<number>() };
+    await act(async () => { mounted = create(createElement(ContentsSheet, { ...props, contents: EMPTY_CONTENTS })); });
+    const explanation = () => view().root.find(node => String(node.type) === 'ScrollView');
+    expect(explanation().findAll(node => String(node.type) === 'Footnote')).toHaveLength(1);
+    await act(async () => view().update(createElement(ContentsSheet, { ...props, contents })));
+    expect(explanation().props.style).toMatchObject({ maxHeight: '50%' });
+    expect(explanation().findAll(node => String(node.type) === 'Footnote')).toHaveLength(1);
+    expect(explanation().findAll(node => String(node.type) === 'Pressable')).toHaveLength(0);
+  });
+
+  it('gives Translate a scrolling result even at a 40% landscape opening', async () => {
+    const lookup: LookupHandle = {
+      selection: { text: 'tall trees', mode: 'translation', selecting: false, attempt: 0 },
+      result: { source: 'Youdao', text: 'Trees', pronunciations: [] },
+      highlightOnly: false, error: null, audioError: null, loading: false, pronouncing: false,
+      writingNote: null, setWritingNote: vi.fn(),
+      close: vi.fn(), mode: vi.fn(), editHighlight: vi.fn(), retry: vi.fn(), pronounce: vi.fn(), cancelAudio: vi.fn(),
+    };
+    await act(async () => {
+      mounted = create(createElement(LookupDrawer, {
+        lookup, service: 'youdao', onService: vi.fn(), onHighlight: vi.fn(), onSaveNote: vi.fn(), highlightContent: null,
+      }));
+    });
+    const body = view().root.find(node => String(node.type) === 'View' && !!node.props.onAccessibilityEscape);
+    const scroll = body.find(node => String(node.type) === 'ScrollView');
+    const button = body.find(node => String(node.type) === 'Pressable' && node.props.accessibilityLabel === 'Copy selected');
+    const copy = scroll.find(node => String(node.type) === 'Pressable' && node.props.accessibilityLabel === 'Copy result');
+    expect(copy.parent!.props.style.flexWrap).toBe('wrap');
+    for (const height of [197, 146, 402, 146, 437]) {
+      await act(async () => body.props.onLayout({ nativeEvent: { layout: { height } } }));
+      const compact = height < 200;
+      expect(scroll.findAll(node => String(node.type) === 'ChoiceMenu')).toHaveLength(compact ? 1 : 0);
+      const style = Object.assign({}, ...button.props.style({ pressed: false }));
+      expect(style.marginTop).toBe(compact ? 0 : 12);
+      expect(body.find(node => String(node.type) === 'ScrollView')).toBe(scroll);
+    }
+  });
+
+  it('fits the pinned preview, presets and target across a short wide Highlight page without restarting the picker', async () => {
+    await drawer({ children: createElement(HighlightPage, { appearance: DEFAULT_APPEARANCE, onChange: vi.fn() }) });
+    const page = view().root.findByProps({ testID: 'highlight-page' });
+    const pinned = page.findByProps({ testID: 'highlight-preview' }).parent!.parent!;
+    let palette;
+    for (const [width, height, wide] of [[402, 325, false], [874, 84, true], [874, 289, false], [667, 54, true], [402, 325, false]] as const) {
+      await act(async () => page.props.onLayout({ nativeEvent: { layout: { width, height } } }));
+      expect(Object.assign({}, ...[pinned.props.style].flat()).flexDirection === 'row').toBe(wide);
+      const current = page.find(node => String(node.type) === 'Palette');
+      palette ??= current;
+      expect(current).toBe(palette);
+    }
+  });
 });

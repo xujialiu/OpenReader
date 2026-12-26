@@ -9,7 +9,7 @@ import { useIsFocused } from '@react-navigation/native';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Alert, FlatList, StyleSheet, Text, View, type GestureResponderEvent } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { type LibraryKey, LibraryKeys } from '../../modules/open-reader-library-keys';
 import { asDocumentId, type LibraryEntry } from '../core/document';
 import { needsReadingCopy } from '../core/document/identity';
@@ -256,7 +256,9 @@ export function LibraryScreen({ navigation, route }: ScreenProps<'Library' | 'Fo
     return found;
   }, [library.entries]);
   const counts = useMemo(() => directFolderCounts(tree, library.entries.map((entry) => entry.id)), [tree, library.entries]);
-  return <View style={[styles.screen, { paddingLeft: insets.left, paddingRight: insets.right }]}>
+  // Native side margins follow the first rotation layout, before the inset
+  // event reaches React (#759). Absolute controls share the same bounds.
+  return <SafeAreaView mode="margin" edges={['left', 'right']} style={styles.screen}>
     <LibraryKeys style={styles.keys} onKey={pressKey}
       find={focused && !selecting && !busy && !picking && !adding && !actions && !folderActions && !library.loading && !problem}
       escape={focused && (selecting ? !selectionLocked : search.active)} />
@@ -316,14 +318,14 @@ export function LibraryScreen({ navigation, route }: ScreenProps<'Library' | 'Fo
     </GestureDetector>
     </View>
     </GestureDetector>
-    {selection.active ? <View pointerEvents="box-none" style={[styles.selectionRoom, { bottom: actionBottom, left: insets.left, right: insets.right }]}>
+    {selection.active ? <View pointerEvents="box-none" style={[styles.selectionRoom, { bottom: actionBottom }]}>
     <View pointerEvents="box-none" style={styles.selectionActions}
       onLayout={(event) => setActionHeight(event.nativeEvent.layout.height)}>
       <LibrarySelectionAction action="Move" disabled={!selection.selected.length || selectionLocked || !!problem} onPress={() => { move.restart(); selection.openMove(); }} />
       <LibrarySelectionAction action="Delete" disabled={!selection.selected.length || selectionLocked || !!problem} working={selection.working} onPress={selection.deleteSelected} />
     </View>
     </View> : null}
-    {held ? <View style={[styles.reading, { right: READING_BUTTON_PLACE.right + insets.right }, selection.active && { bottom: actionBottom + actionHeight + 12 }]} pointerEvents="box-none">
+    {held ? <View style={[styles.reading, selection.active && { bottom: actionBottom + actionHeight + 12 }]} pointerEvents="box-none">
       <ReadingButton playing={held.playing} buffering={held.buffering} label="Return to the reading"
         onPress={() => navigation.navigate('Reader', { id: held.id })} />
     </View> : null}
@@ -336,7 +338,7 @@ export function LibraryScreen({ navigation, route }: ScreenProps<'Library' | 'Fo
       onSelect={() => { setActions(null); selection.begin({ kind: 'document', id: actions.id }); }} /> : null}
     {folderActions ? <FolderActions id={folderActions} onClose={() => setFolderActions(null)} onDelete={removeFolder}
       onSelect={(id) => { setFolderActions(null); selection.begin({ kind: 'folder', id }); }} /> : null}
-  </View>;
+  </SafeAreaView>;
 }
 function rowTarget(row: Row): LibraryTarget { return { kind: row.kind, id: row.kind === 'folder' ? row.folder.id : row.entry.id }; }
 function LibraryDocument({ entry, focused, present, path, onPress, onActions, disabled, selected }: { entry: LibraryEntry; focused: boolean; present: boolean; path?: string; onPress(event: GestureResponderEvent): void; onActions(): void; disabled?: boolean; selected?: boolean }) {
@@ -351,7 +353,7 @@ const styles = StyleSheet.create({
   list: { flex: 1 },
   keys: { position: 'absolute', width: 0, height: 0 },
   column: { width: '100%', maxWidth: LAYOUT_WIDTH.library, alignSelf: 'center' },
-  selectionRoom: { position: 'absolute' },
+  selectionRoom: { position: 'absolute', left: 0, right: 0 },
   selectionActions: { width: '100%', maxWidth: LAYOUT_WIDTH.library, alignSelf: 'center', paddingHorizontal: 22, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   reading: { alignItems: 'flex-end', ...READING_BUTTON_PLACE },
   banner: { paddingHorizontal: 16, paddingTop: 12 },
