@@ -34,7 +34,7 @@ const seen = vi.hoisted(() => [] as Seen[]);
 const opening = vi.hoisted(() => new Map<string, () => void>());
 const shell = vi.hoisted(() => ({ current: null as unknown }));
 
-vi.mock('react-native', () => ({ Platform: { OS: 'ios', Version: '27.0' }, StyleSheet: { create: <T,>(styles: T) => styles }, Text: 'Text', View: 'View' }));
+vi.mock('react-native', () => ({ Platform: { OS: 'ios', Version: '27.0' }, ScrollView: 'ScrollView', StyleSheet: { create: <T,>(styles: T) => styles }, Text: 'Text', View: 'View' }));
 vi.mock('../../src/app/reading-view', () => ({
   ReadingView: (props: { document: { identity: { id: string } }; position: Seen['position']; adopted: Seen['adopted'] }) => {
     seen.push({ id: props.document.identity.id, position: props.position, adopted: props.adopted });

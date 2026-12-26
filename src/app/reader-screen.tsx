@@ -30,7 +30,7 @@
 import { useHeaderHeight } from '@react-navigation/elements';
 import { useTheme } from '@react-navigation/native';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
-import { type LayoutChangeEvent, type NativeSyntheticEvent, StyleSheet, Text, View } from 'react-native';
+import { type LayoutChangeEvent, type NativeSyntheticEvent, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PortalHost } from 'react-native-teleport';
 
@@ -160,6 +160,10 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
     if (String(command.do) === 'appearsheet') setAppearance(Boolean(command.on));
   }, 'screen');
 
+  // Keep short messages centered. Longer copy can scroll from below the
+  // header (two 44-point corner controls with 2 points above and below in
+  // landscape) to above the home indicator, without resizing the page.
+  const waitingTop = landscapeEdge ? insets.top + 48 : verticalBar ? titleHeight : shownBar;
   const waiting = !entry || !mine?.opened;
   return (
     <View style={[styles.screen, { paddingTop: insets.top }]}>
@@ -174,7 +178,9 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
         {/* Where the page is moved to while this screen shows it (`reading-host.tsx`). */}
         <PortalHost name={readerSlot(id)} style={styles.slot} />
         {waiting ? (
-          <View style={[StyleSheet.absoluteFill, styles.waiting, { marginLeft: insets.left, marginRight: insets.right }]}>
+          <ScrollView key={id} alwaysBounceVertical={false}
+            style={[StyleSheet.absoluteFill, styles.waiting, { marginLeft: insets.left, marginRight: insets.right }]}
+            contentContainerStyle={[styles.waitingContent, { paddingVertical: Math.max(24, waitingTop, insets.bottom) }]}>
             <Text style={styles.waitingWords}>{entry && !mine?.note ? `Reading ${title}…` : `${title} would not open.`}</Text>
             {entry ? null : (
               <Note attention>
@@ -183,7 +189,7 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
               </Note>
             )}
             {mine?.note ? <Note attention>{mine.note}</Note> : null}
-          </View>
+          </ScrollView>
         ) : null}
       </View>
       <WindowTraitsObserver style={styles.traitObserver} pointerEvents="none" onVerticalBarChange={observeVerticalBar} />
@@ -221,6 +227,7 @@ const styles = StyleSheet.create({
   cornerButtons: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 2 },
   traitObserver: { position: 'absolute', width: 1, height: 1, top: 0, left: 0 },
   titleOverlay: { position: 'absolute', top: 0, paddingVertical: 8, alignItems: 'center', backgroundColor: INK.page },
-  waiting: { alignItems: 'flex-start', backgroundColor: INK.page, gap: 12, justifyContent: 'center', padding: 24 },
+  waiting: { backgroundColor: INK.page },
+  waitingContent: { alignItems: 'flex-start', flexGrow: 1, gap: 12, justifyContent: 'center', paddingHorizontal: 24 },
   waitingWords: { ...TEXT.subhead, color: INK.quiet },
 });
