@@ -152,6 +152,14 @@ text the program runs.
     rows invisibly once. The fixed-size speed and timer hosts give their
     dimensions to plain views. The Reading Button remains the only touch
     and accessibility target and reports the visible band independently.
+  - **Repeated collapse in one window (#750).** Fabric dispatches layout
+    only to views with a listener (`LayoutEventEmitter.cpp`) and suppresses a
+    frame already dispatched on that view (`BaseViewEventEmitter.cpp`).
+    Reusing the button wrapper as the open room left its previous 52-point
+    report cached while the card's own listener reported 241.667 points.
+    On the next collapse the button frame was unchanged, so the page kept
+    241.667 for both visible and open heights until a turn. The wrapper has
+    a distinct key so each collapse reports its visible height afresh.
   - `visibleOf()` and `covered` still decide what counts as within the visible
     page for a glide, and the tall-Utterance rule still uses the container's top.
   - A note on the player moved the target in batch 1. While paused, the probe's

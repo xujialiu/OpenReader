@@ -447,3 +447,44 @@ it('keeps scrolling messages below the floating landscape buttons while the page
     }
   } finally { await act(async () => p.view.unmount()); }
 });
+
+it.each([0.823, 3.571])('reports the same Reading Button frame again after expanding at scale %s (#750)', async scale => {
+  Object.assign(dimensions, { width: 874, height: 402, fontScale: 0.823 });
+  Object.assign(insets, { left: 62, right: 62, bottom: 20 });
+  const p = await player({ phoneLandscape: true, barHeight: 0 });
+  // Fabric remembers the last frame dispatched per native view. An intervening
+  // layout without an onLayout listener does not clear that frame. Here the
+  // button always returns to the same position and size.
+  const reported = new Set<ReactTestInstance>();
+  const layout = async (collapsed: boolean) => {
+    await act(async () => p.view.update(createElement(Player, { ...p.props, collapsed })));
+    const measured = p.root.findAll(node => String(node.type) === 'View' && node.props.onLayout);
+    const controls = dimensions.fontScale > 1 ? 207 : 52;
+    await act(async () => {
+      if (collapsed) {
+        const button = p.root.find(node => String(node.type) === 'ReadingButton').parent!;
+        if (reported.has(button)) return;
+        reported.add(button);
+        button.props.onLayout({ nativeEvent: { layout: { height: 52 } } });
+      } else {
+        measured[0].props.onLayout({ nativeEvent: { layout: { height: controls + 15 } } });
+        measured[1].props.onLayout({ nativeEvent: { layout: { height: controls } } });
+      }
+    });
+  };
+  try {
+    await layout(false);
+    await layout(true);
+    expect(p.props.onHeight).toHaveBeenLastCalledWith(52);
+    await layout(false);
+    if (scale !== dimensions.fontScale) {
+      dimensions.fontScale = scale;
+      await layout(false);
+    }
+    const open = scale > 1 ? 242 : 87; // The test double uses half-point borders.
+    expect(p.props.onHeight).toHaveBeenLastCalledWith(open);
+    await layout(true);
+    expect(p.props.onHeight).toHaveBeenLastCalledWith(52);
+    expect(p.props.onOpenHeight).toHaveBeenLastCalledWith(open);
+  } finally { await act(async () => p.view.unmount()); }
+});
