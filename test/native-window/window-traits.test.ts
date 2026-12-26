@@ -1,12 +1,17 @@
+import type { TextInputInstance } from 'react-native';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const native = vi.hoisted(() => ({ os: 'ios', view: vi.fn(() => 'NativeWindowTraits') }));
-vi.mock('expo', () => ({ requireNativeView: native.view, requireNativeModule: () => ({ isIOSAppOnMac: true }) }));
-vi.mock('react-native', () => ({ Platform: { get OS() { return native.os; } } }));
+const native = vi.hoisted(() => ({
+  os: 'ios', view: vi.fn(() => 'NativeWindowTraits'), tag: vi.fn<() => number | undefined>(), reveal: vi.fn(),
+}));
+vi.mock('expo', () => ({ requireNativeView: native.view, requireNativeModule: () => ({ isIOSAppOnMac: true, revealNoteCaret: native.reveal }) }));
+vi.mock('react-native', () => ({ findNodeHandle: native.tag, Platform: { get OS() { return native.os; } } }));
 beforeEach(() => {
   vi.resetModules();
   native.os = 'ios';
   native.view.mockClear();
+  native.tag.mockReset();
+  native.reveal.mockClear();
 });
 
 describe('the window-trait observation boundary (#362)', () => {
@@ -21,10 +26,23 @@ describe('the window-trait observation boundary (#362)', () => {
     expect(element?.props.watchPhoneEdge).toBe(true);
   });
 
+  it('sends the mounted Note field tag to the iOS caret command', async () => {
+    const { revealNoteCaret } = await import('../../modules/open-reader-window');
+    const input = {} as TextInputInstance;
+    native.tag.mockReturnValueOnce(43);
+    revealNoteCaret(input);
+    expect(native.tag).toHaveBeenCalledWith(input);
+    revealNoteCaret(input); // detached
+    expect(native.reveal).toHaveBeenCalledExactlyOnceWith(43);
+  });
+
   it('requires no Apple view on another platform', async () => {
     native.os = 'android';
     const { WindowTraitsObserver, isIOSAppOnMac } = await import('../../modules/open-reader-window');
     expect(isIOSAppOnMac).toBe(false);
+    const { revealNoteCaret } = await import('../../modules/open-reader-window');
+    revealNoteCaret({} as TextInputInstance);
+    expect(native.tag).not.toHaveBeenCalled();
     expect(WindowTraitsObserver({ onVerticalBarChange: vi.fn() })).toBeNull();
     expect(native.view).not.toHaveBeenCalled();
   });

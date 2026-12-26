@@ -33,6 +33,7 @@ vi.mock('react-native', () => ({
   Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', TextInput: 'TextInput', View: 'View',
   useWindowDimensions: () => screen,
 }));
+vi.mock('../../modules/open-reader-window', () => ({ revealNoteCaret: vi.fn() }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => safeArea }));
 vi.mock('@expo/ui/swift-ui', () => ({ Picker: 'Picker', Text: 'SwiftText', BottomSheet: 'BottomSheet', Group: 'Group', Host: 'Host', RNHostView: 'RNHostView' }));
 vi.mock('@expo/ui/swift-ui/modifiers', () => ({
