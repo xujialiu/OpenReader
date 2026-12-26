@@ -40,8 +40,10 @@ export function fishModels(discovered: readonly FishSpeechModel[], selected?: st
   if (selected && !models.has(selected)) models.set(selected, { id: selected });
   return [...models.values()];
 }
-export const fishModelLabel = ({ id, free }: FishSpeechModel): string =>
-  free === undefined ? id : `${id} — ${free ? 'free' : 'paid'}`;
+export function fishModelLabel({ id, free }: FishSpeechModel): string {
+  if (id === 's2.1-pro' && free === false) return `${id} (paid)`;
+  return free === undefined ? id : `${id} — ${free ? 'free' : 'paid'}`;
+}
 
 /** Keyless, bounded through body consumption, single-flight; only successful lists are cached. */
 export class FishModelList {

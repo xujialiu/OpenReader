@@ -126,8 +126,11 @@ it('keeps a browsed Model local until a Voice is chosen and drops it on dismissa
 it('retargets a pending Fish Voice when its Model changes (#587)', async () => {
   const onChoose = vi.fn();
   const tree = await open({ provider: 'fish', voice: 'en/a' }, onChoose);
-  await act(async () => rows(tree).Model.onChoose('extra'));
-  expect(onChoose).toHaveBeenCalledWith('fish', 'en/a', 'extra');
+  const model = rows(tree).Model;
+  const paid = model.choices.find(choice => choice.label === 's2.1-pro (paid)');
+  expect(paid?.value).toBe('s2.1-pro');
+  await act(async () => model.onChoose(paid!.value));
+  expect(onChoose).toHaveBeenCalledWith('fish', 'en/a', 's2.1-pro');
   await act(async () => tree.unmount());
 });
 

@@ -5,10 +5,10 @@ const entry = (id: string, price: unknown = '0.000015', modality = 'text->speech
 afterEach(() => vi.useRealTimers());
 
 it('keeps the known order, supplements only Fish speech Models and never quotes a price', () => {
-  const found = parseFishModels({ data: [entry('fish-audio/s1'), entry('fish-audio/drama-3'), entry('fish-audio/future', '0'),
+  const found = parseFishModels({ data: [entry('fish-audio/s1'), entry('fish-audio/s2.1-pro'), entry('fish-audio/drama-3'), entry('fish-audio/future', '0'),
     entry('other/model'), entry('fish-audio/transcribe', '0', 'audio->text'), entry('fish-audio/s1'), entry('fish-audio/'), null] });
   expect(fishModels(found).map(fishModelLabel)).toEqual([
-    's2.1-pro-free — free', 's2.1-pro — paid', 'drama-3 — paid', 's2-pro — paid', 's1 — paid', 'future — free',
+    's2.1-pro-free — free', 's2.1-pro (paid)', 'drama-3 — paid', 's2-pro — paid', 's1 — paid', 'future — free',
   ]);
 });
 it('retains an unlisted selection without a price claim and leaves unknown prices unknown', () => {
@@ -26,7 +26,7 @@ it('uses valid discovered pricing for known Models and falls back without changi
     entry('fish-audio/drama-3', null), entry('fish-audio/s2.1-pro', 'invalid'),
   ] });
   expect(fishModels(found).map(fishModelLabel)).toEqual([
-    's2.1-pro-free — paid', 's2.1-pro — paid', 'drama-3 — paid', 's2-pro — free',
+    's2.1-pro-free — paid', 's2.1-pro (paid)', 'drama-3 — paid', 's2-pro — free',
   ]);
   expect(fishModels(parseFishModels({ data: [entry('fish-audio/s2.1-pro-free', -1)] }))[0].free).toBe(true);
   expect(fishModels([])[3].free).toBe(false);
