@@ -1169,6 +1169,7 @@ ${constants}
       if (frame && frame.isConnected && frame.ownerDocument === document && frame.contentDocument === doc &&
           document.activeElement === frame && doc.hasFocus() && lookupReadingFocus(doc)) {
         lookupFocus = { document: doc, frame: frame };
+        lookupSelection.visible = visibleLookupRange(doc, frame, range);
       }
     } catch (error) {
       report('could not capture the lookup selection: ' + error);
@@ -1251,7 +1252,28 @@ ${constants}
     if (!doc.hasFocus() || document.activeElement !== frame) frame.focus({ preventScroll: true });
     if (!doc.hasFocus() || !lookupReadingFocus(doc)) lookupFocus = null;
   }
-  function restoreLookupSelection(resize) {
+  // Preserve the upper Browsing line whenever the selection still fits.
+  // If the shorter window would cut off a previously visible selection,
+  // settle on that range in the already displayed section instead (#757).
+  function keepLookupInView(anchor, contents, range) {
+    var stage = scroller();
+    var frame = contents.document.defaultView.frameElement;
+    if (!stage || !frame || !frame.isConnected || frame.contentDocument !== contents.document ||
+        !frame.getClientRects().length || window.getComputedStyle(frame).visibility !== 'visible') return;
+    var bounds = frame.getBoundingClientRect();
+    var viewport = stage.getBoundingClientRect();
+    var height = viewport.bottom - covered - viewport.top - barCovered;
+    var rect = range.getBoundingClientRect();
+    if (height <= 0 || bounds.top >= viewport.bottom || bounds.bottom <= viewport.top ||
+        rect.top < 0 || rect.bottom > bounds.height || !rect.height) return;
+    var start = contents.locationOf(anchor.cfi).top;
+    if (rect.top < start - 1 || rect.bottom > start + height + 1) {
+      anchor.cfi = lookupSelection.cfi;
+      // Leave a line above the first handle where the selected passage fits.
+      anchor.gap = Math.max(0, Math.min(height - rect.height, range.getClientRects()[0].height));
+    }
+  }
+  function restoreLookupSelection(resize, anchor) {
     if (!resize || lookupResize !== resize || !lookupEnabled || !lookupHeld || lookupSelection !== resize.selection) return;
     lookupResize = null;
     var saved = resize.selection;
@@ -1279,7 +1301,9 @@ ${constants}
         saved.backward ? range.startContainer : range.endContainer, saved.backward ? range.startOffset : range.endOffset
       );
       rememberEnds(range);
-      restoreLookupFocus(resize, selectionDoc, range);
+      if (anchor && resizeAnchor === anchor && saved.visible && resize.focus && lookupFocus === resize.focus &&
+          anchor.section === saved.section) keepLookupInView(anchor, contents, range);
+      return function () { restoreLookupFocus(resize, contents.document, range); };
     } catch (error) {
       report('could not restore the lookup selection: ' + error);
     }
@@ -4039,7 +4063,7 @@ ${EPUB_GUARDS_SOURCE}
         var frame = contents.document.defaultView.frameElement;
         if (!frame) continue;
         var at = contents.locationOf(anchor.cfi);
-        move = frame.getBoundingClientRect().top + at.top - stage.getBoundingClientRect().top - barCovered;
+        move = frame.getBoundingClientRect().top + at.top - stage.getBoundingClientRect().top - barCovered - (anchor.gap || 0);
         break;
       }
     }
@@ -4183,9 +4207,10 @@ ${EPUB_GUARDS_SOURCE}
     var anchor = resizeAnchor;
     var selection = lookupResize;
     window.requestAnimationFrame(function () {
-      restoreLookupSelection(selection);
+      var focus = restoreLookupSelection(selection, anchor);
       if (anchor) restoreResizeAnchor(anchor, SETTLE_FRAMES, 0);
       else settle(SETTLE_FRAMES, 0);
+      if (focus) focus();
     });
   });
 

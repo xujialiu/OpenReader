@@ -48,6 +48,8 @@ class UIScrollView: UIView {
 }
 class Handles {
   var canvas: ReaderPdfCanvas?, frame = CGRect.zero, isAdjusting = false
+  var boxes: [CGRect] = []
+  func select(_ ranges: [ReaderPdfRange]) { boxes = ranges.isEmpty ? [] : canvas!.boxes(ranges) }
   func setNeedsDisplay() {}
 }
 struct Book { let geometryMs = 1 }
@@ -92,6 +94,7 @@ class ReaderPdfView: UIView {
   ${part('override func layoutSubviews()', 'func command(')}
   ${part('private func apply(', 'case .lock:')}
   ${part('case .go:', 'case .paint:')}
+    ${part('case .select:', '\n    }')}
     default: break
     }
   }
@@ -102,6 +105,13 @@ extension ReaderPdfView {
   func go(_ mode: String) {
     if mode == "heading" {
       let command = #"{"kind":"go","page":1,"ranges":[{"page":1,"start":0,"end":1}]}"#
+      apply(try! JSONDecoder().decode(PdfViewCommand.self, from: Data(command.utf8)))
+    }
+    if mode == "selection" {
+      scrollViewWillBeginDragging(scroll)
+      scroll.contentOffset.y = canvas!.convert(canvas!.dest, to: scroll).minY - scroll.contentInset.top - 175
+      refresh()
+      let command = #"{"kind":"select","ranges":[{"page":1,"start":0,"end":1}]}"#
       apply(try! JSONDecoder().decode(PdfViewCommand.self, from: Data(command.utf8)))
     }
     if mode == "link" {
@@ -133,7 +143,7 @@ extension ReaderPdfView {
 }
 
 let portrait = CGSize(width: 402, height: 874), landscape = CGSize(width: 812, height: 402)
-for mode in ["heading", "following", "page", "link"] {
+for mode in ["heading", "following", "page", "link", "selection"] {
   for start in [portrait, landscape] {
     for early in [true, false] {
       for zoom: CGFloat in [1, 2] {
@@ -158,7 +168,7 @@ for mode in ["heading", "following", "page", "link"] {
         resize(start)
         view.check(mode, zoom)
         if original !== view.canvas { print("remounted") }
-        if mode == "heading" {
+        if mode == "heading" || mode == "selection" {
           if early { view.scrollViewWillBeginDragging(view.scroll) }
           else { view.scrollViewWillBeginZooming(view.scroll, with: nil) }
           view.scroll.contentOffset = CGPoint(x: 0, y: -view.scroll.contentInset.top)

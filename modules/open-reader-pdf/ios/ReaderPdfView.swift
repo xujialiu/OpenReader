@@ -173,6 +173,7 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate {
     super.layoutSubviews()
     guard !bounds.isEmpty else { return }
     let previous = scroll.bounds.size
+    let selection = previous != bounds.size ? visibleSelection : nil
     var anchor = canvas?.convert(CGPoint(x: previous.width / 2, y: scroll.contentInset.top), from: self)
     if previous != bounds.size, let page = alignedPage { anchor?.y = page.minY }
     arranging = true
@@ -210,7 +211,9 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate {
     }
     arranging = false
     if !first && previous != bounds.size {
-      if let target = requestedPage?.destination, following == nil, canFollow {
+      if let selection {
+        keepVisible(selection)
+      } else if let target = requestedPage?.destination, following == nil, canFollow {
         reveal(target.first, position: target.position, animate: false)
       } else {
         follow(animate: false)
@@ -413,10 +416,15 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate {
     let inset = UIEdgeInsets(top: max(0, top), left: 0, bottom: max(0, bottom), right: 0)
     guard inset != scroll.contentInset || self.openBottom != openBottom else { return }
     self.openBottom = openBottom
+    let selection = visibleSelection
     let page = alignedPage
     let atStart = canFollow && scroll.contentOffset.y <= -scroll.contentInset.top
     scroll.contentInset = inset
     scroll.verticalScrollIndicatorInsets = inset
+    if let selection {
+      keepVisible(selection)
+      return
+    }
     if let page, let canvas {
       let y = scroll.readerPdfViewport.pageOrigin(canvas.convert(page, to: scroll)).y
       if scroll.contentOffset.y != y { scroll.contentOffset.y = y }
@@ -431,6 +439,22 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate {
       scroll.contentOffset.y = -inset.top
     }
     follow(animate: false)
+  }
+
+  // Only retain selected lines the reader was looking at. Browsing away
+  // from an active lookup must not snap back on the next turn (#757).
+  private var visibleSelection: ReaderPdfTarget? {
+    guard canFollow, !handles.boxes.isEmpty, let canvas else { return nil }
+    let visible = scroll.readerPdfViewport.visible(from: scroll.contentOffset)
+    return ReaderPdfTarget(handles.boxes.filter { visible.intersects(canvas.convert($0, to: scroll)) },
+                           position: 0.5)
+  }
+
+  private func keepVisible(_ selection: ReaderPdfTarget) {
+    guard let canvas, canFollow else { return }
+    let visible = scroll.readerPdfViewport.visible(from: scroll.contentOffset)
+    guard !visible.contains(canvas.convert(selection.passage, to: scroll)) else { return }
+    reveal(selection.first, position: selection.position, animate: false, passage: selection.passage)
   }
 
   // The bar and Player can be measured after the first page jump. A short

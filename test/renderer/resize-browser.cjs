@@ -34,15 +34,19 @@ function Template({ children }) {
   }));
 }
 
-async function check(browser, index, early) {
-  const page = await browser.newPage({ viewport: landscape, hasTouch: true, isMobile: true });
+async function check(browser, index, early, lower = false) {
+  const start = lower ? portrait : landscape;
+  const page = await browser.newPage({ viewport: start, hasTouch: true, isMobile: true });
   await page.route('**/*', route => {
     const file = files[new URL(route.request().url()).pathname];
     return file ? route.fulfill({ contentType: file[0], body: file[1] }) : route.abort();
   });
   await page.addInitScript(() => {
+    window.lookupEvents = 0;
     window.ReactNativeWebView = { postMessage: value => {
-      if (JSON.parse(value).type === 'onReady') window.ready = true;
+      const message = JSON.parse(value);
+      if (message.type === 'onReady') window.ready = true;
+      if (message.type === 'openreader:selection' && !message.selecting) window.lookupEvents++;
     } };
   });
   await page.goto('https://reader.test');
@@ -53,24 +57,25 @@ async function check(browser, index, early) {
     await send({ kind: 'bar', coveredPx: bar, reservedPx: bar });
     await send({ kind: 'inset', bottomPx: bottom, openPx: bottom });
   }
-  await measure(0, 108);
+  if (lower) await measure(98, 175); else await measure(0, 108);
   await page.waitForFunction(() => {
     const frame = rendition.getContents()[0].window;
     return frame.frameElement.clientHeight >= frame.document.getElementById('p59').getBoundingClientRect().bottom - 1;
   });
   await send({ kind: 'browse' });
   await send({ kind: 'lookup', enabled: true });
-  await page.evaluate(index => {
+  await page.evaluate(({ index, lower }) => {
     const { document, window } = rendition.getContents()[0];
     const paragraph = document.getElementById('p' + index);
     const stage = rendition.manager.container;
-    stage.scrollTop += paragraph.getBoundingClientRect().top + window.frameElement.getBoundingClientRect().top;
+    stage.scrollTop += paragraph.getBoundingClientRect().top + window.frameElement.getBoundingClientRect().top - (lower ? 648 : 0);
     window.focus();
     window.getSelection().setBaseAndExtent(paragraph.firstChild, 13, paragraph.firstChild, 22);
-  }, index);
+  }, { index, lower });
   await send({ kind: 'lookup', selectionReleased: true });
   const results = [];
-  for (const [size, bar, bottom] of [[landscape, 0, 108], [portrait, 98, 175], [landscape, 0, 108]]) {
+  const wide = [landscape, 0, 108], tall = [portrait, 98, 175];
+  for (const [size, bar, bottom] of lower ? [tall, wide, tall] : [wide, tall, wide]) {
     if (early) await measure(bar, bottom);
     await page.setViewportSize(size);
     // Include both a bar already measured and one that arrives after redisplay.
@@ -83,9 +88,19 @@ async function check(browser, index, early) {
       const range = selected.getRangeAt(0);
       const box = range.getBoundingClientRect();
       const y = box.top + frame.frameElement.getBoundingClientRect().top;
-      return { word: selected.toString(), y, visible: y >= bar - 1 && y + box.height <= innerHeight - bottom + 1,
+      const stage = rendition.manager.container;
+      const body = frame.document.body;
+      const widths = [innerWidth, stage.clientWidth, frame.frameElement.clientWidth, body.clientWidth, body.scrollWidth];
+      const column = frame.document.getElementById('p24').getBoundingClientRect().width;
+      return { requests: window.lookupEvents, widths, column, focus: frame.document.hasFocus(), cfi: rendition.getContents()[0].cfiFromRange(range),
+        word: selected.toString(), y, visible: y >= bar - 1 && y + box.height <= innerHeight - bottom + 1,
         height: rendition.manager.container.clientHeight, expected: innerHeight };
     }, { bar, bottom }));
+    const latest = results.at(-1);
+    assert.deepEqual(latest.widths, Array(5).fill(size.width));
+    assert.ok(Math.abs(latest.column - size.width * 0.9) < 1, 'current 5% margins on both sides');
+    assert.equal(latest.cfi, results[0].cfi);
+    assert.equal(latest.requests, 1);
   }
   console.log('paragraph', index, early ? 'early' : 'late', results.map(r => r.y));
   assert.equal(results[0].visible, true, 'selection must start in view');
@@ -105,7 +120,8 @@ async function run() {
     for (const index of [24, 55]) {
       for (const early of [true, false]) results.push(...await check(browser, index, early));
     }
-    assert.deepEqual(results.filter(r => !r.visible || r.word !== 'describes' || r.height !== r.expected), []);
+    for (const early of [true, false]) results.push(...await check(browser, 24, early, true));
+    assert.deepEqual(results.filter(r => !r.visible || !r.focus || r.word !== 'describes' || r.height !== r.expected), []);
   } finally { await browser.close(); }
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });
