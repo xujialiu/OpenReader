@@ -10,6 +10,7 @@ import { documentFile } from './library';
 import { materializePdfLayout, readForPdfLayout } from './pdf-layout-cache';
 import { nativePdf } from './pdf-native';
 import { pdfReadingPercentage } from './pdf-progress';
+import { pdfPercentages } from './pdf-progress-cache';
 import type { Library } from './use-library';
 
 export async function inspectPdf(uri: string): Promise<DocumentId> {
@@ -158,16 +159,12 @@ export function loadPdf(id: DocumentId, { signal, progress = false, original }: 
   });
 }
 
-// A move or rename preserves the position object. A new sentence or Sync
-// replaces it. Keep one verified number per Document, never a second layout.
-const percentages = new Map<DocumentId, { saved?: { position: ReadingPosition; percent: number } }>();
-
 export async function pdfProgress(id: DocumentId, position: ReadingPosition, signal: AbortSignal) {
-  const state = percentages.get(id) ?? {};
+  const state = pdfPercentages.get(id) ?? {};
   if (state.saved?.position === position) return state.saved.percent;
-  percentages.set(id, state);
+  pdfPercentages.set(id, state);
   const layout = await loadPdf(id, { signal, progress: true });
-  if (signal.aborted || percentages.get(id) !== state) return null;
+  if (signal.aborted || pdfPercentages.get(id) !== state) return null;
   const percent = pdfReadingPercentage(layout, position);
   if (percent !== null) state.saved = { position, percent };
   return percent;
@@ -208,7 +205,7 @@ export function openPdfPageWriter(id: DocumentId) {
 
 export async function forgetPdf(id: DocumentId) {
   pageWriters.delete(id);
-  percentages.delete(id);
+  pdfPercentages.delete(id);
   const job = pending.get(id);
   pending.delete(id);
   if (job) {

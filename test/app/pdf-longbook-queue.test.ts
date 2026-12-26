@@ -284,6 +284,37 @@ it('clears a verified percentage when the Document is removed and retries after 
   expect(calls()).toEqual([a, a, a]);
 });
 
+it('matches the first render by Document and exact position, including 0% and late replies (#761)', async () => {
+  const start = readingPositionAt(createLocator('pdf', 'pdf:1:0:0'), text, 0, text.length, position.stamp);
+  const old = await mount(a);
+  expect(old.value()).toBe('50');
+  await old.leave();
+  const zero = await mount(b, false, start);
+  expect(zero.value()).toBe('0');
+  await zero.leave();
+
+  const finish = delayFirst();
+  let row!: ReactTestRenderer;
+  await act(async () => { row = create(createElement(Row, { id: c, saved: position })); mounted.add(row); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); await vi.dynamicImportSettled(); });
+  expect(calls()).toEqual([a, b, c]);
+  expect(row.toJSON()).toBe('null');
+  async function show(id: DocumentId, saved: typeof position | null) {
+    await act(async () => { row.update(createElement(Row, { id, saved })); });
+    return row.toJSON();
+  }
+  expect(await show(a, position)).toBe('50');
+  expect(await show(b, start)).toBe('0');
+  await finish();
+  expect(row.toJSON()).toBe('0');
+  expect(await show(b, null)).toBe('null');
+  expect(await show(b, position)).toBe('null');
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); await vi.dynamicImportSettled(); });
+  expect(row.toJSON()).toBe('50');
+  expect(await show(a, start)).toBe('null');
+  expect(await show(c, position)).toBe('null');
+});
+
 it('asks for the same persistent extraction after the app restarts and discards it on removal (#740)', async () => {
   const sources = new Map<string, string>();
   const extractCached = vi.fn(async (uri: string, id: string) => {
