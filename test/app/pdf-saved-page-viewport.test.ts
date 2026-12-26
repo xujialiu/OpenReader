@@ -43,7 +43,7 @@ class ReaderPdfView {
   var initialPage = 0, uri: String?
   func open(_ uri: String) { self.uri = uri }
   let scroll = UIScrollView(), canvas: Canvas? = Canvas()
-  var handles = (isAdjusting: false, visible: false)
+  var handles = (isAdjusting: false, boxes: [CGRect]())
   ${part('private var current', 'required init')}
   func refresh() {}
   func reportOpeningTiles() {}
@@ -51,7 +51,7 @@ class ReaderPdfView {
   func follow(animate: Bool) {}
   func onPdfEvent(_ event: [String: Any]) {}
   // Even a passage that happens to land at the page origin is a passage jump.
-  func reveal(_ box: CGRect, position: CGFloat, animate: Bool) {
+  func reveal(_ box: CGRect, position: CGFloat, animate: Bool, passage: CGRect? = nil) {
     scroll.contentOffset.y = box.minY - scroll.contentInset.top
   }
   ${part('private func apply(', 'case .lock:')}

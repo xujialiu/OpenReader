@@ -12,7 +12,7 @@ const source = (require('@epubjs-react-native/core/lib/commonjs/epubjs.js') as {
  * location/redisplay methods. Only browser geometry/mapping and view layout
  * application are doubled. currentLocation MUST retain its layout side effect:
  * A stale last-reported location is exactly what a resize during scrolling sees. */
-function page(patched: boolean, covered = 0) {
+function page(patched: boolean, covered = 0, image = false) {
   const module = { exports: {} as { Rendition: { prototype: { requireManager(name: string): { prototype: object } } } } };
   const global: Record<string, unknown> = {
     module, exports: module.exports, require: () => function JSZip() {},
@@ -30,22 +30,30 @@ function page(patched: boolean, covered = 0) {
   const display = vi.fn();
   let viewport = { width: 800, height: 800 };
   const layout = { width: 800, height: 800, calculate(width: number, height: number) { this.width = width; this.height = height; } };
+  const picture: { closest(): object } = { closest: () => picture };
   const rendition = Object.assign(Object.create(proto), {
     location: { start: { cfi: 'earlier-passage' } }, display,
-    getContents: () => [{ sectionIndex: 3, cfiBase: '/6/8', document: {
-      defaultView: { frameElement: { getBoundingClientRect: () => ({ top: 0, bottom: 2000 }) } },
-    } }],
+    getContents: () => [{ sectionIndex: 3, cfiBase: '/6/8',
+      cfiFromNode: (node: object) => node === picture ? 'epubcfi(illustration)' : '',
+      document: {
+        elementFromPoint: (x: number, y: number) => image && x === 400 && y >= covered && y < covered + 200 ? picture : null,
+        defaultView: { frameElement: { getBoundingClientRect: () => ({ top: 0, bottom: 2000, width: 800 }) } },
+      },
+    }],
     emit: vi.fn(),
     book: {
       locations: { locationFromCfi: () => null }, pageList: { pageFromCfi: () => -1 },
       spine: { first: () => ({ index: 0 }), last: () => ({ index: 100 }) },
     },
   });
+  const style = { maxHeight: '', overflowAnchor: '' };
+  // The DOM can clamp scrollTop before the debounced window resize reaches epub.js.
+  const height = () => Math.min(viewport.height, parseFloat(style.maxHeight) || Infinity);
   const manager = Object.assign(Object.create(Manager.prototype), {
     _stageSize: { width: 800, height: 800 },
-    stage: { size: (width = viewport.width, height = viewport.height) => ({ width, height }) },
+    stage: { size: () => ({ width: viewport.width, height: height() }) },
     bounds: () => ({}), viewSettings: {}, layout, isPaginated: false, setLayout: vi.fn(),
-    container: { getBoundingClientRect: () => ({ top: 0 }) },
+    container: { style, getBoundingClientRect: () => ({ top: 0 }) },
     mapping: { page: (_contents: unknown, _base: string, start: number) => ({
       start: start === 54 ? 'epubcfi(visible-below-header)' : fresh, end: 'end',
     }) },
@@ -78,6 +86,13 @@ function page(patched: boolean, covered = 0) {
       viewport = { width, height };
       return manager.resize(width, height, target);
     },
+    growAtEnd() {
+      viewport = { width: 600, height: 1200 };
+      // 2000px of content, previously scrolled to 1200px in an 800px viewport.
+      if (2000 - height() < 1200) fresh = 'earlier-text-after-clamp';
+      manager.resize();
+      return { height: manager._stageSize.height, displayedHeight: height() };
+    },
     nextPassage: (cfi: string) => { fresh = cfi; visible = true; },
     userBrowses: () => { environment.resizeAnchor = null; },
     loseReportedLocation: () => { rendition.location = undefined; },
@@ -91,6 +106,20 @@ describe('resize keeps the current upper passage, not the last reported one (#31
     const p = page(true, 54);
     p.resize(375, 476);
     expect(p.display).toHaveBeenCalledExactlyOnceWith('epubcfi(visible-below-header)');
+  });
+
+  it.each([0, 54])('keeps an image at the visible edge with a %i-point bar (#763)', covered => {
+    const p = page(true, covered, true);
+    p.nextPassage('paragraph-after-the-image');
+    p.resize(375, 700);
+    expect(p.display).toHaveBeenCalledExactlyOnceWith('epubcfi(illustration)');
+  });
+
+  it('maps the last screen before the taller viewport can clamp its scroll offset (#753)', () => {
+    const p = page(true);
+    const size = p.growAtEnd();
+    expect(p.display).toHaveBeenCalledExactlyOnceWith('epubcfi(/6/8!/4/2/10:7)');
+    expect(size).toEqual({ height: 1200, displayedHeight: 1200 });
   });
 
   it('unmodified epub.js goes back to its stale reported passage', () => {

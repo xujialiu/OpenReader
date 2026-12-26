@@ -9,7 +9,7 @@ final class ReaderPdfSelection: UIView {
   weak var canvas: ReaderPdfCanvas? { didSet { select([]) } }
   var changed: (([ReaderPdfRange], CGRect) -> Void)?
   private var ranges: [ReaderPdfRange] = []
-  private var boxes: [CGRect] = []
+  private(set) var boxes: [CGRect] = []
   private var firstAxis = ReaderPdfSource.Axis.right
   private var lastAxis = ReaderPdfSource.Axis.right
   private var fixed: (range: ReaderPdfRange, start: Bool, point: CGPoint)?

@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { HIGHLIGHT_PALETTE, highlightPaintMark } from '../../src/core/document/saved-highlight';
 import { moveHighlight, readHighlights, saveHighlight } from '../../src/app/saved-highlight-store';
 import { createDrawerTurns } from '../../src/app/drawer-turns';
-import { HIGHLIGHT_GROUPS_MESSAGE, PROBLEM_MESSAGE, SELECTION_MESSAGE, readWebViewMessage } from '../../src/renderer/messages';
+import { FOLLOWING_STATE_MESSAGE, HIGHLIGHT_GROUPS_MESSAGE, PROBLEM_MESSAGE, SELECTION_MESSAGE, readWebViewMessage } from '../../src/renderer/messages';
 import { type Section, standInPage } from './stand-in-page';
 
 /** The complete page program and installed epub.js CFI codec, manager.resize,
@@ -213,6 +213,24 @@ function fixture(deferred = false, measureText = false, html = body) {
 }
 
 describe('lookup selection survives the iframe replacement on resize (#346)', () => {
+  it.each(['none', 'before', 'after', 'already browsing', 'before then resume'])(
+    'distinguishes a resize from paused Browsing on lookup close (movement %s, #762)', movement => {
+      const f = fixture();
+      if (movement === 'already browsing') f.page.send({ kind: 'browse' });
+      f.choose();
+      if (movement.startsWith('before')) f.page.stage.scrollTop += 100;
+      f.resize();
+      // The same visible passage is at a different pixel offset after reflow.
+      f.page.stage.scrollTop = 4200;
+      f.complete();
+      if (movement === 'after') f.page.stage.scrollTop += 100;
+      const resumeFollow = movement === 'before then resume';
+      f.page.send({ kind: 'lookup', close: true, resumeFollow });
+      const changes = f.page.posted.filter(m => m.type === FOLLOWING_STATE_MESSAGE).map(m => m.following);
+      expect(changes).toEqual(movement === 'none' || resumeFollow ? [false, true] : [false]);
+    },
+  );
+
   it.each([false, true])('restores the exact repeated word without another selection message (deferred=%s)', (deferred) => {
     const f = fixture(deferred);
     f.choose();

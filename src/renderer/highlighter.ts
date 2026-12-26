@@ -1029,6 +1029,7 @@ ${constants}
   var lookupKeepBrowsing = false;
   var beforeLookupBrowsing = false;
   var lookupTop = null;
+  var browsedDuringLookup = false;
   var selectionDoc = null;
   // The lookup's range belongs to its task, not an iframe resize destroys.
   // Ephemeral only: this is not a Reading Position and never crosses the bridge.
@@ -1076,6 +1077,7 @@ ${constants}
   function holdForLookup() {
     if (lookupHeld) return;
     beforeLookupBrowsing = browsing;
+    browsedDuringLookup = false;
     var stage = scroller();
     lookupTop = stage ? stage.scrollTop : null;
     lookupHeld = true;
@@ -1169,6 +1171,7 @@ ${constants}
       if (frame && frame.isConnected && frame.ownerDocument === document && frame.contentDocument === doc &&
           document.activeElement === frame && doc.hasFocus() && lookupReadingFocus(doc)) {
         lookupFocus = { document: doc, frame: frame };
+        lookupSelection.visible = visibleLookupRange(doc, frame, range);
       }
     } catch (error) {
       report('could not capture the lookup selection: ' + error);
@@ -1251,7 +1254,28 @@ ${constants}
     if (!doc.hasFocus() || document.activeElement !== frame) frame.focus({ preventScroll: true });
     if (!doc.hasFocus() || !lookupReadingFocus(doc)) lookupFocus = null;
   }
-  function restoreLookupSelection(resize) {
+  // Preserve the upper Browsing line whenever the selection still fits.
+  // If the shorter window would cut off a previously visible selection,
+  // settle on that range in the already displayed section instead (#757).
+  function keepLookupInView(anchor, contents, range) {
+    var stage = scroller();
+    var frame = contents.document.defaultView.frameElement;
+    if (!stage || !frame || !frame.isConnected || frame.contentDocument !== contents.document ||
+        !frame.getClientRects().length || window.getComputedStyle(frame).visibility !== 'visible') return;
+    var bounds = frame.getBoundingClientRect();
+    var viewport = stage.getBoundingClientRect();
+    var height = viewport.bottom - covered - viewport.top - barCovered;
+    var rect = range.getBoundingClientRect();
+    if (height <= 0 || bounds.top >= viewport.bottom || bounds.bottom <= viewport.top ||
+        rect.top < 0 || rect.bottom > bounds.height || !rect.height) return;
+    var start = contents.locationOf(anchor.cfi).top;
+    if (rect.top < start - 1 || rect.bottom > start + height + 1) {
+      anchor.cfi = lookupSelection.cfi;
+      // Leave a line above the first handle where the selected passage fits.
+      anchor.gap = Math.max(0, Math.min(height - rect.height, range.getClientRects()[0].height));
+    }
+  }
+  function restoreLookupSelection(resize, anchor) {
     if (!resize || lookupResize !== resize || !lookupEnabled || !lookupHeld || lookupSelection !== resize.selection) return;
     lookupResize = null;
     var saved = resize.selection;
@@ -1279,7 +1303,9 @@ ${constants}
         saved.backward ? range.startContainer : range.endContainer, saved.backward ? range.startOffset : range.endOffset
       );
       rememberEnds(range);
-      restoreLookupFocus(resize, selectionDoc, range);
+      if (anchor && resizeAnchor === anchor && saved.visible && resize.focus && lookupFocus === resize.focus &&
+          anchor.section === saved.section) keepLookupInView(anchor, contents, range);
+      return function () { restoreLookupFocus(resize, contents.document, range); };
     } catch (error) {
       report('could not restore the lookup selection: ' + error);
     }
@@ -1359,6 +1385,9 @@ ${constants}
     clearTimeout(selectionTimer);
     selectionTimer = setTimeout(finishSelection, 180);
   }
+  function lookupScrolled(stage) {
+    return stage && lookupTop !== null && Math.abs(stage.scrollTop - lookupTop) > DRAG_PX;
+  }
   function closeLookup(resumeFollow) {
     clearTimeout(selectionTimer);
     selectionPending = false;
@@ -1372,8 +1401,7 @@ ${constants}
     lookupHeld = false;
     // A previously paused reader can browse above the Drawer. Keep M available
     // on close. A resumed Reading releases Browsing with its first cue (#590).
-    var stage = scroller();
-    if (!resumeFollow && stage && lookupTop !== null && Math.abs(stage.scrollTop - lookupTop) > DRAG_PX) beforeLookupBrowsing = true;
+    if (!resumeFollow && (browsedDuringLookup || lookupScrolled(scroller()))) beforeLookupBrowsing = true;
     lookupTop = null;
     setBrowsing(beforeLookupBrowsing);
     lookupKeepBrowsing = beforeLookupBrowsing;
@@ -2284,6 +2312,7 @@ ${PARAGRAPH_SPACING_SOURCE}
      every finger down, the one landing included. Passive, like every touch
      listener here. */
   function forgetResizeAnchor() {
+    if (lookupHeld && lookupTop === null && scroller()) lookupTop = scroller().scrollTop;
     resizeAnchor = null;
   }
 
@@ -4039,12 +4068,15 @@ ${EPUB_GUARDS_SOURCE}
         var frame = contents.document.defaultView.frameElement;
         if (!frame) continue;
         var at = contents.locationOf(anchor.cfi);
-        move = frame.getBoundingClientRect().top + at.top - stage.getBoundingClientRect().top - barCovered;
+        move = frame.getBoundingClientRect().top + at.top - stage.getBoundingClientRect().top - barCovered - (anchor.gap || 0);
         break;
       }
     }
     var steady = move !== null && Math.abs(move) < 1 ? still + 1 : 0;
     if (move !== null && Math.abs(move) >= 1) nudge(move);
+    // Reflow changes the pixel offset of the same passage. A drag cancels
+    // the anchor, so only layout corrections update this baseline (#762).
+    if (anchor.lookup && lookupHeld && stage) lookupTop = stage.scrollTop;
     // Keep the target after settling. One native drag can resize again after
     // several quiet frames; raw viewport start now includes text UNDER the bar.
     // Recapturing it walks backwards. Only a new owner action releases it.
@@ -4054,6 +4086,18 @@ ${EPUB_GUARDS_SOURCE}
 
   function keepPlaceOnResize(manager) {
     if (!manager || manager.openreaderKeepsResizePlace) return;
+    // The window can grow before epub.js receives its debounced resize.
+    // Keep the old scroll range until we have mapped the upper line. Otherwise
+    // the browser clamps scrollTop near the end and we capture earlier text.
+    // Let the bar spacer move the text with it, without a second adjustment
+    // from the browser's own scroll anchoring (#753).
+    var style = manager.container && manager.container.style;
+    function keepHeight() {
+      if (style && manager._stageSize && manager._stageSize.height > 0)
+        style.maxHeight = manager._stageSize.height + 'px';
+    }
+    if (style) style.overflowAnchor = 'none';
+    keepHeight();
     var resize = manager.resize;
     manager.resize = function (width, height, target) {
       lookupResize = lookupHeld && lookupSelection ? { selection: lookupSelection, focus: lookupFocus } : null;
@@ -4067,7 +4111,7 @@ ${EPUB_GUARDS_SOURCE}
           // the first visible line instead, using epub.js's same mapping API
           // without currentLocation's layout side effect. A section ending
           // entirely under the bar is passed over for the next visible one.
-          if (barCovered > 0 && this.container) {
+          if (this.container) {
             var edge = this.container.getBoundingClientRect().top + barCovered;
             var contents = rendition.getContents();
             for (var i = 0; i < visible.length; i++) {
@@ -4078,10 +4122,17 @@ ${EPUB_GUARDS_SOURCE}
               var bounds = frame.getBoundingClientRect();
               if (bounds.bottom <= edge) continue;
               var from = Math.max(0, edge - bounds.top);
-              var mapped = this.mapping.page(content, content.cfiBase, from, from + 1);
-              if (!mapped.start) continue;
+              // Text mapping skips an illustration and returns the paragraph
+              // after it. Keep the picture under the visible edge instead (#763).
+              var doc = content.document;
+              var hit = doc.elementFromPoint && doc.elementFromPoint(bounds.width / 2, from + 1);
+              var picture = hit && hit.closest && hit.closest('img, svg');
+              var start = picture && content.cfiFromNode(picture);
+              if (!start && !barCovered) break;
+              if (!start) start = this.mapping.page(content, content.cfiBase, from, from + 1).start;
+              if (!start) continue;
               visible = visible.slice(i);
-              visible[0] = Object.assign({}, entry, { mapping: { start: mapped.start, end: entry.mapping.end } });
+              visible[0] = Object.assign({}, entry, { mapping: { start: start, end: entry.mapping.end } });
               break;
             }
           }
@@ -4095,7 +4146,13 @@ ${EPUB_GUARDS_SOURCE}
           report('could not capture the page before a resize: ' + error);
         }
       }
-      return resize.call(this, width, height, target);
+      if (lookupHeld && resizeAnchor && lookupScrolled(this.container)) browsedDuringLookup = true;
+      if (style) style.maxHeight = '';
+      try {
+        return resize.call(this, width, height, target);
+      } finally {
+        keepHeight();
+      }
     };
     manager.openreaderKeepsResizePlace = true;
   }
@@ -4135,7 +4192,10 @@ ${EPUB_GUARDS_SOURCE}
   var resizedPage = false;
   rendition.on('resized', function () {
     // Invalidate an older frame loop while retaining its text across the drag.
-    if (resizeAnchor) resizeAnchor = { cfi: resizeAnchor.cfi, section: resizeAnchor.section };
+    if (resizeAnchor) {
+      resizeAnchor = { cfi: resizeAnchor.cfi, section: resizeAnchor.section, lookup: lookupHeld };
+      if (lookupHeld) lookupTop = null;
+    }
     resizedPage = true;
     if (rendition.location && rendition.location.start) return;
     if (onScreen === null || displaying) return;
@@ -4166,9 +4226,10 @@ ${EPUB_GUARDS_SOURCE}
     var anchor = resizeAnchor;
     var selection = lookupResize;
     window.requestAnimationFrame(function () {
-      restoreLookupSelection(selection);
+      var focus = restoreLookupSelection(selection, anchor);
       if (anchor) restoreResizeAnchor(anchor, SETTLE_FRAMES, 0);
       else settle(SETTLE_FRAMES, 0);
+      if (focus) focus();
     });
   });
 
