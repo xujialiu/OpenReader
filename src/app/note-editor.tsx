@@ -2,6 +2,7 @@ import { BottomSheet, Group, Host, RNHostView } from '@expo/ui/swift-ui';
 import { interactiveDismissDisabled, presentationBackground, presentationDetents, presentationDragIndicator } from '@expo/ui/swift-ui/modifiers';
 import { useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, type TextInputInstance, useWindowDimensions, View } from 'react-native';
+import { revealNoteCaret } from '../../modules/open-reader-window';
 import { HIGHLIGHT_PALETTE, type SavedHighlight } from '../core/document/saved-highlight';
 import { INK } from './controls';
 import { DRAWER, useDrawerColours } from './drawer';
@@ -43,6 +44,9 @@ function NoteForm({ mark, onSave }: { mark: SavedHighlight; onSave(text: string,
   const [createdAt] = useState(() => mark.noteCreatedAt ?? Date.now());
   const text = useRef(mark.note ?? '');
   const field = useRef<TextInputInstance>(null);
+  const fieldSize = useRef<{ width: number; height: number } | null>(null);
+  const browsingDraft = useRef(false);
+  const selection = useRef<{ start: number; end: number } | null>(null);
   const finishing = useRef(false);
   const time = new Date(createdAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
   const done = () => {
@@ -70,7 +74,27 @@ function NoteForm({ mark, onSave }: { mark: SavedHighlight; onSave(text: string,
     <TextInput ref={field} accessibilityLabel="Note text" placeholder="Add a note..." placeholderTextColor={INK.searchPrompt}
       defaultValue={mark.note ?? ''} multiline autoFocus keyboardAppearance={scheme}
       style={[styles.input, short ? styles.shortInput : { minHeight: draft }]}
-      onChangeText={(value) => { text.current = value; }} onEndEditing={({ nativeEvent }) => {
+      onLayout={({ nativeEvent: { layout } }) => {
+        const previous = fieldSize.current;
+        fieldSize.current = layout;
+        if (previous && (previous.width !== layout.width || previous.height !== layout.height)
+            && !browsingDraft.current && field.current?.isFocused()) {
+          revealNoteCaret(field.current);
+        }
+      }}
+      onScroll={({ nativeEvent }) => {
+        // RN sets this to false for a user's drag or deceleration. Later
+        // programmatic scrolling during reflow must not take over that scroll.
+        if (nativeEvent.responderIgnoreScroll === false) browsingDraft.current = true;
+      }}
+      onFocus={() => { browsingDraft.current = false; }}
+      onSelectionChange={({ nativeEvent }) => {
+        const next = nativeEvent.selection;
+        if (next.start !== selection.current?.start || next.end !== selection.current?.end) browsingDraft.current = false;
+        selection.current = next;
+      }}
+      onChangeText={(value) => { text.current = value; browsingDraft.current = false; }}
+      onEndEditing={({ nativeEvent }) => {
         text.current = nativeEvent.text;
         if (finishing.current) {
           finishing.current = false;

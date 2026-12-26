@@ -13,6 +13,13 @@ public final class OpenReaderWindowModule: Module {
       ViewModifierRegistry.unregister("openReaderLandscapeDrawer")
     }
     Constant("isIOSAppOnMac") { ProcessInfo.processInfo.isiOSAppOnMac }
+    AsyncFunction("revealNoteCaret") { (tag: Int) in
+      MainActor.assumeIsolated {
+        if let host = self.appContext?.findView(withTag: tag, ofType: UIView.self) {
+          revealNoteCaret(in: host)
+        }
+      }
+    }.runOnQueue(.main)
     View(WindowTraitsView.self) {
       Events("onVerticalBarChange")
       Prop("watchPhoneEdge", false) { (view: WindowTraitsView, enabled: Bool) in

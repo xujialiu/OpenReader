@@ -4,6 +4,8 @@ import { expect, it, vi } from 'vitest';
 import { NoteEditor } from '../../src/app/note-editor';
 import type { SavedHighlight } from '../../src/core/document/saved-highlight';
 
+const reveal = vi.hoisted(() => vi.fn());
+vi.mock('../../modules/open-reader-window', () => ({ revealNoteCaret: reveal }));
 const windowSize = vi.hoisted(() => ({ width: 375, height: 667, fontScale: 1 }));
 vi.mock('react-native', () => ({
   StyleSheet: { create: (styles: unknown) => styles },
@@ -56,6 +58,51 @@ it.each([[1, 180], [3.571, 375]])('keeps room for the same Note field as its she
     expect(onSave).not.toHaveBeenCalled();
     await act(async () => tree.root.findByProps({ accessibilityLabel: 'Done' }).props.onPress());
     expect(onSave).toHaveBeenCalledExactlyOnceWith('A draft', 42);
+  } finally {
+    await act(async () => tree.unmount());
+  }
+});
+
+it('reveals the editing caret on a field resize and yields to manual scrolling (#755)', async () => {
+  const native = { isFocused: vi.fn(() => true), blur: vi.fn() };
+  let tree!: ReactTestRenderer;
+  const save = vi.fn(() => true);
+  await act(async () => {
+    tree = create(createElement(NoteEditor, { mark, onSave: save, onDismiss: vi.fn() }), {
+      createNodeMock: node => node.type === 'TextInput' ? native : null,
+    });
+  });
+  try {
+    const props = tree.root.findByProps({ accessibilityLabel: 'Note text' }).props;
+    const layout = (width: number, height: number) => props.onLayout?.({ nativeEvent: { layout: { width, height } } });
+    layout(370, 318);
+    expect(reveal).not.toHaveBeenCalled();
+    props.onChangeText('Cedar');
+    props.onSelectionChange?.({ nativeEvent: { selection: { start: 5, end: 5 } } });
+    layout(270, 162);
+    expect(reveal).toHaveBeenCalledExactlyOnceWith(native);
+    layout(270, 162);
+    expect(reveal).toHaveBeenCalledTimes(1);
+
+    props.onScroll({ nativeEvent: { responderIgnoreScroll: false } });
+    props.onScroll({ nativeEvent: { responderIgnoreScroll: true } });
+    props.onSelectionChange({ nativeEvent: { selection: { start: 5, end: 5 } } });
+    layout(370, 318);
+    expect(reveal).toHaveBeenCalledTimes(1);
+    props.onSelectionChange({ nativeEvent: { selection: { start: 2, end: 2 } } });
+    layout(270, 162);
+    expect(reveal).toHaveBeenCalledTimes(2);
+    props.onScroll({ nativeEvent: { responderIgnoreScroll: false } });
+    props.onChangeText('Cedar and Fern');
+    layout(370, 318);
+    expect(reveal).toHaveBeenCalledTimes(3);
+    native.isFocused.mockReturnValue(false);
+    layout(270, 162);
+    expect(reveal).toHaveBeenCalledTimes(3);
+    expect(save).not.toHaveBeenCalled();
+    expect(native.blur).not.toHaveBeenCalled();
+    await act(async () => tree.root.findByProps({ accessibilityLabel: 'Done' }).props.onPress());
+    expect(save).toHaveBeenCalledExactlyOnceWith('Cedar and Fern', 42);
   } finally {
     await act(async () => tree.unmount());
   }
