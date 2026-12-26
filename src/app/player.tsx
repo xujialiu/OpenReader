@@ -65,6 +65,7 @@ import { LAYOUT_WIDTH } from './layout-widths';
 import { LoadingSpinner } from './loading-spinner';
 import { CARD_PADDING, CARD_RADIUS_BOTTOM, CARD_RADIUS_TOP, cardWidth, ICON_TARGET, landscapePlayerLayout,
   PLAY_TARGET, playerBottomGap, playerLayout, TRANSPORT_END } from './player-layout';
+import { LANDSCAPE_BUTTON_HEIGHT } from './reader-landscape';
 import { READING_BUTTON_PLACE, ReadingButton } from './reading-button';
 import { type AppSettings, PROVIDER_LABELS } from './settings';
 import type { SleepChoice } from './sleep-timer';
@@ -346,11 +347,14 @@ export function Player({
     </Pressable>
   </View>;
 
+  // The full-height landscape page has no header reservation. A long
+  // message still needs to scroll clear of Back and More actions (#758).
+  const roomTop = phoneLandscape ? insets.top + LANDSCAPE_BUTTON_HEIGHT : barHeight;
   const panel = (
     // The room the open player may take, from the bottom of the navigation bar
     // to the bottom of the screen (#312); it sits at the bottom of it and grows
     // upwards. `box-none`, so the part it does not cover is still the page.
-    <View style={[styles.room, { top: barHeight, left, right }, button && styles.measuring]}
+    <View style={[styles.room, { top: roomTop, left, right }, button && styles.measuring]}
       pointerEvents={button ? 'none' : 'box-none'} accessibilityElementsHidden={!!button}
       importantForAccessibility={button ? 'no-hide-descendants' : 'auto'}>
     <View style={[styles.player, phoneLandscape && styles.landscapeCorners, { borderColor: borders.line, width: card, marginBottom: bottomGap }]}

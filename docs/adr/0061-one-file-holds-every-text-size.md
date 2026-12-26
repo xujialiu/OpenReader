@@ -183,6 +183,10 @@ The owner then chose no scrolling at all, rather than bouncing only past 75 %:
   Player is open, #67) to the bottom of the reader's box. It has `flexShrink: 1`
   and grows with its content up to that room; the part of the room it does not
   cover is still the page.
+- In ordinary iPhone landscape (#758), the Document uses the full height.
+  The Player room starts below the two floating Reader buttons, 48 points
+  below the safe top. This leaves the first line of a long message within
+  reach. The top reservation sent to the renderer remains zero.
 - Notes are the only scroll view, `alwaysBounceVertical={false}`, `flexGrow: 0`,
   `flexShrink: 1`: they give way first and scroll only when the room is full.
   The controls (`flexShrink: 0`) are never inside a scroll view.

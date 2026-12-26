@@ -39,6 +39,7 @@ import { DEBUG_MODE } from '../debug/mode';
 import { AppearanceSheet } from './appearance-sheet';
 import { HeaderButton, INK, LandscapeHeaderButton, Note } from './controls';
 import { ReaderActions } from './reader-actions';
+import { LANDSCAPE_BUTTON_HEIGHT } from './reader-landscape';
 import { ReaderTitle } from './reader-title';
 import { readerSlot, useHeldReading } from './reading-host';
 import { type ScreenProps, useShell } from './routes';
@@ -161,9 +162,8 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
   }, 'screen');
 
   // Keep short messages centered. Longer copy can scroll from below the
-  // header (two 44-point corner controls with 2 points above and below in
-  // landscape) to above the home indicator, without resizing the page.
-  const waitingTop = landscapeEdge ? insets.top + 48 : verticalBar ? titleHeight : shownBar;
+  // header to above the home indicator, without resizing the page.
+  const waitingTop = landscapeEdge ? insets.top + LANDSCAPE_BUTTON_HEIGHT : verticalBar ? titleHeight : shownBar;
   const waiting = !entry || !mine?.opened;
   return (
     <View style={[styles.screen, { paddingTop: insets.top }]}>

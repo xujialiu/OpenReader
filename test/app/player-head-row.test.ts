@@ -428,3 +428,22 @@ it('remeasures the open rows on a collapsed turn without covering the page or ex
     expect(p.props.onCollapsed).not.toHaveBeenCalled();
   } finally { await act(async () => p.view.unmount()); }
 });
+
+it('keeps scrolling messages below the floating landscape buttons while the page reserves zero (#758)', async () => {
+  const p = await player({ notes: [{ said: 'Only saved audio is available for this voice. Choose another voice to continue.', attention: true }] });
+  try {
+    for (const [width, height, left, right, top, barHeight, expected] of [
+      [402, 874, 0, 0, 62, 54, 54], [874, 402, 62, 0, 0, 0, 48],
+      [874, 402, 0, 62, 4, 0, 52], [402, 874, 0, 0, 62, 54, 54],
+    ]) {
+      Object.assign(dimensions, { width, height, fontScale: 3.571 });
+      Object.assign(insets, { top, left, right });
+      await act(async () => p.view.update(createElement(Player, { ...p.props, phoneLandscape: width > height, barHeight })));
+      const room = p.root.find(node => String(node.type) === 'View' && style(node).justifyContent === 'flex-end');
+      expect(style(room)).toMatchObject({ left, right, top: expected });
+      const notes = room.find(node => String(node.type) === 'ScrollView');
+      expect(style(notes).flexShrink).toBe(1);
+      expect(notes.findAll(node => String(node.type) === 'Pressable')).toHaveLength(0);
+    }
+  } finally { await act(async () => p.view.unmount()); }
+});
