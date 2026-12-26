@@ -34,8 +34,7 @@ function Template({ children }) {
   }));
 }
 
-async function check(browser, index, early, lower = false) {
-  const start = lower ? portrait : landscape;
+async function open(browser, start) {
   const page = await browser.newPage({ viewport: start, hasTouch: true, isMobile: true });
   await page.route('**/*', route => {
     const file = files[new URL(route.request().url()).pathname];
@@ -52,6 +51,11 @@ async function check(browser, index, early, lower = false) {
   await page.goto('https://reader.test');
   await page.waitForFunction(() => window.ready);
   await page.evaluate(highlighterSource());
+  return page;
+}
+
+async function check(browser, index, early, lower = false) {
+  const page = await open(browser, lower ? portrait : landscape);
   const send = message => page.evaluate(highlightCall(message));
   async function measure(bar, bottom) {
     await send({ kind: 'bar', coveredPx: bar, reservedPx: bar });
@@ -108,6 +112,44 @@ async function check(browser, index, early, lower = false) {
   return results;
 }
 
+// #764. Order two real async boundaries. The previous fill completes with
+// the replacement iframe loading, then resize removes that iframe.
+async function interruptedDisplay(browser) {
+  const page = await open(browser, landscape);
+  try {
+    await page.evaluate(() => {
+      const manager = rendition.manager;
+      const display = manager.display, load = manager.View.prototype.load;
+      let displays = 0, loads = 0;
+      window.turn = height => {
+        document.getElementById('viewer').style.height = height + 'px';
+        manager.resize();
+      };
+      manager.display = function (...args) {
+        const result = display.apply(this, args);
+        if (++displays !== 1) return result;
+        return result.then(() => new Promise(resolve => { window.finishFirst = resolve; }));
+      };
+      manager.View.prototype.load = function (...args) {
+        if (++loads !== 2) return load.apply(this, args);
+        return new Promise(resolve => { window.finishSecond = resolve; }).then(() => load.apply(this, args));
+      };
+      window.turn(340);
+    });
+    await page.waitForFunction(() => !!window.finishFirst);
+    await page.evaluate(() => window.turn(402));
+    await page.waitForFunction(() => !!window.finishSecond);
+    await page.evaluate(() => window.finishFirst());
+    // The previous completion has returned to Rendition before this task.
+    await page.evaluate(() => { window.turn(340); window.finishSecond(); });
+    await page.waitForFunction(() => {
+      const frame = document.querySelector('iframe');
+      return frame?.clientWidth === 812 && frame.contentDocument.getElementById('p24') &&
+        !rendition.q.running && !rendition.q.length();
+    }, null, { timeout: 5000 });
+  } finally { await page.close(); }
+}
+
 async function run() {
   renderToString(createElement(Template, null, html => {
     files['/'] = ['text/html', html];
@@ -116,6 +158,7 @@ async function run() {
   const engine = process.argv[2] || 'webkit';
   const browser = await playwright[engine].launch(engine === 'chromium' ? { channel: 'chrome' } : {});
   try {
+    await interruptedDisplay(browser);
     const results = [];
     for (const index of [24, 55]) {
       for (const early of [true, false]) results.push(...await check(browser, index, early));

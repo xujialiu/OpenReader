@@ -262,7 +262,7 @@ index 86d814d..40c38c3 100644
    const goPrevious = (0, _react.useCallback)(options => {
      webViewInjectFunctions.injectJavaScript(book, `
 diff --git a/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js b/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js
-index 89aee23..8656939 100644
+index 89aee23..b622981 100644
 --- a/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js
 +++ b/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js
 @@ -1077,7 +1077,16 @@ var _default = exports.default = `
@@ -283,7 +283,17 @@ index 89aee23..8656939 100644
                  : "text" === t.type
                    ? e.push("text()[" + i + "]")
                    : e.push("*[" + i + "]");
-@@ -5194,13 +5203,13 @@ var _default = exports.default = `
+@@ -4925,7 +4934,8 @@ var _default = exports.default = `
+                 ? (this.manager.display(e, t).then(
+                     () => {
+                       i.resolve(e),
+-                        (this.displaying = void 0),
++                        // A later display may already own the queue during a resize (#764).
++                        this.displaying === i && (this.displaying = void 0),
+                         this.emit(l.c.RENDITION.DISPLAYED, e),
+                         this.reportLocation();
+                     },
+@@ -5194,13 +5204,13 @@ var _default = exports.default = `
                (t.content.offsetHeight -
                  (parseFloat(e.paddingTop) + parseFloat(e.paddingBottom))),
              n = parseFloat(e.paddingLeft) + parseFloat(e.paddingRight);
@@ -301,7 +311,7 @@ index 89aee23..8656939 100644
                  "max-height": i + "px!important",
                  "object-fit": "contain",
                  "page-break-inside": "avoid",
-@@ -5208,10 +5217,7 @@ var _default = exports.default = `
+@@ -5208,10 +5218,7 @@ var _default = exports.default = `
                  "box-sizing": "border-box",
                },
                svg: {
@@ -313,7 +323,7 @@ index 89aee23..8656939 100644
                  "max-height": i + "px!important",
                  "page-break-inside": "avoid",
                  "break-inside": "avoid",
-@@ -9258,12 +9264,14 @@ var _default = exports.default = `
+@@ -9258,12 +9265,14 @@ var _default = exports.default = `
                    )),
                    t.href &&
                      ((t.url = e(t.href, !0)), (t.canonical = i(t.href))),
@@ -329,7 +339,7 @@ index 89aee23..8656939 100644
                    "yes" === t.linear
                      ? ((t.prev = function () {
                          let e = t.index;
-@@ -9304,17 +9312,20 @@ var _default = exports.default = `
+@@ -9304,17 +9313,20 @@ var _default = exports.default = `
                    ? (e = this.spineById[t.substring(1)])
                    : "string" == typeof t &&
                      ((t = t.split("#")[0]),
@@ -354,7 +364,7 @@ index 89aee23..8656939 100644
                (this.spineByHref[t.href] = e),
                (this.spineById[t.idref] = e),
                e
-@@ -9985,6 +9996,17 @@ var _default = exports.default = `
+@@ -9985,6 +9997,17 @@ var _default = exports.default = `
              }
              return i;
            }
@@ -372,7 +382,7 @@ index 89aee23..8656939 100644
            navItem(t, e) {
              let i = t.getAttribute("id") || void 0,
                n =
-@@ -9992,9 +10014,10 @@ var _default = exports.default = `
+@@ -9992,9 +10015,10 @@ var _default = exports.default = `
                  Object(s.filterChildren)(t, "span", !0);
              if (!n) return;
              const r = n.getAttribute("href") || "";
@@ -385,7 +395,7 @@ index 89aee23..8656939 100644
                h = [],
                l = Object(s.filterChildren)(t, "ol", !0);
              return (
-@@ -10028,17 +10051,22 @@ var _default = exports.default = `
+@@ -10028,17 +10052,22 @@ var _default = exports.default = `
              };
            }
            parseNcx(t) {
@@ -419,7 +429,7 @@ index 89aee23..8656939 100644
            }
            ncxItem(t) {
              var e,
-@@ -10962,6 +10990,8 @@ var _default = exports.default = `
+@@ -10962,6 +10991,8 @@ var _default = exports.default = `
              t &&
                this.open(t, this.settings.openAs).catch((e) => {
                  var i = new Error("Cannot load book at " + t);
@@ -851,7 +861,7 @@ index 1d2825a..735a0b2 100644
    const goPrevious = useCallback(options => {
      webViewInjectFunctions.injectJavaScript(book, `
 diff --git a/node_modules/@epubjs-react-native/core/lib/module/epubjs.js b/node_modules/@epubjs-react-native/core/lib/module/epubjs.js
-index f6b746d..13cba16 100644
+index f6b746d..16ebed5 100644
 --- a/node_modules/@epubjs-react-native/core/lib/module/epubjs.js
 +++ b/node_modules/@epubjs-react-native/core/lib/module/epubjs.js
 @@ -1071,7 +1071,16 @@ export default `
@@ -872,7 +882,17 @@ index f6b746d..13cba16 100644
                  : "text" === t.type
                    ? e.push("text()[" + i + "]")
                    : e.push("*[" + i + "]");
-@@ -5188,13 +5197,13 @@ export default `
+@@ -4919,7 +4928,8 @@ export default `
+                 ? (this.manager.display(e, t).then(
+                     () => {
+                       i.resolve(e),
+-                        (this.displaying = void 0),
++                        // A later display may already own the queue during a resize (#764).
++                        this.displaying === i && (this.displaying = void 0),
+                         this.emit(l.c.RENDITION.DISPLAYED, e),
+                         this.reportLocation();
+                     },
+@@ -5188,13 +5198,13 @@ export default `
                (t.content.offsetHeight -
                  (parseFloat(e.paddingTop) + parseFloat(e.paddingBottom))),
              n = parseFloat(e.paddingLeft) + parseFloat(e.paddingRight);
@@ -890,7 +910,7 @@ index f6b746d..13cba16 100644
                  "max-height": i + "px!important",
                  "object-fit": "contain",
                  "page-break-inside": "avoid",
-@@ -5202,10 +5211,7 @@ export default `
+@@ -5202,10 +5212,7 @@ export default `
                  "box-sizing": "border-box",
                },
                svg: {
@@ -902,7 +922,7 @@ index f6b746d..13cba16 100644
                  "max-height": i + "px!important",
                  "page-break-inside": "avoid",
                  "break-inside": "avoid",
-@@ -9252,12 +9258,14 @@ export default `
+@@ -9252,12 +9259,14 @@ export default `
                    )),
                    t.href &&
                      ((t.url = e(t.href, !0)), (t.canonical = i(t.href))),
@@ -918,7 +938,7 @@ index f6b746d..13cba16 100644
                    "yes" === t.linear
                      ? ((t.prev = function () {
                          let e = t.index;
-@@ -9298,17 +9306,20 @@ export default `
+@@ -9298,17 +9307,20 @@ export default `
                    ? (e = this.spineById[t.substring(1)])
                    : "string" == typeof t &&
                      ((t = t.split("#")[0]),
@@ -943,7 +963,7 @@ index f6b746d..13cba16 100644
                (this.spineByHref[t.href] = e),
                (this.spineById[t.idref] = e),
                e
-@@ -9979,6 +9990,17 @@ export default `
+@@ -9979,6 +9991,17 @@ export default `
              }
              return i;
            }
@@ -961,7 +981,7 @@ index f6b746d..13cba16 100644
            navItem(t, e) {
              let i = t.getAttribute("id") || void 0,
                n =
-@@ -9986,9 +10008,10 @@ export default `
+@@ -9986,9 +10009,10 @@ export default `
                  Object(s.filterChildren)(t, "span", !0);
              if (!n) return;
              const r = n.getAttribute("href") || "";
@@ -974,7 +994,7 @@ index f6b746d..13cba16 100644
                h = [],
                l = Object(s.filterChildren)(t, "ol", !0);
              return (
-@@ -10022,17 +10045,22 @@ export default `
+@@ -10022,17 +10046,22 @@ export default `
              };
            }
            parseNcx(t) {
@@ -1008,7 +1028,7 @@ index f6b746d..13cba16 100644
            }
            ncxItem(t) {
              var e,
-@@ -10956,6 +10984,8 @@ export default `
+@@ -10956,6 +10985,8 @@ export default `
              t &&
                this.open(t, this.settings.openAs).catch((e) => {
                  var i = new Error("Cannot load book at " + t);
