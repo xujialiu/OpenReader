@@ -118,6 +118,7 @@ vi.mock('../../src/app/body-text-sizes', () => ({ readBodyTextSize: () => null, 
 vi.mock('../../src/translation/services', () => ({ lookup: async () => { throw new Error('not in this test'); } }));
 vi.mock('../../src/translation/pronunciation-audio', () => ({ playPronunciation: async () => {} }));
 // The view's children.
+vi.mock('../../src/app/pdf-view', () => ({ default: (props: { id: DocumentId }) => createElement('PdfPage', props) }));
 vi.mock('../../src/app/contents-sheet', () => ({ ContentsSheet: () => null }));
 vi.mock('../../src/app/voice-sheet', () => ({ VoiceSheet: () => null }));
 vi.mock('../../src/app/saved-highlights', () => ({ SavedHighlights: ({ renderLookup }: { renderLookup(): unknown }) => renderLookup() }));
@@ -452,4 +453,22 @@ describe('the Tap Lock is not a setting (#336)', () => {
   it('has no place in the settings, so nothing carries it to the next launch', () => {
     expect(Object.keys(DEFAULT_SETTINGS)).not.toContain('tapLock');
   });
+});
+
+it('commits the first PDF page as soon as the module and the viewport are ready (#765)', async () => {
+  const epub = ENTRIES[0];
+  ENTRIES[0] = { ...epub, format: 'pdf' };
+  let tree: ReactTestRenderer | undefined;
+  try {
+    tree = await mountReader();
+    await act(async () => { await vi.dynamicImportSettled(); });
+    const viewport = tree.root.find(node => String(node.type) === 'View' && typeof node.props.onLayout === 'function');
+    // Inspect this commit. Flushing later retries would hide the first-open wait.
+    act(() => viewport.props.onLayout({ nativeEvent: { layout: { width: 402, height: 812 } } }));
+    expect(tree.root.findAll(node => String(node.type) === 'PdfPage').map(node => node.props.id)).toEqual([DOCUMENT]);
+    expect(world.rendererMounts).toBe(0);
+  } finally {
+    await act(async () => { tree?.unmount(); });
+    ENTRIES[0] = epub;
+  }
 });
