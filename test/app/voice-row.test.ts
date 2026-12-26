@@ -15,7 +15,7 @@ import type { ProviderId, VoiceInfo } from '../../src/core/providers/types';
  */
 vi.mock('../../src/app/drawer', () => ({
   Drawer: ({ visible, children }: { visible: boolean; children: ReactNode }) => (visible ? children : null),
-  DrawerFooter: 'DrawerFooter', DrawerMenuRow: 'DrawerMenuRow',
+  DrawerScroll: 'ScrollView', DrawerFooter: 'DrawerFooter', DrawerMenuRow: 'DrawerMenuRow',
 }));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -142,4 +142,13 @@ it('retains built-in and saved Models when discovery fails in the drawer (#587)'
   expect(rows(tree).Model.chosen).toBe('unlisted');
   expect(tree.root.find((node) => String(node.type) === 'DrawerFooter').props.children).toContain('Reopen Voice');
   await act(async () => tree.unmount());
+});
+
+it('keeps Voice reachable by scrolling beyond Provider and Model in a short Drawer (#752)', async () => {
+  const tree = await open();
+  try {
+    const scroll = tree.root.find(node => String(node.type) === 'ScrollView');
+    expect(scroll.findAll(node => String(node.type) === 'DrawerMenuRow').map(node => node.props.label))
+      .toEqual(['Provider', 'Model', 'Language', 'Voice']);
+  } finally { await act(async () => tree.unmount()); }
 });

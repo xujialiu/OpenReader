@@ -42,7 +42,7 @@ vi.mock('../../src/core/providers/factory', () => ({
 }));
 vi.mock('../../src/app/drawer', () => ({
   Drawer: ({ visible, children }: { visible: boolean; children: ReactNode }) => (visible ? children : null),
-  DrawerFooter: 'DrawerFooter', DrawerMenuRow: 'DrawerMenuRow',
+  DrawerScroll: 'ScrollView', DrawerFooter: 'DrawerFooter', DrawerMenuRow: 'DrawerMenuRow',
 }));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 

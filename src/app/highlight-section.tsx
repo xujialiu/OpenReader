@@ -24,16 +24,19 @@ export function HighlightPage({ appearance, onChange }: { appearance: Appearance
   const page = HIGHLIGHT_PAGE[colours.scheme];
   const highlight = appearance.highlight;
   const [target, setTarget] = useState<keyof HighlightColours>('sentence');
-  const [width, setWidth] = useState(0);
+  const [{ width, height }, setSize] = useState({ width: 0, height: 0 });
+  // At a landscape opening the stacked controls can occupy the entire
+  // viewport. Share one line when there is room for both the sample and picker.
+  const wide = width >= 560 && height < 4 * DRAWER.row.rowHeight * Math.max(1, fontScale);
   const fontFamily = READING_FONTS.find((font) => font.id === appearance.font)?.preview ?? undefined;
   // Shorten the words, never the font: retain an unmarked sentence, a marked
   // sentence and a word inside it, even at accessibility text sizes.
-  const short = fontScale > 1.5 || (width > 0 && width < 340);
+  const short = wide || fontScale > 1.5 || (width > 0 && width < 340);
   const sample = short ? { read: 'Go. ', sentence: 'We ', word: 'run' }
     : { read: 'Rain fell. ', sentence: 'Birds ', word: 'sang' };
-  return <View style={styles.page} testID="highlight-page" onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
-    <View style={styles.pinned}>
-      <View style={[styles.sample, { backgroundColor: page.page }]}>
+  return <View style={styles.page} testID="highlight-page" onLayout={(event) => setSize(event.nativeEvent.layout)}>
+    <View style={[styles.pinned, wide && styles.across]}>
+      <View style={[styles.sample, wide && styles.share, { backgroundColor: page.page }]}>
         <Text testID="highlight-preview" numberOfLines={1} style={[styles.sampleText, { color: page.text, fontFamily }]}>
           {sample.read}<Text style={{ backgroundColor: sentencePaint(page.page, highlight) }}>
             {sample.sentence}<Text style={{ backgroundColor: wordPaint(page.page, highlight) }}>{sample.word}</Text>.
@@ -42,7 +45,7 @@ export function HighlightPage({ appearance, onChange }: { appearance: Appearance
       </View>
       <PresetTiles highlight={highlight} page={page} fontFamily={fontFamily}
         onChoose={(preset) => onChange((previous) => ({ ...previous, highlight: preset }))} />
-      <Host matchContents={{ vertical: true }} colorScheme={colours.scheme} style={styles.modes}>
+      <Host matchContents={{ vertical: true }} colorScheme={colours.scheme} style={[styles.modes, wide && styles.share]}>
         <Picker label="Highlight" selection={target} onSelectionChange={(next) => {
           if (next === 'sentence' || next === 'word') setTarget(next);
         }} modifiers={[pickerStyle('segmented')]}>
@@ -99,11 +102,13 @@ function PresetTiles({ highlight, page, fontFamily, onChoose }: {
 const styles = StyleSheet.create({
   page: { flex: 1 },
   pinned: { paddingLeft: DRAWER.row.textInset, paddingRight: DRAWER.row.inset, paddingBottom: 8, gap: 10 },
+  across: { flexDirection: 'row', alignItems: 'center' },
+  share: { flex: 1 },
   sample: { borderCurve: 'continuous', borderRadius: 10, paddingHorizontal: 14, paddingVertical: 10 },
   sampleText: { ...TEXT.body },
   modes: { alignSelf: 'stretch' },
   tiles: { flexDirection: 'row', gap: TILE.gap - 2 * (TILE.ring + TILE.ringGap), marginLeft: -(TILE.ring + TILE.ringGap) },
   ring: { borderCurve: 'continuous', borderRadius: TILE.radius + TILE.ring + TILE.ringGap, borderWidth: TILE.ring, padding: TILE.ringGap },
-  tile: { alignItems: 'center', borderCurve: 'continuous', borderRadius: TILE.radius, width: TILE.width, minHeight: TILE.height, justifyContent: 'center' },
+  tile: { alignItems: 'center', borderCurve: 'continuous', borderRadius: TILE.radius, minWidth: TILE.width, minHeight: TILE.height, justifyContent: 'center' },
   tileText: { ...TEXT.body },
 });

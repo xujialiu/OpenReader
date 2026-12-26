@@ -24,7 +24,7 @@ const hosts = vi.hoisted(() => async (...names: string[]) => {
   const { createElement } = await import('react');
   return Object.fromEntries(names.map((name) => [name, ({ children, ...props }: Record<string, unknown> & { children?: ReactNode }) => createElement(name, props, children)]));
 });
-vi.mock('react-native', async () => ({ ...await hosts('View', 'Text', 'Pressable', 'ActivityIndicator'),
+vi.mock('react-native', async () => ({ ...await hosts('View', 'Text', 'Pressable', 'ActivityIndicator', 'ScrollView'),
   Animated: { Value: class { interpolate() { return '0deg'; } }, View: 'AnimatedView' },
   StyleSheet: { create: (styles: unknown) => styles }, Alert: { alert: mock.alert },
 }));
@@ -35,8 +35,8 @@ vi.mock('../../src/app/drawer', async () => ({
   DrawerRow: ({ children, accessory, ...props }: { children: ReactNode; accessory?: ReactNode }) =>
     createElement('DrawerRow', props, children, accessory),
   DRAWER: { row: {} },
-  DrawerList: ({ data, renderItem }: { data: Chapter[]; renderItem(row: { item: Chapter }): ReactNode }) =>
-    data.map((item) => createElement('Chapter', { key: item.id, id: item.id }, renderItem({ item }))),
+  DrawerList: ({ data, renderItem, ListHeaderComponent }: { data: Chapter[]; renderItem(row: { item: Chapter }): ReactNode; ListHeaderComponent?: ReactNode }) =>
+    createElement('List', null, ListHeaderComponent, data.map((item) => createElement('Chapter', { key: item.id, id: item.id }, renderItem({ item })))),
 }));
 vi.mock('react-native-svg', () => ({ default: 'Svg', Circle: 'Circle', Rect: 'Rect', Path: 'Path' }));
 vi.mock('../../src/app/icon', () => hosts('Icon'));
@@ -434,4 +434,56 @@ it('Switch voice lists the saved Voices by name in the Voice menu\'s order, chec
     mock.saved = null;
     await act(async () => view.unmount());
   }
+});
+
+it('scrolls details with the same chapter list when Manage runs out of height (#752)', async () => {
+  mock.chapters = [{ id: '1', title: 'Chapter', parent: null, depth: 0, texts: ['chapter'], section: 0 }];
+  mock.progress.set('1', { count: 1, complete: true });
+  let tree!: ReactTestRenderer;
+  try {
+    await act(async () => {
+      tree = create(createElement(DownloadContent, {
+        document: 'book', title: 'Book', voice: { provider: 'fish', voice: 'v', label: 'Voice' },
+        place: null, manage: true, onManage: vi.fn(), onSelectAll: vi.fn(),
+      }));
+    });
+    const list = () => tree.root.find(node => node.props.openAt !== undefined);
+    const original = list();
+    const page = tree.root.findAll(node => String(node.type) === 'View')[0];
+    const chapter = () => tree.root.findByProps({ id: '1' }).findByProps({ accessibilityRole: 'checkbox' });
+    await act(async () => chapter().props.onPress());
+    const rows = tree.root.findAll(node => String(node.type) === 'View' && !!node.props.onLayout);
+    await act(async () => {
+      rows[1].props.onLayout({ nativeEvent: { layout: { height: 68 } } });
+      rows[2].props.onLayout({ nativeEvent: { layout: { height: 52 } } });
+    });
+    for (const height of [320, 105, 70, 320]) {
+      await act(async () => page.props.onLayout({ nativeEvent: { layout: { height } } }));
+      const deletes = list().findAll(node => String(node.type) === 'DrawerRowText' && node.props.children === 'Delete all audio');
+      expect(deletes).toHaveLength(height < 68 + 52 + 52 ? 1 : 0);
+      expect(tree.root.findAll(node => String(node.type) === 'DrawerRowText' && node.props.children === 'Delete all audio')).toHaveLength(1);
+      expect(list()).toBe(original);
+      expect(chapter().props.accessibilityState.checked).toBe(true);
+    }
+  } finally {
+    if (tree) await act(async () => tree.unmount());
+    mock.chapters = [];
+    mock.progress.clear();
+  }
+});
+
+it('allows Manage downloads to wrap below the count in a narrow window (#752)', async () => {
+  let tree!: ReactTestRenderer;
+  try {
+    await act(async () => {
+      tree = create(createElement(DownloadContent, {
+        document: 'book', title: 'Book', voice: { provider: 'fish', voice: 'v', label: 'Voice' },
+        place: null, manage: false, onManage: vi.fn(), onSelectAll: vi.fn(),
+      }));
+    });
+    const link = tree.root.find(node => String(node.type) === 'Pressable' &&
+      node.findAll(child => String(child.type) === 'Text' && child.props.children === 'Manage downloads').length > 0);
+    expect(link.props.style.maxWidth).toBe('100%');
+    expect(link.parent!.parent!.props.style.flexWrap).toBe('wrap');
+  } finally { if (tree) await act(async () => tree.unmount()); }
 });

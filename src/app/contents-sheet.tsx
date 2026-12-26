@@ -45,14 +45,14 @@
  */
 
 import { useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { PdfSource } from '../core/document/pdf';
 import { TEXT, TEXT_EMPHASIZED } from './text-styles';
 
 import { currentRow, type Contents, type ContentsRow, type ReadingSpineItem } from '../core/document/contents';
 
 import { INK, useAccent } from './controls';
-import { Drawer, DrawerFooter, DrawerList, DrawerRow, DrawerRowText } from './drawer';
+import { Drawer, DrawerFooter, DrawerList, DrawerRow, DrawerRowText, DrawerScroll } from './drawer';
 import { Icon } from './icon';
 
 export interface ContentsSheetProps {
@@ -112,13 +112,13 @@ export function ContentsSheet({ visible, onClose, contents, spineKnown, place, o
 
   return (
     <Drawer visible={visible} title="Contents" onClose={onClose}>
-
+      <View style={pageStyles.body}>
         {visible && pdf ? <PdfPageInput {...pdf} jump={page => { onGo(0, 'p' + page); onClose(); }} /> : null}
         {contents.rows.length === 0 ? pdf ? null : (
-          <DrawerFooter>
+          <DrawerScroll><DrawerFooter>
             This book has no contents of its own. That is ordinary rather than a fault — some EPUBs carry none — and
             nothing else stops working: tapping a sentence still reads from there.
-          </DrawerFooter>
+          </DrawerFooter></DrawerScroll>
         ) : (
           // openAt is read on mount. The live page can refine the opening row after the first render.
           <DrawerList key={here?.row ?? 'top'} data={contents.rows} openAt={here?.row ?? null} ends={!footer} extraData={downloaded}
@@ -130,15 +130,20 @@ export function ContentsSheet({ visible, onClose, contents, spineKnown, place, o
             )} />
         )}
 
-        {unfollowable ? (
-          <DrawerFooter attention>
-            {!spineKnown
-              ? 'The list of this book’s own files has not arrived yet, so no row can be opened. It arrives as the document installs.'
-              : 'None of these rows could be matched to a page in this book. The list can be read but not followed.'}
-          </DrawerFooter>
-        ) : null}
+        {/* Keep the explanation in view, but leave the list at least half
+            the available space even when a large font wraps the message. */}
+        {footer ? <ScrollView style={pageStyles.explanation}>
+          {unfollowable ? (
+            <DrawerFooter attention>
+              {!spineKnown
+                ? 'The list of this book’s own files has not arrived yet, so no row can be opened. It arrives as the document installs.'
+                : 'None of these rows could be matched to a page in this book. The list can be read but not followed.'}
+            </DrawerFooter>
+          ) : null}
 
-        {here && here.precision !== 'exact' ? <DrawerFooter>{precisionLine(here.precision)}</DrawerFooter> : null}
+          {here && here.precision !== 'exact' ? <DrawerFooter>{precisionLine(here.precision)}</DrawerFooter> : null}
+        </ScrollView> : null}
+      </View>
     </Drawer>
   );
 }
@@ -214,6 +219,8 @@ function PdfPageInput({ page, source, jump }: { page: number; source: PdfSource;
 }
 
 const pageStyles = StyleSheet.create({
+  body: { flex: 1 },
+  explanation: { flexGrow: 0, flexShrink: 0, maxHeight: '50%' },
   row: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 20, paddingVertical: 12 },
   label: { ...TEXT.body, color: INK.text },
   count: { ...TEXT.body, color: INK.quiet, flex: 1 },

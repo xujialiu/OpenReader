@@ -100,6 +100,7 @@ import { Icon, type IconName } from './icon';
 import { PhoneLandscape } from './reader-landscape';
 import { LAYOUT_WIDTH } from './layout-widths';
 import { LoadingSpinner } from './loading-spinner';
+import { CompactSelection } from './selection-button';
 import { useShell } from './routes';
 import { TEXT } from './text-styles';
 
@@ -305,6 +306,12 @@ export function Drawer({ visible, title, heading, onClose, onDismiss, onScreenCh
     : { height: drawerDetentHeight(settings.drawerHeight, { width: window.width, height: window.height, bottomInset: insets.bottom }) };
   const turn = useDrawerTurn(visible, onClose);
   const [expanded, setExpanded] = useState(false);
+  // Two menu rows, a selection action and the header need more than the
+  // entire opening height on a sideways phone. Measure the actual sheet so
+  // expanding it restores the normal spacing without changing its detents.
+  const [sheetHeight, setSheetHeight] = useState(Infinity);
+  const compact = !!selectionFooter && sheetHeight < 2 * DRAWER.header.top + DRAWER.header.height
+    + DRAWER.header.gap + 3 * DRAWER.row.rowHeight * Math.max(1, window.fontScale);
   // Frame the header capsule and the selection button with the same space at the Drawer edges.
   const bottom = selectionFooter ? DRAWER.header.top : insets.bottom + DRAWER.bottom;
   return (
@@ -339,11 +346,14 @@ export function Drawer({ visible, title, heading, onClose, onDismiss, onScreenCh
           ...(tablet ? [interactiveDismissDisabled(expanded)] : []),
         ]}>
           <RNHostView>
-            <View style={[styles.body, { paddingBottom: bottom }]} onAccessibilityEscape={onClose}>
-              <DrawerBottom value={bottom}>
-                <DrawerTitle title={title} heading={heading} onBack={onBack} backLabel={backLabel} leadingAction={leadingAction} action={action} titleLeft={!!titleLeft} />
-                {children}
-              </DrawerBottom>
+            <View style={[styles.body, { paddingBottom: bottom }]} onAccessibilityEscape={onClose}
+              onLayout={event => setSheetHeight(event.nativeEvent.layout.height)}>
+              <CompactSelection value={compact}>
+                <DrawerBottom value={bottom}>
+                  <DrawerTitle title={title} heading={heading} onBack={onBack} backLabel={backLabel} leadingAction={leadingAction} action={action} titleLeft={!!titleLeft} />
+                  {children}
+                </DrawerBottom>
+              </CompactSelection>
             </View>
           </RNHostView>
         </Group>
@@ -357,6 +367,7 @@ function DrawerTitle({ title, heading, onBack, backLabel, leadingAction, action,
   const [actionWidth, setActionWidth] = useState(0);
   const [leadingWidth, setLeadingWidth] = useState(0);
   const { fontScale } = useWindowDimensions();
+  const compact = useContext(CompactSelection);
   if (titleLeft && action) {
     return (
       <View style={styles.header}>
@@ -373,7 +384,7 @@ function DrawerTitle({ title, heading, onBack, backLabel, leadingAction, action,
     : onBack && <RoundButton icon="previous" label={backLabel ?? `Back from ${title}`} onPress={onBack} drawn={DRAWER.button.back} />;
   const clear = Math.max(right ? actionWidth : 0, leadingAction ? leadingWidth : 0, DRAWER.button.size);
   return (
-    <View style={styles.header}>
+    <View style={[styles.header, compact && { marginBottom: 0 }]}>
       {/* The title sets the row height, including wrapped accessibility text. */}
       <View style={[styles.titleCentred, { marginHorizontal: clear }]}>
         {heading ?? <Text style={[styles.title, styles.titleCentredText]} accessibilityRole="header" numberOfLines={fontScale > 1.5 ? 2 : 1}>{title}</Text>}
