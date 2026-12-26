@@ -4,6 +4,7 @@ import { readLocator, type DocumentId, type ReadingPosition } from '../core/docu
 import type { ArchiveBytes } from '../core/document/zip';
 import { indexReadingText, readingPercentage, type SectionLength } from '../renderer/reading-progress';
 import { documentFile } from './library';
+import { knownPdfPercentage } from './pdf-progress-cache';
 
 async function withBook<T>(id: DocumentId, read: (archive: ArchiveBytes) => Promise<T>): Promise<T> {
   const file = documentFile(id, 'epub');
@@ -53,20 +54,25 @@ function indexFor(id: DocumentId) {
   return pending;
 }
 
-export function useReadingPercentage(id: DocumentId, position: ReadingPosition | null) {
+export function useReadingPercentage(id: DocumentId, position: ReadingPosition | null, focused = true) {
+  const pdf = position && readLocator(position.locator, 'pdf') !== null ? position : null;
+  const known = pdf && knownPdfPercentage(id, pdf);
+  const measure = !pdf || (focused && known === null);
   const [found, setFound] = useState<{ id: DocumentId; position: ReadingPosition; percent: number | null } | null>(null);
   useEffect(() => {
-    if (!position) return;
+    if (!position || !measure) return;
     let current = true;
     let controller: AbortController | undefined;
     const timer = setTimeout(async () => {
       try {
         let percent: number | null;
-        if (readLocator(position.locator, 'pdf') !== null) {
+        if (pdf) {
           const { pdfProgress } = await import('./pdf');
           if (!current) return;
           controller = new AbortController();
-          percent = await pdfProgress(id, position, controller.signal);
+          percent = await pdfProgress(id, pdf, controller.signal);
+          // An invalidated row must not redraw from a later import of the same PDF.
+          if (percent === null) return;
         } else {
           const sections = await indexFor(id);
           if (!current) return;
@@ -74,10 +80,11 @@ export function useReadingPercentage(id: DocumentId, position: ReadingPosition |
         }
         if (current) setFound({ id, position, percent });
       } catch {
-        if (current) setFound({ id, position, percent: null });
+        if (current && !pdf) setFound({ id, position, percent: null });
       }
     }, 0);
     return () => { current = false; controller?.abort(); clearTimeout(timer); };
-  }, [id, position]);
+  }, [id, position, pdf, measure]);
+  if (pdf) return known;
   return found?.id === id && found.position === position ? found.percent : null;
 }

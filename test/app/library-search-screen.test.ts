@@ -3,6 +3,11 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { reportCover, scanCover, slideCover } from './cover-files';
 import { Alert } from 'react-native';
+import { File } from 'expo-file-system';
+import { utf8, zip } from '../core/document/zip-fixture';
+import { sdtFixture } from './pdf-sdt-fixture';
+import * as progress from '../../src/app/document-progress';
+import { forgetPdf } from '../../src/app/pdf';
 import { removeDownloads, requestInventory } from '../../src/offline/runtime';
 import { discardEpubPublication } from '../../src/app/epub-publication';
 import { AccentContext, DocumentRow, SchemeContext } from '../../src/app/controls';
@@ -15,7 +20,7 @@ import type { FolderTree } from '../../src/core/folders';
 
 const shell = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
 const playback = vi.hoisted(() => ({ report: null as null | ((playing: boolean, buffering: boolean) => void) }));
-const readingProgress = vi.hoisted(() => ({ value: null as number | null }));
+const pdf = vi.hoisted(() => ({ extractCached: vi.fn(), readSdt: vi.fn() }));
 const disk = vi.hoisted(() => ({ files: new Map<string, string>(), folders: new Set<string>(), cover: vi.fn() }));
 const files = vi.hoisted(() => ({ forgetExtraction: vi.fn(), remove: vi.fn(), documentFile: vi.fn((id: string) => ({ exists: true, uri: 'file:///' + id })) }));
 const sweeping = vi.hoisted(() => ({ enabled: false, refuse: false }));
@@ -45,10 +50,9 @@ vi.mock('../../src/app/controls', async importOriginal => ({
   ...await importOriginal<typeof import('../../src/app/controls')>(),
   ...await hosts('FolderRow', 'HeaderButton', 'Note'),
 }));
-vi.mock('../../src/app/document-progress', () => ({ useReadingPercentage: () => readingProgress.value }));
 vi.mock('expo-file-system', async () => (await import('./cover-files')).fileSystem(disk));
 vi.mock('expo', () => ({
-  requireNativeModule: () => ({ cover: disk.cover, forgetExtraction: files.forgetExtraction }),
+  requireNativeModule: () => ({ ...pdf, cover: disk.cover, forgetExtraction: files.forgetExtraction }),
   requireOptionalNativeModule: () => null,
 }));
 vi.mock('../../src/app/epub-publication', () => ({ discardEpubPublication: vi.fn() }));
@@ -94,7 +98,6 @@ beforeEach(() => {
   disk.folders.clear();
   disk.cover.mockReset();
   playback.report = null;
-  readingProgress.value = null;
   sweeping.refuse = false;
   Object.assign(insets, { top: 0, bottom: 0, left: 0, right: 0 });
   vi.stubGlobal('requestAnimationFrame', () => 1); vi.stubGlobal('cancelAnimationFrame', vi.fn());
@@ -209,24 +212,25 @@ it('shows the adopted position’s time while its text is counted and omits an u
   const stamp = { at: new Date(2026, 10, 24, 9, 5).getTime(), device: 'desktop' };
   const position = readingPositionAt(createLocator('epub', 'epubcfi(/6/2!/4/2)'), 'Read.', 0, 5, stamp);
   entries[1] = { ...entries[1], format: 'azw3', position };
+  const percentage = vi.spyOn(progress, 'useReadingPercentage').mockReturnValue(null);
   const page = await open();
   try {
     const subtitle = () => page.nodes('DocumentRow')[0].props.progress;
     expect(subtitle()).toBe('2026/11/24 09:05 · AZW3');
-    readingProgress.value = 8;
+    percentage.mockReturnValue(8);
     await page.update();
     expect(subtitle()).toBe('8% · 2026/11/24 09:05 · AZW3');
-    readingProgress.value = 37;
+    percentage.mockReturnValue(37);
     entries[1] = { ...entries[1], position: { ...position, stamp: { ...stamp, at: new Date(2026, 10, 25, 14, 8).getTime() } } };
     await page.update();
     expect(subtitle()).toBe('37% · 2026/11/25 14:08 · AZW3');
     entries[1] = { ...entries[1], position: { ...position, stamp: { at: 0, device: '' } } };
     await page.update();
     expect(subtitle()).toBe('37% · AZW3');
-    readingProgress.value = null;
+    percentage.mockReturnValue(null);
     await page.update();
     expect(subtitle()).toBe('AZW3');
-  } finally { await page.close(); }
+  } finally { await page.close(); percentage.mockRestore(); }
 });
 
 it.each(['Library', 'Document'] as const)('opens a book and closes the %s actions Drawer in one tap (#415)', async (source) => {
@@ -669,4 +673,67 @@ it.each(['empty data', 'a delayed failure'])('keeps the book icon for %s, then f
     expect(frame.overflow === 'hidden' ? frame.borderRadius ?? 0 : 0).toBe(0);
     expect(disk.files.get(image.props.source.uri)).toBe(reportCover.stored);
   } finally { await second.close(); }
+});
+
+it('shows both verified PDF percentages as Back reveals the Library under another EPUB and on a fresh mount (#761)', async () => {
+  const stamp = { at: new Date(2026, 10, 24, 9, 5).getTime(), device: 'phone' };
+  const epub = { ...entry('4', 'Book'), position: readingPositionAt(createLocator('epub', 'epubcfi(/6/2[a]!/4/4)'), 'Read.', 0, 5, stamp) };
+  const file = new File('file:///book.epub');
+  file.writeSync(zip([
+    { name: 'META-INF/container.xml', data: utf8('<container><rootfile full-path="book.opf"/></container>') },
+    { name: 'book.opf', data: utf8('<package><manifest><item id="a" href="a.xhtml"/></manifest><spine><itemref idref="a"/></spine></package>') },
+    { name: 'a.xhtml', data: utf8('<html><head/><body><p>Book.</p><p>Read.</p></body></html>') },
+  ]));
+  files.documentFile.mockImplementation(id => id === epub.id ? file : { exists: true, uri: id });
+  const pages = ['A.', 'b'.repeat(55) + '.', 'c'.repeat(41) + '.'].map((text, i) => ({
+    label: String(i + 1), text, width: 400, height: 600,
+    lines: [{ start: 0, end: text.length, x: 30, y: 160, width: 300, height: 12 }],
+  }));
+  pdf.extractCached.mockResolvedValue(JSON.stringify({ pages, outline: [] }));
+  pdf.readSdt.mockResolvedValue(sdtFixture({ pages, outline: [] }));
+  const saved = (page: number) => readingPositionAt(createLocator('pdf', `pdf:1:${page}:0`), pages[page].text, 0, pages[page].text.length, stamp);
+  entries = [epub, { ...entry('5', 'Later'), format: 'pdf', position: saved(2) },
+    { ...entry('6', 'Earlier'), format: 'pdf', position: saved(1) }, { ...entry('7', 'Unread'), format: 'pdf' }];
+  const focus = vi.spyOn(await import('@react-navigation/native'), 'useIsFocused');
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  let page = await open(null);
+  const rows = () => page.nodes('DocumentRow').map(row => row.props.progress);
+  const expected = ['50% · 2026/11/24 09:05 · EPUB', '58% · 2026/11/24 09:05 · PDF', '2% · 2026/11/24 09:05 · PDF', 'Not started · PDF'];
+  const settle = () => act(async () => { await vi.runAllTimersAsync(); await vi.dynamicImportSettled(); });
+  try {
+    await settle();
+    expect(rows()).toEqual(expected);
+    await act(async () => page.nodes('DocumentRow')[0].props.onPress());
+    expect(page.navigation.navigate).toHaveBeenCalledWith('Reader', { id: epub.id });
+    focus.mockReturnValue(false);
+    await page.update();
+    // Native Back reveals the existing rows before Library receives focus.
+    expect.soft(rows()).toEqual(expected);
+    focus.mockReturnValue(true);
+    await page.update();
+    expect(rows()).toEqual(expected);
+    await page.close();
+    page = await open(null);
+    expect(rows().slice(1)).toEqual(expected.slice(1));
+    expect(pdf.extractCached).toHaveBeenCalledTimes(2);
+
+    // A new position while away must neither inherit 58% nor start PDF work until focus.
+    focus.mockReturnValue(false);
+    entries = entries.map((book, index) => index === 1 ? { ...book, position: saved(0) } : book);
+    await page.update();
+    await settle();
+    expect(rows()).toEqual([expected[0], '2026/11/24 09:05 · PDF', expected[2], expected[3]]);
+    expect(pdf.extractCached).toHaveBeenCalledTimes(2);
+    focus.mockReturnValue(true);
+    await page.update();
+    await settle();
+    expect(rows()).toEqual([expected[0], '0% · 2026/11/24 09:05 · PDF', expected[2], expected[3]]);
+  } finally {
+    await page.close();
+    vi.useRealTimers();
+    focus.mockRestore();
+    await forgetPdf(entries[1].id);
+    await forgetPdf(entries[2].id);
+    files.documentFile.mockImplementation(id => ({ exists: true, uri: 'file:///' + id }));
+  }
 });

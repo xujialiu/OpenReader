@@ -341,8 +341,8 @@ export function LibraryScreen({ navigation, route }: ScreenProps<'Library' | 'Fo
 function rowTarget(row: Row): LibraryTarget { return { kind: row.kind, id: row.kind === 'folder' ? row.folder.id : row.entry.id }; }
 function LibraryDocument({ entry, focused, present, path, onPress, onActions, disabled, selected }: { entry: LibraryEntry; focused: boolean; present: boolean; path?: string; onPress(event: GestureResponderEvent): void; onActions(): void; disabled?: boolean; selected?: boolean }) {
   const cover = useDocumentCover(entry, present);
-  const measure = present && path === undefined && (focused || entry.format !== 'pdf');
-  const percentage = useReadingPercentage(entry.id, measure ? entry.position : null);
+  // Back can reveal these rows before focus returns. Pause PDF work without hiding verified progress.
+  const percentage = useReadingPercentage(entry.id, present && path === undefined ? entry.position : null, focused);
   const progress = documentSubtitle(entry, present, path, percentage);
   return <DocumentRow title={entry.title} progress={progress} cover={cover} wholePage={entry.format === 'pdf'} onPress={onPress} onLongPress={onActions} onActions={onActions} disabled={disabled} selected={selected} />;
 }
