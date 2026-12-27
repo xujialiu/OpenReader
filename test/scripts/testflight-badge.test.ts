@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { generateKeyPairSync, verify } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -67,7 +68,53 @@ describe('#150: the build the TestFlight Beta installs', () => {
   it('is nothing when no build is in testing', () => {
     expect(testedBuild(listing(build('8', 'WAITING_FOR_BETA_REVIEW')))).toBeNull();
     expect(testedBuild({ data: [] })).toBeNull();
-    expect(testedBuild({})).toBeNull();
+  });
+});
+
+describe('a failed TestFlight read cannot replace the last published answer (#867)', () => {
+  const group = JSON.stringify({ data: [{ id: 'fixture' }] });
+  const empty = JSON.stringify({ data: [] });
+  const testing = build('10', 'IN_BETA_TESTING');
+
+  function run(...answers: string[]) {
+    // Isolated process with only synthetic environment values. Install the
+    // stub before the real CLI starts so even a retry cannot reach Apple.
+    const setup = `
+      import { generateKeyPairSync } from 'node:crypto';
+      const key = generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey;
+      process.env.ASC_PRIVATE_KEY = key.export({ type: 'pkcs8', format: 'pem' });
+      const answers = ${JSON.stringify(answers)};
+      globalThis.fetch = async () => new Response(answers.shift());
+    `;
+    return spawnSync(process.execPath, [
+      '--import', 'data:text/javascript,' + encodeURIComponent(setup), join(ROOT, 'scripts/testflight-badge.mjs'),
+    ], { env: { ASC_KEY_ID: 'fixture', ASC_ISSUER_ID: 'fixture' }, encoding: 'utf8' });
+  }
+
+  it.each([
+    ['truncated group', ['{"data":']],
+    ['truncated builds', [group, '{"data":']],
+    ['missing collection', ['{}']],
+    ['missing group id', ['{"data":[{}]}', empty]],
+    ['missing build collection', [group, '{}']],
+  ] as const)('returns a failure and no publishable JSON for %s', (_reason, answers) => {
+    const result = run(...answers);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('App Store Connect');
+    expect(result.stdout).toBe('');
+  });
+
+  it.each(['buildBetaDetails', 'preReleaseVersions'])('refuses to infer an older build without %s', type => {
+    const incomplete = { ...testing, included: testing.included.filter(row => row.type !== type) };
+    const records = listing(build('9', 'IN_BETA_TESTING', '1.0.1'), incomplete);
+    expect(() => testedBuild(records)).toThrow(/App Store Connect/);
+  });
+
+  it('reports none for a disabled link or empty group and still prints a verified build', () => {
+    for (const answers of [[empty], [group, empty]]) {
+      expect(JSON.parse(run(...answers).stdout)).toEqual(badge(null));
+    }
+    expect(JSON.parse(run(group, JSON.stringify(listing(testing))).stdout)).toEqual(badge('1.0.0 (10)'));
   });
 });
 
