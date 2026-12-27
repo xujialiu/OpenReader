@@ -46,6 +46,8 @@ function removeConflicts(fragments: Fragment[], length: number) {
   for (const f of fragments) {
     const runs: PdfRun[] = [];
     for (const run of f.runs) {
+      // A composed letter cannot retain just its accent or its base.
+      if (run.expandedLength && claimed.subarray(run.start, run.end).includes(2)) continue;
       for (let start = run.start; start < run.end;) {
         while (start < run.end && claimed[start] === 2) start++;
         let end = start;
@@ -68,16 +70,21 @@ function mergeRanges(runs: PdfRun[]): PdfRange[] {
   return ranges;
 }
 
-function originalSpellings(layout: PdfLayout) {
+function originalSpellings(layout: PdfLayout, alreadyExpanded: Set<number>[]) {
   layout.blocks.forEach((block, i) => {
     let original = '', from = 0;
     const extra: number[] = [];
     for (const run of layout.runs[i]) {
       const page = layout.source.pages[run.page];
       if (!run.expandedLength && page.originalText === undefined) continue;
+      // The old SDT position used both spellings on a mixed line. Undo
+      // only the expansions that changed its quotation.
+      if (run.expandedLength && alreadyExpanded[run.page].has(run.start)) continue;
       const raw = (page.originalText ?? page.text).slice(run.start, run.end);
       const length = run.expandedLength ?? run.end - run.start;
-      if (block.text.slice(run.offset, run.offset + length) === raw) continue;
+      // A longer native spelling is a canonical decomposition. Text Anchors
+      // already compare NFC, so keep the SDT offsets in both spellings.
+      if (raw.length > length || block.text.slice(run.offset, run.offset + length) === raw) continue;
       original += block.text.slice(from, run.offset) + raw;
       from = run.offset + length;
       for (let j = raw.length; j < length; j++) extra.push(run.offset + j);
@@ -90,6 +97,7 @@ function originalSpellings(layout: PdfLayout) {
 interface FragmentIndex {
   fragments: Map<PhysicalPart, Fragment[]>;
   byPage: Fragment[][];
+  alreadyExpanded: Set<number>[];
 }
 
 function alignParts(source: PdfSource, structure: PdfStructuredText, parts: PhysicalPart[]): FragmentIndex {
@@ -144,7 +152,7 @@ function alignParts(source: PdfSource, structure: PdfStructuredText, parts: Phys
       }
     }
   });
-  return { fragments, byPage };
+  return { fragments, byPage, alreadyExpanded: alignments.map(a => a.alreadyExpanded) };
 }
 
 function appendBlocks(layout: PdfLayout, chains: PhysicalPart[][], { fragments }: FragmentIndex) {
@@ -302,6 +310,6 @@ export function buildSdtPdfLayout(source: PdfSource, structure: PdfStructuredTex
   const index = alignParts(source, structure, parts);
   appendBlocks(layout, chains, index);
   anchorLayout(layout, structure, parts, index);
-  originalSpellings(layout);
+  originalSpellings(layout, index.alreadyExpanded);
   return layout;
 }

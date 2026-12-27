@@ -60,6 +60,29 @@ it('rejoins the explicit page continuation past a figure and embedded table titl
   expect(pdfHit(layout, 1, 9)).toBeNull();
   expect(layout.silentRegions?.find(r => r.page === 1 && r.start <= 9 && 9 < r.end)?.next)
     .toEqual({ block: 1, offset: 0 });
+  const old = project(source, [node('paragraph', 'Table 2. Marine survey', 1, 15, 40, 160)]);
+  const savedRow = pdfReadingPlace(pdfNarration(old.blocks, 'en')[0], old.blocks)!;
+  expect(pdfSilentResume(layout, savedRow, us)).toEqual({ page: 1, utterance: 1 });
+  expect(pdfSilentResume(layout, { ...savedRow, anchor: { ...savedRow.anchor, exact: 'Unrelated' } }, us)).toBeNull();
+});
+
+it.each([['   First body sentence.', 1], ['——', 2]] as const)('resumes beyond a silent table followed by “%s” (#882)', (after, expected) => {
+  const rows: Row[] = [['Before.', 10, 20, 120], ['Total 34', 10, 40, 100],
+    [after, 10, 70, 160], ['Last sentence.', 10, 90, 140]];
+  const source = { pages: [sheet(rows)], outline: [] };
+  const nodes = rows.map(([text, x, y, w]) => node('paragraph', text, 0, x, y, w));
+  const old = project(source, nodes);
+  const place = pdfReadingPlace(pdfNarration(old.blocks, 'en')[1], old.blocks)!;
+  const resume = (content: Node[]) => {
+    const layout = project(source, content);
+    const us = pdfNarration(layout.blocks, 'en');
+    const found = pdfSilentResume(layout, place, us);
+    expect(found?.page).toBe(0);
+    return found!.utterance;
+  };
+  nodes[1].type = 'table';
+  expect(resume(nodes)).toBe(expected);
+  expect(resume(nodes.slice(0, 2))).toBe(-1);
 });
 
 it.each(['Table 3. Lake depth', 'Lake depth'])('skips the caption “%s” and keeps independent and detached prose', title => {
@@ -74,6 +97,34 @@ it.each(['Table 3. Lake depth', 'Lake depth'])('skips the caption “%s” and k
   expect(passageFor(layout, [{ page: 0, start: 0, end: title.length }])?.text).toBe(title);
   expect(pdfPlan(layout, pdfRanges).chapters[0].texts).toEqual(values.slice(4));
 });
+
+it.each(['Table 7 lists all field stations by number.', 'Table 1.5 shows a summary of the results.'])(
+  'keeps a detached prose reference classified as a caption between matching body lines: %s (#890)', reference => {
+    const before = 'We record the weather.', after = 'The tide rose.';
+    const page = sheet([[before, 30, 104, 240], [reference, 30, 159, 213], [after, 30, 249, 219]]);
+    const source = { pages: [page], outline: [] };
+    const a = node('paragraph', before, 0, 30, 104, 240);
+    const b = node('caption', reference, 0, 30, 159, 213, { flowClass: 'auxiliary' });
+    const c = node('paragraph', after, 0, 30, 249, 219);
+    const layout = project(source, [a, b, c]);
+    expect(pdfPlan(layout, pdfRanges).chapters[0].texts).toEqual([before, reference, after]);
+    expect(pdfHit(layout, 0, page.lines[1].start)).toEqual({ block: 1, offset: 0 });
+    const auxiliary = { ...c, flowClass: 'auxiliary' };
+    expect(project(source, [a, b, auxiliary]).blocks.map(block => block.text)).toEqual([before, reference, after]);
+    expect(project(source, [{ ...a, flowClass: 'auxiliary' }, b, auxiliary]).blocks.map(block => block.text)).toEqual([before, after]);
+    const note = node('paragraph', 'Note: values are estimates.', 0, 30, 172, 200, { flowClass: 'auxiliary' });
+    expect(project(source, [a, b, note]).blocks.map(block => block.text)).not.toContain(reference);
+    const grid = node('table', 'West 3 12 4', 0, 30, 172, 200);
+    for (const middle of [
+      node('caption', 'Table 7. Field stations.', 0, 30, 159, 213),
+      node('caption', 'Figure 1. Monitoring stations.', 0, 30, 159, 213),
+      node('caption', reference, 0, 170, 159, 200),
+      { ...b, flowClass: 'excluded' },
+    ]) expect(project(source, [a, middle, c]).blocks.map(block => block.text)).toEqual([before, after]);
+    expect(project(source, [a, b, c, grid]).blocks.map(block => block.text)).toEqual([before, after]);
+    expect(project(source, [b, c]).blocks.map(block => block.text)).toEqual([after]);
+  },
+);
 
 it('keeps a sparse plot above its caption out of Reading and Download and resumes in prose (#768)', () => {
   const labels: Row[] = ['10', '20', '30', '40', '50', '60'].map((t, i) => [t, 30 + i % 2 * 150, 30 + 30 * i, 12]);
@@ -195,6 +246,72 @@ it('skips measured diagram labels and nested captions while retaining independen
   ]) expect(project(source, [candidate, caption, explanation]).blocks).toHaveLength(2);
   const chinese = node('caption', '图 8. 视图 / View', 0, 10, 90, 145);
   expect(project(source, [chart, chinese, explanation]).blocks.map(b => b.text)).toEqual([body]);
+});
+
+it('recognizes and stops at a numbered figure caption across style changes (#866)', () => {
+  const labels = diagram(['East', 'West', 'Hill', 'Lake', 'Road', 'Port', 'Gate', 'Post', 'Dock'], 10, 20);
+  const caption = (x: number, y: number) => node('caption', '', 0, x, y, 140, {
+    content: [{ text: 'Figure', style: { bold: true } }, { text: ' ' }, { text: '3. Routes.' }],
+  });
+  const title = caption(10, 93);
+  const body = node('paragraph', 'The walk took an hour.', 0, 10, 130, 140);
+  const source = { pages: [sheet([['East', 10, 20, 20], ['The walk took an hour.', 10, 130, 140]])], outline: [] };
+  const layout = project(source, [labels, title, body]);
+  expect(pdfPlan(layout, pdfRanges).chapters[0].texts).toEqual(['The walk took an hour.']);
+  expect(pdfHit(layout, 0, 0)).toBeNull();
+  expect(passageFor(layout, [{ page: 0, start: 0, end: 4 }])?.text).toBe('East');
+  const next = node('caption', 'Figure 4. Other routes.', 0, 10, 93, 140);
+  for (const separated of [[caption(210, 93)], [caption(10, 45), next]]) {
+    expect(project(source, [labels, ...separated, body]).blocks[0].text).toContain('East West');
+  }
+});
+
+it.each([33, 47])('keeps a detached heading grouped with diagram labels on %i pt rows (#866)', spacing => {
+  const heading = 'Survey results', body = 'The survey continued.';
+  const words = ['North', 'East', 'West', 'Port', 'Lake', 'Bay', 'Road', 'Trail', 'Brook'];
+  const bottom = 350 - 2 * spacing;
+  const labels = words.map((word, i) => {
+    const x = 40 + 85 * (i % 3), y = 368 - spacing * Math.floor(i / 3) - 9 * (i % 3);
+    return [0, 0, x, y, x + 20, y + 10, ...Array(word.length).fill(4)];
+  });
+  const field: Node = { text: words.join(' '), anchor: { textMap: JSON.stringify(labels) } };
+  const title = node('caption', '', 0, 30, 628 - bottom, 140, {
+    content: [{ text: 'Figure', style: { bold: true } }, { text: ' 5. Locations.' }],
+  });
+  const prose = node('paragraph', body, 0, 30, 430, 195);
+  const page = sheet([[heading, 30, 54, 124], [body, 30, 430, 195]]);
+  const read = (top: number, prefix: Node[]) => project({ pages: [page], outline: [] }, [{
+    type: 'paragraph', flowClass: 'auxiliary', anchor: { pageRects: [[0, 30, bottom, 230, top]] },
+    content: [...prefix, field],
+  }, title, prose]);
+  const layout = read(546, [{ text: heading, style: { bold: true }, anchor: { pageRects: [[0, 30, 526, 154, 546]] } }, { text: ' ' }]);
+  expect(pdfPlan(layout, pdfRanges).chapters[0].texts).toEqual([[heading, ...words].join(' '), body]);
+  expect(pdfHit(layout, 0, 0)).toEqual({ block: 0, offset: 0 });
+  expect(read(378, []).blocks.map(b => b.text)).toEqual([body]);
+  const inset = { text: 'Key ', style: { bold: true }, anchor: { pageRects: [[0, 30, 385, 55, 395]] } };
+  expect(read(395, [inset]).blocks.map(b => b.text)).toEqual([body]);
+});
+
+it('distinguishes measured rows of diagram labels from dense or mixed text (#866)', () => {
+  const labels = ['Oak Elm Yew', 'Bay Ash Fir', 'Sun Fog Ice'];
+  const title = node('caption', 'Figure 8. Locations.', 0, 20, 165, 200);
+  const body = node('paragraph', 'The survey continued.', 0, 20, 220, 200);
+  const source = { pages: [sheet([])], outline: [] };
+  const grid = (gap: number, extra = false): Node => {
+    const runs = labels.map((_, i) => [0, 0, 20, 550 - 45 * i, 65 + 2 * gap, 560 - 45 * i,
+      5, 5, 5, [gap, 5], 5, 5, [gap, 5], 5, 5]);
+    const content: Node[] = [{ text: labels.join(' '), anchor: { textMap: JSON.stringify(runs) } }];
+    if (extra) content.unshift({ text: 'Plant survey ', anchor: { pageRects: [[0, 20, 570, 120, 580]] } });
+    return { type: 'paragraph', flowClass: 'auxiliary', content,
+      anchor: { pageRects: [[0, 20, 460, 65 + 2 * gap, extra ? 580 : 560]] } };
+  };
+  const order = (chart: Node) => project(source, [chart, title, body]).blocks.map(b => b.text);
+  expect(order(grid(65))).toEqual(['The survey continued.']);
+  const incomplete = grid(65);
+  incomplete.content![0].anchor!.textMap = '[[]]';
+  for (const control of [grid(3), grid(65, true), incomplete, { ...grid(65), flowClass: undefined }]) {
+    expect(order(control)[0]).toContain(labels.join(' '));
+  }
 });
 
 it('links stacked numeric plots through internal legends above a shared caption (#866)', () => {
@@ -366,6 +483,34 @@ it('uses each matched private glyph at its own offset in SDT, Reading and Downlo
   });
 });
 
+it.each(['The field to our le\ue01f.', 'The \ue01feld to our left.'])(
+  'matches a mixture of verified glyphs and expanded spellings on one line: %s (#770)', earlier => {
+    const raw = 'The \ue01feld to our le\ue01f.', printed = 'The field to our left.';
+    const page = sheet([[raw, 10, 10, 150]]);
+    const glyphs = [{ at: raw.indexOf('\ue01f'), text: 'fi' }, { at: raw.lastIndexOf('\ue01f'), text: 'ft' }];
+    const content = [node('paragraph', earlier, 0, 10, 10, 150)];
+    const source = { pages: [page], outline: [] };
+    const before = project(source, content);
+    const saved = pdfReadingPlace(pdfNarration(before.blocks, 'en')[0], before.blocks)!;
+    page.expansions = glyphs;
+    const layout = project(source, content);
+    expect(pdfPlan(layout, pdfRanges).chapters[0].texts).toEqual([printed]);
+    expect(pdfRanges(layout, 0, 0, printed.length)).toEqual([{ page: 0, start: 0, end: raw.length }]);
+    for (const { at, text } of glyphs) {
+      const offset = printed.indexOf(text);
+      expect(pdfHit(layout, 0, at)).toEqual({ block: 0, offset });
+      expect(pdfRanges(layout, 0, offset + 1, offset + 2)).toEqual([{ page: 0, start: at, end: at + 1 }]);
+    }
+    const places = pdfPlaces(pdfNarration(layout.blocks, 'en'), layout.blocks);
+    expect([...places.places()][0].match!(saved.anchor)).toMatchObject({ start: 0, end: printed.length, ambiguous: false });
+    const wrong = node('paragraph', earlier.replace(/fi|ft/u, 'fl'), 0, 10, 10, 150);
+    expect(project(source, [wrong]).runs[0]).toEqual([]);
+    const twice = sheet([[raw, 10, 10, 150], [raw, 200, 10, 150]]);
+    twice.expansions = glyphs.concat(glyphs.map(g => ({ ...g, at: twice.lines[1].start + g.at })));
+    expect(project({ pages: [twice], outline: [] }, [node('paragraph', earlier, 0, 10, 10, 340)]).runs[0]).toEqual([]);
+  },
+);
+
 it('still matches the expanded spelling beside an unrelated private symbol (#770)', () => {
   const raw = '\ue001 A \ue01feld.';
   const page = sheet([[raw, 10, 10, 120]]);
@@ -402,6 +547,34 @@ it('maps both units of a decomposed SDT accent without changing the spoken spell
   for (const [value, width] of [['Cafe', 90], ['Cafe\u0300 noir', 90], [spoken, 260]] as const) {
     expect(project({ pages: [page], outline: [] }, [node('heading', value, 0, 20, 10, width)]).runs[0]).toEqual([]);
   }
+});
+
+it('maps a composed SDT letter to the whole decomposed PDFKit accent and keeps later positions (#887)', () => {
+  const raw = 'Cafe\u0301 noir. Das Gru\u0308n bleibt.', spoken = 'Café noir. Das Grün bleibt.';
+  const page = sheet([[raw, 10, 10, 160], [spoken, 210, 10, 160]]);
+  const source = { pages: [page], outline: [] };
+  const paragraph = node('paragraph', spoken, 0, 10, 10, 160);
+  const layout = project(source, [paragraph]);
+  expect(pdfRanges(layout, 0, 0, spoken.length)).toEqual([{ page: 0, start: 0, end: raw.length }]);
+  for (const [start, offset] of [[3, 3], [raw.indexOf('u'), spoken.indexOf('ü')]]) {
+    const range = { page: 0, start, end: start + 2 };
+    expect(pdfRanges(layout, 0, offset, offset + 1)).toEqual([range]);
+    expect(passageFor(layout, [range])?.text).toBe(raw.slice(start, start + 2));
+    for (const unit of [start, start + 1]) expect(pdfHit(layout, 0, unit)).toEqual({ block: 0, offset });
+    expect(pdfHit(layout, 0, start + 2)).toEqual({ block: 0, offset: offset + 1 });
+  }
+  const old = project(source, [node('paragraph', raw, 0, 10, 10, 160)]);
+  const place = pdfReadingPlace(pdfNarration(old.blocks, 'en')[1], old.blocks)!;
+  const us = pdfNarration(layout.blocks, 'en');
+  expect(pdfPlaces(us, layout.blocks).at(place.locator)[0].match!(place.anchor)).toMatchObject({
+    start: spoken.indexOf('Das'), end: spoken.length, ambiguous: false,
+  });
+  expect(pdfPlan(layout, pdfRanges).chapters[0].texts).toEqual(['Café noir.', 'Das Grün bleibt.']);
+  for (const [value, width] of [['Cafe', 160], ['Cafè noir.', 160], [spoken, 360]] as const) {
+    expect(project(source, [node('paragraph', value, 0, 10, 10, width)]).runs[0]).toEqual([]);
+  }
+  const gap = sheet([[raw.replace('e', 'e '), 10, 10, 160]]);
+  expect(pdfRanges(project({ pages: [gap], outline: [] }, [paragraph]), 0, 3, 4)).toEqual([]);
 });
 
 it('skips a running heading between matching excluded copies, keeping the body and chapter opening (#836)', () => {
@@ -454,6 +627,25 @@ it('retains SDT bibliography, note and citation exclusions and navigates to the 
   expect(pdfHit(layout, 0, page.text.indexOf('.'))).toEqual({ block: 0, offset: 17 });
   expect(layout.silentHeadings?.get('h0')).toEqual({ page: 0, start: page.lines[1].start, end: page.lines[1].end });
   expect(layout.anchors.get('h0')).toBe(1);
+});
+
+it.each(['3.1 References', '12.3.1. Works Cited', '2.1 参考文献：'])('skips the bibliography under “%s” only (#885)', title => {
+  const texts = ['2.1 References in prose', 'See our references.', title, '1. Smith, 2001.', '2. Green, 2002.',
+    'Appendix', 'All tides are local.'];
+  const rows: Row[] = texts.map((t, i) => [t, 20, 30 + i * 25, 200]);
+  const page = sheet(rows);
+  const [intro, body, heading, first, second, appendix, end] = rows.map(([t, x, y, w], i) =>
+    node(['heading', 'paragraph', 'heading', 'listitem', 'listitem', 'heading', 'paragraph'][i], t, 0, x, y, w));
+  const outline = [title, 'Appendix'].map(title => ({ page: 0, depth: 0, title }));
+  const layout = project({ pages: [page], outline }, [intro, body, heading, { type: 'list', content: [first, second] }, appendix, end]);
+  const expected = [texts[0], texts[1], texts[5], texts[6]];
+  expect(pdfNarration(layout.blocks, 'en').map(u => u.text)).toEqual(expected);
+  expect(pdfPlan(layout, pdfRanges).chapters.map(c => c.texts)).toEqual([expected.slice(0, 2), expected.slice(2)]);
+  expect(layout.anchors.get('h0')).toBe(2);
+  expect(layout.anchors.get('h1')).toBe(2);
+  const { start, end: stop } = page.lines[4];
+  expect(pdfHit(layout, 0, start)).toBeNull();
+  expect(passageFor(layout, [{ page: 0, start, end: stop }])?.text).toBe(texts[4]);
 });
 
 it('uses SDT textMap line membership within a broad block, with malformed maps falling back to its rectangles', () => {

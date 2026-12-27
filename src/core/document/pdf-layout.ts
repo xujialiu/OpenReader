@@ -659,7 +659,7 @@ export function pdfHit(layout: PdfLayout, page: number, offset: number): { block
     if (!layout.pages[block].includes(page)) continue;
     for (const run of layout.runs[block]) {
       if (run.page === page && run.start <= offset && offset < run.end) {
-        return { block, offset: run.offset + offset - run.start };
+        return { block, offset: run.expandedLength ? run.offset : run.offset + offset - run.start };
       }
     }
   }
