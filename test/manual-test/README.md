@@ -103,6 +103,8 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- **A cold Metro bundle can outlast the reload script's HTTP deadline.** `reload-debug-simulator.sh` stopped before launch with curl exit 28 and zero bytes after 90 s. The same Metro then logged `iOS Bundled 94601ms`. Check the listener's checkout and completed bundle log before spending the shared recovery. Repeating the guarded reload against that warm Metro took 3593 ms for the bundle and passed the Beta check. Keep the initial timeout receipt and verify launch, readiness and Settings separately.
+
 - **A missing CDP reply can follow a successful Word Lookup gate install (#877).** The coordinators now try to restore the gate for that run even after an install error. Check the cleanup receipt before another attempt. A later fetch observer must keep its own wrapper, and an expired or restored gate passes new requests through.
 
 - **Follow the numbered Debug Log files (#874).** After a roll, a complete answer can be in a later file while the first file stays unchanged or has disappeared. Use `kit/probe-answers.py capture` before sending the probe and `collect` with the same source. The collector follows subsequent files and rejects a gap, an incomplete line at the deadline, or an incorrect answer count. The `lookup` command reads Word Lookup events from the same starting position.
