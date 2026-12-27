@@ -45,7 +45,8 @@ beforeEach(async () => {
   }));
   host.repository = {
     tasks: async () => [], catalog: {
-      saveTasks: async () => {}, preparedWalk: async () => BLOCK_WALK, preparedSegmentation: async () => SEGMENTATION,
+      saveTasks: async () => {}, recheckHolds: async () => [], recheckSections: async () => [],
+      preparedWalk: async () => BLOCK_WALK, preparedSegmentation: async () => SEGMENTATION,
       speechKeying: async () => speechKeying(settings),
     },
     plan: async () => ({ version: 2, chapters }),
@@ -61,6 +62,109 @@ beforeEach(async () => {
   vi.useFakeTimers();
 });
 afterEach(() => { stop(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+it.each(['first key', 'restored task', 'unrelated key', 'unrelated task'])(
+  'remembers disablement before the Download is queued, %s (#895)', async wait => {
+    const gate = Promise.withResolvers<void>();
+    const loading = wait.endsWith('task');
+    const unrelated = wait.startsWith('unrelated');
+    let start: Promise<boolean> | undefined;
+    if (loading) {
+      stop();
+      vi.resetModules();
+      host.repository.tasks = async () => {
+        await gate.promise;
+        return [{ id: 'old', document: 'book', voice, chapters: ['a'], state: 'interrupted', failed: [], error: null }];
+      };
+      runtime = await import('../../src/offline/runtime');
+      (await import('../../src/app/consent')).configureConsent({ kept: () => true, keep: () => {}, ask: async () => true });
+      runtime.configureDownloads(settings);
+      stop = runtime.startDownloads();
+    } else {
+      host.key.mockImplementationOnce(async () => {
+        await gate.promise;
+        return { outcome: 'found', secret: 'fixture' };
+      });
+      start = runtime.startDownload('book', voice, ['a']);
+    }
+    await vi.advanceTimersByTimeAsync(5);
+    expect(runtime.downloadTasks('book')).toEqual([]);
+    const next = unrelated ? settings : { ...settings, compatible: { baseURL: 'https://second.example', model: 'second' } };
+    runtime.configureDownloads(unrelated ? { ...settings, enabledProviders: ['compatible'] } : disabled);
+    runtime.configureDownloads(next);
+    gate.resolve();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(runtime.downloadsReady()).toBe(true);
+    if (!unrelated) {
+      expect(transport).not.toHaveBeenCalled();
+      if (loading) {
+        expect(task().state).toBe('paused');
+        runtime.toggleTask(task());
+      } else {
+        expect(await start).toBe(false);
+        expect(runtime.downloadTasks('book')).toEqual([]);
+        expect(await runtime.startDownload('book', voice, ['a'])).toBe(true);
+      }
+      await vi.advanceTimersByTimeAsync(10);
+    }
+    expect(transport).toHaveBeenCalledOnce();
+    const [url, init] = transport.mock.calls[0];
+    expect(String(url)).toContain(next.compatible.baseURL);
+    expect(JSON.parse(String(init?.body)).model).toBe(next.compatible.model);
+    expect(task().state).toBe('done');
+  });
+
+it('keeps a Recheck selection from starting on a re-enabled Provider during its hold update (#895)', async () => {
+  await runtime.startDownload('book', voice, ['a']);
+  await vi.advanceTimersByTimeAsync(5);
+  expect(task().state).toBe('done');
+  task().recheckHeld = ['b'];
+  const gate = Promise.withResolvers<void>();
+  const allow = vi.fn(() => gate.promise);
+  Object.assign(host.repository.catalog as object, { allowRechecked: allow });
+  const start = runtime.startDownload('book', voice, ['b']);
+  await vi.advanceTimersByTimeAsync(5);
+  expect(allow).toHaveBeenCalledOnce();
+  runtime.configureDownloads(disabled);
+  runtime.configureDownloads(settings);
+  gate.resolve();
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(transport).toHaveBeenCalledOnce();
+  expect(await start).toBe(false);
+  expect(task().chapters).toEqual(['a']);
+  expect(await runtime.startDownload('book', voice, ['b'])).toBe(true);
+  await vi.advanceTimersByTimeAsync(5);
+  expect(transport).toHaveBeenCalledTimes(2);
+});
+
+it.each(['Resume all', 'ring'])('retires a %s waiting for permission across disablement (#895)', async control => {
+  await runtime.enqueue('book', voice, ['a']);
+  runtime.toggleTask(task());
+  await vi.advanceTimersByTimeAsync(5);
+  expect(task().state).toBe('paused');
+  const { purchases } = await import('../../src/app/purchase');
+  const permission = Promise.withResolvers<boolean>();
+  const allowed = vi.spyOn(purchases, 'canStartSpeech').mockReturnValueOnce(false);
+  const ask = vi.spyOn(purchases, 'askForSpeech').mockReturnValueOnce(permission.promise);
+  const resume = () => control === 'Resume all' ? runtime.toggleTask(task()) : runtime.toggleChapter(task(), 'a');
+  try {
+    resume();
+    expect(ask).toHaveBeenCalledOnce();
+    runtime.configureDownloads(disabled);
+    runtime.configureDownloads(settings);
+    permission.resolve(true);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(transport).not.toHaveBeenCalled();
+    expect(task().state).toBe('paused');
+    resume();
+    await vi.advanceTimersByTimeAsync(5);
+    expect(transport).toHaveBeenCalledOnce();
+    expect(task().state).toBe('done');
+  } finally {
+    allowed.mockRestore();
+    ask.mockRestore();
+  }
+});
 
 it.each(['off', 'new Address', 'new Model', 'other Provider'])('checks a pending key read after %s (#799)', async change => {
   const key = Promise.withResolvers<void>();

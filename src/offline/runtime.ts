@@ -80,6 +80,9 @@ let loaded = false;
 // Neither they nor an unrelated successful persist can bypass this check.
 let preparationCurrent = false;
 let fishModelChangedBeforeLoad = false;
+// A disable can happen before the task list loads or before a selection
+// finishes its checks. Re-enabling must not revive either one (#895).
+const lastDisabled = new Map<ProviderId, symbol>();
 let online = true;
 let foreground = AppState.currentState === "active";
 let expired = false;
@@ -1115,6 +1118,13 @@ const kick = () => {
 const canDownload = (voice: OfflineVoice) =>
   (settings ? !!speechProvider(settings, voice.provider) : voice.provider !== 'openai-official')
   && inFishModel(voice, settings?.fish.model ?? DEFAULT_FISH_MODEL);
+const resumesAutomatically = (task: DownloadTask) => pausing.GOES_ON.includes(task.state) || task.state === 'interrupted';
+/** Each permission wait belongs to the Provider activation that asked. */
+function downloadPermission(voice: OfflineVoice) {
+  const provider = speechProvider(settings, voice.provider);
+  const activation = provider && lastDisabled.get(provider);
+  return () => !!provider && lastDisabled.get(provider) === activation && canDownload(voice);
+}
 export function configureDownloads(next: AppSettings): void {
   const rekey = !!settings && speechKeying(settings) !== speechKeying(next);
   const changedModel = !!settings && settings.fish.model !== next.fish.model;
@@ -1124,13 +1134,14 @@ export function configureDownloads(next: AppSettings): void {
   const disabled = settings?.enabledProviders.filter(id => !next.enabledProviders.includes(id)) ?? [];
   settings = next;
   if (disabled.length) {
+    for (const provider of disabled) lastDisabled.set(provider, Symbol());
     // A pending key or Consent read checks the task again before dispatch.
     // Adapters can still be waiting on a queue, warm-up, socket or retry.
     // Keep a POST already out, but revoke every subsequent send (#799).
     let paused = false;
     for (const task of tasks) {
       const provider = speechProvider(next, task.voice.provider);
-      if (provider && disabled.includes(provider) && (pausing.GOES_ON.includes(task.state) || task.state === 'interrupted')) {
+      if (provider && disabled.includes(provider) && resumesAutomatically(task)) {
         pausing.pauseAll(task);
         paused = true;
       }
@@ -1227,7 +1238,9 @@ export function startDownloads(): () => void {
         if ((task.state === 'waiting' || task.state === 'queued') && task.error === NETWORK_WAIT_MESSAGE) task.error = null;
         registerVoice(task.voice);
         // Settings may have changed before async task loading finished.
+        const provider = speechProvider(settings, task.voice.provider);
         if (task.state !== 'done' && ((task.voice.provider === 'fish' && fishModelChangedBeforeLoad)
+          || (provider && lastDisabled.has(provider) && resumesAutomatically(task))
           || !canDownload(task.voice)
           || (task.voice.provider === 'openai-official' && !consent.allows(providerRecipient(settings, 'compatible', false).key)))) {
           pausing.pauseAll(task);
@@ -1398,16 +1411,18 @@ export async function startDownload(
   if (!canDownload(voice)) return false;
   const provider = speechProvider(settings, voice.provider);
   if (!provider) return false;
+  const current = downloadPermission(voice);
   const found = keyIsOffered(provider) && (await readProviderKey(provider)).outcome === "found";
+  if (!current()) return false;
   const recipient = providerRecipient(settings, provider, found);
   // The Trial and the Unlock first (#148, ADR 0075): no Consent is asked for a
   // download that could not be written.
   if (!(await purchases.askForSpeech())) return false;
+  if (!current()) return false;
   consent.again(recipient.key);
   if (!(await consent.ensure(recipient))) return false;
-  if (!canDownload(voice)) return false;
-  await enqueue(document, voice, chapters);
-  return true;
+  if (!current()) return false;
+  return enqueue(document, voice, chapters);
 }
 /** Keep every chapter's saved audio visible across selections. An unfinished
  * Download also carries its outstanding work into the next enqueue. */
@@ -1425,18 +1440,23 @@ export async function enqueue(
   document: string,
   voice: OfflineVoice,
   chapters: string[],
-): Promise<void> {
-  if (!preparationCurrent || !chapters.length) return;
+): Promise<boolean> {
+  if (!preparationCurrent || !chapters.length) return false;
   voice = withFishModel(voice, voice.model ?? settings?.fish.model ?? DEFAULT_FISH_MODEL);
-  if (!canDownload(voice)) return;
+  if (!canDownload(voice)) return false;
   const task = tasks.find(
     (t) => t.document === document && sameVoice(t.voice, voice),
   );
   if (task?.recheckHeld?.some((id) => chapters.includes(id))) {
-    await (await offlineRepository()).catalog.allowRechecked(documentKey(document), voiceKey(voice), chapters);
-    // A delete while permission was being saved must not resurrect its task.
-    if ((task && !tasks.includes(task)) || !canDownload(voice)) return;
+    const permitted = downloadPermission(voice);
+    const current = () => tasks.includes(task) && permitted();
+    const repository = await offlineRepository();
+    if (!current()) return false;
+    await repository.catalog.allowRechecked(documentKey(document), voiceKey(voice), chapters);
+    // Deletion or disablement during either wait retires this selection.
+    if (!current()) return false;
     await refreshRecheckHolds(document);
+    if (!current()) return false;
   }
   if (task) {
     // Adding a selection must not resume a blocked or paused Download
@@ -1465,6 +1485,7 @@ export async function enqueue(
   logDownload(task ? 'added to' : 'started', queued, `Download selected (${chapters.length} chosen)`);
   continueAway();
   fire(persist().then(kick));
+  return true;
 }
 /**
  * The download's complete chapters as far as the drawer's progress for its
@@ -1491,7 +1512,8 @@ export function toggleTask(task: DownloadTask): void {
     // Resuming is asking for speech: while read-aloud is locked, the person is
     // asked first, and the resume happens only once it is allowed (#148).
     if (!purchases.canStartSpeech()) {
-      void purchases.askForSpeech().then((yes) => { if (yes) toggleTask(task); });
+      const current = downloadPermission(task.voice);
+      void purchases.askForSpeech().then((yes) => { if (yes && current()) toggleTask(task); });
       return;
     }
     // Resume all, or Retry failed: the owner asking again, so a Provider they
@@ -1511,7 +1533,8 @@ export function toggleChapter(task: DownloadTask, chapter: string): void {
     !pausing.GOES_ON.includes(task.state) || pausing.isPaused(task, chapter);
   // A ring that resumes is asking for speech, as Resume all is (#148).
   if (resumes && !purchases.canStartSpeech()) {
-    void purchases.askForSpeech().then((yes) => { if (yes) toggleChapter(task, chapter); });
+    const current = downloadPermission(task.voice);
+    void purchases.askForSpeech().then((yes) => { if (yes && current()) toggleChapter(task, chapter); });
     return;
   }
   pausing.tapChapter(task, chapter, completeIn(task));
