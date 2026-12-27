@@ -39,6 +39,34 @@ it('reads nested EPUB3 names and fragments without inflating or reading chapter 
   expect(fullyPrepared(prepared)).toBe(false);
   expect(fullyPrepared(withPreparedSection(prepared, 1, []))).toBe(true);
 });
+it.each([
+  ['../text/', 'one.xhtml#first'],
+  ['../text/.', 'one.xhtml#first'],
+  ['../text/parts/..', 'one.xhtml#first'],
+  ['../text/index.xhtml', 'one.xhtml#first'],
+  ['../text/one.xhtml', '#first'],
+])('resolves a Download chapter against the EPUB 3 base %s and link %s (#613)', (base, href) => {
+  const nav = `<html xmlns:epub="http://www.idpf.org/2007/ops"><head><base target="_self"/><base href="${base}"/><base href="ignored/"/></head>
+    <body><nav epub:type="toc"><ol><li><a href="${href}">One</a></li></ol></nav></body></html>`;
+  const plan = navigationPlan(readDocumentNavigation(bytesAsArchive(fixture(nav))));
+  expect(plan.chapters.find(c => c.id === 'nav.0')).toMatchObject({ title: 'One', section: 0, fragment: 'first' });
+});
+
+it.each([['../text/', 1], ['https://example.org/', null], ['../../../', null], ['bad%/', null]])(
+  'does not substitute a namesake next to the navigation document for base %s (#613)', (base, section) => {
+    const bytes = zip([
+      { name: 'META-INF/container.xml', data: utf8(container) },
+      { name: 'OPS/package.opf', data: utf8(`<package><manifest><item id="nav" href="nav/n.xhtml" properties="nav"/>
+        <item id="one" href="nav/a.xhtml"/><item id="two" href="text/a.xhtml"/>
+        </manifest><spine><itemref idref="one"/><itemref idref="two"/></spine></package>`) },
+      { name: 'OPS/nav/n.xhtml', data: utf8(`<html xmlns:epub="http://www.idpf.org/2007/ops"><head><base href="${base}"/></head>
+        <body><nav epub:type="toc"><ol><li><a href="a.xhtml">Two</a></li></ol></nav></body></html>`) },
+    ]);
+    const result = readDocumentNavigation(bytesAsArchive(bytes));
+    expect(result.chapters[0]).toMatchObject({ title: 'Two', section });
+    expect(result.sections).toHaveLength(2);
+  });
+
 it('reads EPUB2 NCX navigation in its own directory, including a standard external DOCTYPE without fetching it', () => {
   const bytes = fixture('<!DOCTYPE ncx PUBLIC "-//NISO//DTD ncx 2005-1//EN" "http://www.daisy.org/z3986/2005/ncx-2005-1.dtd"><ncx><navMap><navPoint><navLabel><text>Chapter One</text></navLabel><content src="../text/one.xhtml"/></navPoint></navMap></ncx>', true);
   const result = readDocumentNavigation(bytesAsArchive(bytes));

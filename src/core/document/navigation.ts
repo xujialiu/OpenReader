@@ -35,6 +35,22 @@ function contentsLabel(link?: Element): string {
   return (text(link).trim() || link.getAttribute('title') || '').replace(/\s+/g, ' ').trim();
 }
 
+function navigationBase(doc: Document, path: string): string | null {
+  const head = elements(doc, 'head')[0];
+  const href = head && children(head, 'base').find(el => el.hasAttribute('href'))?.getAttribute('href')?.trim();
+  const bare = href?.split(/[?#]/, 1)[0];
+  if (!bare) return path;
+  try {
+    const base = resolveArchivePath(path, bare);
+    // resolveArchivePath takes a file as its base. Keep the trailing slash
+    // for a directory, including a base ending in a dot segment.
+    return base && /(?:^|\/)\.{0,2}$/.test(decodeURIComponent(bare)) ? base + '/' : base;
+  } catch {
+    // A remote or invalid base must not accidentally select a local namesake.
+    return null;
+  }
+}
+
 function metadataXml(text: string) {
   if (/<!ENTITY/i.test(text)) throw new Error('Document metadata contains an entity declaration.');
   return new DOMParser({ onError: (level, message) => { if (level !== 'warning') throw new Error(message); } })
@@ -82,8 +98,8 @@ export function readDocumentNavigation(archive: ArchiveBytes, publication = read
    * (`fragmentOf`); a path that leaves the archive or does not decode names no
    * spine item, as Contents' own lookup gives that row no target.
    */
-  function target(base: string, href: string) {
-    if (!href || /^[a-z][a-z\d+.-]*:|^\/\//i.test(href)) return { section: null, fragment: '' };
+  function target(base: string | null, href: string) {
+    if (base === null || !href || /^[a-z][a-z\d+.-]*:|^\/\//i.test(href)) return { section: null, fragment: '' };
     const bare = href.split('#')[0];
     const fragment = fragmentOf(href);
     let path: string;
@@ -105,13 +121,14 @@ export function readDocumentNavigation(archive: ArchiveBytes, publication = read
       if (error instanceof ParseError && byPath.size) return { sections, chapters };
       throw error;
     }
+    const base = navigationBase(doc, path);
     const toc = elements(doc, 'nav').find((item) => (item.getAttributeNS('http://www.idpf.org/2007/ops', 'type') ?? item.getAttribute('epub:type') ?? '').split(/\s+/).includes('toc'));
     const walk = (list: Element | undefined, parent: string | null, depth: number, prefix: string) => {
       if (!list) return;
       children(list, 'li').forEach((li, index) => {
         const id = `${prefix}.${index}`;
         const link = children(li).find((child) => ['a', 'span'].includes(child.localName ?? ''));
-        chapters.push({ id, parent, depth, title: contentsLabel(link) || 'Untitled chapter', ...target(path, link?.getAttribute('href') ?? '') });
+        chapters.push({ id, parent, depth, title: contentsLabel(link) || 'Untitled chapter', ...target(base, link?.getAttribute('href') ?? '') });
         walk(children(li, 'ol')[0], id, depth + 1, id);
       });
     };
