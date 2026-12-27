@@ -296,6 +296,16 @@ describe('createAzureProvider', () => {
     await expect(pending).resolves.toBe(result);
   });
 
+  it('sends no frames when the socket opens after cancellation (#773)', async () => {
+    const controller = new AbortController();
+    const pending = provider().synthesize('Hello', { ...opts, signal: controller.signal });
+    const socket = FakeSocket.last;
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ message: 'aborted', retriable: false });
+    expect(socket.closed).toBe(true);
+    expect(socket.sent).toEqual([]);
+  });
+
   it('closes the socket and rejects when the signal aborts mid-turn', async () => {
     const controller = new AbortController();
     const pending = provider().synthesize('Hello', { ...opts, signal: controller.signal });

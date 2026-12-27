@@ -200,6 +200,7 @@ export function createAzureProvider(cfg: AzureConfig, deps: AzureDeps): TTSProvi
       signal.addEventListener('abort', onAbort);
 
       socket.onopen = () => {
+        if (settled) return; // An open event can already be queued when cancellation closes the socket.
         // A throw from an event handler reaches nobody, and would leave the
         // synthesis hanging: every send is inside the guard.
         try {
