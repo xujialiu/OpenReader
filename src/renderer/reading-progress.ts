@@ -28,7 +28,7 @@ function stylesIn(archive: ArchiveBytes, members: Map<string, LocatedZipMember>)
 }
 
 /** Count body text without retaining a DOM. For a saved CFI retain only its element's text. */
-async function measure(source: string, steps: number[], hidden: (at: number, css?: string) => boolean, yieldIfBusy: () => Promise<void>) {
+async function measure(source: string, steps: number[], hidden: (at: number, css?: string) => boolean | undefined, yieldIfBusy: () => Promise<void>) {
   const stack: { name: string; implied: boolean; children: number; visible: boolean; onPath: boolean }[] = [];
   let length = 0;
   let start: number | null = null;
@@ -68,7 +68,7 @@ async function measure(source: string, steps: number[], hidden: (at: number, css
         enter(name === 'tr' ? 'tbody' : 'colgroup', parent.visible, true);
       }
       const visible = (name === 'body' || !!parent?.visible) && !excluded.has(name)
-        && attributes.hidden === undefined && !hidden(parser.startIndex, attributes.style);
+        && !(hidden(parser.startIndex, attributes.style) ?? (attributes.hidden !== undefined));
       enter(name, visible);
       if (!visible || !inside) return;
       if (name === 'br') { parts.push('\n'); textOffset++; }
