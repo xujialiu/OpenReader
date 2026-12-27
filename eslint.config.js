@@ -26,9 +26,8 @@ const PLATFORM = [
   'expo-*',
   'expo-*/**',
   '@expo/**',
-  // The local Expo module of ADR 0016 is native too.
-  '**/modules/open-reader-now-playing',
-  '**/modules/open-reader-now-playing/**',
+  // Local Expo modules load the platform just as a package import does.
+  '**/modules/**',
 ];
 
 /** The layers above core, by whatever relative path is used to reach them. */
@@ -64,7 +63,7 @@ module.exports = defineConfig([
         {
           patterns: [
             {
-              group: [...PLATFORM, '**/modules/**'],
+              group: PLATFORM,
               message:
                 'ADR 0054: src/debug/ is imported by modules the suite runs under Node. Take the platform in install.ts and hand it to createDebugLog.',
             },

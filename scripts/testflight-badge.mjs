@@ -23,8 +23,7 @@
 
 import { Buffer } from 'node:buffer';
 import { createPrivateKey, sign } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 
 /** OpenReader's Apple ID in App Store Connect. */
 export const APP_ID = '6817809106';
@@ -81,7 +80,7 @@ export function token({ keyId, issuerId, privateKey, path, method = 'GET', now =
  * Connect's own page). A build waiting for Beta App Review, or approved and
  * not yet started, is in the group and installs for nobody.
  *
- * @param {{ data?: any[], included?: any[] }} builds The answer to `buildsPath`.
+ * @param {{ data: any[], included?: any[] }} builds The answer to `buildsPath`.
  * @returns {string | null} `null` when the link installs nothing.
  */
 export function testedBuild(builds) {
@@ -90,9 +89,16 @@ export function testedBuild(builds) {
     const to = build.relationships?.[name]?.data;
     return to ? included.get(`${to.type}/${to.id}`) : undefined;
   };
-  const testing = (builds.data ?? [])
-    .filter((build) => related(build, 'buildBetaDetail')?.externalBuildState === 'IN_BETA_TESTING')
-    .filter((build) => related(build, 'preReleaseVersion')?.version && /^\d+$/.test(build.attributes?.version ?? ''))
+  const testing = builds.data
+    .filter((build) => {
+      const state = related(build, 'buildBetaDetail')?.externalBuildState;
+      if (!state) throw new Error('App Store Connect omitted the external testing state.');
+      if (state !== 'IN_BETA_TESTING') return false;
+      if (!related(build, 'preReleaseVersion')?.version || !/^\d+$/.test(build.attributes?.version ?? '')) {
+        throw new Error('App Store Connect returned an incomplete testing build.');
+      }
+      return true;
+    })
     // A Build Number is never used twice and only goes up, across all Versions (CONTEXT.md).
     .sort((a, b) => Number(b.attributes.version) - Number(a.attributes.version));
   const newest = testing[0];
@@ -117,10 +123,13 @@ export function badge(build) {
  */
 async function read(path, key) {
   const response = await fetch(`${API}${path}`, { headers: { Authorization: `Bearer ${token({ ...key, path })}` } });
-  const body = await response.json().catch(() => ({}));
+  const body = await response.json().catch(() => null);
   if (!response.ok) {
-    const error = body.errors?.[0];
+    const error = body?.errors?.[0];
     throw new Error(`App Store Connect answered ${response.status} to GET ${path.split('?')[0]}: ${error?.detail ?? error?.title ?? 'no detail'}`);
+  }
+  if (!Array.isArray(body?.data) || body.data.some((resource) => !resource?.id)) {
+    throw new Error(`App Store Connect returned an invalid collection for GET ${path.split('?')[0]}.`);
   }
   return body;
 }
@@ -132,13 +141,16 @@ async function main() {
   if (!keyId || !issuerId || !privateKey) throw new Error('Set ASC_KEY_ID, ASC_ISSUER_ID, and ASC_PRIVATE_KEY or ASC_KEY_FILE.');
 
   const key = { keyId, issuerId, privateKey };
-  const group = (await read(GROUP_PATH, key)).data?.[0];
+  const group = (await read(GROUP_PATH, key)).data[0];
   // No group answers when the public link is off: then it installs nothing.
   const build = group ? testedBuild(await read(buildsPath(group.id), key)) : null;
   process.stdout.write(`${JSON.stringify(badge(build))}\n`);
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+// Older Node builds may lack import.meta.main. argv can retain a symlink
+// that the module loader resolved before setting import.meta.url.
+if (import.meta.main ?? (process.argv[1] && existsSync(process.argv[1]) &&
+    realpathSync(process.argv[1]) === realpathSync(new URL(import.meta.url)))) {
   main().catch((error) => {
     console.error(error.message);
     process.exit(1);

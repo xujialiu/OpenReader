@@ -6,7 +6,7 @@ const HERMES_MAGIC = Buffer.from('c61fbc03c103191f', 'hex');
 /** BytecodeFileFormat.h in the Hermes compiler shipped with SDK 58 (HBC 99).
  * Hermes can overlap strings in storage. Only a table entry supplies both boundaries.
  */
-function hermesVersions(bundle: Buffer): Set<string> {
+function scanHermes(bundle: Buffer, literal: (value: string) => void): void {
   if (bundle.length < 128 || bundle.readUInt32LE(8) !== 99) {
     throw new Error('Cannot verify APP_VERSION in this Hermes bytecode format.');
   }
@@ -22,7 +22,6 @@ function hermesVersions(bundle: Buffer): Set<string> {
   const invalid = () => new Error('Cannot verify APP_VERSION in a truncated Hermes string table.');
   if (bundle.readUInt32LE(32) > bundle.length || storage + storageSize > bundle.length) throw invalid();
 
-  const versions = new Set<string>();
   for (let at = entries; at < overflow; at += 4) {
     const entry = bundle.readUInt32LE(at);
     const utf16 = (entry & 1) !== 0;
@@ -37,28 +36,31 @@ function hermesVersions(bundle: Buffer): Set<string> {
     const bytes = length * (utf16 ? 2 : 1);
     if (offset + bytes > storageSize) throw invalid();
     const start = storage + offset;
-    if (length === 0 || bundle[start] < 48 || bundle[start] > 57) continue;
-    const value = bundle.toString(utf16 ? 'utf16le' : 'latin1', start, start + bytes);
-    if (APP_VERSION_PATTERN.test(value)) versions.add(value);
+    // Candidates start with a digit (version) or the 'o' of openreader-variant.
+    if (length === 0 || ((bundle[start] < 48 || bundle[start] > 57) && bundle[start] !== 0x6f)) continue;
+    literal(bundle.toString(utf16 ? 'utf16le' : 'latin1', start, start + bytes));
   }
-  return versions;
 }
 
 /** Plain Metro JavaScript and compiled Hermes both have string literal boundaries. */
-function javascriptVersions(bundle: Buffer): Set<string> {
-  const versions = new Set<string>();
+function scanJavascript(bundle: Buffer, literal: (value: string) => void): void {
   const source = ts.createSourceFile('main.jsbundle', bundle.toString('utf8'), ts.ScriptTarget.Latest, false, ts.ScriptKind.JS);
   const visit = (node: ts.Node): void => {
-    if (ts.isStringLiteralLike(node) && APP_VERSION_PATTERN.test(node.text)) versions.add(node.text);
+    if (ts.isStringLiteralLike(node)) literal(node.text);
     else ts.forEachChild(node, visit);
   };
   visit(source);
-  return versions;
 }
 
-export function embeddedVersion(bundle: Buffer): string {
+export function embeddedIdentity(bundle: Buffer) {
   const hermes = bundle.subarray(0, HERMES_MAGIC.length).equals(HERMES_MAGIC);
-  const versions = hermes ? hermesVersions(bundle) : javascriptVersions(bundle);
+  const versions = new Set<string>();
+  const markers = new Set<string>();
+  const scan = hermes ? scanHermes : scanJavascript;
+  scan(bundle, value => {
+    if (APP_VERSION_PATTERN.test(value)) versions.add(value);
+    if (value.startsWith('openreader-variant:')) markers.add(value);
+  });
   if (versions.size !== 1) throw new Error('The bundle must contain exactly one distinct APP_VERSION literal.');
-  return [...versions][0];
+  return { version: [...versions][0], markers };
 }

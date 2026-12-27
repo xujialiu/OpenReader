@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -11,6 +12,19 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 KIT = ROOT / 'test/manual-test/kit'
 BUNDLE = 'top.xujialiu.openreader'
+
+
+def verify_log_copy(backup, listing):
+    # A new build can clear the previous Debug Log at launch. The notes reader
+    # alone cannot distinguish a missing copy from a complete log with no notes.
+    for entry in listing:
+        name = entry['name']
+        if name != 'version.txt' and not re.fullmatch(r'debug-log-\d+\.txt', name):
+            continue
+        local = backup / name
+        size = entry.get('size')
+        if local.is_symlink() or not local.is_file() or (size is not None and local.stat().st_size < int(size)):
+            raise RuntimeError(f'Incomplete Debug Log copy at {backup}. Retry before installing.')
 
 
 def install(output):
@@ -104,8 +118,12 @@ def install(output):
     backup = output / 'debug-log'
     if installed and any(f['name'] == 'Application Support' for f in files('Library', 'library')) and any(
             f['name'] == 'debug-log' for f in files('Library/Application Support', 'support')):
+        folder = 'Library/Application Support/debug-log'
+        before = files(folder, 'debug-log-before')
         run('xcrun', 'devicectl', 'device', 'copy', 'from', *common,
-            '--source', 'Library/Application Support/debug-log', '--destination', backup)
+            '--source', folder, '--destination', backup)
+        # A file can grow or roll over during the transfer.
+        verify_log_copy(backup, before + files(folder, 'debug-log-after'))
         # debug-notes.py returns 1 when the copy contains no notes.
         notes = subprocess.run([sys.executable, KIT / 'debug-notes.py', backup], capture_output=True, text=True)
         (output / 'notes.txt').write_text(notes.stdout + notes.stderr)

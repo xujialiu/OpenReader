@@ -3,7 +3,7 @@ import { closeSync, openSync, readdirSync, readFileSync, readSync, realpathSync,
 import path from 'node:path';
 
 import { buildIdentity, type BuildVariant } from '../../src/build/build-variant';
-import { embeddedVersion } from './bundle-version';
+import { embeddedIdentity } from './bundle-version';
 import { isPurchaseSource } from './metro-resolution';
 
 interface ArtifactEvidence {
@@ -19,10 +19,14 @@ const STORE_STRINGS = ['OpenReaderStore', 'top.xujialiu.openreader.trial', 'top.
 export function inspectBundle(versionLine: string, variant: BuildVariant, bundle: Buffer, sources?: readonly string[], root = process.cwd()) {
   const identity = buildIdentity(versionLine, variant);
   const require = (condition: boolean, message: string) => { if (!condition) throw new Error(message); };
-  const version = embeddedVersion(bundle);
+  const { version, markers } = embeddedIdentity(bundle);
   require(version === versionLine, `Embedded APP_VERSION '${version}' differs from '${versionLine}'.`);
   for (const role of ['formal', 'free', 'debug'] as const) {
-    require(bundle.includes(`openreader-variant:${role}`) === (role === variant), `Embedded JavaScript identity is not exclusively ${variant}.`);
+    const marker = `openreader-variant:${role}`;
+    // Require a whole literal as positive evidence. Retain the conservative
+    // raw-byte check for conflicting roles alongside decoded literals.
+    const valid = role === variant ? markers.has(marker) : !markers.has(marker) && !bundle.includes(marker);
+    require(valid, `Embedded JavaScript identity is not exclusively ${variant}.`);
   }
   for (const token of STORE_STRINGS) {
     require(bundle.includes(token) === identity.purchases, `Purchase JavaScript '${token}' must be ${identity.purchases ? 'present' : 'absent'} in ${variant}.`);

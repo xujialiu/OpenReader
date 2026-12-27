@@ -8,6 +8,7 @@ import { afterEach, expect, it } from 'vitest';
 import { APP_VERSION } from '../../src/build/app-version';
 import { buildIdentity } from '../../src/build/build-variant';
 import { inspectBundle, nativeEvidence } from '../../scripts/build/artifact';
+import { bundleSources } from '../../scripts/build/source-map.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const folders: string[] = [];
@@ -40,6 +41,18 @@ it('checks the source inventory as well as purchase strings', () => {
   expect(inspectBundle(APP_VERSION, 'free', bundle, ['/src/app/purchase-free.ts']).sourceMapChecked).toBe(true);
   expect(() => inspectBundle(APP_VERSION, 'free', bundle, ['/src/purchase/products.ts'])).toThrow(/purchase graph/);
   expect(() => inspectBundle(APP_VERSION, 'free', bundle, [])).toThrow(/no modules/);
+});
+
+it.each([
+  { sourceRoot: '/src/purchase', sources: ['products.ts'] },
+  { sourceRoot: '.', sources: ['src/build/../app/purchase.ts'] },
+  { sources: ['./modules/open-reader-store/index.ts'] },
+])('checks the resolved source-map path in a free bundle (#873) %j', paths => {
+  const bundle = Buffer.from(`"${APP_VERSION}"; "openreader-variant:free"`);
+  const sources = bundleSources({ version: 3, ...paths });
+  expect(() => inspectBundle(APP_VERSION, 'free', bundle, sources)).toThrow(/purchase graph/);
+  const allowed = bundleSources({ version: 3, sourceRoot: './src/app', sources: ['purchase-free.ts'] });
+  expect(inspectBundle(APP_VERSION, 'free', bundle, allowed).paidSources).toEqual([]);
 });
 
 // Each CLI case starts two fresh Node processes with the TypeScript loader (#599).
@@ -97,15 +110,27 @@ it('also distinguishes complete literals in a plain Metro bundle and rejects amb
   expect(() => inspectBundle(version, 'free', mixed)).toThrow(/exactly one/);
 });
 
-it('reads the complete Hermes version literal when one Beta starts with the name of another (#428)', () => {
+function compileFixture(source: string) {
   const directory = temporary();
   const js = path.join(directory, 'version.js');
   const hbc = path.join(directory, 'version.hbc');
   const bin = process.platform === 'darwin' ? 'osx-bin/hermesc' : process.platform === 'win32' ? 'win64-bin/hermesc.exe' : 'linux64-bin/hermesc';
   const compiler = path.join(path.dirname(require.resolve('hermes-compiler/package.json')), 'hermesc', bin);
-  writeFileSync(js, 'print("1.0.2 (13)-beta13", "openreader-variant:free");');
+  writeFileSync(js, source);
   execFileSync(compiler, ['-emit-binary', '-out', hbc, js]);
-  const bundle = readFileSync(hbc);
+  return readFileSync(hbc);
+}
+
+it('requires a whole Hermes role marker even when a longer literal contains its bytes (#878)', () => {
+  const stale = compileFixture(`print("${APP_VERSION}", "openreader-variant:free-old");`);
+  expect(stale.includes('openreader-variant:free')).toBe(true);
+  expect(() => inspectBundle(APP_VERSION, 'free', stale)).toThrow(/JavaScript identity/);
+  const mixed = compileFixture(`print("${APP_VERSION}", "openreader-variant:free", "openreader-variant:debug");`);
+  expect(() => inspectBundle(APP_VERSION, 'free', mixed)).toThrow(/JavaScript identity/);
+});
+
+it('reads the complete Hermes version literal when one Beta starts with the name of another (#428)', () => {
+  const bundle = compileFixture('print("1.0.2 (13)-beta13", "openreader-variant:free");');
   expect(inspectBundle('1.0.2 (13)-beta13', 'free', bundle).embeddedVersion).toBe('1.0.2 (13)-beta13');
   for (const stale of ['1.0.2 (13)-beta1', '1.0.2 (13)']) {
     expect(() => inspectBundle(stale, 'free', bundle)).toThrow(/APP_VERSION/);
