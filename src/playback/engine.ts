@@ -173,6 +173,8 @@ export interface LoadOptions {
    * reading's own.
    */
   quiet?: boolean;
+  /** This sentence finished before the reload. Keep its place, but queue only what follows. */
+  completed?: boolean;
 }
 
 export interface PlaybackEngine {
@@ -944,8 +946,14 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
       // Not the end of a `silence`: only a seek names the sentence it waits for.
       restart(from);
       quiet = options.quiet === true && !playing;
+      if (options.completed) {
+        // The next section might not have reported yet. Keep the last heard
+        // cursor for availableThrough, even at the end of the known text.
+        nextToEnqueue = cursor + 1;
+        pausedAtLine = !playing;
+      }
       if (deps.stopLineAt) setStopLine(deps.stopLineAt(cursor));
-      reusePausedCursor();
+      if (!options.completed) reusePausedCursor();
       pump();
     },
 
@@ -1001,7 +1009,9 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
       // A known end can be answered synchronously by the Reading. Ask before
       // resuming an empty graph: even a same-turn suspend can leave iOS's
       // Now Playing button showing Pause for audio that never existed (#156).
-      outOfText();
+      // While waiting for a Skip, the completed cursor still names the
+      // sentence we are leaving. Only the new destination can end Play.
+      if (!waiting) outOfText();
       if (!playing) return;
       graph?.resume();
       const front = timeline.front();

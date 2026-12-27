@@ -154,6 +154,11 @@ async function open(spine = 2, settings = READY) {
     report: (all: readonly ReportedBlock[], section: number) =>
       act(async () => { world.onBlocks!(all, { index: section, href: `s${section}.xhtml`, spine }); await settle(); }),
     text,
+    changeVoice: () => act(async () => {
+      settings = { ...settings, voice: 'replacement' };
+      tree.update(createElement(Probe));
+      await settle();
+    }),
     get reading() { return reading; },
     press: (action: (r: Reading) => void) => act(async () => { action(reading); await settle(); }),
     play: () => act(async () => { reading.play(); await settle(); }),
@@ -168,6 +173,39 @@ async function open(spine = 2, settings = READY) {
     close: () => act(async () => { tree.unmount(); }),
   };
 }
+
+describe('Pause while the first engine is being built (#610)', () => {
+  it.each([false, true])('waits for another Play before synthesis, with a paused seek: %s', async move => {
+    const book = await open(1);
+    try {
+      await book.report(blocks(0, move ? ['First.', 'Second.'] : ['First.']), 0);
+      await book.press(r => {
+        r.play();
+        r.pause();
+        if (move) r.seekTo(1);
+      });
+      expect(book.status).toMatchObject({ playing: false, buffering: false });
+      expect(world.synthesize).not.toHaveBeenCalled();
+      await book.play();
+      expect(world.synthesize.mock.calls.map(([text]) => text)).toEqual([move ? 'Second.' : 'First.']);
+      expect(book.status).toMatchObject({ playing: true, buffering: false, utterance: move ? 1 : 0 });
+    } finally { await book.close(); }
+  });
+
+  it('honours an immediate second Play while the build settles', async () => {
+    const book = await open(1);
+    try {
+      await book.report(blocks(0, ['First.']), 0);
+      await book.press(r => {
+        r.play();
+        r.pause();
+        queueMicrotask(() => r.play());
+      });
+      expect(world.synthesize).toHaveBeenCalledTimes(1);
+      expect(book.status).toMatchObject({ playing: true, buffering: false, utterance: 0 });
+    } finally { await book.close(); }
+  });
+});
 
 describe('the refusal shown at a stop (#532)', () => {
   it.each([0, 1])('keeps the first missing sentence’s failure when request %i answers first', async (first) => {
@@ -189,6 +227,134 @@ describe('the refusal shown at a stop (#532)', () => {
       await book.play();
       expect(book.status).toMatchObject({ playing: true, utterance: 0, note: null });
       expect(world.synthesize.mock.calls.slice(2).map(([text]) => text)).toEqual(['First paragraph.', 'Second paragraph.']);
+    } finally { await book.close(); }
+  });
+});
+
+describe('Play before the chosen Contents start arrives (#623)', () => {
+  it.each(['already empty', 'reports empty', 'building', 'known next'] as const)('sends only the chosen start when the engine or page is late (%s)', async order => {
+    const book = await open(3);
+    try {
+      const earlier = blocks(0, ['Earlier.']);
+      const next = [...earlier, ...blocks(2, ['Later.'])];
+      await book.report(earlier, 0);
+      if (order === 'building') {
+        await book.press(r => { r.play(); r.goToSection(1); });
+      } else {
+        if (order === 'already empty') await book.report(earlier, 1);
+        await book.press(r => r.goToSection(1));
+        if (order !== 'already empty') await book.report(earlier, 1);
+        if (order === 'known next') await book.report(next, 2);
+        expect(world.synthesize).not.toHaveBeenCalled();
+        await book.play();
+      }
+      if (order !== 'known next') {
+        expect(world.synthesize).not.toHaveBeenCalled();
+        if (order === 'building') await book.report(earlier, 1);
+        await book.report(next, 2);
+      }
+      expect(world.synthesize.mock.calls.map(([text]) => text)).toEqual(['Later.']);
+      expect(book.reading.readingPosition()?.anchor.exact).toBe('Later.');
+    } finally { await book.close(); }
+  });
+
+  it('stays stopped when an empty final row has already reported', async () => {
+    const book = await open(2);
+    try {
+      const earlier = blocks(0, ['Earlier.']);
+      await book.report(earlier, 0);
+      await book.report(earlier, 1);
+      await book.press(r => r.goToSection(1));
+      await book.play();
+      await book.play();
+      expect(book.status).toMatchObject({ playing: false, buffering: false });
+      expect(book.status.note).toContain('Nothing after this point');
+      expect(world.synthesize).not.toHaveBeenCalled();
+    } finally { await book.close(); }
+  });
+
+  it.each(['text', 'empty', 'Pause'] as const)('holds speech for the selected section: %s', async action => {
+    const book = await open(4);
+    try {
+      const earlier = blocks(0, ['Earlier.']);
+      const prefix = [...earlier, ...blocks(1, ['Unrelated.'])];
+      await book.report(earlier, 0);
+      await book.press(r => r.goToSection(2));
+      await book.play();
+      await book.report(prefix, 1);
+      expect(world.synthesize).not.toHaveBeenCalled();
+      expect(book.reading.readingPosition()).toBeNull();
+      if (action === 'Pause') await book.pause();
+      if (action === 'empty') await book.report(prefix, 2);
+      const target = action === 'empty' ? 3 : 2;
+      await book.report([...prefix, ...blocks(target, ['Chosen.'])], target);
+      if (action === 'Pause') {
+        expect(world.synthesize).not.toHaveBeenCalled();
+        await book.play();
+      }
+      expect(world.synthesize.mock.calls.map(([text]) => text)).toEqual(['Chosen.']);
+      expect(book.reading.readingPosition()?.anchor.exact).toBe('Chosen.');
+    } finally { await book.close(); }
+  });
+});
+
+describe('completed text survives a Reading reload (#788)', () => {
+  it('waits for Previous after a Voice rebuild at the end', async () => {
+    const book = await open(2);
+    try {
+      const here = blocks(1, ['Final.']);
+      await book.report(here, 1);
+      await book.play();
+      await book.hearAll();
+      await book.press(r => r.skip('previous-sentence'));
+      await book.changeVoice();
+      await book.play();
+      expect(book.status).toMatchObject({ playing: true, buffering: true });
+      expect(world.synthesize).toHaveBeenCalledTimes(1);
+      await book.report([...blocks(0, ['Earlier.']), ...here], 0);
+      expect(book.status).toMatchObject({ playing: true, buffering: false, utterance: 0 });
+      expect(world.synthesize.mock.calls[1]?.[0]).toBe('Earlier.');
+    } finally { await book.close(); }
+  });
+
+  it('keeps waiting when a section before the completed sentence reports', async () => {
+    const book = await open(3);
+    try {
+      const here = blocks(1, ['Middle.']);
+      await book.report(here, 1);
+      await book.play();
+      await book.hearAll();
+      expect(book.status.note).toContain(WAITING);
+      const more = [...blocks(0, ['Earlier.']), ...here];
+      await book.report(more, 0);
+      expect(book.status).toMatchObject({ playing: true, buffering: true, utterance: 1 });
+      expect(book.status.note).toContain(WAITING);
+      expect(world.nodes.at(-1)?.queue).toHaveLength(0);
+      await book.report([...more, ...blocks(2, ['Last.'])], 2);
+      expect(book.status).toMatchObject({ playing: true, buffering: false, utterance: 2, note: null });
+      expect(world.nodes.at(-1)?.queue).toHaveLength(1);
+      expect(world.synthesize.mock.calls.map(([text]) => text)).toEqual(['Middle.', 'Last.']);
+    } finally { await book.close(); }
+  });
+
+  it.each(['prepend', 'Voice'] as const)('keeps the Document end until an explicit move after a %s change', async change => {
+    const book = await open(2);
+    try {
+      const here = blocks(1, ['Final.']);
+      await book.report(here, 1);
+      await book.play();
+      await book.hearAll();
+      expect(book.status.note).toContain(ENDED);
+      if (change === 'prepend') await book.report([...blocks(0, ['Earlier.']), ...here], 0);
+      else await book.changeVoice();
+      await book.play();
+      expect(book.status).toMatchObject({ playing: false, buffering: false });
+      expect(book.status.note).toContain(ENDED);
+      expect(world.synthesize).toHaveBeenCalledTimes(1);
+      await book.press(r => r.seekTo(change === 'prepend' ? 1 : 0));
+      await book.play();
+      expect(book.status).toMatchObject({ playing: true, buffering: false, note: null });
+      expect(world.nodes.at(-1)?.queue).toHaveLength(1);
     } finally { await book.close(); }
   });
 });
@@ -244,6 +410,31 @@ describe('the last spine item holds no text', () => {
     expect(book.status).toMatchObject({ playing: false, buffering: false });
     expect(book.status.note).toContain(ENDED);
     await book.close();
+  });
+});
+
+describe('a Voice change while a chosen section is still being prepared (#618)', () => {
+  it.each(['next-sentence', 'previous-sentence', 'Contents', 'new selection'] as const)('keeps the latest target: %s', async target => {
+    const book = await open(3);
+    try {
+      const earlier = blocks(0, ['Earlier.']);
+      const later = blocks(2, ['Later.']);
+      await book.report(earlier, 0);
+      await book.report([...earlier, ...later], 2);
+      if (target === 'Contents') await book.press(r => r.goToSection(1));
+      else {
+        await book.press(r => r.seekTo(target === 'previous-sentence' ? 1 : 0));
+        await book.press(r => r.skip(target === 'new selection' ? 'next-sentence' : target));
+      }
+      await book.changeVoice();
+      if (target === 'new selection') await book.press(r => r.seekTo(1));
+      await book.report([...earlier, ...blocks(1, ['Adjacent.']), ...later], 1);
+      expect(world.synthesize).not.toHaveBeenCalled();
+      await book.play();
+      const expected = target === 'new selection' ? 'Later.' : 'Adjacent.';
+      expect(world.synthesize.mock.calls[0]?.[0]).toBe(expected);
+      expect(book.reading.readingPosition()?.anchor.exact).toBe(expected);
+    } finally { await book.close(); }
   });
 });
 

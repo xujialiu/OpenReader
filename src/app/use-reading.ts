@@ -49,7 +49,8 @@ import { debugLog, shortId } from '../debug/debug-log';
 import { DEBUG_MODE } from '../debug/mode';
 import { consent, isDeclined } from './consent';
 import { purchases } from './purchase';
-import { lockScreenPosition, markPlayPending, restateNowPlaying } from '../now-playing';
+import { lockScreenPosition, restateNowPlaying } from '../now-playing';
+import { registerPlayIntent } from '../now-playing/play-intent';
 import {
   createPlaybackEngine,
   nextParagraph,
@@ -456,6 +457,7 @@ export function useReading(
     provider: ProviderId;
     voice: string;
     fishModel?: string;
+    cacheIdentity: string;
     selected(): void;
     prepare(): void;
   } | null>(null);
@@ -481,6 +483,9 @@ export function useReading(
   const loadedSectionsRef = useRef<ReadonlySet<number>>(new Set());
   /** The Utterance being read, outside React state, so the callbacks below are never one render behind. */
   const atRef = useRef<number | null>(null);
+  // The Sleep Timer and exhaustion both leave the cursor on a finished
+  // sentence. Keep that distinction through reloads (#596, #788).
+  const completedRef = useRef(false);
   /** The section the renderer reported last, for the same reason: `play` reads it at the moment it is pressed. */
   const renderedRef = useRef<RenderedSection | null>(null);
   /**
@@ -785,6 +790,7 @@ export function useReading(
         bridgeRef.current?.clock.onClip(cue, !playIntent.current ? { reveal: false } : asked ? { reveal: true } : { reveal: false, recover: true });
         if (!playIntent.current) bridgeRef.current?.hold();
         atRef.current = cue.utterance;
+        completedRef.current = false;
         restateStop();
         // A paused seek, speed change or refusal also cues the page. The engine
         // pauses before cueing a refusal; only a playing cue establishes a place
@@ -907,6 +913,7 @@ export function useReading(
       // would move the page there, under a note saying the reading stopped here.
       engine?.load(next, 0, { quiet: true });
       atRef.current = null;
+      completedRef.current = false;
       setStatus((was) => ({
         ...was,
         playing: false,
@@ -932,7 +939,7 @@ export function useReading(
     // corrections, which arrive only while the node renders
     // (react-native-audio-api 0.13.5 advances its position dispatcher only while
     // `isPlaying()`), and `play()` cues the front before it corrects.
-    engine?.load(next, at ?? 0, { quiet: !playIntent.current });
+    engine?.load(next, at ?? 0, { quiet: !playIntent.current, completed: completedRef.current });
     // The reload retired the queued audio. Prepare the same choice at the new indices.
     if (engine && !pointed) pendingChoice.current?.prepare();
     if (at === null) return;
@@ -1018,6 +1025,7 @@ export function useReading(
     abandonResume();
     const at = Math.min(list.length - 1, Math.max(0, Math.trunc(utterance)));
     atRef.current = at;
+    completedRef.current = false;
     if (reveal) bridgeRef.current?.show(at);
     else bridgeRef.current?.show(at, { reveal: false });
     // The Utterance, but not the Highlight Level: whether the Clip that is about to
@@ -1129,7 +1137,8 @@ export function useReading(
    * Take the reading where a Contents row points, as far as the sections reported
    * so far can say (`readingFromRow`), and remember the section still to wait for.
    *
-   * `onward` is a row pressed while playing (#86). The voice stops at the tap
+   * `onward` applies on Play or when choosing a row while playing (#86, #623).
+   * The voice stops at the tap
    * rather than read on in the chapter being left: the engine is silenced while
    * the section is waited for, and the player shows the wait. A page with no text,
    * which is a volume's title page, is read past to the first section after it
@@ -1160,18 +1169,22 @@ export function useReading(
       if (onward) engineRef.current?.silence();
       return;
     }
-    pendingSectionRef.current = null;
+    // Keep a row without text as the starting point for Play. Its section
+    // may already have reported, so waiting for another report cannot work.
+    pendingSectionRef.current = { section, onward: false, fragment };
     if (target.kind === 'nothing') return;
+    seekingRef.current = false;
     playIntent.current = false;
     const engine = engineRef.current;
     engine?.pause();
-    // Ends the silence, paused: Play reads on from the sentence the reading is on.
+    // End the silence while paused. Keep the row until another choice.
     if (atRef.current !== null) engine?.seek(atRef.current);
     bridgeRef.current?.hold({ stop: true });
     setStatus((was) => ({
       ...was,
       playing: false,
       buffering: false,
+      seeking: false,
       note: 'Nothing after this point of the document can be read aloud.',
     }));
   }, [seekTo]);
@@ -1437,12 +1450,9 @@ export function useReading(
       if (next.length === 0) {
         if (pdf && resumeRef.current && tryResume(next, reported)) return;
         if (pendingSkipRef.current) adopt(next, reported);
-        if (seekingRef.current) walkForward(section);
+        if (seekingRef.current && !pendingSectionRef.current) walkForward(section);
         const waited = pendingSectionRef.current;
-        if (waited?.section === section.index) {
-          if (waited.onward) followRow(section.index, true, waited.fragment);
-          else pendingSectionRef.current = null;
-        }
+        if (waited?.section === section.index && waited.onward) followRow(section.index, true, waited.fragment);
         // Play is waiting for a place, and this may be its section, holding nothing
         // to read: the attempt keeps the sentence that says so, and the wait ends.
         if (awaitingPlaceRef.current && resumeRef.current) {
@@ -1491,11 +1501,9 @@ export function useReading(
           seekTo(first);
           return;
         }
-        // Reported with no text. Pressed while playing, the reading goes on past it
-        // (#86); otherwise the row is finished with, as the page has moved there.
+        // Read past the empty section now or retain it until Play (#623).
         adopt(next, reported);
         if (wanted.onward) followRow(wanted.section, true, wanted.fragment);
-        else pendingSectionRef.current = null;
         return;
       }
 
@@ -1650,6 +1658,7 @@ export function useReading(
       reason: report.refusal === null ? null : describe(report.refusal),
     });
     const { ended, sentence } = exhaustion;
+    if (report.unspoken === 0 && atRef.current !== null) completedRef.current = true;
     waitingForText.current = ended ? null : exhaustion;
     if (!ended && extent.next !== null) bridgeRef.current?.prepareSection(extent.next);
     if (ended) {
@@ -1725,6 +1734,7 @@ export function useReading(
         if (generation !== engineGeneration.current) return;
         debugLog('reading', `the Sleep Timer paused the reading after utterance ${utterance}`);
         stopRef.current = null;
+        completedRef.current = true;
         // A late section can confirm the stop while the queue is empty.
         // No playable Clip will arrive to retire the waiting note (#271).
         const wait = waitingForText.current;
@@ -1748,8 +1758,11 @@ export function useReading(
     // with no stored place and not yet pointed anywhere, where the top *is* where the
     // reading starts. It survives an engine rebuild (ADR 0025), so it is no longer the
     // fallback a Voice change fell through.
-    if (pendingSkipRef.current) engine.silence();
-    engine.load(loadedRef.current, atRef.current ?? 0);
+    // A Pause before construction finished had no engine to pause. Apply it
+    // before load starts read-ahead, even if play() will be skipped (#610).
+    if (!playIntent.current) engine.pause();
+    if (pendingSkipRef.current || pendingSectionRef.current) engine.silence();
+    engine.load(loadedRef.current, atRef.current ?? 0, { completed: completedRef.current });
     setStatus((was) => ({ ...was, reportsWordTimings: provider.capabilities.wordTimestamps, note: null }));
     return engine;
   }, [settings, hasKey, clock, report, ranOutOfText, document, sectionOf, stopLineAt, cancelPendingSkip]);
@@ -1812,9 +1825,6 @@ export function useReading(
     // Play is the owner saying "read from here", and here is wherever the reading
     // is now. A bookmark whose own section has reported without it has lost its claim.
     abandonResume();
-    // The start has been chosen, a Contents row's choice included (#52). Only
-    // the playing Clip will make it a Reading Position (#96).
-    unreadRef.current = false;
     playIntent.current = true;
     revealCue.current = true;
     setStatus((was) => ({ ...was, playing: true, buffering: true, note: null }));
@@ -1829,6 +1839,24 @@ export function useReading(
      * below). Nothing moves the page before this press: the cover may be exactly
      * what the owner wanted to look at.
      */
+    // An unread Document can have text from other sections while the
+    // starting point chosen in Contents is still on its way (#623).
+    const row = pendingSectionRef.current;
+    if (row) {
+      followRow(row.section, true, row.fragment);
+      if (!playIntent.current) {
+        restateNowPlaying();
+        return;
+      }
+      if (pendingSectionRef.current) {
+        seekingRef.current = true;
+        setStatus((was) => ({ ...was, seeking: true }));
+        return;
+      }
+    }
+    // The start has been chosen, a Contents row's choice included (#52). Only
+    // the playing Clip will make it a Reading Position (#96).
+    unreadRef.current = false;
     if (loadedRef.current.length === 0) {
       seekingRef.current = true;
       setStatus((was) => ({ ...was, seeking: true, note: null }));
@@ -1870,6 +1898,8 @@ export function useReading(
       }
       if (engine !== engineRef.current || !playIntent.current) return;
       engine.play();
+      // A rebuilt engine can also answer Play with immediate exhaustion.
+      if (!playIntent.current) restateNowPlaying();
     }, (error: unknown) => {
       if (generation !== engineGeneration.current) return;
       playIntent.current = false;
@@ -1877,7 +1907,7 @@ export function useReading(
       report(error);
       restateNowPlaying();
     });
-  }, [settings, build, report, walkForward, abandonResume, document, hasKey, pdf, seekTo]);
+  }, [settings, build, report, walkForward, abandonResume, document, hasKey, pdf, seekTo, followRow]);
   // A Play held by Sync or the purchase gate starts with the latest committed settings.
   const startRef = useRef(start);
   useLayoutEffect(() => {
@@ -1886,11 +1916,13 @@ export function useReading(
 
   // Verification can outlive the press that asked for it. Retire only this
   // Reading's start, leaving the shared purchase check running (#537).
-  const waitingForPermission = useRef<(() => void) | null>(null);
+  const waitingForPermission = useRef<symbol | null>(null);
   const retirePlay = useCallback(() => {
-    waitingForPermission.current?.();
     waitingForPermission.current = null;
   }, []);
+  useEffect(() => registerPlayIntent(() =>
+    playIntent.current || awaitingPlaceRef.current || waitingForPermission.current !== null,
+  ), []);
 
   /**
    * A press of Play: the Player's button, the Lock Screen, the headphones.
@@ -1914,7 +1946,7 @@ export function useReading(
       return;
     }
     debugLog('reading', 'play while read-aloud is locked: asking (#148)');
-    const request = markPlayPending();
+    const request = Symbol('play');
     waitingForPermission.current = request;
     void purchases.askForSpeech().then((yes) => {
       if (waitingForPermission.current !== request) return;
@@ -1936,11 +1968,13 @@ export function useReading(
    * Provider and an audio session is not work to do from inside it.
    */
   useEffect(() => {
-    if (!seekingRef.current || loadedRef.current.length === 0) return;
+    // The chosen section can lead to an already known sentence without
+    // changing the number of Utterances. Other reports can arrive first.
+    if (!seekingRef.current || pendingSectionRef.current || loadedRef.current.length === 0) return;
     seekingRef.current = false;
     setStatus((was) => ({ ...was, seeking: false }));
     start();
-  }, [status.known, start]);
+  }, [status, start]);
 
   /**
    * The place Play was waiting for has landed, or its section reported without
@@ -1998,7 +2032,8 @@ export function useReading(
     // Prepare with the target Model before publishing it. A failed switch must leave
     // both the current Reading and the old Model's Downloads alone (#587).
     const next = selectVoice(settings, provider, voice, fishModel);
-    if (engineIdentity(next) === engineIdentity(settings)) return;
+    const cacheIdentity = engineIdentity(next);
+    if (cacheIdentity === engineIdentity(settings)) return;
     if (!playIntent.current) {
       // A paused selection is a preference, not a request to start synthesizing.
       selected();
@@ -2024,7 +2059,6 @@ export function useReading(
         const target = offlineProvider(document, next);
         // A live handover retains the engine, including Clips prepared for
         // an earlier choice before this Provider's settings changed (#526).
-        const cacheIdentity = engineIdentity(next);
         engine.switchVoice({ ...target, cacheIdentity }, voice, () => {
           if (request !== switchRequest.current || engine !== engineRef.current) return;
           pendingChoice.current = null;
@@ -2037,7 +2071,7 @@ export function useReading(
         failed(error);
       }
     }
-    pendingChoice.current = { provider, voice, fishModel, selected, prepare };
+    pendingChoice.current = { provider, voice, fishModel, cacheIdentity, selected, prepare };
     setStatus((was) => ({ ...was, pendingVoice: { provider, voice, fishModel } }));
     prepare();
   }, [settings, document]);
@@ -2157,8 +2191,8 @@ export function useReading(
       buildingRef.current = null;
       seekingRef.current = false;
       awaitingPlaceRef.current = false;
-      pendingSectionRef.current = null;
-      pendingSkipRef.current = null;
+      // The page can still supply a requested destination after a Voice
+      // or credential change replaces this engine (#618).
       void engine?.dispose();
       /**
        * The highlight follows the cursor rather than the engine, for the same
@@ -2191,6 +2225,15 @@ export function useReading(
       }));
     }, []);
   const previousIdentity = useRef(identity);
+  // The pending Provider can be disabled or edited independently of the
+  // active one. Retract even a queued replacement before it lands (#785).
+  useLayoutEffect(() => {
+    const choice = pendingChoice.current;
+    if (!choice || previousIdentity.current !== identity) return;
+    const next = selectVoice(settings, choice.provider, choice.voice, choice.fishModel);
+    if (engineIdentity(next) !== choice.cacheIdentity) cancelVoiceChoice();
+  }, [identity, settings, cancelVoiceChoice]);
+
   useEffect(() => {
     if (previousIdentity.current === identity) return;
     previousIdentity.current = identity;
@@ -2232,6 +2275,8 @@ export function useReading(
     endedRef.current = false;
     return () => {
       endedRef.current = true;
+      pendingSectionRef.current = null;
+      pendingSkipRef.current = null;
       pdf?.cancelResume();
       retirePlay();
       takeLatePlace();

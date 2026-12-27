@@ -11,6 +11,7 @@
 import { createMemoryCache } from '../core/memory-cache';
 import { prepareSpeechText, restoreSpeechOffsets } from '../core/speech-text';
 import { SynthesisError } from '../core/providers/errors';
+import { PROVIDER_LABELS } from '../core/providers/labels';
 import type { SynthesisOptions, SynthesisResult, Timestamp, TTSProvider } from '../core/providers/types';
 import { withTimeout } from '../core/timeout';
 import { clipCacheKey, toStored, type ClipCache, type StoredClip } from './clip-cache';
@@ -176,7 +177,7 @@ export function createClipFetcher(deps: ClipFetcherDeps): ClipFetcher {
     const result = await withTimeout(
       deps.provider.synthesize(text, { voice: deps.voice, signal: controller.signal, ...(wanted && { wanted }) }),
       timeoutMs,
-      () => new SynthesisError('network', `${deps.provider.id}: no audio within ${Math.round(timeoutMs / 1000)}s`),
+      () => new SynthesisError('network', `${PROVIDER_LABELS[deps.provider.id]}: no audio within ${Math.round(timeoutMs / 1000)}s`),
       () => controller.abort(),
     );
     // Only speakable text gets here, and speakable text that comes back with no

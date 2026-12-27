@@ -238,6 +238,17 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); });
 
 describe('after the last sentence of the Document has been spoken', () => {
+  it('restates the paused card when remote Play rebuilds the engine at the end (#788)', async () => {
+    const reading = await atTheEnd();
+    try {
+      await reading.changeProvider(false);
+      const before = world.restated;
+      await press(() => world.remote!.press('play'));
+      expect(shown()).toEqual({ button: 'Play', note: END, nowPlaying: 'paused', queued: 0, audioRunning: false, asked: 1 });
+      expect(world.restated).toBe(before + 1);
+    } finally { await reading.down(); }
+  });
+
   it('Pause and Play while waiting for another section retain the waiting explanation', async () => {
     const reading = await atTheEnd(2);
     expect(shown().note).toContain('waiting for more');

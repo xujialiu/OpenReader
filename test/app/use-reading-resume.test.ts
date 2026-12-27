@@ -1557,8 +1557,8 @@ describe('a Provider the owner did not allow (#109)', () => {
     // What the simulator showed instead, at 60.09 s, from the clip fetcher's
     // clock: a Provider that did not answer is a note, and rightly so. So the fix
     // is that no clock runs while the owner is asked, not that the note is hidden.
-    await act(async () => { engine.deps.onError(new SynthesisError('network', 'local: no audio within 60s')); });
-    expect(m.reading.status.note).toBe('local: no audio within 60s');
+    await act(async () => { engine.deps.onError(new SynthesisError('network', 'Kokoro FastAPI: no audio within 60s')); });
+    expect(m.reading.status.note).toBe('Kokoro FastAPI: no audio within 60s');
     await m.down();
   });
 });

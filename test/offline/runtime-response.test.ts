@@ -207,7 +207,7 @@ it('keeps the full timeout for a genuinely stalled transfer that reports no fail
   await vi.advanceTimersByTimeAsync(59999);
   expect(result).toBe('pending');
   await vi.advanceTimersByTimeAsync(1);
-  expect(result).toMatchObject({ kind: 'network', message: 'fish: no audio within 60s' });
+  expect(result).toMatchObject({ kind: 'network', message: 'Fish Audio: no audio within 60s' });
 });
 
 /** A 5xx is the server's passing failure (#237, ADR 0084): asked again, three tries at most, in a Reading and in a Download alike. */

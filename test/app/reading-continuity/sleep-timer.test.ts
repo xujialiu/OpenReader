@@ -135,8 +135,9 @@ async function open(sections = SPINE) {
   world.synthesize.mockClear();
   let reading!: Reading;
   const slept: number[] = [];
+  let settings = READY;
   function Probe() {
-    reading = useReading(READY, { hasKey: false, writtenAt: 0 }, null, DOCUMENT, undefined, undefined, () => slept.push(Date.now()));
+    reading = useReading(settings, { hasKey: false, writtenAt: 0 }, null, DOCUMENT, undefined, undefined, () => slept.push(Date.now()));
     return null;
   }
   let tree!: ReactTestRenderer;
@@ -156,6 +157,11 @@ async function open(sections = SPINE) {
   return {
     slept,
     report,
+    changeVoice: () => act(async () => {
+      settings = { ...READY, voice: 'replacement' };
+      tree.update(createElement(Probe));
+      await settle();
+    }),
     seek: (at: number) => act(async () => { reading.seekTo(at); await settle(); }),
     voice: (voice: string, selected: () => void) => act(async () => { reading.chooseVoice('local', voice, selected); await settle(); }),
     play: (ms = 150) => act(async () => { reading.play(); await settle(ms); }),
@@ -270,6 +276,27 @@ describe('the chapter Sleep Timer limits synthesis before a cue (#494)', () => {
 });
 
 describe('the Sleep Timer stops the Reading by itself', () => {
+  it.each(['prepend', 'Voice', 'select again'] as const)('remembers a completed sentence across a reload: %s (#596)', async change => {
+    const book = await open(0);
+    try {
+      const here = blocks(2, ['Here.', 'Next.']);
+      await book.report(2, here);
+      await book.play();
+      await book.stopAt({ kind: 'sentence' });
+      await book.hearOne();
+      expect(book.slept).toHaveLength(1);
+      if (change === 'Voice') await book.changeVoice();
+      else {
+        await book.report(1, [...blocks(1, ['Earlier.']), ...here]);
+        if (change === 'select again') await book.seek(1);
+      }
+      expect(book.status).toMatchObject({ playing: false, utterance: change === 'Voice' ? 0 : 1 });
+      await book.play();
+      expect(book.status).toMatchObject({ playing: true, utterance: change === 'prepend' ? 2 : 1 });
+      expect(world.nodes.at(-1)?.queue).toHaveLength(change === 'select again' ? 2 : 1);
+    } finally { await book.close(); }
+  });
+
   it('keeps the chapter stop when a pending Voice choice is cancelled (#506)', async () => {
     const book = await open(0);
     try {

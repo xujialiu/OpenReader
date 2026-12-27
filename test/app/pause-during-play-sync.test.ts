@@ -318,6 +318,20 @@ describe('remote commands while the existing Unlock is being verified (#537)', (
 });
 
 describe('Play in Now Playing, with a Sync Folder that takes a moment to answer', () => {
+  it.each(['toggle', 'play'] as const)('pauses on a toggle after %s resumes the engine before the next render (#604)', async first => {
+    await pausedWithSlowFolder();
+    world.folder.slow = false;
+    await act(async () => {
+      world.nowPlaying.listener!({ command: first });
+      // Let Sync hand Play to the Reading without committing a new render.
+      await new Promise(resolve => setImmediate(resolve));
+      expect(world.sounding).toBe(true);
+      world.nowPlaying.listener!({ command: 'toggle' });
+    });
+    await settle();
+    expect(reading()).toEqual(PAUSED);
+  });
+
   it.each(['toggle', 'pause'] as const)('resumes when a toggle follows %s before the paused render (#520)', async (first) => {
     await pausedWithSlowFolder();
     await folderAnswers();
@@ -498,6 +512,9 @@ async function playPdf(cover: Promise<Uint8Array>) {
   await act(async () => { vi.advanceTimersByTime(0); });
   await act(async () => {
     tree!.root.find(node => !!node.props.onPdfEvent).props.onPdfEvent({ nativeEvent: { kind: 'ready', page: 0 } });
+    // The layout builder loads on demand. Wait for its import while the
+    // independent Cover lookup is still pending (#776).
+    await vi.dynamicImportSettled();
   });
   await settle();
   expect(world.player!.enabled).toBe(true);
