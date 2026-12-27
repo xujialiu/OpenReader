@@ -100,6 +100,10 @@ export function loadSettings(): ProviderSettings {
   const get = (key: string) => (flat[key] ?? '') as string;
   return {
     compatible: { baseURL: get('compatible.baseURL'), apiKey: get('compatible.apiKey'), model: get('compatible.model'), headers: get('compatible.headers') },
+    openrouter: {
+      apiKey: get('openrouter.apiKey'), model: get('openrouter.model'), voices: get('openrouter.voices'),
+      includeOfficial: flat['openrouter.includeOfficial'] !== false, includeManual: flat['openrouter.includeManual'] === true,
+    },
     azure: { apiKey: get('azure.apiKey'), region: get('azure.region') },
     mimo: { apiKey: get('mimo.apiKey') },
     cloudflare: { accountId: get('cloudflare.accountId'), apiToken: get('cloudflare.apiToken') },

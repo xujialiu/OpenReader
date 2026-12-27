@@ -40,7 +40,7 @@ it('sends the OpenRouter key only for validation and lists a manual Fish Voice a
   globalThis.fetch = async (input, init) => {
     const url = String(input);
     calls.push({ url, method: init?.method, authorization: new Headers(init?.headers).get('Authorization') });
-    if (url === API + '/key') return Response.json({ data: {} });
+    if (url === API + '/key') return Response.json({ data: { label: 'fixture' } });
     if (url === MODELS) return Response.json({ data: [model(variant, [])] });
     if (url === PRICES) return Response.json({ data: [] });
     if (url === FISH_API + '/model/' + id) return Response.json({ _id: id, title: 'Manual', languages: ['en'], type: 'tts', state: 'trained' });

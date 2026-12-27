@@ -37,6 +37,7 @@ describe('audio-reference capture CLI', () => {
   const sentinel = 'synthetic-353-credential-sentinel';
   const settings: ProviderSettings = {
     compatible: { baseURL: '', apiKey: '', model: '' },
+    openrouter: { apiKey: '', model: '', voices: '', includeOfficial: true, includeManual: false },
     azure: { apiKey: '', region: '' },
     mimo: { apiKey: '' },
     cloudflare: { accountId: '', apiToken: '' },
