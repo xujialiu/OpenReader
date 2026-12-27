@@ -30,6 +30,31 @@ describe('Reading Progress', () => {
   });
 });
 
+it.each(['', '<item id="gap"/>'])('keeps Reading Progress aligned across missing spine slots %j (#828)', async gap => {
+  const book = bytesAsArchive(zip([
+    { name: 'META-INF/container.xml', data: utf8('<container><rootfile full-path="book.opf"/></container>') },
+    { name: 'book.opf', data: utf8(`<package><manifest>${gap}<item id="a" href="a.xhtml"/><item id="b" href="b.xhtml"/></manifest>
+      <spine><itemref idref="gap"/><itemref idref="a"/><itemref idref="gap"/><itemref idref="b"/></spine></package>`) },
+    { name: 'a.xhtml', data: utf8('<html><head/><body><p>1234</p></body></html>') },
+    { name: 'b.xhtml', data: utf8('<html><head/><body><p>Read</p></body></html>') },
+  ]));
+  const lengths = await indexReadingText(book, yieldNow);
+  const progress = (step: number, text: string) => readingPercentage(book, lengths,
+    readingPlaceAt(createLocator('epub', `epubcfi(/6/${step}!/4/2)`), text, 0, text.length), yieldNow);
+  expect(await progress(2, '1234')).toBeNull();
+  expect(await progress(4, '1234')).toBe(0);
+  expect(await progress(6, 'Read')).toBeNull();
+  expect(await progress(8, 'Read')).toBe(50);
+});
+
+it('declines to cache an incomplete scan when a named chapter is unreadable (#828)', async () => {
+  const book = bytesAsArchive(zip([
+    { name: 'META-INF/container.xml', data: utf8('<container><rootfile full-path="book.opf"/></container>') },
+    { name: 'book.opf', data: utf8('<package><manifest><item id="a" href="a.xhtml"/></manifest><spine><itemref idref="a"/></spine></package>') },
+  ]));
+  await expect(indexReadingText(book, yieldNow)).rejects.toThrow('Missing spine section');
+});
+
 it.each([
   ['in a class', '<style>.extra { display: none }</style>', '', 0],
   ['in an imported sheet', '<style>@import url("../css/book.css") screen;</style>', '', 0],

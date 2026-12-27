@@ -97,7 +97,11 @@ export async function indexReadingText(archive: ArchiveBytes, yieldIfBusy: () =>
   const lengths: SectionLength[] = [];
   for (const section of sections) {
     await yieldIfBusy();
-    if (!section) throw new Error('Missing spine reference.');
+    if (!section) {
+      // The Reader skips this slot but later CFIs still count it (#234, #828).
+      lengths.push({ path: '', length: 0 });
+      continue;
+    }
     const source = markup(archive, members.get(section.path));
     const result = await measure(source, [], await display(section.path, source, yieldIfBusy), yieldIfBusy);
     lengths.push({ path: section.path, length: result.length });
@@ -109,7 +113,7 @@ export async function readingPercentage(archive: ArchiveBytes, sections: Section
   const cfi = canonicalCfi(readLocator(place.locator, 'epub') ?? '');
   const section = spineIndexOf(cfi);
   const path = /!((?:\/\d+)+)\)$/.exec(cfi);
-  if (section === null || !sections[section] || !path) return null;
+  if (section === null || !sections[section]?.path || !path) return null;
   const total = sections.reduce((sum, item) => sum + item.length, 0);
   if (!total) return null;
   const members = new Map(readZipDirectory(archive).map(item => [strFromU8(item.name), item]));
