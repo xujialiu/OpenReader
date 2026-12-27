@@ -290,6 +290,26 @@ describe('alignWords on a server that rewrites the text before speaking it (issu
     expect(out[2]).toMatchObject({ start: 10.51, end: 10.585 });
   });
 
+  it.each([
+    ['don’t', ['do', "n't"], ['do', 'n’t']],
+    ["I’ll", ['I', "'ll"], ['I', '’ll']],
+    ['l’homme', ["l'", 'homme'], ['l’', 'homme']],
+    ['Zoë’s', ['Zoë', "'s"], ['Zoë', '’s']],
+    ['don’t don’t', ['don’t', 'do', 'n’t'], ['don’t', 'do', 'n’t']],
+  ] as const)('keeps the supplied parts of %s on their original spans (#601)', (text, words, expected) => {
+    const result = alignWords(spoken([...words]), text);
+    expect(result).toMatchObject({ paired: words.length, bridged: 0, dropped: 0 });
+    expect(slices(text, result.timestamps)).toEqual(expected);
+  });
+
+  it('keeps intact words and refuses partial matches inside a contraction (#601)', () => {
+    expect(tokenize('don’t')).toEqual([{ key: 'dont', start: 0, end: 5 }]);
+    expect(slices('don’t', alignWordsToText(spoken(["don't"]), 'don’t'))).toEqual(['don’t']);
+    expect(alignWordsToText(spoken(['do', "n't"]), 'don’tcare')).toEqual([]);
+    expect(alignWordsToText(spoken(['do', "n't"]), 'dont')).toEqual([]);
+    expect(alignWordsToText(spoken(['e', "\u0301's"]), "e\u0301's")).toEqual([]);
+  });
+
   it('pairs a straightened apostrophe with the typographic one', () => {
     const text = 'the authors’ eye';
     const out = alignWordsToText(spoken(['the', "authors'", 'eye']), text);

@@ -263,6 +263,21 @@ describe('createSpeechifyProvider', () => {
       expect(result.note).toBe(MODEL_ENGLISH);
     });
 
+    it('keeps the first do in don’t and the next do at its own time (#601)', async () => {
+      const fetch = vi.fn(async () => reply([
+        ['I', 0, 1, 0, 100], ['do', 2, 4, 100, 200], ["n't", 4, 7, 200, 300],
+        ['do', 8, 10, 300, 400], ['that', 11, 15, 400, 500],
+      ], pcm(12000)));
+      const clip = await provider(fetch).synthesize('I don’t do that.', GEORGE);
+      expect(clip.timestamps).toEqual([
+        { start: 0, end: 0.1, charStart: 0, charEnd: 1 },
+        { start: 0.1, end: 0.2, charStart: 2, charEnd: 4 },
+        { start: 0.2, end: 0.3, charStart: 4, charEnd: 7 },
+        { start: 0.3, end: 0.4, charStart: 8, charEnd: 10 },
+        { start: 0.4, end: 0.5, charStart: 11, charEnd: 15 },
+      ]);
+    });
+
     it('runs a voice of another language on the multilingual model, with that language', async () => {
       const fetchImpl = vi.fn(async () => reply([['文献', 0, 2, 0, 400]]));
       const result = await provider(fetchImpl).synthesize('文献', AKARI);
