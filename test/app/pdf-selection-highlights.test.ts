@@ -248,3 +248,39 @@ it('keeps the moving mark and its Note, and rejects an old handle measurement af
   expect(readHighlights(id)).toMatchObject([{ id: moving, colour: 'purple', text: selection.text,
     note: 'A thought.\n\nThe source.', noteCreatedAt: 100 }]);
 });
+
+it.each([false, true])('keeps a Note from before PDF glyph expansion across pages (spacing=%s) (#811)', async spacing => {
+  const first = { ...sheet(['A proﬁle.']), originalText: 'A pro le.' };
+  const last = { ...sheet(['The\ue01feld.']), insertions: spacing ? [{ at: 3, text: ' ' }] : undefined };
+  const older = buildPdfLayout({ pages: [first, last], outline: [] });
+  const ranges = selectionOrder(older.source).flat();
+  const passage = passageFor(older, ranges)!;
+  const gap = spacing ? ' ' : '';
+  expect(passage.text).toBe('A proﬁle.\nThe' + gap + '\ue01feld.');
+  const document = 'mixed-glyphs-' + spacing;
+  const id = saveHighlight(document, passage, 'Page 1', 'pdf-page-0');
+  saveHighlightNote(document, id, 'Keep this.', 1);
+  const marks = readHighlights(document);
+  const current = buildPdfLayout({ pages: [first, { ...last, expansions: [{ at: 3, text: 'fi' }] }], outline: [] });
+  const reader = new PdfReader();
+  const commands: unknown[] = [];
+  reader.attach({ command: async json => { commands.push(JSON.parse(json)); } }, current, 0,
+    () => {}, () => {}, () => {}, error => { throw new Error(error); });
+  reader.send({ kind: 'savedHighlights', marks: marks.map(highlightPaintMark) });
+  reader.detach();
+  expect.soft(commands.at(-1)).toMatchObject({ kind: 'marks', marks: [{ id, hasNote: true, ranges }] });
+  const overlap = passageFor(current, [ranges[1]])!;
+  expect.soft(measurePdfHighlight(current, overlap, marks.map(highlightPaintMark))?.passage.text)
+    .toBe('A proﬁle.\nThe' + gap + 'field.');
+  native.extract.mockResolvedValue(JSON.stringify(current.source));
+  native.annotate.mockClear();
+  await exportPdf('original.pdf', 'copy.pdf', marks);
+  expect(JSON.parse(native.annotate.mock.calls[0][2])).toMatchObject([
+    { ranges, text: first.originalText + '\n' + last.text, note: 'Keep this.' },
+  ]);
+  for (const text of [passage.text.replace('ﬁ', 'fi'), passage.text.replace('\n', ''), passage.text.replace('eld', 'end')]) {
+    await expect(exportPdf('original.pdf', 'copy.pdf', [{ ...marks[0], text }])).rejects.toThrow('could not be located');
+  }
+  expect(native.annotate).toHaveBeenCalledOnce();
+  expect(readHighlights(document)).toEqual(marks);
+});
