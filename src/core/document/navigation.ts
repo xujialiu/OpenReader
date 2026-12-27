@@ -24,6 +24,7 @@ const label = (node?: Element) => node?.textContent?.replace(/\s+/g, ' ').trim()
 function contentsLabel(link?: Element): string {
   if (!link) return '';
   function text(element: Element): string {
+    if (element.localName === 'br') return ' ';
     if (element.localName === 'img') return element.getAttribute('alt') ?? element.getAttribute('title') ?? '';
     let value = '';
     for (let child = element.firstChild; child; child = child.nextSibling) {

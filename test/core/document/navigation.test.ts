@@ -156,6 +156,15 @@ it('includes image alternatives in Download chapter names without reading the im
   ]);
 });
 
+it('separates words across line breaks in Download chapter titles (#616)', () => {
+  const nav = '<html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>' +
+    '<li><a href="../text/one.xhtml">The <span>red</span><br/>and blue</a></li>' +
+    '<li><a href="../text/two.xhtml">Chap<em>ter<br/><img alt="2" src="two.png"/></em> <br/> End</a></li>' +
+    '</ol></nav></body></html>';
+  const plan = navigationPlan(readDocumentNavigation(bytesAsArchive(fixture(nav))));
+  expect(plan.chapters.map(c => [c.title, c.section])).toEqual([['The red and blue', 0], ['Chapter 2 End', 1]]);
+});
+
 it('only uses a Contents link title when there is no label text (#503)', () => {
   const nav = '<html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>' +
     '<li><a href="../text/one.xhtml" title="  First   part "><img src="one.png" alt=""/></a></li>' +
