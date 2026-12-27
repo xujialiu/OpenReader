@@ -4,6 +4,7 @@ import { expect, it, vi } from 'vitest';
 import { CompactSelection } from '../../src/app/selection-button';
 import { DownloadContent } from '../../src/app/download-sheet';
 import type { ReadingSpineItem } from '../../src/core/document/contents';
+import { openRouterVoiceId } from '../../src/core/providers/openrouter';
 import type { Chapter, DownloadTask, OfflineVoice } from '../../src/offline/model';
 import { tapChapter } from '../../src/offline/pausing';
 import { narrationIdentity } from '../../src/offline/narration-voice';
@@ -43,8 +44,8 @@ vi.mock('../../src/app/drawer', async () => ({
 vi.mock('react-native-svg', () => ({ default: 'Svg', Circle: 'Circle', Rect: 'Rect', Path: 'Path' }));
 vi.mock('../../src/app/icon', () => hosts('Icon'));
 vi.mock('../../src/app/use-sweep', () => ({ useSweep: () => ({ list: {}, gesture: {}, guard: (press: () => void) => press }) }));
-vi.mock('../../src/app/routes', () => ({ useShell: () => ({ settings: { fish: { model: mock.model } } }) }));
-vi.mock('../../src/app/settings', () => ({ PROVIDER_LABELS: { fish: 'Fish Audio', azure: 'Azure' } }));
+vi.mock('../../src/app/routes', () => ({ useShell: () => ({ settings: { enabledProviders: [], fish: { model: mock.model } } }) }));
+vi.mock('../../src/app/settings', () => ({ PROVIDER_LABELS: { fish: 'Fish Audio', azure: 'Azure', openrouter: 'OpenRouter' } }));
 vi.mock('../../src/offline/runtime', () => ({
   deleteDownloaded: mock.deleteDownloaded, startDownload: mock.startDownload,
   goesOn: () => true, toggleChapter: mock.toggleChapter,
@@ -300,6 +301,53 @@ it('shows Provider and Model on their own row, filters saved Fish Voices, and ke
 });
 
 const otherAudio = 'Delete all other voices audio';
+
+it('switches saved OpenRouter pairs with the Provider disabled and keeps Manage local (#899)', async () => {
+  const pair = (model: string, id: string, label: string): OfflineVoice => ({
+    provider: 'openrouter', voice: openRouterVoiceId(model, id), label,
+  });
+  const free = pair('elevenlabs/multilingual-v2:free', 'sarah', 'Sarah');
+  const paid = pair('elevenlabs/multilingual-v2', 'sarah', 'Sarah');
+  const unnamed = pair('openai/tts-1', 'nova', '');
+  const defaultVoice = pair('openai/tts-1', '', '');
+  mock.saved = [free, paid, { ...unnamed, label: unnamed.voice }, defaultVoice];
+  mock.removeOtherVoiceDownloads.mockClear();
+  const onVoice = vi.fn();
+  const render = (manage: boolean) => createElement(DownloadContent, {
+    document: 'book', title: 'Book', voice: { ...free, label: '' }, place: null,
+    manage, onManage: vi.fn(), onSelectAll: vi.fn(), onVoice,
+  });
+  let view!: ReactTestRenderer;
+  const words = () => view.root.findAll(node => String(node.type) === 'Text').map(node => [node.props.children].flat().join(''));
+  try {
+    await act(async () => { view = create(render(false)); });
+    const choices = switchVoice(view).props.choices as { value: string; label: string }[];
+    expect(choices.map(c => c.label)).toEqual(expect.arrayContaining([
+      'Sarah (OpenRouter · elevenlabs/multilingual-v2:free)', 'Sarah (OpenRouter · elevenlabs/multilingual-v2)',
+      'nova (OpenRouter · openai/tts-1)', 'Default voice (OpenRouter · openai/tts-1)',
+    ]));
+    expect(words()).toContain('Voice · Sarah');
+    expect(words()).toContain('Model · OpenRouter · elevenlabs/multilingual-v2:free');
+    expect(words()).toContain('Only saved audio is available for this voice.');
+    expect(switchVoice(view).props.chosen).toBe('openrouter/' + free.voice);
+    await act(async () => switchVoice(view).props.onChoose('openrouter/' + paid.voice));
+    expect(onVoice).toHaveBeenCalledExactlyOnceWith(paid);
+    await act(async () => view.update(render(true)));
+    await act(async () => switchVoice(view).props.onChoose('openrouter/' + paid.voice));
+    expect(switchVoice(view).props.chosen).toBe('openrouter/' + paid.voice);
+    expect(words()).toContain('Model · OpenRouter · elevenlabs/multilingual-v2');
+    expect(mock.requestProgress).toHaveBeenLastCalledWith('book', expect.objectContaining(paid));
+    await act(async () => pressable(view, otherAudio).props.onPress());
+    expect(mock.alert.mock.lastCall?.[1]).toContain('Keep Sarah (OpenRouter · elevenlabs/multilingual-v2).');
+    const buttons = mock.alert.mock.lastCall?.[2] as { text: string; onPress?(): void }[];
+    await act(async () => buttons.find(b => b.text === 'Delete')!.onPress!());
+    expect(mock.removeOtherVoiceDownloads).toHaveBeenCalledExactlyOnceWith('book', paid);
+    expect(onVoice).toHaveBeenCalledOnce();
+  } finally {
+    mock.saved = null;
+    await act(async () => view.unmount());
+  }
+});
 
 it('keeps the Voice selected in Manage, warns about the playing Voice and clears selection (#586)', async () => {
   mock.model = 'drama-3';
