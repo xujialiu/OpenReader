@@ -218,7 +218,7 @@ function searchNormalized(anchor: TextAnchor, text: string, startsBefore: number
       // quotation starting there belongs to that later Block instead (#682).
       if (span.start >= startsBefore) continue;
       if (best && span.matched < best.matched) continue;
-      if (!quotationEdgesAgree(anchor, text, span)) continue;
+      if (!quotationEdgesAgree(anchor, text, tokens, span)) continue;
       if (best && equallyRanked) return { ...best, ambiguous: true };
       const candidate = { ...span, agreement, context: contextScore(tokens, prefixKeys, suffixKeys, span), ambiguous: false };
       const order = best ? compareMatches(candidate, best) : -1;
@@ -295,14 +295,19 @@ const WORD_END = /[\p{L}\p{M}\p{N}]$/u;
  * combining marks and astral letters. Context permits legitimate adjacent text
  * in scripts without spaces; empty context never invents such a boundary.
  */
-function quotationEdgesAgree(anchor: TextAnchor, text: string, span: Pick<Span, 'start' | 'end'>): boolean {
+function quotationEdgesAgree(anchor: TextAnchor, text: string, tokens: readonly Token[], span: Pick<Span, 'start' | 'end'>): boolean {
+  // A decimal separator or apostrophe can be inside a token. Keep a final
+  // apostrophe eligible as a closing quote, as in ‘It’ versus It’s (#282).
+  function insideToken(edge: number): boolean {
+    const token = tokens[tokenBoundary(tokens, t => t.end > edge)];
+    return !!token && token.start < edge && (token.end > edge + 1 || WORD_START.test(text.slice(edge, edge + 2)));
+  }
   const before = Array.from(text.slice(Math.max(0, span.start - 2), span.start)).at(-1) ?? '';
   const after = text.slice(span.end, span.end + 2);
-  if (WORD_END.test(before) && WORD_START.test(text.slice(span.start, span.start + 2)) && !anchor.prefix.endsWith(before)) return false;
-  if (WORD_END.test(text.slice(Math.max(0, span.end - 2), span.end)) && WORD_START.test(after)) {
-    const next = Array.from(after)[0] ?? '';
-    if (!anchor.suffix.startsWith(next)) return false;
-  }
+  const left = WORD_END.test(before) && WORD_START.test(text.slice(span.start, span.start + 2));
+  const right = WORD_END.test(text.slice(Math.max(0, span.end - 2), span.end)) && WORD_START.test(after);
+  if (!anchor.prefix.endsWith(before) && (left || insideToken(span.start))) return false;
+  if (!anchor.suffix.startsWith(Array.from(after)[0] ?? '') && (right || insideToken(span.end))) return false;
   return true;
 }
 

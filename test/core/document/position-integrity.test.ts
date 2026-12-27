@@ -21,6 +21,29 @@ it('resumes the later sentence with both composed and decomposed accents (#389)'
 
 describe('a heading is not a substring of a longer word or number (#282)', () => {
   it.each([
+    ['Chapter 1', 'Chapter 1.2'], ['Chapter 1.', 'Chapter 1.2'], ['7', '7,000'], ['7', '9.7'],
+    ['It', 'It’s'], ['We', "We'll"], ['s', "It's"],
+  ])('does not verify %s at punctuation inside %s', (heading, other) => {
+    const stored = readingPlaceAt(locator, heading, 0, heading.length);
+    const blocks = [other, heading].map((text, i): ReportedBlock => ({
+      id: '0.' + i, text, cfi: `epubcfi(/6/2!/4/${2 + 2 * i})`, role: 'heading', section: 's.xhtml', sectionIndex: 0,
+    }));
+    expect(resolveResume(stored, segmentDocument(blocks, 'en'), blocks, { spine: 1, reported: new Set([0]) }))
+      .toMatchObject({ outcome: 'resumed', utterance: 1, agreement: 'exact', moved: 'text-disagreed' });
+    const wrong = at(other, 1);
+    const right = at(heading, 2);
+    expect(resolveReadingPosition(stored, { at: () => [], places: () => [wrong, right] }))
+      .toMatchObject({ outcome: 'recovered', place: right });
+    expect(resolveReadingPosition(stored, { at: () => [], places: () => [wrong] })).toMatchObject({ outcome: 'unresolved' });
+  });
+
+  it('allows sentence punctuation, a closing quote and an attested decimal edge', () => {
+    expect(matchAnchor(createTextAnchor('7', 0, 1), '7. Next')).toMatchObject({ start: 0, agreement: 'exact' });
+    expect(matchAnchor(createTextAnchor('It', 0, 2), '‘It’')).toMatchObject({ start: 1, agreement: 'exact' });
+    expect(matchAnchor(createTextAnchor('9.7', 2, 3), '9.7')).toMatchObject({ start: 2, agreement: 'exact' });
+  });
+
+  it.each([
     ['7', '1907'], ['Chapter 1', 'Chapter 10'], ['第1章', '第10章'],
     ['第一章', '第一章节'], ['猫', '猫咪'], ['é', 'café'], ['𠀀', '𠀀𠀁'],
   ])('finds %s, never %s, through either locator or fallback', (heading, longer) => {
