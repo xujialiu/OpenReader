@@ -9,6 +9,7 @@ import { tapChapter } from '../../src/offline/pausing';
 import { narrationIdentity } from '../../src/offline/narration-voice';
 
 const mock = vi.hoisted(() => ({
+  deleteDownloaded: vi.fn<() => Promise<boolean>>(), startDownload: vi.fn<() => Promise<boolean>>(),
   model: 'drama-3', alert: vi.fn(), requestProgress: vi.fn(), releaseProgress: vi.fn(),
   /** What `occupied` answers for the whole Document, and for one Voice. */
   document: 30, voice: 10,
@@ -45,6 +46,7 @@ vi.mock('../../src/app/use-sweep', () => ({ useSweep: () => ({ list: {}, gesture
 vi.mock('../../src/app/routes', () => ({ useShell: () => ({ settings: { fish: { model: mock.model } } }) }));
 vi.mock('../../src/app/settings', () => ({ PROVIDER_LABELS: { fish: 'Fish Audio', azure: 'Azure' } }));
 vi.mock('../../src/offline/runtime', () => ({
+  deleteDownloaded: mock.deleteDownloaded, startDownload: mock.startDownload,
   goesOn: () => true, toggleChapter: mock.toggleChapter,
   useDownloads: () => {}, requestPlan: mock.requestPlan, downloadTasks: () => mock.tasks, indexingState: () => null,
   requestProgress: mock.requestProgress, releaseProgress: mock.releaseProgress,
@@ -535,5 +537,49 @@ it.each([false, true])('keeps the opening chapter clear of the summary and actio
     mock.chapters = [];
     mock.progress.clear();
     mock.document = 30;
+  }
+});
+
+it.each([
+  { manage: false, result: 'success' }, { manage: true, result: 'success' },
+  { manage: false, result: 'refused' }, { manage: true, result: 'failed' },
+  { manage: true, result: 'switched' },
+])('keeps the right selection after a delayed $result, Manage=$manage (#820)', async ({ manage, result }) => {
+  const pending = Promise.withResolvers<boolean>();
+  const action = manage ? mock.deleteDownloaded : mock.startDownload;
+  action.mockReset().mockReturnValueOnce(pending.promise);
+  const voice: OfflineVoice = { provider: 'azure', voice: 'v', label: 'Voice' };
+  mock.chapters = ['First', 'Second'].map(title => ({ id: title, title, parent: null, depth: 0, texts: [title] }));
+  mock.progress = new Map(mock.chapters.map(c => [c.id, { count: Number(manage), complete: manage }]));
+  let tree!: ReactTestRenderer;
+  const render = (page: boolean) => createElement(DownloadContent, {
+    document: 'book', title: 'Book', voice, place: null, manage: page, onManage: vi.fn(), onSelectAll: vi.fn(),
+  });
+  const row = (id: string) => tree.root.findByProps({ id }).findByProps({ accessibilityRole: 'checkbox' });
+  const button = () => tree.root.find(node => String(node.type) === 'Pressable' &&
+    node.props.accessibilityLabel === (manage ? 'Delete selected (1)' : 'Download selected (1)'));
+  try {
+    await act(async () => { tree = create(render(manage)); });
+    await act(async () => row('First').props.onPress());
+    await act(async () => button().props.onPress());
+    if (manage) await act(async () => mock.alert.mock.lastCall![2][1].onPress());
+    expect(action).toHaveBeenCalledExactlyOnceWith('book', expect.objectContaining(voice), ['First']);
+    if (result === 'switched') {
+      mock.progress = new Map(mock.chapters.map(c => [c.id, { count: 0, complete: false }]));
+      await act(async () => tree.update(render(false)));
+      await act(async () => row('First').props.onPress());
+    }
+    if (result === 'success') await act(async () => row('Second').props.onPress());
+    await act(async () => {
+      if (result === 'failed') pending.reject(new Error('Refused'));
+      else pending.resolve(result !== 'refused');
+    });
+    expect(row('Second').props.accessibilityState.checked).toBe(result === 'success');
+    expect(row('First').props.accessibilityState.checked).toBe(result !== 'success');
+  } finally {
+    pending.resolve(true);
+    if (tree) await act(async () => tree.unmount());
+    mock.chapters = [];
+    mock.progress.clear();
   }
 });
