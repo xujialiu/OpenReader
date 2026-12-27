@@ -54,7 +54,12 @@ import { loggedFetch } from '../debug/requests';
  * stands in for it — the walkthrough harness's `watchfetch` — sees the warm-ups
  * too.
  */
-const connections = createWarmConnections({ fetch: (input, init) => fetch(input, init), now: () => Date.now() });
+const platformFetch: typeof fetch = (input, init) => fetch(input, init);
+const connections = createWarmConnections({
+  fetch: platformFetch,
+  warmTransport: purpose => loggedFetch('provider', purpose, platformFetch),
+  now: () => Date.now(),
+});
 
 /**
  * The other argument `createProvider(id, settings, deps)` takes: `fetch` (ADR
@@ -85,7 +90,9 @@ export const providerDeps: ProviderDeps = {
  * build without Debug Mode.
  */
 export function providerDepsFor(provider: ProviderId): ProviderDeps {
-  return DEBUG_MODE ? { ...providerDeps, fetch: loggedFetch('provider', provider, providerDeps.fetch) } : providerDeps;
+  if (!DEBUG_MODE) return providerDeps;
+  const send = loggedFetch('provider', provider, platformFetch);
+  return { ...providerDeps, fetch: (input, init) => connections.fetch(input, init, send) };
 }
 
 /**
