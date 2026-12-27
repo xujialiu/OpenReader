@@ -2188,12 +2188,13 @@ ${PARAGRAPH_SPACING_SOURCE}
       var images = picture.querySelectorAll('image');
       if (images.length === 1 && !picture.querySelector('path, text, rect, circle, ellipse, polygon, polyline, line, use')) {
         var raster = images[0].href.baseVal;
-        // Unwrapping a rotated or mirrored image loses the orientation of the
-        // figure. An embedded raster can travel with its SVG transforms (#562).
-        var keepTransform = raster.toLowerCase().startsWith('data:image/') &&
-          (picture.hasAttribute('transform') || /transform/i.test(picture.getAttribute('style') || '') ||
-           picture.querySelector('[transform], [style*="transform" i]'));
-        if (!keepTransform) src = new URL(raster, picture.baseURI).href;
+        // The wrapper can rotate a single image or change its colours, even
+        // through a stylesheet. Keep those effects with embedded rasters (#562, #620).
+        var keepWrapper = raster.toLowerCase().startsWith('data:image/') &&
+          (picture.hasAttribute('transform') || picture.hasAttribute('filter') ||
+           /transform|filter/i.test(picture.getAttribute('style') || '') ||
+           picture.querySelector('style, [transform], [filter], [style*="transform" i], [style*="filter" i]'));
+        if (!keepWrapper) src = new URL(raster, picture.baseURI).href;
       }
       if (!src) {
         // A serialized SVG has no access to other files in the publication.
