@@ -185,8 +185,9 @@ function capped(text: string, clusters: Clusters, spans: readonly Span[], max: n
     const groups = shortGroups(text, span, max);
     let start = span.start;
     while (span.end - start > max) {
-      const cut = lastSafeCut(clusters, start, start + max, groups);
-      if (cut <= start) break;
+      const safe = lastSafeCut(clusters, start, start + max, groups);
+      // Only the indivisible grapheme may exceed the cap, never the rest of the sentence (#803).
+      const cut = safe > start ? safe : snapForward(clusters, start + 1);
       const piece = trimToClusters(clusters, start, cut);
       if (piece.end > piece.start) out.push(piece);
       start = cut;

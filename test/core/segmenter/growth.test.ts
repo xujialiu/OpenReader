@@ -8,8 +8,7 @@ const paragraph = (count: number) => 'This is a sentence of ordinary prose. '.re
 
 // A relative CPU-work budget rather than a wall-clock deadline: samples on a
 // busy host should not depend on how much time other test workers get to run.
-function medianCpu(split: SplitSentences, sentences: number) {
-  const text = paragraph(sentences);
+function medianCpu(split: SplitSentences, text: string, sentences: number) {
   const samples = Array.from({ length: 3 }, () => {
     const start = process.cpuUsage();
     const pieces = split('en', text);
@@ -22,9 +21,19 @@ function medianCpu(split: SplitSentences, sentences: number) {
 
 it.each([['ESM', esm], ['CJS', cjs]] as const)('#248 %s splitting work grows near linearly within one long Block', (_name, split) => {
   split('en', paragraph(200));
-  const small = medianCpu(split, 500);
-  const large = medianCpu(split, 2000);
+  const small = medianCpu(split, paragraph(500), 500);
+  const large = medianCpu(split, paragraph(2000), 2000);
   // 4x the input. The original full-prefix scans grew roughly 16x. Give
   // linear work ample headroom for warmup, small samples and occasional GC.
   expect(large).toBeLessThan(8 * small + 5_000);
 });
+
+for (const [name, split] of [['ESM', esm], ['CJS', cjs]] as const) {
+  it.each(['', '@localhost'])(`#814 ${name} handles a long unbroken run ending in %j with near-linear work`, suffix => {
+    const sample = (length: number) => 'a'.repeat(length) + suffix;
+    split('en', sample(256));
+    const small = medianCpu(split, sample(2048), 1);
+    const large = medianCpu(split, sample(8192), 1);
+    expect(large).toBeLessThan(8 * small + 5_000);
+  });
+}

@@ -273,7 +273,22 @@ function pairTokens(server: string[], source: string[]): Map<number, number> {
   return pairs;
 }
 
+// Each mark maps to one ASCII code unit. Normalizing an entire string here
+// could move offsets (e.g. a ligature), and normalizing just the token keys
+// is too late when a wide point already split the number in two (#806).
+const WIDTH_PUNCTUATION = /[．，＇﹒﹐]/gu;
+
 export function alignWords(words: TimedWord[], sourceText: string): AlignReport {
+  const original = alignWithControls(words, sourceText);
+  if (!original.dropped && !original.bridged) return original;
+  if (sourceText.search(WIDTH_PUNCTUATION) < 0 && !words.some(w => w.text.search(WIDTH_PUNCTUATION) >= 0)) return original;
+
+  const narrow = (text: string) => text.replace(WIDTH_PUNCTUATION, mark => mark.normalize('NFKC'));
+  const alternate = alignWithControls(words.map(w => ({ ...w, text: narrow(w.text) })), narrow(sourceText));
+  return alternate.paired > original.paired ? alternate : original;
+}
+
+function alignWithControls(words: TimedWord[], sourceText: string): AlignReport {
   const original = alignTokens(words, sourceText, false);
   if (!original.dropped && !original.bridged) return original;
   if (!WORD_CONTROL.test(sourceText) && !words.some(word => WORD_CONTROL.test(word.text))) return original;
@@ -283,8 +298,42 @@ export function alignWords(words: TimedWord[], sourceText: string): AlignReport 
   return joined.paired > original.paired ? joined : original;
 }
 
+// A Provider can time "do" and "n't" separately. Only change token boundaries
+// if every word then pairs in order. A partial match inside a longer word
+// must never move the highlight past a later occurrence of the same word.
+function splitContractions(
+  source: Token[], text: string, words: TimedWord[], server: { word: number; key: string | null }[],
+): Token[] {
+  if (server.length <= source.length || !APOSTROPHE.test(text)) return source;
+  const spelling = (s: string) => s.replace(/['’‘ʼ′]/gu, "'").toLowerCase();
+  const split: Token[] = [];
+  for (const token of source) {
+    const first = server[split.length];
+    if (!first) return source;
+    if (first.key === token.key) {
+      split.push(token);
+      continue;
+    }
+
+    const second = server[split.length + 1];
+    if (!second || second.word !== first.word + 1) return source;
+    const whole = text.slice(token.start, token.end);
+    const left = words[first.word].text.trim();
+    const right = words[second.word].text.trim();
+    if (!APOSTROPHE.test(whole) || left.length + right.length !== whole.length) return source;
+    if (spelling(left + right) !== spelling(whole)) return source;
+    if (keyOf(whole.slice(0, left.length)) !== first.key || keyOf(whole.slice(left.length)) !== second.key) return source;
+    if (![...graphemeSegments(whole)].some(g => g.index === left.length)) return source;
+    const cut = token.start + left.length;
+    split.push(
+      { key: first.key, start: token.start, end: cut },
+      { key: second.key, start: cut, end: token.end },
+    );
+  }
+  return split.length === server.length ? split : source;
+}
+
 function alignTokens(words: TimedWord[], sourceText: string, joinAcrossControls: boolean): AlignReport {
-  const source = tokensOf(speechCharacters(sourceText), joinAcrossControls);
   // The server's side, in order: every token of every word, carrying its
   // word's time (a word's tokens share it), and every word with no token —
   // punctuation — as a marker. Kokoro glues a symbol to the number after
@@ -303,6 +352,7 @@ function alignTokens(words: TimedWord[], sourceText: string, joinAcrossControls:
     for (const key of keys) items.push({ word: w, key, start: word.start, end: word.end });
   });
   const tokenItems = items.filter((item) => item.key !== null);
+  const source = splitContractions(tokensOf(speechCharacters(sourceText), joinAcrossControls), sourceText, words, tokenItems);
   // Lowercasing alone leaves ς/σ and ß/ss distinct. Fold the comparison
   // keys only, since an expansion must never move the original UTF-16 spans.
   const pairs = pairTokens(

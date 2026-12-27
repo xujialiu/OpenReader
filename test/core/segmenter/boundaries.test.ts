@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import esmSegment from 'sentencex';
 // @ts-expect-error -- the pinned package has no declarations for its readable source.
 import sourceLanguages from '../../../node_modules/sentencex/src/languages/index.js';
+import { splitWithSentencex } from '../../../src/core/segmenter/sentencex';
 import { segmentDocument } from '../../../src/app/segment';
 import { sectionChapters } from '../../../src/offline/model';
 import type { SplitSentences } from '../../../src/core/segmenter/sentences';
@@ -103,6 +104,13 @@ const germanQuotations: Example[] = [
   ['de', '„Ich komme.“ Er stand auf.', ['„Ich komme.“', 'Er stand auf.']],
   ['de', '»Sie rief ›Los!‹«, sagte er.', ['»Sie rief ›Los!‹«, sagte er.']],
 ];
+const email: Example[] = [
+  ['en', '😀 Ada.Lovelace+abc@Lab.Example. Next.', ['😀 Ada.Lovelace+abc@Lab.Example.', 'Next.']],
+  ['en', 'Ada.Lovelace@localhost. Next.', ['Ada.', 'Lovelace@localhost.', 'Next.']],
+  ['en', 'Ada.Lovelace here. Then email Ada.Lovelace@Lab.Example.', ['Ada.', 'Lovelace here.', 'Then email Ada.Lovelace@Lab.Example.']],
+  ['en', 'Ada.Lovelace@Lab.Example. Ada.Lovelace@Lab.Example! Next.', ['Ada.Lovelace@Lab.Example.', 'Ada.Lovelace@Lab.Example!', 'Next.']],
+  ['en', 'First@a.com+More.Name@B.Example. Next.', ['First@a.com+More.Name@B.Example.', 'Next.']],
+];
 const controls: Example[] = [
   ['zh', '甲。乙。', ['甲。', '乙。']],
   ['zh', '甲。Ａ。', ['甲。', 'Ａ。']],
@@ -133,7 +141,7 @@ for (const [name, split] of Object.entries({ Reading: reading, Download: downloa
   describe(name, () => {
     for (const [issue, examples] of [
       ['#240', cjk], ['#245', english], ['#241', ellipses], ['#183', bracketGroups], ['#244', openersOfTheirOwnKind],
-      ['#243', notQuotationMarks], ['#243 quotations', quotations], ['#475', germanQuotations], ['controls', controls],
+      ['#243', notQuotationMarks], ['#243 quotations', quotations], ['#475', germanQuotations], ['#814', email], ['controls', controls],
     ] as const) {
       describe(issue, () => {
         it.each(examples)('%s: %s', (language, text, expected) => expect(split(language, text)).toEqual(expected));
@@ -168,6 +176,39 @@ describe('a paragraph ending inside a quotation or bracket group (#550)', () => 
     ]);
     expect(sectionChapters(0, blocks, [], language).flatMap((c) => c.texts)).toEqual([first, next]);
   });
+});
+
+describe('decimal points between Unicode digits (#797)', () => {
+  it.each([
+    ['hi', 'वह ३.१४ है। वह 3.14 है।', ['वह ३.१४ है।', 'वह 3.14 है।']],
+    ['ar', '٣.١٤', ['٣.١٤']],
+    ['zh', '我有３．１４元。５人。', ['我有３．１４元。', '５人。']],
+    ['ja', '３．１４円。２円。', ['３．１４円。', '２円。']],
+    ['en', '‘Dr. Vale wrote 2.𝟙.𝟛. Then 2.𝟙.𝟛.', ['‘Dr. Vale wrote 2.𝟙.𝟛.', 'Then 2.𝟙.𝟛.']],
+    ['en', '٣. ١٤. ٣... ١٤.', ['٣.', '١٤.', '٣...', '١٤.']],
+    ['hi', '३।१४', ['३।', '१४']],
+  ] as const)('keeps the original %s digits and real sentence boundaries in %s', (language, text, expected) => {
+    expect(splitWithSentencex(language, text)).toEqual(expected);
+    const utterances = segmentDocument([{ text }], language);
+    expect(utterances.map(u => u.text)).toEqual(expected);
+    expect(download(language, text)).toEqual(expected);
+    let from = 0;
+    for (const u of utterances) {
+      const start = text.indexOf(u.text, from);
+      from = start + u.text.length;
+      expect(u.spans).toEqual([{ block: 0, start, end: from, textOffset: 0 }]);
+    }
+  });
+});
+
+it('keeps an oversized silent grapheme out of subsequent speech (#803)', () => {
+  const silent = '*' + '\u0301'.repeat(4096);
+  const word = '字'.repeat(4096);
+  const text = silent + word + '尾';
+  const utterances = segmentDocument([{ text }], 'zh');
+  expect(utterances.map(u => [u.speakable, u.text.length])).toEqual([[false, 4097], [true, 4096], [true, 1]]);
+  expect(utterances.map(u => u.spans[0].start)).toEqual([0, 4097, 8193]);
+  expect(download('zh', text)).toEqual([word, '尾']);
 });
 
 describe('source coordinates survive changed sentence boundaries', () => {

@@ -1088,6 +1088,32 @@ describe('language hint', () => {
     expect(call(fetchImpl).body.text).toBe(hint + text);
   });
 
+  it.each([
+    ['๑๒๓', '[Speak in Thai] ๑๒๓'],
+    ['๑๒๓ A B C', '๑๒๓ A B C'],
+  ])('uses the Thai number in %s to decide whether to send a hint (#794)', async (text, expected) => {
+    const fetch = vi.fn(async () => stream(event(MP3_A, null)));
+    await provider(fetch).synthesize(text, { voice: 'th/' + ID_A, signal: controller.signal });
+    expect(call(fetch).body.text).toBe(expected);
+  });
+
+  it('keeps the language hint and the emoji in a three-word phrase (#622)', async () => {
+    const fetch = vi.fn(async () => stream(event(MP3_A, null)));
+    await provider(fetch).synthesize('Je t’aime bien ❤️', { voice: 'fr/' + ID_A, signal: controller.signal });
+    expect(call(fetch).body.text).toBe('[Speak in French] Je t’aime bien ❤️');
+  });
+
+  it('hints decomposed Hangul without moving the supplied word ranges (#614)', async () => {
+    const text = '한국어'.normalize('NFD');
+    const fetch = vi.fn(async () => stream(event(MP3_A, [['한국', 0, 0.3], ['어', 0.3, 0.5]])));
+    const clip = await provider(fetch).synthesize(text, { voice: 'ko/' + ID_A, signal: controller.signal });
+    expect(call(fetch).body.text).toBe('[Speak in Korean] ' + text);
+    expect(clip.timestamps).toEqual([
+      { start: 0, end: 0.3, charStart: 0, charEnd: 6 },
+      { start: 0.3, end: 0.5, charStart: 6, charEnd: 8 },
+    ]);
+  });
+
   it('puts the voice’s language in front of a short stat, and aligns the words to the stat alone', async () => {
     const fetchImpl = vi.fn(async () => stat());
     const result = await provider(fetchImpl, {}, { cache: knowing(DAX_ENTRY) }).synthesize('100 exp', DAX);
