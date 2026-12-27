@@ -418,11 +418,10 @@ export function migrateDocumentIds(loaded: LoadedLibrary): IdMigration {
 
   const plan = planIdMigration(loaded.entries, identifyStored);
   if (plan.entries === loaded.entries) {
-    // Nothing was named by an older rule — a first launch, or a shelf that is
-    // empty. The rule is recorded anyway, so this is the last launch that reads
-    // a book to find out.
-    writeIdRule(rule);
-    return unchanged;
+    // Only mark the rule complete when every entry could be inspected.
+    // An unavailable/unreadable EPUB stays eligible to migrate on a later launch.
+    if (plan.unreadable === 0) writeIdRule(rule);
+    return { entries: loaded.entries, note: migrationSentence(plan) };
   }
 
   const newFiles: File[] = [];
@@ -453,7 +452,7 @@ export function migrateDocumentIds(loaded: LoadedLibrary): IdMigration {
   } catch (problem) {
     return { entries: plan.entries, note: `The Library was updated. An old book file could not be removed: ${describe(problem)}` };
   }
-  writeIdRule(rule);
+  if (plan.unreadable === 0) writeIdRule(rule);
   return { entries: plan.entries, note: migrationSentence(plan) };
 }
 
