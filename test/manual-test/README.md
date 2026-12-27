@@ -103,6 +103,8 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- **Read every XCTest execution line (#862).** A passing retry used to hide an earlier `1 failure` because the runner only searched for `failures`. All totals for the single probe class must agree with the completed summary. Keep the raw failure even if the last line reports zero. A truncated summary blocks export.
+
 - **Check which simulator Metro serves before Play (#856).** If the selected simulator disconnects, the remaining OpenReader debugger can belong to another run. A volume check by UDID alone used to allow Play there. The CDP playback probes now require a unique booted name matching that UDID and one matching debugger. Resolve a duplicate simulator name or stale `OPENREADER_DEVICE` before retrying.
 
 - **A silent launch can still list Voices (#766, #767).** The shell prefetches each enabled Provider on mount. For an authorized disposable simulator run with no Provider requests, back up settings and harness privately, start with an empty `enabledProviders` in the disposable settings and restore the original list through the Debug settings patch after the last launch. Verify the persisted settings and harness against their original hashes and check the Debug Log from the first test launch.

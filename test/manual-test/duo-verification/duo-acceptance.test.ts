@@ -144,7 +144,7 @@ describe('DuoAcceptanceLookupTraffic passthrough', () => {
 });
 
 describe('duo-pending-lookup coordinator with a host-only fake CDP peer', () => {
-  for (const scenario of ['complete', 'duplicate', 'missing-native-log']) {
+  for (const scenario of ['complete', 'duplicate', 'missing-native-log', 'failed-retry']) {
     const duplicateAfterNative = scenario === 'duplicate';
     it(`host scenario ${scenario}: requires action provenance and retains visual review as a gate`, async () => {
       const directory = mkdtempSync(join(tmpdir(), 'duo-pending-host-'));
@@ -194,7 +194,7 @@ describe('duo-pending-lookup coordinator with a host-only fake CDP peer', () => 
       writeFileSync(fold, 'set -eu\nprintf "HOST ONLY: no native input\\n"\n');
       writeFileSync(native, scenario === 'missing-native-log'
         ? 'set -eu\ntest -f "$1"\nprintf "HOST ONLY: empty successful helper\\n"\n'
-        : `set -eu\n${JSON.stringify(process.execPath)} - "$1" <<'JS'\nconst r=require(process.argv[2]);\nconsole.log('HOST ONLY: simulated log markers, no XCTest/native visibility');\nconsole.log('DuoAcceptanceLookup-v1 runID='+r.runID+' config=host-fixture');\nconsole.log('DuoAcceptanceLookup native-definition-observedAt='+Date.now()/1000+' runID='+r.runID+' query=host-fixture');\nconsole.log('Executed 1 test, with 0 failures');\nJS\n`);
+        : `set -eu\n${JSON.stringify(process.execPath)} - "$1" <<'JS'\nconst r=require(process.argv[2]);\nconsole.log('HOST ONLY: simulated log markers, no XCTest/native visibility');\nconsole.log('DuoAcceptanceLookup-v1 runID='+r.runID+' config=host-fixture');\nconsole.log('DuoAcceptanceLookup native-definition-observedAt='+Date.now()/1000+' runID='+r.runID+' query=host-fixture');\nif (${scenario === 'failed-retry'}) console.log('Executed 1 test, with 1 failure');\nconsole.log('Executed 1 test, with 0 failures');\nJS\n`);
       const output = join(directory, 'attempt');
       try {
         let exit = 0;

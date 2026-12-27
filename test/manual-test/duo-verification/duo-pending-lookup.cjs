@@ -100,9 +100,10 @@ async function action(script, label, timeout, args = []) {
     // relaunch/scroll/change the query; arg1 is its exact --mode config path.
     const native = await action(nativeScript, 'native-visible-definition', 90000, [config]);
     const nativeLog = native.stdout + native.stderr;
+    const totals = nativeLog.split(/\r?\n/).filter(line => /^\s*Executed \d+ tests?\b/.test(line));
     if (!nativeLog.includes(`DuoAcceptanceLookup-v1 runID=${report.receipt.runID} `) ||
         !new RegExp(`DuoAcceptanceLookup native-definition-observedAt=[0-9.]+ runID=${report.receipt.runID} `).test(nativeLog) ||
-        !/Executed [1-9][0-9]* test.*, with 0 failures/.test(nativeLog) || /Executed .*with [1-9][0-9]* failures/.test(nativeLog)) {
+        !totals.length || totals.some(line => !/^\s*Executed 1 test, with 0 failures\b/.test(line))) {
       throw new Error('Native helper must echo this run\'s executed definition markers and zero-failure XCTest log, not merely exit zero');
     }
     report.afterNative = await state();

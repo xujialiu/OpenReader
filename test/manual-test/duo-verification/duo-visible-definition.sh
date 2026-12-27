@@ -32,8 +32,8 @@ summary = json.loads((output / ('summary-' + stamp + '.json')).read_text())
 if summary.get('result') != 'Passed' or summary.get('failedTests') != 0 or summary.get('passedTests') != 1:
     raise SystemExit('BLOCKED: require exactly one passing native test')
 text = log.read_text()
-lines = re.findall(r'Executed [1-9][0-9]* test[^\n]*, with 0 failures[^\n]*', text)
-if not lines or re.search(r'Executed .*with [1-9][0-9]* failures', text):
+lines = [line.strip() for line in text.splitlines() if re.match(r'^\s*Executed \d+ tests?\b', line)]
+if not lines or any(not re.match(r'Executed 1 test, with 0 failures\b', line) for line in lines):
     raise SystemExit('BLOCKED: missing unambiguous execution result')
 attachments = output / ('attachments-' + stamp)
 manifest = json.loads((attachments / 'manifest.json').read_text())
