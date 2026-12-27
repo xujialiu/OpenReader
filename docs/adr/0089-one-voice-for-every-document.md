@@ -17,6 +17,12 @@ most recently chosen. Every Document is read in it, and choosing a Voice anywher
 changes it for every Document. This is the desktop plugin's model ("One voice and
 speed everywhere"), which ADR 0010 departed from.
 
+[ADR 0105](0105-choosing-an-openrouter-voice.md) extends both selection
+paths below for OpenRouter. The Voice drawer and Download → Switch voice
+must carry the exact Model as well as the Voice, including for saved audio
+chosen offline. The Model configured in Settings can differ from the active
+Model until an explicit switch succeeds.
+
 ## Why ADR 0010 is reversed
 
 ADR 0010 bound the Voice to the Document so that changing the Voice would not
@@ -115,5 +121,6 @@ again. So `recentVoices` and `recentEnabledVoice` are gone.
 - A Voice chosen from saved audio while its Provider is disabled is the one
   Voice too. The Voice drawer, which lists only enabled Providers, does not
   show it until its Provider is enabled again.
-- A Clip's cache identity is unchanged: Provider, Voice and text, not speed
-  (ADR 0009), and for Fish Audio the Model (ADR 0078).
+- A Clip’s identity includes Provider, Voice and Speech Text. It also
+  includes the Model for Fish Audio (ADR 0078) and OpenRouter (ADR 0105).
+  Playback speed remains outside that identity (ADR 0009).

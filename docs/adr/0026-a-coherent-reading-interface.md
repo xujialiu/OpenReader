@@ -97,8 +97,8 @@ The old measurements in 0020 remain historical evidence, not the new rule.
 selection from provider configuration, and move optional explanations behind
 help controls.
 
-Enabled configurations are read-only; disabling unlocks editing and retains
-configuration. There is no Save action. Disabling the document's Provider stops
+Connection details are read-only while enabled. Disabling unlocks them and
+retains the configuration. There is no Save action. Disabling the document's Provider stops
 playback immediately, preserves its Voice assignment, and requires choosing an
 enabled Provider on the next play attempt rather than silently falling back.
 
@@ -139,10 +139,13 @@ Fish configuration explicitly passes `includeOfficial: true`, `includeOwn: false
 and `includeManual: false` by default. The provider layer's own omitted flags
 mean enabled, so leaving them out would fetch all three sources. Manual ids are
 passed as `voices`. Fish voice-list cache scope includes these source settings.
-Connection checks use `checkConnection` where supplied before listing voices:
-OpenAI's static voice list is not evidence that a key works. Tests make no audio
-playback or synthesis requests. Enable and standalone Test share that check;
-only Enable changes eligibility. List and detail share an in-flight check.
+Existing Providers use `checkConnection` where supplied before listing Voices.
+OpenAI’s static list alone could never prove that a key worked. The app
+also requires a nonempty result. [ADR 0105](0105-choosing-an-openrouter-voice.md)
+exempts OpenRouter from this list requirement. Its key check is independent
+of catalogue availability. Enable and Test connection share the same check
+for a given Provider. Only Enable changes eligibility. Neither requests synthesis.
+List and detail share an in-flight check.
 
 
 The reader's engine identity includes only its own provider configuration and
@@ -160,16 +163,26 @@ Errors remain in the provider detail screen. Remove the detail-header and
 API-key help buttons and the separate Remove action. Fish source choices become
 native switches, and switch rows need verified vertical centring.
 
-_[ADR 0078](0078-the-fish-model-is-chosen-in-settings.md) revises this lock
-for the Fish Audio Model only (#587)._
+The API key stays locked while enabled. The enable control remains operable
+so the Provider can be disabled. Credentials must be editable as actual
+masked field contents while disabled, so manual deletion clears the Keychain
+entry. The former empty input with a bullet placeholder could not support
+that interaction. Credentials stay out of ordinary settings, logs and commits.
+Autosave and test-before-enable semantics remain unchanged.
 
-An enabled provider locks every configuration field and source switch. Its
-enable control remains operable so it can be disabled. The locked-state hint is
-"Disable to edit." Credentials must be editable as actual masked field contents
-while disabled, so manual deletion clears the Keychain entry; the existing empty
-input plus bullet placeholder cannot support that interaction. Credentials stay
-out of ordinary settings, logs and commits. Autosave and test-before-enable
-semantics remain unchanged. The owner confirmed and authorised this revision.
+[ADR 0078](0078-the-fish-model-is-chosen-in-settings.md) already allows the
+standalone Fish Audio Model to change while enabled. The agreed change in
+[#899](https://github.com/xujialiu/OpenReader/issues/899) also lifts the lock
+on Voice sources and manual IDs for Fish Audio and OpenRouter. The existing
+Fish Audio screen and its tests still lock both. The guidance beside Enabled
+must describe only the API key as locked for these Providers.
+
+At `4b3fbae6`, `engineIdentity` includes the full Fish Audio configuration.
+Changing one source switch would therefore dispose the playback engine even with
+the same Model and Voice. Source switches and manual entries must affect
+the selectable catalogue immediately while staying out of playback and
+recording identity. A previously chosen Voice survives removal from the
+list. Its Downloads keep their original identity and continue undisturbed.
 
 `ProvidersScreen` now reads enabled ids directly and renders a check mark; it
 neither mounts a connection controller nor displays its error state. The detail

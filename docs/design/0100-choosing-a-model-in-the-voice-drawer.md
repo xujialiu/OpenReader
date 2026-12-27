@@ -6,8 +6,10 @@ and the rows in [decision 0081](0081-the-voice-is-chosen-like-the-provider-and-t
 
 ## One choice in two places
 
-In the Voice drawer, Fish Audio has a Model menu directly below Provider,
-before Language and Voice. Every other Provider keeps its existing rows.
+In the Voice drawer, the standalone Fish Audio Provider has a Model menu
+directly below Provider, before Language and Voice.
+[OpenRouter](0105-choosing-an-openrouter-voice.md) puts Model in the same
+place but always waits for the reader to choose a Voice.
 Cloudflare still names the Model alongside the Voice, and OpenAI Compatible
 still takes a typed Model in Settings. [Decision 0101](0101-retiring-official-openai.md) retires the separate OpenAI entry.
 
@@ -22,10 +24,24 @@ change in every Document, the same problem that led to
 
 In Settings, the Model remains editable while Fish Audio is enabled.
 Turning the Provider off to change the sound would interrupt the Reading.
-The API key, Voice sources and manual Voice list stay locked. Changing
-the list during a Reading would force the reader to decide what happens
-to a Voice already in use or being downloaded. Keeping the existing rule
-avoids that interruption. Sentences at once remains editable.
+The API key stays locked. Sentences at once remains editable.
+
+[Issue 899](https://github.com/xujialiu/OpenReader/issues/899) also lifts the
+editing lock on Voice sources and the manual Voice list. The change is agreed
+and awaits implementation. It adds no controls. Official voices, Your voices
+and Manual voices still serve all the standalone Provider’s Models together.
+Only Official voices starts on. Default still belongs to Your voices.
+
+Editing the list immediately changes which Voices the reader can choose.
+Removing a Voice from the list leaves it selected if it was in use. A Reading
+continues and Downloads keep their Voice and progress. A reader can tidy the
+list without turning Fish Audio off in the middle of a Document.
+
+Turning all three sources off keeps the manual entries but leaves the list
+empty. Even Default disappears. This edit does not turn Fish Audio off.
+As before, Enable and Test connection on standalone Fish Audio require a
+list with at least one Voice. A reader can set up the Model, sources and
+manual entries while Fish Audio is disabled.
 
 ## Browsing another Provider
 
@@ -35,7 +51,7 @@ the reader chooses. Closing the drawer without picking a Voice discards
 the provisional Model. Looking around leaves the current Reading and all
 Downloads alone.
 
-## Changing the sound while listening
+## Changing the standalone Fish Audio Model while listening
 
 Whether the reader chooses a Fish Audio Model in Settings or in the Voice
 drawer, the current Model reads on until the new one can take over in the

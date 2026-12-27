@@ -122,8 +122,10 @@ having read it.
 
 ## A setting that freezes others is laid out one way
 
-Three settings freeze what they guard while they are on: a provider's setup,
-Sync, and the removal of brackets. They now share one arrangement.
+Provider setup, Sync and the removal of brackets share one arrangement for
+fields that become read-only. For [Fish Audio](0100-choosing-a-model-in-the-voice-drawer.md)
+and [OpenRouter](0105-choosing-an-openrouter-voice.md), the instruction to
+turn the Provider off to edit applies only to the API key.
 
 - **The switch comes first.** Sync's switch moves above its folder, where a
   provider's already was.

@@ -125,14 +125,11 @@ Use each provider's recognisable name rather than a generic description of
 server ownership. Configuration pages no longer choose voices: the player is
 where the owner chooses a document's voice.
 
-_[Decision 0100](0100-choosing-a-model-in-the-voice-drawer.md) revises the
-locking rule and the editing instruction below for Fish Audio. Its Model
-remains editable while enabled. Its API key and Voice sources stay locked._
-
-An enabled provider's configuration is locked. Disable it before editing;
-there is no Save button. Editing an enabled connection and testing a replacement
-before applying it was rejected in favour of this explicit boundary. Disabling
-retains configuration. If the provider is reading a document, disabling stops
+The connection details of an Enabled Provider stay locked. Disable it before
+editing those details. There is no Save button. Editing an enabled connection
+and testing a replacement before applying it was rejected in favour of this
+explicit boundary. Disabling retains configuration. If the provider is
+reading a document, disabling stops
 playback immediately and preserves that document's remembered voice. The next
 attempt to play asks the owner to choose an enabled provider rather than silently
 substituting a narrator.
@@ -156,10 +153,17 @@ enables; it is not a save action. A failed test preserves the owner's input.
 
 The owner confirmed the complete proposal and authorised implementation.
 
-Fish Audio offers three independent voice sources: Official voices, Your voices
-and Manual voices. Only Official voices starts selected. Manual voices reveals
-a field for the voices the owner supplies. These follow the same editing lock as
-the rest of the provider configuration.
+The standalone Fish Audio Provider offers three independent switches under
+Voice sources. Only Official voices starts on. Your voices lists the reader’s
+own Voices. Manual voices reveals a field for the Voices the reader supplies.
+
+[Decision 0100](0100-choosing-a-model-in-the-voice-drawer.md) and
+[decision 0105](0105-choosing-an-openrouter-voice.md) revise the editing lock.
+Fish Audio and OpenRouter allow edits to Model, Voice sources and manual
+entries while enabled. The API key stays locked. Source edits change the
+available choices immediately and leave the selected Voice and Downloads
+alone. Only standalone Fish Audio can switch the Reading from its Model
+menu in Settings.
 
 Default belongs to Your voices and disappears from the picker when that source
 is off. Keeping it visible regardless of the choice was rejected because the
@@ -191,20 +195,17 @@ Remove action. Saved credentials behave like password fields: their contents
 are masked, and while disabled the owner can replace or manually clear them.
 Clearing removes the saved credential. Edits continue to save automatically.
 
-Voice sources use the same style of switches as provider enablement rather
-than checkboxes. Only Official voices is initially on. All configuration fields
-and source switches are read-only while enabled; the enable switch itself must
-remain usable to disable the provider. Show only the short instruction
-"Disable to edit." while locked. Centre switches vertically beside their labels.
-The owner confirmed this revised arrangement. It is implemented, with existing
-settings and credentials retained across ordinary app updates.
+Voice sources use the same style of switches as provider enablement.
+The enable switch itself remains usable to disable the Provider. The editing
+instruction applies only to the fields that are locked. Centre switches
+vertically beside their labels. Ordinary app updates retain settings and
+credentials.
 
 
 ## Keep the editing instruction beside enablement
 
-Place “Disable to edit.” directly below the enabled label, in the same group
-as its switch. Separating it from the switch made it look like an instruction
-for the credential field alone.
+Place the editing instruction directly below Enabled, in the same group
+as its switch. For Fish Audio and OpenRouter it applies only to the API key.
 
 The credential field has an eye button: hidden initially, visible after a tap,
 and hidden again after another tap or leaving the page. Viewing remains available

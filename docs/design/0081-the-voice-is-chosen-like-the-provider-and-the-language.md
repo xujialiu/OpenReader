@@ -1,7 +1,10 @@
 # The voice is chosen like the provider and the language
 
 _[Decision 0100](0100-choosing-a-model-in-the-voice-drawer.md) adds a
-Model menu between Provider and Language for Fish Audio._
+Model menu between Provider and Language for Fish Audio.
+[Decision 0105](0105-choosing-an-openrouter-voice.md) puts Model in the
+same place for OpenRouter. Switching OpenRouter Models requires choosing
+a Voice explicitly, even when both Models offer the same Voice._
 
 _The engineering half of this decision is
 [ADR 0081](../adr/0081-voice-menu-and-language-names.md). Issues

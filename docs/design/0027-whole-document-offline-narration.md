@@ -32,6 +32,8 @@ The list's scroll bar runs down the drawer's own edge, as it does in Contents an
 
 ## A saved voice survives a change of narrator
 
+For [OpenRouter](0105-choosing-an-openrouter-voice.md#what-happens-to-recordings), Download → Switch voice lists saved recordings across Models. Choosing a recording selects its Model and Voice together, even offline. Changing Model in Settings leaves the current Reading and Downloads alone.
+
 Downloads retain the voice selected when preparation began. Changing the playback voice preserves the saved audio and does not automatically prepare the new voice. Playback uses the newly selected voice online when its audio has not been downloaded. Multiple downloaded voice versions may be retained and explicitly deleted by the owner.
 
 Automatically replacing saved audio would discard preparation the owner may already have paid for, while automatically downloading a new voice would incur more charges merely for trying a narrator. Keeping the download separate from the playback choice avoids both outcomes.

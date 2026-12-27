@@ -20,6 +20,10 @@ that is not among the choices names nothing and checks nothing.
 `menu` icon. `ChoiceMenu`'s accessibility label is the row's name alone when
 nothing is chosen (`Voice`), and `Voice, Ava` otherwise.
 
+For [OpenRouter](0105-choosing-an-openrouter-voice.md), the active Voice
+matches only within the active Model. The same Voice ID under another Model
+still needs an explicit selection in the drawer.
+
 **The names.** `voiceLevels` (`src/app/voices.ts`) labels the levels with
 `languageNames` (`src/core/locale-names.ts`), which names a Provider's locales
 together, because what tells one apart depends on the others of its language

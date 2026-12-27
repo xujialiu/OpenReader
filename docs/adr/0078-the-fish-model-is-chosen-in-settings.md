@@ -25,6 +25,11 @@ and pause Downloads even if preparation failed. The target requests Clips
 under its own Model and publishes Voice and Model together on handover.
 The existing Download pause and storage rules still apply.
 
+The source editing change in [ADR 0026](0026-a-coherent-reading-interface.md#follow-up-provider-control-review)
+leaves this handover and the shared standalone Fish Audio Voice list intact.
+The independent source settings per Model and selection across saved Models
+in [ADR 0105](0105-choosing-an-openrouter-voice.md) apply only to OpenRouter.
+
 ## Preserve the original free-audio address
 
 `OfflineVoice.model` records a Fish speech Model. A missing Model means the old
@@ -51,7 +56,8 @@ in-flight synthesis and memory Clips. Reading supplies the selected Model;
 a Download supplies its recorded Model, including after Settings changes while
 a request is out. A late reply may still be saved after a pause, as before, but
 only under its original Model. This extends ADR 0027's provider-and-voice
-identity for Fish only; #174's other Provider Model/Address cases remain open.
+identity for Fish Audio. ADR 0105 covers OpenRouter separately. The other
+Provider Model and Address cases in #174 remain open.
 
 ## A switch pauses work, not just its presentation
 
@@ -109,10 +115,9 @@ label in place (#547). Zero means free and a positive value means paid.
 Repeated IDs retain their first position and the last valid price in that
 response. An unpriced duplicate used to erase an earlier positive price.
 If none is valid, the built-in status applies where available. A
-saved unlisted Model remains selectable by its identifier alone. The existing
-native settings menu gains disabled support; it follows the Provider page's
-existing disable-edit-enable convention. The phone's connection test remains
-its existing check, not a newly added synthesis probe.
+saved unlisted Model remains selectable by its identifier alone. The Model
+menu stays available while Fish Audio is enabled under #587. The phone's
+connection test still checks the key and lists Voices without synthesis.
 
 No date is used to refuse a Model or shown as the end of the free offer. Fish
 has extended that offer repeatedly, so the owner rejected a hard-coded date

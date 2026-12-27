@@ -58,6 +58,12 @@ makes after turning a provider off is the smaller cost.
 
 ## The Download page
 
+For [OpenRouter](0105-choosing-an-openrouter-voice.md), Switch voice lists
+the Document’s recordings across all its Models. Each entry names the Model
+and Voice. Choosing one switches both for every Document, even offline, and
+sets the Model the reader will next see in Voice. Changing the OpenRouter
+Model in Settings only changes where the reader starts looking.
+
 The Download page shows the one voice, and downloads in it. "Switch voice", at
 the end of the voice's line, opens the phone's menu of the voices the book has
 saved audio in, in alphabetical order, with a check on the one shown. Choosing
