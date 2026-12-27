@@ -28,7 +28,6 @@ import {
   headersAreOffered,
   keepWarm,
   keyIsOffered,
-  downloadProviderDeps,
   providerDepsFor,
   providerSettings,
   readiness,
@@ -107,8 +106,13 @@ const progressDirty = new Set<string>();
 const planJobs = new Map<string, Promise<NarrationPlan | null>>();
 const deletionEpochs = new Map<string, number>();
 let starting: Promise<void> | null = null;
-const flights = new Map<string, { result: Promise<SynthesisResult>; demand: SynthesisDemand }>();
-const downloadRequests = new Map<AbortController, { provider: ProviderId; sent: boolean; disabled: boolean }>();
+interface SpeechRequest {
+  provider: ProviderId | null;
+  controller: AbortController;
+  sent: boolean;
+  disabled: boolean;
+}
+const flights = new Map<string, { result: Promise<SynthesisResult>; demand: SynthesisDemand; request: SpeechRequest }>();
 const memory = createMemoryCache<StoredClip>({ maxBytes: 96 * 1024 * 1024 });
 const indexing = new Map<
   string,
@@ -564,13 +568,29 @@ async function synthesize(
   }
   const key = requestKey(document, voice, text, current);
   let flight = flights.get(key);
+  // A new activation can still use a paid reply, but it must read its own
+  // credentials if the previous request failed or never went out (#881).
+  if (flight?.request.disabled) {
+    if (flight.request.sent) {
+      try { return await flight.result; }
+      catch { /* A fresh caller can try again below. */ }
+    }
+    if (flights.get(key) === flight) flights.delete(key);
+    flight = flights.get(key);
+  }
   if (flight) flight.demand.add(wanted);
   else {
     const demand = new SynthesisDemand(wanted);
+    const controller = new AbortController();
+    const request: SpeechRequest = { provider: speechProvider(current, voice.provider), controller, sent: false, disabled: false };
+    const check = () => {
+      if (request.disabled) throw new SupersededClip();
+      demand.check();
+    };
     const result = (async () => {
       const cached = await memory.match(key);
       if (cached) return cached.clip;
-      demand.check();
+      check();
       const { configured, credentials, recipient } = await sendable(voice, current);
       // Asked here, once the request could go out and before anything is built
       // or sent (#109, ADR 0064). A Reading and a download both send from here,
@@ -579,10 +599,10 @@ async function synthesize(
       // and a download stops for it (`scheduler.ts`). A Reading's question has
       // usually been asked already, by `ensureConsent`, before the engine's clock
       // started, and then this answers at once.
-      demand.check();
+      check();
       if (!(await consent.ensure(recipient)))
         throw new SynthesisError("declined", declinedSentence(recipient));
-      demand.check();
+      check();
       const configuration = providerSettings(configured, credentials);
       // Speechify queues its own requests, so a download's number has to
       // reach its queue as well as the scheduler (#64), and so does whose
@@ -594,17 +614,14 @@ async function synthesize(
       // In the Debug Log (ADR 0054), the Reading's every request, and only a
       // download's failures: a long download asks for tens of thousands of
       // sentences, which would push everything else out of it.
-      const controller = new AbortController();
-      const request = { provider: configured.provider, sent: false, disabled: false };
       const provider = createProvider(
         configured.provider,
         { ...configuration, speechify },
-        download ? downloadProviderDeps(() => {
+        providerDepsFor(download ? null : configured.provider, () => {
           if (request.disabled) throw new SupersededClip();
           request.sent = true;
-        }) : providerDepsFor(configured.provider),
+        }),
       );
-      if (download) downloadRequests.set(controller, request);
       const started = Date.now();
       const asked = `${configured.provider} for ${download ? "a download" : "the Reading"}`;
       if (!download) debugLog("provider", `synthesis ${asked}, voice ${voice.voice}, ${text.length} chars `, { documentText: text });
@@ -624,18 +641,19 @@ async function synthesize(
           () => controller.abort(),
         );
       } catch (problem) {
+        if (request.disabled) throw new SupersededClip();
         debugLog("provider", `synthesis ${asked} failed after ${Date.now() - started} ms: ${describeProblem(problem)}`);
         throw problem;
-      } finally {
-        downloadRequests.delete(controller);
       }
       if (!download) debugLog("provider", `synthesis ${asked} done in ${Date.now() - started} ms: ${clipFacts(result)}`);
       await memory.put(key, toStored(result));
       return result;
     })();
-    flight = { result, demand };
+    flight = { result, demand, request };
     flights.set(key, flight);
-    void result.catch(() => {}).finally(() => flights.delete(key));
+    void result.catch(() => {}).finally(() => {
+      if (flights.get(key) === flight) flights.delete(key);
+    });
   }
   return flight.result;
 }
@@ -1111,10 +1129,10 @@ export function configureDownloads(next: AppSettings): void {
         paused = true;
       }
     }
-    for (const [controller, request] of downloadRequests) {
-      if (!disabled.includes(request.provider)) continue;
+    for (const { request } of flights.values()) {
+      if (!request.provider || !disabled.includes(request.provider)) continue;
       request.disabled = true;
-      if (!request.sent) controller.abort();
+      if (!request.sent) request.controller.abort();
     }
     if (paused) fire(persist().then(kick));
   }
