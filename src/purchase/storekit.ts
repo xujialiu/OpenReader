@@ -1,5 +1,5 @@
 import { storeNative } from '../../modules/open-reader-store';
-import type { Store } from './store';
+import { parseSource, sameSource, type Store } from './store';
 
 /**
  * The App Store itself, through our own StoreKit 2 module (#148, ADR 0075).
@@ -21,7 +21,18 @@ export function storeKitStore(): Store {
   return {
     products: (ids) => native.products([...ids]),
     purchase: (id) => native.purchase(id),
-    snapshot: (ids) => native.snapshot([...ids]),
+    async snapshot(ids) {
+      const snapshot = await native.snapshot([...ids]);
+      // The app can identify an empty read. It cannot lend its identity to
+      // a live transaction that has none of its own (#810).
+      let liveOnly = false;
+      for (const item of snapshot.owned) {
+        const source = parseSource(item.source);
+        if (!source) liveOnly = true;
+        else if (!sameSource(source, snapshot.source)) throw new Error('The purchase sources do not agree.');
+      }
+      return liveOnly ? { ...snapshot, source: null } : snapshot;
+    },
     sync: () => native.sync(),
     listen(listener) {
       const subscription = native.addListener('transaction', listener);

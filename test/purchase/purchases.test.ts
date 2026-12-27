@@ -150,6 +150,26 @@ describe('the gate in front of a press of Play or a download', () => {
     expect(purchases.access()).toEqual({ kind: 'unlocked' });
   });
 
+  it.each(['cancelled', 'failed'] as const)('rechecks an approval after a %s Restore from the ended alert (#801)', async outcome => {
+    const store = createFakeStore({ ...NOT_STARTED, trialStartedAt: START - TRIAL_MS }, { now: () => START });
+    const sync = Promise.withResolvers<'cancelled'>();
+    const check = Promise.withResolvers<StoreSnapshot>();
+    const { purchases } = setup({
+      store: { ...store, sync: () => sync.promise, snapshot: ids => store.calls.snapshot ? check.promise : store.snapshot(ids) },
+      answers: { ended: 'restore' },
+    });
+    const play = purchases.askForSpeech();
+    await new Promise(resolve => setImmediate(resolve));
+    store.set({ ...store.state(), unlocked: true });
+    const foreground = purchases.refresh();
+    if (outcome === 'failed') sync.reject(new Error('offline'));
+    else sync.resolve('cancelled');
+    await new Promise(resolve => setImmediate(resolve));
+    check.resolve({ source: { ...FAKE_SOURCE, appTransactionId: 'other' }, owned: [], revoked: [] });
+    await foreground;
+    expect(await play).toBe(false);
+  });
+
   it('says the App Store is out of reach when no product loads, and lets nothing through', async () => {
     const { purchases, asked } = setup({ state: { ...NOT_STARTED, products: false } });
     expect(await purchases.askForSpeech()).toBe(false);
@@ -262,6 +282,51 @@ describe('the Settings rows', () => {
   it('restores, and says whether the app may speak afterwards', async () => {
     const { purchases, fake } = setup();
     expect(await purchases.restore()).toBe(false);
+    expect(fake.calls.sync).toBe(1);
+  });
+
+  it.each(['price', 'price failure', 'verification'])('abandons an inactive Unlock after waiting for %s (#805)', async waiting => {
+    let active = true;
+    const held = Promise.withResolvers<void>();
+    const store = createFakeStore(NOT_STARTED, { now: () => START });
+    const { purchases, asked } = setup({
+      store: {
+        ...store,
+        products: async ids => {
+          if (waiting !== 'verification' && !store.calls.products) await held.promise;
+          return store.products(ids);
+        },
+        snapshot: async ids => {
+          if (waiting === 'verification') await held.promise;
+          return store.snapshot(ids);
+        },
+      },
+      ask: { canAsk: () => active },
+    });
+    const press = purchases.unlock();
+    await new Promise(resolve => setImmediate(resolve));
+    active = false;
+    if (waiting === 'price failure') store.set({ ...NOT_STARTED, products: false });
+    held.resolve();
+    expect(await press).toBe(false);
+    expect(store.calls.purchase).toBe(0);
+    expect(asked).toEqual([]);
+    active = true;
+    store.set(NOT_STARTED);
+    expect(await purchases.unlock()).toBe(true);
+    expect(store.calls.purchase).toBe(1);
+  });
+
+  it('does not start Restore away from the screen after the ended alert (#805)', async () => {
+    let active = true;
+    const { purchases, fake } = setup({
+      state: { ...NOT_STARTED, trialStartedAt: START - TRIAL_MS },
+      ask: { canAsk: () => active, ended: async () => { active = false; return 'restore'; } },
+    });
+    expect(await purchases.askForSpeech()).toBe(false);
+    expect(fake.calls.sync).toBe(0);
+    active = true;
+    await purchases.restore();
     expect(fake.calls.sync).toBe(1);
   });
 

@@ -1,9 +1,9 @@
 import { withTimeout } from '../core/timeout';
 import { accessOf, speaks, type Access } from './access';
-import { purchaseCache, type PurchaseCache } from './cache';
+import { applyFacts, purchaseCache, type PendingFacts, type PurchaseCache } from './cache';
 import { PRODUCTS, TRIAL_PRODUCT, UNLOCK_PRODUCT } from './products';
 import { applyTransaction, EMPTY_RECORD, mergeRecord, sameRecord, type PurchaseRecord } from './record';
-import { parseSource, sameSource, type PurchaseSource, type Store, type StoreProduct, type StorePurchase, type StoreTransaction } from './store';
+import { parseSource, sameSource, type PurchaseSource, type Store, type StoreEntitlement, type StoreProduct, type StorePurchase, type StoreTransaction } from './store';
 
 /**
  * How the person is asked (#148, ADR 0075): the phone's own alert in the app
@@ -32,7 +32,7 @@ export interface PurchaseDeps {
    * unscoped Unlock once for a production source (#316). Otherwise an unscoped
    * record loads as null.
    */
-  record: { load(source?: PurchaseSource): PurchaseCache | null; save(record: PurchaseCache): void };
+  record: { load(source?: PurchaseSource): PurchaseCache | null; save(record: PurchaseCache, recovered: readonly PendingFacts[]): void };
   ask: PurchaseAsker;
   now(): number;
   log(line: string): void;
@@ -87,6 +87,18 @@ export interface Purchases {
 
 const DEFAULT_PRODUCT_TIMEOUT_MS = 15_000;
 
+function revokedBy(item: StoreEntitlement, source: PurchaseSource | null, refunds: readonly StoreTransaction[]): boolean {
+  return refunds.some(refund => refund.productId === item.productId && refund.revoked
+    && (sameSource(source, refund.source) || (!source && !refund.source && !!item.transactionId))
+    && (item.transactionId ? item.transactionId === refund.transactionId : item.purchaseDate === refund.purchaseDate));
+}
+
+/** An earlier purchase can be refunded after its replacement is already known (#818). */
+function refundsEarlierPurchase(update: StoreTransaction, current?: StoreEntitlement): boolean {
+  return update.revoked && !!current?.transactionId && !!update.transactionId
+    && current.transactionId !== update.transactionId && update.purchaseDate < current.purchaseDate;
+}
+
 export function createPurchases(deps: PurchaseDeps): Purchases {
   const { store, ask, log } = deps;
   // A refused startup read leaves the backup unknown. Retry inside verification,
@@ -95,7 +107,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
   let savePending = false;
   // Facts verified while the full backup is unreadable. An omitted product
   // must not replace the other half of an as-yet unread record (#548).
-  const pendingFacts: { source: PurchaseSource; unlocked?: boolean; trialStartedAt?: number | null }[] = [];
+  const pendingFacts: PendingFacts[] = [];
   if (deps.lockOn) {
     try {
       cached = deps.record.load();
@@ -105,6 +117,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
   }
   let record: PurchaseRecord = EMPTY_RECORD;
   let source: PurchaseSource | null = null;
+  const livePurchases = new Map<string, StoreEntitlement>();
   let verificationFailure: 'unknown' | 'trial-only' | null = null;
   let revision = 0;
   let stopped = false;
@@ -118,6 +131,8 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
   let products: StoreProduct[] | null = null;
   let failedProducts = false;
   let loading: Promise<StoreProduct[] | null> | null = null;
+  // A result can arrive after its own refund. Keep the evidence only during checkout.
+  let checkoutRefunds: StoreTransaction[] | null = null;
   let asking: Promise<boolean> | null = null;
   let started = false;
   let stopListening: (() => void) | null = null;
@@ -150,21 +165,23 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
     const index = pendingFacts.findIndex(entry => sameSource(entry.source, nextSource));
     if (index < 0) return previous;
     const [facts] = pendingFacts.splice(index, 1);
-    return {
-      unlocked: facts.unlocked ?? previous.unlocked,
-      trialStartedAt: facts.trialStartedAt === undefined ? previous.trialStartedAt : facts.trialStartedAt,
-    };
+    return applyFacts(previous, facts);
   }
 
-  function keep(next: PurchaseRecord, nextSource: PurchaseSource | null): void {
+  function keep(next: PurchaseRecord, nextSource: PurchaseSource | null, verified: readonly StoreEntitlement[] = []): void {
     const changed = verificationFailure !== null || !sameRecord(next, record) || !sameSource(source, nextSource);
+    if (!sameSource(source, nextSource)) livePurchases.clear();
+    if (nextSource) for (const item of verified) livePurchases.set(item.productId, item);
+    if (!next.unlocked) livePurchases.delete(UNLOCK_PRODUCT);
+    if (next.trialStartedAt === null) livePurchases.delete(TRIAL_PRODUCT);
     record = next;
     source = nextSource;
     verificationFailure = null;
-    if (nextSource && (savePending || !cached || !sameSource(cached.source, nextSource) || !sameRecord(cached.record, next))) {
+    if (nextSource && (savePending || pendingFacts.length || !cached || !sameSource(cached.source, nextSource) || !sameRecord(cached.record, next))) {
       cached = purchaseCache(nextSource, next);
       try {
-        deps.record.save(cached);
+        deps.record.save(cached, pendingFacts);
+        pendingFacts.length = 0;
         savePending = false;
       } catch (problem) {
         // Keep the verified result live. Even an identical next verification
@@ -197,7 +214,10 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       // A newer Unlock decision already identified the source. Only the
       // independent Trial from that same source can still add information.
       if (updatesDuringRead?.has(UNLOCK_PRODUCT) && !sameSource(source, nextSource)) return;
-      const owned = answer.owned.filter((item) => PRODUCTS.some((id) => id === item.productId) && Number.isFinite(item.purchaseDate));
+      const refunds = answer.revokedTransactions ?? [];
+      checkoutRefunds?.push(...refunds);
+      const owned = answer.owned.filter(item => PRODUCTS.some(id => id === item.productId)
+        && Number.isFinite(item.purchaseDate) && !revokedBy(item, nextSource, refunds));
       // Only a verified source resolves pending events. A failed or unscoped
       // check must leave them available for the next retry (#546).
       const earlier = nextSource
@@ -225,11 +245,17 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       // is available. Nothing from such an unscoped read is persisted or inherited.
       if (!nextSource && !owned.length && (awaitingSource.length || cached || record.unlocked || record.trialStartedAt !== null)) return unavailable();
       let next = reconcile(prior(nextSource));
+      const verified = [...earlier, ...owned];
       // Each intervening transaction supersedes only its own product (#460, #535).
       for (const update of updatesDuringRead?.values() ?? []) {
-        if (sameSource(nextSource, update.source)) next = applyTransaction(next, update);
+        // A later refund of this exact transaction also supersedes the approval.
+        if (refundsEarlierPurchase(update, owned.find(item => item.productId === update.productId))) continue;
+        if (sameSource(nextSource, update.source) && !revokedBy(update, nextSource, refunds)) {
+          next = applyTransaction(next, update);
+          verified.push(update);
+        }
       }
-      keep(next, nextSource);
+      keep(next, nextSource, verified);
     } catch (problem) {
       if (stopped || turn !== revision || updatesDuringRead?.has(UNLOCK_PRODUCT)) return;
       log(`purchases could not be verified; the kept record is unchanged: ${String(problem)}`);
@@ -285,7 +311,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
         beginChecking();
         read = false;
       }
-      keep(applyTransaction(prior(nextSource), transaction), nextSource);
+      keep(applyTransaction(prior(nextSource), transaction), nextSource, [transaction]);
     } catch (problem) {
       log(`transaction could not be reconciled with the kept record: ${String(problem)}`);
       unavailable();
@@ -328,6 +354,8 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
   /** The purchase the person chose. Rejected, it says the App Store could not be reached. */
   async function buy(id: string): Promise<boolean> {
     let result: StorePurchase;
+    const refunds: StoreTransaction[] = [];
+    checkoutRefunds = refunds;
     try {
       result = await store.purchase(id);
       if (result.outcome === 'purchased' && (result.transaction.productId !== id || result.transaction.revoked ||
@@ -337,10 +365,13 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       log(`purchase of ${id} failed: ${String(problem)}`);
       await ask.unavailable();
       return false;
+    } finally {
+      checkoutRefunds = null;
     }
     if (stopped) return false;
     log(`purchase of ${id}: ${result.outcome}`);
     if (result.outcome !== 'purchased') return false;
+    if (revokedBy(result.transaction, result.transaction.source, refunds)) return canStartSpeech();
     bought(result.transaction);
     return speaks(access());
   }
@@ -352,6 +383,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
    * says the App Store could not be reached (#164).
    */
   async function restoring(): Promise<boolean> {
+    if (stopped || !ask.canAsk()) return false;
     try {
       if (await store.sync() === 'cancelled') return speaks(access());
     } catch (problem) {
@@ -397,7 +429,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       if ((await ask.trial(price)) !== 'start') return false;
     } else {
       const choice = await ask.ended(price);
-      if (choice === 'restore') return !stopped && restoring();
+      if (choice === 'restore') return restoring();
       if (choice !== 'unlock') return false;
     }
 
@@ -434,14 +466,20 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       stopListening = store.listen((transaction) => {
         if (stopped || !PRODUCTS.some((id) => id === transaction.productId)) return;
         log(`transaction: ${transaction.productId} ${transaction.revoked ? 'revoked' : 'owned'}`);
+        if (transaction.revoked) checkoutRefunds?.push(transaction);
         const incoming = parseSource(transaction.source);
-        if (verificationFailure !== 'unknown' && sameSource(source, incoming)) bought(transaction);
+        const selected = sameSource(source, incoming);
+        if (selected && refundsEarlierPurchase(transaction, livePurchases.get(transaction.productId))) {
+          if (verificationFailure === 'unknown') void refresh();
+          return;
+        }
+        if (verificationFailure !== 'unknown' && selected) bought(transaction);
         else {
           // The event alone must never select a source, including at launch.
           if (incoming) {
             const index = awaitingSource.findIndex(item => item.productId === transaction.productId && sameSource(item.source, incoming));
             if (index < 0) awaitingSource.push(transaction);
-            else awaitingSource[index] = transaction;
+            else if (!refundsEarlierPurchase(transaction, awaitingSource[index])) awaitingSource[index] = transaction;
           }
           void refresh();
         }
@@ -467,10 +505,14 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       if (!ask.canAsk() && !canStartSpeech()) return false;
       await waitForVerification();
       if (stopped) return false;
-      if (speaks(access())) return true;
-      // A locked remote press must not wait on an unanswered foreground alert (#163).
-      if (!ask.canAsk()) return false;
-      return once(question);
+      if (!speaks(access())) {
+        // A locked remote press must not wait on an unanswered foreground alert (#163).
+        if (!ask.canAsk() || !(await once(question))) return false;
+      }
+      // The store sheet or alert may have overlapped another source check.
+      // A successful purchase alone does not settle a new speech intent (#801).
+      while (checking) await checking;
+      return !stopped && canStartSpeech();
     },
     async startTrial() {
       if (!deps.lockOn) return true;
@@ -486,6 +528,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
         if (stopped) return false;
         const state = access().kind;
         if (state === 'unlocked' || state === 'off') return true;
+        if (!ask.canAsk()) return false;
         if (!read || cached === undefined || verificationFailure || state === 'unavailable') {
           await ask.unavailable('verification');
           return false;

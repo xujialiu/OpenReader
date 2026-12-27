@@ -22,6 +22,8 @@ export const sameSource = (a: PurchaseSource | null, b: PurchaseSource | null): 
   a !== null && b !== null && a.environment === b.environment && a.appTransactionId === b.appTransactionId;
 
 export interface StoreEntitlement {
+  /** StoreKit UInt64 kept as a string, only for matching a revocation in flight. */
+  readonly transactionId?: string;
   readonly productId: string;
   readonly purchaseDate: number;
 }
@@ -35,6 +37,7 @@ export interface StoreSnapshot {
   readonly source: PurchaseSource | null;
   readonly owned: readonly StoreEntitlement[];
   readonly revoked: readonly string[];
+  readonly revokedTransactions?: readonly StoreTransaction[];
 }
 
 /** These strings also name outcomes in the pretend App Store's harness. */

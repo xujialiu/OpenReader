@@ -13,7 +13,7 @@ const phone = vi.hoisted(() => ({
   atomicWriter: true,
   hiddenRecord: false,
   environment: 'sandbox', account: 'internal', sourceKnown: true,
-  owned: [] as { productId: string; purchaseDate: number }[],
+  owned: [] as { productId: string; purchaseDate: number; source?: { environment: string; appTransactionId: string } | null }[],
   revoked: [] as string[],
   alerts: [] as string[], nativeReads: 0,
 }));
@@ -78,8 +78,8 @@ vi.mock('../../modules/open-reader-store', () => ({ storeNative: {
   purchase: async () => ({ outcome: 'cancelled' }),
   snapshot: async () => {
     phone.nativeReads++;
-    return { source: phone.sourceKnown ? { environment: phone.environment, appTransactionId: phone.account } : null,
-      owned: phone.owned, revoked: phone.revoked };
+    const source = phone.sourceKnown ? { environment: phone.environment, appTransactionId: phone.account } : null;
+    return { source, owned: phone.owned.map(item => ({ source, revoked: false, ...item })), revoked: phone.revoked };
   },
   environment: async () => phone.sourceKnown ? phone.environment : 'unavailable',
   sync: async () => 'restored',
@@ -220,6 +220,40 @@ it('keeps an unscoped Unlock unused and on disk until a production source is ver
   expect(phone.files.get(RECORD)).toBe(kept);
   phone.sourceKnown = true;
   expect((await launch('production')).access()).toEqual({ kind: 'unlocked' });
+});
+
+it.each([UNLOCK, TRIAL])('uses a live %s without its own source only for this session (#810)', async productId => {
+  phone.owned = [{ productId, purchaseDate: START, source: null }];
+  expect((await launch('production')).allowsSpeech()).toBe(true);
+  expect(phone.files.has(RECORD)).toBe(false);
+  phone.owned = [];
+  expect((await launch('production')).allowsSpeech()).toBe(false);
+});
+
+it('does not combine an unscoped Trial with the app’s kept Unlock (#810)', async () => {
+  phone.owned = [{ productId: UNLOCK, purchaseDate: START }];
+  await launch('production');
+  const kept = phone.files.get(RECORD);
+  phone.owned = [{ productId: TRIAL, purchaseDate: START, source: null }];
+  expect((await launch('production')).access()?.kind).toBe('trial');
+  expect(phone.files.get(RECORD)).toBe(kept);
+  phone.owned = [];
+  expect((await launch('production')).access()?.kind).toBe('unlocked');
+});
+
+it('does not give an unscoped Unlock the identity of a concurrent Trial (#810)', async () => {
+  phone.owned = [{ productId: TRIAL, purchaseDate: START }];
+  await launch('production');
+  phone.owned.push({ productId: UNLOCK, purchaseDate: START, source: null });
+  expect((await launch('production')).access()?.kind).toBe('unlocked');
+  phone.owned = [];
+  expect((await launch('production')).access()?.kind).toBe('trial');
+});
+
+it('rejects a conflicting identified transaction in the native reply (#810)', async () => {
+  phone.owned = [{ productId: UNLOCK, purchaseDate: START, source: { environment: 'sandbox', appTransactionId: 'other' } }];
+  expect((await launch('production')).access()?.kind).toBe('unavailable');
+  expect(phone.files.has(RECORD)).toBe(false);
 });
 
 it('keeps verified production ownership through an empty read from the same source', async () => {
@@ -394,6 +428,36 @@ it.each(['purchase', 'refund'])('keeps a verified %s through an empty read at fi
   expect(app.access()?.kind).toBe(expected);
   expect((await launch('production')).access()?.kind).toBe(expected);
   expect((await launch('production', 'other')).access()?.kind).toBe('unlocked');
+  phone.revoked = [UNLOCK];
+  expect((await launch('production')).access()?.kind).toBe('ended');
+});
+
+it.each(['purchase', 'refund'])('keeps a verified %s on disk when another source recovers the file (#791)', async change => {
+  const unlock = { productId: UNLOCK, purchaseDate: START };
+  const trial = { productId: TRIAL, purchaseDate: START - 40 * 86400000 };
+  phone.owned = change === 'purchase' ? [trial] : [trial, unlock];
+  await launch('production');
+  // Make the second source the last saved entry. Its own facts will not change.
+  phone.owned = [];
+  await launch('production', 'other');
+  const before = phone.files.get(RECORD);
+
+  phone.refusedReads = Infinity;
+  phone.owned = change === 'purchase' ? [unlock] : [];
+  phone.revoked = change === 'purchase' ? [] : [UNLOCK];
+  const app = await launch('production');
+  phone.refusedReads = 0;
+  phone.refusedWrites = 1;
+  phone.account = 'other';
+  phone.owned = [];
+  phone.revoked = [];
+  await app.restore();
+  expect(app.access()?.kind).toBe('not-started');
+  expect(phone.files.get(RECORD)).toBe(before);
+  await app.restore();
+  expect(app.access()?.kind).toBe('not-started');
+
+  expect((await launch('production')).access()?.kind).toBe(change === 'purchase' ? 'unlocked' : 'ended');
   phone.revoked = [UNLOCK];
   expect((await launch('production')).access()?.kind).toBe('ended');
 });

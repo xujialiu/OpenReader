@@ -5,7 +5,7 @@ import type { StoreProduct, StorePurchase, StoreSnapshot, StoreTransaction } fro
 interface StoreNative {
   products(ids: string[]): Promise<StoreProduct[]>;
   purchase(id: string): Promise<StorePurchase>;
-  snapshot(ids: string[]): Promise<StoreSnapshot>;
+  snapshot(ids: string[]): Promise<Omit<StoreSnapshot, 'owned'> & { owned: readonly StoreTransaction[] }>;
   sync(): Promise<'restored' | 'cancelled'>;
   environment(): Promise<string>;
   addListener(event: 'transaction', listener: (transaction: StoreTransaction) => void): { remove(): void };
