@@ -15,7 +15,7 @@ export function resolve(doc: PdfStructuredText, ref?: number[]) {
   return node;
 }
 
-const BIBLIOGRAPHY = /^(?:\d+\.?\s*)?(?:references|bibliography|literature cited|works cited|参考文献|參考文獻)\s*[:：]?$/iu;
+const BIBLIOGRAPHY = /^(?:\d+(?:\.\d+)*\.?\s*)?(?:references|bibliography|literature cited|works cited|参考文献|參考文獻)\s*[:：]?$/iu;
 const TABLE_LABEL = /^(?:table(?:\b|(?=\d))|表\s*[\d一二三四五六七八九十])/iu;
 const FIGURE_LABEL = /^(?:fig(?:ure)?\.?(?:\b|(?=\d))|图|圖)/iu;
 

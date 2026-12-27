@@ -479,6 +479,25 @@ it('retains SDT bibliography, note and citation exclusions and navigates to the 
   expect(layout.anchors.get('h0')).toBe(1);
 });
 
+it.each(['3.1 References', '12.3.1. Works Cited', '2.1 参考文献：'])('skips the bibliography under “%s” only (#885)', title => {
+  const texts = ['2.1 References in prose', 'See our references.', title, '1. Smith, 2001.', '2. Green, 2002.',
+    'Appendix', 'All tides are local.'];
+  const rows: Row[] = texts.map((t, i) => [t, 20, 30 + i * 25, 200]);
+  const page = sheet(rows);
+  const [intro, body, heading, first, second, appendix, end] = rows.map(([t, x, y, w], i) =>
+    node(['heading', 'paragraph', 'heading', 'listitem', 'listitem', 'heading', 'paragraph'][i], t, 0, x, y, w));
+  const outline = [title, 'Appendix'].map(title => ({ page: 0, depth: 0, title }));
+  const layout = project({ pages: [page], outline }, [intro, body, heading, { type: 'list', content: [first, second] }, appendix, end]);
+  const expected = [texts[0], texts[1], texts[5], texts[6]];
+  expect(pdfNarration(layout.blocks, 'en').map(u => u.text)).toEqual(expected);
+  expect(pdfPlan(layout, pdfRanges).chapters.map(c => c.texts)).toEqual([expected.slice(0, 2), expected.slice(2)]);
+  expect(layout.anchors.get('h0')).toBe(2);
+  expect(layout.anchors.get('h1')).toBe(2);
+  const { start, end: stop } = page.lines[4];
+  expect(pdfHit(layout, 0, start)).toBeNull();
+  expect(passageFor(layout, [{ page: 0, start, end: stop }])?.text).toBe(texts[4]);
+});
+
 it('uses SDT textMap line membership within a broad block, with malformed maps falling back to its rectangles', () => {
   const page = sheet([['Repeat', 20, 10, 70], ['Repeat', 210, 10, 70]]);
   const block = node('paragraph', '', 0, 0, 10, 300);
