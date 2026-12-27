@@ -1,5 +1,6 @@
 import { continuesSentence, endsMidSentence } from '../segmenter/rejoin';
 import type { PdfLayout, PdfRange, PdfRun, PdfSource } from './pdf';
+import { expandPdfGlyphs } from './pdf-glyphs';
 import { isCitation, physicalParts, plain, type PhysicalPart } from './pdf-sdt-flow';
 import { displayRect, mappedText, type Box, type PdfStructuredText, type SdtNode, type TextPiece } from './pdf-sdt-geometry';
 import { pageAlignment, spokenFragment } from './pdf-sdt-ranges';
@@ -131,7 +132,18 @@ function alignParts(source: PdfSource, structure: PdfStructuredText, parts: Phys
     }
     fragments.set(part, physical);
   }
-  byPage.forEach((fs, page) => removeConflicts(fs, source.pages[page].text.length));
+  byPage.forEach((fs, page) => {
+    removeConflicts(fs, source.pages[page].text.length);
+    if (!source.pages[page].expansions?.length) return;
+    for (const f of fs) {
+      if (f.part.silent) continue;
+      const expanded = expandPdfGlyphs(source.pages, f.text, f.runs);
+      if (expanded) {
+        f.text = expanded.text;
+        f.runs = expanded.runs;
+      }
+    }
+  });
   return { fragments, byPage };
 }
 

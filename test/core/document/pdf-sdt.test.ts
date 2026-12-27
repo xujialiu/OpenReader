@@ -3,7 +3,7 @@ import type { PdfPage, PdfSource } from '../../../src/core/document/pdf';
 import { pdfHit, pdfRanges } from '../../../src/core/document/pdf-layout';
 import { pdfNarration } from '../../../src/core/document/pdf-narration';
 import { passageFor, selectionRanges } from '../../../src/core/document/pdf-passage';
-import { pdfReadingPlace, pdfSilentResume } from '../../../src/core/document/pdf-position';
+import { pdfPlaces, pdfReadingPlace, pdfSilentResume } from '../../../src/core/document/pdf-position';
 import { buildSdtPdfLayout, type PdfStructuredText } from '../../../src/core/document/pdf-sdt';
 import { pdfPlan } from '../../../src/offline/pdf-plan';
 
@@ -246,6 +246,56 @@ it('uses each discontiguous rectangle, leaves ambiguous text unpainted and resto
   expect(layout.blocks[2].cfi).toBe('pdf:1:0:' + page.lines[5].start);
   expect(pdfHit(layout, 0, page.lines[3].start)).toBeNull();
   expect(pdfHit(layout, 0, page.lines[5].start + 7)).toEqual({ block: 2, offset: 7 });
+});
+
+it('uses each matched private glyph at its own offset in SDT, Reading and Download (#770)', () => {
+  const raw = 'A \ue01f\ue01fh \ue01fag. We le\ue01f.';
+  const printed = 'A fifth flag. We left.';
+  const page = sheet([[raw, 10, 10, 170], ['An o\ue01fce.', 10, 30, 100]]);
+  const spellings = ['fi', 'ft', 'fl', 'ft', 'ffi'];
+  page.expansions = [...page.text.matchAll(/\ue01f/gu)].map((m, i) => ({ at: m.index, text: spellings[i] }));
+  const layout = project({ pages: [page], outline: [] }, [
+    node('paragraph', raw, 0, 10, 10, 170), node('paragraph', 'An office.', 0, 10, 30, 100),
+  ]);
+  expect(layout.blocks[0]).toMatchObject({ text: printed, pdfOriginalText: raw });
+  expect(layout.pageSpans![0]).toEqual([{ page: 0, start: 0, end: printed.length }]);
+  expect(pdfPlan(layout, pdfRanges).chapters[0].texts).toEqual(['A fifth flag.', 'We left.', 'An office.']);
+  for (const { at, text } of page.expansions) {
+    const { block, offset } = pdfHit(layout, 0, at)!;
+    expect(layout.blocks[block].text.slice(offset, offset + text.length)).toBe(text);
+    for (let i = 0; i < text.length; i++) {
+      expect(pdfRanges(layout, block, offset + i, offset + i + 1)).toEqual([{ page: 0, start: at, end: at + 1 }]);
+    }
+  }
+  const us = pdfNarration(layout.blocks, 'en');
+  const old = pdfReadingPlace(us[1], layout.blocks, 'original')!;
+  expect(old.anchor.exact).toBe('We le\ue01f.');
+  expect(pdfPlaces(us, layout.blocks).at(old.locator)[0].match!(old.anchor)).toMatchObject({
+    start: printed.indexOf('We'), end: printed.length,
+  });
+});
+
+it('still matches the expanded spelling beside an unrelated private symbol (#770)', () => {
+  const raw = '\ue001 A \ue01feld.';
+  const page = sheet([[raw, 10, 10, 120]]);
+  page.expansions = [{ at: 4, text: 'fi' }];
+  const layout = project({ pages: [page], outline: [] }, [node('paragraph', '\ue001 A field.', 0, 10, 10, 120)]);
+  expect(pdfHit(layout, 0, 5)).toEqual({ block: 0, offset: 6 });
+  expect(layout.blocks[0].pdfOriginalText).toBe(raw);
+});
+
+it('leaves unresolved private glyphs alone when occurrences compete or native evidence is missing (#770)', () => {
+  const raw = 'A \ue01fat.';
+  const page = sheet([[raw, 10, 10, 80], [raw, 140, 10, 80], [raw, 10, 60, 80]]);
+  page.expansions = [{ at: 2, text: 'fl' }, { at: page.lines[1].start + 2, text: 'fi' }];
+  const broad = node('paragraph', raw, 0, 10, 10, 210);
+  const narrow = node('paragraph', raw, 0, 10, 10, 80);
+  for (const nodes of [[broad], [narrow, { ...narrow }]]) {
+    const layout = project({ pages: [page], outline: [] }, [...nodes, node('paragraph', raw, 0, 10, 60, 80)]);
+    expect(layout.blocks.map(b => b.text)).toEqual(Array(nodes.length + 1).fill(raw));
+    expect(layout.runs.slice(0, -1).every(runs => !runs.length)).toBe(true);
+    expect(pdfHit(layout, 0, page.lines[2].start + 2)).toEqual({ block: nodes.length, offset: 2 });
+  }
 });
 
 it('applies the native affine transform and maps a specific occurrence in PDFKit UTF-16 offsets', () => {

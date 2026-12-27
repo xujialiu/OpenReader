@@ -1,4 +1,5 @@
 import { pdfSpanPages } from './pdf-position';
+import { expandPdfGlyphs } from './pdf-glyphs';
 import { continuesSentence, endsMidSentence } from '../segmenter/rejoin';
 import type { PdfLayout, PdfPage, PdfRange, PdfSource } from './pdf';
 import {
@@ -478,34 +479,12 @@ function retainPdfKitSpelling(layout: PdfLayout) {
 function expandGlyphs(layout: PdfLayout) {
   if (!layout.source.pages.some(p => p.expansions?.length)) return;
   for (const [index, block] of layout.blocks.entries()) {
-    const runs: PdfLayout['runs'][number] = [], extra: number[] = [];
-    let from = 0, text = '';
-    for (const run of layout.runs[index]) {
-      const page = layout.source.pages[run.page];
-      let start = run.start;
-      function copy(end: number) {
-        if (end > start) runs.push({ page: run.page, start, end, offset: run.offset + start - run.start + extra.length });
-      }
-      for (const glyph of page.expansions ?? []) {
-        if (glyph.at < start) continue;
-        if (glyph.at >= run.end) break;
-        copy(glyph.at);
-        const at = run.offset + glyph.at - run.start;
-        text += block.text.slice(from, at);
-        runs.push({ page: run.page, start: glyph.at, end: glyph.at + 1,
-          offset: text.length, expandedLength: glyph.text.length });
-        for (let i = 1; i < glyph.text.length; i++) extra.push(text.length + i);
-        text += glyph.text;
-        from = at + 1;
-        start = glyph.at + 1;
-      }
-      copy(run.end);
-    }
-    if (!from) continue;
+    const expanded = expandPdfGlyphs(layout.source.pages, block.text, layout.runs[index]);
+    if (!expanded) continue;
     block.pdfOriginalText ??= block.text;
-    if (extra.length) block.pdfExtraOffsets = extra;
-    block.text = text + block.text.slice(from);
-    layout.runs[index] = runs;
+    if (expanded.extra.length) block.pdfExtraOffsets = expanded.extra;
+    block.text = expanded.text;
+    layout.runs[index] = expanded.runs;
   }
 }
 

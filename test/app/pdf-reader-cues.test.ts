@@ -1,9 +1,54 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { buildPdfLayout } from '../../src/core/document/pdf-layout';
+import { pdfNarration } from '../../src/core/document/pdf-narration';
+import { buildSdtPdfLayout } from '../../src/core/document/pdf-sdt';
+import { speakMessage } from '../../src/renderer/cursor';
 import { type SpeakMessage, type WebViewMessage } from '../../src/renderer/messages';
 import { PdfReader, skippedPages } from '../../src/renderer/pdf-reader';
 
 afterEach(() => vi.useRealTimers());
+
+it('paints the full wrapped sentence when SDT retains a verified private glyph (#770)', () => {
+  vi.useFakeTimers();
+  const first = 'Swifts nest. Swifts', second = 'o\ue01cen fly.';
+  const text = first + '\n' + second, next = first.length + 1;
+  const page = { text, width: 400, height: 600, label: '', expansions: [{ at: next + 1, text: 'ft' }],
+    lines: [first, second].map((line, i) => ({
+      start: i ? next : 0, end: i ? text.length : first.length, x: 40, y: 90 + 14 * i, width: 140, height: 14,
+    })) };
+  const layout = buildSdtPdfLayout({ pages: [page], outline: [] }, {
+    schemaVersion: '1.2.0', metadata: {}, catalog: { pages: [{ viewRect: [0, 0, 400, 600] }] },
+    content: [{ type: 'paragraph', anchor: { pageRects: [[0, 40, 482, 180, 510]] },
+      content: [{ text: first + ' ' + second }] }],
+  });
+  const reader = new PdfReader(), received: WebViewMessage[] = [];
+  const command = vi.fn(async (_json: string) => {});
+  reader.attach({ command }, layout, 0, m => received.push(m), () => {}, () => {}, () => {});
+  const us = pdfNarration(layout.blocks, 'en');
+  const opening = first.lastIndexOf('Swifts');
+  const range = (start: number, end: number) => ({ page: 0, start, end });
+  const sentence = [range(opening, first.length), range(next, text.length)];
+  const words = [[0, 6], [7, 12], [13, 16]].map(([charStart, charEnd], i) =>
+    ({ start: i / 10, end: (i + 1) / 10, charStart, charEnd }));
+  const cue = speakMessage({ utterance: 1, rate: 1, duration: 1, words }, us, ['b0'], { reveal: false })!;
+  const paint = () => command.mock.calls.map(([json]) => JSON.parse(json)).filter(m => m.kind === 'paint').at(-1);
+  reader.send({ ...cue, words: null });
+  expect(paint()).toMatchObject({ sentence, word: [] });
+  reader.send(cue);
+  reader.send({ kind: 'hold' });
+  vi.advanceTimersByTime(250);
+  expect(paint()).toMatchObject({ sentence, word: [sentence[0]] });
+  reader.send(cue);
+  vi.advanceTimersByTime(110);
+  expect(paint()).toMatchObject({ sentence, word: [range(next, next + 4)] });
+  vi.advanceTimersByTime(100);
+  expect(paint()).toMatchObject({ sentence, word: [range(next + 5, text.length - 1)] });
+  for (const [offset, expected] of [[0, 0], [opening, opening], [next + 1, next + 1], [next + 5, next + 6]]) {
+    reader.event({ kind: 'tap', page: 0, offset, x: 0, y: 0 });
+    expect(received.at(-1)).toMatchObject({ block: 'b0', offset: expected });
+  }
+  reader.detach();
+});
 
 function mounted(rows = ['The word begins.']) {
   const reader = new PdfReader();

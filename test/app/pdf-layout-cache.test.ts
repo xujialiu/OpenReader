@@ -54,7 +54,12 @@ it.each([false, true])('materializes an idle import only with a waiting Reader (
   if (reader) expect((await reader).blocks[0].text).toContain('The office closed.');
 });
 
-it('restores a fresh process with the same joined sentence, original spelling, selection and Download (#741)', async () => {
+it.each([false, true])('restores the joined sentence, selection and Download with raw SDT glyphs=%s (#741, #770)', async raw => {
+  if (raw) {
+    const workerSource = JSON.parse(source);
+    delete workerSource.pages[0].expansions;
+    native.readSdt.mockResolvedValue(sdtFixture(workerSource, [[0, 1]]));
+  }
   const first = await (await import('../../src/app/pdf')).loadPdf(id);
   expect(native.readForLayout).toHaveBeenCalledWith('original', id, [1, PDF_REVISION, SEGMENTATION].join('/'));
   expect(native.storePreparedPart.mock.calls.map(call => call[3])).toEqual(['layout']);
