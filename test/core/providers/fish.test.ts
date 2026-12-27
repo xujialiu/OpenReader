@@ -1063,6 +1063,12 @@ describe('language hint', () => {
     expect(call(fetchImpl).body.text).toBe(hint + text);
   });
 
+  it('keeps the language hint and the emoji in a three-word phrase (#622)', async () => {
+    const fetch = vi.fn(async () => stream(event(MP3_A, null)));
+    await provider(fetch).synthesize('Je t’aime bien ❤️', { voice: 'fr/' + ID_A, signal: controller.signal });
+    expect(call(fetch).body.text).toBe('[Speak in French] Je t’aime bien ❤️');
+  });
+
   it('hints decomposed Hangul without moving the supplied word ranges (#614)', async () => {
     const text = '한국어'.normalize('NFD');
     const fetch = vi.fn(async () => stream(event(MP3_A, [['한국', 0, 0.3], ['어', 0.3, 0.5]])));

@@ -68,6 +68,14 @@ describe('countWords', () => {
     }
   });
 
+  it.each([
+    'I love you ❤️', '☀️ A sunny day', '🏳️‍🌈', '❤️', '*️⃣', '1️⃣', '\u0301', 'nai\u0308ve',
+    '2 _ 3 _ 4', '_', '＿', '_\u0301', '__', 'a_b', '_a', 'I love you ❤️ today',
+  ])('counts %j without treating an isolated mark or connector as a word (#622)', text => {
+    expect(countWords(text)).toBe(icuWords(text));
+    expect(countWords(text, HINT_WORDS)).toBe(Math.min(icuWords(text), HINT_WORDS));
+  });
+
   it('stops counting at the limit', () => {
     expect(countWords('one two three four five six', HINT_WORDS)).toBe(HINT_WORDS);
     expect(countWords('第一二三四五六七八', HINT_WORDS)).toBe(HINT_WORDS);

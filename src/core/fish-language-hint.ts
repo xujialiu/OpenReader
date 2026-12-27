@@ -47,7 +47,8 @@ const LETTER = /\p{L}/u;
 const hebrewLetter = (ch?: string) => !!ch && LETTER.test(ch) && /\p{Script=Hebrew}/u.test(ch);
 const MARK = /\p{M}/u;
 const DIGIT = /\p{Nd}/u;
-const WORD = /[\p{L}\p{M}\p{N}_\u203F\u2040\u2054\uFE33\uFE34\uFE4D-\uFE4F\uFF3F]/u;
+const WORD = /[\p{L}\p{M}\p{N}]/u;
+const CONNECTOR = /[_\u203F\u2040\u2054\uFE33\uFE34\uFE4D-\uFE4F\uFF3F]/u;
 // Unicode WordBreakProperty.txt: format controls with Word_Break=Format,
 // Extend or ZWJ are transparent to WB4. U+200B ZERO WIDTH SPACE is a break.
 const TRANSPARENT_FORMAT = /[\u00AD\u061C\u180E\u200C-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F\uFEFF\uFFF9-\uFFFB\u{13430}-\u{1343F}\u{1BCA0}-\u{1BCA3}\u{1D173}-\u{1D17A}\u{E0001}\u{E0020}-\u{E007F}]/gu;
@@ -93,11 +94,17 @@ export function countWords(text: string, limit = Number.POSITIVE_INFINITY): numb
       if (LETTER.test(ch) && ++words >= limit) return words;
       continue;
     }
-    if (WORD.test(ch)) {
-      // A mark or a modifier letter after a per-letter script belongs to that
-      // letter, not to a word of its own.
-      if (!inWord && (MARK.test(ch) || /\p{Lm}/u.test(ch)) && i > 0 && PER_LETTER.test(chars[i - 1])) continue;
+    if (WORD.test(ch) || CONNECTOR.test(ch)) {
       if (!inWord) {
+        // A variation selector on a symbol is a mark, as is an accent.
+        // Neither starts a word. A modifier can belong to a preceding letter.
+        if (MARK.test(ch) || (/\p{Lm}/u.test(ch) && i > 0 && PER_LETTER.test(chars[i - 1]))) continue;
+        // The reference counts a run of connectors, but skips a lone one.
+        if (CONNECTOR.test(ch)) {
+          let next = i + 1;
+          while (next < chars.length && MARK.test(chars[next])) next++;
+          if (!CONNECTOR.test(chars[next] ?? '')) continue;
+        }
         inWord = true;
         if (++words >= limit) return words;
       }
