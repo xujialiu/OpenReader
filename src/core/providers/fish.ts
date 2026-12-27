@@ -452,10 +452,32 @@ class ListingTimeout extends SynthesisError {
 }
 
 export function createFishProvider(cfg: FishConfig, deps: FishDeps): TTSProvider {
+  return fishClient(cfg, deps, false);
+}
+
+/** OpenRouter needs only the public library. Its cache uses the empty account,
+ * which an authenticated Fish listing can never use. */
+export async function listPublicFishVoices(
+  { includeOfficial, includeManual, voices }: Pick<FishConfig, 'includeOfficial' | 'includeManual' | 'voices'>,
+  deps: FishDeps,
+  options?: ListVoicesOptions,
+): Promise<VoiceInfo[]> {
+  const client = fishClient({ apiKey: '', model: '', includeOwn: false, includeOfficial, includeManual, voices }, deps, true);
+  try { return await client.listVoices(options); }
+  catch (error) {
+    if (error instanceof SynthesisError && error.kind === 'auth') {
+      throw new SynthesisError('unknown', 'Fish Audio refused access to its public Voices.');
+    }
+    throw error;
+  }
+}
+
+function fishClient(cfg: FishConfig, deps: FishDeps, anonymous: boolean): TTSProvider {
   const apiKey = () => cfg.apiKey.trim();
   const model = () => cfg.model;
   const pause = deps.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-  const headers = (extra: Record<string, string> = {}, key = apiKey()): Record<string, string> => ({ Authorization: `Bearer ${key}`, ...extra });
+  const headers = (extra: Record<string, string> = {}, key = apiKey()): Record<string, string> =>
+    anonymous ? {} : { Authorization: `Bearer ${key}`, ...extra };
   const cache = deps.cache ?? sharedVoiceCache;
   const listTimeoutMs = deps.timeoutMs ?? FISH_VOICE_LIST_TIMEOUT_MS;
 
@@ -465,7 +487,8 @@ export function createFishProvider(cfg: FishConfig, deps: FishDeps): TTSProvider
 
   async function request(path: string, init: RequestInit, what: string): Promise<Response> {
     try {
-      return await deps.fetch(`${FISH_API}${path}`, init);
+      const options: RequestInit = anonymous ? { ...init, credentials: 'omit', redirect: 'error' } : init;
+      return await deps.fetch(`${FISH_API}${path}`, options);
     } catch (e) {
       throwIfAborted(init.signal, what);
       throw new SynthesisError('network', `${what}: cannot reach api.fish.audio (${e})`);
@@ -671,6 +694,7 @@ export function createFishProvider(cfg: FishConfig, deps: FishDeps): TTSProvider
     if (!response.ok) throw refusal(response, await responseErrorText(response, what, signal), what);
     const model = await readJSON<FishModel | null>(response, what, signal);
     if (!model || typeof model !== 'object' || Array.isArray(model)) throw new SynthesisError('unknown', `${what}: the reply was not a voice`);
+    if (anonymous && str(model._id).toLowerCase() !== id) throw new SynthesisError('unknown', 'Fish Audio returned a different Voice.');
     return fishVoice(model) ?? { id: `${MULTILINGUAL}/${id}`, label: id, locale: MULTILINGUAL };
   }
 
@@ -835,7 +859,7 @@ export function createFishProvider(cfg: FishConfig, deps: FishDeps): TTSProvider
      * only thing the owner saw of a server that is down.
      */
     async listVoices(options?: ListVoicesOptions): Promise<VoiceInfo[]> {
-      requireKey();
+      if (!anonymous) requireKey();
       const signal = options?.signal;
       if (signal?.aborted) throw abortedError(OWN_WHAT);
       const account = apiKey();

@@ -61,7 +61,7 @@ const essenceOf = (contentType: string | null | undefined): string => (contentTy
 const PCM_TYPES = new Set(['audio/pcm', 'audio/x-pcm', 'audio/raw']);
 
 /** Sample frames per second, independent of the channel count. */
-function declaredRate(contentType: string | null | undefined): number | null {
+export function declaredRate(contentType: string | null | undefined): number | null {
   const rate = /;\s*rate\s*=\s*"?(\d+)/i.exec(contentType ?? '');
   const hz = rate ? Number(rate[1]) : NaN;
   return Number.isFinite(hz) && hz > 0 ? hz : null;

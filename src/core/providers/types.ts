@@ -8,7 +8,7 @@
  */
 
 /** Providers that can be configured for new synthesis. */
-export type ActiveProviderId = 'compatible' | 'azure' | 'speechify' | 'fish' | 'mimo' | 'cloudflare' | 'local';
+export type ActiveProviderId = 'compatible' | 'azure' | 'speechify' | 'fish' | 'mimo' | 'cloudflare' | 'local' | 'openrouter';
 /** Historical recordings keep the original identity even after a Provider retires. */
 export type ProviderId = ActiveProviderId | 'openai-official';
 

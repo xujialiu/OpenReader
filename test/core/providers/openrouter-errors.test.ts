@@ -1,0 +1,102 @@
+import { expect, it, vi } from 'vitest';
+import { fixture, model, mp3, options, SPEECH } from './openrouter-fixture';
+
+it.each([
+  [400, 'unknown'], [401, 'auth'], [403, 'auth'], [402, 'quota'], [404, 'unknown'], [429, 'rate-limit'],
+])('reports HTTP %i without leaking the key or Speech Text and never tries a different route', async (status, kind) => {
+  const { provider, posts } = fixture([model()], () => Response.json({ error: { message: 'test-key secret text' } }, { status }));
+  const result = provider().synthesize('secret text', options());
+  await expect(result).rejects.toMatchObject({ kind, retriable: status === 429, message: expect.stringContaining(String(status)) });
+  await expect(result).rejects.not.toThrow(/test-key|secret text/);
+  expect(posts()).toHaveLength(1);
+});
+
+it('retries only server errors with the identical Model, speaker and timing request', async () => {
+  const statuses = [502, 503, 200];
+  const { provider, posts, wait } = fixture([model(undefined, undefined, undefined, true)], () => {
+    const status = statuses.shift();
+    return status === 200 ? mp3() : new Response(null, { status });
+  });
+  const clip = await provider().synthesize('Read', options());
+  const [initial, ...retries] = posts();
+  expect(initial.timestamp_granularities).toEqual(['word']);
+  expect(retries).toEqual([initial, initial]);
+  expect(wait.mock.calls).toEqual([[500], [1000]]);
+  expect(clip.note).toContain('2 retries of HTTP 502, 503');
+});
+
+it('leaves the final 5xx non-retriable and does not repeat speech after a transport failure', async () => {
+  const failures = fixture([model()], () => new Response(null, { status: 500 }));
+  await expect(failures.provider().synthesize('Read', options())).rejects.toMatchObject({ retriable: false });
+  expect(failures.posts()).toHaveLength(3);
+  const lost = fixture([model()], () => { throw new TypeError('test-key'); });
+  const result = lost.provider().synthesize('Read', options());
+  await expect(result).rejects.toMatchObject({ kind: 'network', retriable: true });
+  await expect(result).rejects.not.toThrow(/test-key/);
+  expect(lost.posts()).toHaveLength(1);
+});
+
+it.each([
+  [200, 'application/json', 'network'], [200, 'audio/mpeg', 'network'], [401, 'application/json', 'auth'],
+])('reports a failed transfer after HTTP %s headers (%s) as %s', async (status, type, kind) => {
+  const { provider, posts } = fixture([model()], () => new Response(new ReadableStream({
+    start(controller) { controller.error(new TypeError('transfer lost')); },
+  }), { status, headers: { 'Content-Type': type } }));
+  await expect(provider().synthesize('Read', options())).rejects.toMatchObject({ kind });
+  expect(posts()).toHaveLength(1);
+});
+
+it('checks for cancellation before discovery, after a late refusal and before retrying a 5xx', async () => {
+  const controller = new AbortController();
+  controller.abort();
+  const cancelled = { ...options(), signal: controller.signal };
+  const skipped = fixture();
+  await expect(skipped.provider().synthesize('Read', cancelled)).rejects.toThrow(/aborted/);
+  await expect(skipped.provider().listVoices(cancelled)).rejects.toThrow(/aborted/);
+  await expect(skipped.provider().checkConnection!(cancelled)).rejects.toThrow(/aborted/);
+  expect(skipped.fetch).not.toHaveBeenCalled();
+
+  for (const status of [401, 503]) {
+    const stop = new AbortController();
+    const { provider, posts, wait } = fixture([model()], () => {
+      if (status === 401) stop.abort();
+      return new Response(null, { status });
+    });
+    wait.mockImplementation(async () => stop.abort());
+    await expect(provider().synthesize('Read', { ...options(), signal: stop.signal })).rejects.toMatchObject({
+      retriable: false, message: expect.stringMatching(/aborted/),
+    });
+    expect(posts()).toHaveLength(1);
+  }
+});
+
+it('a cancelled caller can leave shared discovery without cancelling another caller or sending its POST', async () => {
+  const { fetch, provider, posts } = fixture();
+  const stop = new AbortController();
+  const held = Promise.withResolvers<Response>();
+  fetch.mockImplementationOnce(() => held.promise);
+  const cancelled = provider().synthesize('Cancelled', { ...options(), signal: stop.signal });
+  const live = provider().synthesize('Live', options());
+  stop.abort();
+  await expect(cancelled).rejects.toMatchObject({ retriable: false });
+  held.resolve(Response.json({ data: [model()] }));
+  await live;
+  expect(posts().map(post => post.input)).toEqual(['Live']);
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it('cancellation ends a stalled speech transfer even if the transport ignores the signal', async () => {
+  const started = Promise.withResolvers<void>();
+  const stop = new AbortController();
+  const reply = mp3();
+  vi.spyOn(reply, 'arrayBuffer').mockImplementation(() => {
+    started.resolve();
+    return new Promise<never>(() => {});
+  });
+  const { provider, fetch } = fixture([model()], () => reply);
+  const result = provider().synthesize('Read', { ...options(), signal: stop.signal });
+  await started.promise;
+  stop.abort();
+  await expect(result).rejects.toMatchObject({ retriable: false, message: expect.stringMatching(/aborted/) });
+  expect(fetch.mock.calls[1]).toEqual([SPEECH, expect.objectContaining({ signal: stop.signal })]);
+});

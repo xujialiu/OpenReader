@@ -7,7 +7,7 @@ import type { SynthesisResult } from './types';
  * failures distinct from parsing a complete, malformed reply. The native Expo
  * readers are patched to reject on a lost transfer; the caller's existing
  * deadline still bounds a server that neither completes nor reports failure. */
-async function consume<T>(read: () => Promise<T>, what: string, signal?: AbortSignal): Promise<T> {
+export async function consume<T>(read: () => Promise<T>, what: string, signal?: AbortSignal): Promise<T> {
   const cancelled = () => new SynthesisError('unknown', `${what}: request aborted`);
   if (signal?.aborted) throw cancelled();
   let onAbort: (() => void) | undefined;
