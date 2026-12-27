@@ -23,6 +23,13 @@ What every area uses:
   (below); `cdp-rtt.cjs` and `cdp-profile.cjs` time its JavaScript thread.
 - `hx.cjs`: one command to the walkthrough harness; `--code-file` sends a
   probe file's `function probe()` as a `js` command.
+- `probe-answers.py`: capture a Debug Log byte offset before sending a
+  probe and collect complete answers across file rotation
+  ([Reader example](../library-and-reader/bar-title.md)). To print Word Lookup
+  events from that offset, run `python3 test/manual-test/kit/probe-answers.py
+  lookup SIMULATOR_UDID --offset-file OFFSET_FILE`. For host fixtures, supply
+  the same `--log-file PATH` to both commands. A numbered path selects the
+  series in that folder. Keep one sender active because the log has no request IDs.
 - `ink.py`: text-edge and highlight-band measurements from a screenshot, in
   points at its 3× scale (margins.md, bar-title.md).
 - `reading.cjs`: the reading handler's state, pause, and a short Play (below);

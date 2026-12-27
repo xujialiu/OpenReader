@@ -103,6 +103,8 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- **Follow the numbered Debug Log files (#874).** After a roll, a complete answer can be in a later file while the first file stays unchanged or has disappeared. Use `kit/probe-answers.py capture` before sending the probe and `collect` with the same source. The collector follows subsequent files and rejects a gap, an incomplete line at the deadline, or an incorrect answer count. The `lookup` command reads Word Lookup events from the same starting position.
+
 - **Require the complete pause timing run (#869).** A sampling error used to skip Pause, and a missed Utterance could produce a successful partial run. Check for the final `RUN` line and all requested transitions. The probe now sends Pause on errors and arms an in-app timer before Play in case CDP disconnects.
 
 - **Read every XCTest execution line (#862).** A passing retry used to hide an earlier `1 failure` because the runner only searched for `failures`. All totals for the single probe class must agree with the completed summary. Keep the raw failure even if the last line reports zero. A truncated summary blocks export.

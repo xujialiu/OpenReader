@@ -6,15 +6,18 @@ Debug Log lines look like
 literal ` [probe] ` marker must be valid JSON. Offsets are tracked in BYTES on
 the raw file (a previous version mixed byte offsets with character indices and
 silently skipped answers after any non-ASCII content); only complete
-newline-terminated lines are parsed, rotation/truncation restarts from 0, and
+newline-terminated lines are parsed, numbered files are followed in order, and
 every failure keeps the raw timestamps in the output and exits non-zero.
 
-Two operations (acquisition is deterministic: capture the offset FIRST, send
+Operations (acquisition is deterministic: capture the offset FIRST, send
 each harness injection exactly once, then collect):
 
     probe-answers.py capture SIMULATOR_UDID OFFSET_FILE [--log-file PATH]
         Writes {"path", "offset", "size"} (byte positions) for the current
-        Debug Log.
+        Debug Log. Numbered files use the newest retained file.
+
+    probe-answers.py lookup SIMULATOR_UDID --offset-file OFFSET_FILE [--log-file PATH]
+        Print complete Word Lookup event lines after the captured position.
 
     probe-answers.py collect SIMULATOR_UDID OUT_DIR PREFIX
         --offset-file OFFSET_FILE --expect N [--timeout S] [--log-file PATH]
@@ -30,11 +33,14 @@ written before the captured offset so the byte/character bug cannot regress.
 """
 import argparse
 import json
+import math
+import re
 import sys
 import time
 from pathlib import Path
 
-MARKER = ' [probe] '
+NUMBERED = re.compile(r'debug-log-(\d{6})\.txt')
+RECORD = re.compile(r'^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} [+-]\d\d:\d\d \[(probe|lookup)\] (.*)$')
 
 
 def log_path_for(udid, override=None):
@@ -50,60 +56,86 @@ def log_path_for(udid, override=None):
             / 'debug-log' / 'debug-log-000001.txt')
 
 
-def capture(log_path, offset_file):
-    offset = log_path.stat().st_size
-    offset_file.write_text(json.dumps(
-        {'path': str(log_path), 'offset': offset, 'size': offset}, indent=2))
+def log_files(path):
+    if not NUMBERED.fullmatch(path.name):
+        return [path]
+    return sorted(p for p in path.parent.iterdir() if NUMBERED.fullmatch(p.name))
+
+
+def capture(source, offset_file):
+    files = log_files(source)
+    if not files:
+        raise ValueError('No Debug Log files')
+    current = files[-1]
+    offset = current.stat().st_size
+    offset_file.write_text(json.dumps({'source': str(source), 'path': str(current),
+                                      'offset': offset, 'size': offset}, indent=2))
     print(json.dumps({'offset': offset}))
     return 0
 
 
+def read_after(path, offset):
+    """Follow the writer's numbered files, never bridging a missing part."""
+    files = [p for p in log_files(path) if p >= path]
+    if not files or files[0] != path:
+        raise ValueError('Captured Debug Log file is no longer present')
+    first = NUMBERED.fullmatch(path.name)
+    lines = []
+    for index, file in enumerate(files):
+        if first and int(NUMBERED.fullmatch(file.name)[1]) != int(first[1]) + index:
+            raise ValueError('Missing intermediate Debug Log file')
+        with file.open('rb') as stream:
+            size = stream.seek(0, 2)
+            # A truncation starts from zero. Otherwise ignore any line which
+            # began before capture, even if its last bytes only just arrived.
+            start = offset if not index and size >= offset else 0
+            stream.seek(max(0, start - 1))
+            if start and stream.read(1) != b'\n':
+                stream.readline()
+            parts = stream.read().split(b'\n')
+        partial = parts.pop()
+        if partial and file != files[-1]:
+            raise ValueError('Incomplete record before Debug Log rotation')
+        lines.extend(parts)
+    return lines, partial
+
+
+def invalid_number(_):
+    raise ValueError('Non-finite JSON number in probe answer')
+
+
 def collect(log_path, offset, expect, timeout):
-    result = {'count': 0, 'answers': [], 'raw': [], 'error': None}
     deadline = time.monotonic() + timeout
-    parsed = []
-    kept_lines = []
     error = None
     while True:
+        parsed, kept_lines = [], []
         try:
-            size = log_path.stat().st_size
-            with open(log_path, 'rb') as fh:
-                fh.seek(0 if size < offset else offset)
-                data = fh.read()
-        except OSError as e:
-            error = f'log read failed: {e}'
-            break
-        parts = data.split(b'\n')
-        complete = parts[:-1] if (parts and parts[-1] != b'') else parts
-        parsed = []
-        kept_lines = []
-        try:
-            for raw in complete:
-                if not raw.strip():
-                    continue
+            lines, partial = read_after(log_path, offset)
+            for raw in lines:
                 line = raw.decode('utf-8')
-                if MARKER not in line:
+                record = RECORD.match(line)
+                if not record or record[1] != 'probe':
                     continue
                 kept_lines.append(line)
-                payload = line.split(MARKER, 1)[1]
-                if not payload.strip():
-                    raise ValueError(f'empty probe payload: {line[:160]}')
-                parsed.append(json.loads(payload))
-            if len(parsed) >= expect:
+                parsed.append(json.loads(record[2], parse_constant=invalid_number))
+            if len(parsed) > expect:
+                error = f'got {len(parsed)} answers, expected {expect}'
                 break
-        except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as e:
+            if len(parsed) == expect and not partial:
+                break
+        except (OSError, ValueError) as e:
             error = f'{type(e).__name__}: {e}'
             break
         if time.monotonic() >= deadline:
-            error = (f'only {len(parsed)} of {expect} expected [probe] answers '
-                     f'arrived within {timeout:g}s')
+            if partial:
+                kept_lines.append(partial.decode('utf-8', errors='replace'))
+                error = 'Incomplete final Debug Log line at deadline'
+            else:
+                error = f'only {len(parsed)} of {expect} expected [probe] answers arrived within {timeout:g}s'
             break
         time.sleep(0.3)
-    result['count'] = len(parsed)
-    result['answers'] = parsed
-    result['raw'] = kept_lines
-    result['error'] = error
-    return result, (0 if (error is None and len(parsed) == expect) else 2)
+    result = {'count': len(parsed), 'answers': parsed, 'raw': kept_lines, 'error': error}
+    return result, (0 if error is None else 2)
 
 
 def write_result(out_dir, prefix, result):
@@ -182,6 +214,10 @@ def main():
     cap.add_argument('udid')
     cap.add_argument('offset_file')
     cap.add_argument('--log-file')
+    lookup = sub.add_parser('lookup')
+    lookup.add_argument('udid')
+    lookup.add_argument('--offset-file', required=True)
+    lookup.add_argument('--log-file')
     col = sub.add_parser('collect')
     col.add_argument('udid')
     col.add_argument('out_dir')
@@ -195,16 +231,33 @@ def main():
     if args.self_test:
         sys.exit(self_test())
     if not args.mode:
-        ap.error('a mode (capture|collect) is required without --self-test')
+        ap.error('a mode (capture|collect|lookup) is required without --self-test')
     try:
         log = log_path_for(args.udid, getattr(args, 'log_file', None))
         if args.mode == 'capture':
             sys.exit(capture(log, Path(args.offset_file)))
-        offset = json.loads(Path(args.offset_file).read_text())['offset']
-        result, code = collect(log, offset, args.expect, args.timeout)
+        saved = json.loads(Path(args.offset_file).read_text())
+        offset, current = saved['offset'], Path(saved['path'])
+        if (saved.get('source', saved['path']) != str(log) or current.parent != log.parent or
+                (current != log and not (NUMBERED.fullmatch(current.name) and NUMBERED.fullmatch(log.name))) or
+                type(offset) is not int or offset < 0 or offset != saved['size']):
+            raise ValueError('Offset does not match the selected Debug Log')
+        if args.mode == 'lookup':
+            lines, partial = read_after(current, offset)
+            if partial:
+                raise ValueError('Incomplete final Debug Log line')
+            for raw in lines:
+                line = raw.decode('utf-8')
+                record = RECORD.match(line)
+                if record and record[1] == 'lookup':
+                    print(line)
+            return
+        if args.expect < 1 or not math.isfinite(args.timeout) or args.timeout < 0:
+            raise ValueError('Expected a positive answer count and finite nonnegative timeout')
+        result, code = collect(current, offset, args.expect, args.timeout)
         write_result(args.out_dir, args.prefix, result)
         sys.exit(code)
-    except (OSError, RuntimeError, ValueError, KeyError) as error:
+    except (OSError, RuntimeError, ValueError, TypeError, KeyError) as error:
         print(json.dumps({'error': str(error)}, indent=2))
         sys.exit(2)
 
