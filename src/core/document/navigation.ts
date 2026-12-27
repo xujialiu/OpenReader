@@ -79,8 +79,13 @@ export function readDocumentPackage(archive: ArchiveBytes) {
   const manifest = new Map(elements(pack, 'item').map((item) => [item.getAttribute('id'), item]));
   const sections = elements(pack, 'itemref').map((ref) => {
     const href = manifest.get(ref.getAttribute('idref'))?.getAttribute('href');
-    if (!href) return null;
-    return { href, path: resolveArchivePath(packPath, href) };
+    if (!href || !trimArchiveHref(href).split(/[?#]/, 1)[0]) return null;
+    try {
+      return { href, path: resolveArchivePath(packPath, href) };
+    } catch {
+      // An unusable local reference is a gap, just like an absent href (#234).
+      return null;
+    }
   });
   return { pack, packPath, manifest, sections, read, members };
 }
