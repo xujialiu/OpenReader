@@ -4,6 +4,7 @@ import { expect, it, vi } from 'vitest';
 
 import { DEFAULT_SETTINGS, selectVoice, type AppSettings } from '../../src/app/settings';
 import { useReading, type Reading } from '../../src/app/use-reading';
+import { openRouterVoiceId } from '../../src/core/providers/openrouter';
 import type { ReportedBlock } from '../../src/renderer/messages';
 
 interface BufferSource {
@@ -71,9 +72,14 @@ vi.mock('../../src/offline/runtime', () => ({
   hasSavedVoice: () => false,
   offlineProvider: (_document: string, current: AppSettings) => ({
     id: current.provider, capabilities: { wordTimestamps: false },
-    ensureConsent: current.provider === 'compatible' ? async () => { await audio.gate; } : undefined,
+    ensureConsent: current.provider === 'compatible' || current.provider === 'openrouter' ? async () => { await audio.gate; } : undefined,
     synthesize: async (text: string, { voice }: { voice: string }) => {
       audio.requests.push({ voice, text });
+      if (current.provider === 'openrouter' && voice === refusedVoice) throw new Error('No credit');
+      if (current.provider === 'openrouter' && voice === paidVoice) {
+        return { audio: 'pcm', samples: new Uint8Array(9600), sampleRate: 24_000,
+          timestamps: [{ charStart: 0, charEnd: text.length, start: 0.01, end: 0.18 }] };
+      }
       if (current.provider === 'fish' && current.fish.model === 'refused') throw new Error('No credit');
       const changed = current.provider === 'fish' && current.fish.model === 'drama-3' || current.provider === 'compatible' &&
         (current.compatible.model === 'second' || current.compatible.baseURL === 'https://second.invalid');
@@ -89,10 +95,131 @@ const settings: AppSettings = {
   ...DEFAULT_SETTINGS, provider: 'local', enabledProviders: ['local'], voice: 'af_bella',
   pauses: { sentenceMs: 0, paragraphMs: 0 },
 };
+const freeModel = 'elevenlabs/multilingual-v2:free';
+const paidModel = 'elevenlabs/multilingual-v2';
+const freeVoice = openRouterVoiceId(freeModel, 'sarah');
+const paidVoice = openRouterVoiceId(paidModel, 'sarah');
+const refusedVoice = openRouterVoiceId('elevenlabs/refused', 'sarah');
 const sections = ['First chapter.', 'Middle chapter.', 'Last chapter.'].map((text, index): ReportedBlock => ({
   id: `${index}.0`, text, role: 'paragraph', section: `s${index}.xhtml`, sectionIndex: index,
   cfi: `epubcfi(/6/${2 * (index + 1)}[s${index}]!/4/2)`,
 }));
+
+it.each(['ready', 'refused', 'paused', 'cancelled', 'queued then cancelled', 'same pair'])('hands over the same OpenRouter speaker by complete pair, %s (#899)', async scenario => {
+  audio.requests.length = 0;
+  let current: AppSettings = {
+    ...settings, provider: 'openrouter', enabledProviders: ['openrouter'], voice: freeVoice,
+    openrouter: { model: 'configured/model', activeModel: freeModel, sources: {} },
+  };
+  let reading!: Reading;
+  let tree!: ReactTestRenderer;
+  function Reader() {
+    reading = useReading(current, { hasKey: true, writtenAt: 0 }, null, 'sha256:' + 'b'.repeat(64));
+    return null;
+  }
+  const apply = vi.fn((id: string) => {
+    current = selectVoice(current, 'openrouter', id);
+    tree.update(createElement(Reader));
+  });
+  const choose = (id: string) => act(async () => reading.chooseVoice('openrouter', id, () => apply(id)));
+  const wait = Promise.withResolvers<void>();
+  try {
+    await act(async () => { tree = create(createElement(Reader)); });
+    await act(async () => {
+      page.report!([{ ...sections[0]!, text: 'Opening. Middle. Ending.' }], { index: 0, href: 's0.xhtml', spine: 1 });
+    });
+    if (scenario === 'paused') {
+      await choose(paidVoice);
+      expect(current).toMatchObject({ voice: paidVoice, openrouter: { model: paidModel, activeModel: paidModel } });
+      expect(audio.requests).toEqual([]);
+      expect(reading.status.playing).toBe(false);
+      return;
+    }
+    await act(async () => reading.play());
+    const source = audio.source!;
+    const first = source.queue[0];
+    expect(audio.frames.get(first)).toBe(2400);
+    expect(reading.status.level).toBe('utterance');
+    audio.requests.length = 0;
+    if (scenario === 'same pair') {
+      await choose(freeVoice);
+      expect(current.openrouter.model).toBe(freeModel);
+      expect(audio.requests).toEqual([]);
+      expect(audio.source).toBe(source);
+      return;
+    }
+    audio.gate = wait.promise;
+    const target = scenario === 'refused' ? refusedVoice : paidVoice;
+    await choose(target);
+    expect(reading.status.pendingVoice?.voice).toBe(target);
+    expect(source.queue[0]).toBe(first);
+    expect(current.openrouter).toMatchObject({ model: 'configured/model', activeModel: freeModel });
+    expect(apply).not.toHaveBeenCalled();
+    if (scenario === 'ready') {
+      await act(async () => source.onBufferEnded!({ bufferId: source.queue.shift()!, isLastBufferInQueue: false }));
+      expect(reading.status).toMatchObject({ playing: true, utterance: 1, pendingVoice: { voice: paidVoice } });
+      expect(audio.frames.get(source.queue[0]!)).toBe(2400);
+    }
+    if (scenario === 'cancelled') await choose(freeVoice);
+    await act(async () => wait.resolve());
+    if (scenario === 'queued then cancelled') {
+      expect(audio.requests.some(request => request.voice === paidVoice)).toBe(true);
+      await choose(freeVoice);
+    }
+    if (scenario === 'cancelled') expect(audio.requests).toEqual([]);
+    if (scenario === 'refused') expect(reading.status.voiceError).toContain('No credit');
+    expect(apply).not.toHaveBeenCalled();
+    expect(current.voice).toBe(freeVoice);
+    await act(async () => source.onBufferEnded!({ bufferId: source.queue.shift()!, isLastBufferInQueue: false }));
+    const switched = scenario === 'ready';
+    expect(apply).toHaveBeenCalledTimes(switched ? 1 : 0);
+    expect(current.voice).toBe(switched ? paidVoice : freeVoice);
+    expect(current.openrouter).toMatchObject(switched ? { model: paidModel, activeModel: paidModel }
+      : { model: 'configured/model', activeModel: freeModel });
+    expect(audio.source).toBe(source);
+    // The timed Clip's first native buffer ends at the supplied word boundary.
+    expect(audio.frames.get(source.queue[0]!)).toBe(switched ? 0.18 * 24_000 : 2400);
+    expect(reading.status).toMatchObject({ playing: true, pendingVoice: null, level: switched ? 'word' : 'utterance' });
+  } finally {
+    wait.resolve();
+    audio.gate = null;
+    await act(async () => tree.unmount());
+  }
+});
+
+it.each(['fish', 'openrouter'] as const)('keeps the %s Reading and prepared Clips through Voice source edits (#899)', async provider => {
+  audio.requests.length = 0;
+  const model = 'fish-audio/s2-pro:free';
+  const speaker = 'b'.repeat(32);
+  const voice = provider === 'openrouter' ? openRouterVoiceId(model, speaker) : speaker;
+  const sources = { includeOfficial: false, includeManual: true, voices: speaker };
+  const initial: AppSettings = { ...settings, provider, voice, enabledProviders: [provider],
+    fish: { ...settings.fish, ...sources }, openrouter: { activeModel: model, model, sources: { [model]: sources } } };
+  let reading!: Reading;
+  function Reader({ current }: { current: AppSettings }) {
+    reading = useReading(current, { hasKey: true, writtenAt: 0 }, null, 'sha256:' + 'b'.repeat(64));
+    return null;
+  }
+  let tree!: ReactTestRenderer;
+  try {
+    await act(async () => { tree = create(createElement(Reader, { current: initial })); });
+    await act(async () => {
+      page.report!([{ ...sections[0]!, text: 'Opening. Ending.' }], { index: 0, href: 's0.xhtml', spine: 1 });
+    });
+    await act(async () => reading.play());
+    const source = audio.source!;
+    const queue = [...source.queue];
+    const off = { ...sources, includeManual: false, voices: '' };
+    const current = { ...initial, fish: { ...initial.fish, ...off },
+      openrouter: { ...initial.openrouter, model: 'different/model', sources: { [model]: off } } };
+    await act(async () => tree.update(createElement(Reader, { current })));
+    expect(audio.source).toBe(source);
+    expect(source.queue).toEqual(queue);
+    await act(async () => source.onBufferEnded!({ bufferId: source.queue.shift()!, isLastBufferInQueue: false }));
+    expect(reading.status).toMatchObject({ playing: true, utterance: 1 });
+    expect(audio.requests).toEqual([{ voice, text: 'Opening.' }, { voice, text: 'Ending.' }]);
+  } finally { await act(async () => tree.unmount()); }
+});
 
 it('retires a pending Voice before Consent clears when its Provider is disabled (#785)', async () => {
   audio.requests.length = 0;
