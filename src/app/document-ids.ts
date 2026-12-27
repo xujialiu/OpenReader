@@ -96,6 +96,13 @@ export function planIdMigration(
     if (group) group.push({ entry: one.entry, id: one.id });
     else groups.set(one.id, [{ entry: one.entry, id: one.id }]);
   }
+  // A destination can also be an original. Overwriting a different archive
+  // loses the next source. An unreadable destination would claim the Id twice.
+  for (const { entry, id } of found) {
+    if (id !== entry.id && groups.has(entry.id)) {
+      throw new Error('Another Library entry already uses the new file name');
+    }
+  }
 
   /**
    * Which entry of a group survives: the newer **Stamp**, which is the rule the

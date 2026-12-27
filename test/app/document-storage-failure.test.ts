@@ -528,6 +528,37 @@ it('publishes a repaired duplicate without writing or changing its saved positio
   expect(disk.files.get('file:///documents/library.json')).toBe(original);
 });
 
+it.each(['missing', 'different', 'different with write refusal'])('protects both entries when a migration target is %s (#772)', async fault => {
+  const rule = 'file:///documents/library-id-rule';
+  disk.files.delete(rule);
+  const packed = (text: string) => Buffer.from(zip([{ name: 'part.xhtml', data: utf8(text) }])).toString('latin1');
+  const legacy = documentFile(entry.id, 'epub');
+  disk.files.set(legacy.uri, packed('First'));
+  const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
+  const { identity } = await identifyFile(legacy);
+  const target = documentFile(identity.id, 'epub');
+  const other = { ...entry, id: identity.id, title: 'Second', stamp: { ...entry.stamp, at: 5 } };
+  disk.files.set('file:///documents/library.json', serializeLibrary([entry, other]));
+  if (fault !== 'missing') disk.files.set(target.uri, packed('Second'));
+  disk.failLibrary = fault === 'different with write refusal';
+  const before = new Map(disk.files);
+  const app = await mount();
+  expect(disk.files).toEqual(before);
+  expect(app.library.entries).toEqual([other, entry]);
+  expect(app.library.note).toContain('could not be updated');
+  expectNoStaging();
+
+  // Once the destination is verifiably the same Document, the newer Stamp wins.
+  disk.failLibrary = false;
+  disk.files.set(target.uri, packed('First'));
+  const retry = await mount();
+  expect(retry.library.entries).toEqual([other]);
+  expect(readLibrary().entries).toEqual([other]);
+  expect(disk.files.get(rule)).toBe(DOCUMENT_ID_RULE);
+  expect(legacy.exists).toBe(false);
+  expect(disk.files.get(target.uri)).toBe(packed('First'));
+});
+
 it.each(['second EPUB', 'catalogue'])('a refused %s keeps every original readable across an import and a retry (#446)', async (fault) => {
   const other = { ...entry, id: asDocumentId('sha256:' + 'd'.repeat(64))!, title: 'Second old book' };
   const originals = [entry, other];

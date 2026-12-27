@@ -423,17 +423,14 @@ export function migrateDocumentIds(loaded: LoadedLibrary): IdMigration {
   if (recorded === DOCUMENT_ID_RULE) return unchanged;
   if (loaded.frozen || loaded.ignored.length > 0) return unchanged;
 
-  const plan = planIdMigration(loaded.entries, identifyStored);
-  if (plan.entries === loaded.entries) {
-    // Nothing was named by an older rule — a first launch, or a shelf that is
-    // empty. The rule is recorded anyway, so this is the last launch that reads
-    // a book to find out.
-    writeIdRule(rule);
-    return unchanged;
-  }
-
+  let plan: ReturnType<typeof planIdMigration>;
   const newFiles: File[] = [];
   try {
+    plan = planIdMigration(loaded.entries, identifyStored);
+    if (plan.entries === loaded.entries) {
+      writeIdRule(rule);
+      return unchanged;
+    }
     for (const rename of plan.renames) {
       if (!rename.superseded) {
         const target = documentFile(rename.to, rename.format);
