@@ -34,6 +34,21 @@ it.each(['harbour.mobi', 'harbour.azw3', 'harbour-hybrid.mobi'])('preserves navi
   expect(await generateKindleEpub(source, 'Other file name', id)).toEqual(bytes);
 });
 
+it.each([
+  ['   ', 'File &amp; name'],
+  [' \0\0 ', 'File &amp; name'],
+  [' 海港\0\0', '海港'],
+  ['A &amp; B &#x2014; <Notes> & C', 'A & B — <Notes> & C'],
+  ['A &amp;amp; B', 'A &amp; B'],
+])('uses a readable Kindle title for the package, section and fallback Contents from %j (#830)', async (title, expected) => {
+  const bytes = await generateKindleEpub(plainMobi('<p>Text.</p>', title), 'File &amp; name', 'id');
+  const files = unzipSync(bytes);
+  const parse = (path: string) => new DOMParser().parseFromString(strFromU8(files['EPUB/' + path]), 'application/xml');
+  expect(parse('package.opf').getElementsByTagName('dc:title')[0].textContent).toBe(expected);
+  expect(parse('part-1.xhtml').getElementsByTagName('title')[0].textContent).toBe(expected);
+  expect(readDocumentNavigation(bytesAsArchive(bytes)).chapters[0].title).toBe(expected);
+});
+
 it('keeps Kindle chapter XML readable across control characters without moving file positions (#821)', async () => {
   const before = '<html><head><style>p {\f color: red; }</style></head><body>' +
     '<p title="a\vb">海\t&amp; 📘\nA\fB\0C&#1;D&#xFFFF;E</p><a filepos="0000000000">N</a>';

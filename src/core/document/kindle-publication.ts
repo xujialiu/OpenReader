@@ -99,6 +99,13 @@ function navigation(items: Contents[], resolve: (key: string) => string | undefi
   }).join('') + '</ol>';
 }
 
+function kindleTitle(value = '') {
+  // Decode references once, leaving literal angle brackets and filenames alone.
+  const text = value.replace(/&(?:#\d+|#x[\da-f]+|[a-z][\da-z]+);/gi,
+    entity => DomUtils.textContent(parseDocument(entity)));
+  return text.replace(/^[\s\0]+|[\s\0]+$/g, '');
+}
+
 function ncxItem(item: KindleContents): Contents {
   const href = item.pos ? `kindle:pos:fid:${item.pos[0].toString(32)}:off:${item.pos[1].toString(32)}` : `filepos:${item.offset}`;
   return { title: item.label, href, children: item.children?.map(ncxItem) };
@@ -210,7 +217,7 @@ export async function generateKindleEpub(bytes: Uint8Array, fallbackTitle: strin
   if (!book.headers.kf8) resolveMobiFragments(pages);
   const resources = new KindleResources(book, source);
   const { exth, mobi } = book.headers;
-  const title = exth?.title || book.decode(mobi.title) || fallbackTitle;
+  const title = kindleTitle(exth?.title) || kindleTitle(book.decode(mobi.title)) || fallbackTitle;
   let contents = (await book.getNCX())?.map(ncxItem) ?? [];
   if (!contents.length) {
     const guide = pages[0].guide;
