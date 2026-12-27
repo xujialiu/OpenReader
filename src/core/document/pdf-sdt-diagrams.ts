@@ -34,6 +34,7 @@ function labelField(node: SdtNode, box: number[], report = false) {
   const [page, left, bottom, right, top] = box;
   const width = right - left, height = top - bottom;
   const columns = new Set<number>(), rows = new Set<number>();
+  let opening: number[] | undefined, fieldTop = -Infinity, tallest = 0;
   let spacedArea = 0, spacedRows = 0;
   let area = 0, labels = 0, short = 0, values = 0, percentages = 0;
   for (const child of node.content ?? []) {
@@ -47,6 +48,11 @@ function labelField(node: SdtNode, box: number[], report = false) {
           (!report && /^[^.!?]*\p{L}{2,}\s+\p{L}+[.!?]$/u.test(text))) return;
       const [, x, y, x2, y2] = piece.rects[0];
       if (x < left - 1 || x2 > right + 1 || y < bottom - 1 || y2 > top + 1) return;
+      if (!labels && /\p{L}/u.test(text)) opening = piece.rects[0];
+      else {
+        fieldTop = Math.max(fieldTop, y2);
+        tallest = Math.max(tallest, y2 - y);
+      }
       area += (x2 - x) * (y2 - y);
       const ink = labelRowWidth(piece, x2 - x, y2 - y);
       if (ink !== undefined) {
@@ -63,6 +69,12 @@ function labelField(node: SdtNode, box: number[], report = false) {
   }
   const coverage = area / (width * height);
   if (rows.size < 3) return;
+  // SDT can put a detached heading in the same paragraph as the labels.
+  // Silencing the entire paragraph would discard that heading too.
+  if (opening) {
+    const h = opening[4] - opening[2];
+    if (h >= 1.5 * tallest && opening[2] - fieldTop > 3 * h) return;
+  }
   if (spacedRows === labels && spacedArea < width * height * 0.23) return { labels, values };
   if (short * 2 < labels) return;
   const plot = values >= 6 && values * 2 >= labels && rows.size >= 4;

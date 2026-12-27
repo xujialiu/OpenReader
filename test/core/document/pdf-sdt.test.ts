@@ -266,6 +266,32 @@ it('recognizes and stops at a numbered figure caption across style changes (#866
   }
 });
 
+it.each([33, 47])('keeps a detached heading grouped with diagram labels on %i pt rows (#866)', spacing => {
+  const heading = 'Survey results', body = 'The survey continued.';
+  const words = ['North', 'East', 'West', 'Port', 'Lake', 'Bay', 'Road', 'Trail', 'Brook'];
+  const bottom = 350 - 2 * spacing;
+  const labels = words.map((word, i) => {
+    const x = 40 + 85 * (i % 3), y = 368 - spacing * Math.floor(i / 3) - 9 * (i % 3);
+    return [0, 0, x, y, x + 20, y + 10, ...Array(word.length).fill(4)];
+  });
+  const field: Node = { text: words.join(' '), anchor: { textMap: JSON.stringify(labels) } };
+  const title = node('caption', '', 0, 30, 628 - bottom, 140, {
+    content: [{ text: 'Figure', style: { bold: true } }, { text: ' 5. Locations.' }],
+  });
+  const prose = node('paragraph', body, 0, 30, 430, 195);
+  const page = sheet([[heading, 30, 54, 124], [body, 30, 430, 195]]);
+  const read = (top: number, prefix: Node[]) => project({ pages: [page], outline: [] }, [{
+    type: 'paragraph', flowClass: 'auxiliary', anchor: { pageRects: [[0, 30, bottom, 230, top]] },
+    content: [...prefix, field],
+  }, title, prose]);
+  const layout = read(546, [{ text: heading, style: { bold: true }, anchor: { pageRects: [[0, 30, 526, 154, 546]] } }, { text: ' ' }]);
+  expect(pdfPlan(layout, pdfRanges).chapters[0].texts).toEqual([[heading, ...words].join(' '), body]);
+  expect(pdfHit(layout, 0, 0)).toEqual({ block: 0, offset: 0 });
+  expect(read(378, []).blocks.map(b => b.text)).toEqual([body]);
+  const inset = { text: 'Key ', style: { bold: true }, anchor: { pageRects: [[0, 30, 385, 55, 395]] } };
+  expect(read(395, [inset]).blocks.map(b => b.text)).toEqual([body]);
+});
+
 it('distinguishes measured rows of diagram labels from dense or mixed text (#866)', () => {
   const labels = ['Oak Elm Yew', 'Bay Ash Fir', 'Sun Fog Ice'];
   const title = node('caption', 'Figure 8. Locations.', 0, 20, 165, 200);
