@@ -29,12 +29,35 @@ function harness() {
     },
     remember: (_settings, provider, voices) => void remembered.push([provider, voices]),
     current: (provider) => remembered.findLast(([id]) => id === provider)?.[1],
-    scope: (_settings, provider) => provider,
+    scope: (settings, provider) => provider === 'openrouter' ? settings.openrouter.model : provider,
   };
   return { lists: createVoiceLists(deps), calls, remembered };
 }
 
 describe('voice lists (#24)', () => {
+  it('skips OpenRouter without a Model and withdraws every in-flight draft on Disable (#899)', async () => {
+    const { lists, calls, remembered } = harness();
+    const enabled: AppSettings = { ...DEFAULT_SETTINGS, enabledProviders: ['openrouter'] };
+    lists.prefetch(enabled);
+    const off = 'fish-audio/s2-pro';
+    lists.prefetch({ ...enabled, openrouter: { model: off, activeModel: '', sources: {
+      [off]: { includeOfficial: false, includeManual: false, voices: 'retained' },
+    } } });
+    expect(calls).toHaveLength(0);
+    const selected = { ...enabled, openrouter: { ...enabled.openrouter, model: 'elevenlabs/one' } };
+    lists.prefetch(selected);
+    const pending = lists.load(selected, 'openrouter');
+    const draft = lists.load({ ...selected, openrouter: { ...selected.openrouter, model: 'elevenlabs/two' } }, 'openrouter');
+    lists.cancel('openrouter');
+    calls[0].answer.resolve([voice('obsolete')]);
+    calls[1].answer.resolve([voice('obsolete draft')]);
+    await expect(pending).rejects.toThrow();
+    await expect(draft).rejects.toThrow();
+    await expect(lists.load({ ...selected, enabledProviders: [] }, 'openrouter')).rejects.toThrow();
+    expect(calls).toHaveLength(2);
+    expect(remembered).toEqual([]);
+  });
+
   it('asks every enabled Provider at once when the app starts, not one after another', () => {
     const { lists, calls } = harness();
     lists.prefetch(settings);

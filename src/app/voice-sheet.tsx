@@ -14,7 +14,7 @@
  * and the design file carries the argument; it is not to be re-litigated by adding
  * the greyed-out rows back.
  *
- * ## Fish Audio adds a Model menu immediately after Provider
+ * ## Fish Audio and OpenRouter add a Model menu immediately after Provider
  *
  * Provider, optional Model, Language and Voice each open the system's menu
  * (#232). OpenAI Compatible reports `mul` for every Voice. Language has **one entry
@@ -35,10 +35,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { ProviderId } from '../core/providers/types';
 
-import { Drawer, DrawerFooter, DrawerMenuRow, DrawerScroll } from './drawer';
+import { Drawer, DrawerFooter, DrawerMenuRow, DrawerRow, DrawerRowText, DrawerScroll } from './drawer';
 import { PROVIDER_LABELS, type AppSettings } from './settings';
 import { useFishModels } from './use-fish-models';
+import { useOpenRouterModels } from './use-openrouter-models';
 import type { VoiceLists } from './use-voices';
+import { voiceSourceNote } from './voice-lists';
 import { levelOfVoice, voiceLevels } from './voices';
 
 export interface VoiceSheetProps {
@@ -80,14 +82,27 @@ function VoicePicker({ settings, lists, onChoose, pending, error }: Omit<VoiceSh
   /** Which locale is open. Null means none has been chosen yet, and the Voice in use decides. */
   const [locale, setLocale] = useState<string | null>(null);
 
-  // Browsing Fish from another Provider cannot commit a change or pause a Download.
+  // OpenRouter Models are always drafts here. Standalone Fish has a draft
+  // only when browsing from another Provider (ADR 0105).
   const [draft, setDraft] = useState<string | null>(null);
-  const fish = looking === 'fish' && lists.enabled.includes('fish');
+  const enabled = lists.enabled;
+  if (enabled.length && !enabled.includes(looking)) {
+    setLooking(enabled[0]);
+    setDraft(null);
+    setLocale(null);
+  }
+  const fish = looking === 'fish' && enabled.includes('fish');
   const models = useFishModels(fish, settings.fish.model);
   const pendingModel = pending?.provider === 'fish' ? pending.fishModel : undefined;
-  const model = pendingModel ?? draft ?? settings.fish.model;
+  const fishModel = pendingModel ?? draft ?? settings.fish.model;
   const changingModelOnly = !!pendingModel && settings.provider === 'fish' && pending?.voice === settings.voice;
-  const voices = lists.enabled?.includes(looking) ? lists.voicesOf(looking) : null;
+  const router = looking === 'openrouter' && enabled.includes(looking);
+  const routerModel = router ? draft ?? settings.openrouter.model : undefined;
+  const catalogue = useOpenRouterModels(router, routerModel ?? '');
+  const source = fish ? settings.fish : routerModel ? settings.openrouter.sources[routerModel] : undefined;
+  const noSource = voiceSourceNote(settings, looking, routerModel);
+  const canList = enabled.includes(looking) && (!router || catalogue.available) && !noSource;
+  const voices = canList ? lists.voicesOf(looking, routerModel) : null;
   const levels = useMemo(() => voiceLevels(voices ?? []), [voices]);
   const inUse = !settings.savedCompatible && looking === settings.provider ? levelOfVoice(levels, settings.voice) : null;
   /**
@@ -98,7 +113,7 @@ function VoicePicker({ settings, lists, onChoose, pending, error }: Omit<VoiceSh
    * read: a picker that opens somewhere else does not show you what you have
    * chosen.
    */
-  const open = locale ?? inUse ?? levels[0]?.locale ?? null;
+  const open = locale && levels.some((level) => level.locale === locale) ? locale : inUse ?? levels[0]?.locale ?? null;
   const shown = useMemo(() => levels.find((level) => level.locale === open)?.voices ?? [], [levels, open]);
   /** A Voice of this Provider and Language is being got ready (`pending`), so the row shows it with the spinner. */
   const waiting = !!pending && pending.provider === looking && shown.some((voice) => voice.id === pending.voice);
@@ -120,15 +135,15 @@ function VoicePicker({ settings, lists, onChoose, pending, error }: Omit<VoiceSh
     askRef.current = lists;
   }, [lists]);
   useEffect(() => {
-    if (askRef.current.enabled?.includes(looking) && !askRef.current.voicesOf(looking)?.length) askRef.current.ask(looking);
-    // On mount, which is on opening, and on choosing another Provider. Through a
+    if (canList && !askRef.current.voicesOf(looking, routerModel)?.length) askRef.current.ask(looking, routerModel);
+    // On opening and when the Provider, Model or Voice sources change. Through a
     // ref because `lists` is a fresh object every render and depending on it
     // would ask again on every one of them.
-  }, [looking]);
+  }, [looking, routerModel, canList, source]);
 
-  const enabled = lists.enabled;
   /** What went wrong with the listing of the Provider looked at, and only that one (#205). */
-  const note = lists.noteOf(looking);
+  const note = canList ? lists.noteOf(looking, routerModel) : null;
+  const retry = catalogue.note ? catalogue.retry : router && note ? () => lists.ask(looking, routerModel) : null;
 
   return (
     <>
@@ -143,11 +158,11 @@ function VoicePicker({ settings, lists, onChoose, pending, error }: Omit<VoiceSh
               setLooking(provider);
               setLocale(null);
               // Only reselecting the same Provider skips the effect above.
-              if (provider === looking && !lists.voicesOf(provider)?.length) lists.ask(provider);
+              if (provider === looking && canList && !voices?.length) lists.ask(provider, routerModel);
             }}
           />
           {fish ? (
-            <DrawerMenuRow label="Model" choices={models.choices} chosen={model} busy={changingModelOnly}
+            <DrawerMenuRow label="Model" choices={models.choices} chosen={fishModel} busy={changingModelOnly}
               onChoose={(next) => {
                 // A Voice already requested is the target even while the old one reads on.
                 if (pending?.provider === 'fish') onChoose('fish', pending.voice, next);
@@ -155,6 +170,14 @@ function VoicePicker({ settings, lists, onChoose, pending, error }: Omit<VoiceSh
                 else setDraft(next);
               }} />
           ) : null}
+          {router && catalogue.choices.length > 0 ? (
+            <DrawerMenuRow label="Model" choices={catalogue.choices} chosen={routerModel ?? ''}
+              onChoose={(next) => { setDraft(next); setLocale(null); }} />
+          ) : null}
+          {catalogue.loading ? <DrawerFooter>Loading Models…</DrawerFooter> : null}
+          {catalogue.note ? <DrawerFooter attention>{catalogue.note}</DrawerFooter> : null}
+          {router && catalogue.choices.length > 0 && !routerModel ? <DrawerFooter>Choose a Model to see its Voices.</DrawerFooter> : null}
+          {noSource && (fish || catalogue.available) ? <DrawerFooter>{noSource}</DrawerFooter> : null}
           {levels.length > 0 && open !== null ? (
             <DrawerMenuRow
               label="Language"
@@ -177,13 +200,13 @@ function VoicePicker({ settings, lists, onChoose, pending, error }: Omit<VoiceSh
               chosen={waiting && pending ? pending.voice : !settings.savedCompatible && looking === settings.provider ? settings.voice : ''}
               busy={waiting && !changingModelOnly}
               onChoose={(voice) => {
-                if (fish && model !== settings.fish.model) onChoose('fish', voice, model);
+                if (fish && fishModel !== settings.fish.model) onChoose('fish', voice, fishModel);
                 else onChoose(looking, voice);
-                setDraft(null);
+                if (!router) setDraft(null);
               }}
             />
           ) : null}
-          {lists.asking(looking) ? <DrawerFooter>Asking {PROVIDER_LABELS[looking]} for its Voices…</DrawerFooter> : null}
+          {canList && lists.asking(looking, routerModel) ? <DrawerFooter>Asking {PROVIDER_LABELS[looking]} for its Voices…</DrawerFooter> : null}
         </>
       ) : (
         <DrawerFooter attention>Enable a provider in Settings to choose a voice.</DrawerFooter>
@@ -191,6 +214,7 @@ function VoicePicker({ settings, lists, onChoose, pending, error }: Omit<VoiceSh
 
       {models.failed ? <DrawerFooter attention>Additional Models could not be loaded. Reopen Voice to try again.</DrawerFooter> : null}
       {note ? <DrawerFooter attention>{note}</DrawerFooter> : null}
+      {retry ? <DrawerRow onPress={retry}><DrawerRowText>Retry</DrawerRowText></DrawerRow> : null}
       {error ? <DrawerFooter attention>{error}</DrawerFooter> : null}
     </>
   );

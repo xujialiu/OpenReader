@@ -28,10 +28,20 @@
 import type { ProviderId, VoiceInfo } from '../core/providers/types';
 import { withTimeout } from '../core/timeout';
 
-import { enabledProviders, PROVIDER_LABELS, type AppSettings } from './settings';
+import { enabledProviders, isOpenRouterFishModel, openRouterSources, PROVIDER_LABELS, type AppSettings } from './settings';
 
 /** Philosophy rule 1: a request that never settles is a spinner that never stops. The same number the Provider screen uses. */
 export const ASK_TIMEOUT_MS = 15_000;
+
+/** An intentional empty Fish list needs a setup change, not another request. */
+export function voiceSourceNote(settings: AppSettings, provider: ProviderId, model = settings.openrouter.model): string | null {
+  if (provider === 'fish' && settings.fish.includeOwn) return null;
+  const source = provider === 'fish' ? settings.fish : provider === 'openrouter' && isOpenRouterFishModel(model)
+    ? openRouterSources({ ...settings.openrouter, model }) : null;
+  if (!source || source.includeOfficial) return null;
+  if (!source.includeManual) return 'Turn on a Voice source in Settings.';
+  return source.voices.trim() ? null : 'Add a Voice ID or link in Settings.';
+}
 
 export interface VoiceListDeps {
   /** The listing itself, with the Provider's credential read and the Provider built. */
@@ -70,6 +80,8 @@ export function createVoiceLists(deps: VoiceListDeps): VoiceLists {
   };
 
   function load(settings: AppSettings, provider: ProviderId): Promise<readonly VoiceInfo[]> {
+    if (!settings.enabledProviders.includes(provider)) return Promise.reject(new VoiceListingCancelled());
+    if ((provider === 'openrouter' && !settings.openrouter.model) || voiceSourceNote(settings, provider)) return Promise.resolve([]);
     const scope = deps.scope(settings, provider);
     const running = inFlight.get(scope);
     if (running) return running.promise;

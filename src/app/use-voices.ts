@@ -1,5 +1,5 @@
 /** Voice lists are fetched only for explicitly enabled providers. */
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { createProvider } from '../core/providers/factory';
 import type { ProviderId, VoiceInfo } from '../core/providers/types';
@@ -24,7 +24,8 @@ import {
  */
 export const voiceLists = createVoiceLists({
   async list(settings, provider, signal) {
-    const key = keyIsOffered(provider) ? await readProviderKey(provider) : null;
+    // OpenRouter's Model and Voice catalogues, including Fish lookups, are public.
+    const key = provider !== 'openrouter' && keyIsOffered(provider) ? await readProviderKey(provider) : null;
     if (signal.aborted) throw new VoiceListingCancelled();
     if (key?.outcome === 'refused') {
       throw new Error(`The Keychain would not hand over the key: ${key.refusal.message}`);
@@ -63,18 +64,23 @@ export const voiceLists = createVoiceLists({
 export interface VoiceLists {
   /** The providers the owner explicitly enabled, in display order. */
   enabled: readonly ProviderId[];
-  /** The Voices a Provider published, or null if it has not been asked yet. */
-  voicesOf(provider: ProviderId): readonly VoiceInfo[] | null;
+  /** Pass the OpenRouter drawer's draft Model for its own list, status and messages. */
+  voicesOf(provider: ProviderId, model?: string): readonly VoiceInfo[] | null;
   /** Whether a Provider is being asked right now — by this sheet, another, or the app's start. */
-  asking(provider: ProviderId): boolean;
+  asking(provider: ProviderId, model?: string): boolean;
   /**
    * What the last ask of this Provider said went wrong, or what it said about
    * itself; null once its Voices are held (#205). Kept per Provider, so a
    * failure is never shown under another Provider's Voices.
    */
-  noteOf(provider: ProviderId): string | null;
+  noteOf(provider: ProviderId, model?: string): string | null;
   /** Ask a Provider for its Voices, joining an ask already in flight. Does nothing for a Provider that is not enabled. */
-  ask(provider: ProviderId): void;
+  ask(provider: ProviderId, model?: string): void;
+}
+
+function forListing(settings: AppSettings, provider: ProviderId, model?: string): AppSettings {
+  if (provider !== 'openrouter' || model === undefined || model === settings.openrouter.model) return settings;
+  return { ...settings, openrouter: { ...settings.openrouter, model } };
 }
 
 function describe(problem: unknown): string {
@@ -84,14 +90,14 @@ function describe(problem: unknown): string {
 export function useVoiceLists(settings: AppSettings): VoiceLists {
   const lists = useSyncExternalStore(subscribeVoiceCatalog, voiceCatalogSnapshot);
   const inFlight = useSyncExternalStore(voiceLists.subscribe, voiceLists.asking);
-  const [notes, setNotes] = useState<Readonly<Partial<Record<ProviderId, string>>>>({});
+  const [notes, setNotes] = useState<Readonly<Record<string, string>>>({});
 
   /**
    * The settings as they are, for the ask below, which runs after an await and must
    * not read a value from the render that started it.
    */
   const settingsRef = useRef(settings);
-  useEffect(() => {
+  useLayoutEffect(() => {
     settingsRef.current = settings;
   }, [settings]);
 
@@ -100,28 +106,36 @@ export function useVoiceLists(settings: AppSettings): VoiceLists {
     [settings],
   );
 
-  const voicesOf = useCallback((provider: ProviderId) => catalogVoices(lists, settings, provider), [lists, settings]);
-  const asking = useCallback((provider: ProviderId) => inFlight.has(scope(settings, provider)), [inFlight, settings]);
+  const voicesOf = useCallback((provider: ProviderId, model?: string) =>
+    catalogVoices(lists, forListing(settings, provider, model), provider), [lists, settings]);
+  const asking = useCallback((provider: ProviderId, model?: string) =>
+    inFlight.has(scope(forListing(settings, provider, model), provider)), [inFlight, settings]);
   // A list held since the failure (a Test connection in Settings lists it
   // too) is the answer the sentence was about, so the sentence goes.
-  const noteOf = useCallback((provider: ProviderId) => (voicesOf(provider)?.length ? null : notes[provider] ?? null), [voicesOf, notes]);
+  const noteOf = useCallback((provider: ProviderId, model?: string) => {
+    if (voicesOf(provider, model)?.length) return null;
+    return notes[scope(forListing(settings, provider, model), provider)] ?? null;
+  }, [voicesOf, settings, notes]);
 
-  const ask = useCallback((provider: ProviderId) => {
-    const settingsNow = settingsRef.current;
+  const ask = useCallback((provider: ProviderId, model?: string) => {
+    const settingsNow = forListing(settingsRef.current, provider, model);
     if (!settingsNow.enabledProviders.includes(provider)) return;
-    // Filed under the Provider asked, whichever is shown when the answer comes.
+    if (provider === 'openrouter' && !settingsNow.openrouter.model) return;
+    const key = scope(settingsNow, provider);
+    // A late reply belongs to exactly the Model and sources that were asked.
     const file = (note: string | null) => setNotes((was) => {
-      if ((was[provider] ?? null) === note) return was;
+      if ((was[key] ?? null) === note) return was;
       const next = { ...was };
-      if (note === null) delete next[provider];
-      else next[provider] = note;
+      if (note === null) delete next[key];
+      else next[key] = note;
       return next;
     });
     file(null);
     const label = PROVIDER_LABELS[provider];
     voiceLists.load(settingsNow, provider).then(
       (listed) => {
-        if (listed.length === 0) file(`${label} answered, and published no Voices.`);
+        if (listed.length === 0) file(provider === 'openrouter'
+          ? 'OpenRouter returned no Voices for this Model.' : `${label} answered, and published no Voices.`);
       },
       (problem: unknown) => { if (!(problem instanceof VoiceListingCancelled)) file(describe(problem)); },
     );
