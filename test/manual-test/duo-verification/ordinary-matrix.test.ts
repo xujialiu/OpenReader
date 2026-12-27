@@ -250,11 +250,12 @@ describe('the P6/P7 lookup sequencing contract fails the stacked combination', (
 });
 
 describe('the fixture generators build the EPUBs the matrix stages', () => {
-  it('writes both books with container.xml first and the expected titles', async () => {
+  it('writes both books with mimetype first and the required container and package files', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'ordinary-matrix-'));
     onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
-    await exec('npx', ['tsx', 'test/manual-test/fixtures/lookup-words-fixture.ts', dir]);
-    await exec('npx', ['tsx', 'test/manual-test/fixtures/short-test-fixture.ts', dir]);
+    for (const fixture of ['lookup-words', 'short-test']) {
+      await exec(process.execPath, ['--import', 'tsx', join(__dirname, '../fixtures', `${fixture}-fixture.ts`), dir]);
+    }
     const readEntryNames = (file: string): string[] => {
       const bytes = readFileSync(file);
       expect(bytes.subarray(0, 4).toString('latin1')).toBe('PK\u0003\u0004');

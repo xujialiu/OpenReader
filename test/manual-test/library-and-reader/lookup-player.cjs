@@ -136,12 +136,11 @@ function install(missing) {
 
 process.env.OPENREADER_DEVICE = name;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-const log = path.join(run('xcrun', 'simctl', 'get_app_container', device, 'top.xujialiu.openreader', 'data'),
-  'Library/Application Support/debug-log/debug-log-000001.txt');
+const eventsOffset = path.join(out, 'events-offset.json');
 async function verify() {
   let armed = false, installed = false;
   try {
-    const start = fs.statSync(log).size;
+    run('python3', path.join(kit, 'probe-answers.py'), 'capture', device, eventsOffset);
     const geometry = web('arm', armPage);
     armed = true;
     // run-probe.sh can stop the host on failure. Never replay our injection on launch.
@@ -180,7 +179,8 @@ async function verify() {
     await sleep(3000);
     const after = cdp('after-replay', inspect);
     assert.deepEqual(after, before);
-    const lines = fs.readFileSync(log).subarray(start).toString().split('\n').filter(line => line.includes('[lookup]'));
+    const lines = run('python3', path.join(kit, 'probe-answers.py'), 'lookup', device,
+      '--offset-file', eventsOffset).split('\n');
     save('events.log', lines.join('\n') + '\n');
     const transitions = lines.map(line => line.match(/drawer=(\w+) playerMounted=(\w+)/)?.slice(1).join('/')).filter(Boolean);
     const cycle = ['unconfirmed/true', 'shown/false', 'closed/true'];

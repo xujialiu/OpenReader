@@ -23,6 +23,13 @@ What every area uses:
   (below); `cdp-rtt.cjs` and `cdp-profile.cjs` time its JavaScript thread.
 - `hx.cjs`: one command to the walkthrough harness; `--code-file` sends a
   probe file's `function probe()` as a `js` command.
+- `probe-answers.py`: capture a Debug Log byte offset before sending a
+  probe and collect complete answers across file rotation
+  ([Reader example](../library-and-reader/bar-title.md)). To print Word Lookup
+  events from that offset, run `python3 test/manual-test/kit/probe-answers.py
+  lookup SIMULATOR_UDID --offset-file OFFSET_FILE`. For host fixtures, supply
+  the same `--log-file PATH` to both commands. A numbered path selects the
+  series in that folder. Keep one sender active because the log has no request IDs.
 - `ink.py`: text-edge and highlight-band measurements from a screenshot, in
   points at its 3× scale (margins.md, bar-title.md).
 - `reading.cjs`: the reading handler's state, pause, and a short Play (below);
@@ -175,10 +182,12 @@ node test/manual-test/kit/cdp.cjs --eval /tmp/targeted-expression.js
 Set `OPENREADER_DEVICE` (e.g. `OPENREADER_DEVICE="iPhone 16"`) when two
 simulators share one Metro — two worktree sessions on the same repository,
 each with their own device — so the "expected one OpenReader debug target"
-check narrows to the named `deviceName` instead of failing on two. Unset,
-behaviour is exactly as before. `offline-playback.cjs` picks this up for free
-by inheriting the environment into its own `cdp.cjs` calls; it separately
-reads `OPENREADER_DOCUMENT_ID` to target a Document other than the short
+check narrows to the named `deviceName` instead of failing on two. With no name, standalone `cdp.cjs` requires one OpenReader connection.
+
+The CDP playback probes resolve the booted simulator's UDID to its unique name.
+A supplied `OPENREADER_DEVICE` must match that name. Missing or duplicate
+matches block the run. `offline-playback.cjs` passes the resolved name into
+each `cdp.cjs` call and reads `OPENREADER_DOCUMENT_ID` to target a Document other than the short
 fixture's historical id, for a Library seeded with a differently-built copy
 of it (same title and chapters, different manifest digest). `OPENREADER_DEVICE`
 is the Metro target's name; the silence check is a different question about the

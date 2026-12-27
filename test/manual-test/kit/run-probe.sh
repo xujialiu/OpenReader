@@ -128,28 +128,41 @@ python3 "$kit/ios_guard.py" run --timeout "$test_seconds" --record "$output/test
   -destination "id=$simulator" -derivedDataPath "$output/build" \
   -resultBundlePath "$result" ${extra[@]+"${extra[@]}"} test-without-building > "$log" 2>&1 || status=$?
 summary="$output/summary-$stamp.json"
-complete=NO
+verdict=incomplete
 if [[ -f "$result/Info.plist" ]] && python3 "$kit/ios_guard.py" run --timeout 20 -- \
   xcrun xcresulttool get test-results summary --path "$result" > "$summary" 2> "$output/summary-$stamp.log"; then
-  complete=YES
-  python3 "$kit/ios_guard.py" run --timeout 30 -- \
-    xcrun xcresulttool export attachments --path "$result" --output-path "$output/attachments-$stamp" \
-    > "$output/export-$stamp.log" 2>&1 || true
-fi
-if [[ $status -eq 0 ]]; then
-  if [[ $complete != YES ]] || ! python3 - "$summary" <<'PY'
-import json, sys
+  verdict=$(python3 - "$summary" "$log" <<'PY'
+import json, re, sys
 with open(sys.argv[1]) as source:
     result = json.load(source)
-sys.exit(0 if result.get('result') == 'Passed' and result.get('failedTests') == 0 and result.get('passedTests', 0) > 0 else 1)
+counts = [result.get('passedTests'), result.get('failedTests'), result.get('skippedTests', 0),
+          result.get('expectedFailures', 0), result.get('totalTestCount')]
+if any(type(n) is not int or n < 0 for n in counts) or sum(counts[:-1]) != counts[-1]:
+    sys.exit('Incomplete XCTest counts')
+passed, total = counts[0], counts[-1]
+if result.get('result') not in ('Passed', 'Failed') or not total:
+    sys.exit('No completed XCTest result')
+
+# This project has a single probe class. XCTest repeats its total for the
+# enclosing suites. A clean retry cannot erase an earlier "1 failure" (#862).
+with open(sys.argv[2], errors='replace') as log:
+    lines = [line.strip() for line in log if re.match(r'^\s*Executed \d+ tests?\b', line)]
+clean = re.compile(rf'Executed {passed} tests?, with 0 failures\b')
+if result['result'] == 'Passed' and passed == total and lines and all(map(clean.match, lines)):
+    print('passed')
+else:
+    print('failed')
 PY
-  then
-    echo 'BLOCKED: no completed, passing test-result summary' >&2
-    status=69
-  elif ! grep -Eq 'Executed [1-9][0-9]* test.*, with 0 failures' "$log" || grep -Eq 'Executed .*with [1-9][0-9]* failures' "$log"; then
-    echo 'BLOCKED: no unambiguous executed, zero-failure result in the log' >&2
-    status=69
+  ) || verdict=incomplete
+  if [[ $verdict == passed || $verdict == failed ]]; then
+    python3 "$kit/ios_guard.py" run --timeout 30 -- \
+      xcrun xcresulttool export attachments --path "$result" --output-path "$output/attachments-$stamp" \
+      > "$output/export-$stamp.log" 2>&1 || true
   fi
+fi
+if [[ $status -eq 0 && $verdict != passed ]]; then
+  echo 'BLOCKED: require a completed, passing summary and matching zero-failure execution lines' >&2
+  status=69
 fi
 grep -E 'Executed [0-9]+ test|error:|\*\* TEST' "$log" | sed -E 's/ \([0-9.]+\) seconds$/ seconds/' | awk '!seen[$0]++' | tail -4 || true
 printf 'Artifacts: %s (result: %s, log: %s)\n' "$output" "$result" "$log"

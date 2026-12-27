@@ -130,6 +130,13 @@ Word Timings and a chosen Voice already set (`{"do":"voice",...}`) and the rate
 at 1.0 (`{"do":"rate","rate":1}`), both one-time, session-wide setup outside
 this script.
 
+The probe requires the intended Document, requested settings, enabled
+Player and confirmed seek before Play. It prints `RUN` only after every
+consecutive transition and a confirmed Pause. A timer in the app backs up
+the host cleanup if CDP disconnects. Its limit is six seconds for startup
+plus five per requested transition. Check that the Player is paused before
+retrying any failed run.
+
 Time the intervals **between** transitions rather than one transition from
 Play. From Play, the time also holds the start-up: the first Clip's fetch and
 decode, which differs from run to run. Started on Utterance 1 with

@@ -42,6 +42,14 @@ class DuoNativeDefinitionAdapterHostTest(unittest.TestCase):
         self.assertIn('HOST ONLY', output)
         self.assertIn('active-display definition pixels still require review', output)
 
+    def test_retry_cannot_hide_a_failed_or_skipped_attempt(self):
+        for prior in ('1 failure', '1 test skipped and 0 failures'):
+            with self.subTest(prior=prior):
+                (self.output / 'test-host.log').write_text(
+                    f'Executed 1 test, with {prior}\nExecuted 1 test, with 0 failures\n')
+                with self.assertRaisesRegex(SystemExit, 'unambiguous execution'):
+                    self.check_artifacts()
+
     def test_other_device_and_stale_run_are_rejected(self):
         self.manifest[0]['attachments'][0]['deviceId'] = 'ANOTHER-DEVICE'
         with self.assertRaisesRegex(SystemExit, 'another simulator'):

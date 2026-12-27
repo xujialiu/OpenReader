@@ -43,6 +43,8 @@ home=Path(os.environ['HOME'])
 with (home/'calls').open('a') as f: f.write(json.dumps([name,*a])+'\\n')
 mode=os.environ.get('FAKE_MODE','')
 if name=='xcrun':
+ if a[:2]==['simctl','get_app_container']:
+  print(home); raise SystemExit(0)
  if a[:3]!=['simctl','list','devices']: raise SystemExit(90)
  if mode=='tool-failure' or (mode=='end-failure' and len((home/'calls').read_text().splitlines())==2):
   print('listing unavailable'); raise SystemExit(1)
@@ -51,6 +53,7 @@ if name=='xcrun':
  state='Shutdown' if mode=='shutdown' else 'Booted'
  devices=[{{'udid':{DEVICE!r},'name':'Fixture','state':state,'isAvailable':True}}]
  if mode=='two-devices': devices.append({{'udid':{OTHER!r},'name':'Other','state':'Booted','isAvailable':True}})
+ if mode=='duplicate': devices.append(dict(devices[0], udid={OTHER!r}))
  if '--json' in a: print(json.dumps({{'devices':{{'runtime':devices}}}}))
  else:
   for d in devices: print(f"{{d['name']}} ({{d['udid']}}) ({{d['state']}})")
@@ -108,6 +111,102 @@ else: raise SystemExit(92)
     def calls(self):
         path = self.home / 'calls'
         return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def run_player(self, script, args, targets, player=False):
+        peer = self.home / 'peer'
+        peer.unlink(missing_ok=True)
+        env = dict(self.env, TMPDIR=str(self.home), OPENREADER_METRO='http://metro.invalid',
+                   FAKE_TARGETS=json.dumps(targets),
+                   NODE_OPTIONS='--require="' + str(Path(__file__).with_name('playback-peer.cjs').resolve()) + '"')
+        env.pop('SIMULATOR_UDID', None)
+        if player:
+            env['FAKE_PLAYER'] = '1'
+        result = subprocess.run(['node', str(KIT.parent / script), *args], env=env,
+                                capture_output=True, text=True, timeout=8)
+        return result, peer.read_text().splitlines() if peer.exists() else []
+
+    def test_play_targets_only_the_silent_simulator(self):
+        self.env.pop('OPENREADER_DEVICE', None)
+        for mode, targets, device, expected in [
+            ('two-devices', ['Other'], [DEVICE], None),
+            ('two-devices', ['Other', 'Fixture'], [DEVICE], 1),
+            ('duplicate', ['Fixture'], [DEVICE], None),
+            ('', ['Fixture', 'Fixture'], [DEVICE], None),
+            ('', [], [DEVICE], None),
+            ('', ['Fixture'], [], 0),
+            ('two-devices', ['Fixture'], [], None),
+        ]:
+            with self.subTest(mode=mode, targets=targets, device=device):
+                self.env['FAKE_MODE'] = mode
+                result, events = self.run_player('kit/reading.cjs', ['play-for', '.001', *device], targets, True)
+                if expected is None:
+                    self.assertEqual(events, [])
+                    self.assertNotEqual(result.returncode, 0)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(events[:2], [f'ws://metro.invalid/{expected}', 'Play'])
+                    self.assertIn('Pause', events)
+        self.env['OPENREADER_DEVICE'] = 'Other'
+        result, events = self.run_player('kit/reading.cjs', ['play-for', '.001', DEVICE], ['Fixture'], True)
+        self.assertEqual(events, [])
+        self.assertNotEqual(result.returncode, 0)
+        self.env['OPENREADER_DEVICE'] = 'Fixture'
+        self.write_audio(60)
+        result, events = self.run_player('kit/reading.cjs', ['play-for', '.001', DEVICE], ['Fixture'], True)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(events, [])
+
+    def test_no_playback_script_connects_to_the_wrong_debugger(self):
+        self.env.pop('OPENREADER_DEVICE', None)
+        (self.home / 'Documents').mkdir()
+        for script, args in [
+            ('kit/play-shots.cjs', [DEVICE, self.home, '1', '0']),
+            ('voices-and-providers/voice-playback.cjs', [DEVICE, self.home]),
+            ('voices-and-providers/stop-on-word.cjs', [DEVICE, 'log', 'word', '1']),
+            ('player-and-reading-held/untimed-placement.cjs', [DEVICE, 'log', '0', '1']),
+            ('settings/pause-gap.cjs', [DEVICE, self.home, 'id', '0', '0', '0']),
+            ('downloads/offline-playback.cjs', [DEVICE]),
+            ('voices-and-providers/provider-app-check.cjs', [DEVICE, 'id', 'other', self.home, '--preflight-only']),
+        ]:
+            with self.subTest(script=script):
+                result, events = self.run_player(script, args, ['Other'])
+                self.assertEqual(events, [])
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('OpenReader', result.stderr)
+                self.assertFalse((self.home / 'Documents/harness.json').exists())
+
+    def test_pause_gap_rejects_another_container_before_changing_settings(self):
+        self.env.pop('OPENREADER_DEVICE', None)
+        other = self.home / 'other'
+        (other / 'Documents').mkdir(parents=True)
+        result, events = self.run_player('settings/pause-gap.cjs', [DEVICE, other, 'id', '0', '0', '0'], ['Fixture'])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Wrong OpenReader data container', result.stderr)
+        self.assertEqual(events, [])
+        self.assertFalse((other / 'Documents/harness.json').exists())
+
+    def test_pause_timing_stops_after_play_and_never_accepts_partial_evidence(self):
+        self.env.pop('OPENREADER_DEVICE', None)
+        (self.home / 'Documents').mkdir()
+        for mode in ('error', 'disconnect', 'short', 'jump', 'pause', 'seek', 'settings', 'document', 'disabled', 'complete'):
+            with self.subTest(mode=mode):
+                self.env['FAKE_GAP'] = mode
+                result, events = self.run_player('settings/pause-gap.cjs', [DEVICE, self.home, 'id', '0', '0', '0'],
+                                                 ['Fixture'], True)
+                if mode in ('seek', 'settings', 'document', 'disabled'):
+                    self.assertNotIn('Play', events)
+                else:
+                    self.assertIn('Play', events)
+                    self.assertIn('Pause', events[events.index('Play') + 1:])
+                if mode == 'complete':
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn('TRANSITION 0 -> 1', result.stdout)
+                    self.assertIn('RUN ', result.stdout)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertNotIn('RUN ', result.stdout)
+                if 'Play' in events:
+                    self.assertIn('watchdog 11000', events)
 
     def test_real_check_accepts_zero_and_is_read_only(self):
         raw = self.audio.read_bytes()

@@ -33,7 +33,8 @@ const PROVIDER = 'src/core/providers/probe.ts';
 describe('the configuration this test lints against', () => {
   // First, so that a configuration that failed to load reports itself as that
   // rather than as a confusing count of zero messages below.
-  it('resolves the override onto the providers directory', async () => {
+  // This first lookup also loads the full Expo ESLint configuration (#599).
+  it('resolves the override onto the providers directory', { timeout: 15_000 }, async () => {
     const resolved = (await eslint.calculateConfigForFile(PROVIDER)) as {
       rules?: Record<string, unknown[]>;
     };

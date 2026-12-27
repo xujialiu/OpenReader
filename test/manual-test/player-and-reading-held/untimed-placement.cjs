@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* global __dirname, Buffer */
+/* global Buffer */
 // Seek the open Document to an Utterance, play, and pause the moment the
 // chosen Utterance becomes the one being spoken — for #197's placement check,
 // where the fact is where the page sits while the long sentence is
@@ -27,7 +27,8 @@ if (!device || !metroLog || catchAt === undefined || !Number.isFinite(seconds) |
   process.exit(2);
 }
 // That device's own volume, not the Mac's.
-try { execFileSync('bash', [path.join(__dirname, '../kit/silence.sh'), 'check', device], { stdio: 'inherit' }); } catch { process.exit(2); }
+const { silentSimulator, targetUrl } = require('../kit/playback-target.cjs');
+const name = silentSimulator(device);
 
 const documents = path.join(execFileSync('xcrun', ['simctl', 'get_app_container', device, 'top.xujialiu.openreader', 'data']).toString().trim(), 'Documents');
 const harnessFile = path.join(documents, 'harness.json');
@@ -37,10 +38,7 @@ const send = (command) => { seq += 1; fs.writeFileSync(harnessFile, JSON.stringi
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 (async () => {
-  const pages = await fetch(new URL('/json/list', metro)).then(r => r.json());
-  const targets = pages.filter(p => p.appId === 'top.xujialiu.openreader');
-  if (targets.length !== 1) throw new Error(`Expected one OpenReader target, found ${targets.length}`);
-  const url = new URL(targets[0].webSocketDebuggerUrl);
+  const url = await targetUrl(name, metro);
   const socket = new WebSocket(url.href, { origin: `http://${url.host}` });
   const pending = new Map(); let n = 0;
   socket.on('message', bytes => { const r = JSON.parse(bytes.toString()); pending.get(r.id)?.(r); pending.delete(r.id); });

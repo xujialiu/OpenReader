@@ -103,6 +103,16 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- **A missing CDP reply can follow a successful Word Lookup gate install (#877).** The coordinators now try to restore the gate for that run even after an install error. Check the cleanup receipt before another attempt. A later fetch observer must keep its own wrapper, and an expired or restored gate passes new requests through.
+
+- **Follow the numbered Debug Log files (#874).** After a roll, a complete answer can be in a later file while the first file stays unchanged or has disappeared. Use `kit/probe-answers.py capture` before sending the probe and `collect` with the same source. The collector follows subsequent files and rejects a gap, an incomplete line at the deadline, or an incorrect answer count. The `lookup` command reads Word Lookup events from the same starting position.
+
+- **Require the complete pause timing run (#869).** A sampling error used to skip Pause, and a missed Utterance could produce a successful partial run. Check for the final `RUN` line and all requested transitions. The probe now sends Pause on errors and arms an in-app timer before Play in case CDP disconnects.
+
+- **Read every XCTest execution line (#862).** A passing retry used to hide an earlier `1 failure` because the runner only searched for `failures`. All totals for the single probe class must agree with the completed summary. Keep the raw failure even if the last line reports zero. A truncated summary blocks export.
+
+- **Check which simulator Metro serves before Play (#856).** If the selected simulator disconnects, the remaining OpenReader debugger can belong to another run. A volume check by UDID alone used to allow Play there. The CDP playback probes now require a unique booted name matching that UDID and one matching debugger. Resolve a duplicate simulator name or stale `OPENREADER_DEVICE` before retrying.
+
 - **A silent launch can still list Voices (#766, #767).** The shell prefetches each enabled Provider on mount. For an authorized disposable simulator run with no Provider requests, back up settings and harness privately, start with an empty `enabledProviders` in the disposable settings and restore the original list through the Debug settings patch after the last launch. Verify the persisted settings and harness against their original hashes and check the Debug Log from the first test launch.
 
 - **Time each AXe batch touch separately (#766).** Even consecutive `touch` steps probed orientation again and Back arrived after PDF recovery finished. Timestamp verbose HID send and completion lines for each down and up, then compare them with the movie and `pdf-resume` before claiming overlap.
