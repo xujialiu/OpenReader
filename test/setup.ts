@@ -28,23 +28,18 @@ vi.mock('expo-sqlite', () => import('./sqlite-sync'));
 vi.mock('react-native-webview', () => ({ default: 'WebView' }));
 vi.mock('react-native-svg', () => ({ default: 'Svg', Circle: 'Circle', Path: 'Path' }));
 
-const forbidden: typeof fetch = (input) => {
-  const target = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-  return Promise.reject(
-    new Error(
-      `Tests must not reach the network; something called fetch(${JSON.stringify(target)}). ` +
-        'Providers take fetch as an injected dependency — pass a fake one in.',
-    ),
+const forbidden: typeof fetch = async () => {
+  throw new Error(
+    'Tests must not reach the network. Providers take fetch as an injected dependency — pass a fake one in.',
   );
 };
 
-let real: typeof globalThis.fetch | undefined;
-
-beforeEach(() => {
-  real = globalThis.fetch;
+// Imports can capture fetch before the first test. Keep the guard in place
+// during teardown too, even if a test temporarily installed its own double.
+function blockNetwork() {
   globalThis.fetch = forbidden;
-});
+}
 
-afterEach(() => {
-  if (real) globalThis.fetch = real;
-});
+blockNetwork();
+beforeEach(blockNetwork);
+afterEach(blockNetwork);
