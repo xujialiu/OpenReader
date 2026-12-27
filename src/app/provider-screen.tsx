@@ -1,5 +1,5 @@
 /**
- * Enablement locks credentials and Voice sources. The Fish Model stays adjustable. Credentials autosave only to the Keychain.
+ * Enablement locks credentials. Fish Audio and OpenRouter Models and Voice sources stay adjustable.
  *
  * Laid out as design 0041 lays out every setting that freezes others: the switch
  * first, its label fixed at `Enabled` with what is happening now on the line
@@ -13,11 +13,13 @@ import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import type { ProviderId } from '../core/providers/types';
 import { useFishModels } from './use-fish-models';
+import { useOpenRouterModels } from './use-openrouter-models';
 import { useHeldReading } from './reading-host';
 import { ActionRow, FieldRow, Footnote, HeaderButton, SettingsGroup, SettingsPage, SwitchRow, TextRow, ValueRow, type Choice } from './controls';
 import type { ScreenProps } from './routes';
 import { useShell } from './routes';
-import { hasProviderAddress, headersAreOffered, keyIsOffered, PROVIDER_LABELS, SENTENCES_AT_ONCE, type AppSettings } from './settings';
+import { hasProviderAddress, headersAreOffered, isOpenRouterFishModel, keyIsOffered, openRouterSources,
+  PROVIDER_LABELS, SENTENCES_AT_ONCE, type AppSettings } from './settings';
 import { useProviderKey, useGatewayHeaders, type ProviderSecret } from './use-provider-secrets';
 import { useSecretInput } from './use-secret-input';
 import { latestProviderEdit } from './provider-edits';
@@ -50,6 +52,36 @@ function SecretField({ id, label, secret, locked, placeholder, onEdit, onError }
       icon={revealed ? 'eyeOff' : 'eye'} onPress={() => setRevealed((previous) => !previous)} />} />;
 }
 
+/** Settings only changes what the next listing includes, even for the Voice in use. */
+function VoiceSources({ id, disabled, enabled }: { id: 'fish' | 'openrouter'; disabled: boolean; enabled: boolean }) {
+  const { settings, setSettings } = useShell();
+  const model = settings.openrouter.model;
+  const sources = id === 'fish' ? settings.fish : openRouterSources(settings.openrouter);
+  const change = (update: Partial<Omit<AppSettings['fish'], 'model'>>) => {
+    if (disabled) return;
+    setSettings((previous) => {
+      if (previous.enabledProviders.includes(id) !== enabled) return previous;
+      if (id === 'fish') return { ...previous, fish: { ...previous.fish, ...update } };
+      const router = previous.openrouter;
+      if (router.model !== model) return previous;
+      return { ...previous, openrouter: { ...router, sources: {
+        ...router.sources, [model]: { ...openRouterSources(router), ...update },
+      } } };
+    });
+  };
+  return <SettingsGroup title="Voice sources">
+    <SwitchRow label="Official voices" value={sources.includeOfficial} disabled={disabled}
+      onChange={(includeOfficial) => change({ includeOfficial })} />
+    {id === 'fish' ? <SwitchRow label="Your voices" value={settings.fish.includeOwn} disabled={disabled}
+      onChange={(includeOwn) => change({ includeOwn })} /> : null}
+    <SwitchRow label="Manual voices" value={sources.includeManual} disabled={disabled}
+      onChange={(includeManual) => change({ includeManual })} />
+    {sources.includeManual ? <TextRow label="Voices" value={sources.voices} editable={!disabled}
+      placeholder="IDs or links, separated by spaces or commas"
+      onChangeText={(voices) => change({ voices })} /> : null}
+  </SettingsGroup>;
+}
+
 export function ProviderScreen({ route, navigation }: ScreenProps<'Provider'>) {
   const { id } = route.params;
   const { settings, setSettings, retrySettingsRead } = useShell();
@@ -68,6 +100,7 @@ export function ProviderScreen({ route, navigation }: ScreenProps<'Provider'>) {
     setSettings((previous) => previous.enabledProviders.includes(id) ? previous : edit(previous));
   const reading = useHeldReading();
   const models = useFishModels(id === 'fish', settings.fish.model);
+  const router = useOpenRouterModels(id === 'openrouter', settings.openrouter.model);
   const [requestedModel, setRequestedModel] = useState<string | null>(null);
   const pendingModel = reading.current?.pendingModel;
   const modelError = requestedModel && requestedModel !== settings.fish.model ? reading.current?.voiceError : null;
@@ -96,13 +129,15 @@ export function ProviderScreen({ route, navigation }: ScreenProps<'Provider'>) {
       <SwitchRow label="Enabled" accessibilityLabel={`Enable ${PROVIDER_LABELS[id]}`} value={connection.enabled}
         disabled={checkingUnavailable} onChange={connection.toggle}
         note={connection.busy ? 'Testing…' : connection.enabled
-          ? id === 'fish' ? 'Turn off to edit the API key or Voice sources.' : 'Turn off to edit.'
+          ? id === 'fish' || id === 'openrouter' ? 'Turn off to edit the API key.' : 'Turn off to edit.'
           : undefined} />
       <ActionRow label="Test connection" disabled={checkingUnavailable} onPress={() => void connection.test()} />
     </SettingsGroup>
     <SettingsGroup footer={<>
       {protectedAddress && !locked ? <Footnote>Clear the OpenAI API key before changing the Address.</Footnote> : null}
       {failures.map((line) => <Footnote key={line} attention>{line}</Footnote>)}
+      {router.loading ? <Footnote>Loading Models…</Footnote> : null}
+      {router.note ? <Footnote attention>{router.note}</Footnote> : null}
       {id === 'fish' ? <>
         <Footnote>Fish Audio determines the free Model’s availability and terms. It retains your text and has no speed guarantee. Paid Models use your Fish Audio credit.</Footnote>
         {models.failed ? <Footnote attention>Additional Models could not be loaded. Reopen this page to try again.</Footnote> : null}
@@ -127,6 +162,10 @@ export function ProviderScreen({ route, navigation }: ScreenProps<'Provider'>) {
         placeholder="Not set" onEdit={connection.clearNote} onError={reportSecretError} /> : null}
       {id === 'fish' ? <ValueRow label="Model" choices={models.choices} chosen={pendingModel ?? settings.fish.model}
         disabled={checkingUnavailable} onChoose={chooseModel} /> : null}
+      {id === 'openrouter' ? <ValueRow label="Model" choices={router.choices} chosen={settings.openrouter.model}
+        disabled={!!retrySettingsRead || !router.choices.length}
+        onChoose={(model) => setSettings((previous) => ({ ...previous, openrouter: { ...previous.openrouter, model } }))} /> : null}
+      {router.note ? <ActionRow label="Retry" onPress={router.retry} /> : null}
       {id === 'azure' ? <FieldRow label="Region" value={settings.azure.region} editable={!locked} placeholder="eastasia"
         onChangeText={(region) => editConfiguration((previous) => ({ ...previous, azure: { region } }))} /> : null}
       {id === 'compatible' ? <FieldRow label="Model" value={settings.compatible.model} editable={!locked}
@@ -135,14 +174,9 @@ export function ProviderScreen({ route, navigation }: ScreenProps<'Provider'>) {
       {headersAreOffered(id) ? <SecretField key={`${id}:headers`} id={id} label="Extra headers" secret={headers} locked={locked}
         placeholder="Name: value; Name: value" onEdit={connection.clearNote} onError={reportSecretError} /> : null}
     </SettingsGroup>
-    {id === 'fish' ? <SettingsGroup title="Voice sources">
-      {([['includeOfficial', 'Official voices'], ['includeOwn', 'Your voices'], ['includeManual', 'Manual voices']] as const).map(([source, label]) =>
-        <SwitchRow key={source} label={label} value={settings.fish[source]} disabled={locked}
-          onChange={(included) => editConfiguration((previous) => ({ ...previous, fish: { ...previous.fish, [source]: included } }))} />)}
-      {settings.fish.includeManual ? <TextRow label="Voices" value={settings.fish.voices} editable={!locked}
-        placeholder="IDs or links, separated by spaces or commas"
-        onChangeText={(voices) => editConfiguration((previous) => ({ ...previous, fish: { ...previous.fish, voices } }))} /> : null}
-    </SettingsGroup> : null}
+    {id === 'fish' || (id === 'openrouter' && isOpenRouterFishModel(settings.openrouter.model))
+      ? <VoiceSources key={id === 'fish' ? id : settings.openrouter.model} id={id}
+          disabled={checkingUnavailable} enabled={connection.enabled} /> : null}
     {/* Last on every page, Fish Audio's included: it is how the provider is
         used rather than how it is reached. Never frozen: it changes how fast a
         download goes and nothing about the connection the switch checked. */}

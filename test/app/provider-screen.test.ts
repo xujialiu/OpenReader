@@ -5,6 +5,7 @@ import { ProviderScreen } from '../../src/app/provider-screen';
 import type { ScreenProps } from '../../src/app/routes';
 import { DEFAULT_SETTINGS, type AppSettings } from '../../src/app/settings';
 import { sharedFishModels, type FishSpeechModel } from '../../src/core/providers/fish-models';
+import * as openrouter from '../../src/core/providers/openrouter';
 import type { ProviderId } from '../../src/core/providers/types';
 
 const mock = vi.hoisted(() => ({ settings: null as unknown as AppSettings, busy: false, key: 'absent' }));
@@ -28,7 +29,10 @@ vi.mock('../../src/app/use-provider-connection', () => ({ useProviderConnection:
   enabled: mock.settings.enabledProviders.includes(id), busy: mock.busy, note: null, toggle: () => {}, clearNote: () => {}, test: async () => {},
 }) }));
 vi.mock('../../src/app/use-provider-secrets', () => ({ useProviderKey: () => ({ presence: { state: mock.key } }), useGatewayHeaders: () => ({}) }));
-vi.mock('../../src/app/use-secret-input', () => ({ useSecretInput: () => ({ value: '', change: () => {}, editable: true, error: null }) }));
+vi.mock('../../src/app/use-secret-input', () => ({
+  useSecretInput: (_id: string, _label: string, _secret: unknown, locked: boolean) =>
+    ({ value: '', change: () => {}, editable: !locked, error: null }),
+}));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const ERROR = 'Additional Models could not be loaded. Reopen this page to try again.';
@@ -46,6 +50,8 @@ async function show(id: ProviderId = 'fish') {
   });
 }
 const modelRow = () => view!.root.find((node) => String(node.type) === 'ValueRow' && node.props.label === 'Model');
+const row = (label: string) => view!.root.find((n) => typeof n.type === 'string' && n.props.label === label);
+const labels = () => view!.root.findAll((n) => typeof n.type === 'string' && !!n.props.label).map((n) => n.props.label);
 const choices = () => modelRow().props.choices.map((choice: { value: string }) => choice.value);
 const errors = () => view!.root.findAll((node) => String(node.type) === 'Footnote' && node.props.attention)
   .map((node) => [node.props.children].flat().join(''));
@@ -132,12 +138,13 @@ it('starts a fresh retry when the failed screen is closed and reopened', async (
   expect(load).toHaveBeenCalledTimes(2);
 });
 
-it('allows a Model edit while enabled, but keeps source controls locked and blocks edits while testing (#587)', async () => {
+it('allows Model and source edits while enabled, but keeps the key locked and blocks edits while testing (#899)', async () => {
   await show();
   expect(modelRow().props.disabled).toBe(false);
   mock.busy = true;
   await show();
   expect(modelRow().props.disabled).toBe(true);
+  expect(row('Official voices').props.disabled).toBe(true);
   await act(async () => modelRow().props.onChoose('drama-3'));
   expect(mock.settings.fish.model).toBe('saved-model');
   mock.busy = false;
@@ -146,10 +153,16 @@ it('allows a Model edit while enabled, but keeps source controls locked and bloc
   reading.current = { opened: true };
   await show();
   expect(modelRow().props.disabled).toBe(false);
-  const row = (label: string) => view!.root.find((n) => typeof n.type === 'string' && n.props.label === label);
-  for (const label of ['Official voices', 'Your voices', 'Manual voices']) expect(row(label).props.disabled).toBe(true);
-  expect(row('Voices').props.editable).toBe(false);
-  expect(row('Enabled').props.note).toContain('API key or Voice sources');
+  for (const label of ['Official voices', 'Your voices', 'Manual voices']) expect(row(label).props.disabled).toBe(false);
+  expect(row('Voices').props.editable).toBe(true);
+  expect(row('Enabled').props.note).toBe('Turn off to edit the API key.');
+  expect(row('API key').props.editable).toBe(false);
+  await act(async () => {
+    row('Official voices').props.onChange(false);
+    row('Your voices').props.onChange(true);
+    row('Voices').props.onChangeText('saved');
+  });
+  expect(mock.settings.fish).toMatchObject({ includeOfficial: false, includeOwn: true, voices: 'saved' });
   await act(async () => modelRow().props.onChoose('drama-3'));
   expect(mock.settings.fish.model).toBe('drama-3');
   expect(mock.settings.provider).toBe('local');
@@ -167,7 +180,7 @@ it('keeps the selected Voice source on if it was already enabled in the recovere
   expect(mock.settings).toEqual(recovered);
 });
 
-it('keeps Voice sources and manual IDs locked when an edit recovers an Enabled Provider (#558)', async () => {
+it('rejects stale source edits when the first edit recovers different enablement (#558)', async () => {
   mock.settings = { ...mock.settings, fish: { ...mock.settings.fish, includeManual: true, voices: 'saved' } };
   await show();
   const manual = view!.root.find((node) => String(node.type) === 'SwitchRow' && node.props.label === 'Manual voices');
@@ -177,6 +190,88 @@ it('keeps Voice sources and manual IDs locked when an edit recovers an Enabled P
   await act(async () => manual.props.onChange(false));
   await act(async () => voices.props.onChangeText('other'));
   expect(mock.settings).toEqual(recovered);
+});
+
+const paid = 'fish-audio/s2-pro';
+const free = paid + ':free';
+const other = 'elevenlabs/eleven-multilingual-v2';
+const catalogue = [{ id: free, label: 'S2 Pro :free — free' }, { id: paid, label: 'S2 Pro — paid' }, { id: other, label: 'Eleven' }];
+
+it('sets up OpenRouter while disabled, then edits sources per Fish Model without switching the held Reading (#899)', async () => {
+  const lookup = vi.spyOn(openrouter, 'loadOpenRouterModels').mockResolvedValue(catalogue);
+  await show('openrouter');
+  expect(labels()).toEqual(['Enabled', 'Test connection', 'API key', 'Model', 'Sentences at once']);
+  expect(row('API key').props.editable).toBe(true);
+  expect(choices()).toEqual([free, paid, other]);
+  expect(modelRow().props.chosen).toBe('');
+  const choose = async (model: string) => {
+    await act(async () => modelRow().props.onChoose(model));
+    await show('openrouter');
+  };
+  await choose(free);
+  expect(labels()).not.toContain('Your voices');
+  expect(row('Official voices').props.value).toBe(true);
+  expect(row('Manual voices').props.value).toBe(false);
+  await act(async () => row('Manual voices').props.onChange(true));
+  await show('openrouter');
+  const link = 'https://fish.audio/m/abcd';
+  await act(async () => row('Voices').props.onChangeText(link));
+  const stale = row('Voices').props.onChangeText;
+  expect(mock.settings).toMatchObject({ provider: 'compatible', voice: '', enabledProviders: [], openrouter: { model: free, activeModel: '' } });
+  const voice = openrouter.openRouterVoiceId(other, 'sarah');
+  mock.settings = { ...mock.settings, provider: 'openrouter', voice, enabledProviders: ['openrouter'],
+    openrouter: { ...mock.settings.openrouter, activeModel: other } };
+  reading.current = { opened: true };
+  await show('openrouter');
+  expect(row('API key').props.editable).toBe(false);
+  expect(row('Voices').props.editable).toBe(true);
+  await act(async () => {
+    row('Official voices').props.onChange(false);
+    row('Manual voices').props.onChange(false);
+  });
+  await choose(paid);
+  await act(async () => stale('wrong model'));
+  expect(row('Official voices').props.value).toBe(true);
+  expect(row('Manual voices').props.value).toBe(false);
+  await act(async () => row('Manual voices').props.onChange(true));
+  await show('openrouter');
+  expect(row('Voices').props.value).toBe('');
+  await act(async () => row('Voices').props.onChangeText('id'));
+  await choose(other);
+  expect(labels()).not.toContain('Official voices');
+  expect(labels()).not.toContain('Manual voices');
+  await choose(free);
+  expect(labels()).not.toContain('Voices');
+  expect(mock.settings.openrouter).toEqual({ model: free, activeModel: other, sources: {
+    [paid]: { includeOfficial: true, includeManual: true, voices: 'id' },
+    [free]: { includeOfficial: false, includeManual: false, voices: link },
+  } });
+  expect(mock.settings).toMatchObject({ provider: 'openrouter', enabledProviders: ['openrouter'], voice, fish: { voices: '' } });
+  expect(reading.chooseVoice).not.toHaveBeenCalled();
+  expect(lookup).toHaveBeenCalledTimes(1);
+});
+
+it('retries discovery without a connection check and ignores stale and missing Models (#899)', async () => {
+  const old = Promise.withResolvers<typeof catalogue>();
+  const lookup = vi.spyOn(openrouter, 'loadOpenRouterModels').mockReturnValueOnce(old.promise)
+    .mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(catalogue.slice(1)).mockResolvedValue(catalogue);
+  mock.settings = { ...mock.settings, openrouter: { ...mock.settings.openrouter, model: free } };
+  await show('openrouter');
+  expect(row('Enabled').props.disabled).toBe(false);
+  await show('local');
+  await show('openrouter');
+  expect(errors()).toEqual(['OpenRouter Models could not be loaded.']);
+  expect(row('Test connection').props.disabled).toBe(false);
+  await act(async () => old.resolve(catalogue));
+  expect(choices()).toEqual([]);
+  await act(async () => row('Retry').props.onPress());
+  expect(errors()).toEqual([`${free} is no longer listed.`]);
+  expect(modelRow().props.chosen).toBe(free);
+  await act(async () => row('Retry').props.onPress());
+  expect(choices()).toEqual([free, paid, other]);
+  expect(errors()).toEqual([]);
+  expect(lookup).toHaveBeenCalledTimes(4);
+  expect(mock.settings.openrouter.model).toBe(free);
 });
 
 it('hands a Model to the held Fish Reading and reports a refusal without changing Settings (#587)', async () => {
