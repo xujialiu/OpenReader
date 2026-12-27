@@ -1,5 +1,5 @@
 import * as Clipboard from 'expo-clipboard';
-import { useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { Alert } from 'react-native';
 import { readLocator, type DocumentFormat, type DocumentId, type ReadingPosition, type ReadingSpineItem } from '../core/document';
 import { needsReadingCopy, type ConvertedFormat } from '../core/document/identity';
@@ -100,6 +100,16 @@ export function ReaderActions({ document, onClose, onDelete, onSelect, onHighlig
   const [sharing, setSharing] = useState(false);
   /** The Debug Note's time while its alert is up (#305), or null. */
   const [noting, setNoting] = useState<string | null>(null);
+  // A Library Drawer can change subjects while an annotated copy is being
+  // written. Closing it also retires a pending Share as choice immediately.
+  const pendingShare = useRef<AbortController | null>(null);
+  const withdrawShare = useCallback(() => {
+    pendingShare.current?.abort();
+    pendingShare.current = null;
+  }, []);
+  const shareMenu = !!entry && page === 'menu' && !renaming && !noting && !openVoiceAfterDismissal;
+  useLayoutEffect(() => withdrawShare, [document, shareMenu, withdrawShare]);
+  if (sharing && !shareMenu) setSharing(false);
   /** The menu page's one failure line: a Share that failed, or a name that could not be written (#215). */
   const [failure, setFailure] = useState<string | null>(null);
   // Download's Select all, which only Download knows the rows for.
@@ -108,6 +118,7 @@ export function ReaderActions({ document, onClose, onDelete, onSelect, onHighlig
   // Another Document's `…`, touched in the Library behind the open drawer, opens that Document's menu afresh: a page kept from the last one, a move page above all, would act on the new Document unnoticed (#151).
   const [shown, setShown] = useState(document);
   if (shown !== document) {
+    setSharing(false);
     setOpenVoiceAfterDismissal(null);
     setShown(document); setPage('menu'); setRenaming(false); setFailure(null); setSelectAll(null); move.restart();
   }
@@ -115,15 +126,21 @@ export function ReaderActions({ document, onClose, onDelete, onSelect, onHighlig
   const voice = { provider: settings.provider, voice: settings.voice, label: settings.voice ? knownVoice(settings)?.label ?? `${PROVIDER_LABELS[settings.provider]} · ${settings.voice}` : '' };
   if (!entry) return null;
   const share = async () => {
+    if (pendingShare.current) return;
+    const request = new AbortController();
+    pendingShare.current = request;
     setSharing(true);
     setFailure(null);
     try {
       const format = needsReadingCopy(entry.format) ? await chooseShareFormat(entry.format) : entry.format;
-      if (format) await shareDocument(entry, settings.shareHighlights, format);
+      if (format && !request.signal.aborted) await shareDocument(entry, settings.shareHighlights, format, request.signal);
     } catch (problem) {
-      setFailure(problem instanceof Error ? problem.message : String(problem));
+      if (!request.signal.aborted) setFailure(problem instanceof Error ? problem.message : String(problem));
     } finally {
-      setSharing(false);
+      if (!request.signal.aborted) {
+        pendingShare.current = null;
+        setSharing(false);
+      }
     }
   };
   const saveNote = (time: string, comment: string) => {
@@ -138,7 +155,10 @@ export function ReaderActions({ document, onClose, onDelete, onSelect, onHighlig
   const header = page === 'menu'
     ? { titleLeft: true as const, title: entry.title, action: { icon: 'share' as const, label: 'Share', onPress: share, disabled: sharing } }
     : page === 'move' ? move.header : { title: TITLES[page], onBack: back ? () => setPage(back) : undefined, action: (page === 'download' || page === 'manage') && selectAll ? selectAll : undefined };
-  return <Drawer visible={!openVoiceAfterDismissal} onClose={() => { if (!openVoiceAfterDismissal) onClose(); }}
+  return <Drawer visible={!openVoiceAfterDismissal} onClose={() => {
+    withdrawShare();
+    if (!openVoiceAfterDismissal) onClose();
+  }}
     onDismiss={openVoiceAfterDismissal ? () => { onClose(); openVoiceAfterDismissal(); } : undefined}
     selectionFooter={page === 'download' || page === 'manage'} {...header}>
     {page === 'menu' ? <DrawerScroll>

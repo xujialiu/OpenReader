@@ -11,7 +11,7 @@ vi.mock('expo-clipboard', () => ({ setStringAsync: vi.fn() }));
 vi.mock('../../src/app/share-document', () => ({ shareDocument: vi.fn() }));
 vi.mock('../../src/app/routes', () => ({ useShell: () => shell }));
 vi.mock('../../src/app/reading-host', () => ({ useHeldReading: () => ({ current: null }) }));
-vi.mock('../../src/app/folder-actions', () => ({ useMovePage: () => ({}) }));
+vi.mock('../../src/app/folder-actions', () => ({ useMovePage: () => ({ restart() {} }) }));
 vi.mock('../../src/app/settings', () => ({ PROVIDER_LABELS: {} }));
 vi.mock('../../src/app/voice-catalog', () => ({ knownVoice: vi.fn() }));
 vi.mock('../../src/renderer', () => ({ spineIndexOf: vi.fn() }));
@@ -25,7 +25,8 @@ vi.mock('../../src/app/debug-note-alert', () => ({ DebugNoteAlert: 'Debug' }));
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const book = { id: asDocumentId('sha256:' + 'a'.repeat(64))!, title: 'Manuscript', format: 'epub', position: null };
-const shell = { library: { entries: [book] }, settings: { provider: 'openai', shareHighlights: true, appearance: { font: 'Georgia' } }, setSettings: vi.fn() };
+const other = { ...book, id: asDocumentId('sha256:' + 'b'.repeat(64))!, title: 'Other manuscript' };
+const shell = { library: { entries: [book, other] }, settings: { provider: 'openai', shareHighlights: true, appearance: { font: 'Georgia' } }, setSettings: vi.fn() };
 const onClose = vi.fn();
 let view: ReactTestRenderer;
 beforeEach(() => {
@@ -62,10 +63,10 @@ describe.each(['Library', 'reader'] as const)('Share from the %s', entrance => {
     expect(picker().labels).toEqual([label, 'EPUB', 'Cancel']);
     expect(shareDocument).not.toHaveBeenCalled();
     await picker().choose(label);
-    expect(shareDocument).toHaveBeenCalledExactlyOnceWith(book, true, format);
+    expect(shareDocument).toHaveBeenCalledExactlyOnceWith(book, true, format, expect.objectContaining({ aborted: false }));
     await pressShare();
     await picker().choose('EPUB');
-    expect(shareDocument).toHaveBeenLastCalledWith(book, true, 'epub');
+    expect(shareDocument).toHaveBeenLastCalledWith(book, true, 'epub', expect.objectContaining({ aborted: false }));
     expect(onClose).not.toHaveBeenCalled();
   });
 
@@ -74,7 +75,59 @@ describe.each(['Library', 'reader'] as const)('Share from the %s', entrance => {
     await open(entrance, format);
     await pressShare();
     expect(Alert.alert).not.toHaveBeenCalled();
-    expect(shareDocument).toHaveBeenCalledExactlyOnceWith(book, include, format);
+    expect(shareDocument).toHaveBeenCalledExactlyOnceWith(book, include, format, expect.objectContaining({ aborted: false }));
+  });
+});
+
+describe('a Share that outlives its actions Drawer (#847)', () => {
+  const switchTo = (document: typeof book.id) => act(async () => {
+    view.update(createElement(ReaderActions, { document, movable: true, onClose }));
+  });
+  it.each(['close', 'unmount', 'switch back'])('ignores an obsolete Share as choice after %s', async exit => {
+    await open('Library', 'md');
+    await pressShare();
+    const first = picker();
+    if (exit === 'close') await act(async () => view.root.find(node => String(node.type) === 'Drawer').props.onClose());
+    else if (exit === 'unmount') await act(async () => view.unmount());
+    else {
+      await switchTo(other.id);
+      await switchTo(book.id);
+    }
+    await first.choose('EPUB');
+    expect(shareDocument).not.toHaveBeenCalled();
+  });
+
+  it('retires pending preparation without attaching its failure to another row', async () => {
+    let fail!: () => void;
+    vi.mocked(shareDocument).mockReturnValueOnce(new Promise((_, reject) => {
+      fail = () => reject(new Error('First export failed'));
+    }));
+    await open('Library', 'pdf');
+    await pressShare();
+    const request = vi.mocked(shareDocument).mock.lastCall![3];
+    await switchTo(other.id);
+    expect.soft(request?.aborted).toBe(true);
+    expect.soft(header().disabled).toBe(false);
+    await act(async () => fail());
+    expect(view.root.findAll(node => String(node.type) === 'Footer')).toHaveLength(0);
+    await pressShare();
+    expect(shareDocument).toHaveBeenLastCalledWith(other, true, 'epub', expect.objectContaining({ aborted: false }));
+  });
+
+  it('keeps a current Share through a redraw and retires it on opening Appearance', async () => {
+    let finish!: () => void;
+    vi.mocked(shareDocument).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    await open('reader', 'epub');
+    await pressShare();
+    const signal = vi.mocked(shareDocument).mock.lastCall![3]!;
+    await act(async () => view.update(createElement(ReaderActions, { document: book.id, appearance: true, onClose })));
+    expect(signal.aborted).toBe(false);
+    expect(header().disabled).toBe(true);
+    await act(async () => view.root.findByProps({ icon: 'appearance' }).props.onPress());
+    expect(signal.aborted).toBe(true);
+    await act(async () => finish());
+    await act(async () => view.root.find(node => String(node.type) === 'Drawer').props.onBack());
+    expect(header().disabled).toBe(false);
   });
 });
 
@@ -115,7 +168,7 @@ it('keeps the drawer open through Cancel and dismissal, and allows a retry after
   await pressShare();
   expect(errors()).toEqual([]);
   await picker().choose('Markdown');
-  expect(shareDocument).toHaveBeenLastCalledWith(book, true, 'md');
+  expect(shareDocument).toHaveBeenLastCalledWith(book, true, 'md', expect.objectContaining({ aborted: false }));
   expect(header().disabled).toBe(false);
   expect(onClose).not.toHaveBeenCalled();
 });
@@ -130,7 +183,7 @@ it('enables Share again when the system sheet is dismissed', async () => {
   await act(async () => dismiss());
   await pressShare();
   await picker().choose('EPUB');
-  expect(shareDocument).toHaveBeenLastCalledWith(book, true, 'epub');
+  expect(shareDocument).toHaveBeenLastCalledWith(book, true, 'epub', expect.objectContaining({ aborted: false }));
   expect(onClose).not.toHaveBeenCalled();
 });
 

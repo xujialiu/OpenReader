@@ -136,6 +136,43 @@ it('passes the saved marks to native PDF export, then shares only the annotated 
   expect(exportPdf).toHaveBeenCalledOnce();
 });
 
+it.each(['epub', 'pdf'] as const)('withdraws an annotated %s before system submission and cleans up only the copy (#847)', async format => {
+  const request = new AbortController();
+  let finishPdf!: () => void;
+  const startedPdf = new Promise<void>(started => {
+    exportPdf.mockImplementationOnce((_uri: string, destination: string) => new Promise<void>(done => {
+      finishPdf = () => { disk.set(destination, strToU8('Annotated PDF')); done(); };
+      started();
+    }));
+  });
+  const sharing = shareDocument({ ...entry, format }, true, format, request.signal);
+  if (format === 'pdf') await startedPdf;
+  else expect(disk.has(outbox + format)).toBe(true); // The EPUB writer has begun.
+  request.abort();
+  if (format === 'pdf') finishPdf();
+  await sharing;
+  expect(sheet).not.toHaveBeenCalled();
+  expect(disk.has(outbox + format)).toBe(false);
+  const original = format === 'pdf' ? pdfBytes : readingCopy;
+  expect(disk.get('library/' + id + '.' + format)).toEqual(original);
+  await shareDocument({ ...entry, format }, false);
+  expect(sheet).toHaveBeenCalledOnce();
+  expect(disk.get(outbox + format)).toEqual(original);
+});
+
+it('keeps a submitted copy available even if the originating Drawer goes away (#847)', async () => {
+  const request = new AbortController();
+  let dismiss!: () => void;
+  sheet.mockReturnValueOnce(new Promise<void>(resolve => { dismiss = resolve; }));
+  const sharing = shareDocument(pdf, false, 'pdf', request.signal);
+  expect(sheet).toHaveBeenCalledOnce();
+  request.abort();
+  expect(disk.get(outbox + 'pdf')).toEqual(pdfBytes);
+  dismiss();
+  await sharing;
+  expect(disk.get(outbox + 'pdf')).toEqual(pdfBytes);
+});
+
 it('removes partial PDF output on failure and allows retry with the original', async () => {
   exportPdf.mockImplementationOnce(async (_uri: string, destination: string) => {
     disk.set(destination, strToU8('partial'));

@@ -38,7 +38,9 @@ let sharing = false;
  * It rejects with a sentence for the owner: the drawer shows the message as it
  * is (Q6 on #95), so it names what went wrong in their words.
  */
-export async function shareDocument(entry: Pick<LibraryEntry, 'id' | 'format' | 'title'>, includeHighlights: boolean, format = entry.format): Promise<void> {
+export async function shareDocument(entry: Pick<LibraryEntry, 'id' | 'format' | 'title'>, includeHighlights: boolean,
+  format = entry.format, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return;
   if (format !== entry.format && !(format === 'epub' && needsReadingCopy(entry.format))) {
     throw new Error('This document cannot be shared in that format.');
   }
@@ -61,6 +63,7 @@ export async function shareDocument(entry: Pick<LibraryEntry, 'id' | 'format' | 
         kept.copySync(copy);
       } else if (format === 'pdf') {
         const { exportPdf } = await import('./pdf');
+        if (signal?.aborted) return;
         await exportPdf(kept.uri, copy.uri, marks);
       } else {
         await annotateEpub(kept, copy, marks);
@@ -68,6 +71,12 @@ export async function shareDocument(entry: Pick<LibraryEntry, 'id' | 'format' | 
     } catch (error) {
       if (copy.exists) copy.delete();
       throw error;
+    }
+    // Wait for the writer to close before removing a withdrawn copy. Once
+    // submitted, the receiving app can still need this file after dismissal.
+    if (signal?.aborted) {
+      if (copy.exists) copy.delete();
+      return;
     }
     debugLog('document', `share ${shortId(entry.id)} as `, { documentText: copy.name }, `: copied in ${Date.now() - started} ms`);
     await Sharing.shareAsync(copy.uri, { mimeType: MEDIA_TYPE[format], dialogTitle: entry.title });
