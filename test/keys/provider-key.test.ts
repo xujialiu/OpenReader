@@ -49,6 +49,7 @@ function sourceOf(name: string): string {
  */
 const PROVIDER_IDS = [
   'openai-official',
+  'openrouter',
   'mimo',
   'compatible',
   'azure',

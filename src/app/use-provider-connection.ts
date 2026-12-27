@@ -3,7 +3,7 @@ import type { ProviderId } from '../core/providers/types';
 import { useShell } from './routes';
 import { testProviderConnection } from './provider-connection';
 import { flushProviderEdits, latestProviderEdit } from './provider-edits';
-import { providerConfiguration } from './settings';
+import { providerConfiguration, type AppSettings } from './settings';
 import { rememberVoices } from './voice-catalog';
 import { voiceLists } from './use-voices';
 
@@ -14,6 +14,11 @@ function setChecking(id: ProviderId, busy: boolean) {
   if (busy) checking.add(id);
   else checking.delete(id);
   for (const listener of listeners) listener();
+}
+
+// Standalone Fish also checks the enabled sources. OpenRouter checks only its key.
+function checkedConfiguration(settings: AppSettings, id: ProviderId) {
+  return id === 'fish' ? settings.fish : providerConfiguration(settings, id);
 }
 
 // A recovered configuration can be a fresh object with the same field values (#558).
@@ -27,7 +32,7 @@ function matchesCheck(checked: Record<string, unknown> | null, current: Record<s
 export function useProviderConnection(id: ProviderId) {
   const { settings, setSettings, retrySettingsRead } = useShell();
   const busy = useSyncExternalStore(subscribe, () => checking.has(id));
-  const config = providerConfiguration(settings, id);
+  const config = checkedConfiguration(settings, id);
   const [result, setResult] = useState<{ id: ProviderId; config: typeof config; note: string | null } | null>(null);
   const clearNote = useCallback(() => setResult(null), []);
   if (result && (result.id !== id || result.config !== config)) setResult(null);
@@ -47,9 +52,9 @@ export function useProviderConnection(id: ProviderId) {
       if (latestProviderEdit(id) !== edit) return;
       const voices = await testProviderConnection(settings, id);
       if (latestProviderEdit(id) !== edit) return;
-      rememberVoices(settings, id, voices);
+      if (id !== 'openrouter') rememberVoices(settings, id, voices);
       if (enable) setSettings((previous) => {
-        if (!matchesCheck(config, providerConfiguration(previous, id))) return previous;
+        if (!matchesCheck(config, checkedConfiguration(previous, id))) return previous;
         return { ...previous, enabledProviders: [...new Set([...previous.enabledProviders, id])] };
       });
       note = 'Connection successful';

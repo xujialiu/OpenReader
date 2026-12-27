@@ -101,7 +101,9 @@ export function consentQuestion(recipient: Recipient): { title: string; message:
       message: `Word Lookup sends the text you select to ${recipient.name}${key}.`,
     };
   }
-  const policy = recipient.company ? ` ${recipient.name}'s privacy policy applies.` : '';
+  const policy = recipient.key === 'provider:openrouter'
+    ? ' OpenRouter forwards the text to the service running the selected Model. Both services’ privacy policies apply.'
+    : recipient.company ? ` ${recipient.name}'s privacy policy applies.` : '';
   return {
     title: `Send text to ${recipient.name}?`,
     message: `To read aloud, OpenReader sends your document's text to ${recipient.name}${key}.${policy}`,

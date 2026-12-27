@@ -34,6 +34,7 @@ import { azureRegion, type HeaderWebSocket } from '../core/providers/azure';
 import type { ProviderDeps, ProviderSettings } from '../core/providers/factory';
 import { CLOUDFLARE_URL, validCloudflareAccount } from '../core/providers/cloudflare';
 import { MIMO_URL } from '../core/providers/mimo';
+import { decodeOpenRouterVoice, OPENROUTER_URL } from '../core/providers/openrouter';
 import { FISH_API } from '../core/providers/fish';
 import { DEFAULT_FISH_MODEL } from '../core/providers/fish-models';
 import { getLocalEngine, LOCAL_ENGINES } from '../core/providers/local/registry';
@@ -104,7 +105,7 @@ export function providerDepsFor(provider: ProviderId | null, beforeSend?: () => 
  * Where a Provider's synthesis goes, as an origin, or null when there is no
  * connection of its own to keep warm (ADR 0040).
  *
- * The three hosted Providers have one fixed address each; the two that speak to a
+ * The hosted Providers have one fixed address each; the two that speak to a
  * server of the owner's own go wherever the owner typed. Azure is null: its
  * synthesis opens a WebSocket of its own for every Utterance (`turn` in
  * `azure.ts`), so it never reuses an idle connection and has none to lose.
@@ -113,6 +114,8 @@ export function synthesisOrigin(settings: AppSettings, provider: ProviderId): st
   switch (provider) {
     case 'mimo':
       return MIMO_URL;
+    case 'openrouter':
+      return OPENROUTER_URL;
     case 'cloudflare':
       return CLOUDFLARE_URL;
     case 'fish':
@@ -184,6 +187,21 @@ export function headersAreOffered(provider: ProviderId): boolean {
   return provider === 'local' || provider === 'compatible';
 }
 
+export interface OpenRouterSources {
+  includeOfficial: boolean;
+  includeManual: boolean;
+  voices: string;
+}
+
+export function isOpenRouterFishModel(model: string): boolean {
+  return model.startsWith('fish-audio/');
+}
+
+export function openRouterSources({ model, sources }: AppSettings['openrouter']): OpenRouterSources {
+  return (isOpenRouterFishModel(model) && sources[model]) ||
+    { includeOfficial: true, includeManual: false, voices: '' };
+}
+
 /** Device-local preferences. Credentials live separately in the Keychain. */
 export interface AppSettings {
   lookup: LookupSettings;
@@ -193,6 +211,13 @@ export interface AppSettings {
   savedCompatible?: true;
   enabledProviders: readonly ProviderId[];
   fish: { model: string; includeOfficial: boolean; includeOwn: boolean; includeManual: boolean; voices: string };
+  openrouter: {
+    /** Where the Voice drawer starts. Editing this in Settings never switches a Reading. */
+    model: string;
+    /** Last applied Model, retained even while another Provider reads (ADR 0105). */
+    activeModel: string;
+    sources: Record<string, OpenRouterSources>;
+  };
   compatible: {
     baseURL: string;
     model: string;
@@ -441,7 +466,7 @@ export const SENTENCES_AT_ONCE: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 
  * after another, and the rest were not measured.
  */
 export const DEFAULT_SENTENCES_AT_ONCE: Readonly<Record<ActiveProviderId, number>> = {
-  compatible: 1, azure: 1, speechify: 1, fish: 5, mimo: 1, cloudflare: 1, local: 1,
+  compatible: 1, azure: 1, speechify: 1, fish: 5, mimo: 1, cloudflare: 1, local: 1, openrouter: 1,
 };
 
 /**
@@ -480,6 +505,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   provider: 'compatible',
   enabledProviders: [],
   fish: { model: DEFAULT_FISH_MODEL, includeOfficial: true, includeOwn: false, includeManual: false, voices: '' },
+  openrouter: { model: '', activeModel: '', sources: {} },
   compatible: { baseURL: '', model: '' },
   // Empty rather than the plugin's `eastasia`: a key belongs to one region, and
   // a guessed one is refused with the same 401 as a wrong key.
@@ -542,7 +568,9 @@ export function readiness(settings: AppSettings, hasKey: boolean | null): Readin
   // No Voice means no Provider was chosen either: `settings.provider` is then the
   // one the settings start with, or one since disabled, and what it lacks is
   // beside the point. The Voice sheet offers only Providers that are ready (#103).
-  if (!settings.voice.trim()) return { ready: false, missing: ['a Voice'] };
+  if (!settings.voice.trim() || (settings.provider === 'openrouter' && !decodeOpenRouterVoice(settings.voice))) {
+    return { ready: false, missing: ['a Voice'] };
+  }
   if (!settings.enabledProviders.includes(settings.provider)) return { ready: false, missing: ['enabling'] };
   const missing = missingBeforeVoice(settings, settings.provider, hasKey === true);
   if (!missing.length) return { ready: true };
@@ -594,11 +622,7 @@ export function missingBeforeVoice(settings: AppSettings, provider: ProviderId, 
 
     case 'mimo':
     case 'speechify':
-      if (!hasKey) missing.push('an API key');
-      break;
-
-    // Fish needs nothing but the key: its Voice list carries the model's own
-    // Default entry, so there is no model to type and no address.
+    case 'openrouter':
     case 'fish':
       if (!hasKey) missing.push('an API key');
       break;
@@ -626,11 +650,21 @@ export function enabledProviders(settings: AppSettings): readonly ProviderId[] {
  */
 export function selectVoice(settings: AppSettings, provider: ProviderId, voice: string, fishModel?: string): AppSettings {
   if (!settings.enabledProviders.includes(provider) || provider === 'openai-official') return settings;
+  if (provider === 'openrouter') return selectOpenRouterVoice(settings, voice);
   if (settings.savedCompatible) { settings = { ...settings }; delete settings.savedCompatible; }
   if (provider === 'fish' && fishModel && fishModel !== settings.fish.model) {
     return { ...settings, provider, voice, fish: { ...settings.fish, model: fishModel } };
   }
   return { ...settings, provider, voice };
+}
+
+function selectOpenRouterVoice(settings: AppSettings, voice: string): AppSettings {
+  const pair = decodeOpenRouterVoice(voice);
+  if (!pair) return settings;
+  const next: AppSettings = { ...settings, provider: 'openrouter', voice,
+    openrouter: { ...settings.openrouter, model: pair.model, activeModel: pair.model } };
+  delete next.savedCompatible;
+  return next;
 }
 
 /**
@@ -642,6 +676,7 @@ export function selectVoice(settings: AppSettings, provider: ProviderId, voice: 
  */
 export function selectSavedVoice(settings: AppSettings, provider: ProviderId, voice: string): AppSettings {
   if (!voice.trim()) return settings;
+  if (provider === 'openrouter') return selectOpenRouterVoice(settings, voice);
   const active = speechProvider(settings, provider);
   const next = { ...settings, provider: active ?? provider, voice };
   if (!active && provider === 'compatible') next.savedCompatible = true;
@@ -733,7 +768,7 @@ export function providerFields(provider: ProviderId): readonly string[] {
   const fields: string[] = [];
   if (provider === 'local') fields.push('an engine');
   if (provider === 'local' || provider === 'compatible') fields.push('the address of the server');
-  if (provider === 'compatible') fields.push('a model');
+  if (provider === 'compatible' || provider === 'openrouter') fields.push('a model');
   if (provider === 'cloudflare') return ['an Account ID', 'an API Token'];
   if (keyIsOffered(provider)) fields.push(keyIsRequired(provider) ? 'an API key' : 'an API key if the server wants one');
   if (provider === 'azure') fields.push('a region');
@@ -761,8 +796,8 @@ export interface ProviderSecrets {
  * The settings `createProvider` reads, with each credential in the one section
  * it belongs to.
  *
- * Every section is filled in because `ProviderSettings` describes all six and
- * the factory reads one; the five that are not selected get no key and no
+ * Every section is filled in because `ProviderSettings` describes all of them and
+ * the factory reads one; the others get no key and no
  * headers. That is not defensive tidiness — it is philosophy rule 3 in the only
  * place it can be enforced, since this is the single call that turns a typed
  * credential into something a Provider can use.
@@ -783,6 +818,7 @@ export function providerSettings(settings: AppSettings, secrets: ProviderSecrets
     azure: { apiKey: keyFor('azure'), region: settings.azure.region },
     speechify: { apiKey: keyFor('speechify') },
     mimo: { apiKey: keyFor('mimo') },
+    openrouter: { ...openRouterSources(settings.openrouter), model: settings.openrouter.model, apiKey: keyFor('openrouter') },
     cloudflare: { apiToken: keyFor('cloudflare'), accountId: settings.cloudflare.accountId.trim() },
     // The Model is the owner's choice, for all Fish Voices on this device (#229).
     fish: { apiKey: keyFor('fish'), ...settings.fish },
@@ -797,9 +833,10 @@ export function providerSettings(settings: AppSettings, secrets: ProviderSecrets
   };
 }
 
-/** The editable, non-secret configuration of a single Provider. */
+/** Only the configuration that affects speech. OpenRouter's Model travels in the Voice ID. */
 export function providerConfiguration(settings: AppSettings, id: ProviderId) {
-  if (id === 'speechify' || id === 'mimo' || id === 'openai-official') return null;
+  if (id === 'speechify' || id === 'mimo' || id === 'openai-official' || id === 'openrouter') return null;
+  if (id === 'fish') return { model: settings.fish.model };
   return settings[id];
 }
 

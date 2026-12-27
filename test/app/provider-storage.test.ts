@@ -16,6 +16,28 @@ vi.mock('../../modules/open-reader-offline', () => ({ offlineNative: {
 } }));
 
 describe('local settings persistence', () => {
+  it('keeps separate configured and active OpenRouter Models and per-variant sources without secrets (#899)', () => {
+    const model = 'fish-audio/s2-pro';
+    const variant = model + ':free';
+    expect(parseSettings({}).openrouter).toEqual({ model: '', activeModel: '', sources: {} });
+    const stored = parseSettings({ version: 1, settings: {
+      provider: 'local', enabledProviders: ['openrouter'], voice: 'af_bella',
+      openrouter: { model: variant, activeModel: model, apiKey: 'secret', sources: {
+        [model]: { includeManual: true, includeOwn: true, voices: 'id', apiKey: 'secret' },
+        [variant]: { includeOfficial: false, includeManual: false, voices: 'kept while off' },
+        'another/service': { voices: 'ignored' }, invalid: 1,
+      } },
+    } });
+    expect(stored.openrouter).toEqual({ model: variant, activeModel: model, sources: {
+      [model]: { includeOfficial: true, includeManual: true, voices: 'id' },
+      [variant]: { includeOfficial: false, includeManual: false, voices: 'kept while off' },
+    } });
+    writeSettings(stored);
+    expect(readSettings()).toEqual(stored);
+    expect(readSettings().enabledProviders).toEqual(['openrouter']);
+    expect(disk.get('settings.json')).not.toContain('secret');
+  });
+
   it('includes highlights in a shared EPUB by default and remembers an explicit opt-out', () => {
     expect(parseSettings({ version: 1, settings: {} }).shareHighlights).toBe(true);
     for (const shareHighlights of [false, true]) {
@@ -145,7 +167,7 @@ describe('local settings persistence', () => {
   });
   it('starts Fish Audio at five sentences at once and every other Provider at one, and keeps a choice across a reload (#64)', () => {
     expect(parseSettings({ version: 1, settings: {} }).sentencesAtOnce)
-      .toEqual({ compatible: 1, azure: 1, speechify: 1, fish: 5, mimo: 1, cloudflare: 1, local: 1 });
+      .toEqual({ compatible: 1, azure: 1, speechify: 1, fish: 5, mimo: 1, cloudflare: 1, local: 1, openrouter: 1 });
     const settings = { ...DEFAULT_SETTINGS, sentencesAtOnce: { ...DEFAULT_SETTINGS.sentencesAtOnce, fish: 8, azure: 2 } };
     writeSettings(settings);
     expect(readSettings().sentencesAtOnce).toEqual(settings.sentencesAtOnce);
@@ -153,7 +175,7 @@ describe('local settings persistence', () => {
   it('reads a number of sentences the menu does not offer as that Provider’s default', () => {
     // Zero would stop every download; eleven and a string are not on the menu, and a Provider this build lacks is dropped.
     const read = parseSettings({ version: 1, settings: { sentencesAtOnce: { fish: 0, azure: 11, local: '3', compatible: 2.5, retired: 4 } } }).sentencesAtOnce;
-    expect(read).toEqual({ compatible: 1, azure: 1, speechify: 1, fish: 5, mimo: 1, cloudflare: 1, local: 1 });
+    expect(read).toEqual({ compatible: 1, azure: 1, speechify: 1, fish: 5, mimo: 1, cloudflare: 1, local: 1, openrouter: 1 });
     expect(SENTENCES_AT_ONCE).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
   });
   it('starts with 24-point text and 5% Margins, without changing saved choices', () => {
