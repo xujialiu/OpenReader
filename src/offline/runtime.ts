@@ -65,7 +65,7 @@ import { downloadActionLine, offlineSummaryLine, voiceFacts } from './diagnostic
 import { offlineRepository } from "./database";
 import { audioKey, voiceKey, documentKey } from "./catalog-keys";
 import { createRechecks, RecheckInterrupted, type RecheckSection } from "./rechecks";
-import { fishModelOf, inFishModel, narrationIdentity, withFishModel } from "./narration-voice";
+import { fishModelOf, inFishModel, narrationIdentity, openRouterPair, withFishModel } from "./narration-voice";
 import { DEFAULT_FISH_MODEL } from "../core/providers/fish-models";
 import { downloadSpeech, speechKeying } from "./speech";
 import type { ChapterProgress, RecheckGrant, VoiceInventory } from "./catalog";
@@ -82,6 +82,7 @@ let preparationCurrent = false;
 let fishModelChangedBeforeLoad = false;
 // Switching off retires pending work. Switching on also retires work that
 // began while disabled, before it can use a new Address or Model (#895, #897).
+// Applying a different OpenRouter Model also retires pending permissions.
 const activationChanges = new Map<ProviderId, symbol>();
 // Delete can arrive before Download selected has a task to retire (#896).
 const pendingSelections = new Set<Pick<DownloadTask, 'document' | 'voice' | 'chapters'>>();
@@ -113,6 +114,7 @@ const deletionEpochs = new Map<string, number>();
 let starting: Promise<void> | null = null;
 interface SpeechRequest {
   provider: ProviderId | null;
+  openRouterModel?: string;
   controller: AbortController;
   sent: boolean;
   withdrawn: boolean;
@@ -577,7 +579,7 @@ async function synthesize(
   const saved = await savedClip(document, voice, text);
   if (saved) {
     const provider = speechProvider(current, voice.provider);
-    if (online && provider) keepWarm(synthesisOrigin(current, provider));
+    if (online && provider && current.enabledProviders.includes(provider)) keepWarm(synthesisOrigin(current, provider));
     return saved;
   }
   const key = requestKey(document, voice, text, current);
@@ -596,7 +598,10 @@ async function synthesize(
   else {
     const demand = new SynthesisDemand(wanted);
     const controller = new AbortController();
-    const request: SpeechRequest = { provider: speechProvider(current, voice.provider), controller, sent: false, withdrawn: false };
+    const request: SpeechRequest = {
+      provider: speechProvider(current, voice.provider), openRouterModel: openRouterPair(voice)?.model,
+      controller, sent: false, withdrawn: false,
+    };
     const check = () => {
       if (request.withdrawn) throw new SupersededClip();
       demand.check();
@@ -696,7 +701,7 @@ export function offlineProvider(
   return {
     id: current.provider,
     capabilities: {
-      wordTimestamps: ["azure", "fish", "speechify", "local"].includes(current.provider),
+      wordTimestamps: ["azure", "fish", "openrouter", "speechify", "local"].includes(current.provider),
     },
     listVoices: async () => [],
     // Before the clip fetcher's clock (#109): the owner's answer is not timed.
@@ -1126,9 +1131,14 @@ const kick = () => {
     });
 };
 /** A settings change cannot resume an old Model, including through a stale UI callback. */
-const canDownload = (voice: OfflineVoice) =>
-  (settings ? !!speechProvider(settings, voice.provider) : voice.provider !== 'openai-official')
-  && inFishModel(voice, settings?.fish.model ?? DEFAULT_FISH_MODEL);
+function canDownload(voice: OfflineVoice): boolean {
+  if (voice.provider === 'openrouter') {
+    return !!settings?.enabledProviders.includes('openrouter') &&
+      openRouterPair(voice)?.model === settings.openrouter.activeModel;
+  }
+  return (settings ? !!speechProvider(settings, voice.provider) : voice.provider !== 'openai-official')
+    && inFishModel(voice, settings?.fish.model ?? DEFAULT_FISH_MODEL);
+}
 const resumesAutomatically = (task: DownloadTask) => pausing.GOES_ON.includes(task.state) || task.state === 'interrupted';
 /** Each permission wait belongs to the Provider activation that asked. */
 function downloadPermission(voice: OfflineVoice) {
@@ -1138,7 +1148,9 @@ function downloadPermission(voice: OfflineVoice) {
 }
 export function configureDownloads(next: AppSettings): void {
   const rekey = !!settings && speechKeying(settings) !== speechKeying(next);
-  const changedModel = !!settings && settings.fish.model !== next.fish.model;
+  const changedFish = !!settings && settings.fish.model !== next.fish.model;
+  const previousOpenRouter = settings?.openrouter.activeModel;
+  const changedOpenRouter = !!previousOpenRouter && previousOpenRouter !== next.openrouter.activeModel;
   // Read each time a place is to be filled (#311): a running download looks again at once, so a higher number is used now.
   const changedAtOnce = !!settings && JSON.stringify(settings.sentencesAtOnce) !== JSON.stringify(next.sentencesAtOnce);
   const changedCatalogue = !!settings && settings.compatible.migratedOpenAI !== next.compatible.migratedOpenAI;
@@ -1148,9 +1160,6 @@ export function configureDownloads(next: AppSettings): void {
   if (disabled.length || enabled.length) {
     const changed = new Set([...disabled, ...enabled]);
     for (const provider of changed) activationChanges.set(provider, Symbol());
-    // A pending key or Consent read checks the task again before dispatch.
-    // Adapters can still be waiting on a queue, warm-up, socket or retry.
-    // Keep a POST already out, but revoke every subsequent send (#799).
     let paused = false;
     for (const task of tasks) {
       const provider = speechProvider(next, task.voice.provider);
@@ -1159,23 +1168,34 @@ export function configureDownloads(next: AppSettings): void {
         paused = true;
       }
     }
+    if (paused) fire(persist().then(kick));
+  }
+  if (disabled.length || changedOpenRouter) {
+    // Keep the reply to a POST already out. A pending catalogue lookup,
+    // warm-up or retry cannot send after its Provider or Model retires.
     for (const { request } of flights.values()) {
-      if (!request.provider || !disabled.includes(request.provider)) continue;
+      const retired = changedOpenRouter && request.openRouterModel === previousOpenRouter;
+      if (!retired && (!request.provider || !disabled.includes(request.provider))) continue;
       request.withdrawn = true;
       if (!request.sent) request.controller.abort();
     }
-    if (paused) fire(persist().then(kick));
   }
   if (changedCatalogue) {
     for (const task of tasks) if (task.state !== 'done' && !speechProvider(next, task.voice.provider)) pausing.pauseAll(task);
     if (loaded) fire(persist());
   }
-  if (changedAtOnce && !changedModel) kick();
-  if (changedModel) {
-    if (!loaded) fishModelChangedBeforeLoad = true;
-    for (const task of tasks) if (task.voice.provider === 'fish' && task.state !== 'done') pausing.pauseAll(task);
+  if (changedFish || changedOpenRouter) {
+    if (changedFish && !loaded) fishModelChangedBeforeLoad = true;
+    // A switch away and back can finish before the task snapshot or a
+    // Consent answer arrives. Neither is permission to resume the old work.
+    if (changedOpenRouter) activationChanges.set('openrouter', Symbol());
+    for (const task of tasks) {
+      if (task.state === 'done') continue;
+      if ((changedFish && task.voice.provider === 'fish') ||
+          (changedOpenRouter && openRouterPair(task.voice)?.model === previousOpenRouter)) pausing.pauseAll(task);
+    }
     fire(persist().then(kick));
-  }
+  } else if (changedAtOnce) kick();
   if (rekey) void ensureSpeechKeys();
 }
 let keying: Promise<void> = Promise.resolve();
@@ -1253,7 +1273,7 @@ export function startDownloads(): () => void {
         // Settings may have changed before async task loading finished.
         const provider = speechProvider(settings, task.voice.provider);
         if (task.state !== 'done' && ((task.voice.provider === 'fish' && fishModelChangedBeforeLoad)
-          || (provider && activationChanges.has(provider) && resumesAutomatically(task))
+          || (provider && activationChanges.has(provider) && (provider === 'openrouter' || resumesAutomatically(task)))
           || !canDownload(task.voice)
           || (task.voice.provider === 'openai-official' && !consent.allows(providerRecipient(settings, 'compatible', false).key)))) {
           pausing.pauseAll(task);

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { chapterCount, downloadedRows, listedInManage, marker, readingChapter, voiceChoices, type Marker } from '../../src/app/download-rows';
 import { fragmentOf, type ContentsRow } from '../../src/core/document/contents';
+import { openRouterVoiceId } from '../../src/core/providers/openrouter';
 import type { Chapter, DownloadTask } from '../../src/offline/model';
 
 const chapter = (id: string, textCount = 17, prepared = true): Chapter => ({ id, title: id, depth: 0, parent: null, texts: [], textCount, prepared });
@@ -214,7 +215,17 @@ describe('the counts the Download drawer writes (#144)', () => {
 });
 
 describe('Switch voice\'s entries (#329)', () => {
-  const providers = { fish: 'Fish Audio', azure: 'Azure' } as Parameters<typeof voiceChoices>[1];
+  const providers = { fish: 'Fish Audio', azure: 'Azure', openrouter: 'OpenRouter' } as Parameters<typeof voiceChoices>[1];
+  it('keeps different Voice IDs with the same name on a single OpenRouter Model distinguishable (#899)', () => {
+    const model = 'elevenlabs/multilingual-v2';
+    const voices = ['one', 'two', 'two'].map(id => ({
+      provider: 'openrouter' as const, voice: openRouterVoiceId(model, id), label: 'Sarah',
+    }));
+    expect(voiceChoices(voices, providers).map(v => v.label)).toEqual([
+      'Sarah · one (OpenRouter · elevenlabs/multilingual-v2)',
+      'Sarah · two (OpenRouter · elevenlabs/multilingual-v2)',
+    ]);
+  });
   it('lists a Voice once, by its id where it has no name, and names the Provider only where two names are the same', () => {
     expect(voiceChoices([
       { provider: 'fish', voice: 'b', label: 'Bea' },

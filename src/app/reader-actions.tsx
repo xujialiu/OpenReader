@@ -123,7 +123,9 @@ export function ReaderActions({ document, onClose, onDelete, onSelect, onHighlig
     setShown(document); setPage('menu'); setRenaming(false); setFailure(null); setSelectAll(null); move.restart();
   }
   // The one Voice (ADR 0089): what Download writes, and what its checks are about.
-  const voice = { provider: settings.provider, voice: settings.voice, label: settings.voice ? knownVoice(settings)?.label ?? `${PROVIDER_LABELS[settings.provider]} · ${settings.voice}` : '' };
+  const { provider, voice: id } = settings;
+  const fallback = provider === 'openrouter' ? '' : `${PROVIDER_LABELS[provider]} · ${id}`;
+  const voice = { provider, voice: id, label: id ? knownVoice(settings)?.label ?? fallback : '' };
   if (!entry) return null;
   const share = async () => {
     if (pendingShare.current) return;

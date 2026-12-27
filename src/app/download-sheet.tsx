@@ -5,7 +5,7 @@ import { recordingProvider, speechProvider } from '../core/providers/recording';
 import type { ReadingSpineItem } from '../core/document/contents';
 import { chapterTextCount, descendants, isPdfPage, NETWORK_WAIT_MESSAGE, speaks, type Chapter, type DownloadTask, type OfflineVoice, type TaskState } from '../offline/model';
 import * as downloads from '../offline/runtime';
-import { inFishModel, withFishModel } from '../offline/narration-voice';
+import { fishModelOf, inFishModel, narrationLabel, openRouterPair, withFishModel } from '../offline/narration-voice';
 import { useShell } from './routes';
 import type { SamplePage } from './reading-view';
 import { PROVIDER_LABELS } from './settings';
@@ -101,8 +101,14 @@ export function DownloadContent({ document, title, voice, playing, place, sample
     setSelected(new Set());
     setManagedVoice(null);
   }
-  const playerVoice = withFishModel({ ...voice, provider: recordingProvider(settings, voice.provider) }, settings.fish.model);
+  const saved = downloads.savedVoices(document);
+  // A saved choice has a local name even when the Voice catalogue is unavailable.
+  const playerVoice = voice.provider === 'openrouter' && !voice.label
+    ? saved.find((v) => downloads.sameVoice(v, voice)) ?? { ...voice, label: voice.voice }
+    : withFishModel({ ...voice, provider: recordingProvider(settings, voice.provider) }, settings.fish.model);
   const choice = manage && managedVoice ? withFishModel(managedVoice, settings.fish.model) : playerVoice;
+  const model = fishModelOf(choice) ?? openRouterPair(choice)?.model;
+  const name = narrationLabel(choice);
   // A live handover can land long after Switch voice, even on Manage.
   // Retire the previous Voice's selection and any pending restore (#893).
   const shownKey = voiceKey(choice);
@@ -120,7 +126,8 @@ export function DownloadContent({ document, title, voice, playing, place, sample
   useEffect(() => { downloads.requestPlan(document, title); }, [document, title]);
   const plan = downloads.planOf(document);
   const tasks = downloads.downloadTasks(document);
-  const savedOnly = !speechProvider(settings, choice.provider);
+  const savedOnly = !speechProvider(settings, choice.provider) ||
+    (choice.provider === 'openrouter' && !settings.enabledProviders.includes('openrouter'));
   const task = savedOnly ? undefined : tasks.find((t) => downloads.sameVoice(t.voice, choice));
   const chapters = useMemo(() => plan?.chapters ?? [], [plan]);
   const unit = chapters.length && isPdfPage(chapters[0].id) ? 'page' : 'chapter';
@@ -180,8 +187,8 @@ export function DownloadContent({ document, title, voice, playing, place, sample
 
   const completed = [...progress.values()].filter((p) => p.complete).length;
   const state = downloads.indexingState(document);
-  // Switch voice's menu (#329): every Voice with saved audio here, in the Model shown, the one shown among them.
-  const switchable = voiceChoices(downloads.savedVoices(document).filter((v) => inFishModel(v, settings.fish.model) && downloads.occupied(document, v) > 0), PROVIDER_LABELS);
+  // Only standalone Fish Audio is limited to the current Model (#329, #899).
+  const switchable = voiceChoices(saved.filter((v) => inFishModel(v, settings.fish.model) && downloads.occupied(document, v) > 0), PROVIDER_LABELS);
   const switchTo = (key: string) => {
     const next = switchable.find((entry) => entry.value === key)?.voice;
     // The checked entry is the Voice already shown: choosing it again changes nothing.
@@ -254,11 +261,11 @@ export function DownloadContent({ document, title, voice, playing, place, sample
   const canDeleteOthers = otherBytes > 0 && (keptBytes > 0 || (task && task.state !== 'done')) &&
     downloads.downloadsReady() && downloads.inventoryReady(document);
   const deleteOtherVoices = () => {
-    const name = `${choice.label || choice.voice} (${PROVIDER_LABELS[choice.provider]}${choice.provider === 'fish' ? ` · ${choice.model}` : ''})`;
+    const kept = `${name} (${PROVIDER_LABELS[choice.provider]}${model ? ` · ${model}` : ''})`;
     const warning = playing && !downloads.sameVoice(choice, playerVoice)
       ? ' Playback will continue. New speech requests may use the network and incur charges.' : '';
     Alert.alert('Delete all other voices audio?',
-      `Keep ${name}. Delete all other saved audio for this document and stop all other downloads for it, freeing ${downloads.formatBytes(otherBytes)}.${warning}`, [
+      `Keep ${kept}. Delete all other saved audio for this document and stop all other downloads for it, freeing ${downloads.formatBytes(otherBytes)}.${warning}`, [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Delete', style: 'destructive', onPress: () => {
           void downloads.removeOtherVoiceDownloads(document, choice).then(() => {
@@ -343,9 +350,9 @@ export function DownloadContent({ document, title, voice, playing, place, sample
   const [detailsHeight, setDetailsHeight] = useState(0);
   const [bulkHeight, setBulkHeight] = useState(0);
   const details = <View style={styles.lines} onLayout={event => setDetailsHeight(event.nativeEvent.layout.height)}>
-    {choice.provider === 'fish' ? <Text style={styles.voice}>Model · {PROVIDER_LABELS.fish} · {choice.model}</Text> : null}
+    {model ? <Text style={styles.voice}>Model · {PROVIDER_LABELS[choice.provider]} · {model}</Text> : null}
     <View style={styles.line}>
-      <Text style={[styles.voice, styles.grow]}>Voice · {choice.label || 'Choose a voice in the player'}</Text>
+      <Text style={[styles.voice, styles.grow]}>Voice · {name || 'Choose a voice in the player'}</Text>
       {switchable.some((entry) => entry.value !== shownKey) ? <View style={styles.switchVoice}>
         <ChoiceMenu label="Switch voice" choices={switchable} chosen={shownKey} onChoose={switchTo}>
           <View style={styles.switchWords}><Text style={link}>Switch voice</Text></View>

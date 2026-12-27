@@ -2,6 +2,7 @@ import { File } from 'expo-file-system';
 import { deleteAsync } from 'expo-file-system/legacy';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { SynthesisResult } from '../../src/core/providers/types';
+import { openRouterVoiceId } from '../../src/core/providers/openrouter';
 import { audioFiles } from '../../src/offline/audio-files';
 import { OfflineRepository } from '../../src/offline/repository';
 import { testCatalog } from './sqlite';
@@ -76,6 +77,25 @@ it('commits audio before metadata and does not delete the target when the move r
   expect(await audioFiles.read(saved!)).toEqual({ audio: 'encoded', bytes: new Uint8Array([7, 8, 9]), mediaType: 'audio/mp4', timestamps: clip.timestamps });
   expect([...fake.files.keys()].some((key) => key.includes('.pending'))).toBe(false);
   expect(fake.excluded).toHaveBeenCalled();
+});
+
+it('keeps Word Timing with only the OpenRouter Clip that supplied it after reopening (#899)', async () => {
+  const { catalog, close } = testCatalog();
+  const sarah = (model: string) => ({ provider: 'openrouter' as const, voice: openRouterVoiceId(model, 'sarah'), label: 'Sarah' });
+  const timed = sarah('elevenlabs/multilingual-v2');
+  const untimed = sarah('elevenlabs/multilingual-v2:free');
+  try {
+    await catalog.initialize();
+    const repository = new OfflineRepository(catalog, audioFiles);
+    await repository.saveClip('book', timed, 'Hi', clip, () => true);
+    await repository.saveClip('book', untimed, 'Hi', { ...clip, timestamps: undefined }, () => true);
+    const reopened = new OfflineRepository(catalog, audioFiles);
+    expect((await reopened.readClip('book', timed, 'Hi')).clip?.timestamps).toEqual(clip.timestamps);
+    const free = await reopened.readClip('book', untimed, 'Hi');
+    expect(free.clip).not.toBeNull();
+    expect(free.clip?.timestamps).toBeUndefined();
+    expect(await reopened.savedVoices('book')).toEqual(expect.arrayContaining([timed, untimed]));
+  } finally { close(); }
 });
 
 it.each(['.m4a', '.json'])('retries a Clip deletion when its %s file was inaccessible (#612)', async suffix => {

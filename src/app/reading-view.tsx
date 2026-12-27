@@ -60,8 +60,8 @@ import { DEBUG_MODE } from '../debug/mode';
 import { chapterOf, useNowPlaying } from '../now-playing';
 import type { OfflineVoice } from '../offline/model';
 import { recordingProvider } from '../core/providers/recording';
-import { withFishModel } from '../offline/narration-voice';
-import { chapterProgress, hasSavedVoice, inventoryError, inventoryReady, planOf, releaseProgress, requestInventory, requestProgress, useDownloads } from '../offline/runtime';
+import { narrationLabel, withFishModel } from '../offline/narration-voice';
+import { chapterProgress, hasSavedVoice, inventoryError, inventoryReady, planOf, releaseProgress, requestInventory, requestProgress, savedVoices, useDownloads } from '../offline/runtime';
 import { resolveMargins } from '../renderer/margins';
 import { ContentsSheet } from './contents-sheet';
 import { INK } from './controls';
@@ -909,11 +909,15 @@ function ReadingPage({
    * the locale, when there is one — or null until a list holding it has been asked
    * for. See `player.tsx`'s `voiceLine` for why nothing is fetched to fill it.
    */
+  const savedSpeaker = settings.provider === 'openrouter' && savedVoice
+    ? savedVoices(document.identity.id).find((v) => v.provider === 'openrouter' && v.voice === settings.voice)
+    : undefined;
   const voiceInUse = useMemo(() => {
     if (settings.savedCompatible || settings.provider === 'openai-official') return { label: settings.voice, locale: '' };
     const found = voiceInList(voices.voicesOf(settings.provider), settings.voice) ?? knownVoice(settings);
+    if (!found && savedSpeaker) return { label: narrationLabel(savedSpeaker), locale: '' };
     return found ? { label: found.label, locale: found.locale === MULTILINGUAL ? '' : found.locale } : null;
-  }, [voices, settings]);
+  }, [voices, settings, savedSpeaker]);
 
   const selectReadingVoice = reading.chooseVoice;
   const chooseVoice = useCallback(

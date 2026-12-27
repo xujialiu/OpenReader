@@ -3,6 +3,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { DocumentId, LibraryEntry } from '../../src/core/document';
+import { openRouterVoiceId } from '../../src/core/providers/openrouter';
 import { openDocument } from '../../src/app/document';
 import { ReadingHost, readerSlot, useHeldReading, type ReadingHandle } from '../../src/app/reading-host';
 import { DEFAULT_SETTINGS, type AppSettings } from '../../src/app/settings';
@@ -343,6 +344,29 @@ describe('a Voice chosen from the Download drawer', () => {
     expect(views.chosen).toEqual([]);
     expect(written).toEqual([{ ...fishOnly, provider: 'local', voice: 'af_bella' }]);
     await h.close();
+  });
+
+  it.each([false, true])('applies a saved OpenRouter pair with the Provider enabled=%s (#899)', async enabled => {
+    const model = 'elevenlabs/multilingual-v2:free';
+    const id = openRouterVoiceId(model, 'sarah');
+    const initial: AppSettings = { ...fishOnly, enabledProviders: enabled ? ['openrouter', 'fish'] : ['fish'],
+      openrouter: { activeModel: 'another/model', model: 'configured/model', sources: {} } };
+    shell.current = { ...was, settings: initial, setSettings: (how: (previous: AppSettings) => AppSettings) => { written.push(how(initial)); } };
+    const h = await host();
+    try {
+      await h.run(r => r.show(A));
+      await h.run(() => views.state!(true, false));
+      await h.run(r => r.left(A));
+      await h.run(r => r.chooseVoice('openrouter', id));
+      if (enabled) {
+        expect(views.chosen).toEqual([['openrouter', id]]);
+        expect(written).toEqual([]);
+      } else {
+        expect(views.chosen).toEqual([]);
+        expect(written).toEqual([{ ...initial, provider: 'openrouter', voice: id,
+          openrouter: { model, activeModel: model, sources: {} } }]);
+      }
+    } finally { await h.close(); }
   });
 
   it('is written to the settings when no Reading is held', async () => {

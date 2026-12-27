@@ -2,6 +2,7 @@ import { fragmentOf, rowOfPlace, type ContentsRow, type ReadingSpineItem } from 
 import type { ChapterProgress } from '../offline/catalog';
 import type { ProviderId } from '../core/providers/types';
 import { chapterTextCount, speaks, type Chapter, type DownloadTask, type OfflineVoice, type TaskState } from '../offline/model';
+import { narrationLabel, openRouterPair } from '../offline/narration-voice';
 import { isPaused } from '../offline/pausing';
 import { compareLabels } from './voices';
 
@@ -195,7 +196,7 @@ export function listedInManage(chapters: readonly Chapter[], markers: ReadonlyMa
 export const chapterCount = (count: number, what: 'downloaded' | 'failed', unit: 'chapter' | 'page' = 'chapter'): string =>
   `${count} ${unit}${count === 1 ? '' : 's'} ${what}`;
 
-/** A Voice as an entry of `Switch voice`'s menu: a Voice belongs to exactly one Provider (CONTEXT.md). */
+/** The OpenRouter Voice ID includes the exact Model, even across free and paid variants. */
 export const voiceKey = (voice: Pick<OfflineVoice, 'provider' | 'voice'>): string => `${voice.provider}/${voice.voice}`;
 
 /**
@@ -203,7 +204,8 @@ export const voiceKey = (voice: Pick<OfflineVoice, 'provider' | 'voice'>): strin
  * order the Voice drawer's Voice menu sorts by (`compareLabels`, design 0081).
  * An entry is the Voice's name alone, as the rows it replaced were; where two
  * entries share a name, each carries its Provider in brackets, which is what
- * tells them apart.
+ * tells them apart. OpenRouter always shows its Model, straight from the
+ * recording so the menu also works offline.
  *
  * Which Voices are given is the drawer's: those the Document has Offline
  * Narration in, in the Fish Audio Model shown.
@@ -211,10 +213,17 @@ export const voiceKey = (voice: Pick<OfflineVoice, 'provider' | 'voice'>): strin
 export function voiceChoices(voices: readonly OfflineVoice[], providers: Readonly<Record<ProviderId, string>>): { value: string; label: string; voice: OfflineVoice }[] {
   const once = new Map<string, OfflineVoice>();
   for (const voice of voices) if (!once.has(voiceKey(voice))) once.set(voiceKey(voice), voice);
-  const keep = [...once.values()];
-  const name = (voice: OfflineVoice) => voice.label || voice.voice;
-  const shared = new Set(keep.map(name).filter((label, at, all) => all.indexOf(label) !== at));
-  return keep
-    .map((voice) => ({ value: voiceKey(voice), label: shared.has(name(voice)) ? `${name(voice)} (${providers[voice.provider]})` : name(voice), voice }))
-    .sort((a, b) => compareLabels(a.label, b.label));
+  const keep = [...once.values()].map(voice => ({ voice, name: narrationLabel(voice), pair: openRouterPair(voice) }));
+  const entries = keep.map(({ voice, name, pair }) => {
+    const shared = keep.some(other => other.voice !== voice && other.name === name &&
+      (!pair || other.pair?.model === pair.model));
+    const provider = providers[voice.provider];
+    let label = name;
+    if (pair) {
+      const speaker = shared && pair.voice && pair.voice !== name ? `${name} · ${pair.voice}` : name;
+      label = `${speaker} (${provider} · ${pair.model})`;
+    } else if (shared) label = `${name} (${provider})`;
+    return { value: voiceKey(voice), label, voice };
+  });
+  return entries.sort((a, b) => compareLabels(a.label, b.label));
 }
