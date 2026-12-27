@@ -16,6 +16,7 @@ vi.mock('../../src/app/routes', () => ({ useShell: () => ({
   setSettings: (next: (previous: AppSettings) => AppSettings) => { store.settings = next(store.settings); },
 }) }));
 vi.mock('../../src/app/provider-connection', () => ({ testProviderConnection: store.test }));
+vi.mock('../../src/app/use-voices', () => ({ voiceLists: { cancel() {} } }));
 vi.mock('../../src/app/voice-catalog', () => ({ rememberVoices() {} }));
 vi.mock('../../src/app/use-provider-secrets', () => {
   const key = {

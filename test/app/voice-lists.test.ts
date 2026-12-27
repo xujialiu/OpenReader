@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { DEFAULT_SETTINGS, type AppSettings } from '../../src/app/settings';
-import { createVoiceLists, type VoiceListDeps } from '../../src/app/voice-lists';
+import { ASK_TIMEOUT_MS, createVoiceLists, type VoiceListDeps } from '../../src/app/voice-lists';
 import type { ProviderId, VoiceInfo } from '../../src/core/providers/types';
 
 /** A listing that answers when the test says so, one per call. */
@@ -51,6 +51,35 @@ describe('voice lists (#24)', () => {
     expect(await joined).toEqual([voice('en/a')]);
     expect(remembered).toEqual([['fish', [voice('en/a')]]]);
     expect(lists.asking().size).toBe(0);
+  });
+
+  it('retires only the disabled Provider and ignores an old answer during the next load (#837)', async () => {
+    const { lists, calls, remembered } = harness();
+    const old = lists.load(settings, 'fish');
+    const other = lists.load(settings, 'speechify');
+    lists.cancel('fish');
+    expect([...lists.asking()]).toEqual(['speechify']);
+    const fresh = lists.load(settings, 'fish');
+    calls[0].answer.resolve([voice('old')]);
+    await expect(old).rejects.toThrow();
+    expect(lists.load(settings, 'fish')).toBe(fresh);
+    expect(remembered).toEqual([]);
+    calls[1].answer.resolve([voice('other')]);
+    calls[2].answer.resolve([voice('fresh')]);
+    expect(await other).toEqual([voice('other')]);
+    expect(await fresh).toEqual([voice('fresh')]);
+    expect(lists.asking().size).toBe(0);
+  });
+
+  it('still reports the normal timeout when no one disables the Provider (#837)', async () => {
+    vi.useFakeTimers();
+    try {
+      const { lists } = harness();
+      const result = expect(lists.load(settings, 'fish')).rejects.toThrow('Fish Audio did not answer within 15 seconds.');
+      await vi.advanceTimersByTimeAsync(ASK_TIMEOUT_MS);
+      await result;
+      expect(lists.asking().size).toBe(0);
+    } finally { vi.useRealTimers(); }
   });
 
   it('keeps a failure at start to itself, and asks again, reporting, when the sheet asks', async () => {

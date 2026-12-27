@@ -5,6 +5,7 @@ import { testProviderConnection } from './provider-connection';
 import { flushProviderEdits } from './provider-edits';
 import { providerConfiguration } from './settings';
 import { rememberVoices } from './voice-catalog';
+import { voiceLists } from './use-voices';
 
 const checking = new Set<ProviderId>();
 const listeners = new Set<() => void>();
@@ -56,6 +57,7 @@ export function useProviderConnection(id: ProviderId) {
     setResult((current) => current === pending ? { ...pending, note } : current);
   };
   const disable = () => {
+    voiceLists.cancel(id);
     setSettings((previous) => ({ ...previous, enabledProviders: previous.enabledProviders.filter((provider) => provider !== id) }));
     clearNote();
   };
