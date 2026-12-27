@@ -348,6 +348,30 @@ describe('alignWords on a server that rewrites the text before speaking it (issu
     expect(slices(text, alignWordsToText(spoken(['a', 'pre', 'trained', 'model']), text))).toEqual(['a', 'pre', 'trained', 'model']);
   });
 
+  it.each([
+    ['３．１４', '3.14'], ['１，０００', '1,000'], ['ＡＢＣ＇ｓ', "ABC's"], ['３﹒１４', '3.14'], ['１﹐０００', '1,000'],
+  ])('matches a Provider using the other width of %s in both directions (#806)', (wide, narrow) => {
+    for (const [text, word] of [[wide, narrow], [narrow, wide]]) {
+      const result = alignWords(spoken([word]), text);
+      expect(result).toMatchObject({ paired: 1, bridged: 0, dropped: 0 });
+      expect(slices(text, result.timestamps)).toEqual([text]);
+    }
+  });
+
+  it('preserves correct split timings and the Text Anchor tokenization (#806)', () => {
+    const text = '３．１４';
+    expect(slices(text, alignWordsToText(spoken(['3', '14']), text))).toEqual(['３', '１４']);
+    expect(tokenize(text).map(t => t.key)).toEqual(['3', '14']);
+    expect(alignWordsToText(spoken(['3.14']), '３。１４')).toEqual([]);
+  });
+
+  it('keeps the original offsets alongside a soft hyphen (#806)', () => {
+    const text = 'co\u00adoperate ３．１４';
+    const result = alignWords(spoken(['cooperate', '3.14']), text);
+    expect(result).toMatchObject({ paired: 2, bridged: 0, dropped: 0 });
+    expect(slices(text, result.timestamps)).toEqual(['co\u00adoperate', '３．１４']);
+  });
+
   it('keeps a number with a thousands separator or a decimal point as one word', () => {
     const text = 'about 1,000 eyes and 0.99 more';
     const out = alignWordsToText(spoken(['about', 'one', 'thousand', 'eyes', 'and', 'zero', 'point', 'nine', 'nine', 'more']), text);

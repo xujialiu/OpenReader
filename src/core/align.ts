@@ -273,7 +273,22 @@ function pairTokens(server: string[], source: string[]): Map<number, number> {
   return pairs;
 }
 
+// Each mark maps to one ASCII code unit. Normalizing an entire string here
+// could move offsets (e.g. a ligature), and normalizing just the token keys
+// is too late when a wide point already split the number in two (#806).
+const WIDTH_PUNCTUATION = /[．，＇﹒﹐]/gu;
+
 export function alignWords(words: TimedWord[], sourceText: string): AlignReport {
+  const original = alignWithControls(words, sourceText);
+  if (!original.dropped && !original.bridged) return original;
+  if (sourceText.search(WIDTH_PUNCTUATION) < 0 && !words.some(w => w.text.search(WIDTH_PUNCTUATION) >= 0)) return original;
+
+  const narrow = (text: string) => text.replace(WIDTH_PUNCTUATION, mark => mark.normalize('NFKC'));
+  const alternate = alignWithControls(words.map(w => ({ ...w, text: narrow(w.text) })), narrow(sourceText));
+  return alternate.paired > original.paired ? alternate : original;
+}
+
+function alignWithControls(words: TimedWord[], sourceText: string): AlignReport {
   const original = alignTokens(words, sourceText, false);
   if (!original.dropped && !original.bridged) return original;
   if (!WORD_CONTROL.test(sourceText) && !words.some(word => WORD_CONTROL.test(word.text))) return original;

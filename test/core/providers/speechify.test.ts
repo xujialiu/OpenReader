@@ -263,6 +263,18 @@ describe('createSpeechifyProvider', () => {
       expect(result.note).toBe(MODEL_ENGLISH);
     });
 
+    it('keeps both times when the first decimal is fullwidth (#806)', async () => {
+      const fetch = vi.fn(async () => reply([
+        ['3.14', 0, 4, 0, 100], ['3.14', 5, 9, 100, 200],
+      ], pcm(4800)));
+      const clip = await provider(fetch).synthesize('３．１４ 3.14', GEORGE);
+      expect(call(fetch).body.input).toBe('３．１４ 3.14');
+      expect(clip.timestamps).toEqual([
+        { start: 0, end: 0.1, charStart: 0, charEnd: 4 },
+        { start: 0.1, end: 0.2, charStart: 5, charEnd: 9 },
+      ]);
+    });
+
     it('keeps the first do in don’t and the next do at its own time (#601)', async () => {
       const fetch = vi.fn(async () => reply([
         ['I', 0, 1, 0, 100], ['do', 2, 4, 100, 200], ["n't", 4, 7, 200, 300],
