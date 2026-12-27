@@ -195,6 +195,75 @@ it('withdraws a Reading during a warm-up even after a Download joins (#881)', as
   expect(save).not.toHaveBeenCalled();
 });
 
+it.each(['both', 'Download', 'Reading', 'Download only'])('checks demand after warming when pausing %s (#886)', async pause => {
+  await read('Prime.');
+  await vi.advanceTimersByTimeAsync(31_000);
+  const gate = Promise.withResolvers<Response>();
+  transport.mockReturnValueOnce(gate.promise);
+  let wanted = true;
+  const pending = pause === 'Download only' ? null : runtime.offlineProvider('book', settings).synthesize('a.', {
+    voice: voice.voice, signal: new AbortController().signal, wanted: () => wanted,
+  }).catch(error => error);
+  await vi.advanceTimersByTimeAsync(5);
+  await runtime.startDownload('book', voice, ['a']);
+  await vi.advanceTimersByTimeAsync(5);
+  const methods = () => transport.mock.calls.map(([, init]) => init?.method);
+  expect(methods()).toEqual(['POST', 'GET']);
+  if (pause !== 'Reading') runtime.toggleTask(task());
+  wanted = pause === 'Download';
+  gate.resolve(pcm());
+  await vi.advanceTimersByTimeAsync(5000);
+  if (pause === 'both' || pause === 'Download only') {
+    expect(methods()).toEqual(['POST', 'GET']);
+    if (pending) expect(await pending).toMatchObject({ name: 'SupersededClip' });
+    expect(save).not.toHaveBeenCalled();
+    expect(task().state).toBe('paused');
+    runtime.toggleTask(task());
+    await vi.advanceTimersByTimeAsync(5);
+  } else expect(await pending).toMatchObject({ audio: 'pcm' });
+  expect(methods()).toEqual(['POST', 'GET', 'POST']);
+  expect(save).toHaveBeenCalledOnce();
+});
+
+it('keeps the retry for a sentence already sent before Pause (#886)', async () => {
+  transport.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  await runtime.startDownload('book', voice, ['a']);
+  await vi.advanceTimersByTimeAsync(5);
+  expect(transport).toHaveBeenCalledOnce();
+  runtime.toggleTask(task());
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(transport).toHaveBeenCalledTimes(2);
+  expect(save).toHaveBeenCalledOnce();
+});
+
+function azureSocket() {
+  class Socket {
+    static latest: Socket;
+    onopen?: () => void;
+    onmessage?: (event: { data: string | ArrayBuffer }) => void;
+    send = vi.fn();
+    close = vi.fn();
+    constructor() { Socket.latest = this; }
+  }
+  vi.stubGlobal('WebSocket', Socket);
+  return Socket;
+}
+
+it('drops an Azure submission if the Reading ended before the socket opened (#886)', async () => {
+  const Socket = azureSocket();
+  const chosen: AppSettings = { ...settings, provider: 'azure', voice: 'en-US-AvaNeural', enabledProviders: ['azure'], azure: { region: 'eastasia' } };
+  runtime.configureDownloads(chosen);
+  let wanted = true;
+  const pending = runtime.offlineProvider('book', chosen).synthesize('a.', {
+    voice: chosen.voice, signal: new AbortController().signal, wanted: () => wanted,
+  }).catch(error => error);
+  await vi.advanceTimersByTimeAsync(5);
+  wanted = false;
+  Socket.latest.onopen!();
+  expect(Socket.latest.send).not.toHaveBeenCalled();
+  expect(await pending).toMatchObject({ name: 'SupersededClip' });
+});
+
 it('stops a 503 retry after disablement (#799)', async () => {
   transport.mockResolvedValueOnce(new Response(null, { status: 503 }));
   await runtime.startDownload('book', voice, ['a']);
@@ -245,15 +314,7 @@ it.each([false, true])('keeps the reply already sent and leaves the next sentenc
 
 it.each([[false, false], [true, false], [false, true], [true, true]])(
   'disables Azure with speech already sent=%s, Reading first=%s (#799, #881)', async (sent, readingFirst) => {
-  class Socket {
-    static latest: Socket;
-    onopen?: () => void;
-    onmessage?: (event: { data: string | ArrayBuffer }) => void;
-    send = vi.fn();
-    close = vi.fn();
-    constructor() { Socket.latest = this; }
-  }
-  vi.stubGlobal('WebSocket', Socket);
+  const Socket = azureSocket();
   const azure = { ...voice, provider: 'azure' as const, voice: 'en-US-AvaNeural' };
   const chosen: AppSettings = { ...settings, provider: azure.provider, voice: azure.voice, enabledProviders: ['azure'], azure: { region: 'eastasia' } };
   runtime.configureDownloads(chosen);

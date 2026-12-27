@@ -110,7 +110,7 @@ interface SpeechRequest {
   provider: ProviderId | null;
   controller: AbortController;
   sent: boolean;
-  disabled: boolean;
+  withdrawn: boolean;
 }
 const flights = new Map<string, { result: Promise<SynthesisResult>; demand: SynthesisDemand; request: SpeechRequest }>();
 const memory = createMemoryCache<StoredClip>({ maxBytes: 96 * 1024 * 1024 });
@@ -570,7 +570,7 @@ async function synthesize(
   let flight = flights.get(key);
   // A new activation can still use a paid reply, but it must read its own
   // credentials if the previous request failed or never went out (#881).
-  if (flight?.request.disabled) {
+  if (flight?.request.withdrawn) {
     if (flight.request.sent) {
       try { return await flight.result; }
       catch { /* A fresh caller can try again below. */ }
@@ -582,9 +582,9 @@ async function synthesize(
   else {
     const demand = new SynthesisDemand(wanted);
     const controller = new AbortController();
-    const request: SpeechRequest = { provider: speechProvider(current, voice.provider), controller, sent: false, disabled: false };
+    const request: SpeechRequest = { provider: speechProvider(current, voice.provider), controller, sent: false, withdrawn: false };
     const check = () => {
-      if (request.disabled) throw new SupersededClip();
+      if (request.withdrawn) throw new SupersededClip();
       demand.check();
     };
     const result = (async () => {
@@ -618,7 +618,13 @@ async function synthesize(
         configured.provider,
         { ...configuration, speechify },
         providerDepsFor(download ? null : configured.provider, () => {
-          if (request.disabled) throw new SupersededClip();
+          // The queue, warm-up or socket may have outlasted every caller.
+          // After the first send, Pause keeps the normal retries (ADR 0084).
+          if (!request.sent && !demand.wanted()) {
+            request.withdrawn = true;
+            controller.abort();
+          }
+          if (request.withdrawn) throw new SupersededClip();
           request.sent = true;
         }),
       );
@@ -641,7 +647,7 @@ async function synthesize(
           () => controller.abort(),
         );
       } catch (problem) {
-        if (request.disabled) throw new SupersededClip();
+        if (request.withdrawn) throw new SupersededClip();
         debugLog("provider", `synthesis ${asked} failed after ${Date.now() - started} ms: ${describeProblem(problem)}`);
         throw problem;
       }
@@ -1131,7 +1137,7 @@ export function configureDownloads(next: AppSettings): void {
     }
     for (const { request } of flights.values()) {
       if (!request.provider || !disabled.includes(request.provider)) continue;
-      request.disabled = true;
+      request.withdrawn = true;
       if (!request.sent) request.controller.abort();
     }
     if (paused) fire(persist().then(kick));
