@@ -1137,7 +1137,8 @@ export function useReading(
    * Take the reading where a Contents row points, as far as the sections reported
    * so far can say (`readingFromRow`), and remember the section still to wait for.
    *
-   * `onward` is a row pressed while playing (#86). The voice stops at the tap
+   * `onward` applies on Play or when choosing a row while playing (#86, #623).
+   * The voice stops at the tap
    * rather than read on in the chapter being left: the engine is silenced while
    * the section is waited for, and the player shows the wait. A page with no text,
    * which is a volume's title page, is read past to the first section after it
@@ -1168,13 +1169,15 @@ export function useReading(
       if (onward) engineRef.current?.silence();
       return;
     }
-    pendingSectionRef.current = null;
+    // Keep a row without text as the starting point for Play. Its section
+    // may already have reported, so waiting for another report cannot work.
+    pendingSectionRef.current = { section, onward: false, fragment };
     if (target.kind === 'nothing') return;
     seekingRef.current = false;
     playIntent.current = false;
     const engine = engineRef.current;
     engine?.pause();
-    // Ends the silence, paused: Play reads on from the sentence the reading is on.
+    // End the silence while paused. Keep the row until another choice.
     if (atRef.current !== null) engine?.seek(atRef.current);
     bridgeRef.current?.hold({ stop: true });
     setStatus((was) => ({
@@ -1449,10 +1452,7 @@ export function useReading(
         if (pendingSkipRef.current) adopt(next, reported);
         if (seekingRef.current && !pendingSectionRef.current) walkForward(section);
         const waited = pendingSectionRef.current;
-        if (waited?.section === section.index) {
-          if (waited.onward) followRow(section.index, true, waited.fragment);
-          else pendingSectionRef.current = null;
-        }
+        if (waited?.section === section.index && waited.onward) followRow(section.index, true, waited.fragment);
         // Play is waiting for a place, and this may be its section, holding nothing
         // to read: the attempt keeps the sentence that says so, and the wait ends.
         if (awaitingPlaceRef.current && resumeRef.current) {
@@ -1501,11 +1501,9 @@ export function useReading(
           seekTo(first);
           return;
         }
-        // Reported with no text. Pressed while playing, the reading goes on past it
-        // (#86); otherwise the row is finished with, as the page has moved there.
+        // Read past the empty section now or retain it until Play (#623).
         adopt(next, reported);
         if (wanted.onward) followRow(wanted.section, true, wanted.fragment);
-        else pendingSectionRef.current = null;
         return;
       }
 
@@ -1763,7 +1761,7 @@ export function useReading(
     // A Pause before construction finished had no engine to pause. Apply it
     // before load starts read-ahead, even if play() will be skipped (#610).
     if (!playIntent.current) engine.pause();
-    if (pendingSkipRef.current) engine.silence();
+    if (pendingSkipRef.current || pendingSectionRef.current) engine.silence();
     engine.load(loadedRef.current, atRef.current ?? 0, { completed: completedRef.current });
     setStatus((was) => ({ ...was, reportsWordTimings: provider.capabilities.wordTimestamps, note: null }));
     return engine;
@@ -1827,9 +1825,6 @@ export function useReading(
     // Play is the owner saying "read from here", and here is wherever the reading
     // is now. A bookmark whose own section has reported without it has lost its claim.
     abandonResume();
-    // The start has been chosen, a Contents row's choice included (#52). Only
-    // the playing Clip will make it a Reading Position (#96).
-    unreadRef.current = false;
     playIntent.current = true;
     revealCue.current = true;
     setStatus((was) => ({ ...was, playing: true, buffering: true, note: null }));
@@ -1846,12 +1841,22 @@ export function useReading(
      */
     // An unread Document can have text from other sections while the
     // starting point chosen in Contents is still on its way (#623).
-    if (pendingSectionRef.current) {
-      pendingSectionRef.current.onward = true;
-      seekingRef.current = true;
-      setStatus((was) => ({ ...was, seeking: true }));
-      return;
+    const row = pendingSectionRef.current;
+    if (row) {
+      followRow(row.section, true, row.fragment);
+      if (!playIntent.current) {
+        restateNowPlaying();
+        return;
+      }
+      if (pendingSectionRef.current) {
+        seekingRef.current = true;
+        setStatus((was) => ({ ...was, seeking: true }));
+        return;
+      }
     }
+    // The start has been chosen, a Contents row's choice included (#52). Only
+    // the playing Clip will make it a Reading Position (#96).
+    unreadRef.current = false;
     if (loadedRef.current.length === 0) {
       seekingRef.current = true;
       setStatus((was) => ({ ...was, seeking: true, note: null }));
@@ -1902,7 +1907,7 @@ export function useReading(
       report(error);
       restateNowPlaying();
     });
-  }, [settings, build, report, walkForward, abandonResume, document, hasKey, pdf, seekTo]);
+  }, [settings, build, report, walkForward, abandonResume, document, hasKey, pdf, seekTo, followRow]);
   // A Play held by Sync or the purchase gate starts with the latest committed settings.
   const startRef = useRef(start);
   useLayoutEffect(() => {

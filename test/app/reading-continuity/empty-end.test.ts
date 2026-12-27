@@ -232,6 +232,47 @@ describe('the refusal shown at a stop (#532)', () => {
 });
 
 describe('Play before the chosen Contents start arrives (#623)', () => {
+  it.each(['already empty', 'reports empty', 'building', 'known next'] as const)('sends only the chosen start when the engine or page is late (%s)', async order => {
+    const book = await open(3);
+    try {
+      const earlier = blocks(0, ['Earlier.']);
+      const next = [...earlier, ...blocks(2, ['Later.'])];
+      await book.report(earlier, 0);
+      if (order === 'building') {
+        await book.press(r => { r.play(); r.goToSection(1); });
+      } else {
+        if (order === 'already empty') await book.report(earlier, 1);
+        await book.press(r => r.goToSection(1));
+        if (order !== 'already empty') await book.report(earlier, 1);
+        if (order === 'known next') await book.report(next, 2);
+        expect(world.synthesize).not.toHaveBeenCalled();
+        await book.play();
+      }
+      if (order !== 'known next') {
+        expect(world.synthesize).not.toHaveBeenCalled();
+        if (order === 'building') await book.report(earlier, 1);
+        await book.report(next, 2);
+      }
+      expect(world.synthesize.mock.calls.map(([text]) => text)).toEqual(['Later.']);
+      expect(book.reading.readingPosition()?.anchor.exact).toBe('Later.');
+    } finally { await book.close(); }
+  });
+
+  it('stays stopped when an empty final row has already reported', async () => {
+    const book = await open(2);
+    try {
+      const earlier = blocks(0, ['Earlier.']);
+      await book.report(earlier, 0);
+      await book.report(earlier, 1);
+      await book.press(r => r.goToSection(1));
+      await book.play();
+      await book.play();
+      expect(book.status).toMatchObject({ playing: false, buffering: false });
+      expect(book.status.note).toContain('Nothing after this point');
+      expect(world.synthesize).not.toHaveBeenCalled();
+    } finally { await book.close(); }
+  });
+
   it.each(['text', 'empty', 'Pause'] as const)('holds speech for the selected section: %s', async action => {
     const book = await open(4);
     try {
