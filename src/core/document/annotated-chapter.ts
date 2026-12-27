@@ -202,6 +202,11 @@ export function annotateChapter(source: string, marks: SavedHighlight[], fragmen
     note.parent.insertBefore(aside, note.before);
   }
   const lastReference = new Map<Element, Element>();
+  function appendReferenceAfter(element: Element, ref: Element) {
+    const after = lastReference.get(element) ?? element;
+    after.parentNode!.insertBefore(ref, after.nextSibling);
+    lastReference.set(element, ref);
+  }
   for (const [node, segments] of slices) {
     const parent = node.parentNode!;
     const cuts = [...new Set([0, node.length, ...segments.flatMap(s => [s.start, s.end])])].sort((a, b) => a - b);
@@ -230,16 +235,14 @@ export function annotateChapter(source: string, marks: SavedHighlight[], fragmen
           const target = span && !span.hasAttribute('id') ? span : element('span');
           target.setAttribute('id', note.reference);
           if (target !== span) parent.insertBefore(target, node);
-          const after = lastReference.get(navigation) ?? navigation;
-          after.parentNode!.insertBefore(ref, after.nextSibling);
-          lastReference.set(navigation, ref);
+          appendReferenceAfter(navigation, ref);
           continue;
         }
         // Keep the publisher's hyperlink usable and avoid nesting anchors.
         ref.setAttribute('id', note.reference);
-        let anchor: Node | null = parent;
-        while (anchor && anchor.localName !== 'a') anchor = anchor.parentNode;
-        if (anchor) anchor.parentNode!.insertBefore(ref, anchor.nextSibling);
+        let anchor = node.parentElement;
+        while (anchor && anchor.localName !== 'a') anchor = anchor.parentElement;
+        if (anchor) appendReferenceAfter(anchor, ref);
         else parent.insertBefore(ref, node);
       }
     }

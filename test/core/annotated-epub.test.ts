@@ -198,3 +198,24 @@ it.each([
   expect(doc.getElementById(ref.getAttribute('href')!.slice(1))!.getElementsByTagName('p')[0].textContent).toBe(writing);
   await expect(sharedChapter(body, { ...selection, rangeText: 'AC' })).rejects.toThrow(/located/);
 });
+
+it.each(['2.0', '3.0'])('keeps references for two Notes on one publisher link in reading order in EPUB %s (#593)', async version => {
+  const source = chapter.replace(/<body>.*<\/body>/, '<body><p><a href="#next">A B</a></p><p id="next">Next</p></body>');
+  const marks = ['A', 'B'].map((text, i) => ({
+    ...mark, text, id: i + 1, offset: 2 * i, note: 'About ' + text,
+    cfi: 'epubcfi(/6/2[c]!/4/2/2,/1:' + (2 * i) + ',/1:' + (2 * i + 1) + ')',
+  }));
+  const chunks: Uint8Array[] = [];
+  await writeAnnotatedEpub(archive(book(version, source)), marks, chunk => chunks.push(chunk));
+  const xml = strFromU8(unzipSync(Buffer.concat(chunks))['OPS/c.xhtml']);
+  const doc = new DOMParser().parseFromString(xml, 'application/xhtml+xml');
+  const [link, ...refs] = Array.from(doc.getElementsByTagName('p')[0].getElementsByTagName('a'));
+  expect(link.getAttribute('href')).toBe('#next');
+  expect(link.textContent).toBe('A B');
+  expect(refs.map(ref => ref.textContent)).toEqual(['1', '2']);
+  for (const [i, ref] of refs.entries()) {
+    const note = doc.getElementById(ref.getAttribute('href')!.slice(1))!;
+    expect(note.getElementsByTagName('p')[0].textContent).toBe(marks[i].note);
+    expect(note.getElementsByTagName('a')[0].getAttribute('href')).toBe('#' + ref.getAttribute('id'));
+  }
+});
