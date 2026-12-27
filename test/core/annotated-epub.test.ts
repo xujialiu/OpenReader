@@ -263,3 +263,32 @@ it.each(['2.0', '3.0'])('shares a Note with page breaks as valid EPUB %s chapter
   expect(writing.textContent).toBe('One\ufffdTwo\ufffdThree\ufffdFour\ufffdFive\ufffd\t\r\n✍🏽 <&>');
   expect(saved.note).toBe(note);
 });
+
+it('keeps indentation outside the marked labels in a typed Contents list (#598, #525)', async () => {
+  const contents = nav.replace('<body>', '<head><title>Contents</title></head><body>')
+    .replaceAll('<li>', '<li>\n  ').replaceAll('</li>', '\n</li>');
+  const files = unzipSync(book('3.0'));
+  files['OPS/content.opf'] = strToU8(strFromU8(files['OPS/content.opf']).replace('</spine>', '<itemref idref="nav"/></spine>'));
+  files['OPS/toc.xhtml'] = strToU8(contents);
+  const input = archive(zipSync(files));
+  const chunks: Uint8Array[] = [];
+  await writeAnnotatedEpub(input, [{ ...mark, section: 1, text: 'First\nSecond', rangeText: 'First\n\n  Second',
+    cfi: 'epubcfi(/6/4[nav]!/4/2/2,/2/2/1:0,/4/2/1:6)', note: writing }], chunk => chunks.push(chunk));
+  const output = Buffer.concat(chunks);
+  expect(readDocumentNavigation(archive(output))).toEqual(readDocumentNavigation(input));
+  const doc = new DOMParser().parseFromString(strFromU8(unzipSync(output)['OPS/toc.xhtml']), 'application/xhtml+xml');
+  for (const [i, item] of Array.from(doc.getElementsByTagName('li')).entries()) {
+    expect(Array.from(item.childNodes, node => node.nodeName)).toEqual(['#text', 'a', '#text']);
+    expect(item.getElementsByTagName('span')[0].textContent).toBe(i ? 'Second' : 'First');
+    expect(item.firstChild?.textContent).toBe('\n  ');
+  }
+  expect(doc.getElementById('openreader-ref-1')?.textContent).toBe('Second');
+  expect(doc.getElementById('openreader-note-1')?.getElementsByTagName('p')[0].textContent).toBe(writing);
+});
+
+it('keeps a marked space between inline words in an ordinary list item (#598)', async () => {
+  const doc = await sharedChapter('<ol><li><b>A</b> <em>B</em></li></ol>', {
+    text: 'A B', cfi: 'epubcfi(/6/2[c]!/4/2/2,/2/1:0,/4/1:1)',
+  });
+  expect(Array.from(doc.getElementsByTagName('span'), span => span.textContent)).toEqual(['A', ' ', 'B']);
+});

@@ -177,6 +177,8 @@ export function annotateChapter(source: string, marks: SavedHighlight[], fragmen
       if (!parent || parent.namespaceURI !== body.namespaceURI) continue;
       if (structuralContainers.has(parent.localName ?? '') ||
           (parent.localName === 'div' && parent.parentElement?.localName === 'dl')) continue;
+      // A span beside a Contents link would itself become the entry's label.
+      if (parent.localName === 'li' && navigationList(node)) continue;
       const list = slices.get(node) ?? [];
       list.push({ start, end, mark });
       slices.set(node, list);
