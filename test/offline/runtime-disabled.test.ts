@@ -185,22 +185,23 @@ it('keeps a Recheck selection from starting on a re-enabled Provider during its 
   expect(task().state).toBe('done');
   task().recheckHeld = ['b'];
   const gate = Promise.withResolvers<void>();
-  const allow = vi.fn(async () => { await gate.promise; return ['b']; });
-  const restore = vi.fn();
-  Object.assign(host.repository.catalog as object, { allowRechecked: allow, restoreRecheckHolds: restore });
+  const read = vi.fn(async () => { await gate.promise; return ['b']; });
+  const saveTasks = vi.fn();
+  Object.assign(host.repository.catalog as object, { recheckHolds: read, saveTasks });
   const start = runtime.startDownload('book', voice, ['b']);
   await vi.advanceTimersByTimeAsync(5);
-  expect(allow).toHaveBeenCalledOnce();
+  expect(read).toHaveBeenCalledOnce();
   runtime.configureDownloads(disabled);
   runtime.configureDownloads(settings);
   gate.resolve();
   await vi.advanceTimersByTimeAsync(5000);
   expect(transport).toHaveBeenCalledOnce();
   expect(await start).toBe(false);
-  expect(restore).toHaveBeenCalledExactlyOnceWith(expect.any(String), expect.any(String), ['b']);
+  expect(saveTasks).not.toHaveBeenCalled();
   expect(task().chapters).toEqual(['a']);
   expect(await runtime.startDownload('book', voice, ['b'])).toBe(true);
   await vi.advanceTimersByTimeAsync(5);
+  expect(saveTasks).toHaveBeenCalledWith(expect.any(Array), expect.objectContaining({ chapters: ['b'] }));
   expect(transport).toHaveBeenCalledTimes(2);
 });
 

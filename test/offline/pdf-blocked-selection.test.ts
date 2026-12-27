@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
@@ -169,7 +169,8 @@ it('continues an interrupted page without requiring a new selection (#711)', asy
   expect(sent()).toEqual(['It was calm.', missing]);
 });
 
-it.each(['before commit', 'after commit', 'before a fresh selection'])('keeps the Recheck hold when disabled %s (#895)', async timing => {
+it.each(['before check', 'after check', 'before a fresh selection', 'interrupted paused', 'interrupted waiting',
+  'refused paused', 'refused waiting', 'task write refused'])('preserves Recheck permission across %s (#895)', async timing => {
   const earlier = current();
   earlier.sections![0]!.pdfRevision = 6;
   const saved = 'The earlier wording.';
@@ -177,18 +178,39 @@ it.each(['before commit', 'after commit', 'before a fresh selection'])('keeps th
   host.plan.mockResolvedValueOnce(earlier);
   await open();
   await host.repo!.saveClip(id, voice, saved, clip, () => true);
+  const waiting = timing.endsWith('waiting');
   await store.catalog.saveTasks([{
-    id: 'work', document: id, voice, state: 'paused', chapters: [first], paused: [first], failed: [], error: null,
+    id: 'work', document: id, voice, state: waiting ? 'waiting' : 'paused', chapters: [first],
+    paused: waiting ? [] : [first], failed: [], error: null,
   }]);
-  await open();
+  await open(1, waiting);
+  expect(task().state).toBe(waiting ? 'waiting' : 'paused');
   expect(task().recheckHeld).toEqual([first]);
+  if (timing === 'task write refused') {
+    await store.connection.execAsync(`CREATE TEMP TRIGGER refuse_tasks BEFORE UPDATE ON state
+      WHEN NEW.name='tasks' BEGIN SELECT RAISE(ABORT, 'task save refused'); END`);
+    // Like any accepted selection, this queues before the task save settles.
+    expect(await runtime.startDownload(id, voice, [first])).toBe(true);
+    await until(() => expect(runtime.downloadError()).toContain('task save refused'));
+    expect(sent()).toEqual([]);
+    expect(task().recheckHeld).toEqual([first]);
+    await open();
+    runtime.toggleTask(task());
+    await until(() => expect(task().state).toBe('done'));
+    expect(sent()).toEqual([]);
+    expect(task().recheckHeld).toEqual([first]);
+    expect(await runtime.startDownload(id, voice, [first])).toBe(true);
+    await until(() => expect(task().state).toBe('done'));
+    expect(sent()).toEqual(['It was calm.', missing]);
+    return;
+  }
   const gate = Promise.withResolvers<void>();
   const ready = Promise.withResolvers<void>();
-  const allow = store.catalog.allowRechecked.bind(store.catalog);
-  vi.spyOn(store.catalog, 'allowRechecked').mockImplementationOnce(async (...args) => {
-    if (timing === 'before commit') { ready.resolve(); await gate.promise; }
-    const result = await allow(...args);
-    if (timing !== 'before commit') { ready.resolve(); await gate.promise; }
+  const read = store.catalog.recheckHolds.bind(store.catalog);
+  vi.spyOn(store.catalog, 'recheckHolds').mockImplementationOnce(async (...args) => {
+    if (timing === 'before check') { ready.resolve(); await gate.promise; }
+    const result = await read(...args);
+    if (timing !== 'before check') { ready.resolve(); await gate.promise; }
     return result;
   });
   const start = runtime.startDownload(id, voice, [first]);
@@ -196,13 +218,26 @@ it.each(['before commit', 'after commit', 'before a fresh selection'])('keeps th
   const settings = { ...DEFAULT_SETTINGS, provider: voice.provider, voice: voice.voice };
   runtime.configureDownloads({ ...settings, enabledProviders: [] });
   runtime.configureDownloads({ ...settings, enabledProviders: [voice.provider] });
+  // Save only the committed state at withdrawal. Let the old runtime finish
+  // and close, then reopen that copy without any subsequent repairs.
+  const interrupted = timing.startsWith('interrupted');
+  const copy = join(folder, 'withdrawn.sqlite');
+  if (interrupted) await store.connection.runAsync('VACUUM INTO ?', copy);
+  if (timing.startsWith('refused')) await store.connection.execAsync(`CREATE TEMP TRIGGER refuse_hold
+    BEFORE INSERT ON recheck_holds BEGIN SELECT RAISE(ABORT, 'refused restoration'); END`);
   const fresh = timing === 'before a fresh selection' ? runtime.startDownload(id, voice, [first]) : null;
   if (fresh) await setImmediate();
   gate.resolve();
   expect(await start).toBe(false);
   if (!fresh) {
     expect(sent()).toEqual([]);
+    if (interrupted) {
+      await close();
+      renameSync(copy, join(folder, 'catalog.sqlite'));
+    }
     await open();
+    await until(() => expect(['paused', 'done']).toContain(task().state));
+    expect(sent()).toEqual([]);
     runtime.toggleTask(task());
     await until(() => expect(task().state).toBe('done'));
     expect(sent()).toEqual([]);

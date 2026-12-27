@@ -68,7 +68,7 @@ import { createRechecks, RecheckInterrupted, type RecheckSection } from "./reche
 import { fishModelOf, inFishModel, narrationIdentity, withFishModel } from "./narration-voice";
 import { DEFAULT_FISH_MODEL } from "../core/providers/fish-models";
 import { downloadSpeech, speechKeying } from "./speech";
-import type { ChapterProgress, VoiceInventory } from "./catalog";
+import type { ChapterProgress, RecheckGrant, VoiceInventory } from "./catalog";
 import { BLOCK_WALK } from "../renderer/highlighter";
 import { SEGMENTATION } from "../core/segmenter/revision";
 
@@ -208,7 +208,7 @@ function withTaskState<T>(run: () => Promise<T>): Promise<T> {
   taskWrites = job.then(() => {}, () => {});
   return job;
 }
-async function persist() {
+async function persist(permission?: { task: DownloadTask; grant: RecheckGrant }) {
   cancelInactivePreparation();
   if (!loaded) {
     emit();
@@ -217,7 +217,16 @@ async function persist() {
   try {
     await withTaskState(async () => {
       const repository = await offlineRepository();
-      await repository.catalog.saveTasks(tasks);
+      if (!permission) return repository.catalog.saveTasks(tasks);
+      const { task, grant } = permission;
+      // A selection is accepted synchronously in queueSelection. Persist its
+      // grant with the same snapshot, never as a separate earlier write.
+      try {
+        await repository.catalog.saveTasks(tasks, grant);
+      } catch (error) {
+        task.recheckHeld = [...new Set([...(task.recheckHeld ?? []), ...grant.chapters])];
+        throw error;
+      }
     });
     storeError = null;
   } catch (error) {
@@ -1465,21 +1474,20 @@ export async function enqueue(
     const current = () => selection.chapters.length > 0 && tasks.includes(task) && permitted();
     pendingSelections.add(selection);
     try {
-      // Serialize the grant with deletion and later selections. A disable
-      // during the commit must leave the hold in place even on restart (#895).
+      // Everything before acceptance is read-only. An interrupted or refused
+      // selection must never need a second write to put holds back (#895).
       return await withTaskState(async () => {
         const { catalog } = await offlineRepository();
         if (!current()) return false;
         const doc = documentKey(document), key = voiceKey(voice);
-        const released = await catalog.allowRechecked(doc, key, selection.chapters, current);
-        if (!current()) {
-          if (released.length) await catalog.restoreRecheckHolds(doc, key, released);
-          return false;
-        }
+        const holds = await catalog.recheckHolds(doc, key);
+        if (!current()) return false;
         const chosen = new Set(selection.chapters);
         const held = task.recheckHeld?.filter(id => !chosen.has(id));
         task.recheckHeld = held?.length ? held : undefined;
-        return queueSelection(document, voice, selection.chapters, task);
+        return queueSelection(document, voice, selection.chapters, task, {
+          document: doc, voice: key, chapters: holds.filter(id => chosen.has(id)),
+        });
       });
     } finally {
       pendingSelections.delete(selection);
@@ -1488,7 +1496,7 @@ export async function enqueue(
   return queueSelection(document, voice, chapters, task);
 }
 
-function queueSelection(document: string, voice: OfflineVoice, chapters: string[], task?: DownloadTask) {
+function queueSelection(document: string, voice: OfflineVoice, chapters: string[], task?: DownloadTask, grant?: RecheckGrant) {
   if (task) {
     // Adding a selection must not resume a blocked or paused Download
     // (#711), even if a previously complete chapter now needs speech (#530).
@@ -1515,7 +1523,7 @@ function queueSelection(document: string, voice: OfflineVoice, chapters: string[
   const queued = tasks.find((t) => t.document === document && sameVoice(t.voice, voice))!;
   logDownload(task ? 'added to' : 'started', queued, `Download selected (${chapters.length} chosen)`);
   continueAway();
-  fire(persist().then(kick));
+  fire(persist(grant && { task: queued, grant }).then(kick));
   return true;
 }
 /**
