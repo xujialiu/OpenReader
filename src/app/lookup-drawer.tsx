@@ -156,24 +156,28 @@ function LookupResult({ lookup, service, onService }: {
 }) {
   const accent = useAccent();
   const action = [styles.action, { color: accent.reading }];
-  const [copyError, setCopyError] = useState(false);
-  const [copied, setCopied] = useState(false);
-  // A new network result has not been copied, even if the preceding result was.
-  // eslint-disable-next-line react-hooks/set-state-in-effect
-  useEffect(() => { setCopied(false); setCopyError(false); }, [lookup.result]);
+  const [copyState, setCopyState] = useState<{
+    result: NonNullable<LookupHandle['result']>; feedback?: 'copied' | 'error';
+  } | null>(null);
+  if (copyState && copyState.result !== lookup.result) setCopyState(null);
   const compact = useContext(CompactSelection);
   const selection = lookup.selection;
   if (!selection) return null;
   const copy = async () => {
     if (!lookup.result) return;
-    try { await Clipboard.setStringAsync(lookup.result.text); setCopied(true); setCopyError(false); }
-    catch { setCopyError(true); }
+    const attempt = { result: lookup.result };
+    setCopyState(attempt);
+    let copied = false;
+    try { copied = await Clipboard.setStringAsync(attempt.result.text); }
+    catch { /* A rejected write and an unsuccessful write both offer another attempt. */ }
+    // A late completion belongs only to this result and this press (#835).
+    setCopyState(current => current === attempt ? { ...attempt, feedback: copied ? 'copied' : 'error' } : current);
   };
   const menu = selection.mode === 'translation' ? <DrawerMenuRow label="Service" choices={TRANSLATION_SERVICES} chosen={service}
     onChoose={(next) => {
       if (next === service) return;
       lookup.cancelRequest();
-      setCopied(false);
+      setCopyState(null);
       onService(next);
     }} /> : null;
   return <View testID="lookup-drawer" style={styles.drawer}>
@@ -196,12 +200,12 @@ function LookupResult({ lookup, service, onService }: {
           <Text selectable style={styles.definition}>{lookup.result.text}</Text>
           <View style={styles.footer}><Text style={styles.source}>{lookup.result.source}</Text>
             <Pressable accessibilityRole="button" accessibilityLabel="Copy result" onPress={() => { void copy(); }} style={styles.copy}>
-              <Text style={action}>{copied ? 'Copied' : 'Copy result'}</Text>
+              <Text style={action}>{copyState?.feedback === 'copied' ? 'Copied' : 'Copy result'}</Text>
             </Pressable>
           </View>
         </> : null}
         {lookup.audioError ? <Text style={styles.error}>{lookup.audioError}</Text> : null}
-        {copyError ? <Text style={styles.error}>Could not copy. Try again.</Text> : null}
+        {copyState?.feedback === 'error' ? <Text style={styles.error}>Could not copy. Try again.</Text> : null}
       </View>
     </ScrollView>
   </View>;
