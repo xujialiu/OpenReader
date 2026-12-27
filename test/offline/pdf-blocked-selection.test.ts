@@ -87,7 +87,7 @@ async function close() {
   await setImmediate();
   store.close();
 }
-async function open(width = 1) {
+async function restore(width: number, offline: boolean) {
   if (stop) await close();
   vi.resetModules();
   store = testCatalog({ path: join(folder, 'catalog.sqlite') });
@@ -101,8 +101,12 @@ async function open(width = 1) {
     sentencesAtOnce: { ...DEFAULT_SETTINGS.sentencesAtOnce, speechify: width },
   });
   stop = runtime.startDownloads();
+  if (offline) host.connectivity({ connected: false });
   await until(() => expect(runtime.downloadsReady()).toBe(true));
   runtime.nameDocuments([{ id, title: 'Journey', format: 'pdf' }]);
+}
+async function open(width = 1, offline = false) {
+  await restore(width, offline);
   runtime.requestPlan(id, 'Journey');
   await until(() => expect(runtime.indexingState(id)).toBeUndefined());
   runtime.requestProgress(id, voice);
@@ -216,6 +220,57 @@ it.each([
   expect(sent()).toEqual(failure === 'write' ? [missing] : [missing, missing]);
   expect((await host.repo!.progress(id, voice))[0].complete).toBe(true);
 });
+
+it.each(['lookup', 'cleanTemporary', 'still denied', 'absent'] as const)(
+  'Recheck accounts for deferred Clip recovery before reconnect, %s (#889)', async failure => {
+    const earlier = current();
+    earlier.sections![0]!.pdfRevision = 6;
+    const saved = 'It was ca\uE001m.';
+    earlier.chapters[0].texts = [saved, missing];
+    host.plan.mockResolvedValueOnce(earlier);
+    await open();
+    await store.catalog.saveTasks([{
+      id: 'work', document: id, voice, state: 'downloading', chapters: [first], failed: [], error: null,
+    }]);
+    const address = audioAddress(id, voice, saved);
+    await host.repo!.rememberVoice(id, voice);
+    await store.catalog.beginWrite(address.document, address.voice, address.key);
+    if (failure !== 'absent') payloads.add(address.key);
+    const denied = vi.spyOn(files, failure === 'cleanTemporary' ? failure : 'lookup')
+      .mockRejectedValueOnce(new Error('Unavailable at launch'))
+      .mockRejectedValueOnce(new Error('Still unavailable at Live Activity progress'));
+    try {
+      if (failure === 'still denied') {
+        denied.mockRejectedValue(new Error('Unavailable at Recheck'));
+        await restore(1, true);
+        runtime.requestPlan(id, 'Journey');
+        await until(() => expect(runtime.indexingState(id)?.state).toBe('failed'));
+        expect((await host.repo!.chapter(id, first))?.texts).toEqual([saved, missing]);
+        expect(await store.catalog.pendingWrites()).toHaveLength(1);
+        denied.mockRestore();
+        runtime.requestPlan(id, 'Journey');
+        await until(() => expect(runtime.indexingState(id)).toBeUndefined());
+      } else await open(1, true);
+    } finally { denied.mockRestore(); }
+    expect(task().state).toBe('waiting');
+    expect(await store.catalog.pendingWrites()).toEqual([]);
+    expect(await host.repo!.hasClip(id, voice, saved)).toBe(failure !== 'absent');
+    expect(sent()).toEqual([]);
+    host.connectivity({ connected: true });
+    await until(() => expect(task().state).toBe('done'));
+    if (failure !== 'absent') {
+      expect(sent()).toEqual([]);
+      expect(task().recheckHeld).toEqual([first]);
+      await open();
+      expect(task().recheckHeld).toEqual([first]);
+      expect(sent()).toEqual([]);
+      await runtime.startDownload(id, voice, [first]);
+      await until(() => expect(task().state).toBe('done'));
+      expect(payloads.has(address.key)).toBe(true);
+    }
+    expect(sent()).toEqual(['It was calm.', missing]);
+  },
+);
 
 it.each(['paused', 'interrupted', 'failed', 'blocked', 'unchanged'] as const)(
   'holds replacement speech in a partial PDF across %s work until Download selected (#783)', async mode => {
