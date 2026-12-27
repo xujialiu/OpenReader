@@ -5,7 +5,7 @@ import { fragmentOf } from './contents';
 import { openKindle, kindleSections, type Destination } from './kindle-sections';
 import { KindleResources } from './kindle-resources';
 import { writeReadingCopy } from './reading-copy';
-import { xml } from './text-spine';
+import { xml, xmlCharacters } from './text-spine';
 
 type Element = ReturnType<typeof DomUtils.findAll>[number];
 interface Contents { title: string; href: string; children?: Contents[] }
@@ -16,6 +16,17 @@ function sectionDom(raw: string, decode: (s: string) => string) {
   const html = decode(raw);
   const doc = parseDocument(html, { withStartIndices: true, withEndIndices: true, recognizeSelfClosing: true });
   const all = DomUtils.findAll(() => true, doc.children);
+  // Clean text after decoding references and before XML serialization. Keep
+  // source indices intact for filepos, including past form feeds (#821).
+  if (/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]|&#/.test(html)) {
+    const clean = (value: string) => xmlCharacters(value.replace(/\f/g, '\n'));
+    for (const parent of [doc, ...all]) {
+      for (const child of parent.children) if ('data' in child) child.data = clean(child.data);
+      if ('attribs' in parent) {
+        for (const key of Object.keys(parent.attribs)) parent.attribs[key] = clean(parent.attribs[key]);
+      }
+    }
+  }
   // Calibre writes <br></br> in MOBI. HTML parsing makes the closing tag a second
   // break. Remove only that node, leaving the source indices for filepos intact.
   for (const el of all) {

@@ -4,8 +4,12 @@ import { graphemeSegments } from 'unicode-segmenter/grapheme';
 // Prefer block boundaries and allow a normal paragraph to finish before forcing a cut.
 const SECTION_SIZE = 48 * 1024;
 
+export function xmlCharacters(value: string): string {
+  return value.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]/gu, '\ufffd');
+}
+
 export function xml(value: string): string {
-  return value.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]/gu, '\ufffd')
+  return xmlCharacters(value)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 

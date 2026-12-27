@@ -34,6 +34,24 @@ it.each(['harbour.mobi', 'harbour.azw3', 'harbour-hybrid.mobi'])('preserves navi
   expect(await generateKindleEpub(source, 'Other file name', id)).toEqual(bytes);
 });
 
+it('keeps Kindle chapter XML readable across control characters without moving file positions (#821)', async () => {
+  const before = '<html><head><style>p {\f color: red; }</style></head><body>' +
+    '<p title="a\vb">海\t&amp; 📘\nA\fB\0C&#1;D&#xFFFF;E</p><a filepos="0000000000">N</a>';
+  const source = plainMobi(before.replace('0000000000', String(Buffer.byteLength(before)).padStart(10, '0')) +
+    '<p>Note.</p><p>After.</p></body></html>');
+  const original = source.slice();
+  const files = unzipSync(await generateKindleEpub(source, 'Notes', 'id'));
+  const section = strFromU8(files['EPUB/part-1.xhtml']);
+  expect(section).not.toMatch(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]|&#xfff[ef];/i);
+  const doc = new DOMParser().parseFromString(section, 'application/xml');
+  const first = doc.getElementsByTagName('p')[0];
+  expect(first.textContent).toBe('海\t& 📘\nA\nB\ufffdC\ufffdD\ufffdE');
+  expect(first.getAttribute('title')).toBe('a\ufffdb');
+  const id = doc.getElementsByTagName('a')[0].getAttribute('href')!.split('#')[1];
+  expect(doc.getElementById(id)?.textContent).toBe('Note.');
+  expect(source).toEqual(original);
+});
+
 it('counts each paired MOBI line break once without moving later footnote targets (#502)', async () => {
   const before = '<html><body><p>甲<br></br>B<br class="verse"></br>C<br>D<br/>E<br><br>F<br></br><br></br>G</p>' +
     '<p><a filepos="0000000000">Note</a></p>';
