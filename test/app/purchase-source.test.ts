@@ -398,6 +398,36 @@ it.each(['purchase', 'refund'])('keeps a verified %s through an empty read at fi
   expect((await launch('production')).access()?.kind).toBe('ended');
 });
 
+it.each(['purchase', 'refund'])('keeps a verified %s on disk when another source recovers the file (#791)', async change => {
+  const unlock = { productId: UNLOCK, purchaseDate: START };
+  const trial = { productId: TRIAL, purchaseDate: START - 40 * 86400000 };
+  phone.owned = change === 'purchase' ? [trial] : [trial, unlock];
+  await launch('production');
+  // Make the second source the last saved entry. Its own facts will not change.
+  phone.owned = [];
+  await launch('production', 'other');
+  const before = phone.files.get(RECORD);
+
+  phone.refusedReads = Infinity;
+  phone.owned = change === 'purchase' ? [unlock] : [];
+  phone.revoked = change === 'purchase' ? [] : [UNLOCK];
+  const app = await launch('production');
+  phone.refusedReads = 0;
+  phone.refusedWrites = 1;
+  phone.account = 'other';
+  phone.owned = [];
+  phone.revoked = [];
+  await app.restore();
+  expect(app.access()?.kind).toBe('not-started');
+  expect(phone.files.get(RECORD)).toBe(before);
+  await app.restore();
+  expect(app.access()?.kind).toBe('not-started');
+
+  expect((await launch('production')).access()?.kind).toBe(change === 'purchase' ? 'unlocked' : 'ended');
+  phone.revoked = [UNLOCK];
+  expect((await launch('production')).access()?.kind).toBe('ended');
+});
+
 it('limits a purchase seen during a read outage to its source and honors a newer refund (#548)', async () => {
   phone.owned = [{ productId: TRIAL, purchaseDate: START }];
   await launch('production');

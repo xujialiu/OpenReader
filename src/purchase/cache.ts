@@ -1,4 +1,4 @@
-import { parseRecord, type PurchaseRecord } from './record';
+import { EMPTY_RECORD, parseRecord, type PurchaseRecord } from './record';
 import { parseSource, sameSource, type PurchaseSource } from './store';
 
 /**
@@ -10,6 +10,20 @@ export interface PurchaseCache {
   readonly version: 2;
   readonly source: PurchaseSource;
   readonly record: PurchaseRecord;
+}
+
+/** Only facts explicitly verified while the complete backup could not be read. */
+export interface PendingFacts {
+  source: PurchaseSource;
+  unlocked?: boolean;
+  trialStartedAt?: number | null;
+}
+
+export function applyFacts(previous: PurchaseRecord, facts: PendingFacts): PurchaseRecord {
+  return {
+    unlocked: facts.unlocked ?? previous.unlocked,
+    trialStartedAt: facts.trialStartedAt === undefined ? previous.trialStartedAt : facts.trialStartedAt,
+  };
 }
 
 export function purchaseCache(source: PurchaseSource, record: PurchaseRecord): PurchaseCache {
@@ -69,8 +83,17 @@ export function purchaseCacheStore(read: () => unknown, write: (value: unknown) 
       if (kept) return kept;
       return unscoped && source?.environment === 'production' ? purchaseCache(source, { unlocked: true, trialStartedAt: null }) : null;
     },
-    save(next: PurchaseCache): void {
-      records = [...readRecords().filter((entry) => !sameSource(entry.source, next.source)), next];
+    save(next: PurchaseCache, recovered: readonly PendingFacts[] = []): void {
+      // Restore the other sources in the same atomic write. Only the current
+      // verified source can claim a legacy unscoped Unlock (#316, #791).
+      const entries = readRecords().filter(entry => !sameSource(entry.source, next.source));
+      for (const facts of recovered) {
+        const index = entries.findLastIndex(entry => sameSource(entry.source, facts.source));
+        const updated = purchaseCache(facts.source, applyFacts(entries[index]?.record ?? EMPTY_RECORD, facts));
+        if (index < 0) entries.push(updated);
+        else entries[index] = updated;
+      }
+      records = [...entries, next];
       unscoped = false;
       write({ version: 2, records });
     },

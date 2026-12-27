@@ -1,6 +1,6 @@
 import { withTimeout } from '../core/timeout';
 import { accessOf, speaks, type Access } from './access';
-import { purchaseCache, type PurchaseCache } from './cache';
+import { applyFacts, purchaseCache, type PendingFacts, type PurchaseCache } from './cache';
 import { PRODUCTS, TRIAL_PRODUCT, UNLOCK_PRODUCT } from './products';
 import { applyTransaction, EMPTY_RECORD, mergeRecord, sameRecord, type PurchaseRecord } from './record';
 import { parseSource, sameSource, type PurchaseSource, type Store, type StoreProduct, type StorePurchase, type StoreTransaction } from './store';
@@ -32,7 +32,7 @@ export interface PurchaseDeps {
    * unscoped Unlock once for a production source (#316). Otherwise an unscoped
    * record loads as null.
    */
-  record: { load(source?: PurchaseSource): PurchaseCache | null; save(record: PurchaseCache): void };
+  record: { load(source?: PurchaseSource): PurchaseCache | null; save(record: PurchaseCache, recovered: readonly PendingFacts[]): void };
   ask: PurchaseAsker;
   now(): number;
   log(line: string): void;
@@ -95,7 +95,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
   let savePending = false;
   // Facts verified while the full backup is unreadable. An omitted product
   // must not replace the other half of an as-yet unread record (#548).
-  const pendingFacts: { source: PurchaseSource; unlocked?: boolean; trialStartedAt?: number | null }[] = [];
+  const pendingFacts: PendingFacts[] = [];
   if (deps.lockOn) {
     try {
       cached = deps.record.load();
@@ -150,10 +150,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
     const index = pendingFacts.findIndex(entry => sameSource(entry.source, nextSource));
     if (index < 0) return previous;
     const [facts] = pendingFacts.splice(index, 1);
-    return {
-      unlocked: facts.unlocked ?? previous.unlocked,
-      trialStartedAt: facts.trialStartedAt === undefined ? previous.trialStartedAt : facts.trialStartedAt,
-    };
+    return applyFacts(previous, facts);
   }
 
   function keep(next: PurchaseRecord, nextSource: PurchaseSource | null): void {
@@ -161,10 +158,11 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
     record = next;
     source = nextSource;
     verificationFailure = null;
-    if (nextSource && (savePending || !cached || !sameSource(cached.source, nextSource) || !sameRecord(cached.record, next))) {
+    if (nextSource && (savePending || pendingFacts.length || !cached || !sameSource(cached.source, nextSource) || !sameRecord(cached.record, next))) {
       cached = purchaseCache(nextSource, next);
       try {
-        deps.record.save(cached);
+        deps.record.save(cached, pendingFacts);
+        pendingFacts.length = 0;
         savePending = false;
       } catch (problem) {
         // Keep the verified result live. Even an identical next verification
