@@ -1,7 +1,10 @@
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
 
+const gateRun = createRequire(import.meta.url)('../manual-test/library-and-reader/lookup-gate-run.cjs') as
+  () => (action: 'install' | 'state' | 'release' | 'restore') => string;
 const directory = new URL('../manual-test/library-and-reader/', import.meta.url);
 const source = readFileSync(new URL('lookup-fetch-gate-install.js', directory), 'utf8');
 const url = 'https://api.dictionaryapi.dev/api/v2/entries/en/hope';
@@ -79,5 +82,64 @@ describe('the pending-lookup diagnostic does not misdate aborts or pretend to re
     expect(await pending).toBe(response);
     expect(runtime.fetch).toBe(original);
     expect(original).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('pending-lookup teardown belongs to one probe (#877)', () => {
+  it('only the installing run can release or clean up, including after losing the install reply', async () => {
+    const original = vi.fn(async () => 'answer');
+    let timer: () => void = () => { throw Error('Missing expiry'); };
+    let now = 100;
+    const runtime = { fetch: original as (input: string) => Promise<string>, Date: { now: () => now },
+      setTimeout: (callback: () => void, ms: number) => { expect(ms).toBe(240000); timer = callback; return 1; },
+      clearTimeout: vi.fn() };
+    const first = gateRun(), second = gateRun();
+    runInNewContext(first('install'), runtime);
+    const held = runtime.fetch(url);
+    await flush();
+    expect(() => runInNewContext(second('release'), runtime)).toThrow(/another run/);
+    expect(() => runInNewContext(second('restore'), runtime)).toThrow(/another run/);
+    expect(runInNewContext(first('state'), runtime).waiting).toBe(true);
+    timer();
+    expect(await held).toBe('answer');
+    expect(runtime.fetch).toBe(original);
+
+    runInNewContext(second('install'), runtime);
+    expect(() => runInNewContext(first('restore'), runtime)).toThrow(/another run/);
+    now += 240000; // Suspended timer, first request after resumption.
+    const fresh = runtime.fetch(url);
+    expect(runtime.fetch).toBe(original);
+    expect(await fresh).toBe('answer');
+    expect(original).toHaveBeenCalledTimes(2);
+  });
+
+  it('cannot leave a restored gate withholding traffic through a newer observer', async () => {
+    const { runtime, original, response, gate } = setup();
+    const wrapped = runtime.fetch;
+    const newer = (input: string) => wrapped(input);
+    runtime.fetch = newer;
+    gate.restore();
+    expect(runtime.fetch).toBe(newer);
+    const result = runtime.fetch(url);
+    await flush();
+    expect(gate.count).toBe(0);
+    expect(await result).toBe(response);
+    expect(original).toHaveBeenCalledTimes(1);
+  });
+
+  it('cannot clear another gate when repeating an old restore', () => {
+    const { runtime, gate } = setup();
+    gate.restore();
+    runInNewContext(source, runtime);
+    const successor = runtime.__hopeGate;
+    expect(successor).toBeDefined();
+    gate.restore();
+    expect(runtime.__hopeGate).toBe(successor);
+    successor?.restore();
+  });
+
+  it('refuses to stack over a traffic counter even if it appeared after preflight', () => {
+    const runtime = { fetch: vi.fn(), __duoAcceptanceLookupTraffic: { installed: true } };
+    expect(() => runInNewContext(source, runtime)).toThrow(/observer/);
   });
 });

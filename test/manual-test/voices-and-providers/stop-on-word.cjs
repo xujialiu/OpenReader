@@ -28,7 +28,8 @@ if (!device || !metroLog || !word || !Number.isFinite(cap) || cap <= 0 || cap > 
   process.exit(2);
 }
 // That device's own volume, not the Mac's.
-try { execFileSync('bash', [require.resolve('../kit/silence.sh'), 'check', device], { stdio: 'inherit' }); } catch { process.exit(2); }
+const { silentSimulator, targetUrl } = require('../kit/playback-target.cjs');
+const name = silentSimulator(device);
 
 const documents = path.join(execFileSync('xcrun', ['simctl', 'get_app_container', device, 'top.xujialiu.openreader', 'data']).toString().trim(), 'Documents');
 const harnessFile = path.join(documents, 'harness.json');
@@ -87,11 +88,7 @@ const recorder = `
   return 'recorder installed';`;
 
 (async () => {
-  const pages = await fetch(new URL('/json/list', metro)).then((response) => response.json());
-  const named = process.env.OPENREADER_DEVICE;
-  const targets = pages.filter((page) => page.appId === 'top.xujialiu.openreader' && (!named || page.deviceName === named));
-  if (targets.length !== 1) throw new Error(`Expected one OpenReader debug target at ${metro}, found ${targets.length}`);
-  const url = new URL(targets[0].webSocketDebuggerUrl);
+  const url = await targetUrl(name, metro);
   const socket = new WebSocket(url.href, { origin: `${url.protocol === 'wss:' ? 'https:' : 'http:'}//${url.host}` });
   const pending = new Map();
   let sequence = 0;

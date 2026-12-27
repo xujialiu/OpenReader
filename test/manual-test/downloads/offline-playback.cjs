@@ -2,13 +2,13 @@
 // A persisted-download probe: restart the app first to empty all audio memory.
 // Network requests are rejected and the selected provider is disabled temporarily.
 // Real saved provider audio and its timings pass through the native decoder/clock.
-const { execFileSync, execFile } = require('node:child_process');
+const { execFile } = require('node:child_process');
 const { mkdtempSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 // The simulator's own volume, not the Mac's. Its UDID may be omitted only when one simulator is booted.
 const device = process.argv[2] || process.env.SIMULATOR_UDID;
-try { execFileSync('bash', [require.resolve('../kit/silence.sh'), 'check', ...(device ? [device] : [])], { stdio: 'inherit' }); } catch { process.exit(2); }
+process.env.OPENREADER_DEVICE = require('../kit/playback-target.cjs').silentSimulator(device);
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 // Overridable so a worktree whose Library was seeded with a differently-built
 // copy of the fixture (a different manifest digest, same title/chapters) can

@@ -815,6 +815,13 @@ aborted promise cannot be reported as released. Label the held state
 as **not a real network delay** — the response has arrived; only its delivery
 is held.
 
+Both CDP coordinators mark the gate with a unique run ID. They try to
+restore it even when the install reply is lost. Check the final report for
+`cleanup: restored`; a cleanup error leaves the attempt incomplete. The app
+expires a coordinator's gate after four minutes, covering staging, lookup,
+native review and teardown. This fallback leaves the 15-second lookup
+deadline unchanged. Standalone installs still require explicit restoration.
+
 Establish a normal-request control, calibrated word point, permitted recipient
 and owned Device Hub identity before the timed sequence. The coordinator
 `pending-lookup-fold.cjs` installs the gate itself, retains one CDP connection,

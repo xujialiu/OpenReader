@@ -48,6 +48,7 @@ async function main() {
   assert(device && readingId && downloadId && output && readingId !== downloadId,
     'Usage: provider-app-check.cjs UDID READING_DOCUMENT_ID DOWNLOAD_DOCUMENT_ID OUTPUT [LOCAL_SERVER]');
   assert(new URL(server).hostname === '127.0.0.1', 'Only the authorized loopback fixture server is allowed');
+  process.env.OPENREADER_DEVICE = require('../kit/playback-target.cjs').simulatorName(device);
   const kit = path.dirname(require.resolve('../kit/cdp.cjs'));
   fs.mkdirSync(output, { recursive: true });
   let serial = 0;

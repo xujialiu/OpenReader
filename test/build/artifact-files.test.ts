@@ -42,7 +42,9 @@ it('checks the source inventory as well as purchase strings', () => {
   expect(() => inspectBundle(APP_VERSION, 'free', bundle, [])).toThrow(/no modules/);
 });
 
-it.each(['flat', 'indexed'])('executes the bundle-check CLI with a %s map through a symlink and fails closed', (format) => {
+// Each CLI case starts two fresh Node processes with the TypeScript loader (#599).
+const cliOptions = { timeout: 15_000 };
+it.each(['flat', 'indexed'])('executes the bundle-check CLI with a %s map through a symlink and fails closed', cliOptions, (format) => {
   const dir = temporary();
   const bundle = path.join(dir, 'main.jsbundle');
   writeFileSync(bundle, `"${APP_VERSION}"; "openreader-variant:free"`);
@@ -60,7 +62,7 @@ it.each(['flat', 'indexed'])('executes the bundle-check CLI with a %s map throug
   expect(rejected.stderr).toContain('JavaScript identity');
 });
 
-it.skipIf(process.platform !== 'darwin')('executes the app verifier against a local fixture, including native metadata and the embedded bundle', () => {
+it.skipIf(process.platform !== 'darwin')('executes the app verifier against a local fixture, including native metadata and the embedded bundle', cliOptions, () => {
   const dir = temporary(), app = path.join(dir, 'OpenReader.app');
   mkdirSync(app);
   const identity = buildIdentity(APP_VERSION, 'free');

@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-/* global __dirname */
 // Run INSIDE ios_guard.py alongside a joined, attach-only long-press probe.
 // Start this coordinator first; OUTPUT.ready means the held-response gate is
 // installed. Then start the native press. Do not wait for XCTest result export
@@ -19,7 +18,8 @@ if (!device || !metro || !foldScript || !output) {
 }
 if (fs.existsSync(output) || fs.existsSync(`${output}.ready`)) throw new Error('Use a new output path; preserve prior attempts');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
-const stateExpression = fs.readFileSync(path.join(__dirname, 'lookup-fetch-gate-state.js'), 'utf8');
+const gate = require('./lookup-gate-run.cjs')();
+const stateExpression = gate('state');
 const dimensionsExpression = `(() => {
   let dimensions;
   __r.getModules().forEach((module, id) => {
@@ -35,7 +35,7 @@ const dimensionsExpression = `(() => {
   const report = { device, startedAt: Date.now(), events: [], status: 'incomplete' };
   let socket;
   let evaluate;
-  let installed = false;
+  let attempted = false;
   const awaiting = new Map();
   let serial = 0;
   try {
@@ -73,8 +73,8 @@ const dimensionsExpression = `(() => {
       socket.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, returnByValue: true } }));
     });
     report.beforeWindow = await evaluate(dimensionsExpression);
-    await evaluate(fs.readFileSync(path.join(__dirname, 'lookup-fetch-gate-install.js'), 'utf8'));
-    installed = true;
+    attempted = true;
+    await evaluate(gate('install'));
     fs.writeFileSync(`${output}.ready`, JSON.stringify({ readyAt: Date.now(), device }));
     const waitUntil = Date.now() + 120000; // cold probe setup, NOT a lookup deadline extension
     let held;
@@ -109,7 +109,7 @@ const dimensionsExpression = `(() => {
     if (report.afterFold.aborted || report.afterFold.count !== 1 || !report.afterFold.waiting) {
       throw new Error(`Held response changed during a timely geometry control; cause requires audit: ${JSON.stringify(report.afterFold)}`);
     }
-    report.release = await evaluate(fs.readFileSync(path.join(__dirname, 'lookup-fetch-gate-release.js'), 'utf8'));
+    report.release = await evaluate(gate('release'));
     if (report.release.released !== 1 || report.release.aborted) throw new Error('The response was not released successfully');
     await delay(500);
     report.afterRelease = await evaluate(stateExpression);
@@ -120,9 +120,16 @@ const dimensionsExpression = `(() => {
     report.error = error.message;
     process.exitCode = 1;
   } finally {
-    if (installed && evaluate && socket?.readyState === WebSocket.OPEN) {
-      try { report.cleanup = await evaluate(fs.readFileSync(path.join(__dirname, 'lookup-fetch-gate-restore.js'), 'utf8')); }
-      catch (error) { report.cleanupError = error.message; process.exitCode = 1; }
+    if (attempted) {
+      try {
+        if (socket?.readyState !== WebSocket.OPEN) throw Error('Debugger disconnected before gate restoration');
+        report.cleanup = await evaluate(gate('restore'));
+        if (report.cleanup !== 'restored') throw Error('Lookup gate restoration unconfirmed');
+      } catch (error) {
+        report.status = 'incomplete';
+        report.cleanupError = error.message;
+        process.exitCode = 1;
+      }
     }
     if (socket) socket.close();
     report.endedAt = Date.now();

@@ -89,7 +89,10 @@ silence first. For a Debug app phase also run the Metro readiness check above.
 Each phase has a log and JSON exit record. A test directory alone is not a
 completed result: attachment export requires its `Info.plist` and a readable
 `xcresulttool` test summary. Success also requires a Passed summary with actual
-passed tests, zero failed tests, and matching zero-failure execution lines. Partial bundles/logs are kept.
+passed tests, zero failed or skipped tests, and matching zero-failure
+execution lines. The generated project has one probe class, so all repeated
+suite totals must agree. A passing retry cannot erase a failed attempt.
+Completed failures still export attachments. Partial bundles and logs are kept.
 If the test phase starts and the run fails, the runner makes a bounded attempt
 to terminate only the selected target app so a test cannot leave it playing.
 Readiness, setup and build failures leave the staged app alone. Check the

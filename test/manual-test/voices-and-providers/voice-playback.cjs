@@ -6,7 +6,8 @@ const { execFileSync, execFile } = require('node:child_process');
 const [device, output, mode] = process.argv.slice(2);
 if (!device || !output) throw new Error('Usage: voice-playback.cjs SIMULATOR_UDID EXISTING_ARTIFACT_DIR');
 // That device's own volume, not the Mac's.
-try { execFileSync('bash', [require.resolve('../kit/silence.sh'), 'check', device], { stdio: 'inherit' }); } catch { process.exit(2); }
+const { silentSimulator, targetUrl } = require('../kit/playback-target.cjs');
+const name = silentSimulator(device);
 
 const fixture = probeMode => {
   function props(name) {
@@ -129,9 +130,7 @@ const fixture = probeMode => {
 };
 
 (async () => {
-  const targets = (await fetch(new URL('/json/list', process.env.OPENREADER_METRO ?? 'http://127.0.0.1:8081')).then(r => r.json())).filter(p => p.appId === 'top.xujialiu.openreader');
-  if (targets.length !== 1) throw new Error('Expected one OpenReader debugger');
-  const url = new URL(targets[0].webSocketDebuggerUrl), socket = new WebSocket(url.href, { origin: `http://${url.host}` });
+  const url = await targetUrl(name), socket = new WebSocket(url.href, { origin: `http://${url.host}` });
   await new Promise((resolve, reject) => { socket.once('open', resolve); socket.once('error', reject); });
   let sequence = 0;
   const pending = new Map();

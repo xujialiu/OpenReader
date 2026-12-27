@@ -43,7 +43,9 @@ elif name=='xcrun':
  elif a[:2]==['simctl','terminate']: pass
  elif a[:3]==['xcresulttool','export','attachments']: pass
  elif a[:3]==['xcresulttool','get','test-results']:
-  print(json.dumps({{'result':'Failed' if os.environ.get('FAKE_BAD_SUMMARY')=='1' else 'Passed','failedTests':1 if os.environ.get('FAKE_BAD_SUMMARY')=='1' else 0,'passedTests':1,'totalTestCount':2 if os.environ.get('FAKE_BAD_SUMMARY')=='1' else 1}}))
+  failed=int(os.environ.get('FAKE_BAD_SUMMARY','0'))
+  summary={{'result':'Failed' if failed else 'Passed','failedTests':failed,'passedTests':1,'totalTestCount':1+failed}}
+  print(os.environ.get('FAKE_SUMMARY',json.dumps(summary)))
  else: raise SystemExit(2)
 elif name=='xcodebuild':
  if a[-1]=='build-for-testing':
@@ -53,7 +55,7 @@ elif name=='xcodebuild':
  if os.environ.get('FAKE_HANG')=='1': time.sleep(60)
  result=Path(a[a.index('-resultBundlePath')+1]); result.mkdir()
  if os.environ.get('FAKE_PARTIAL')!='1': (result/'Info.plist').write_text('complete')
- print('Executed 1 test, with 0 failures')
+ print(os.environ.get('FAKE_LOG','Executed 1 test, with 0 failures'))
  print('** TEST SUCCEEDED **')
 '''
         for name in ('xcrun', 'xcodebuild', 'plutil'):
@@ -133,6 +135,43 @@ elif name=='xcodebuild':
         status, _, _ = self.run_probe()
         self.assertEqual(status, 69)
         self.assertTrue(self.stopped())
+        self.assertTrue(self.exported())
+
+    def exported(self):
+        return any(call[1:3] == ['xcresulttool', 'export'] for call in self.calls())
+
+    def test_passing_retry_cannot_hide_a_failure(self):
+        for failure in ('1 failure', '2 failures', '1 test skipped and 1 failure'):
+            with self.subTest(failure=failure):
+                self.env['FAKE_LOG'] = f'  Executed 2 tests, with {failure} (0 unexpected)\n  Executed 1 test, with 0 failures'
+                status, _, err = self.run_probe()
+                self.assertEqual(status, 69, err)
+                self.assertTrue(self.stopped())
+
+    def test_partial_or_contradictory_counts_never_pass(self):
+        for log in ('Executed 2 tests, with 0 failures', 'message: Executed 1 test, with 0 failures',
+                    'Executed 1 test, with 0 failures\nExecuted 2 tests, with 1 test skipped and 0 failures'):
+            with self.subTest(log=log):
+                self.env['FAKE_LOG'] = log
+                status, _, err = self.run_probe()
+                self.assertEqual(status, 69, err)
+
+    def test_invalid_summary_is_not_exported(self):
+        for summary in ('{', '{"result":"Passed","passedTests":true,"failedTests":0,"totalTestCount":1}',
+                        '{"result":"Passed","passedTests":1,"failedTests":0,"totalTestCount":2}'):
+            with self.subTest(summary=summary):
+                self.env['FAKE_SUMMARY'] = summary
+                status, _, err = self.run_probe()
+                self.assertEqual(status, 69, err)
+                self.assertFalse(self.exported())
+
+    def test_repeated_matching_suite_totals_pass(self):
+        self.env['FAKE_SUMMARY'] = json.dumps(dict(result='Passed', passedTests=2, failedTests=0, totalTestCount=2))
+        self.env['FAKE_LOG'] = '  Executed 2 tests, with 0 failures (0 unexpected) in 1.0 seconds\n' * 3
+        status, _, err = self.run_probe()
+        self.assertEqual(status, 0, err)
+        self.assertTrue(self.exported())
+        self.assertFalse(self.stopped())
 
     def test_partial_result_is_not_a_pass_and_is_not_exported(self):
         self.env['FAKE_PARTIAL'] = '1'
