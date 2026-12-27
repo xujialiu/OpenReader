@@ -115,7 +115,10 @@ export class TextSpine {
   }
 
   heading(level: number, label: string, major: boolean) {
-    if (major) this.split();
+    // An empty image alternative or a rule before the first heading is not
+    // a preface. Keep the decoration on the heading's page (#608).
+    const leadingDecoration = !this.hasReadingText && !this.section.headings.length;
+    if (major && !leadingDecoration) this.split();
     else this.block();
     const base = label.toLowerCase().trim().replace(/[^\p{L}\p{M}\p{N}\s_-]/gu, '').replace(/\s+/g, '-') || 'heading';
     let slug = base;
@@ -126,7 +129,7 @@ export class TextSpine {
     const id = `h-${this.targets.size + 1}`;
     const target = `${this.section.href}#${id}`;
     this.targets.set(slug, target);
-    const atStart = this.size === 0;
+    const atStart = this.size === 0 || leadingDecoration;
     this.section.headings.push({ level, title: label || 'Untitled section', atStart, href: atStart ? this.section.href : target });
     this.open(`h${level}`, `<h${level} id="${id}">`, `<h${level}>`);
   }

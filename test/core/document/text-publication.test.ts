@@ -120,6 +120,21 @@ it('leaves an ambiguous canonical Markdown fragment unresolved (#605)', () => {
   expect(bodies[0].getElementsByTagName('a')[0].hasAttribute('href')).toBe(false);
 });
 
+it.each(['![]()', '[![](cover.jpg)](https://example.org)', '![](https://example.org/cover.jpg)\n\n---'])(
+  'keeps leading decoration %s with the first Markdown heading (#608)', decoration => {
+    const { bodies, nav } = readCopy(decoration + '\n\n# Start\n\n[Next](#end)\n\n## End', 'md');
+    expect(nav.chapters.map(c => [c.title, c.section])).toEqual([['Start', 0], ['End', 1]]);
+    expect(bodies.map(body => body.textContent)).toEqual(['StartNext', 'End']);
+    const next = Array.from(bodies[0].getElementsByTagName('a')).find(a => a.textContent === 'Next');
+    expect(next?.getAttribute('href')).toBe('part-2.xhtml#h-2');
+  });
+
+it('keeps an image alternative as a readable Markdown preface (#608)', () => {
+  const { bodies, nav } = readCopy('![Map](cover.jpg)\n# Start', 'md');
+  expect(nav.chapters.map(c => [c.title, c.section])).toEqual([[title, 0], ['Start', 1]]);
+  expect(bodies[0].textContent).toBe('Map');
+});
+
 it('admits no active markup or resource references from the manuscript or its metadata', () => {
   const source = ['# &amp; &#xFFFF;', '', '<script src="https://cdn.invalid/x"></script>', '',
     '<iframe src="file:///etc/test"></iframe>', '', '![map](file:///local) ![web](https://cdn.invalid/pic)',
