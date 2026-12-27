@@ -2172,8 +2172,8 @@ export function useReading(
       buildingRef.current = null;
       seekingRef.current = false;
       awaitingPlaceRef.current = false;
-      pendingSectionRef.current = null;
-      pendingSkipRef.current = null;
+      // The page can still supply a requested destination after a Voice
+      // or credential change replaces this engine (#618).
       void engine?.dispose();
       /**
        * The highlight follows the cursor rather than the engine, for the same
@@ -2247,6 +2247,8 @@ export function useReading(
     endedRef.current = false;
     return () => {
       endedRef.current = true;
+      pendingSectionRef.current = null;
+      pendingSkipRef.current = null;
       pdf?.cancelResume();
       retirePlay();
       takeLatePlace();

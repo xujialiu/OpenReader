@@ -154,6 +154,11 @@ async function open(spine = 2, settings = READY) {
     report: (all: readonly ReportedBlock[], section: number) =>
       act(async () => { world.onBlocks!(all, { index: section, href: `s${section}.xhtml`, spine }); await settle(); }),
     text,
+    changeVoice: () => act(async () => {
+      settings = { ...settings, voice: 'replacement' };
+      tree.update(createElement(Probe));
+      await settle();
+    }),
     get reading() { return reading; },
     press: (action: (r: Reading) => void) => act(async () => { action(reading); await settle(); }),
     play: () => act(async () => { reading.play(); await settle(); }),
@@ -303,6 +308,31 @@ describe('the last spine item holds no text', () => {
     expect(book.status).toMatchObject({ playing: false, buffering: false });
     expect(book.status.note).toContain(ENDED);
     await book.close();
+  });
+});
+
+describe('a Voice change while a chosen section is still being prepared (#618)', () => {
+  it.each(['next-sentence', 'previous-sentence', 'Contents', 'new selection'] as const)('keeps the latest target: %s', async target => {
+    const book = await open(3);
+    try {
+      const earlier = blocks(0, ['Earlier.']);
+      const later = blocks(2, ['Later.']);
+      await book.report(earlier, 0);
+      await book.report([...earlier, ...later], 2);
+      if (target === 'Contents') await book.press(r => r.goToSection(1));
+      else {
+        await book.press(r => r.seekTo(target === 'previous-sentence' ? 1 : 0));
+        await book.press(r => r.skip(target === 'new selection' ? 'next-sentence' : target));
+      }
+      await book.changeVoice();
+      if (target === 'new selection') await book.press(r => r.seekTo(1));
+      await book.report([...earlier, ...blocks(1, ['Adjacent.']), ...later], 1);
+      expect(world.synthesize).not.toHaveBeenCalled();
+      await book.play();
+      const expected = target === 'new selection' ? 'Later.' : 'Adjacent.';
+      expect(world.synthesize.mock.calls[0]?.[0]).toBe(expected);
+      expect(book.reading.readingPosition()?.anchor.exact).toBe(expected);
+    } finally { await book.close(); }
   });
 });
 
