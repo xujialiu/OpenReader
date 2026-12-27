@@ -105,26 +105,21 @@ export class OfflineRepository {
   }
   async recover() {
     for (const job of await this.catalog.pendingWrites()) {
-      await this.files.cleanTemporary(job);
-      await this.recoverWrite(job, true);
+      try {
+        await this.recoverWrite(job);
+      } catch {
+        // One refused lookup or cleanup must not prevent all other Clips
+        // from opening. Retry from the current intent, including cancellation.
+        this.deferredWrites.set(writeKey(job), job);
+      }
     }
     this.cleanup = this.cleanDeletions();
     // Seen by whoever awaits `cleanup`; not an unhandled rejection otherwise.
     void this.cleanup.catch(() => {});
   }
-  /** A refused metadata read cannot prove that the Clip is missing. Keep the
-   * intent for this Clip without preventing the rest of the store opening. */
-  private async recoverWrite(job: PendingWrite, opening: boolean) {
-    let audio: StoredAudio | null = null;
-    if (!job.cancelled) {
-      try {
-        audio = await this.files.lookup(job);
-      } catch (error) {
-        if (!opening) throw error;
-        this.deferredWrites.set(writeKey(job), job);
-        return;
-      }
-    }
+  private async recoverWrite(job: PendingWrite) {
+    await this.files.cleanTemporary(job);
+    const audio = job.cancelled ? null : await this.files.lookup(job);
     if (audio && await this.catalog.commitWrite(audio)) return;
     await this.files.remove(job);
     await this.catalog.finishWrite(job.document, job.voice, job.key);
@@ -137,10 +132,7 @@ export class OfflineRepository {
     await this.serialize(address.document, async () => {
       if (!this.deferredWrites.has(key)) return;
       const job = (await this.catalog.pendingWrites()).find((entry) => writeKey(entry) === key);
-      if (job) {
-        await this.files.cleanTemporary(job);
-        await this.recoverWrite(job, false);
-      }
+      if (job) await this.recoverWrite(job);
       this.deferredWrites.delete(key);
     });
   }

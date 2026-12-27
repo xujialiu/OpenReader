@@ -4,7 +4,7 @@ import { gunzipSync } from "fflate";
 import type { SynthesisResult } from "../core/providers/types";
 import type { AudioAddress, StoredAudio } from "./catalog";
 import type { AudioFiles } from "./repository";
-import { saveClip } from "./storage";
+import { deleteIfPresent, saveClip } from "./storage";
 import {
   documentDirectory as doc,
   metadataFile as metadata,
@@ -68,9 +68,7 @@ async function remove(address: AudioAddress) {
     "pending.pcm",
     "json.pending",
   ]) {
-    const file = audioFile(address, suffix);
-    // A denied read must leave the deletion pending for recovery (#612).
-    if (file.exists || file.info().exists) file.delete();
+    deleteIfPresent(audioFile(address, suffix));
   }
 }
 
@@ -107,8 +105,7 @@ export const audioFiles: AudioFiles = {
       "pending.pcm",
       "json.pending",
     ]) {
-      const file = audioFile(address, suffix);
-      if (file.exists) file.delete();
+      deleteIfPresent(audioFile(address, suffix));
     }
   },
   async removeDocumentFiles(document) {
