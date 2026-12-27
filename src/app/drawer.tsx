@@ -220,30 +220,45 @@ const DRAWER_TURNS = createDrawerTurns();
  */
 export function useDrawerTurn(visible: boolean, close: () => void, { animated = true }: { animated?: boolean } = {}): {
   presented: boolean;
-  dismissed(): void;
+  sheetKey: number;
+  dismissed(): boolean;
+  swipe(): void;
 } {
   const id = useId();
   const closing = useRef(close);
-  const awaitingDismissal = useRef(false);
+  const active = useRef({ number: 0, awaitingDismissal: false });
   const up = useSyncExternalStore(DRAWER_TURNS.subscribe, () => DRAWER_TURNS.isUp(id));
   const presented = visible && up;
-  useEffect(() => { closing.current = close; });
+  // Keep one native anchor until dismissal finishes. A later grant needs
+  // its own event target so a repeat cannot release the next turn (#851).
+  const [{ number, showing }, setSheet] = useState({ number: 0, showing: false });
+  if (showing !== presented) setSheet({ number: presented ? number + 1 : number, showing: presented });
+  useLayoutEffect(() => { closing.current = close; });
   // Two requests can arrive in one commit. Only a sheet actually handed to
   // native can later report a dismissal for the queue to wait for.
-  useLayoutEffect(() => { if (presented) awaitingDismissal.current = true; }, [presented]);
+  useLayoutEffect(() => {
+    if (presented) active.current = { number, awaitingDismissal: true };
+  }, [presented, number]);
   useEffect(() => {
     if (visible) DRAWER_TURNS.ask(id, () => closing.current());
     else {
       DRAWER_TURNS.leave(id);
-      if (!animated || !awaitingDismissal.current) DRAWER_TURNS.gone(id);
+      if (!animated || !active.current.awaitingDismissal) DRAWER_TURNS.gone(id);
     }
   }, [visible, id, animated]);
   useEffect(() => () => { DRAWER_TURNS.leave(id); DRAWER_TURNS.gone(id); }, [id]);
   const dismissed = useCallback(() => {
-    awaitingDismissal.current = false;
+    if (active.current.number !== number || !active.current.awaitingDismissal) return false;
+    active.current.awaitingDismissal = false;
     DRAWER_TURNS.gone(id);
-  }, [id]);
-  return { presented, dismissed };
+    return true;
+  }, [id, number]);
+  const swipe = () => {
+    // The visibility report can follow onDismiss for the same swipe.
+    if (active.current.number === number && DRAWER_TURNS.isUp(id)) closing.current();
+  };
+  // Reuse the initially hidden anchor for the first presentation.
+  return { presented, sheetKey: number || 1, dismissed, swipe };
 }
 
 /**
@@ -316,8 +331,11 @@ export function Drawer({ visible, title, heading, onClose, onDismiss, onScreenCh
   const bottom = selectionFooter ? DRAWER.header.top : insets.bottom + DRAWER.bottom;
   return (
     <Host style={styles.host} colorScheme={colours.scheme}>
-      <BottomSheet isPresented={turn.presented} onDismiss={() => { setExpanded(false); turn.dismissed(); onDismiss?.(); }}
-        onIsPresentedChange={(presented) => { if (!presented) onClose(); }}>
+      <BottomSheet key={turn.sheetKey} isPresented={turn.presented} onDismiss={() => {
+        if (!turn.dismissed()) return;
+        setExpanded(false);
+        onDismiss?.();
+      }} onIsPresentedChange={(presented) => { if (!presented) turn.swipe(); }}>
         <Group modifiers={[
           ...(onScreenChange ? [onAppear(() => onScreenChange(true)), onDisappear(() => onScreenChange(false))] : []),
           ...(tablet ? [frame({

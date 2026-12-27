@@ -644,3 +644,50 @@ describe('short Drawer content (#752)', () => {
     }
   });
 });
+
+it.each(['handoff', 'expansion', 'swipe first'])('keeps repeated dismissal reports in the original Drawer presentation (%s, #851)', async scenario => {
+  const complete = vi.fn();
+  const sheets = () => view().root.findAll(node => String(node.type) === 'BottomSheet');
+  const render = (contents: boolean, voice: boolean) => {
+    const first = { title: 'Contents', visible: contents, children: null, onDismiss: complete,
+      onClose: () => view().update(render(false, voice)) };
+    const second = { title: 'Voice', visible: voice, children: null, onClose: vi.fn() };
+    return createElement('View', null, createElement(Drawer, first), createElement(Drawer, second));
+  };
+  await act(async () => { mounted = create(render(true, false)); });
+  const first = sheets()[0];
+  if (scenario === 'swipe first') {
+    const { onDismiss, onIsPresentedChange } = first.props;
+    await act(async () => { onDismiss(); onDismiss(); });
+    await act(async () => onIsPresentedChange(false));
+    await act(async () => view().update(render(false, true)));
+    expect(sheets()[1].props.isPresented).toBe(true);
+    expect(complete).toHaveBeenCalledOnce();
+    return;
+  }
+  await act(async () => view().update(render(false, false)));
+  const previous = first.props;
+  await act(async () => view().update(render(true, false)));
+  expect(first.props.isPresented).toBe(false);
+  await act(async () => previous.onDismiss());
+  const reopened = sheets()[0];
+  expect(reopened.props.isPresented).toBe(true);
+  const selection = () => reopened.find(node => String(node.type) === 'Group').props.modifiers
+    .find((modifier: { detents?: unknown }) => modifier.detents).options;
+  await act(async () => selection().onSelectionChange('large'));
+  await act(async () => previous.onDismiss());
+  if (scenario === 'expansion') {
+    expect(selection().selection).toBe('large');
+    await act(async () => previous.onIsPresentedChange(false));
+    expect(reopened.props.isPresented).toBe(true);
+    expect(complete).toHaveBeenCalledOnce();
+    expect(first).not.toBe(reopened);
+    return;
+  }
+  await act(async () => view().update(render(true, true)));
+  expect(reopened.props.isPresented).toBe(false);
+  expect(sheets()[1].props.isPresented).toBe(false);
+  await act(async () => reopened.props.onDismiss());
+  expect(sheets()[1].props.isPresented).toBe(true);
+  expect(complete).toHaveBeenCalledTimes(2);
+});
