@@ -141,8 +141,9 @@ export const CFI_DELIMITER = /[!,:/]/;
  * 5 recognizes Blocks and Contents anchors inside headings (#262, #275).
  * 6 omits hidden line breaks from the text (#473).
  * 7 reports the end of a floated paragraph initial (#484).
+ * 8 preserves text that shares the Reader stylesheet ID (#870).
  */
-export const BLOCK_WALK = 7;
+export const BLOCK_WALK = 8;
 
 /**
  * The fonts **Appearance** offers, as the owner reads them and as CSS names
@@ -1926,6 +1927,9 @@ ${constants}
 
 ${FONT_INHERITANCE_SOURCE}
 ${PARAGRAPH_SPACING_SOURCE}
+  // The Document can already own STYLE_ID, even on a paragraph (#870).
+  // Only write CSS to a stylesheet created by this program.
+  var readerStyles = new WeakMap();
   function ensureStyle(doc) {
     /* One element per document: the ::highlight() rules and the owner's
        Appearance are the same stylesheet because they have to live in the
@@ -1933,12 +1937,13 @@ ${PARAGRAPH_SPACING_SOURCE}
        constant any more — Appearance changes while the book is open — so this
        both creates and updates. Measure original alignment before creating it
        and original leading before applying the chosen spacing. */
-    var style = doc.getElementById(STYLE_ID);
+    var style = readerStyles.get(doc);
     if (!style) {
       markOwnAlignment(doc);
       style = doc.createElement('style');
-      style.id = STYLE_ID;
+      if (!doc.getElementById(STYLE_ID)) style.id = STYLE_ID;
       (doc.head || doc.documentElement).appendChild(style);
+      readerStyles.set(doc, style);
     }
     /* Three strings and still one element: SELECTABLE and the owner's Highlight
        Colours, the theme's page, and the owner's Appearance, which declares
