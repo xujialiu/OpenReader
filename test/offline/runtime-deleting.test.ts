@@ -349,6 +349,26 @@ it('adding a chapter to an active download retries only selected failures (#408)
   expect(task.failed).toEqual([]);
 });
 
+it.each([false, true])('preserves earlier failures after another selection unless its Clip covers them, shared=%s (#602)', async shared => {
+  await open([{ id: 'a', texts: ['Failed.'] }, { id: 'b', texts: [shared ? 'Failed.' : 'Chosen.'] }], async (_, catalog) => {
+    await catalog.saveTasks([{ id: 't', document: 'book', voice, state: 'done', chapters: ['a'], failed: ['a'], error: 'Failed.' }]);
+  });
+  const task = () => runtime.downloadTasks('book')[0];
+  await runtime.startDownload('book', voice, ['b']);
+  await vi.waitFor(() => expect(task().state).toBe('done'));
+  expect(mock.asked).toEqual([shared ? 'Failed.' : 'Chosen.']);
+  await launch(settings);
+  expect((await shown()).downloaded).toEqual(shared ? ['a', 'b'] : ['b']);
+  expect(task().failed).toEqual(shared ? [] : ['a']);
+  if (!shared) {
+    runtime.toggleTask(task());
+    await vi.waitFor(() => expect(task().state).toBe('done'));
+    expect(mock.asked).toEqual(['Chosen.', 'Failed.']);
+    expect(task().failed).toEqual([]);
+    expect((await shown()).downloaded).toEqual(['a', 'b']);
+  }
+});
+
 it('Retry failed on a legacy completed task requests only its failed chapters (#402)', async () => {
   await open([{ id: 'one', texts: ['Old line.'] }, { id: 'two', texts: ['Retry me.'] }], async (_repository, catalog) => {
     await catalog.saveTasks([{ id: 'legacy', document: 'book', voice, state: 'done',

@@ -1361,7 +1361,9 @@ export async function startDownload(
  * Download also carries its outstanding work into the next enqueue. */
 function selectChapters(task: DownloadTask, chapters: string[]): void {
   const inventory = [...new Set([...ownedChapters(task), ...chapters])];
-  const previous = task.state === 'done' ? [] : task.chapters;
+  // Failed chapters still belong to Retry failed (#602). The scheduler
+  // skips them until explicitly retried, even as new chapters finish.
+  const previous = task.state === 'done' ? task.failed : task.chapters;
   task.chapters = [...new Set([...previous, ...chapters])];
   // A first or all-inclusive selection needs just one list in each task save.
   task.ownedChapters = inventory.length > task.chapters.length ? inventory : undefined;
