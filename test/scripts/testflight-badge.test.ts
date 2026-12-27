@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { generateKeyPairSync, verify } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
@@ -20,6 +21,24 @@ import { badge, PUBLIC_LINK, testedBuild, token, TOKEN_LIFE } from '../../script
  */
 
 const ROOT = join(__dirname, '..', '..');
+
+it('runs the TestFlight CLI through a symlink while imports stay silent (#225)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'openreader-feed-'));
+  try {
+    const script = join(ROOT, 'scripts/testflight-badge.mjs');
+    const link = join(dir, 'feed.mjs');
+    symlinkSync(script, link);
+    symlinkSync(join(ROOT, 'scripts'), join(dir, 'scripts'), 'dir');
+    const run = (...args: string[]) => spawnSync(process.execPath, args, { env: {}, encoding: 'utf8' });
+    expect(run('--input-type=module', '-e', "import './scripts/testflight-badge.mjs';"))
+      .toMatchObject({ status: 0, stdout: '', stderr: '' });
+    for (const file of [script, link, join(dir, 'scripts/testflight-badge.mjs')]) {
+      expect(run(file), file).toMatchObject({ status: 1, stdout: '', stderr: expect.stringContaining('Set ASC_KEY_ID') });
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 /** One build as App Store Connect lists it, with the two resources it points to. */
 function build(number: string, state: string, version = '1.0.0') {

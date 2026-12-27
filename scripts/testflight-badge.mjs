@@ -23,8 +23,7 @@
 
 import { Buffer } from 'node:buffer';
 import { createPrivateKey, sign } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 
 /** OpenReader's Apple ID in App Store Connect. */
 export const APP_ID = '6817809106';
@@ -148,7 +147,10 @@ async function main() {
   process.stdout.write(`${JSON.stringify(badge(build))}\n`);
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+// Older Node builds may lack import.meta.main. argv can retain a symlink
+// that the module loader resolved before setting import.meta.url.
+if (import.meta.main ?? (process.argv[1] && existsSync(process.argv[1]) &&
+    realpathSync(process.argv[1]) === realpathSync(new URL(import.meta.url)))) {
   main().catch((error) => {
     console.error(error.message);
     process.exit(1);
