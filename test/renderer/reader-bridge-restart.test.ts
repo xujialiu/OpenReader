@@ -152,6 +152,86 @@ describe('selection delivery across a close, a hidden Reader or a replacement pa
   });
 });
 
+describe('a Contents start across a page restart (#880)', () => {
+  const document = { type: DOCUMENT_MESSAGE, spine: 3, hrefs: ['s0.xhtml', 's1.xhtml', 's2.xhtml'] };
+  function start() {
+    mount();
+    bridge.readerProps.onWebViewMessage(document);
+    report(FIRST);
+    bridge.setUtterances(segmentDocument(FIRST, 'en'), FIRST);
+  }
+
+  it.each(['before', 'during'])('keeps a heading requested %s replacement until its own section reports', when => {
+    start();
+    if (when === 'before') bridge.goToSection(2, 'heading');
+    bridge.restart();
+    page.displayed.length = 0;
+    if (when === 'during') bridge.goToSection(2, 'heading');
+    expect.soft(page.displayed).toEqual([]);
+    page.displayed.length = 0;
+    bridge.readerProps.onWebViewMessage(document);
+    report(FIRST);
+    report(SECOND);
+    bridge.readerProps.onWebViewMessage(document);
+    expect(page.displayed).toEqual(['s2.xhtml#heading']);
+    bridge.restart();
+    bridge.readerProps.onWebViewMessage(document);
+    report(THIRD);
+    bridge.restart();
+    bridge.readerProps.onWebViewMessage(document);
+    expect(page.displayed).toEqual(['s2.xhtml#heading', 's2.xhtml#heading']);
+  });
+
+  it('does not display the chapter again when the Reading shows its sentence from onBlocks', () => {
+    function Probe() {
+      bridge = useReaderBridge({
+        onBlocks(blocks) {
+          bridge.setUtterances(segmentDocument(blocks, 'en'), blocks);
+          bridge.show(0);
+        },
+      });
+      return null;
+    }
+    act(() => { renderer = create(createElement(Probe)); });
+    bridge.readerProps.onWebViewMessage(document);
+    bridge.goToSection(2, 'heading');
+    bridge.restart();
+    page.displayed.length = 0;
+    bridge.readerProps.onWebViewMessage(document);
+    report(THIRD);
+    expect(page.displayed).toEqual(['s2.xhtml#heading']);
+    expect(kinds().filter(kind => kind === 'speak')).toHaveLength(1);
+  });
+
+  it('keeps only the last start and does not reveal a previous row over it', () => {
+    start();
+    bridge.show(0);
+    bridge.goToSection(1);
+    bridge.restart();
+    page.sent.length = 0;
+    page.displayed.length = 0;
+    bridge.goToSection(2);
+    bridge.goToSection(1, 'latest');
+    bridge.readerProps.onWebViewMessage(document);
+    report(FIRST);
+    expect(page.displayed).toEqual(['s1.xhtml#latest']);
+    expect(kinds()).not.toContain('speak');
+  });
+
+  it.each(['start', 'sentence', 'browse'])('forgets a pending chapter after a newer %s choice', action => {
+    start();
+    bridge.goToSection(2);
+    if (action === 'start') bridge.goToSection(0);
+    if (action === 'sentence') bridge.show(0);
+    if (action === 'browse') bridge.browse(1);
+    bridge.restart();
+    page.displayed.length = 0;
+    bridge.readerProps.onWebViewMessage(document);
+    report(FIRST);
+    expect(page.displayed).toEqual([]);
+  });
+});
+
 describe('missing text across a page restart (#845)', () => {
   const document = { type: DOCUMENT_MESSAGE, spine: 3, hrefs: ['s0.xhtml', 's1.xhtml', 's2.xhtml'] };
   const requests = () => page.sent.filter(m => m.kind === 'prepare').map(m => m.section);
