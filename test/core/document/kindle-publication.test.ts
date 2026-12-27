@@ -146,6 +146,34 @@ it.each([
   expect(doc.getElementById(anchor)?.textContent).toBe(expected);
 });
 
+it('keeps MOBI fragment and filepos links on a named note and its return link (#812)', async () => {
+  const before = '<p id="call"><a href="#caf%C3%A9">N</a> <a filepos="0000000000">Also N</a></p><mbp:pagebreak/>';
+  const html = before.replace('0000000000', String(Buffer.byteLength(before)).padStart(10, '0')) +
+    '<a name="café">Note</a><p><a href="#call">Back</a></p>';
+  const files = unzipSync(await generateKindleEpub(plainMobi(html), 'Notes', 'id'));
+  const parse = (path: string) => new DOMParser().parseFromString(strFromU8(files['EPUB/' + path]), 'application/xml');
+  const links = Array.from(parse('part-1.xhtml').getElementsByTagName('a'));
+  expect(links).toHaveLength(2);
+  for (const link of links) {
+    const [part, id] = link.getAttribute('href')!.split('#');
+    expect(part).toBe('part-2.xhtml');
+    expect(parse(part).getElementById(decodeURIComponent(id))?.textContent).toBe('Note');
+  }
+  const back = parse('part-2.xhtml').getElementsByTagName('a')[1].getAttribute('href');
+  expect(back).toBe('part-1.xhtml#call');
+  expect(parse('part-1.xhtml').getElementById('call')?.textContent).toBe('N Also N');
+});
+
+it('leaves local, ambiguous, unknown and external MOBI links alone (#812)', async () => {
+  const html = '<p id="here"><a href="#here">Local</a><a href="#twice">Ambiguous</a>' +
+    '<a href="#unknown">Unknown</a><a href="https://example.org/#here">External</a></p>' +
+    '<mbp:pagebreak/><p id="twice">One</p><mbp:pagebreak/><p id="twice">Two</p>';
+  const files = unzipSync(await generateKindleEpub(plainMobi(html), 'Notes', 'id'));
+  const first = new DOMParser().parseFromString(strFromU8(files['EPUB/part-1.xhtml']), 'application/xml');
+  expect(Array.from(first.getElementsByTagName('a'), a => a.getAttribute('href')))
+    .toEqual(['#here', '#twice', '#unknown', 'https://example.org/#here']);
+});
+
 it.each(['mbp:pagebreak', 'pagebreak'])('keeps a link on a paired %s with the direct text after it (#600)', async tag => {
   const before = '<p>海 <a filepos="0000000000">N</a></p>';
   const marker = `<${tag}></${tag}>`;

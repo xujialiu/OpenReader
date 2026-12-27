@@ -1,6 +1,7 @@
 import { strToU8 } from 'fflate';
 import { DomUtils, parseDocument } from 'htmlparser2';
 import type { KindleContents } from 'foliate-js/mobi.js';
+import { fragmentOf } from './contents';
 import { openKindle, kindleSections, type Destination } from './kindle-sections';
 import { KindleResources } from './kindle-resources';
 import { writeReadingCopy } from './reading-copy';
@@ -29,6 +30,29 @@ function sectionDom(raw: string, decode: (s: string) => string) {
   const nodes = body?.children ?? doc.children;
   const elements = DomUtils.findAll(() => true, nodes);
   return { raw, nodes, elements, head, guide: all.find(el => el.name === 'reference' && el.attribs.type === 'toc') };
+}
+
+// MOBI6 is one HTML stream. Once split, a fragment can name a different file.
+// Resolve only authored targets, before filepos adds any generated ids (#812).
+function resolveMobiFragments(pages: ReturnType<typeof sectionDom>[]) {
+  const anchors = new Map<string, { section: number; id: string } | null>();
+  const links: { section: number; el: Element }[] = [];
+  for (const [section, page] of pages.entries()) {
+    for (const el of page.elements) {
+      const name = el.name === 'a' && el.attribs.name;
+      if (name) el.attribs.id ||= name;
+      const id = el.attribs.id;
+      if (id) anchors.set(id, anchors.has(id) ? null : { section, id });
+      if (name && name !== id) anchors.set(name, anchors.has(name) ? null : { section, id });
+      if (el.name === 'a' && sourceLink(el).startsWith('#')) links.push({ section, el });
+    }
+  }
+  for (const { section, el } of links) {
+    const fragment = fragmentOf(el.attribs.href);
+    const target = anchors.get(fragment);
+    if (target && (section !== target.section || fragment !== target.id))
+      el.attribs.href = part(target.section) + '#' + encodeURIComponent(target.id);
+  }
 }
 
 function sourceLink(el: Element): string {
@@ -159,6 +183,7 @@ export async function generateKindleEpub(bytes: Uint8Array, fallbackTitle: strin
   const pages = source.markup.map(raw => sectionDom(raw, decode));
   if (!pages.some(page => page.nodes.some(node => DomUtils.textContent(node).trim())))
     throw new Error('This Kindle book contains no readable text.');
+  if (!book.headers.kf8) resolveMobiFragments(pages);
   const resources = new KindleResources(book, source);
   const { exth, mobi } = book.headers;
   const title = exth?.title || book.decode(mobi.title) || fallbackTitle;
