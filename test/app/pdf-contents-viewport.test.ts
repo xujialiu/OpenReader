@@ -35,10 +35,39 @@ function open(columns = false, silent = false) {
     return reply?.type === CONTENTS_PLACE_MESSAGE && reply.place ?
       currentRow(contents, { ...reply.place, anchors: layout.anchors })?.row : undefined;
   }
-  return { reader, messages, row, command };
+  return { reader, messages, row, command, layout };
 }
 
 describe('the visible PDF passage in Contents', () => {
+  it.each(['heading', 'silent heading', 'new heading', 'drag', 'page number', 'unresolved'])(
+    'refines the page chosen before SDT only for a current Contents destination (%s) (#685)', action => {
+      const { reader, layout, command } = open(false, action === 'silent heading');
+      const jumps = () => command.mock.calls.map(([json]) => JSON.parse(json)).filter(c => c.kind === 'go');
+      const choose = (fragment: string) => {
+        reader.send({ kind: 'browse' });
+        reader.goToLocation('document.pdf#' + fragment);
+      };
+      choose(action === 'new heading' ? 'h0' : 'h1');
+      const prepared = jumps().at(-1);
+      expect(prepared.ranges).toHaveLength(1);
+      reader.detach();
+      command.mockClear();
+      const original = { ...layout, blocks: [], pages: [], runs: [], anchors: new Map(), silentHeadings: undefined };
+      reader.attach({ command }, original, 1, () => {}, () => {}, () => {}, () => {}, true, 1, true);
+      choose('h1');
+      expect(jumps()).toEqual([{ kind: 'go', page: 0, ranges: [] }]);
+      reader.event({ kind: 'page', page: 0 });
+      if (action === 'new heading') choose('h0');
+      if (action === 'drag') reader.event({ kind: 'browse' });
+      if (action === 'page number') choose('p0');
+      if (action === 'unresolved') layout.anchors.delete('h1');
+      command.mockClear();
+      reader.attach({ command }, layout, 0, () => {}, () => {}, () => {}, () => {}, true, 1);
+      expect(jumps()).toEqual(action.includes('heading') ? [prepared] : []);
+      expect(reader.browsing).toBe(true);
+      reader.detach();
+    });
+
   it.each([
     { columns: false, x: 0, y: 660, width: 600, height: 240, expected: 1 },
     { columns: false, x: 0, y: 55, width: 600, height: 800, expected: 0 },

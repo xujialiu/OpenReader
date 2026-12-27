@@ -183,7 +183,7 @@ export class PdfReader {
       if (!this.resumeSearch) this.finishResume();
     }
     if (!restore || target) this.follow(false);
-    if (target) this.goToLocation(target);
+    if (target) this.goToLocation(target, true);
     if (!sourceOnly) {
       for (const tap of this.pendingTaps) this.tap(tap);
       this.pendingTaps = [];
@@ -433,7 +433,7 @@ export class PdfReader {
     if (next && !hold) this.timer = setTimeout(() => this.tick(origin), Math.max(1, next.atMs - elapsed));
   }
 
-  goToLocation = (target: string) => {
+  goToLocation = (target: string, pending = false) => {
     const ranges = selectionRanges(target);
     if (!this.layout) {
       // Highlights is available before the PDF text arrives. A pending
@@ -449,13 +449,17 @@ export class PdfReader {
     const page = ranges[0]?.page ?? pdfLocator(target)?.page ?? outline?.page ??
       (/^p\d+$/.test(fragment) ? Number(fragment.slice(1)) : 0);
     if (!this.layout.source.pages[page]) return;
-    this.page = page;
-    this.changed?.(page);
+    // The original already knows the heading's page. Refine the jump
+    // once SDT supplies its range, without repeating a page-only jump.
+    this.pendingBrowse = this.sourceOnly && outline ? target : undefined;
     const anchor = this.layout.anchors.get(fragment);
     if (outline && anchor !== undefined) {
       const line = this.layout.silentHeadings?.get(fragment) ?? pdfRanges(this.layout, anchor, 0, 1)[0];
       if (line?.page === page) ranges.push(line);
     }
+    if (pending && !ranges.length) return;
+    this.page = page;
+    this.changed?.(page);
     this.command({ kind: 'go', page, ranges });
   };
 
@@ -650,6 +654,7 @@ export class PdfReader {
           place: { sectionIndex: 0, block: visibleBlock(this.layout, event.page, event.bounds) } });
         break;
       case 'page':
+        if (this.sourceOnly && this.page !== event.page) this.pendingBrowse = undefined;
         this.page = event.page;
         if (this.restoreFrom !== undefined) this.restoreFrom = event.page;
         this.changed?.(this.page);
