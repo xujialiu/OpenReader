@@ -103,6 +103,8 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- **Check which simulator Metro serves before Play (#856).** If the selected simulator disconnects, the remaining OpenReader debugger can belong to another run. A volume check by UDID alone used to allow Play there. The CDP playback probes now require a unique booted name matching that UDID and one matching debugger. Resolve a duplicate simulator name or stale `OPENREADER_DEVICE` before retrying.
+
 - **A silent launch can still list Voices (#766, #767).** The shell prefetches each enabled Provider on mount. For an authorized disposable simulator run with no Provider requests, back up settings and harness privately, start with an empty `enabledProviders` in the disposable settings and restore the original list through the Debug settings patch after the last launch. Verify the persisted settings and harness against their original hashes and check the Debug Log from the first test launch.
 
 - **Time each AXe batch touch separately (#766).** Even consecutive `touch` steps probed orientation again and Back arrived after PDF recovery finished. Timestamp verbose HID send and completion lines for each down and up, then compare them with the movie and `pdf-resume` before claiming overlap.

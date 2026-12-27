@@ -58,6 +58,12 @@ const HELPERS = `
 `;
 
 (async () => {
+  const { simulatorName, targetUrl } = require('../kit/playback-target.cjs');
+  const url = await targetUrl(simulatorName(device));
+  const data = execFileSync('xcrun', ['simctl', 'get_app_container', device, 'top.xujialiu.openreader', 'data'],
+    { encoding: 'utf8', timeout: 5000 }).trim();
+  if (!data || fs.realpathSync(data) !== fs.realpathSync(container)) throw Error('Wrong OpenReader data container');
+
   // Shell-level commands only, one at a time: the file harness has one
   // `seenRef` per mounted listener and reads whatever the file holds at its
   // own 250 ms poll, so two commands written inside one poll window can lose
@@ -69,10 +75,6 @@ const HELPERS = `
   send({ do: 'open', id: docId });
   await sleep(600);
 
-  const targets = (await fetch(new URL('/json/list', process.env.OPENREADER_METRO ?? 'http://127.0.0.1:8081')).then((r) => r.json()))
-    .filter((p) => p.appId === 'top.xujialiu.openreader');
-  if (targets.length !== 1) throw new Error(`Expected one OpenReader target, found ${targets.length}`);
-  const url = new URL(targets[0].webSocketDebuggerUrl);
   const socket = new WebSocket(url.href, { origin: `http://${url.host}` });
   const pending = new Map();
   let cdpSeq = 0;
