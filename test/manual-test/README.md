@@ -103,6 +103,12 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- **Wait for the destination title and check focus (#899).** The first screenshot after tapping Providers caught the row still pressed. On OpenRouter, a tap at y 597 pt missed the Manual voices field just above it. Tap inside the field (y 575 pt here), check the caret, then use `axe type` and verify the full ID in that Model's settings.
+
+- **Check the OpenRouter fixture in Hermes (#899).** The TTY truncated a long expression and Hermes lacked `global`. Use `cdp.cjs --eval` with a file and `globalThis`. The read-only `voiceCatalogSnapshot` export ignored replacement. Wrap `catalogVoices` for OpenRouter, verify the three fixture Voices and restore the original afterwards. This checks UI selection only.
+
+- **Verify the final check itself (#899).** A missing `peer` helper returned 127 while the outer shell exited zero. Run the check directly under the guard and inspect its result. Give it a separate `tee` path to preserve the installer's readback. Verify the build in the Settings screenshot because the CDP text matcher returned `version: false` even with the build visible.
+
 - **Check the Drawer viewport after `ax.py scroll-to`.** On a 402 pt iPhone at `accessibility-extra-large`, scrolling Download returned a stable fold control at y 183 while the half-screen Sheet Grabber was at y 445. The old 130–800 pt check missed the Drawer boundary. Both scroll commands now refuse centres above or inside a reported Sheet Grabber (#898). AX frames alone cannot establish clearance from the header or footer. Expand the sheet by its grabber, use short drags inside the list, then verify the settled screenshot and row frame between the header and footer before touching the control.
 
 - **A timed-out simulator launch can still start the app much later.** The guard recorded exit 124 after 250 s with no app PID or Metro peer. Screenshot and guest process queries also timed out. The installed app started almost 20 minutes after the original request without another launch or boot. When the guest responds again, compare the process start time and bundle path with the installation receipt, check the unique Metro peer, then verify readiness and the visible Settings version under the guard. Preserve the timeout and spent recovery in the original attempt.
