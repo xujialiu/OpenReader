@@ -286,3 +286,17 @@ it('publishes the first joined Note if the next group fails to commit (#800)', a
   expect(publish.mock.lastCall![0].map(mark => mark.cfi)).toEqual(['outer0', 'outer1', 'inner1']);
   expect(alert).toHaveBeenCalledWith('Could not change highlights', expect.stringContaining('disk I/O error'));
 });
+
+it('shows the committed colour if the next list read fails (#822)', async () => {
+  const document = 'colour-read';
+  const mark = { section: 0, cfi: 'first', text: 'cloud', block: 0, offset: 0, endBlock: 0 };
+  const id = saveHighlight(document, mark, 'One', '1', 'yellow');
+  const { press, choose, publish } = await highlightsList(document);
+  await press('Actions for cloud');
+  await choose('Recolour');
+  const fault = vi.spyOn(store, 'readHighlights').mockImplementationOnce(() => { throw new Error('disk I/O error'); });
+  try { await press('pink'); } finally { fault.mockRestore(); }
+  expect(readHighlights(document)).toMatchObject([{ id, colour: 'pink' }]);
+  expect(publish.mock.lastCall![0]).toMatchObject([{ id, colour: 'pink' }]);
+  expect(tree.root.findAllByProps({ accessibilityLabel: 'Close colours' })).toHaveLength(0);
+});

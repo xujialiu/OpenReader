@@ -51,22 +51,26 @@ export function saveHighlight(document: string, passage: Passage, chapter: strin
   return joinHighlights(document, { passage, members: exact ? [exact] : [] }, { kind: 'save', chapter, chapterKey, colour })!.id;
 }
 
-export function colourHighlight(document: string, id: number, colour: HighlightColour): void {
+export function colourHighlight(document: string, id: number, colour: HighlightColour): SavedHighlight {
   const connection = db();
+  let result: SavedHighlight | null = null;
   connection.withTransactionSync(() => {
-    if (connection.runSync('UPDATE highlight SET colour = ? WHERE document = ? AND id = ?', colour, document, id).changes) {
-      connection.runSync('INSERT OR REPLACE INTO pen VALUES (1, ?)', colour);
-    }
+    result = connection.getFirstSync<SavedHighlight>(
+      'UPDATE highlight SET colour = ? WHERE document = ? AND id = ? RETURNING *', colour, document, id);
+    if (result) connection.runSync('INSERT OR REPLACE INTO pen VALUES (1, ?)', colour);
   });
+  if (!result) throw new Error('The highlight is no longer available.');
+  return result;
 }
 
-export function saveHighlightNote(document: string, id: number, text: string, createdAt: number): void {
+export function saveHighlightNote(document: string, id: number, text: string, createdAt: number): SavedHighlight {
   // expo-sqlite binds TEXT as a C string. A pasted NUL would truncate the Note.
   const note = text.trim() ? text.replaceAll('\0', '\ufffd') : null;
-  const result = db().runSync(`UPDATE highlight SET note = ?,
+  const result = db().getFirstSync<SavedHighlight>(`UPDATE highlight SET note = ?,
     noteCreatedAt = CASE WHEN ? IS NULL THEN NULL ELSE COALESCE(noteCreatedAt, ?) END
-    WHERE document = ? AND id = ?`, note, note, createdAt, document, id);
-  if (!result.changes) throw new Error('The highlight is no longer available.');
+    WHERE document = ? AND id = ? RETURNING *`, note, note, createdAt, document, id);
+  if (!result) throw new Error('The highlight is no longer available.');
+  return result;
 }
 
 type JoinAction =
