@@ -93,6 +93,12 @@ function revokedBy(item: StoreEntitlement, source: PurchaseSource | null, refund
     && (item.transactionId ? item.transactionId === refund.transactionId : item.purchaseDate === refund.purchaseDate));
 }
 
+/** An earlier purchase can be refunded after its replacement is already known (#818). */
+function refundsEarlierPurchase(update: StoreTransaction, current?: StoreEntitlement): boolean {
+  return update.revoked && !!current?.transactionId && !!update.transactionId
+    && current.transactionId !== update.transactionId && update.purchaseDate < current.purchaseDate;
+}
+
 export function createPurchases(deps: PurchaseDeps): Purchases {
   const { store, ask, log } = deps;
   // A refused startup read leaves the backup unknown. Retry inside verification,
@@ -111,6 +117,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
   }
   let record: PurchaseRecord = EMPTY_RECORD;
   let source: PurchaseSource | null = null;
+  const livePurchases = new Map<string, StoreEntitlement>();
   let verificationFailure: 'unknown' | 'trial-only' | null = null;
   let revision = 0;
   let stopped = false;
@@ -161,8 +168,12 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
     return applyFacts(previous, facts);
   }
 
-  function keep(next: PurchaseRecord, nextSource: PurchaseSource | null): void {
+  function keep(next: PurchaseRecord, nextSource: PurchaseSource | null, verified: readonly StoreEntitlement[] = []): void {
     const changed = verificationFailure !== null || !sameRecord(next, record) || !sameSource(source, nextSource);
+    if (!sameSource(source, nextSource)) livePurchases.clear();
+    if (nextSource) for (const item of verified) livePurchases.set(item.productId, item);
+    if (!next.unlocked) livePurchases.delete(UNLOCK_PRODUCT);
+    if (next.trialStartedAt === null) livePurchases.delete(TRIAL_PRODUCT);
     record = next;
     source = nextSource;
     verificationFailure = null;
@@ -234,14 +245,17 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       // is available. Nothing from such an unscoped read is persisted or inherited.
       if (!nextSource && !owned.length && (awaitingSource.length || cached || record.unlocked || record.trialStartedAt !== null)) return unavailable();
       let next = reconcile(prior(nextSource));
+      const verified = [...earlier, ...owned];
       // Each intervening transaction supersedes only its own product (#460, #535).
       for (const update of updatesDuringRead?.values() ?? []) {
         // A later refund of this exact transaction also supersedes the approval.
+        if (refundsEarlierPurchase(update, owned.find(item => item.productId === update.productId))) continue;
         if (sameSource(nextSource, update.source) && !revokedBy(update, nextSource, refunds)) {
           next = applyTransaction(next, update);
+          verified.push(update);
         }
       }
-      keep(next, nextSource);
+      keep(next, nextSource, verified);
     } catch (problem) {
       if (stopped || turn !== revision || updatesDuringRead?.has(UNLOCK_PRODUCT)) return;
       log(`purchases could not be verified; the kept record is unchanged: ${String(problem)}`);
@@ -297,7 +311,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
         beginChecking();
         read = false;
       }
-      keep(applyTransaction(prior(nextSource), transaction), nextSource);
+      keep(applyTransaction(prior(nextSource), transaction), nextSource, [transaction]);
     } catch (problem) {
       log(`transaction could not be reconciled with the kept record: ${String(problem)}`);
       unavailable();
@@ -454,13 +468,18 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
         log(`transaction: ${transaction.productId} ${transaction.revoked ? 'revoked' : 'owned'}`);
         if (transaction.revoked) checkoutRefunds?.push(transaction);
         const incoming = parseSource(transaction.source);
-        if (verificationFailure !== 'unknown' && sameSource(source, incoming)) bought(transaction);
+        const selected = sameSource(source, incoming);
+        if (selected && refundsEarlierPurchase(transaction, livePurchases.get(transaction.productId))) {
+          if (verificationFailure === 'unknown') void refresh();
+          return;
+        }
+        if (verificationFailure !== 'unknown' && selected) bought(transaction);
         else {
           // The event alone must never select a source, including at launch.
           if (incoming) {
             const index = awaitingSource.findIndex(item => item.productId === transaction.productId && sameSource(item.source, incoming));
             if (index < 0) awaitingSource.push(transaction);
-            else awaitingSource[index] = transaction;
+            else if (!refundsEarlierPurchase(transaction, awaitingSource[index])) awaitingSource[index] = transaction;
           }
           void refresh();
         }

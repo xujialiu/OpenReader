@@ -561,6 +561,66 @@ it.each([true, false])('a check finishing after approval can revoke only that sa
   expect(saved()?.record.unlocked).toBe(!same);
 });
 
+it.each(['during', 'after'])('an earlier purchase refund arriving %s a repurchase check leaves the new Unlock intact (#818)', async order => {
+  const check = Promise.withResolvers<StoreSnapshot>();
+  let answer = Promise.resolve(EMPTY);
+  const { controller, event, saved } = setup({ snapshot: () => answer });
+  await controller.ready();
+  answer = check.promise;
+  const refresh = controller.refresh();
+  const current = { productId: UNLOCK_PRODUCT, purchaseDate: NOW, transactionId: 'current' };
+  const previous = { ...current, source: SOURCE, transactionId: 'previous', purchaseDate: NOW - 1000, revoked: true };
+  if (order === 'during') event(previous);
+  check.resolve({ ...EMPTY, owned: [current] });
+  await refresh;
+  if (order === 'after') event(previous);
+  expect(controller.access().kind).toBe('unlocked');
+  expect(saved()?.record.unlocked).toBe(true);
+  answer = Promise.resolve(EMPTY);
+  await controller.refresh();
+  event(previous);
+  expect(controller.canStartSpeech()).toBe(true);
+  event({ ...current, source: SOURCE, revoked: true });
+  expect(controller.canStartSpeech()).toBe(false);
+  expect(saved()?.record.unlocked).toBe(false);
+});
+
+it('an approval retains its own identity only for its verified source (#818)', async () => {
+  let answer = EMPTY;
+  const { controller, event } = setup({ snapshot: async () => answer });
+  await controller.ready();
+  const current = { productId: UNLOCK_PRODUCT, purchaseDate: NOW, transactionId: 'current', source: SOURCE, revoked: false };
+  const previous = { ...current, purchaseDate: NOW - 1000, transactionId: 'previous', revoked: true };
+  event(current);
+  event(previous);
+  expect(controller.canStartSpeech()).toBe(true);
+  answer = { ...EMPTY, source: FAKE_SOURCE, owned: [{ productId: UNLOCK_PRODUCT, purchaseDate: NOW }] };
+  await controller.refresh();
+  event({ ...previous, source: FAKE_SOURCE });
+  expect(controller.canStartSpeech()).toBe(false);
+});
+
+it.each(['startup', 'recovery'])('retains a later purchase while confirming its source during %s (#818)', async order => {
+  let unavailable = false;
+  const { controller, event, saved } = setup({ snapshot: async () => {
+    if (unavailable) throw new Error('offline');
+    return EMPTY;
+  } });
+  const current = { productId: UNLOCK_PRODUCT, purchaseDate: NOW, transactionId: 'current', source: SOURCE, revoked: false };
+  if (order === 'recovery') await controller.ready();
+  event(current);
+  if (order === 'recovery') {
+    unavailable = true;
+    await controller.refresh();
+    unavailable = false;
+  }
+  event({ ...current, purchaseDate: NOW - 1000, transactionId: 'previous', revoked: true });
+  expect(controller.canStartSpeech()).toBe(false);
+  await controller.ready();
+  expect(controller.canStartSpeech()).toBe(true);
+  expect(saved()?.record.unlocked).toBe(true);
+});
+
 it('applies a same-source refund and does not apply a different-source refund', async () => {
   const { controller, event } = setup({ cache: purchaseCache(SOURCE, { unlocked: true, trialStartedAt: null }) });
   await controller.ready();
