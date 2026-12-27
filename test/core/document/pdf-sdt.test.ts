@@ -248,6 +248,46 @@ it('skips measured diagram labels and nested captions while retaining independen
   expect(project(source, [chart, chinese, explanation]).blocks.map(b => b.text)).toEqual([body]);
 });
 
+it('recognizes and stops at a numbered figure caption across style changes (#866)', () => {
+  const labels = diagram(['East', 'West', 'Hill', 'Lake', 'Road', 'Port', 'Gate', 'Post', 'Dock'], 10, 20);
+  const caption = (x: number, y: number) => node('caption', '', 0, x, y, 140, {
+    content: [{ text: 'Figure', style: { bold: true } }, { text: ' ' }, { text: '3. Routes.' }],
+  });
+  const title = caption(10, 93);
+  const body = node('paragraph', 'The walk took an hour.', 0, 10, 130, 140);
+  const source = { pages: [sheet([['East', 10, 20, 20], ['The walk took an hour.', 10, 130, 140]])], outline: [] };
+  const layout = project(source, [labels, title, body]);
+  expect(pdfPlan(layout, pdfRanges).chapters[0].texts).toEqual(['The walk took an hour.']);
+  expect(pdfHit(layout, 0, 0)).toBeNull();
+  expect(passageFor(layout, [{ page: 0, start: 0, end: 4 }])?.text).toBe('East');
+  const next = node('caption', 'Figure 4. Other routes.', 0, 10, 93, 140);
+  for (const separated of [[caption(210, 93)], [caption(10, 45), next]]) {
+    expect(project(source, [labels, ...separated, body]).blocks[0].text).toContain('East West');
+  }
+});
+
+it('distinguishes measured rows of diagram labels from dense or mixed text (#866)', () => {
+  const labels = ['Oak Elm Yew', 'Bay Ash Fir', 'Sun Fog Ice'];
+  const title = node('caption', 'Figure 8. Locations.', 0, 20, 165, 200);
+  const body = node('paragraph', 'The survey continued.', 0, 20, 220, 200);
+  const source = { pages: [sheet([])], outline: [] };
+  const grid = (gap: number, extra = false): Node => {
+    const runs = labels.map((_, i) => [0, 0, 20, 550 - 45 * i, 65 + 2 * gap, 560 - 45 * i,
+      5, 5, 5, [gap, 5], 5, 5, [gap, 5], 5, 5]);
+    const content: Node[] = [{ text: labels.join(' '), anchor: { textMap: JSON.stringify(runs) } }];
+    if (extra) content.unshift({ text: 'Plant survey ', anchor: { pageRects: [[0, 20, 570, 120, 580]] } });
+    return { type: 'paragraph', flowClass: 'auxiliary', content,
+      anchor: { pageRects: [[0, 20, 460, 65 + 2 * gap, extra ? 580 : 560]] } };
+  };
+  const order = (chart: Node) => project(source, [chart, title, body]).blocks.map(b => b.text);
+  expect(order(grid(65))).toEqual(['The survey continued.']);
+  const incomplete = grid(65);
+  incomplete.content![0].anchor!.textMap = '[[]]';
+  for (const control of [grid(3), grid(65, true), incomplete, { ...grid(65), flowClass: undefined }]) {
+    expect(order(control)[0]).toContain(labels.join(' '));
+  }
+});
+
 it('links stacked numeric plots through internal legends above a shared caption (#866)', () => {
   const numbers = Array.from({ length: 30 }, (_, i) => String(i + 10));
   const upper = diagram(numbers, 10, 10), lower = diagram(numbers, 10, 210);

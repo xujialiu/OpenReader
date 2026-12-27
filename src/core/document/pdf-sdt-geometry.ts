@@ -105,6 +105,8 @@ export function adjacent(a: number[], b: number[]) {
 
 export interface TextPiece {
   omit?: boolean;
+  /** Horizontal glyph advances, optionally preceded by a positioning delta. */
+  widths?: (number | [number, number])[];
   text: string;
   rects: number[][];
 }
@@ -112,7 +114,7 @@ export interface TextPiece {
 // SDT textMap counts printed glyphs (whitespace between them is implicit).
 // A final discretionary hyphen consumes a width but no character in text.
 // Accept the run-to-text correspondence only if it accounts for the leaf.
-export function mappedText(node: SdtNode, fallback: number[][]): TextPiece[] {
+export function mappedText(node: SdtNode, fallback: number[][], measureWidths = false): TextPiece[] {
   const text = node.text!;
   const coarse = [{ text, rects: node.anchor?.pageRects?.filter(validRect) ?? fallback }];
   if (!node.anchor?.textMap) return coarse;
@@ -138,7 +140,11 @@ export function mappedText(node: SdtNode, fallback: number[][]): TextPiece[] {
       if (/\S/u.test(char)) count--;
     }
     if (count) return coarse;
-    if (at > start) pieces.push({ text: text.slice(start, at), rects: [rect] });
+    if (at > start) {
+      const piece: TextPiece = { text: text.slice(start, at), rects: [rect] };
+      if (measureWidths && run[0] === 0) piece.widths = run.slice(6);
+      pieces.push(piece);
+    }
   }
   if (!pieces.length || text.slice(at).trim()) return coarse;
   pieces[pieces.length - 1].text += text.slice(at);

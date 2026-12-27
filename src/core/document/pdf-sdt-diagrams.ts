@@ -1,6 +1,32 @@
-import { mappedText, type SdtNode } from './pdf-sdt-geometry';
+import { mappedText, type SdtNode, type TextPiece } from './pdf-sdt-geometry';
 
 export const NUMBERED_FIGURE = /^(?:fig(?:ure)?\.?|图|圖)\s*\d/iu;
+
+// A bold figure label, its space and its number can be separate SDT leaves.
+function inlineText(node: SdtNode) {
+  return node.content?.map(c => c.text).join('') ?? '';
+}
+
+// A horizontal SDT run may span several labels. Accept only short words
+// separated at every boundary by a measured gap of at least three line heights.
+function labelRowWidth({ text, widths }: TextPiece, width: number, height: number) {
+  if (!widths) return;
+  const words = text.trim().split(/\s+/u);
+  if (words.length < 3) return;
+  let at = 0, ink = 0, total = 0;
+  for (const word of words) {
+    if (!/^[\p{L}\p{N}]{1,15}$/u.test(word)) return;
+    for (let i = 0; i < word.length; i++) {
+      const advance = widths[at++];
+      if (advance === undefined) return;
+      const [gap, size] = Array.isArray(advance) ? advance : [0, advance];
+      if (size <= 0 || (i === 0 && at > 1 && gap < 3 * height)) return;
+      total += gap + size;
+      ink += size;
+    }
+  }
+  if (at === widths.length && Math.abs(total - width) <= 1) return ink;
+}
 
 // A paragraph box over an illustration can be made up of widely separated
 // text runs. Count their actual footprints, never the enclosing block itself.
@@ -8,11 +34,12 @@ function labelField(node: SdtNode, box: number[], report = false) {
   const [page, left, bottom, right, top] = box;
   const width = right - left, height = top - bottom;
   const columns = new Set<number>(), rows = new Set<number>();
+  let spacedArea = 0, spacedRows = 0;
   let area = 0, labels = 0, short = 0, values = 0, percentages = 0;
   for (const child of node.content ?? []) {
     if (child.text === undefined) return;
     if (!child.text.trim()) continue;
-    for (const piece of mappedText(child, [])) {
+    for (const piece of mappedText(child, [], node.flowClass === 'auxiliary')) {
       const text = piece.text.trim();
       if (!text || piece.rects.length !== 1 || piece.rects[0][0] !== page ||
           text.length > 60 || (text.match(/\p{L}{4,}/gu)?.length ?? 0) > 6 ||
@@ -21,6 +48,11 @@ function labelField(node: SdtNode, box: number[], report = false) {
       const [, x, y, x2, y2] = piece.rects[0];
       if (x < left - 1 || x2 > right + 1 || y < bottom - 1 || y2 > top + 1) return;
       area += (x2 - x) * (y2 - y);
+      const ink = labelRowWidth(piece, x2 - x, y2 - y);
+      if (ink !== undefined) {
+        spacedArea += ink * (y2 - y);
+        spacedRows++;
+      }
       columns.add(Math.floor(6 * ((x + x2) / 2 - left) / width));
       rows.add(Math.floor(6 * ((y + y2) / 2 - bottom) / height));
       labels++;
@@ -30,7 +62,9 @@ function labelField(node: SdtNode, box: number[], report = false) {
     }
   }
   const coverage = area / (width * height);
-  if (short * 2 < labels || rows.size < 3) return;
+  if (rows.size < 3) return;
+  if (spacedRows === labels && spacedArea < width * height * 0.23) return { labels, values };
+  if (short * 2 < labels) return;
   const plot = values >= 6 && values * 2 >= labels && rows.size >= 4;
   if (coverage >= (plot ? 0.35 : 0.23)) return;
   if ((labels >= 5 && columns.size >= 3) || (percentages >= 3 && columns.size >= 2)) {
@@ -45,7 +79,7 @@ const overlap = (a: number[], b: number[]) =>
 // diagram, yet list each as a separate sibling in the logical sequence.
 export function diagramParagraphs(nodes: SdtNode[], rects: number[][][], caption: number) {
   const result: SdtNode[] = [];
-  if (rects[caption].length !== 1 || !NUMBERED_FIGURE.test(nodes[caption].content?.[0]?.text?.trim() ?? '')) return result;
+  if (rects[caption].length !== 1 || !NUMBERED_FIGURE.test(inlineText(nodes[caption]).trim())) return result;
   const title = rects[caption][0];
   const nearby = 3 * (title[4] - title[2]);
   const group: { node: SdtNode; box: number[] }[] = [];
@@ -56,7 +90,7 @@ export function diagramParagraphs(nodes: SdtNode[], rects: number[][][], caption
     const [box] = rects[i];
     if (box[0] !== title[0] || box[2] < title[4]) break;
     if (node.type === 'caption') {
-      if (NUMBERED_FIGURE.test(node.content?.[0]?.text?.trim() ?? '')) break;
+      if (NUMBERED_FIGURE.test(inlineText(node).trim())) break;
       group.push({ node, box });
       continue;
     }
@@ -72,7 +106,7 @@ export function diagramParagraphs(nodes: SdtNode[], rects: number[][][], caption
       result.push(node, ...group.filter(g => g.node.type === 'paragraph').map(g => g.node));
       break;
     }
-    const text = node.content?.map(c => c.text).join('') ?? '';
+    const text = inlineText(node);
     if (!field && (text.length > 48 || /\p{L}{5,}[.!?。！？]/u.test(text)) &&
         !(lowerPanel && labelField(node, box, true))) break;
     group.push({ node, box });
