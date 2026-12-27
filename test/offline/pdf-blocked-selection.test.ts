@@ -169,6 +169,54 @@ it('continues an interrupted page without requiring a new selection (#711)', asy
   expect(sent()).toEqual(['It was calm.', missing]);
 });
 
+it.each(['before commit', 'after commit', 'before a fresh selection'])('keeps the Recheck hold when disabled %s (#895)', async timing => {
+  const earlier = current();
+  earlier.sections![0]!.pdfRevision = 6;
+  const saved = 'The earlier wording.';
+  earlier.chapters[0].texts = [saved, missing];
+  host.plan.mockResolvedValueOnce(earlier);
+  await open();
+  await host.repo!.saveClip(id, voice, saved, clip, () => true);
+  await store.catalog.saveTasks([{
+    id: 'work', document: id, voice, state: 'paused', chapters: [first], paused: [first], failed: [], error: null,
+  }]);
+  await open();
+  expect(task().recheckHeld).toEqual([first]);
+  const gate = Promise.withResolvers<void>();
+  const ready = Promise.withResolvers<void>();
+  const allow = store.catalog.allowRechecked.bind(store.catalog);
+  vi.spyOn(store.catalog, 'allowRechecked').mockImplementationOnce(async (...args) => {
+    if (timing === 'before commit') { ready.resolve(); await gate.promise; }
+    const result = await allow(...args);
+    if (timing !== 'before commit') { ready.resolve(); await gate.promise; }
+    return result;
+  });
+  const start = runtime.startDownload(id, voice, [first]);
+  await ready.promise;
+  const settings = { ...DEFAULT_SETTINGS, provider: voice.provider, voice: voice.voice };
+  runtime.configureDownloads({ ...settings, enabledProviders: [] });
+  runtime.configureDownloads({ ...settings, enabledProviders: [voice.provider] });
+  const fresh = timing === 'before a fresh selection' ? runtime.startDownload(id, voice, [first]) : null;
+  if (fresh) await setImmediate();
+  gate.resolve();
+  expect(await start).toBe(false);
+  if (!fresh) {
+    expect(sent()).toEqual([]);
+    await open();
+    runtime.toggleTask(task());
+    await until(() => expect(task().state).toBe('done'));
+    expect(sent()).toEqual([]);
+    expect(task().recheckHeld).toEqual([first]);
+  }
+  expect(await host.repo!.hasClip(id, voice, saved)).toBe(true);
+  expect(await (fresh ?? runtime.startDownload(id, voice, [first]))).toBe(true);
+  await until(() => expect(task().state).toBe('done'));
+  expect(sent()).toEqual(['It was calm.', missing]);
+  await open();
+  expect(task().recheckHeld).toBeUndefined();
+  expect(sent()).toEqual(['It was calm.', missing]);
+});
+
 it.each([
   { width: 1, failure: 'auth' },
   { width: 2, failure: 'auth' },

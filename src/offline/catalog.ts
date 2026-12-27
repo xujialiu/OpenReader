@@ -670,9 +670,18 @@ export class OfflineCatalog {
     return rows.map((row) => row.chapter);
   }
   /** Only a fresh Download selected grants permission for a Recheck's missing audio. */
-  allowRechecked(document: string, voice: string, chapters: string[]) {
-    return this.write((tx) => tx.runAsync(`DELETE FROM recheck_holds WHERE document=? AND voice=?
-      AND chapter IN(SELECT value FROM json_each(?))`, document, voice, JSON.stringify(chapters)));
+  allowRechecked(document: string, voice: string, chapters: string[], current = () => true) {
+    return this.write(async (tx) => {
+      if (!current()) return [];
+      const released = await tx.getAllAsync<{ chapter: string }>(`DELETE FROM recheck_holds WHERE document=? AND voice=?
+        AND chapter IN(SELECT value FROM json_each(?)) RETURNING chapter`, document, voice, JSON.stringify(chapters));
+      return released.map(row => row.chapter);
+    });
+  }
+  /** The permission committed while its Download selected was being withdrawn (#895). */
+  restoreRecheckHolds(document: string, voice: string, chapters: string[]) {
+    return this.write((tx) => tx.runAsync(`INSERT OR IGNORE INTO recheck_holds(document,voice,chapter)
+      SELECT ?,?,value FROM json_each(?)`, document, voice, JSON.stringify(chapters)));
   }
   /** Every chapter whose text has been prepared, across documents: what re-keying walks. */
   async preparedChapters(): Promise<{ document: string; id: string }[]> {

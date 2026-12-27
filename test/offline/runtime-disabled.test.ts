@@ -120,8 +120,9 @@ it('keeps a Recheck selection from starting on a re-enabled Provider during its 
   expect(task().state).toBe('done');
   task().recheckHeld = ['b'];
   const gate = Promise.withResolvers<void>();
-  const allow = vi.fn(() => gate.promise);
-  Object.assign(host.repository.catalog as object, { allowRechecked: allow });
+  const allow = vi.fn(async () => { await gate.promise; return ['b']; });
+  const restore = vi.fn();
+  Object.assign(host.repository.catalog as object, { allowRechecked: allow, restoreRecheckHolds: restore });
   const start = runtime.startDownload('book', voice, ['b']);
   await vi.advanceTimersByTimeAsync(5);
   expect(allow).toHaveBeenCalledOnce();
@@ -131,6 +132,7 @@ it('keeps a Recheck selection from starting on a re-enabled Provider during its 
   await vi.advanceTimersByTimeAsync(5000);
   expect(transport).toHaveBeenCalledOnce();
   expect(await start).toBe(false);
+  expect(restore).toHaveBeenCalledExactlyOnceWith(expect.any(String), expect.any(String), ['b']);
   expect(task().chapters).toEqual(['a']);
   expect(await runtime.startDownload('book', voice, ['b'])).toBe(true);
   await vi.advanceTimersByTimeAsync(5);

@@ -1463,17 +1463,30 @@ export async function enqueue(
     const current = () => selection.chapters.length > 0 && tasks.includes(task) && permitted();
     pendingSelections.add(selection);
     try {
-      const repository = await offlineRepository();
-      if (!current()) return false;
-      await repository.catalog.allowRechecked(documentKey(document), voiceKey(voice), selection.chapters);
-      if (!current()) return false;
-      await refreshRecheckHolds(document);
-      if (!current()) return false;
-      chapters = selection.chapters;
+      // Serialize the grant with deletion and later selections. A disable
+      // during the commit must leave the hold in place even on restart (#895).
+      return await withTaskState(async () => {
+        const { catalog } = await offlineRepository();
+        if (!current()) return false;
+        const doc = documentKey(document), key = voiceKey(voice);
+        const released = await catalog.allowRechecked(doc, key, selection.chapters, current);
+        if (!current()) {
+          if (released.length) await catalog.restoreRecheckHolds(doc, key, released);
+          return false;
+        }
+        const chosen = new Set(selection.chapters);
+        const held = task.recheckHeld?.filter(id => !chosen.has(id));
+        task.recheckHeld = held?.length ? held : undefined;
+        return queueSelection(document, voice, selection.chapters, task);
+      });
     } finally {
       pendingSelections.delete(selection);
     }
   }
+  return queueSelection(document, voice, chapters, task);
+}
+
+function queueSelection(document: string, voice: OfflineVoice, chapters: string[], task?: DownloadTask) {
   if (task) {
     // Adding a selection must not resume a blocked or paused Download
     // (#711), even if a previously complete chapter now needs speech (#530).
