@@ -1,5 +1,5 @@
 import { DOMParser, XMLSerializer, type Element, type Node, type Text } from '@xmldom/xmldom';
-import { HIGHLIGHT_PALETTE, type SavedHighlight } from './saved-highlight';
+import { HIGHLIGHT_CFI_ASSERTION, HIGHLIGHT_PALETTE, type SavedHighlight } from './saved-highlight';
 
 const XHTML = 'http://www.w3.org/1999/xhtml';
 const EPUB = 'http://www.idpf.org/2007/ops';
@@ -68,7 +68,7 @@ function endpoint(root: Element, path: string) {
     const n = Number(step[1]);
     const children: PathNode[] = displayedChildren(node).filter(child => child.nodeType === (n % 2 ? 3 : 1));
     const next = children[Math.floor((n - 1) / 2)];
-    if (!next || (step[2] && (next as Element).getAttribute?.('id') !== step[2])) return unresolved();
+    if (!next || (step[2] && (next as Element).getAttribute?.('id') !== decodeURIComponent(step[2]))) return unresolved();
     node = next;
   }
   if (consumed !== terminal.index || node.nodeType !== 3) return unresolved();
@@ -153,7 +153,10 @@ export function annotateChapter(source: string, marks: SavedHighlight[], fragmen
   };
   const endings = new Map<Text, Map<number, Note[]>>();
   for (const mark of marks) {
-    const range = /^epubcfi\(\/\d+\/(\d+)(?:\[[^\]]*\])?!([^,]*),([^,]+),([^,]+)\)$/.exec(mark.cfi);
+    // Protect the raw ID from the range and step separators. Decode once
+    // when comparing the assertion with the original XML attribute (#607).
+    const cfi = mark.cfi.replace(HIGHLIGHT_CFI_ASSERTION, (_, id: string) => '[' + encodeURIComponent(id) + ']');
+    const range = /^epubcfi\(\/\d+\/(\d+)(?:\[[^\]]*\])?!([^,]*),([^,]+),([^,]+)\)$/.exec(cfi);
     if (!range || Number(range[1]) !== 2 * (mark.section + 1)) return unresolved();
     const base = range[2] === '/' ? '' : range[2];
     const from = endpoint(doc.documentElement, base + range[3]);

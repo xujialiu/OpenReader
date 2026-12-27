@@ -239,3 +239,14 @@ it('paints the space between two inline elements in a shared highlight (#598)', 
   });
   expect(Array.from(doc.getElementsByTagName('span'), span => span.textContent)).toEqual(['A', ' ', 'B']);
 });
+
+it.each(['p,1', 'part/1', 'part/1,2%'])('verifies the full ID %s before sharing the selected occurrence (#607)', async id => {
+  const cfi = 'epubcfi(/6/2[c]!/4/2[' + id + '],/1:10,/1:14)';
+  const body = '<p id="' + id + '">hope then hope</p>';
+  const doc = await sharedChapter(body, { cfi });
+  const span = doc.getElementsByTagName('span')[0];
+  expect(span.parentNode).toBe(doc.getElementById(id));
+  expect(span.previousSibling?.textContent).toBe('hope then ');
+  expect(span.textContent).toBe('hope');
+  await expect(sharedChapter(body, { cfi: cfi.replace(id, 'wrong/1') })).rejects.toThrow(/located/);
+});

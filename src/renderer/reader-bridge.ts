@@ -77,7 +77,7 @@ import {
 } from './messages';
 import { isPageLine, logFromPage } from './renderer-log';
 
-import type { HighlightGroup, HighlightPaintMark, Passage } from '../core/document/saved-highlight';
+import { HIGHLIGHT_CFI_ASSERTION, type HighlightGroup, type HighlightPaintMark, type Passage } from '../core/document/saved-highlight';
 
 /**
  * The section epub.js has just rendered, and how long the document's spine is.
@@ -996,7 +996,9 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
       restoring.current = false;
       if (cued.current) cued.current = { ...cued.current, reveal: false };
       send({ kind: 'browse' });
-      const place = cfi ?? placeIn(index, fragment);
+      // A Saved Highlight can have range delimiters inside an ID (#607).
+      const place = cfi?.replace(HIGHLIGHT_CFI_ASSERTION, assertion => /[,/]/.test(assertion) ? '' : assertion)
+        ?? placeIn(index, fragment);
       debugLog('renderer', `the app asks epub.js to display section ${index}${place === String(index) ? '' : ` at ${cutText(place)}`} (browse)`);
       goToLocation(place);
     },

@@ -366,3 +366,9 @@ describe('a new page after the web content process ended (#120)', () => {
     expect(kinds()).toContain('measured');
   });
 });
+
+it('browses to a Saved Highlight whose ID contains CFI delimiters (#607)', () => {
+  opened();
+  bridge.browse(1, '', 'epubcfi(/6/4[chapter]!/4/2[part/1,2],/1:10,/1:14)');
+  expect(page.displayed.at(-1)).toBe('epubcfi(/6/4[chapter]!/4/2,/1:10,/1:14)');
+});
