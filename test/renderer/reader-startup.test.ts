@@ -135,6 +135,51 @@ async function open(build: Build, file: string) {
 }
 
 for (const build of BUILDS) describe(`the installed ${build} Reader startup (#217)`, () => {
+  it.each([
+    [' sub/ ', ' ch1.xhtml#x%20 ', 1],
+    ['sub/guide.xhtml', 'ch1.xhtml#x%20', 1],
+    ['sub/ch1.xhtml', ' #x%20 ', 1],
+    ['sub/.', 'ch1.xhtml#x%20', 1],
+    ['', 'sub/ch1.xhtml#x%20', 1],
+    ['https://example.org/', 'ch1.xhtml', null],
+    ['bad%/', 'ch1.xhtml', null],
+    ['../../', 'ch1.xhtml', null],
+  ])('keeps Contents aligned with Download for base %j and link %j (#842)', async (base, href, target) => {
+    const pack = opf('<itemref idref="c1"/><itemref idref="c2"/>').replace('version="2.0"', 'version="3.0"')
+      .replace('</manifest>', '<item id="c2" href="sub/ch1.xhtml" media-type="application/xhtml+xml"/>' +
+        '<item id="nav" href="toc.xhtml" properties="nav" media-type="application/xhtml+xml"/></manifest>');
+    const nav = `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+      <head><base target="_self"/><base href="${base}"/><base href="ignore/"/></head>
+      <body><nav epub:type="toc"><ol><li><a href="${href}">Ch<em>apter<br/><img alt="2" src="n.png"/></em></a></li></ol></nav></body></html>`;
+    const file = archive({
+      'META-INF/container.xml': CONTAINER, 'OEBPS/content.opf': pack,
+      'OEBPS/toc.xhtml': nav, 'OEBPS/ch1.xhtml': CHAPTER, 'OEBPS/sub/ch1.xhtml': CHAPTER,
+    });
+    const { book, posted } = await open(build, file);
+    const toc = posted.find(event => event.type === 'onNavigationLoaded')!.toc!;
+    const { rows } = contentsOf(toc, Array.from(book.spine.spineItems, item => item.href));
+    const { chapters } = readDocumentNavigation(bytesAsArchive(Buffer.from(file, 'base64')));
+    expect(chapters[0]).toMatchObject({ title: 'Chapter 2', section: target, fragment: target === null ? '' : 'x ' });
+    expect(rows[0]).toMatchObject({ target, label: chapters[0].title, fragment: chapters[0].fragment });
+  });
+
+  it('loads padded manifest and navigation paths while keeping encoded spaces (#842)', async () => {
+    const pack = opf('<itemref idref="c1"/>').replace('version="2.0"', 'version="3.0"')
+      .replace('href="ch1.xhtml"', 'href=" Ch%201.xhtml "')
+      .replace('</manifest>', '<item id="nav" href=" toc.xhtml " properties="nav" media-type="application/xhtml+xml"/></manifest>');
+    const nav = '<html xmlns:epub="http://www.idpf.org/2007/ops"><nav epub:type="toc"><ol><li><a href=" Ch%201.xhtml ">One</a></li></ol></nav></html>';
+    const file = archive({
+      'META-INF/container.xml': CONTAINER, 'OEBPS/content.opf': pack,
+      'OEBPS/toc.xhtml': nav, 'OEBPS/Ch 1.xhtml': CHAPTER,
+    });
+    const { book, posted } = await open(build, file);
+    const toc = posted.find(event => event.type === 'onNavigationLoaded')?.toc;
+    expect(toc).toBeDefined();
+    const { sections } = readDocumentNavigation(bytesAsArchive(Buffer.from(file, 'base64')));
+    expect(book.spine.get(sections[0]!.href)?.index).toBe(0);
+    expect(contentsOf(toc!, Array.from(book.spine.spineItems, item => item.href)).rows[0]).toMatchObject({ label: 'One', target: 0 });
+  });
+
   it('keeps the same image alternatives, chapter names and places as the archive in Contents (#503)', async () => {
     const pack = opf('<itemref idref="c1"/>').replace('version="2.0"', 'version="3.0"')
       .replace('</manifest>', '<item id="nav" href="toc.xhtml" properties="nav" media-type="application/xhtml+xml"/>' +
@@ -228,14 +273,14 @@ for (const build of BUILDS) describe(`the installed ${build} Reader startup (#21
       ['First', inSpine ? 2 : null, 'first'], ['Directory', null, 'first'],
     ]);
   });
-  it('resolves NCX chapter links from the navigation file directory (#407)', async () => {
+  it.each(['', '  '])('resolves NCX chapter links from the navigation file directory with padding %j (#407, #842)', async padding => {
     const spine = ['ch1.xhtml', 'Nav/ch1.xhtml'];
     const pack = opf('<itemref idref="c1"/><itemref idref="c2"/>')
       .replace('</manifest>', '<item id="c2" href="Nav/ch1.xhtml" media-type="application/xhtml+xml"/>' +
         '<item id="toc" href="Nav/toc.ncx" media-type="application/x-dtbncx+xml"/></manifest>')
       .replace('<spine>', '<spine toc="toc">');
     const point = (name: string, href: string) =>
-      `<navPoint id="${name}"><navLabel><text>${name}</text></navLabel><content src="${href}"/></navPoint>`;
+      `<navPoint id="${name}"><navLabel><text>${name}</text></navLabel><content src="${padding}${href}${padding}"/></navPoint>`;
     const result = await open(build, archive({
       'META-INF/container.xml': CONTAINER, 'OEBPS/content.opf': pack,
       'OEBPS/Nav/toc.ncx': '<ncx><navMap>' + point('First', '../ch1.xhtml#start') +

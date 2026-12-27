@@ -75,7 +75,7 @@ export function readDocumentPackage(archive: ArchiveBytes) {
   const pack = read(packPath);
   const manifest = new Map(elements(pack, 'item').map((item) => [item.getAttribute('id'), item]));
   const sections = elements(pack, 'itemref').map((ref) => {
-    const href = manifest.get(ref.getAttribute('idref'))?.getAttribute('href');
+    const href = trimArchiveHref(manifest.get(ref.getAttribute('idref'))?.getAttribute('href') ?? '');
     if (!href) return null;
     try {
       const path = resolveArchivePath(packPath, href);
