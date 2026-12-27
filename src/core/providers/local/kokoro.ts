@@ -83,9 +83,11 @@ function createKokoroProvider(rawBaseURL: string, deps: LocalEngineDeps): TTSPro
   }
   const pause = deps.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const call = async (path: string, init: RequestInit): Promise<Response> => {
+    throwIfAborted(init.signal, 'Kokoro');
     const headers = { ...(deps.headers ?? {}), ...((init.headers as Record<string, string> | undefined) ?? {}) };
+    let response: Response;
     try {
-      return await deps.fetch(endpoint(path), { ...init, headers });
+      response = await deps.fetch(endpoint(path), { ...init, headers });
     } catch (e) {
       throwIfAborted(init.signal, 'Kokoro');
       // fetch throws outright when the local server isn't up. This must be
@@ -99,6 +101,8 @@ function createKokoroProvider(rawBaseURL: string, deps: LocalEngineDeps): TTSPro
       const question = SECURE_CONNECTION.test(reason) ? '' : ' Is the server running?';
       throw new SynthesisError('local-server-down', `Cannot reach Kokoro at ${baseURL}.${question} (${reason})`);
     }
+    throwIfAborted(init.signal, 'Kokoro');
+    return response;
   };
 
   /**
