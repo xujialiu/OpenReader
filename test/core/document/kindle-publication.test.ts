@@ -50,6 +50,27 @@ it('counts each paired MOBI line break once without moving later footnote target
   expect(dom.getElementById(anchor)?.textContent).toBe('Note body.');
 });
 
+it.each([
+  '<!-- <mbp:pagebreak/> <p>Editorial note.</p> -->',
+  '<span title="<pagebreak/>"></span>',
+  '<script>const example = "<mbp:pagebreak/>";</script>',
+])('splits only at a real MOBI page separator after %s (#804)', async hidden => {
+  const before = '<html><body><p>海</p>' + hidden + '<a filepos="0000000000">N</a><mbp:pagebreak title="a > b"/>';
+  const html = before.replace('0000000000', String(Buffer.byteLength(before)).padStart(10, '0')) +
+    '<p>Note.</p></body></html>';
+  const bytes = await generateKindleEpub(plainMobi(html), 'Notes', 'id');
+  const nav = readDocumentNavigation(bytesAsArchive(bytes));
+  expect(nav.chapters.map(c => c.section)).toEqual([0, 1]);
+  const files = unzipSync(bytes);
+  const [first, second] = nav.sections.map(section => new DOMParser()
+    .parseFromString(strFromU8(files[section!.path]), 'application/xml').getElementsByTagName('body')[0]);
+  expect(first.textContent).toBe('海N');
+  expect(second.textContent).toBe('Note.');
+  const [part, id] = first.getElementsByTagName('a')[0].getAttribute('href')!.split('#');
+  expect(part).toBe('part-2.xhtml');
+  expect(second.ownerDocument!.getElementById(id)?.textContent).toBe('Note.');
+});
+
 it.each(['<mbp:pagebreak/>', '<mbp:pagebreak></mbp:pagebreak>', '<pagebreak/>'])(
   'resolves links and Contents at %s to the following MOBI section (#507)', async marker => {
     const before = '<html><head><guide><reference type="toc" filepos="0000000000"/></guide></head><body><p>海📚</p>';

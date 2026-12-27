@@ -1,5 +1,6 @@
 import { strFromU8, unzlibSync } from 'fflate';
 import { MOBI, getIndexData } from 'foliate-js/mobi.js';
+import { Parser } from 'htmlparser2';
 
 export interface Destination { section: number; offset: number }
 interface Fragment extends Destination { length: number }
@@ -34,10 +35,16 @@ function fixedLayout() {
 
 function mobiSections(raw: string): KindleSections {
   const starts = [0], ends: number[] = [];
-  for (const match of raw.matchAll(/<\s*(?:mbp:)?pagebreak\b[^>]*>/gi)) {
-    ends.push(match.index);
-    starts.push(match.index + match[0].length);
-  }
+  // Tokenize the one-character-per-byte view so quoted attributes, comments
+  // and script text cannot create page breaks or shift filepos targets.
+  const parser = new Parser({
+    onopentag(name) {
+      if (name !== 'mbp:pagebreak' && name !== 'pagebreak') return;
+      ends.push(parser.startIndex);
+      starts.push(parser.endIndex + 1);
+    },
+  }, { decodeEntities: false, recognizeSelfClosing: true });
+  if (/pagebreak/i.test(raw)) parser.end(raw);
   ends.push(raw.length);
   return {
     markup: starts.map((start, i) => raw.slice(start, ends[i])),
