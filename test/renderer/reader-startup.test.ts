@@ -241,6 +241,22 @@ for (const build of BUILDS) describe(`the installed ${build} Reader startup (#21
     expect(book.spine.get('caf%2525C3%2525A9.xhtml#a')?.index).toBe(spine.indexOf('caf%25C3%25A9.xhtml'));
     expect(book.spine.get('missing.xhtml#a')).toBeNull();
   });
+  it('opens the first repeated section when Contents targets a heading (#529)', async () => {
+    const pack = opf('<itemref idref="c1"/><itemref idref="c1"/>').replace('version="2.0"', 'version="3.0"')
+      .replace('</manifest>', '<item id="nav" href="toc.xhtml" properties="nav" media-type="application/xhtml+xml"/></manifest>');
+    const { book, posted } = await open(build, archive({
+      'META-INF/container.xml': CONTAINER, 'OEBPS/content.opf': pack,
+      'OEBPS/toc.xhtml': '<html xmlns:epub="http://www.idpf.org/2007/ops"><nav epub:type="toc"><ol><li><a href="ch1.xhtml#a">First</a></li></ol></nav></html>',
+      'OEBPS/ch1.xhtml': CHAPTER.replace('<p>', '<p id="a">'),
+    }));
+    const toc = posted.find(event => event.type === 'onNavigationLoaded')!.toc!;
+    const spine = Array.from(book.spine.spineItems, item => item.href);
+    const [row] = contentsOf(toc, spine).rows;
+    expect(row.target).toBe(0);
+    expect(book.spine.get(spine[row.target!] + '#' + row.fragment)?.index).toBe(row.target);
+    expect(book.spine.get(1)?.index).toBe(1);
+  });
+
   it.each(['', '<item id="gap" media-type="application/xhtml+xml"/>'])('can start Download preparation when the first spine slot has no file (#234): %j', async (manifestItem) => {
     const pack = opf('<itemref idref="gap"/><itemref idref="c1"/>').replace('</manifest>', manifestItem + '</manifest>');
     const result = await open(build, archive({
