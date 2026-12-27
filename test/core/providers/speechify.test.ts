@@ -493,6 +493,32 @@ describe('createSpeechifyProvider', () => {
       expect(call(fetchImpl, 1).body.input).toBe('Two');
     });
 
+    it.each(['speech', 'Voice list'])('holds the shared slot through the %s body read (#790)', async route => {
+      const queue = new RequestQueue();
+      const body = deferred<string>();
+      const first = new Response();
+      const read = vi.spyOn(first, 'text').mockReturnValue(body.promise);
+      const fetch = vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce(reply([]));
+      const abort = new AbortController();
+      const firstProvider = provider(fetch, {}, { queue });
+      const pending = route === 'speech'
+        ? firstProvider.synthesize('One', { ...GEORGE, signal: abort.signal })
+        : firstProvider.listVoices({ signal: abort.signal });
+      const next = provider(fetch, {}, { queue }).synthesize('Two', GEORGE);
+      await new Promise(resolve => setImmediate(resolve));
+      expect(read).toHaveBeenCalledOnce();
+      expect(fetch).toHaveBeenCalledOnce();
+      if (route === 'speech') {
+        body.resolve(await reply([]).text());
+        await pending;
+      } else {
+        abort.abort();
+        await expect(pending).rejects.toMatchObject({ retriable: false, message: /aborted/ });
+      }
+      await next;
+      expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
     it('shares the queue between instances, since a provider is built per call', async () => {
       const queue = new RequestQueue();
       const first = deferred<Response>();

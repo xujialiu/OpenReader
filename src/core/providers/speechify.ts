@@ -305,7 +305,7 @@ export function createSpeechifyProvider(cfg: SpeechifyConfig, deps: SpeechifyDep
    * The note says what happened; the Debug Log shows each try as its own
    * request line.
    */
-  function exchange(path: string, init: RequestInit, what: string, signal?: AbortSignal): Promise<{ response: Response; note: string }> {
+  function exchange<T>(path: string, init: RequestInit, what: string, signal?: AbortSignal): Promise<{ reply: T; note: string }> {
     return queue.run(async () => {
       let waits = 0;
       const retried: number[] = [];
@@ -314,7 +314,8 @@ export function createSpeechifyProvider(cfg: SpeechifyConfig, deps: SpeechifyDep
         const response = await request(path, init, what);
         if (response.ok) {
           const waited = waits ? ` after ${waits} rate-limit wait${waits === 1 ? '' : 's'}` : '';
-          return { response, note: `${serverErrorNote(retried)}${waited}` };
+          // Headers alone do not finish a transfer. Hold the shared slot until the body settles.
+          return { reply: await readReply<T>(response, what, signal), note: `${serverErrorNote(retried)}${waited}` };
         }
         const body = await responseErrorText(response, what, signal);
         if (response.status === 429 && waits < RATE_LIMIT_RETRIES && !isQuota(429, speechifyReason(body))) {
@@ -359,8 +360,7 @@ export function createSpeechifyProvider(cfg: SpeechifyConfig, deps: SpeechifyDep
 
   async function synthesizeOnce(body: Record<string, unknown>, what: string, signal?: AbortSignal): Promise<{ reply: SpeechReply; note: string }> {
     const init: RequestInit = { method: 'POST', headers: { ...headers(), 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal };
-    const { response, note } = await exchange('/v1/audio/speech', init, what, signal);
-    return { reply: await readReply<SpeechReply>(response, what, signal), note };
+    return exchange<SpeechReply>('/v1/audio/speech', init, what, signal);
   }
 
   /** A word can only belong to the request that timed it, even if another piece contains the same word. */
@@ -442,8 +442,9 @@ export function createSpeechifyProvider(cfg: SpeechifyConfig, deps: SpeechifyDep
       let cursor = '';
       for (let pages = 0; pages < MAX_PAGES; pages++) {
         const path = `/v1/voices?limit=${PAGE_SIZE}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
-        const { response } = await exchange(path, { headers: headers(), signal: options?.signal }, what, options?.signal);
-        const reply = await readReply<{ voices?: unknown; has_more?: unknown; next_cursor?: unknown }>(response, what, options?.signal);
+        const { reply } = await exchange<{ voices?: unknown; has_more?: unknown; next_cursor?: unknown }>(
+          path, { headers: headers(), signal: options?.signal }, what, options?.signal,
+        );
         const list = reply?.voices;
         if (!Array.isArray(list)) throw new SynthesisError('unknown', `${what}: the reply was not a voice list`);
         raw.push(...(list as SpeechifyVoice[]));
