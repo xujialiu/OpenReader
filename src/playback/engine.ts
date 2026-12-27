@@ -173,7 +173,7 @@ export interface LoadOptions {
    * reading's own.
    */
   quiet?: boolean;
-  /** A Sleep Timer finished this sentence. Keep its place, but queue only what follows. */
+  /** This sentence finished before the reload. Keep its place, but queue only what follows. */
   completed?: boolean;
 }
 

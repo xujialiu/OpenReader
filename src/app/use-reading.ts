@@ -483,8 +483,8 @@ export function useReading(
   const loadedSectionsRef = useRef<ReadonlySet<number>>(new Set());
   /** The Utterance being read, outside React state, so the callbacks below are never one render behind. */
   const atRef = useRef<number | null>(null);
-  // A Sleep Timer leaves the cursor on a finished sentence. Keep that
-  // distinction through renumbering and engine replacement (#596).
+  // The Sleep Timer and exhaustion both leave the cursor on a finished
+  // sentence. Keep that distinction through reloads (#596, #788).
   const completedRef = useRef(false);
   /** The section the renderer reported last, for the same reason: `play` reads it at the moment it is pressed. */
   const renderedRef = useRef<RenderedSection | null>(null);
@@ -1660,6 +1660,7 @@ export function useReading(
       reason: report.refusal === null ? null : describe(report.refusal),
     });
     const { ended, sentence } = exhaustion;
+    if (report.unspoken === 0 && atRef.current !== null) completedRef.current = true;
     waitingForText.current = ended ? null : exhaustion;
     if (!ended && extent.next !== null) bridgeRef.current?.prepareSection(extent.next);
     if (ended) {
@@ -1892,6 +1893,8 @@ export function useReading(
       }
       if (engine !== engineRef.current || !playIntent.current) return;
       engine.play();
+      // A rebuilt engine can also answer Play with immediate exhaustion.
+      if (!playIntent.current) restateNowPlaying();
     }, (error: unknown) => {
       if (generation !== engineGeneration.current) return;
       playIntent.current = false;

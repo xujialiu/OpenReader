@@ -257,6 +257,49 @@ describe('Play before the chosen Contents start arrives (#623)', () => {
   });
 });
 
+describe('completed text survives a Reading reload (#788)', () => {
+  it('keeps waiting when a section before the completed sentence reports', async () => {
+    const book = await open(3);
+    try {
+      const here = blocks(1, ['Middle.']);
+      await book.report(here, 1);
+      await book.play();
+      await book.hearAll();
+      expect(book.status.note).toContain(WAITING);
+      const more = [...blocks(0, ['Earlier.']), ...here];
+      await book.report(more, 0);
+      expect(book.status).toMatchObject({ playing: true, buffering: true, utterance: 1 });
+      expect(book.status.note).toContain(WAITING);
+      expect(world.nodes.at(-1)?.queue).toHaveLength(0);
+      await book.report([...more, ...blocks(2, ['Last.'])], 2);
+      expect(book.status).toMatchObject({ playing: true, buffering: false, utterance: 2, note: null });
+      expect(world.nodes.at(-1)?.queue).toHaveLength(1);
+      expect(world.synthesize.mock.calls.map(([text]) => text)).toEqual(['Middle.', 'Last.']);
+    } finally { await book.close(); }
+  });
+
+  it.each(['prepend', 'Voice'] as const)('keeps the Document end until an explicit move after a %s change', async change => {
+    const book = await open(2);
+    try {
+      const here = blocks(1, ['Final.']);
+      await book.report(here, 1);
+      await book.play();
+      await book.hearAll();
+      expect(book.status.note).toContain(ENDED);
+      if (change === 'prepend') await book.report([...blocks(0, ['Earlier.']), ...here], 0);
+      else await book.changeVoice();
+      await book.play();
+      expect(book.status).toMatchObject({ playing: false, buffering: false });
+      expect(book.status.note).toContain(ENDED);
+      expect(world.synthesize).toHaveBeenCalledTimes(1);
+      await book.press(r => r.seekTo(change === 'prepend' ? 1 : 0));
+      await book.play();
+      expect(book.status).toMatchObject({ playing: true, buffering: false, note: null });
+      expect(world.nodes.at(-1)?.queue).toHaveLength(1);
+    } finally { await book.close(); }
+  });
+});
+
 describe('the last spine item holds no text', () => {
   it('reporting after the last sentence was spoken: the Reading stops at the end of the book', async () => {
     const book = await open();
