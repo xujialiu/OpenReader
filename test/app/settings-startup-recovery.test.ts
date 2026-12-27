@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import type { SecretLookup } from '../../src/keys/store';
 import { ProviderScreen } from '../../src/app/provider-screen';
 import { SyncScreen } from '../../src/app/sync-screen';
 import { flushProviderEdits } from '../../src/app/provider-edits';
@@ -41,7 +42,7 @@ vi.mock('../../modules/open-reader-offline', () => ({
 let shell: Shell;
 let detail: 'provider' | 'sync' | undefined;
 const writeCredential = vi.hoisted(() => vi.fn(async () => ({ outcome: 'done' })));
-const credentials = vi.hoisted(() => ({ read: async () => ({ outcome: 'found', secret: 'synthetic' }) }));
+const credentials = vi.hoisted(() => ({ read: vi.fn(async (): Promise<SecretLookup> => ({ outcome: 'found', secret: 'synthetic' })) }));
 vi.mock('../../src/app/routes', () => ({
   useShell: () => shell,
   ShellContext: { Provider: ({ value }: { value: Shell }) => {
@@ -116,6 +117,7 @@ async function launch() {
 }
 beforeEach(() => {
   detail = undefined;
+  credentials.read.mockClear();
   writeCredential.mockClear();
   alert.mockClear();
   disk.unreadable = true;
@@ -180,6 +182,39 @@ it.each(['read refused', 'invalid JSON', 'lost read access', 'directory listing 
   expect(readSettings()).toEqual({ ...saved, theme: 'light' });
 });
 
+it.each([
+  { version: 2, settings: saved },
+  { version: 2, settings: { ...saved, openai: { model: 'tts-1' } } },
+  { version: 1, settings: null },
+  { version: 1, settings: [] },
+  { version: 1 },
+  [],
+])('keeps an unsupported file untouched before upgrade and on edit, case %# (#619)', async value => {
+  disk.unreadable = false;
+  const original = JSON.stringify(value);
+  disk.text = original;
+  await launch();
+  expect(credentials.read).not.toHaveBeenCalled();
+  expect(writeCredential).not.toHaveBeenCalled();
+  expect(disk.text).toBe(original);
+  const edit = (previous: AppSettings) => ({ ...previous, theme: 'light' as const });
+  await act(async () => shell.setSettings(edit));
+  expect(disk.text).toBe(original);
+  expect(alert).toHaveBeenCalledWith('Settings could not be saved', expect.any(String));
+
+  writeSettings(saved);
+  await act(async () => shell.setSettings(edit));
+  expect(readSettings()).toEqual({ ...saved, theme: 'light' });
+});
+
+it('still reads unversioned preferences with Providers disabled (#619)', async () => {
+  disk.unreadable = false;
+  disk.text = JSON.stringify(saved);
+  await launch();
+  expect(shell.settings).toMatchObject({ theme: 'dark', drawerHeight: 80, enabledProviders: [] });
+  expect(alert).not.toHaveBeenCalled();
+});
+
 it('retries recovery after a refused write without publishing or replaying the failed edit', async () => {
   await launch();
   const before = disk.text;
@@ -241,6 +276,54 @@ it.each(['provider', 'sync'] as const)('protects locked %s credentials during a 
   })));
   await tryClear();
   expect(writeCredential).toHaveBeenCalledTimes(fields().length);
+});
+
+it.each(['paste', 'reopen'])('keeps the migrated Address locked through a pending key edit on %s (#843)', async visit => {
+  disk.unreadable = false;
+  const compatible = { baseURL: 'https://api.openai.com', model: 'tts-1', migratedOpenAI: true } as const;
+  writeSettings({ ...DEFAULT_SETTINGS, compatible });
+  let held = visit === 'reopen';
+  credentials.read.mockImplementation(async () => held ? { outcome: 'found', secret: 'synthetic' } : { outcome: 'absent' });
+  const save = Promise.withResolvers<void>();
+  writeCredential.mockImplementationOnce(async () => {
+    held = false; // The Keychain wrapper deletes the entry before replacing it.
+    await save.promise;
+    held = true;
+    return { outcome: 'done' };
+  });
+  const field = (label: string) => tree!.root.find(node => String(node.type) === 'FieldRow' && node.props.label === label);
+  try {
+    detail = 'provider';
+    await launch();
+    expect(field('Address').props.editable).toBe(!held);
+    const earlierAddressEdit = field('Address').props.onChangeText;
+    await act(async () => field('API key').props.onChangeText('replacement'));
+    expect(writeCredential).toHaveBeenCalledTimes(1);
+    if (visit === 'reopen') {
+      detail = undefined;
+      await act(async () => tree!.update(createElement(OpenReader)));
+      detail = 'provider';
+      await act(async () => tree!.update(createElement(OpenReader)));
+    }
+    expect.soft(field('Address').props.editable).toBe(false);
+    await act(async () => field('Address').props.onChangeText('https://other.invalid'));
+    expect.soft(readSettings().compatible).toEqual(compatible);
+    if (visit === 'paste') {
+      await act(async () => earlierAddressEdit('https://queued.invalid'));
+      expect.soft(readSettings().compatible).toEqual(compatible);
+    }
+    await act(async () => { save.resolve(); await flushProviderEdits('compatible'); });
+    expect(field('Address').props.editable).toBe(false);
+    writeCredential.mockImplementationOnce(async () => { held = false; return { outcome: 'done' }; });
+    await act(async () => { field('API key').props.onChangeText(''); await flushProviderEdits('compatible'); });
+    expect(field('Address').props.editable).toBe(true);
+    await act(async () => field('Address').props.onChangeText('https://other.invalid'));
+    expect(readSettings().compatible.baseURL).toBe('https://other.invalid');
+  } finally {
+    await act(async () => { save.resolve(); await flushProviderEdits('compatible'); });
+    credentials.read.mockReset();
+    writeCredential.mockReset();
+  }
 });
 
 it('finishes the legacy Provider upgrade before the shell publishes settings (#588)', async () => {

@@ -328,7 +328,8 @@ export function ReadingView({
   const rememberSkip = useCallback((pages: number[]) =>
     setSkipped(held => [...new Set([...held, ...pages])].sort((a,b) => a-b)), []);
   useEffect(() => { pdf?.setColours(settings.appearance.highlight); }, [pdf, settings.appearance.highlight]);
-  const reading = useReading(settings, { hasKey: keyPresence.state === 'held', writtenAt: credentialsWrittenAt }, position, document.identity.id, onStopped, onSpeech, onSlept, onPointed, showIllustration, pdf);
+  const hasKey = keyPresence.state === 'refused' || keyPresence.state === 'unknown' ? null : keyPresence.state === 'held';
+  const reading = useReading(settings, { hasKey, writtenAt: credentialsWrittenAt }, position, document.identity.id, onStopped, onSpeech, onSlept, onPointed, showIllustration, pdf);
   /** Set beside Play, which also owns the pre-Play sync wait. */
   const pauseRef = useRef<typeof reading.pauseForSelection>(() => undefined);
   const pauseForLookup = useCallback((carryOn: () => void) => pauseRef.current(carryOn), []);
@@ -792,7 +793,7 @@ export function ReadingView({
     onIntent: (intent) => (intent === 'play' ? play() : pause()),
   });
 
-  const ready = readiness(settings, keyPresence.state === 'held');
+  const ready = readiness(settings, hasKey);
   // Nothing is claimed about a key while the Keychain is still being asked.
   const sayWhatIsMissing = inventoryReady(document.identity.id) && !savedVoice && !ready.ready && keyPresence.state !== 'unknown';
   const inventoryProblem=inventoryError(document.identity.id);

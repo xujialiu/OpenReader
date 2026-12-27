@@ -352,7 +352,7 @@ function describe(problem: unknown): string {
 }
 
 function stopForReadiness(provider: ProviderId, ready: Readiness): Error | null {
-  if (ready.ready || ready.missing.includes('a Voice')) return null;
+  if (ready.ready || !ready.missing.length || ready.missing.includes('a Voice')) return null;
   return readinessRefusal(provider, ready.missing);
 }
 
@@ -377,7 +377,7 @@ function startOf(anchors: ReadonlyMap<number, ReadonlyMap<string, number>>, sect
  * exactly like pasting the wrong one.
  */
 export interface KnownCredentials {
-  hasKey: boolean;
+  hasKey: boolean | null;
   writtenAt: number;
 }
 

@@ -539,7 +539,7 @@ export type Readiness = { readonly ready: true } | { readonly ready: false; read
  * secret has no business in that. The value is read from the Keychain at the
  * moment it is needed and handed straight to `providerSettings`.
  */
-export function readiness(settings: AppSettings, hasKey: boolean): Readiness {
+export function readiness(settings: AppSettings, hasKey: boolean | null): Readiness {
   // Nothing to choose from: enabling one is the only way on, whichever Provider
   // the Voice belongs to (#103).
   if (settings.savedCompatible) return { ready: false, missing: ['saved audio only'] };
@@ -549,8 +549,11 @@ export function readiness(settings: AppSettings, hasKey: boolean): Readiness {
   // beside the point. The Voice sheet offers only Providers that are ready (#103).
   if (!settings.voice.trim()) return { ready: false, missing: ['a Voice'] };
   if (!settings.enabledProviders.includes(settings.provider)) return { ready: false, missing: ['enabling'] };
-  const missing = missingBeforeVoice(settings, settings.provider, hasKey);
-  return missing.length === 0 ? { ready: true } : { ready: false, missing };
+  const missing = missingBeforeVoice(settings, settings.provider, hasKey === true);
+  if (!missing.length) return { ready: true };
+  // An unresolved or refused lookup still blocks a required key. Only report
+  // what would be missing even with the key in hand (#286).
+  return { ready: false, missing: hasKey === null ? missingBeforeVoice(settings, settings.provider, true) : missing };
 }
 
 /**
@@ -709,7 +712,7 @@ export function readinessRefusal(provider: ProviderId, missing: readonly string[
  * `Choose a Voice`, and a note would say it twice (#103).
  */
 export function readinessNote(provider: ProviderId, ready: Readiness): string | null {
-  if (ready.ready || ready.missing.includes('a Voice')) return null;
+  if (ready.ready || !ready.missing.length || ready.missing.includes('a Voice')) return null;
   return readinessSentence(provider, ready.missing);
 }
 
