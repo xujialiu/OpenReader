@@ -1128,6 +1128,45 @@ describe('language hint', () => {
     expect(call(fetchImpl).body.text).toBe('100 exp');
   });
 
+  it('starts no metadata lookup for an already cancelled synthesis (#780)', async () => {
+    const fetch = vi.fn(async () => refusal(401, 'late refusal'));
+    const abort = new AbortController();
+    abort.abort();
+    await expect(provider(fetch).synthesize('Go', { ...DAX, signal: abort.signal }))
+      .rejects.toMatchObject({ retriable: false, message: expect.stringContaining('aborted') });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('starts no new lookup after cancellation during the startup listing (#780)', async () => {
+    const listing = deferred<Response>();
+    const fetch = vi.fn(async (url: string) => url.includes('author_id=') ? listing.promise : refusal(401, 'late refusal'));
+    const p = provider(fetch, { includeOwn: false });
+    const listed = p.listVoices();
+    const abort = new AbortController();
+    const spoken = p.synthesize('Go', { ...DAX, signal: abort.signal });
+    abort.abort();
+    listing.resolve(publicPage([]));
+    await expect(spoken).rejects.toMatchObject({ retriable: false, message: expect.stringContaining('aborted') });
+    await expect(listed).resolves.toEqual([]);
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it('releases a cancelled caller while another still needs the same lookup (#780)', async () => {
+    const lookup = deferred<Response>();
+    const fetch = vi.fn(async (url: string) => url.endsWith(`/model/${ID_B}`) ? lookup.promise : stat());
+    const p = provider(fetch);
+    const abort = new AbortController();
+    const first = p.synthesize('Go', { ...DAX, signal: abort.signal });
+    const second = p.synthesize('100 exp', DAX);
+    abort.abort();
+    const outcome = await Promise.race([first.catch(error => error), new Promise(resolve => setImmediate(() => resolve('pending')))]);
+    lookup.resolve(Response.json(model(ID_B, 'Dax American')));
+    await second;
+    expect(outcome).toMatchObject({ retriable: false, message: expect.stringContaining('aborted') });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(call(fetch, 1).body.text).toBe('[Speak in American English] 100 exp');
+  });
+
   it('asks the model once for a voice the session has not listed, and remembers the answer', async () => {
     const fetchImpl = vi.fn(async (url: string) =>
       url.endsWith(`/model/${ID_B}`) ? Response.json({ ...model(ID_B, 'Dax', ['en']), tags: ['American'] }) : stat(),
