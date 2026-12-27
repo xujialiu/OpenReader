@@ -169,6 +169,39 @@ async function open(spine = 2, settings = READY) {
   };
 }
 
+describe('Pause while the first engine is being built (#610)', () => {
+  it.each([false, true])('waits for another Play before synthesis, with a paused seek: %s', async move => {
+    const book = await open(1);
+    try {
+      await book.report(blocks(0, move ? ['First.', 'Second.'] : ['First.']), 0);
+      await book.press(r => {
+        r.play();
+        r.pause();
+        if (move) r.seekTo(1);
+      });
+      expect(book.status).toMatchObject({ playing: false, buffering: false });
+      expect(world.synthesize).not.toHaveBeenCalled();
+      await book.play();
+      expect(world.synthesize.mock.calls.map(([text]) => text)).toEqual([move ? 'Second.' : 'First.']);
+      expect(book.status).toMatchObject({ playing: true, buffering: false, utterance: move ? 1 : 0 });
+    } finally { await book.close(); }
+  });
+
+  it('honours an immediate second Play while the build settles', async () => {
+    const book = await open(1);
+    try {
+      await book.report(blocks(0, ['First.']), 0);
+      await book.press(r => {
+        r.play();
+        r.pause();
+        queueMicrotask(() => r.play());
+      });
+      expect(world.synthesize).toHaveBeenCalledTimes(1);
+      expect(book.status).toMatchObject({ playing: true, buffering: false, utterance: 0 });
+    } finally { await book.close(); }
+  });
+});
+
 describe('the refusal shown at a stop (#532)', () => {
   it.each([0, 1])('keeps the first missing sentence’s failure when request %i answers first', async (first) => {
     const book = await open(1);

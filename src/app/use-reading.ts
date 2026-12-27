@@ -1748,6 +1748,9 @@ export function useReading(
     // with no stored place and not yet pointed anywhere, where the top *is* where the
     // reading starts. It survives an engine rebuild (ADR 0025), so it is no longer the
     // fallback a Voice change fell through.
+    // A Pause before construction finished had no engine to pause. Apply it
+    // before load starts read-ahead, even if play() will be skipped (#610).
+    if (!playIntent.current) engine.pause();
     if (pendingSkipRef.current) engine.silence();
     engine.load(loadedRef.current, atRef.current ?? 0);
     setStatus((was) => ({ ...was, reportsWordTimings: provider.capabilities.wordTimestamps, note: null }));
