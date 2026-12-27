@@ -41,6 +41,7 @@ import type NowPlayingModule from '../../modules/open-reader-now-playing';
 import { debugLog } from '../debug/debug-log';
 import type { NowPlayingReading, RemoteCommandEvent } from '../../modules/open-reader-now-playing';
 
+import { playRequested } from './play-intent';
 import { intentOf, type RemoteIntent } from './reading';
 
 export { chapterOf, intentOf, type RemoteIntent } from './reading';
@@ -70,15 +71,6 @@ let pushed = 0;
  * refused can put the lock screen back as it was (#148, `restateNowPlaying`).
  */
 let last: Omit<NowPlayingReading, 'position'> | null = null;
-
-// A Play can still be waiting for permission after Sync has handed it to
-// the Reading. A toggle takes that press back without advertising speech.
-let pendingPlay: symbol | null = null;
-export function markPlayPending(): () => void {
-  const request = Symbol('play');
-  pendingPlay = request;
-  return () => { if (pendingPlay === request) pendingPlay = null; };
-}
 
 /**
  * The native module, required at the moment it is needed rather than at import.
@@ -226,10 +218,9 @@ export function useNowPlaying({ title, chapter, cover, playing, isStarting, rate
     const subscription = lockScreen().addListener('remoteCommand', ({ command }: RemoteCommandEvent) => {
       const { playing: running, isStarting: pending, onIntent: act } = now.current;
       debugLog('playback', `remote command=${command} playing=${running}`);
-      const intent = intentOf(command, running || pendingPlay !== null || pending?.() === true);
-      // Pause takes effect synchronously. Another toggle can arrive before
-      // the paused render. Play has its own pending ticket and may be refused.
-      if (intent === 'pause') now.current.playing = false;
+      // Sync owns the press until the Reading takes it. The Reading can
+      // already have started or paused before the corresponding render.
+      const intent = intentOf(command, (playRequested() ?? running) || pending?.() === true);
       act(intent);
     });
     return () => subscription.remove();

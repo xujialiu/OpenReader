@@ -49,7 +49,8 @@ import { debugLog, shortId } from '../debug/debug-log';
 import { DEBUG_MODE } from '../debug/mode';
 import { consent, isDeclined } from './consent';
 import { purchases } from './purchase';
-import { lockScreenPosition, markPlayPending, restateNowPlaying } from '../now-playing';
+import { lockScreenPosition, restateNowPlaying } from '../now-playing';
+import { registerPlayIntent } from '../now-playing/play-intent';
 import {
   createPlaybackEngine,
   nextParagraph,
@@ -1906,11 +1907,13 @@ export function useReading(
 
   // Verification can outlive the press that asked for it. Retire only this
   // Reading's start, leaving the shared purchase check running (#537).
-  const waitingForPermission = useRef<(() => void) | null>(null);
+  const waitingForPermission = useRef<symbol | null>(null);
   const retirePlay = useCallback(() => {
-    waitingForPermission.current?.();
     waitingForPermission.current = null;
   }, []);
+  useEffect(() => registerPlayIntent(() =>
+    playIntent.current || awaitingPlaceRef.current || waitingForPermission.current !== null,
+  ), []);
 
   /**
    * A press of Play: the Player's button, the Lock Screen, the headphones.
@@ -1934,7 +1937,7 @@ export function useReading(
       return;
     }
     debugLog('reading', 'play while read-aloud is locked: asking (#148)');
-    const request = markPlayPending();
+    const request = Symbol('play');
     waitingForPermission.current = request;
     void purchases.askForSpeech().then((yes) => {
       if (waitingForPermission.current !== request) return;
