@@ -1063,6 +1063,17 @@ describe('language hint', () => {
     expect(call(fetchImpl).body.text).toBe(hint + text);
   });
 
+  it('hints decomposed Hangul without moving the supplied word ranges (#614)', async () => {
+    const text = '한국어'.normalize('NFD');
+    const fetch = vi.fn(async () => stream(event(MP3_A, [['한국', 0, 0.3], ['어', 0.3, 0.5]])));
+    const clip = await provider(fetch).synthesize(text, { voice: 'ko/' + ID_A, signal: controller.signal });
+    expect(call(fetch).body.text).toBe('[Speak in Korean] ' + text);
+    expect(clip.timestamps).toEqual([
+      { start: 0, end: 0.3, charStart: 0, charEnd: 6 },
+      { start: 0.3, end: 0.5, charStart: 6, charEnd: 8 },
+    ]);
+  });
+
   it('puts the voice’s language in front of a short stat, and aligns the words to the stat alone', async () => {
     const fetchImpl = vi.fn(async () => stat());
     const result = await provider(fetchImpl, {}, { cache: knowing(DAX_ENTRY) }).synthesize('100 exp', DAX);

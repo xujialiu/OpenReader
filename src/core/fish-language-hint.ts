@@ -78,7 +78,12 @@ const isLetter = (ch: string | undefined): boolean => !!ch && LETTER.test(ch) &&
  * rather than being taken for one long word, which would have hinted it.
  */
 export function countWords(text: string, limit = Number.POSITIVE_INFINITY): number {
-  const chars = Array.from(text.replace(TRANSPARENT_FORMAT, ''));
+  // A Hangul syllable written as separate jamo still counts once. Compose
+  // only for counting, keeping Speech Text and Word Timings in the original spelling.
+  const visible = text.replace(TRANSPARENT_FORMAT, '');
+  // Hermes NFC can leave a precomposed syllable and its final jamo
+  // separate (가 + ᆨ). It does compose the fully decomposed sequence (#614).
+  const chars = Array.from(/[\u1100-\u11ff]/u.test(visible) ? visible.normalize('NFD').normalize('NFC') : visible);
   let words = 0;
   let inWord = false;
   for (let i = 0; i < chars.length; i++) {

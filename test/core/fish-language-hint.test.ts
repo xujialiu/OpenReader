@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { countWords, fishLanguageHint, HINT_WORDS } from '../../src/core/fish-language-hint';
 import { LANGUAGE_NAMES } from '../../src/core/language-names';
@@ -37,6 +37,35 @@ describe('countWords', () => {
     ['第一章 Level 1', 5],
   ])('counts each letter of a script written without spaces as a word: %s is %i', (text, words) => {
     expect(countWords(text)).toBe(words);
+  });
+
+  it.each(['가나', '한국어', '한글', '가나다라'])('counts the same syllables in both spellings of %s (#614)', text => {
+    const decomposed = text.normalize('NFD');
+    expect(countWords(decomposed)).toBe(text.length);
+    expect(fishLanguageHint(decomposed, 'ko')).toBe(fishLanguageHint(text, 'ko'));
+  });
+
+  it('counts a final jamo with the preceding syllable (#614)', () => {
+    expect(countWords('가\u11a8')).toBe(1);
+    expect(countWords('가 \u11a8')).toBe(2);
+  });
+
+  it('keeps the Korean hint when Hermes NFC leaves a mixed syllable separate (#614)', () => {
+    const normalize = String.prototype.normalize;
+    // On iOS, Hermes composed the three jamo but left U+AC00 U+11A8 unchanged.
+    const native = vi.spyOn(String.prototype, 'normalize').mockImplementation(function (this: string, form) {
+      if (form === 'NFC' && this.includes('가\u11a8')) return String(this);
+      return normalize.call(this, form);
+    });
+    try {
+      for (const first of ['각', '가\u11a8', '\u1100\u1161\u11a8']) {
+        expect(fishLanguageHint(first + ' 나 다', 'ko')).toBe('[Speak in Korean] ');
+        expect(fishLanguageHint(first + ' 나 다 라', 'ko')).toBe('');
+      }
+      expect(fishLanguageHint('가 \u11a8 나 다', 'ko')).toBe('');
+    } finally {
+      native.mockRestore();
+    }
   });
 
   it('stops counting at the limit', () => {
