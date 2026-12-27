@@ -485,10 +485,14 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       if (!ask.canAsk() && !canStartSpeech()) return false;
       await waitForVerification();
       if (stopped) return false;
-      if (speaks(access())) return true;
-      // A locked remote press must not wait on an unanswered foreground alert (#163).
-      if (!ask.canAsk()) return false;
-      return once(question);
+      if (!speaks(access())) {
+        // A locked remote press must not wait on an unanswered foreground alert (#163).
+        if (!ask.canAsk() || !(await once(question))) return false;
+      }
+      // The store sheet or alert may have overlapped another source check.
+      // A successful purchase alone does not settle a new speech intent (#801).
+      while (checking) await checking;
+      return !stopped && canStartSpeech();
     },
     async startTrial() {
       if (!deps.lockOn) return true;

@@ -424,6 +424,35 @@ it.each(['rejected', 'unscoped'])('an older %s check cannot lock a newly purchas
   expect(controller.access().kind).toBe('unavailable');
 });
 
+it.each(['same', 'other', 'unavailable', 'stopped'])('Play waits for a source recheck across a successful Trial purchase (%s, #801)', async result => {
+  const purchase = Promise.withResolvers<StorePurchase>();
+  const check = Promise.withResolvers<StoreSnapshot>();
+  let first = true;
+  const { controller } = setup({
+    snapshot: () => first ? Promise.resolve(EMPTY) : check.promise,
+    store: { purchase: () => purchase.promise },
+  });
+  await controller.ready();
+  const play = controller.askForSpeech();
+  const answered = vi.fn();
+  void play.then(answered);
+  await new Promise(resolve => setImmediate(resolve));
+  first = false;
+  const refresh = controller.refresh();
+  purchase.resolve({ outcome: 'purchased', transaction: {
+    productId: TRIAL_PRODUCT, purchaseDate: NOW, source: SOURCE, revoked: false,
+  } });
+  await new Promise(resolve => setImmediate(resolve));
+  expect(controller.canStartSpeech()).toBe(false);
+  const early = answered.mock.calls.length;
+  if (result === 'stopped') controller.stop();
+  if (result === 'unavailable') check.reject(new Error('offline'));
+  else check.resolve({ ...EMPTY, source: result === 'other' ? FAKE_SOURCE : SOURCE });
+  await refresh;
+  expect(early).toBe(0);
+  expect(await play).toBe(result === 'same' || result === 'unavailable');
+});
+
 it('a Trial update keeps speech available without claiming Restore verified the Unlock (#545)', async () => {
   const check = Promise.withResolvers<StoreSnapshot>();
   let first = true;

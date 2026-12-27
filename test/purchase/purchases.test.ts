@@ -150,6 +150,26 @@ describe('the gate in front of a press of Play or a download', () => {
     expect(purchases.access()).toEqual({ kind: 'unlocked' });
   });
 
+  it.each(['cancelled', 'failed'] as const)('rechecks an approval after a %s Restore from the ended alert (#801)', async outcome => {
+    const store = createFakeStore({ ...NOT_STARTED, trialStartedAt: START - TRIAL_MS }, { now: () => START });
+    const sync = Promise.withResolvers<'cancelled'>();
+    const check = Promise.withResolvers<StoreSnapshot>();
+    const { purchases } = setup({
+      store: { ...store, sync: () => sync.promise, snapshot: ids => store.calls.snapshot ? check.promise : store.snapshot(ids) },
+      answers: { ended: 'restore' },
+    });
+    const play = purchases.askForSpeech();
+    await new Promise(resolve => setImmediate(resolve));
+    store.set({ ...store.state(), unlocked: true });
+    const foreground = purchases.refresh();
+    if (outcome === 'failed') sync.reject(new Error('offline'));
+    else sync.resolve('cancelled');
+    await new Promise(resolve => setImmediate(resolve));
+    check.resolve({ source: { ...FAKE_SOURCE, appTransactionId: 'other' }, owned: [], revoked: [] });
+    await foreground;
+    expect(await play).toBe(false);
+  });
+
   it('says the App Store is out of reach when no product loads, and lets nothing through', async () => {
     const { purchases, asked } = setup({ state: { ...NOT_STARTED, products: false } });
     expect(await purchases.askForSpeech()).toBe(false);
