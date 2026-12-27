@@ -17,6 +17,7 @@ vi.mock('react-native', () => ({ Alert: { alert: disk.alert } }));
 vi.mock('../../src/app/document', () => ({ openDocument: vi.fn().mockResolvedValue({}), indexImportContents: vi.fn(), identifyFile: disk.identify, keepFile: (_added: unknown, _source: unknown, _options: unknown, register?: () => void) => register?.() }));
 vi.mock('../../src/app/display-names', () => ({ displayNames: () => ({}), saveDisplayName: vi.fn(), forgetDisplayName: vi.fn() }));
 vi.mock('../../src/app/library', () => ({
+  withImportSnapshot: (file: unknown, options: unknown, add: (file: unknown, options: unknown) => unknown) => add(file, options),
   thisDevice: () => 'test-phone',
   readLibrary: () => ({ entries: disk.entries, problems: [], ignored: [], frozen: false, note: disk.note }),
   migrateDocumentIds: (loaded: { entries: LibraryEntry[] }) => ({ entries: loaded.entries, note: null }),

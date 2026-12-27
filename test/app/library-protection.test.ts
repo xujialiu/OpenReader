@@ -16,7 +16,8 @@ const disk = vi.hoisted(() => ({
 }));
 vi.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
 vi.mock('expo-file-system', () => ({
-  Paths: { document: 'file:///documents' }, FileMode: { ReadOnly: 'r' }, Directory: class {},
+  Paths: { document: 'file:///documents', cache: 'file:///cache' }, FileMode: { ReadOnly: 'r' },
+  Directory: class { create() {} delete() {} },
   File: class {
     readonly uri: string;
     constructor(base: string, name?: string) { this.uri = name === undefined ? base : `${base}/${name}`; }
@@ -35,6 +36,7 @@ vi.mock('expo-file-system', () => ({
       return disk.files.get(this.uri);
     }
     writeSync(text: string) { disk.files.set(this.uri, text); }
+    async copy() {}
   },
 }));
 vi.mock('../../modules/open-reader-offline', () => ({ offlineNative: {

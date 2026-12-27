@@ -46,7 +46,7 @@ import type { PositionsItem } from '../core/sync/positions-file';
 import { prepareReadingCopy, type EncodingChoice } from './text-import';
 import { identifyFile, indexImportContents, keepFile, keepRepackedFile } from './document';
 import { displayNames, forgetDisplayName, saveDisplayName } from './display-names';
-import { migrateDocumentIds, readLibrary, removeDocumentFile, removePdfCover, thisDevice, withPdfSnapshot, writeLibrary, type KeepOptions, type LoadedLibrary } from './library';
+import { migrateDocumentIds, readLibrary, removeDocumentFile, removePdfCover, thisDevice, withImportSnapshot, writeLibrary, type KeepOptions, type LoadedLibrary } from './library';
 import { assertLibraryWritable } from './library-protection';
 import { sourceFormat } from './source-format';
 import { itemsOf, planAdoption, samePlace } from './sync-items';
@@ -339,8 +339,9 @@ export function useLibrary(): Library {
         operation: 'import',
       }),
     };
-    if (sourceFormat(source.name) === 'pdf') {
-      return withPdfSnapshot(source, keepOptions, place);
+    const format = sourceFormat(source.name, source.type);
+    if (format === 'pdf' || format === 'epub') {
+      return withImportSnapshot(source, keepOptions, place);
     }
     return place(source, keepOptions);
   }, [folders, putReport, register]);

@@ -172,6 +172,40 @@ it.each([true, false])('reuses the saved entry across repacks after relaunch, st
   expect(readLibrary().entries).toHaveLength(2);
 });
 
+describe.each([false, true])('EPUB snapshot with move=%s (#769)', (move) => {
+  const packed = (text: string) => Buffer.from(zip([{ name: 'part.xhtml', data: utf8(text) }])).toString('latin1');
+  const original = packed('Original');
+  const replacement = packed('Replacement');
+
+  it.each(['Keep Both', 'duplicate repair'])('keeps the archive identified before %s', async path => {
+    const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
+    const incoming = new File(move ? 'file:///documents/Inbox/Kept Document.epub' : 'file:///Kept Document.epub');
+    disk.files.set(incoming.uri, original);
+    const { identity } = await identifyFile(incoming);
+    const duplicate = path === 'duplicate repair';
+    if (duplicate) disk.files.set('file:///documents/library.json', serializeLibrary([{ ...entry, id: identity.id }]));
+    disk.identify.mockImplementation(async (file: File) => {
+      const identified = await identifyFile(file);
+      if (duplicate) disk.files.set(incoming.uri, replacement);
+      return identified;
+    });
+    const app = await mount();
+    await act(async () => {
+      const result = await app.library.add(incoming, { move, nameTaken: async () => {
+        disk.files.set(incoming.uri, replacement);
+        return true;
+      } });
+      expect(result).toMatchObject({ duplicate, entry: { id: identity.id, title: duplicate ? entry.title : 'Kept Document 2' } });
+    });
+    const kept = documentFile(identity.id, 'epub');
+    expect((await identifyFile(kept)).identity.id).toBe(identity.id);
+    expect(disk.files.get(kept.uri)).toBe(original);
+    expect(disk.files.get(incoming.uri)).toBe(move ? undefined : replacement);
+    expect(readLibrary().entries.find(one => one.id === identity.id)?.position).toEqual(duplicate ? entry.position : null);
+    expectNoStaging();
+  });
+});
+
 describe.each([false, true])('keepDocument with move=%s (#261)', (move) => {
   it.each(['copy', 'replace'] as const)('preserves the old file and source after %s failure', (failure) => {
     disk.failure = failure;
@@ -463,6 +497,7 @@ describe('files after import cancellation or refusal (#265, #309)', () => {
       });
       expect(open).not.toHaveBeenCalled();
       expect(file.exists).toBe(!move);
+      expectNoStaging();
     }
     expect(readLibrary().entries).toEqual([entry]);
     expect(disk.files.get(documentFile(id, 'epub').uri)).toBe('OLD EPUB');

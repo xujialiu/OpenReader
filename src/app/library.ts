@@ -144,8 +144,8 @@ export function removeDocumentFile(id: DocumentId, format: DocumentFormat): void
 
 export interface KeepOptions {
   move: boolean;
-  /** The inspected snapshot and the incoming file whose ownership `move` describes. */
-  stagedPdf?: { copy: File; source: File };
+  /** A private copy that can be installed directly by atomic rename. */
+  staged?: File;
   onCleanupError?(error: unknown): void;
 }
 
@@ -164,9 +164,9 @@ function stagingDirectory(parent: Directory): Directory {
   return staging;
 }
 
-/** Even an Inbox path can change during inspection or a name prompt (#678).
+/** Even an Inbox path can change during inspection or a name prompt (#678, #769).
  * Inspect the exact bytes we will rename into the Library. */
-export async function withPdfSnapshot<T>(
+export async function withImportSnapshot<T extends { entry: LibraryEntry }>(
   source: File, options: KeepOptions, add: (file: File, options: KeepOptions) => Promise<T | null>,
 ): Promise<T | null> {
   const staging = stagingDirectory(Paths.cache);
@@ -174,12 +174,21 @@ export async function withPdfSnapshot<T>(
   try {
     const copy = new File(staging, source.name);
     await source.copy(copy);
-    result = await add(copy, { ...options, stagedPdf: { copy, source } });
+    // A repack can match an existing EPUB without installing the copy. Keep
+    // ownership of the incoming path here for both exits.
+    result = await add(copy, { ...options, move: false, staged: copy });
   } catch (problem) {
     discardFailedImport(staging, problem);
   }
   if (result === null) staging.delete();
-  else removeImportCopy(staging, options);
+  else {
+    removeImportCopy(staging, options);
+    if (options.move) {
+      // Comparing paths after commit must not require a new directory write.
+      const kept = new File(new Directory(Paths.document, BOOKS_DIRECTORY), fileNameOf(result.entry.id, result.entry.format));
+      if (source.uri !== kept.uri) removeImportCopy(source, options);
+    }
+  }
   return result;
 }
 
@@ -209,8 +218,7 @@ export function keepDocument(id: DocumentId, format: DocumentFormat, source: Fil
 
   // A private directory reserves the name without ever overwriting another import.
   const staging = stagingDirectory(booksDirectory());
-  const snapshot = source === options.stagedPdf?.copy ? options.stagedPdf : undefined;
-  const pending = snapshot?.copy ?? new File(staging, destination.name);
+  const pending = source === options.staged ? source : new File(staging, destination.name);
   // A new entry can reattach previously unlisted bytes. Keep those bytes until
   // the Folder and Library both accept the entry (#309). A duplicate already
   // has an entry and takes the usual atomic replacement path.
@@ -237,8 +245,7 @@ export function keepDocument(id: DocumentId, format: DocumentFormat, source: Fil
     throw problem;
   }
   removeImportCopy(staging, options);
-  const incoming = snapshot?.source ?? source;
-  if (options.move && !(incoming instanceof Uint8Array) && incoming.uri !== destination.uri) removeImportCopy(incoming, options);
+  if (options.move && !(source instanceof Uint8Array) && source.uri !== destination.uri) removeImportCopy(source, options);
   return destination;
 }
 

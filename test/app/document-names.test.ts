@@ -38,6 +38,7 @@ vi.mock('../../src/app/display-names', () => ({
   forgetDisplayName: (id: string) => { const { [id]: _gone, ...rest } = disk.names; disk.names = rest; },
 }));
 vi.mock('../../src/app/library', () => ({
+  withImportSnapshot: (file: unknown, options: unknown, add: (file: unknown, options: unknown) => unknown) => add(file, options),
   thisDevice: () => 'test-phone',
   readLibrary: () => ({ entries: disk.entries, problems: [], ignored: [], frozen: false, note: null }),
   migrateDocumentIds: (loaded: { entries: LibraryEntry[] }) => ({ entries: loaded.entries, note: null }),
