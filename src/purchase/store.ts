@@ -22,6 +22,8 @@ export const sameSource = (a: PurchaseSource | null, b: PurchaseSource | null): 
   a !== null && b !== null && a.environment === b.environment && a.appTransactionId === b.appTransactionId;
 
 export interface StoreEntitlement {
+  /** Omit to use the snapshot source. An explicit null means the source is unknown. */
+  readonly source?: PurchaseSource | null;
   /** StoreKit UInt64 kept as a string, only for matching a revocation in flight. */
   readonly transactionId?: string;
   readonly productId: string;

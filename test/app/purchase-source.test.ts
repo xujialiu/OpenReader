@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { StoreEntitlement, StoreTransaction } from '../../src/purchase/store';
 
 const START = Date.UTC(2026, 9, 17, 12);
 const UNLOCK = 'top.xujialiu.openreader.unlock';
@@ -13,8 +14,9 @@ const phone = vi.hoisted(() => ({
   atomicWriter: true,
   hiddenRecord: false,
   environment: 'sandbox', account: 'internal', sourceKnown: true,
-  owned: [] as { productId: string; purchaseDate: number; source?: { environment: string; appTransactionId: string } | null }[],
+  owned: [] as StoreEntitlement[],
   revoked: [] as string[],
+  revokedTransactions: [] as StoreTransaction[],
   alerts: [] as string[], nativeReads: 0,
 }));
 
@@ -79,7 +81,10 @@ vi.mock('../../modules/open-reader-store', () => ({ storeNative: {
   snapshot: async () => {
     phone.nativeReads++;
     const source = phone.sourceKnown ? { environment: phone.environment, appTransactionId: phone.account } : null;
-    return { source, owned: phone.owned.map(item => ({ source, revoked: false, ...item })), revoked: phone.revoked };
+    return {
+      source, owned: phone.owned.map(item => ({ source, revoked: false, ...item })),
+      revoked: phone.revoked, revokedTransactions: phone.revokedTransactions,
+    };
   },
   environment: async () => phone.sourceKnown ? phone.environment : 'unavailable',
   sync: async () => 'restored',
@@ -116,6 +121,7 @@ beforeEach(() => {
   phone.nativeReads = 0;
   phone.owned = [];
   phone.revoked = [];
+  phone.revokedTransactions = [];
 });
 afterEach(() => { stop(); vi.useRealTimers(); });
 
@@ -253,6 +259,38 @@ it('does not give an unscoped Unlock the identity of a concurrent Trial (#810)',
 it('rejects a conflicting identified transaction in the native reply (#810)', async () => {
   phone.owned = [{ productId: UNLOCK, purchaseDate: START, source: { environment: 'sandbox', appTransactionId: 'other' } }];
   expect((await launch('production')).access()?.kind).toBe('unavailable');
+  expect(phone.files.has(RECORD)).toBe(false);
+});
+
+it.each([
+  { days: 40, access: 'ended', allowed: false },
+  { days: 1, access: 'trial', allowed: true },
+])('honors an Unlock refund alongside a $days-day-old Trial with no source (#879)', async ({ days, access, allowed }) => {
+  const unlock = { productId: UNLOCK, transactionId: '42', purchaseDate: START };
+  phone.owned = [unlock, { productId: TRIAL, transactionId: '11', purchaseDate: START - days * 86400000, source: null }];
+  phone.revoked = [UNLOCK];
+  phone.revokedTransactions = [{ ...unlock, revoked: true, source: { environment: 'production', appTransactionId: 'internal' } }];
+  const app = await launch('production');
+  expect(app.access()?.kind).toBe(access);
+  expect(app.canStartSpeech()).toBe(allowed);
+  expect(phone.files.has(RECORD)).toBe(false);
+});
+
+it.each([
+  { refund: 'an earlier purchase', transactionId: '41', purchaseDate: START - 1000, account: 'internal' },
+  { refund: 'another source', transactionId: '42', purchaseDate: START, account: 'other' },
+])('keeps the live Unlock alongside an unscoped Trial and a refund for $refund (#879)', async ({ transactionId, purchaseDate, account }) => {
+  phone.owned = [
+    { productId: UNLOCK, transactionId: '42', purchaseDate: START },
+    { productId: TRIAL, transactionId: '11', purchaseDate: START - 40 * 86400000, source: null },
+  ];
+  phone.revoked = [UNLOCK];
+  phone.revokedTransactions = [{
+    productId: UNLOCK, transactionId, purchaseDate, revoked: true, source: { environment: 'production', appTransactionId: account },
+  }];
+  const app = await launch('production');
+  expect(app.access()?.kind).toBe('unlocked');
+  expect(app.canStartSpeech()).toBe(true);
   expect(phone.files.has(RECORD)).toBe(false);
 });
 
