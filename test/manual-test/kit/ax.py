@@ -110,20 +110,36 @@ def centre_of(tree, label, buttons_in_sheet_only=False):
     return pick[1], pick[2]
 
 
+def grabber_bottom(tree):
+    """A Drawer row above this boundary can still appear in the AX tree."""
+    return max((y + h for node, _, _ in walk(tree)
+                if node.get('AXLabel') == 'Sheet Grabber'
+                for _, y, w, h in [frame(node)] if w > 0 and h > 0), default=float("-inf"))
+
+
 def bring_on_screen(udid, label, top=130, bottom=800, tries=40):
     """Swipe the list under `label` until its centre is between `top` and `bottom` (points) and has stopped moving. Returns the centre, or None."""
     for _ in range(tries):
-        at = centre_of(read_tree(udid), label)
+        tree = read_tree(udid)
+        at = centre_of(tree, label)
         if at is None:
             return None
         x, y = at
+        boundary = grabber_bottom(tree)
+        if y <= boundary:
+            return None
         if top < y < bottom:
             time.sleep(0.7)
-            again = centre_of(read_tree(udid), label)
+            settled = read_tree(udid)
+            again = centre_of(settled, label)
+            if again is None or again[1] <= grabber_bottom(settled):
+                return None
             if again == at:
                 return at
             continue
         start, end = (700, 250) if y > bottom else (250, 700)
+        if start <= boundary:
+            return None
         subprocess.run([axe_binary(), 'swipe', '--start-x', '201', '--start-y', str(start), '--end-x', '201', '--end-y', str(end),
                         '--duration', '0.8', '--post-delay', '1.3', '--udid', udid], check=True, stdout=subprocess.DEVNULL)
     return None
@@ -179,10 +195,15 @@ def main():
         print(f'{at[0]:.1f} {at[1]:.1f}')
         return 0
     if command == 'scroll-touch':
-        if bring_on_screen(udid, rest[0]) is None:
+        at = bring_on_screen(udid, rest[0])
+        if at is None:
             print(f"no element '{rest[0]}', or the list never brought it up")
             return 1
-        return touch(udid, read_tree(udid), rest[0], False)
+        final = read_tree(udid)
+        if centre_of(final, rest[0]) != at or at[1] <= grabber_bottom(final):
+            print('target moved or fell outside the Drawer')
+            return 1
+        return touch(udid, final, rest[0], False)
     sys.exit(__doc__)
 
 

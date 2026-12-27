@@ -103,7 +103,7 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
-- **Check the Drawer viewport after `ax.py scroll-to`.** On a 402 pt iPhone at `accessibility-extra-large`, scrolling Download returned a stable fold control at y 183 while the half-screen Sheet Grabber was at y 445. The helper checks a fixed screen band from 130 to 800 pt. A row outside the Drawer can still pass that check. Expand the sheet by its grabber, use short drags inside the list, then verify the settled screenshot and row frame between the header and footer before touching the control.
+- **Check the Drawer viewport after `ax.py scroll-to`.** On a 402 pt iPhone at `accessibility-extra-large`, scrolling Download returned a stable fold control at y 183 while the half-screen Sheet Grabber was at y 445. The old 130–800 pt check missed the Drawer boundary. Both scroll commands now refuse centres above or inside a reported Sheet Grabber (#898). AX frames alone cannot establish clearance from the header or footer. Expand the sheet by its grabber, use short drags inside the list, then verify the settled screenshot and row frame between the header and footer before touching the control.
 
 - **A timed-out simulator launch can still start the app much later.** The guard recorded exit 124 after 250 s with no app PID or Metro peer. Screenshot and guest process queries also timed out. The installed app started almost 20 minutes after the original request without another launch or boot. When the guest responds again, compare the process start time and bundle path with the installation receipt, check the unique Metro peer, then verify readiness and the visible Settings version under the guard. Preserve the timeout and spent recovery in the original attempt.
 
