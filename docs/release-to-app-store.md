@@ -3,16 +3,12 @@
 ## Readiness gate
 
 When the owner asks to increase the release version, for example
-`发布版本+0.0.1`, apply the requested increment, upload the three-copy set and
-submit its formal copy for App Store review. This request is the explicit
-upload and submission decision. App Store submissions default to automatic
+`发布版本+0.0.1`, apply the [requested Version increment](../MEMORY/app-change.md#changing-the-version),
+upload the three-copy set and submit its formal copy for App Store review.
+This request is the explicit upload and submission decision.
+App Store submissions default to automatic
 release after approval. Choose manual release only when the owner explicitly
 requests it for that version. Each authorized upload includes adding its free test build to the existing external TestFlight group `public`.
-
-Version increments use the named component. For `发布版本+0.1.0`, increase
-the minor number by one and reset the patch number to zero. For example,
-1.0.12 becomes 1.1.0. A `+0.0.1` request increases only the patch number.
-Apply an unambiguous increment directly without asking for the number again.
 
 Proceed only for an explicit owner upload or submission request, after current
 source, Apple identities, signing and group routing pass the checks below. The
@@ -46,8 +42,8 @@ selection rules below.
 2. **Verify the source.** Confirm the accepted app source and reuse its passing
    unit, type, lint and functional evidence when app/dependency/native inputs
    are unchanged apart from the release identity. Drop the Beta, commit and
-   push the upload identity on `main`;
-   change package/lockfile Version only when the owner names it. Require a clean
+   push the upload identity on `main`. Change the package and lockfile Version
+   only for an explicit Version request. Require a clean
    checkout equal to `origin/main`, then record `RELEASE_COMMIT=$(git rev-parse HEAD)`.
    All three archives come from that SHA. Use locked dependencies and check
    all three roles' release configuration before building.

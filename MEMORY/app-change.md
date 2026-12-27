@@ -7,6 +7,26 @@ Version/Build Number changes, dropping the Beta and selecting an existing
 release role do not by themselves trigger another Beta, installer/tester
 handoff or simulator delivery.
 
+## Changing the Version
+
+Change the Version (`x.y.z`) only when the owner specifies a target or an
+increment. Apply a clear increment directly without asking for the number
+again. Increase the named component. A patch increment (`+0.0.1`) changes
+only the patch. A minor increment resets the patch to zero (`版本+0.1.0`
+takes `1.2.4` to `1.3.0`). A major increment resets both minor and patch
+to zero.
+
+- **`版本+…`** changes only the source Version. Keep the Build Number and
+  Beta. Do not upload or submit. If the owner requests the change after
+  [finish worktree](finish-worktree.md), finish that workflow first, then
+  commit the Version separately on `main` and push `main`.
+- **`发布版本+…`** follows the [release workflow](../docs/release-to-app-store.md),
+  including upload and App Store submission.
+
+In either workflow, update the Version in `src/build/app-version.ts`
+(`APP_VERSION`) and run `npm version <x.y.z> --no-git-tag-version` to keep
+`package.json` and `package-lock.json` in sync.
+
 ## When to use iOS Simulator
 
 For each feature, fix or test, the parent identifies the acceptance criteria,
@@ -61,10 +81,6 @@ change or editing only tests or documentation leaves the Beta unchanged.
   add planned or failed-attempt rows. The upload procedure and mandatory
   per-copy owner receipt are in
   [release-to-app-store.md](../docs/release-to-app-store.md).
-- **The Version** (`x.y.z`) changes only when the owner says so. The owner has
-  explicitly chosen `1.0.2` for the next set. Uploads, submissions and new
-  features do not change it. When the owner names a new Version,
-  `npm version <x.y.z> --no-git-tag-version` moves `package.json` with it.
 
 Write it exactly like that: no `v`, and a space before the bracket. A tag is
 an exception: one complete set uses its highest number without a space, such
