@@ -604,29 +604,43 @@ enum ReaderPdfSource {
   // across each other. Require independent origins for both type sizes.
   private static func separateTitle(_ line: Line, on page: PDFPage, crop: Crop,
                                     styled: NSAttributedString) -> [Line]? {
-    let title = line.start + 2
-    guard line.height > crop.size.height * 0.08, (5...128).contains(line.end - title), page.rotation == 0,
-          number.firstMatch(in: styled.string, range: NSRange(location: line.start, length: 3))?.range ==
-            NSRange(location: line.start, length: 2),
+    guard line.height > crop.size.height * 0.08, page.rotation == 0, (6...131).contains(line.end - line.start),
+          let label = number.firstMatch(in: styled.string, options: .anchored,
+            range: NSRange(location: line.start, length: 4))?.range, label.length <= 3 else { return nil }
+    let title = NSMaxRange(label)
+    guard (5...128).contains(line.end - title),
           let large = metrics(line.start, in: styled), let small = metrics(title, in: styled),
           large.size > small.size * 2, small.size > 0,
-          metrics(title - 1, in: styled)?.size == large.size,
+          (line.start..<title).allSatisfy({ metrics($0, in: styled)?.size == large.size }),
           (title..<line.end).allSatisfy({ metrics($0, in: styled)?.size == small.size }),
           let first = page.selection(for: NSRange(location: line.start, length: 1))?.bounds(for: page),
           let last = page.selection(for: NSRange(location: line.end - 1, length: 1))?.bounds(for: page),
-          first.width > 0, first.minX + 1 >= last.maxX, first.minX - last.maxX < small.size,
+          first.width > 0 else { return nil }
+    // PDFKit stretches the last digit back over the title. With only one
+    // digit its right edge is the original text origin, not the glyph end.
+    let labelX = label.length == 1 ? first.maxX : first.minX
+    guard labelX + 1 >= last.maxX, labelX - last.maxX < small.size,
           let origins = PdfSpacing.analyze(page, text: styled.string, titleOrigins: true)?.origins else { return nil }
-    let labels = origins.filter { abs($0.size - large.size) < 0.01 && abs($0.point.x - first.minX) < 0.1 &&
+    let labels = origins.filter { abs($0.size - large.size) < 0.01 && abs($0.point.x - labelX) < 0.1 &&
       first.contains(CGPoint(x: first.midX, y: $0.point.y)) }
     guard labels.count == 1 else { return nil }
     let titles = origins.filter { abs($0.size - small.size) < 0.01 &&
       abs($0.point.y - labels[0].point.y) < small.size * 0.1 && $0.point.x < last.minX }
     guard titles.count == 1, let origin = titles.first?.point,
-          origin.applying(crop.transform).x > line.x + small.size, origin.x < last.minX - small.size else { return nil }
+          origin.applying(crop.transform).x > line.x + small.size * (label.length == 1 ? 0.75 : 1),
+          origin.x < last.minX - small.size else { return nil }
     // The fused height can extend over the label above the number. Use
     // each text object's own baseline and type size for the two em boxes.
-    let digits = CGRect(x: first.minX, y: labels[0].point.y - large.size * 0.25,
-                        width: first.width * 2, height: large.size)
+    let width: CGFloat
+    if label.length == 1 {
+      let ct = CTLineCreateWithAttributedString(styled.attributedSubstring(from: label))
+      width = CGFloat(CTLineGetTypographicBounds(ct, nil, nil, nil))
+      guard width > 0, width.isFinite else { return nil }
+    } else {
+      width = first.width * CGFloat(label.length)
+    }
+    let digits = CGRect(x: labelX, y: labels[0].point.y - large.size * 0.25,
+                        width: width, height: large.size)
     let body = CGRect(x: origin.x, y: origin.y - small.size * 0.25, width: last.maxX - origin.x, height: small.size)
     return [Line(line.start, title, digits.applying(crop.transform)), Line(title, line.end, body.applying(crop.transform))]
   }

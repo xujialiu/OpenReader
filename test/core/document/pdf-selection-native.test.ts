@@ -83,6 +83,25 @@ describe.runIf(process.platform === 'darwin')('PDFKit point selections and Share
     }
   });
 
+  it.each(['9', '123'])('separates a reversed chapter label %s from the printed title (#819)', label => {
+    const { source, check, text } = open(pdf([
+      'BT /F 24 Tf 448 700 Td (Chapter) Tj ET BT /F 92 Tf 451 626.6 Td (' + label + ') Tj ET ' +
+      'BT /F 34 Tf 229 626 Td (River Crossing) Tj ET BT /F 12 Tf 63 543 Td (' + label + 'Metres below.) Tj ET',
+    ]));
+    const page = source.pages[0];
+    expect(page.lines.map(l => page.text.slice(l.start, l.end))).toEqual(
+      ['Chapter', label, 'River Crossing', label + 'Metres below.']);
+    const start = page.text.indexOf(label), end = start + label.length;
+    const digits: Point[] = [...label].map((_, i) => [0, 474 + 51 * i, 650]);
+    const result = check([[0, 235, 635], [0, 354, 635], ...digits],
+      [[{ page: 0, start, end }], [{ page: 0, start: end, end: end + 'River Crossing'.length }]]);
+    expect(result.words.map(text)).toEqual(['River', 'Crossing', ...digits.map(() => label)]);
+    expect(result.boxes[0][0][0]).toBeCloseTo(451, 0);
+    expect(result.boxes[0][0][2]).toBeCloseTo(51.15 * label.length, 0);
+    expect(result.boxes[1][0][0]).toBeCloseTo(229, 0);
+    expect(result.boxes[1][0][3]).toBeCloseTo(34, 0);
+  });
+
   it('uses the split margin and body for points, painted ranges and outgoing quads (#654)', () => {
     const { source, order, text, check } = open(pdf([
       'BT /F 10 Tf 533 748 Td (Page) Tj ET BT /F 11 Tf 573 714 Td (123) Tj ET ' +
