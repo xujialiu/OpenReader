@@ -11,11 +11,11 @@ function provider(fetchImpl: unknown, wait = async (ms: number) => void waits.pu
 }
 
 /**
- * base64 of the bytes [1,2,3]. Kokoro's captioned route answers JSON, so these
+ * base64 of the bytes [1,2,3,4]. Kokoro's captioned route answers JSON, so these
  * arrive with no Content-Type at all and are read as the samples that were
  * asked for — nothing in them looks like a container (ADR 0013).
  */
-const AUDIO_B64 = 'AQID';
+const AUDIO_B64 = 'AQIDBA==';
 /** What the plain route answers, with the type a server declares on it. */
 const pcmResponse = (...values: number[]) => new Response(Uint8Array.from(values), { status: 200, headers: { 'Content-Type': 'audio/pcm' } });
 
@@ -112,7 +112,7 @@ describe('kokoroAdapter', () => {
     });
     // No speed: the clip is made at the voice's Natural Pace and the playback layer stretches it (ADR 0009)
     expect(JSON.parse(init.body)).not.toHaveProperty('speed');
-    expect(result).toMatchObject({ audio: 'pcm', samples: Uint8Array.from([1, 2, 3]), sampleRate: 24_000 });
+    expect(result).toMatchObject({ audio: 'pcm', samples: Uint8Array.from([1, 2, 3, 4]), sampleRate: 24_000 });
   });
 
   it('aligns returned word timings onto source character offsets', async () => {
@@ -303,16 +303,22 @@ describe('kokoroAdapter', () => {
   });
 
   // An empty string is no audio either, and is not a silence to play (#235)
-  it('falls back to the plain endpoint when the captioned audio is the empty string', async () => {
+  it.each(['', ' \t\n'])('falls back when captioned Base64 contains no bytes (%j) (#595)', async audio => {
     const fetchImpl = vi
       .fn()
-      .mockResolvedValueOnce(Response.json({ audio: '', timestamps: [] }))
+      .mockResolvedValueOnce(Response.json({ audio, timestamps: [] }))
       .mockResolvedValueOnce(pcmResponse(7, 0));
 
     const result = await provider(fetchImpl).synthesize('Hello', opts);
 
     expect((fetchImpl as any).mock.calls[1][0]).toBe('http://localhost:8880/v1/audio/speech');
     expect(result).toMatchObject({ audio: 'pcm', samples: Uint8Array.from([7, 0]), note: 'the captioned reply had no audio; fell back to /v1/audio/speech' });
+  });
+
+  it.each(['AQ==', 'AQID'])('refuses an incomplete captioned sample in %s (#595)', async audio => {
+    const fetch = vi.fn(async () => Response.json({ audio }));
+    await expect(provider(fetch).synthesize('Hello', opts)).rejects.toMatchObject({ kind: 'decode-failed', retriable: false });
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it('refuses a sentence neither route gave audio for, without asking again', async () => {
