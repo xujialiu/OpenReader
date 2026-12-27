@@ -47,7 +47,10 @@ vi.mock('../../modules/open-reader-store', () => ({
       { id: UNLOCK_PRODUCT, displayName: 'Unlock Read Aloud', displayPrice: '$4.99' },
     ],
     purchase: () => phone.purchase(),
-    snapshot: async () => ({ source: { environment: 'production', appTransactionId: 'owner' }, owned: phone.owned, revoked: [] }),
+    snapshot: async () => {
+      const source = { environment: 'production', appTransactionId: 'owner' };
+      return { source, owned: phone.owned.map(item => ({ ...item, revoked: false, source })), revoked: [] };
+    },
     sync: () => phone.sync(),
     addListener: () => ({ remove() {} }),
   },
