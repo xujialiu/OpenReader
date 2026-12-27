@@ -6,7 +6,7 @@ Read the exact versioned docs at https://docs.expo.dev/versions/v58.0.0/ before 
 
 In all replies, questions and options, keep proper names, domain terms and UI labels in their original language and spelling (for example, `Voice sources`). Translate them only when the owner asks.
 
-Put each decision that is the owner's — a choice in a grilling round, a batch's acceptance, a finding that changes the plan — to them as a question they answer by choosing, through the harness's question tool (`AskUserQuestion` in Claude Code), with the recommended option first. The reasoning goes in the reply above the question. A custom answer is the decision it states, and it often differs from every option offered.
+Act on clear instructions without asking for confirmation. Put each remaining owner decision — a choice in a grilling round, a batch's acceptance, a finding that changes the plan — to them as a question they answer by choosing, through the harness's question tool (`AskUserQuestion` in Claude Code), with the recommended option first. The reasoning goes in the reply above the question. A custom answer is the decision it states, and it often differs from every option offered.
 
 # Command execution
 
@@ -32,7 +32,7 @@ Each file under `MEMORY/` holds the rules for one kind of work. Read it in full 
 - **Interface** — [MEMORY/interface.md](MEMORY/interface.md): before adding or changing any text, screen, control or drawer the owner sees.
 - **Documentation** — [MEMORY/documentation.md](MEMORY/documentation.md): before saving evidence, writing to `docs/design/`, `docs/adr/`, a guide in `docs/`, `notes/`, `CONTEXT.md` or `README.md`, or when a term or decision changes.
 - **Delegation** — [MEMORY/delegation.md](MEMORY/delegation.md): before handing work to another agent, waiting on one, or running work in parallel.
-- **App changes and tests** — Read [MEMORY/app-change.md](MEMORY/app-change.md) before choosing checks for a feature, fix or test. Use iOS Simulator only when acceptance requires it or the owner requests it. Changes to app behavior, dependencies or tracked native configuration still advance the Beta. Release identity-only changes follow the release guide.
+- **App changes, Version and tests** — Read [MEMORY/app-change.md](MEMORY/app-change.md) before changing the Version (including `版本+…`) or choosing checks for a feature, fix or test. Use iOS Simulator only when acceptance requires it or the owner requests it. Changes to app behavior, dependencies or tracked native configuration still advance the Beta.
 - **App workflow** — Read [docs/agents/app-workflow.md](docs/agents/app-workflow.md) before dispatching `app-installer` or `app-tester` for the required checks or delivery.
 - **Device testing** — [MEMORY/device-testing.md](MEMORY/device-testing.md): before running or writing a simulator, device or manual test, or playing any audio.
 - **Finish worktree** — [MEMORY/finish-worktree.md](MEMORY/finish-worktree.md): when the owner says `finish worktree`; verify, merge to `main`, push, close the resolved issues and release this session's resources.
@@ -43,7 +43,7 @@ Each file under `MEMORY/` holds the rules for one kind of work. Read it in full 
 - **Demo App** — [docs/install-demo-on-iphone.md](docs/install-demo-on-iphone.md): before installing, rebuilding or removing a Demo App, or when App Review asks for a screen recording.
 - **Phone faults** — [docs/debug-on-iphone.md](docs/debug-on-iphone.md): when the owner reports a fault seen on the iPhone, before the first command against the phone.
 - **Simulator** — [docs/install-on-simulator.md](docs/install-on-simulator.md): before installing or updating the simulator app, or fixing a Metro connection or simulator build.
-- **Release** — [docs/release-to-app-store.md](docs/release-to-app-store.md): before building for, uploading to or submitting on App Store Connect, or tagging a release.
+- **Release** — Read [docs/release-to-app-store.md](docs/release-to-app-store.md) for `发布版本+…` or other release identity changes, and before building for, uploading to or submitting on App Store Connect, or tagging a release.
 
 ## Agent skills
 
