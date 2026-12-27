@@ -46,7 +46,7 @@ import type { PositionsItem } from '../core/sync/positions-file';
 import { prepareReadingCopy, type EncodingChoice } from './text-import';
 import { identifyFile, indexImportContents, keepFile, keepRepackedFile } from './document';
 import { displayNames, forgetDisplayName, saveDisplayName } from './display-names';
-import { migrateDocumentIds, readLibrary, removeDocumentFile, removePdfCover, thisDevice, withImportSnapshot, writeLibrary, type KeepOptions, type LoadedLibrary } from './library';
+import { documentFile, migrateDocumentIds, readLibrary, removeDocumentFile, removePdfCover, thisDevice, withImportSnapshot, writeLibrary, type KeepOptions, type LoadedLibrary } from './library';
 import { assertLibraryWritable } from './library-protection';
 import { sourceFormat } from './source-format';
 import { itemsOf, planAdoption, samePlace } from './sync-items';
@@ -253,8 +253,13 @@ export function useLibrary(): Library {
   const register = useCallback(
     async (source: File, options: AddOptions, keepOptions: KeepOptions, destination: FolderId | null): Promise<{ entry: LibraryEntry; duplicate: boolean } | null> => {
       const added = await identifyFile(source);
-      if (added.sourceBytes && !await prepareReadingCopy(added, options.chooseEncoding)) return null;
-      await indexImportContents(entriesRef.current, added, importContents.current);
+      if (added.sourceBytes) {
+        // Only a live Document owns its previous decoding. A failed deletion
+        // can leave an unlisted reading copy at exactly the same path (#792).
+        const listed = entriesRef.current.some(entry => entry.id === added.identity.id);
+        const reuse = listed && documentFile(added.identity.id, 'epub').exists;
+        if (!reuse && !await prepareReadingCopy(added, options.chooseEncoding)) return null;
+      } else await indexImportContents(entriesRef.current, added, importContents.current);
       // If its destination disappeared while the source was read, use root.
       const parentOf = (tree: FolderTree) => destination !== null && !tree.folders.some((folder) => folder.id === destination) ? null : destination;
       /**

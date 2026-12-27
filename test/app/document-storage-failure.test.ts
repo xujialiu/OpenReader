@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
+import { strFromU8, unzipSync } from 'fflate';
 import { createElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -706,6 +707,91 @@ it.each(['highlights', 'source', 'both', 'catalogue'])('continues independent cl
   expect(!!again.library.current(identity.id)).toBe(fault === 'catalogue');
   await act(async () => { await again.library.add(input, { move: false, chooseEncoding }); });
   expect(chooseEncoding).toHaveBeenCalledTimes(fault === 'catalogue' ? 1 : 2);
+});
+
+describe('a reading copy left without a Library entry (#792)', () => {
+  async function orphan() {
+    const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
+    disk.identify.mockImplementation(identifyFile);
+    const input = new File('file:///fixture.txt');
+    const bytes = Buffer.from([0xd6, 0xd0, 0xce, 0xc4]).toString('latin1');
+    disk.files.set(input.uri, bytes);
+    const { identity: { id } } = await identifyFile(input);
+    const original = documentFile(id, 'txt');
+    const epub = documentFile(id, 'epub');
+    const chapter = () => strFromU8(unzipSync(Buffer.from(disk.files.get(epub.uri)!, 'latin1'))['EPUB/part-1.xhtml']);
+    const first = await mount();
+    await act(async () => {
+      await first.library.add(input, { move: false, chooseEncoding: async () => 'Big5' });
+      disk.refusedCleanup = epub.uri;
+      expect(() => first.library.remove(id)).toThrow('Cleanup refused');
+      disk.refusedCleanup = '';
+    });
+    expect(original.exists).toBe(false);
+    expect(chapter()).toContain('<p>笢恅</p>');
+    const app = await mount();
+    expect(app.library.current(id)).toBeNull();
+    return { app, input, bytes, id, original, epub, chapter };
+  }
+
+  it('offers encoding again and installs the newly chosen text while preserving the original', async () => {
+    const { app, input, bytes, id, original, chapter } = await orphan();
+    const chooseEncoding = vi.fn(async () => 'GB18030');
+    await act(async () => {
+      expect(await app.library.add(input, { move: false, chooseEncoding })).toMatchObject({ duplicate: false, entry: { id } });
+    });
+    expect(chooseEncoding).toHaveBeenCalledOnce();
+    expect(chapter()).toContain('<p>中文</p>');
+    expect(disk.files.get(original.uri)).toBe(bytes);
+    expect(disk.files.get(input.uri)).toBe(bytes);
+    expectNoStaging();
+  });
+
+  it.each(['cancel', 'Folder', 'Library'])('keeps the unlisted copy through %s and permits retry', async fault => {
+    const { app, input, bytes, id, original, epub, chapter } = await orphan();
+    const previous = disk.files.get(epub.uri);
+    disk.failFolders = fault === 'Folder';
+    disk.failLibrary = fault === 'Library';
+    await act(async () => {
+      const pending = app.library.add(input, { move: true, chooseEncoding: async () => fault === 'cancel' ? null : 'GB18030' });
+      if (fault === 'cancel') expect(await pending).toBeNull();
+      else await expect(pending).rejects.toThrow(`${fault} write refused`);
+    });
+    expect(app.library.current(id)).toBeNull();
+    expect(readLibrary().entries).toEqual([entry]);
+    expect(original.exists).toBe(false);
+    expect(disk.files.get(input.uri)).toBe(bytes);
+    expect(disk.files.get(epub.uri)).toBe(previous);
+    expectNoStaging();
+    disk.failFolders = disk.failLibrary = false;
+    await act(async () => { await app.library.add(input, { move: true, chooseEncoding: async () => 'GB18030' }); });
+    expect(chapter()).toContain('<p>中文</p>');
+    expect(input.exists).toBe(false);
+    expectNoStaging();
+  });
+
+  it('preserves the decoding and Reading Position of a duplicate registered during the prompt', async () => {
+    const { app, input, id, chapter } = await orphan();
+    await act(async () => {
+      const late = await app.library.add(input, { move: false, chooseEncoding: async () => {
+        const first = await app.library.add(input, { move: false, chooseEncoding: async () => 'GB18030' });
+        expect(first?.duplicate).toBe(false);
+        app.library.reached(id, entry.position!);
+        return 'Big5';
+      } });
+      expect(late).toMatchObject({ duplicate: true, entry: { id, position: { anchor: entry.position!.anchor } } });
+    });
+    const saved = app.library.current(id);
+    const reopened = await mount();
+    const chooseEncoding = vi.fn(async () => 'Big5');
+    await act(async () => {
+      expect(await reopened.library.add(input, { move: false, chooseEncoding })).toEqual({ duplicate: true, entry: saved });
+    });
+    expect(chooseEncoding).not.toHaveBeenCalled();
+    expect(chapter()).toContain('<p>中文</p>');
+    expect(readLibrary().entries.filter(one => one.id === id)).toEqual([saved]);
+    expectNoStaging();
+  });
 });
 
 it('rolls back the original and reading copy together when registration is refused', async () => {

@@ -2,7 +2,6 @@ import { isKindleFormat, needsReadingCopy } from '../core/document/identity';
 import { generateKindleEpub } from '../core/document/kindle-publication';
 import { generateTextEpub, textEncodingChoices } from '../core/document/text-publication';
 import type { AddedDocument } from './document';
-import { documentFile } from './library';
 
 export interface EncodingChoice {
   encoding: string;
@@ -12,7 +11,7 @@ export interface EncodingChoice {
 /** Finish all asynchronous conversion before the Library commits either file or its entry. */
 export async function prepareReadingCopy(added: AddedDocument, choose?: (choices: EncodingChoice[]) => Promise<string | null>): Promise<boolean> {
   const { identity: { id, format }, sourceBytes } = added;
-  if (!sourceBytes || !needsReadingCopy(format) || documentFile(id, 'epub').exists) return true;
+  if (!sourceBytes || !needsReadingCopy(format)) return true;
   if (isKindleFormat(format)) {
     added.readingCopy = await generateKindleEpub(sourceBytes, added.title, id);
     return true;
