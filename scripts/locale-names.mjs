@@ -24,7 +24,7 @@
  *   a tag means without writing it (#300).
  */
 
-import { writeFileSync } from 'node:fs';
+import { existsSync, realpathSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const OUT = fileURLToPath(new URL('../src/core/locale-name-table.ts', import.meta.url));
@@ -127,7 +127,8 @@ function table(name, doc, entries) {
   return `/** ${doc} */\nexport const ${name}: Readonly<Record<string, string>> = {\n${lines.join('\n')}\n};\n`;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (import.meta.main ?? (process.argv[1] && existsSync(process.argv[1]) &&
+    realpathSync(process.argv[1]) === realpathSync(new URL(import.meta.url)))) {
   const { languages, aliases, scripts, regions, likelyScripts } = localeNameTables();
   const text = [
     `// Written by scripts/locale-names.mjs from the ICU ${process.versions.icu} in Node ${process.version}. Do not edit it; run the script.\n`,
