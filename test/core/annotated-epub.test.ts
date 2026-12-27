@@ -219,3 +219,23 @@ it.each(['2.0', '3.0'])('keeps references for two Notes on one publisher link in
     expect(note.getElementsByTagName('a')[0].getAttribute('href')).toBe('#' + ref.getAttribute('id'));
   }
 });
+
+it.each([
+  ['<ol><li>A</li>\n<li>B</li></ol>', '/4/2', 'ol', 'li', '\n'],
+  ['<table><tr><td>A</td> <td>B</td></tr></table>', '/4/2/2/2', 'tr', 'td', ' '],
+])('keeps structural whitespace between highlighted items in %s (#598)', async (body, path, parent, child, space) => {
+  const doc = await sharedChapter(body, {
+    text: 'A B', rangeText: 'A' + space + 'B', cfi: 'epubcfi(/6/2[c]!' + path + ',/2/1:0,/4/1:1)',
+  });
+  const container = doc.getElementsByTagName(parent)[0];
+  expect(Array.from(container.childNodes, node => node.nodeName)).toEqual([child, '#text', child]);
+  expect(container.textContent).toBe('A' + space + 'B');
+  expect(Array.from(container.getElementsByTagName('span'), span => span.textContent)).toEqual(['A', 'B']);
+});
+
+it('paints the space between two inline elements in a shared highlight (#598)', async () => {
+  const doc = await sharedChapter('<p><b>A</b> <em>B</em></p>', {
+    text: 'A B', cfi: 'epubcfi(/6/2[c]!/4/2,/2/1:0,/4/1:1)',
+  });
+  expect(Array.from(doc.getElementsByTagName('span'), span => span.textContent)).toEqual(['A', ' ', 'B']);
+});

@@ -83,6 +83,10 @@ type Note = { id: string; reference: string; number: number; parent: Element; be
 
 const noteContainers = new Set(['body', 'section', 'article', 'main', 'aside', 'blockquote', 'div', 'li', 'dd', 'td', 'th']);
 
+// Indentation between items, rows and cells participates in a DOM Range.
+// Wrapping it would add an illegal element alongside the structural children.
+const structuralContainers = new Set(['ol', 'ul', 'dl', 'menu', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'colgroup']);
+
 /** A typed EPUB navigation list permits only one link per entry (#525). */
 function navigationList(node: Node): Element | undefined {
   let inList = false;
@@ -166,7 +170,10 @@ export function annotateChapter(source: string, marks: SavedHighlight[], fragmen
       parts.push(node.data.slice(start, end).replace(/\r\n?/g, '\n'));
       // SVG and MathML text belongs to the verified Range, but an XHTML
       // span inside a label, formula or stylesheet can break the graphic.
-      if (node.parentElement?.namespaceURI !== body.namespaceURI) continue;
+      const parent = node.parentElement;
+      if (!parent || parent.namespaceURI !== body.namespaceURI) continue;
+      if (structuralContainers.has(parent.localName ?? '') ||
+          (parent.localName === 'div' && parent.parentElement?.localName === 'dl')) continue;
       const list = slices.get(node) ?? [];
       list.push({ start, end, mark });
       slices.set(node, list);
