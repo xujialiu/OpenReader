@@ -540,6 +540,55 @@ it.each([false, true])('keeps the opening chapter clear of the summary and actio
   }
 });
 
+it.each(['Download', 'Manage', 'refused', 'managed Voice'])('keeps selections with the Voice shown during handover, %s (#893)', async mode => {
+  const manage = mode === 'Manage' || mode === 'managed Voice';
+  const first: OfflineVoice = { provider: 'azure', voice: 'a', label: 'First' };
+  const next: OfflineVoice = { ...first, voice: 'b', label: 'Next' };
+  const local: OfflineVoice = { ...first, voice: 'c', label: 'Local' };
+  const chosen = vi.fn();
+  mock.saved = [first, next, local];
+  mock.chapters = ['One', 'Two'].map(id => ({ id, title: id, parent: null, depth: 0, texts: [id] }));
+  mock.progress = new Map(mock.chapters.map(c => [c.id, { count: Number(manage), complete: manage }]));
+  const action = manage ? mock.deleteDownloaded : mock.startDownload;
+  const pending = Promise.withResolvers<boolean>();
+  action.mockReset().mockResolvedValue(true);
+  if (mode === 'refused') action.mockReturnValueOnce(pending.promise);
+  let tree!: ReactTestRenderer;
+  const render = (voice: OfflineVoice, managing = manage) => createElement(DownloadContent, {
+    document: 'book', title: 'Book', voice, playing: true, place: null, manage: managing,
+    onManage: vi.fn(), onSelectAll: vi.fn(), onVoice: chosen,
+  });
+  const row = (id: string) => tree.root.findByProps({ id }).findByProps({ accessibilityRole: 'checkbox' });
+  const submit = async () => {
+    await act(async () => tree.root.find(node => String(node.type) === 'Pressable' &&
+      node.props.accessibilityLabel?.startsWith(manage ? 'Delete selected' : 'Download selected')).props.onPress());
+    if (manage) await act(async () => mock.alert.mock.lastCall![2][1].onPress());
+  };
+  try {
+    await act(async () => { tree = create(render(first, false)); });
+    await act(async () => switchVoice(tree).props.onChoose('azure/b'));
+    expect(chosen).toHaveBeenCalledWith(next);
+    if (manage) await act(async () => tree.update(render(first)));
+    if (mode === 'managed Voice') await act(async () => switchVoice(tree).props.onChoose('azure/c'));
+    await act(async () => row('One').props.onPress());
+    await act(async () => tree.update(render({ ...first, label: 'Name refreshed' })));
+    expect(row('One').props.accessibilityState.checked).toBe(true);
+    if (mode === 'refused') await submit();
+    await act(async () => tree.update(render(next)));
+    await act(async () => pending.resolve(false));
+    await act(async () => row('Two').props.onPress());
+    await submit();
+    if (mode === 'managed Voice') expect(action).toHaveBeenLastCalledWith('book', local, ['One', 'Two']);
+    else expect(action).toHaveBeenLastCalledWith('book', next, ['Two']);
+  } finally {
+    pending.resolve(false);
+    if (tree) await act(async () => tree.unmount());
+    mock.saved = null;
+    mock.chapters = [];
+    mock.progress.clear();
+  }
+});
+
 it.each([
   { manage: false, result: 'success' }, { manage: true, result: 'success' },
   { manage: false, result: 'refused' }, { manage: true, result: 'failed' },
