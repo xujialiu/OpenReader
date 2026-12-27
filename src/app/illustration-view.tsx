@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Alert, Modal, Pressable, type PressableInstance, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import WebView from 'react-native-webview';
@@ -30,14 +30,22 @@ export function IllustrationView({ image, onClose }: { image: OpenIllustration; 
   const pending = useRef<{ id: number; finish(png: string): void } | null>(null);
   const reset = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  useEffect(() => {
-    open.current = true;
-    return () => {
-      open.current = false;
-      pending.current?.finish('');
-      clearTimeout(reset.current);
-    };
+  const retire = useCallback(() => {
+    open.current = false;
+    pending.current?.finish('');
+    clearTimeout(reset.current);
   }, []);
+  useLayoutEffect(() => {
+    open.current = true;
+    return retire;
+  }, [retire]);
+
+  function close() {
+    if (!open.current) return;
+    // Preparation can finish before the parent unmounts this viewer (#827).
+    retire();
+    onClose();
+  }
 
   function renderPng(uri: string): Promise<string> {
     return new Promise((resolve, reject) => {
@@ -98,16 +106,16 @@ export function IllustrationView({ image, onClose }: { image: OpenIllustration; 
     })(); true;`);
   }, 'illustration', () => ready);
   return (
-    <Modal visible animationType="fade" presentationStyle="fullScreen" onRequestClose={onClose}
+    <Modal visible animationType="fade" presentationStyle="fullScreen" onRequestClose={close}
       supportedOrientations={['portrait', 'portrait-upside-down', 'landscape-left', 'landscape-right']}>
       <WebView<unknown> ref={view} webviewDebuggingEnabled={DEBUG_MODE} source={source} style={styles.page} allowingReadAccessToURL={image.root}
         originWhitelist={['file://*']} injectedJavaScript={script} bounces={false}
         automaticallyAdjustContentInsets={false} contentInsetAdjustmentBehavior="never"
         onShouldStartLoadWithRequest={request => request.url === image.page}
-        onError={onClose} onContentProcessDidTerminate={onClose}
+        onError={close} onContentProcessDidTerminate={close}
         onMessage={event => {
           const value = event.nativeEvent.data;
-          if (value === 'close') onClose();
+          if (value === 'close') close();
           else if (value === 'ready') setReady(true);
           else if (pending.current && value.startsWith('png ' + pending.current.id + ' ')) {
             pending.current.finish(value.slice(value.indexOf(' ', 4) + 1));

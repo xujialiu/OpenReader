@@ -2,7 +2,7 @@ import { createRequire } from 'node:module';
 
 import { createElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 
 import type { BuildVariant } from '../../src/build/build-variant';
 import type { LookupGateStatus } from '../../src/app/walkthrough-lookup-gate';
@@ -27,7 +27,7 @@ vi.mock('expo-file-system', () => ({
   },
 }));
 vi.mock('react-native', () => ({ AppState: { addEventListener: () => ({ remove() {} }) } }));
-vi.mock('../../src/keys/store', () => ({ readTranslationKey: async () => ({ outcome: 'absent' }) }));
+vi.mock('../../src/keys/store', () => ({ readTranslationKey: vi.fn(async () => ({ outcome: 'absent' })) }));
 vi.mock('../../src/translation/pronunciation-audio', () => ({ playPronunciation: async () => {} }));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -447,6 +447,105 @@ it('the real lookup hook owns selection cancellation; a new query cannot revive 
   expect(handle.selection?.text).toBe('chapter'); expect(handle.result?.text).toContain('The new query definition.');
   expect(handle.result?.text).not.toContain('The old query definition.'); expect(globalThis.fetch).toBe(original);
 });
+
+it('keeps one pending request for a repeated selection and aborts immediately on close (#815)', async () => {
+  const network = vi.fn<typeof fetch>(() => new Promise(() => {}));
+  globalThis.fetch = network;
+  await mount();
+  await selected('chapter');
+  await selected('chapter');
+  expect(network).toHaveBeenCalledOnce();
+  const signal = network.mock.calls[0][1]?.signal;
+  expect(signal?.aborted).toBe(false);
+  await act(async () => {
+    handle.close();
+    expect(signal?.aborted).toBe(true);
+  });
+  expect(handle.loading).toBe(false);
+});
+
+it.each(['close', 'replace', 'Highlight', 'Dictionary'] as const)(
+  'does not dispatch a pending Microsoft translation after %s in the same turn as the key read (#815)', async action => {
+    const network = vi.fn<typeof fetch>(async () => definition());
+    globalThis.fetch = network;
+    await mount();
+    const { readTranslationKey } = await import('../../src/keys/store');
+    const key = deferred<{ outcome: 'found'; secret: string }>();
+    vi.mocked(readTranslationKey).mockReturnValueOnce(key.promise);
+    settings = { ...settings, service: 'microsoft' };
+    await act(async () => { tree!.update(createElement(Probe, { width: 900 })); });
+    await act(async () => select({ type: 'openreader:selection', text: 'old passage', multipleWords: true, selecting: false }));
+    expect(handle.loading).toBe(true);
+    expect(network).not.toHaveBeenCalled();
+    await act(async () => {
+      if (action === 'close') handle.close();
+      else if (action === 'replace') select({ type: 'openreader:selection', text: 'chapter', multipleWords: false, selecting: false });
+      else if (action === 'Highlight') handle.editHighlight(null);
+      else handle.mode('dictionary');
+      key.resolve({ outcome: 'found', secret: 'synthetic' });
+    });
+    if (action === 'close' || action === 'Highlight') await selected('chapter');
+    expect(network.mock.calls.map(([url]) => url)).toEqual([endpoint(action === 'Dictionary' ? 'old passage' : 'chapter')]);
+    expect(handle.result?.text).toContain('The original response definition.');
+  });
+
+it.each(['missing key', 'long selection'] as const)(
+  'leaves first-use Consent for a sendable Microsoft translation after a %s (#824)', async failure => {
+    const network = vi.fn<typeof fetch>(async () => Response.json([{ translations: [{ text: 'hello' }] }]));
+    globalThis.fetch = network;
+    await mount();
+    const { readTranslationKey } = await import('../../src/keys/store');
+    const { configureConsent } = await import('../../src/app/consent');
+    const kept = new Set<string>();
+    const ask = vi.fn(async () => true);
+    configureConsent({ kept: key => kept.has(key), keep: key => { kept.add(key); }, ask });
+    const key = { outcome: 'found', secret: 'synthetic' } as const;
+    vi.mocked(readTranslationKey).mockResolvedValueOnce(failure === 'missing key' ? { outcome: 'absent' } : key)
+      .mockResolvedValueOnce(key);
+    settings = { ...settings, preferredMode: 'translation', service: 'microsoft' };
+    await act(async () => { tree!.update(createElement(Probe, { width: 900 })); });
+    await selected(failure === 'missing key' ? 'hello' : 'a'.repeat(5001));
+    expect(handle.error).toContain(failure === 'missing key' ? 'Add a Microsoft Translator key' : 'Select at most');
+    expect(network).not.toHaveBeenCalled();
+    expect.soft(ask).not.toHaveBeenCalled();
+    expect.soft(kept.size).toBe(0);
+    if (failure === 'missing key') await act(async () => handle.retry());
+    else await selected('hello');
+    expect(ask).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ key: 'lookup:microsoft', withKey: true }));
+    expect(network).toHaveBeenCalledOnce();
+    expect(handle.result?.text).toBe('hello');
+  });
+
+it.each(['extend', 'close', 'Dictionary'] as const)(
+  'waits for the actual release after a mode change during selection, then %s (#832)', async action => {
+    const network = vi.fn<typeof fetch>(async (_url, init) => init?.method === 'POST'
+      ? Response.json([{ translations: [{ text: 'complete' }] }]) : definition());
+    globalThis.fetch = network;
+    await mount();
+    const { readTranslationKey } = await import('../../src/keys/store');
+    const read = vi.mocked(readTranslationKey).mockResolvedValue({ outcome: 'found', secret: 'synthetic' });
+    onTestFinished(() => { read.mockReset(); });
+    settings = { ...settings, service: 'microsoft' };
+    await act(async () => { tree!.update(createElement(Probe, { width: 900 })); });
+    const drag = (text: string, selecting: boolean) => act(async () => {
+      select({ type: 'openreader:selection', text, multipleWords: text.includes(' '), selecting });
+    });
+    const dictionary = action === 'Dictionary';
+    await drag(dictionary ? 'give up' : 'give', true);
+    await act(async () => handle.mode(dictionary ? 'dictionary' : 'translation'));
+    expect.soft(network).not.toHaveBeenCalled();
+    if (action === 'close') {
+      await act(async () => handle.close());
+      expect(network).not.toHaveBeenCalled();
+      return;
+    }
+    if (!dictionary) await drag('give up', true);
+    await drag('give up', false);
+    expect(network).toHaveBeenCalledOnce();
+    const [url, init] = network.mock.calls[0];
+    if (dictionary) expect(url).toBe(endpoint('give up'));
+    else expect(JSON.parse(String(init?.body))).toEqual([{ Text: 'give up' }]);
+  });
 
 it('real HTTP refusal semantics survive held delivery instead of becoming a fake dictionary success', async () => {
   const response = new Response('{"message":"not found"}', { status: 404 });

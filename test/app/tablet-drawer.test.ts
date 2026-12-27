@@ -56,7 +56,8 @@ vi.mock('../../src/app/controls', () => ({
 }));
 vi.mock('../../src/app/icon', () => ({ Icon: 'Icon' }));
 vi.mock('../../modules/open-reader-palette', () => ({ NativePalette: 'Palette' }));
-vi.mock('expo-clipboard', () => ({}));
+const clipboard = vi.hoisted(() => vi.fn<(text: string) => Promise<boolean>>());
+vi.mock('expo-clipboard', () => ({ setStringAsync: clipboard }));
 vi.mock('../../src/app/translation-screen', () => ({ TRANSLATION_SERVICES: [] }));
 vi.mock('../../src/app/routes', () => ({ useShell: () => ({ settings }) }));
 vi.mock('react-native-gesture-handler', () => ({ GestureDetector: 'GestureDetector' }));
@@ -89,7 +90,7 @@ async function lookupSheet() {
   const lookup: LookupHandle = {
     selection: word, highlightOnly: true, result: null, error: null, audioError: null, loading: false, pronouncing: false,
     writingNote: null, setWritingNote: vi.fn(),
-    close: vi.fn(), mode: vi.fn(), editHighlight: vi.fn(), retry: vi.fn(), pronounce: vi.fn(), cancelAudio: vi.fn(),
+    close: vi.fn(), mode: vi.fn(), editHighlight: vi.fn(), retry: vi.fn(), pronounce: vi.fn(), cancelAudio: vi.fn(), cancelRequest: vi.fn(),
   };
   const render = () => createElement(LookupDrawer, {
     lookup, service: 'youdao' as const, onService: vi.fn(), onHighlight: vi.fn(), highlightContent: null, onSaveNote: vi.fn(), onScreenChange,
@@ -199,7 +200,7 @@ it.each(['Add note', 'Edit note'] as const)('saves from %s and returns to its de
       view().update(render());
     },
     highlightOnly: true, result: null, error: null, audioError: null, loading: false, pronouncing: false,
-    close: vi.fn(), mode: vi.fn(), editHighlight: vi.fn(), retry: vi.fn(), pronounce: vi.fn(), cancelAudio: vi.fn(),
+    close: vi.fn(), mode: vi.fn(), editHighlight: vi.fn(), retry: vi.fn(), pronounce: vi.fn(), cancelAudio: vi.fn(), cancelRequest: vi.fn(),
   };
   const save = vi.fn(() => true);
   const render = () => createElement(LookupDrawer, {
@@ -589,6 +590,66 @@ it('keeps native sheet detents in compact height only for the ordinary landscape
   expect(modifiers()).not.toContainEqual({ $type: 'openReaderLandscapeDrawer' });
 });
 
+async function translationDrawer() {
+  const cancelRequest = vi.fn(), onService = vi.fn();
+  const lookup: LookupHandle = {
+    selection: { text: 'tall trees', mode: 'translation', selecting: false, attempt: 0 },
+    result: null, highlightOnly: false, error: null, audioError: null, loading: false, pronouncing: false,
+    writingNote: null, setWritingNote: vi.fn(), cancelRequest,
+    close: vi.fn(), mode: vi.fn(), editHighlight: vi.fn(), retry: vi.fn(), pronounce: vi.fn(), cancelAudio: vi.fn(),
+  };
+  const render = () => createElement(LookupDrawer, {
+    lookup, service: 'microsoft', onService, onHighlight: vi.fn(), onSaveNote: vi.fn(), highlightContent: null,
+  });
+  await act(async () => { mounted = create(render()); });
+  const result = async (text: string) => {
+    lookup.result = { source: 'Microsoft', text, pronunciations: [] };
+    await act(async () => view().update(render()));
+  };
+  return { cancelRequest, onService, result };
+}
+
+it('retires a pending translation only when the Service actually changes (#815)', async () => {
+  const { cancelRequest, onService } = await translationDrawer();
+  const menu = view().root.find(node => String(node.type) === 'ChoiceMenu');
+  await act(async () => menu.props.onChoose('microsoft'));
+  expect(cancelRequest).not.toHaveBeenCalled();
+  await act(async () => menu.props.onChoose('google'));
+  expect(cancelRequest).toHaveBeenCalledOnce();
+  expect(onService).toHaveBeenLastCalledWith('google');
+});
+
+it.each(['success', 'failure'])('ignores a late Copy result %s after the result changes (#835)', async outcome => {
+  const { result } = await translationDrawer();
+  await result('first translation');
+  const pending = Promise.withResolvers<boolean>();
+  clipboard.mockReset().mockReturnValueOnce(pending.promise);
+  const copy = (label: string) => view().root.find(node => String(node.type) === 'Pressable' && node.props.accessibilityLabel === label);
+  const feedback = () => copy('Copy result').find(node => String(node.type) === 'Text').props.children;
+  const errors = () => view().root.findAll(node => String(node.type) === 'Text' && node.props.children === 'Could not copy. Try again.');
+  await act(async () => copy('Copy result').props.onPress());
+  expect(clipboard).toHaveBeenCalledExactlyOnceWith('first translation');
+  await result('second translation');
+  await act(async () => {
+    if (outcome === 'success') pending.resolve(true);
+    else pending.reject(new Error('Clipboard refused'));
+  });
+  expect(feedback()).toBe('Copy result');
+  expect(errors()).toHaveLength(0);
+  clipboard.mockResolvedValueOnce(true).mockRejectedValueOnce(new Error('Clipboard refused')).mockResolvedValue(true);
+  await act(async () => copy('Copy result').props.onPress());
+  expect(clipboard).toHaveBeenLastCalledWith('second translation');
+  expect(feedback()).toBe('Copied');
+  await act(async () => copy('Copy result').props.onPress());
+  expect(errors()).toHaveLength(1);
+  expect(feedback()).toBe('Copy result');
+  await act(async () => copy('Copy result').props.onPress());
+  expect(feedback()).toBe('Copied');
+  expect(errors()).toHaveLength(0);
+  await act(async () => copy('Copy selected').props.onPress());
+  expect(clipboard).toHaveBeenLastCalledWith('tall trees');
+});
+
 describe('short Drawer content (#752)', () => {
   it('keeps Contents explanations readable without crowding out the list at large text sizes', async () => {
     const contents = contentsOf([{ id: '1', label: 'Chapter', href: 'unknown', subitems: [] }], []);
@@ -608,7 +669,7 @@ describe('short Drawer content (#752)', () => {
       result: { source: 'Youdao', text: 'Trees', pronunciations: [] },
       highlightOnly: false, error: null, audioError: null, loading: false, pronouncing: false,
       writingNote: null, setWritingNote: vi.fn(),
-      close: vi.fn(), mode: vi.fn(), editHighlight: vi.fn(), retry: vi.fn(), pronounce: vi.fn(), cancelAudio: vi.fn(),
+      close: vi.fn(), mode: vi.fn(), editHighlight: vi.fn(), retry: vi.fn(), pronounce: vi.fn(), cancelAudio: vi.fn(), cancelRequest: vi.fn(),
     };
     await act(async () => {
       mounted = create(createElement(LookupDrawer, {

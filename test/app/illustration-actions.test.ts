@@ -1,5 +1,5 @@
 import { File } from 'expo-file-system';
-import { createElement } from 'react';
+import { createElement, useState } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { actOnIllustration } from '../../src/app/illustration-actions';
@@ -8,11 +8,13 @@ import { IllustrationView } from '../../src/app/illustration-view';
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 vi.mock('react-native', () => ({
   Pressable: 'Pressable', Modal: 'Modal', View: 'View', StyleSheet: { create: (styles: unknown) => styles },
+  AccessibilityInfo: { announceForAccessibility: native.announce }, Alert: { alert: native.alert },
 }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 24, bottom: 20, left: 0, right: 0 }) }));
 vi.mock('../../src/app/walkthrough-harness', () => ({ useHarnessCommands() {} }));
 
 const native = vi.hoisted(() => ({
+  announce: vi.fn(), alert: vi.fn(),
   copy: vi.fn(), share: vi.fn(), create: vi.fn(), permission: vi.fn(),
   write: vi.fn(), remove: vi.fn(), read: vi.fn(), list: vi.fn(),
 }));
@@ -115,6 +117,47 @@ describe('full-screen illustration actions', () => {
       bounds = { ...bounds, x: nextX, y: nextY };
       await act(async () => finish());
       expect(native.share).toHaveBeenCalledExactlyOnceWith(expect.any(String), { mimeType: 'image/png', anchor: bounds });
+    } finally {
+      await act(async () => viewer.unmount());
+    }
+  });
+
+  it.each(['Share', 'Save', 'Copy'] as const)('retires %s when dismissal beats the last preparation step (#827)', async action => {
+    const image = { page: 'file:///viewer.html', root: 'file:///', src: action === 'Copy' ? source : 'data:image/png;base64,' + strip, background: '#fff' };
+    const step = action === 'Share' ? native.write : action === 'Save' ? native.permission : native.read;
+    const wait = Promise.withResolvers<unknown>();
+    step.mockReturnValueOnce(wait.promise);
+    const close = vi.fn();
+    function Reader() {
+      const [shown, show] = useState(true);
+      return shown ? createElement(IllustrationView, { image, onClose: () => { close(); show(false); } }) : null;
+    }
+    let viewer!: ReactTestRenderer;
+    await act(async () => { viewer = create(createElement(Reader)); });
+    try {
+      const web = viewer.root.find(node => String(node.type) === 'WebView').props;
+      const modal = viewer.root.find(node => String(node.type) === 'Modal').props;
+      await act(async () => web.onMessage({ nativeEvent: { data: 'ready' } }));
+      await act(async () => {
+        viewer.root.findByProps({ accessibilityLabel: action + ' illustration' }).props.onPress();
+        await vi.dynamicImportSettled();
+      });
+      expect(step).toHaveBeenCalledOnce();
+      await act(async () => {
+        if (action === 'Share') web.onMessage({ nativeEvent: { data: 'close' } });
+        else if (action === 'Save') modal.onRequestClose();
+        else web.onContentProcessDidTerminate();
+        web.onError();
+        wait.resolve(action === 'Copy' ? strip : { granted: true });
+        await wait.promise;
+      });
+      expect(close).toHaveBeenCalledOnce();
+      expect(native.share).not.toHaveBeenCalled();
+      expect(native.create).not.toHaveBeenCalled();
+      expect(native.copy).not.toHaveBeenCalled();
+      expect(native.announce).not.toHaveBeenCalled();
+      expect(native.alert).not.toHaveBeenCalled();
+      expect(native.remove).toHaveBeenCalledTimes(action === 'Share' ? 1 : 0);
     } finally {
       await act(async () => viewer.unmount());
     }
