@@ -285,6 +285,51 @@ describe('the Settings rows', () => {
     expect(fake.calls.sync).toBe(1);
   });
 
+  it.each(['price', 'price failure', 'verification'])('abandons an inactive Unlock after waiting for %s (#805)', async waiting => {
+    let active = true;
+    const held = Promise.withResolvers<void>();
+    const store = createFakeStore(NOT_STARTED, { now: () => START });
+    const { purchases, asked } = setup({
+      store: {
+        ...store,
+        products: async ids => {
+          if (waiting !== 'verification' && !store.calls.products) await held.promise;
+          return store.products(ids);
+        },
+        snapshot: async ids => {
+          if (waiting === 'verification') await held.promise;
+          return store.snapshot(ids);
+        },
+      },
+      ask: { canAsk: () => active },
+    });
+    const press = purchases.unlock();
+    await new Promise(resolve => setImmediate(resolve));
+    active = false;
+    if (waiting === 'price failure') store.set({ ...NOT_STARTED, products: false });
+    held.resolve();
+    expect(await press).toBe(false);
+    expect(store.calls.purchase).toBe(0);
+    expect(asked).toEqual([]);
+    active = true;
+    store.set(NOT_STARTED);
+    expect(await purchases.unlock()).toBe(true);
+    expect(store.calls.purchase).toBe(1);
+  });
+
+  it('does not start Restore away from the screen after the ended alert (#805)', async () => {
+    let active = true;
+    const { purchases, fake } = setup({
+      state: { ...NOT_STARTED, trialStartedAt: START - TRIAL_MS },
+      ask: { canAsk: () => active, ended: async () => { active = false; return 'restore'; } },
+    });
+    expect(await purchases.askForSpeech()).toBe(false);
+    expect(fake.calls.sync).toBe(0);
+    active = true;
+    await purchases.restore();
+    expect(fake.calls.sync).toBe(1);
+  });
+
   it('knows the price once the products have loaded', async () => {
     const { purchases } = setup();
     await purchases.askForSpeech();

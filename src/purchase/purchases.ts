@@ -369,6 +369,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
    * says the App Store could not be reached (#164).
    */
   async function restoring(): Promise<boolean> {
+    if (stopped || !ask.canAsk()) return false;
     try {
       if (await store.sync() === 'cancelled') return speaks(access());
     } catch (problem) {
@@ -414,7 +415,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       if ((await ask.trial(price)) !== 'start') return false;
     } else {
       const choice = await ask.ended(price);
-      if (choice === 'restore') return !stopped && restoring();
+      if (choice === 'restore') return restoring();
       if (choice !== 'unlock') return false;
     }
 
@@ -508,6 +509,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
         if (stopped) return false;
         const state = access().kind;
         if (state === 'unlocked' || state === 'off') return true;
+        if (!ask.canAsk()) return false;
         if (!read || cached === undefined || verificationFailure || state === 'unavailable') {
           await ask.unavailable('verification');
           return false;
