@@ -342,6 +342,13 @@ describe('the cap of last resort', () => {
     checkSpans(utterances, [{ text }]);
   });
 
+  it('resumes the cap after each indivisible grapheme (#803)', () => {
+    const text = '👩‍🔬abc👩‍🔬def';
+    const utterances = segmentBlock(text, 'en', { ...options, maxLength: 2 });
+    expect(utterances.map(u => u.text)).toEqual(['👩‍🔬', 'ab', 'c', '👩‍🔬', 'de', 'f']);
+    checkSpans(utterances, [{ text }]);
+  });
+
   it('leaves a single cluster longer than the cap whole rather than splitting a character', () => {
     const text = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466}';
     expect(segmentBlock(text, 'en', { ...options, maxLength: 2 }).map((u) => u.text)).toEqual([text]);

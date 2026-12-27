@@ -194,6 +194,16 @@ describe('decimal points between Unicode digits (#797)', () => {
   });
 });
 
+it('keeps an oversized silent grapheme out of subsequent speech (#803)', () => {
+  const silent = '*' + '\u0301'.repeat(4096);
+  const word = '字'.repeat(4096);
+  const text = silent + word + '尾';
+  const utterances = segmentDocument([{ text }], 'zh');
+  expect(utterances.map(u => [u.speakable, u.text.length])).toEqual([[false, 4097], [true, 4096], [true, 1]]);
+  expect(utterances.map(u => u.spans[0].start)).toEqual([0, 4097, 8193]);
+  expect(download('zh', text)).toEqual([word, '尾']);
+});
+
 describe('source coordinates survive changed sentence boundaries', () => {
   it.each([
     ['th', '\u0e33'], // Thai sara am

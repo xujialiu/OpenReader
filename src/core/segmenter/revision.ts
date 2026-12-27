@@ -18,5 +18,6 @@
  * 12: keep English titles after quotes or dashes with the name (#662)
  * and verified PDF section numbers with their headings (#706).
  * 13: keep decimal points between Unicode digits inside the number (#797).
+ * 14: resume the length guard after an oversized grapheme (#803).
  */
-export const SEGMENTATION = 13;
+export const SEGMENTATION = 14;
