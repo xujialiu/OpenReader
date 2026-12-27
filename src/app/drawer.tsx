@@ -497,17 +497,23 @@ export function DrawerRow({ children, onPress, marked, level = 0, disabled, icon
     <>
       <View style={[styles.rowLine, disabled && styles.rowDisabled]}>
         {icon ? <View style={styles.rowIcon}><Icon name={icon} color={iconColour ?? INK.text} size={DRAWER.row.icon} /></View> : null}
-        <View style={styles.rowWords}>{children}</View>
+        <View style={styles.rowWords}>
+          {/* The inner row makes Yoga resolve the indent limit against the
+              space left after the controls, even in a narrow column (#872). */}
+          {level > 0 ? <View style={styles.nestedWords}>
+            <View style={{ width: level * DRAWER.row.indent, maxWidth: '50%' }} />
+            <View style={styles.rowWords}>{children}</View>
+          </View> : children}
+        </View>
         {accessory ? <View style={styles.rowAccessory}>{accessory}</View> : null}
       </View>
       <DrawerSeparator />
     </>
   );
-  const inset = { paddingLeft: DRAWER.row.textInset + level * DRAWER.row.indent };
   if (!onPress) {
     return (
       <View accessibilityRole={accessibilityRole} accessibilityLabel={accessibilityLabel} accessibilityState={accessibilityState}
-        style={[styles.row, inset, marked && { backgroundColor: colours.mark }]}>
+        style={[styles.row, marked && { backgroundColor: colours.mark }]}>
         {line}
       </View>
     );
@@ -519,7 +525,7 @@ export function DrawerRow({ children, onPress, marked, level = 0, disabled, icon
       accessibilityState={{ disabled: !!disabled, ...accessibilityState }}
       onPress={onPress}
       disabled={disabled}
-      style={({ pressed }) => [styles.row, inset, marked && { backgroundColor: colours.mark }, pressed && styles.pressed]}
+      style={({ pressed }) => [styles.row, marked && { backgroundColor: colours.mark }, pressed && styles.pressed]}
     >
       {line}
     </Pressable>
@@ -699,13 +705,14 @@ const styles = StyleSheet.create({
   },
   dimmed: { opacity: 0.5 },
   row: {
-    justifyContent: 'center', minHeight: DRAWER.row.rowHeight, paddingRight: DRAWER.row.inset,
+    justifyContent: 'center', minHeight: DRAWER.row.rowHeight, paddingLeft: DRAWER.row.textInset, paddingRight: DRAWER.row.inset,
     paddingVertical: DRAWER.row.padding,
   },
   rowLine: { alignItems: 'center', flexDirection: 'row', gap: DRAWER.row.gap },
   // The phone's disabled row: its words in the tertiary label, which is the label at 30 % (Files, notes 2026-10-10 13:42; #151).
   rowDisabled: { opacity: 0.3 },
   rowIcon: { marginVertical: -DRAWER.row.padding },
+  nestedWords: { flexDirection: 'row' },
   rowWords: { flex: 1 },
   // Over the row's padding, up to the row's edges, rather than growing it.
   rowAccessory: { alignItems: 'center', flexDirection: 'row', flexShrink: 1, gap: DRAWER.row.gap / 2, marginVertical: -DRAWER.row.padding },

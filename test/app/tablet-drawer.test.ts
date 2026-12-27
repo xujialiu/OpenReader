@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PhoneLandscape } from '../../src/app/reader-landscape';
 import { HighlightPage } from '../../src/app/highlight-section';
 import { DEFAULT_APPEARANCE } from '../../src/renderer/highlighter';
-import { Drawer } from '../../src/app/drawer';
+import { Drawer, DrawerRow } from '../../src/app/drawer';
 import { drawerDetentHeight } from '../../src/app/drawer-height';
 import { LookupDrawer } from '../../src/app/lookup-drawer';
 import { useLookup, type LookupHandle } from '../../src/app/use-lookup';
@@ -743,4 +743,34 @@ it.each(['Highlights', 'Download'])('keeps the %s actions and title inside a nar
   } finally {
     screen.fontScale = 1;
   }
+});
+
+it.each([
+  // Column width, nesting level, accessory width, expected room for words.
+  [220, 7, 56, 49.5], [220, 5, 88, 33.5], [375, 24, 0, 163],
+  [220, 1, 56, 83], [580, 7, 56, 347], [375, 0, 0, 326],
+])('keeps chapter words beside their controls at width %i, depth %i, controls %i (#872)', async (width, level, controls, expected) => {
+  const press = vi.fn();
+  const props = { level, onPress: press, accessibilityLabel: 'Chapter',
+    accessory: controls ? createElement('Controls', { style: { width: controls } }) : null,
+    children: createElement('Text', null, 'Chapter') };
+  await drawer({ children: createElement(DrawerRow, props) });
+  const row = view().root.find(node => String(node.type) === 'Pressable' && node.props.accessibilityLabel === 'Chapter');
+  const style = Object.assign({}, ...row.props.style({ pressed: false }));
+  const line = row.find(node => String(node.type) === 'View' && [node.props.style].flat().some(style => style?.flexDirection === 'row' && style.gap));
+  const gap = Object.assign({}, ...line.props.style).gap;
+  const available = width - style.paddingLeft - style.paddingRight - (controls ? controls + gap : 0);
+  const spacer = line.findAll(node => String(node.type) === 'View' && node.props.style?.maxWidth)[0];
+  if (level) {
+    // Yoga resolves a direct flex child's maximum against the full row
+    // during space allocation. Only the inner row knows the words' width.
+    expect(spacer?.parent?.props.style.flexDirection).toBe('row');
+    expect(spacer?.parent?.parent?.props.style.flex).toBe(1);
+  }
+  const indent = spacer?.props.style;
+  const offset = indent ? Math.min(indent.width, available * parseFloat(indent.maxWidth) / 100) : 0;
+  expect(available - offset).toBe(expected);
+  expect(row.find(node => String(node.type) === 'Text').props.children).toBe('Chapter');
+  await act(async () => row.props.onPress());
+  expect(press).toHaveBeenCalledOnce();
 });
