@@ -545,7 +545,7 @@ export function DrawerScroll({ children }: { children: ReactNode }) {
  * The phone undoes that hold while the drawer moves: with Shadow Slave's long
  * Chapter 139 among the rows measured, the row ended 14 to 27 pt too high
  * after a swipe up, or after opening. So until the owner touches the list, or
- * its rows change in number under it, the row is scrolled back to the top
+ * its length or marked chapter changes, the row is scrolled back to the top
  * whenever the list is laid out again.
  *
  * `renderItem` and `keyExtractor` are given each row's index in the whole of
@@ -571,16 +571,21 @@ export function DrawerList<T>({ data, openAt = null, ends = false, listRef, keyE
   const shown = useMemo(() => (from > 0 ? data.slice(from) : data), [data, from]);
   const flat = useRef<FlatList<T> | null>(null);
   const holding = useRef(openAt !== null && openAt > 0);
-  // How many rows there were when the rows above came back; another number means they are other rows.
-  const rows = useRef<number | null>(null);
+  const opening = useRef({ index: openAt, count: data.length });
   const frame = useRef<number | null>(null);
   useEffect(() => () => { if (frame.current !== null) cancelAnimationFrame(frame.current); }, []);
-  useEffect(() => { if (rows.current !== null && rows.current !== data.length) holding.current = false; }, [data.length]);
+  useLayoutEffect(() => {
+    if (opening.current.count !== data.length || opening.current.index !== openAt) holding.current = false;
+  }, [data.length, openAt]);
   const anchor = () => {
     if (!holding.current || from > 0 || openAt === null) return;
     if (frame.current !== null) cancelAnimationFrame(frame.current);
-    // A frame later, once the list has measured what changed.
-    frame.current = requestAnimationFrame(() => flat.current?.scrollToIndex({ index: openAt, animated: false }));
+    // A touch or a switch to Manage can retire the opening row before
+    // this frame. FlatList throws on a stale index before onScrollToIndexFailed.
+    frame.current = requestAnimationFrame(() => {
+      frame.current = null;
+      if (holding.current) flat.current?.scrollToIndex({ index: openAt, animated: false });
+    });
   };
   return (
     <FlatList
@@ -598,7 +603,7 @@ export function DrawerList<T>({ data, openAt = null, ends = false, listRef, keyE
       maintainVisibleContentPosition={openAt !== null && openAt > 0 ? { minIndexForVisible: 0 } : undefined}
       onContentSizeChange={(width, height) => {
         onContentSizeChange?.(width, height);
-        if (from > 0) { rows.current = data.length; setFrom(0); } else anchor();
+        if (from > 0) setFrom(0); else anchor();
       }}
       onLayout={(event) => { onLayout?.(event); anchor(); }}
       onScrollBeginDrag={(event) => { holding.current = false; onScrollBeginDrag?.(event); }}

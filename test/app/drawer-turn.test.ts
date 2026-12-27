@@ -2,7 +2,7 @@ import { createContext, createElement, useLayoutEffect } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { useDrawerTurn } from '../../src/app/drawer';
+import { DrawerList, useDrawerTurn } from '../../src/app/drawer';
 
 /**
  * `useDrawerTurn` over the real one-at-a-time queue (#117, ADR 0066), as the
@@ -34,7 +34,10 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 // The app has one queue of drawers, so each test unmounts its drawers, failed or not, and the next starts with nothing up.
 const mounted: ReactTestRenderer[] = [];
-afterEach(async () => { for (const one of mounted.splice(0)) await act(async () => one.unmount()); });
+afterEach(async () => {
+  for (const one of mounted.splice(0)) await act(async () => one.unmount());
+  vi.unstubAllGlobals();
+});
 
 function harness() {
   const state: Record<string, boolean> = {};
@@ -148,4 +151,36 @@ it('takes the swipe order: dismissed, then onClose, then another drawer asks', a
   await h.set('add', false);
   await h.set('actions', true);
   expect(h.presented('actions')).toBe(true);
+});
+
+it.each(['Manage', 'chapter change', 'touch', 'drag', 'unmount', 'unchanged'])('checks the pending opening scroll after %s (#839)', async change => {
+  let frame: FrameRequestCallback | undefined;
+  vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => { frame = run; return 1; });
+  vi.stubGlobal('cancelAnimationFrame', () => { frame = undefined; });
+  const scrollToIndex = vi.fn();
+  const list = (data: string[], openAt: number | null) => createElement(DrawerList<string>, {
+    data, openAt, keyExtractor: item => item, renderItem: () => null,
+  });
+  let tree!: ReactTestRenderer;
+  const chapters = ['One', 'Two', 'Three'];
+  await act(async () => {
+    tree = create(list(chapters, 2), { createNodeMock: () => ({ scrollToIndex }) });
+  });
+  mounted.push(tree);
+  const flat = () => tree.root.find(node => String(node.type) === 'FlatList').props;
+  expect(flat().data).toEqual(['Three']);
+  await act(async () => flat().onContentSizeChange(350, 52));
+  expect(flat().data).toEqual(chapters);
+  await act(async () => flat().onLayout({}));
+  expect(frame).toBeDefined();
+  await act(async () => {
+    if (change === 'Manage') tree.update(list(['One'], null));
+    if (change === 'chapter change') tree.update(list(chapters, 1));
+    if (change === 'touch') flat().onTouchStart({});
+    if (change === 'drag') flat().onScrollBeginDrag({});
+    if (change === 'unmount') tree.update(createElement('View'));
+  });
+  frame?.(16);
+  if (change === 'unchanged') expect(scrollToIndex).toHaveBeenCalledWith({ index: 2, animated: false });
+  else expect(scrollToIndex).not.toHaveBeenCalled();
 });
