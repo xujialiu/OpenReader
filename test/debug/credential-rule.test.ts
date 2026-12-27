@@ -203,6 +203,30 @@ describe('a request line', () => {
     expect(lines.join('\n')).not.toMatch(/SECRET|pw-in-url|SELECTED/);
   });
 
+  it('a failed system sink cannot turn a successful request into a rejection (#850)', async () => {
+    const file: string[] = [];
+    const log = createDebugLog({
+      files: { list: () => [], size: () => 0, append: (_name, text) => void file.push(text), remove() {} },
+      now: Date.now, systemLog() { throw new Error('sink unavailable'); },
+    });
+    setDebugLogWriter(log);
+    try {
+      const response = new Response('ok');
+      const transport = vi.fn<typeof fetch>(async () => response);
+      const request = loggedFetch('provider', 'fixture', transport);
+      await expect(request('https://example.invalid')).resolves.toBe(response);
+      log.flush();
+      expect(transport).toHaveBeenCalledOnce();
+      expect(file.join('')).toContain('GET https://example.invalid -> 200');
+    } finally { setDebugLogWriter(null); }
+  });
+
+  it('preserves the original fetch rejection when diagnostic properties throw (#850)', async () => {
+    const problem = Object.defineProperty(new Error('network'), 'kind', { get() { throw new Error('getter'); } });
+    const request = loggedFetch('provider', 'fixture', async () => { throw problem; });
+    await expect(request('https://example.invalid')).rejects.toBe(problem);
+  });
+
   it('reads nothing of a request but its address and method', () => {
     const code = readFileSync(new URL('../../src/debug/requests.ts', import.meta.url), 'utf8').replace(/\/\*\*[\s\S]*?\*\//g, '');
     expect(code).not.toMatch(/\.headers|\.body|\binit\?\.(?!method)/);

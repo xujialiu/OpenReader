@@ -220,6 +220,21 @@ describe('batching: never one file write per line', () => {
     expect(lines.at(-1)).toContain('[app] 7 lines were dropped');
   });
 
+  it('filters, flattens and bounds the public report of an append failure (#850)', () => {
+    const disk = folder();
+    const systemLog = vi.fn();
+    const log = createDebugLog({
+      files: { ...disk.files, append() { throw new Error('Authorization: Bearer synthetic-token\n' + 'x'.repeat(3000)); } },
+      now: () => AT, systemLog,
+    });
+    log.write('hx', 'example');
+    log.flush();
+    const report = systemLog.mock.lastCall![0] as string;
+    expect(report).not.toMatch(/synthetic-token|\n/);
+    expect(report).toContain('Authorization: [credential] ⏎ ');
+    expect(report.length).toBeLessThanOrEqual('[app] '.length + LINE_CHARS);
+  });
+
   it('says in the system log when a batch could not be written, and writes the next', () => {
     const disk = folder();
     const systemLog = vi.fn();

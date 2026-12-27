@@ -154,19 +154,21 @@ export function shortId(id: string): string {
 
 /** What a thrown value says, with its name and a SynthesisError's kind. */
 export function describeProblem(problem: unknown): string {
-  if (problem instanceof Error) {
-    const kind = (problem as { kind?: unknown }).kind;
-    return `${problem.name}${typeof kind === 'string' ? `(${kind})` : ''}: ${problem.message}`;
-  }
+  try {
+    if (problem instanceof Error) {
+      const kind = (problem as { kind?: unknown }).kind;
+      return `${problem.name}${typeof kind === 'string' ? `(${kind})` : ''}: ${problem.message}`;
+    }
+  } catch { /* A throwing getter must not replace the original rejection. */ }
   return describeValue(problem);
 }
 
 /** One argument of `console.warn`/`console.error`, or a rejection, as text: an Error with its stack, anything else as JSON where it can be. */
 export function describeValue(value: unknown): string {
-  if (typeof value === 'string') return value;
-  if (value instanceof Error) return value.stack ? `${value.name}: ${value.message} ${value.stack}` : `${value.name}: ${value.message}`;
-  if (value === undefined || typeof value === 'function' || typeof value === 'symbol') return String(value);
   try {
+    if (typeof value === 'string') return value;
+    if (value instanceof Error) return value.stack ? `${value.name}: ${value.message} ${value.stack}` : `${value.name}: ${value.message}`;
+    if (value === undefined || typeof value === 'function' || typeof value === 'symbol') return String(value);
     const seen = new WeakSet<object>();
     const json = JSON.stringify(value, (_key, inner: unknown) => {
       if (typeof inner === 'object' && inner !== null) {
@@ -177,8 +179,19 @@ export function describeValue(value: unknown): string {
     });
     return json ?? String(value);
   } catch {
-    return String(value);
+    try { return String(value); } catch { return '[unprintable]'; }
   }
+}
+
+/** Apply the same public-output rules even when the file itself failed.
+ * A failing system sink must not block the local file or the operation being logged. */
+export function writeSystemLine(
+  sink: DebugLogDeps['systemLog'], category: DebugCategory, message: string, ...fields: LogField[]
+): string {
+  const text = shorten(formatLogMessage(message, ...fields).replace(/\r\n|\r|\n/g, ' ⏎ '), LINE_CHARS);
+  const line = `[${category}] ${text}`;
+  try { sink?.(line); } catch { /* Never report a logging failure through console. */ }
+  return line;
 }
 
 /** The small file beside the log that remembers which `APP_VERSION` wrote it (#305). */
@@ -284,20 +297,19 @@ export function createDebugLog(deps: DebugLogDeps): DebugLogWriter {
     } catch (problem) {
       // Never `console`, which is itself written here. The unwritten lines are lost; the next flush reads the file size again.
       current = null;
-      deps.systemLog?.(`[app] the Debug Log could not be written: ${describeProblem(problem)}`);
+      writeSystemLine(deps.systemLog, 'app', `the Debug Log could not be written: ${describeProblem(problem)}`);
     }
   }
 
   function write(category: DebugCategory, message: string, ...fields: LogField[]) {
-    const text = shorten(formatLogMessage(message, ...fields).replace(/\r\n|\r|\n/g, ' ⏎ '), LINE_CHARS);
-    deps.systemLog?.(`[${category}] ${text}`);
+    const line = writeSystemLine(deps.systemLog, category, message, ...fields);
     // Save and Copy must keep the note itself even when the batch it flushes is already full.
     if (category === 'debug-note' && waiting.length >= BUFFERED_LINES) flush();
     if (waiting.length >= BUFFERED_LINES) {
       dropped += 1;
       return;
     }
-    waiting.push(`${localStamp(deps.now())} [${category}] ${text}`);
+    waiting.push(`${localStamp(deps.now())} ${line}`);
     if (timer === null) timer = setTimeout(flush, FLUSH_MS);
   }
 
