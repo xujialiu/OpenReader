@@ -174,21 +174,31 @@ def running_mac_app():
     return int(capture(["osascript", "-l", "JavaScript", "-e", js])) > 0
 
 
-def replacement_plan(source, target, trash):
+def target_identity(target):
+    try:
+        info = target.lstat()
+    except FileNotFoundError:
+        return None
+    return f"{info.st_dev}:{info.st_ino}"
+
+
+def replacement_plan(source, target, trash, checked_target):
     """Quote every path; stage+verify before touching the old application package."""
     def q(path):
         return shlex.quote(str(path))
 
     stage = target.parent / (".OpenReader-install-" + uuid.uuid4().hex + ".app")
-    old = target.exists()
     commands = ["set -eu", f"test ! -e {q(stage)}", f"test ! -e {q(trash)}",
                 f"ditto {q(source)} {q(stage)}",
                 f"codesign --verify --deep --strict {q(stage / 'Wrapper/OpenReader.app')}"]
-    if old:
+    # Authorization and staging can take time. Keep the original permission
+    # decision and check its target again immediately before the move.
+    if checked_target is not None:
+        commands.append(f"""test "$(/usr/bin/stat -f '%d:%i' {q(target)})" = {q(checked_target)}""")
         commands.append(f"mv {q(target)} {q(trash)}")
         commands.append(f"if ! mv {q(stage)} {q(target)}; then mv {q(trash)} {q(target)}; exit 1; fi")
     else:
-        commands.append(f"test ! -e {q(target)} && mv {q(stage)} {q(target)}")
+        commands.append(f"test ! -e {q(target)} && test ! -L {q(target)} && mv {q(stage)} {q(target)}")
     return "\n".join(commands)
 
 
@@ -201,7 +211,8 @@ def install(args):
         raise ValueError("Install the wrapper produced by build, not its raw inner iOS app.")
     if running_mac_app():
         raise ValueError("Quit OpenReader on the Mac first; the installer never kills a Reading.")
-    if TARGET.exists():
+    checked_target = target_identity(TARGET)
+    if checked_target is not None:
         if not args.replace or not (args.backup_dir or args.no_backup):
             raise ValueError("Replacement requires --replace and an explicit --backup-dir or --no-backup decision.")
         old = plistlib.loads((app_bundle(TARGET) / "Info.plist").read_bytes())
@@ -225,7 +236,9 @@ def install(args):
             run(["ditto", container, backup / "container"])
         (backup / "README.txt").write_text("OpenReader app-container copy only. Keychain is NOT included. Quit the app before restoring.\n")
     trash = Path.home() / ".Trash" / ("OpenReader-replaced-" + uuid.uuid4().hex + ".app")
-    command = replacement_plan(source, TARGET, trash)
+    if target_identity(TARGET) != checked_target:
+        raise ValueError("Installation target changed. Check the installed package before retrying.")
+    command = replacement_plan(source, TARGET, trash, checked_target)
     # Use macOS's normal authorization dialog. Never request passwords in chat,
     # remove quarantine attributes, alter Gatekeeper, or re-sign ad hoc.
     apple_script = "on run argv\n do shell script (item 1 of argv) with administrator privileges\nend run"
