@@ -45,6 +45,17 @@ function hasFallbackContent(page: ReturnType<typeof sectionDom>) {
   });
 }
 
+function contentsLabel(el: Element) {
+  function text(node: Element['children'][number]): string {
+    if (node.type === 'text') return node.data;
+    if (node.type !== 'tag') return '';
+    if (node.name === 'br') return ' ';
+    if (node.name === 'img') return node.attribs.alt ?? node.attribs.title ?? '';
+    return node.children.map(text).join('');
+  }
+  return text(el).replace(/\s+/g, ' ').trim();
+}
+
 function navigation(items: Contents[], resolve: (key: string) => string | undefined): string {
   return '<ol>' + items.map(item => {
     const href = resolve(item.href);
@@ -160,7 +171,7 @@ export async function generateKindleEpub(bytes: Uint8Array, fallbackTitle: strin
       // A guide may start inside the first link, after unrelated links on the same page (#512).
       const start = decode(page.raw.slice(0, location.offset)).length;
       contents = page.elements.filter(el => el.name === 'a' && el.attribs.filepos && el.endIndex! >= start)
-        .map(el => ({ title: DomUtils.textContent(el).trim(), href: sourceLink(el) })).filter(item => item.title);
+        .map(el => ({ title: contentsLabel(el), href: sourceLink(el) })).filter(item => item.title);
     }
   }
   const targets = pages.map((): Target[] => []);
@@ -184,7 +195,7 @@ export async function generateKindleEpub(bytes: Uint8Array, fallbackTitle: strin
   for (const [i, page] of pages.entries()) {
     for (const el of page.elements) await prepareElement(el, resources, resolve);
     const heading = page.elements.find(el => /^h[1-6]$/.test(el.name));
-    const label = (heading && DomUtils.textContent(heading).trim()) || title;
+    const label = (heading && contentsLabel(heading)) || title;
     const styles = page.head ? DomUtils.findAll(el => el.name === 'style' || (el.name === 'link' && el.attribs.rel === 'stylesheet'), page.head.children) : [];
     const head = await resources.replace(styles.map(serialize).join(''));
     const props = ['svg', 'math'].filter(tag => page.elements.some(el => el.name === tag)).map(tag => tag === 'math' ? 'mathml' : tag);

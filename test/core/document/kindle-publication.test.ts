@@ -90,6 +90,30 @@ it.each(['<mbp:pagebreak/>', '<mbp:pagebreak></mbp:pagebreak>', '<pagebreak/>'])
     }
   });
 
+it('keeps image labels and line breaks in MOBI guide titles and their original targets (#809)', async () => {
+  const head = '<html><head><guide><reference type="toc" filepos="0000000000"/></guide></head><body>';
+  const links = '<a filepos="1111111111"><img alt="One &amp; only"/></a>' +
+    '<a filepos="2222222222">Chap<b>ter<br/>Two</b> <img alt="2"/></a>' +
+    '<a filepos="2222222222"><img alt="" title="Decoration"/></a>';
+  const first = '<mbp:pagebreak/><p>First</p>', second = '<mbp:pagebreak/><p>Second</p>';
+  const at = (prefix: string) => String(Buffer.byteLength(prefix)).padStart(10, '0');
+  const html = head.replace('0000000000', at(head)) +
+    links.replace('1111111111', at(head + links)).replace('2222222222', at(head + links + first)) +
+    first + second + '</body></html>';
+  const bytes = await generateKindleEpub(plainMobi(html), 'Notes', 'id');
+  const { chapters, sections } = readDocumentNavigation(bytesAsArchive(bytes));
+  expect(chapters.map(c => [c.title, c.section])).toEqual([['One & only', 1], ['Chapter Two 2', 2]]);
+  const files = unzipSync(bytes);
+  expect(chapters.map(c => new DOMParser().parseFromString(strFromU8(files[sections[c.section!]!.path]), 'application/xml')
+    .getElementById(c.fragment)?.textContent)).toEqual(['First', 'Second']);
+});
+
+it('keeps image alternatives and line breaks in a fallback Kindle heading (#809)', async () => {
+  const source = plainMobi('<h1>Chapter <img alt="1"/><br/>North</h1><p>Text.</p>');
+  const bytes = await generateKindleEpub(source, 'Notes', 'id');
+  expect(readDocumentNavigation(bytesAsArchive(bytes)).chapters[0].title).toBe('Chapter 1 North');
+});
+
 it.each(['<a filepos="2222222222"', 'Chapter One'])(
   'excludes earlier note links when the MOBI guide points at %s in Contents (#512)', async start => {
     const html = '<html><head><guide><reference type="toc" filepos="0000000000"/></guide></head><body>' +
