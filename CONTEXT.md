@@ -135,19 +135,19 @@ without a network connection.
 _Avoid_: downloaded book, audiobook export, document download
 
 **Download**:
-The preparation of one Document's Offline Narration in one Voice and, for Fish
-Audio, one Model, in the Document's order. The owner chooses chapters, or
-pages for a PDF without usable Contents. Each selected part is waiting its
-turn, being written, paused, failed or saved.
+The preparation of one Document's Offline Narration in the Document's order.
+Each Download belongs to one Voice and, for Fish Audio and OpenRouter, one
+Model. The owner chooses chapters, or pages for a PDF without usable Contents.
+Each selected part is waiting its turn, being written, paused, failed or saved.
 _Avoid_: task, job, queue
 
 **Downloaded**:
 Said of a selected chapter or page with complete Offline Narration in one
-Voice and, for Fish Audio, one Model. Every Utterance has a saved Clip for
-the Speech Text the owner's settings produce. A change to sentence boundaries
-leaves the part Downloaded until Recheck confirms or removes that status.
+Voice and, for Fish Audio and OpenRouter, one Model. Every Utterance has a
+saved Clip for the Speech Text the owner's settings produce. A change to sentence
+boundaries leaves the part Downloaded until Recheck confirms or removes that status.
 An empty, incomplete or deleted part never counts, even when another part
-keeps a shared Clip. Each Voice and Fish Audio Model counts separately.
+keeps a shared Clip.
 _Avoid_: offline, saved, cached, available offline
 
 **Recheck**:
