@@ -2194,7 +2194,12 @@ export function useReading(
    * your place without you asking" out of the player; this was it, arriving from
    * underneath.
    */
-  const identity = `${engineIdentity(settings)}@${writtenAt}`;
+  // A saved OpenRouter Reading can be playing while its disabled Provider
+  // is set up. Its engine has no credential and must stay local until Pause.
+  const savedIdentity = useMemo(() => settings.provider === 'openrouter'
+    ? engineIdentity({ ...settings, enabledProviders: [] }) : null, [settings]);
+  const identity = savedIdentity && !settings.enabledProviders.includes('openrouter')
+    ? savedIdentity : `${engineIdentity(settings)}@${writtenAt}`;
   const disposeEngine = useCallback(() => {
       engineGeneration.current += 1;
       switchRequest.current += 1;
@@ -2243,13 +2248,16 @@ export function useReading(
   // active one. Retract even a queued replacement before it lands (#785).
   useLayoutEffect(() => {
     const choice = pendingChoice.current;
-    if (!choice || previousIdentity.current !== identity) return;
+    if (!choice || (previousIdentity.current !== identity && previousIdentity.current !== savedIdentity)) return;
     const next = selectVoice(settings, choice.provider, choice.voice, choice.fishModel);
     if (engineIdentity(next) !== choice.cacheIdentity) cancelVoiceChoice();
-  }, [identity, settings, cancelVoiceChoice]);
+  }, [identity, savedIdentity, settings, cancelVoiceChoice]);
 
   useEffect(() => {
     if (previousIdentity.current === identity) return;
+    // Enable takes effect for the next Play. A different pair or Speech
+    // Text still replaces the engine through the normal path.
+    if (status.playing && previousIdentity.current === savedIdentity) return;
     previousIdentity.current = identity;
     if (retainedIdentity.current === engineIdentity(settings)) {
       retainedIdentity.current = null;
@@ -2257,7 +2265,7 @@ export function useReading(
     }
     retainedIdentity.current = null;
     disposeEngine();
-  }, [identity, settings, disposeEngine]);
+  }, [identity, savedIdentity, status.playing, settings, disposeEngine]);
   /**
    * Take a late adoption before either stop or unmount writes back (#249).
    * It is already in the Library. Retire the old phone writeback synchronously;

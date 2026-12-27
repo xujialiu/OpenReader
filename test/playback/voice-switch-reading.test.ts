@@ -18,6 +18,7 @@ const page = vi.hoisted(() => ({
 }));
 const audio = vi.hoisted(() => ({
   source: null as BufferSource | null,
+  saved: false,
   gate: null as Promise<void> | null,
   frames: new Map<string, number>(),
   requests: [] as { voice: string; text: string }[],
@@ -69,7 +70,7 @@ vi.mock('../../src/renderer', async () => ({
 }));
 vi.mock('../../src/offline/runtime', () => ({
   inventoryReady: () => true,
-  hasSavedVoice: () => false,
+  hasSavedVoice: () => audio.saved,
   offlineProvider: (_document: string, current: AppSettings) => ({
     id: current.provider, capabilities: { wordTimestamps: false },
     ensureConsent: current.provider === 'compatible' || current.provider === 'openrouter' ? async () => { await audio.gate; } : undefined,
@@ -183,6 +184,43 @@ it.each(['ready', 'refused', 'paused', 'cancelled', 'queued then cancelled', 'sa
   } finally {
     wait.resolve();
     audio.gate = null;
+    await act(async () => tree.unmount());
+  }
+});
+
+it('keeps saved OpenRouter audio playing through key setup and Enable, using fresh settings on the next Play (#899)', async () => {
+  const offline: AppSettings = { ...settings, provider: 'openrouter', voice: freeVoice, enabledProviders: [],
+    openrouter: { activeModel: freeModel, model: paidModel, sources: {} } };
+  let reading!: Reading;
+  function Reader({ current, writtenAt }: { current: AppSettings; writtenAt: number }) {
+    reading = useReading(current, { hasKey: !!writtenAt, writtenAt }, null, 'sha256:' + 'b'.repeat(64));
+    return null;
+  }
+  let tree!: ReactTestRenderer;
+  audio.saved = true;
+  audio.requests.length = 0;
+  try {
+    await act(async () => { tree = create(createElement(Reader, { current: offline, writtenAt: 0 })); });
+    await act(async () => {
+      page.report!([{ ...sections[0]!, text: 'Opening. Ending.' }], { index: 0, href: 's0.xhtml', spine: 1 });
+    });
+    await act(async () => reading.play());
+    const source = audio.source!;
+    const queue = [...source.queue];
+    audio.requests.length = 0;
+    await act(async () => tree.update(createElement(Reader, { current: offline, writtenAt: 1 })));
+    expect(reading.status.playing).toBe(true);
+    await act(async () => tree.update(createElement(Reader, { current: { ...offline, enabledProviders: ['openrouter'] }, writtenAt: 1 })));
+    expect(reading.status.playing).toBe(true);
+    expect(audio.source).toBe(source);
+    expect(source.queue).toEqual(queue);
+    expect(audio.requests).toEqual([]);
+    await act(async () => reading.pause());
+    await act(async () => reading.play());
+    expect(audio.source).not.toBe(source);
+    expect(reading.status.playing).toBe(true);
+  } finally {
+    audio.saved = false;
     await act(async () => tree.unmount());
   }
 });
