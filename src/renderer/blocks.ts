@@ -57,7 +57,10 @@ export function withSection(index: BlockIndex, message: BlocksMessage): BlockInd
   if (sections.size === 1 && Object.isFrozen(message.blocks)) return { sections, blocks: message.blocks };
   const order = [...sections.keys()].sort((a, b) => a - b);
   const blocks: ReportedBlock[] = [];
-  for (const section of order) blocks.push(...sections.get(section)!);
+  // A long chapter can exceed the engine's argument limit for push(...blocks) (#852).
+  for (const section of order) {
+    for (const block of sections.get(section)!) blocks.push(block);
+  }
   return { sections, blocks };
 }
 

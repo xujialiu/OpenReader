@@ -169,6 +169,8 @@ export type CharactersBySize = readonly (readonly [px: number, characters: numbe
  */
 export interface DocumentMessage {
   type: typeof DOCUMENT_MESSAGE;
+  /** The EPUB package declaration, empty when unspecified. PDF reports omit it. */
+  language?: string;
   /** How many spine items the document has. */
   spine: number;
   /**
@@ -770,7 +772,8 @@ export function readWebViewMessage(event: unknown): WebViewMessage | null {
         ? (event as unknown as BlocksMessage)
         : null;
     case DOCUMENT_MESSAGE:
-      return isIndex(event.spine) && Array.isArray(event.hrefs) && event.hrefs.every((href) => typeof href === 'string')
+      return isIndex(event.spine) && Array.isArray(event.hrefs) && event.hrefs.every((href) => typeof href === 'string') &&
+        (event.language === undefined || typeof event.language === 'string')
         ? (event as unknown as DocumentMessage)
         : null;
     case FOLLOWING_STATE_MESSAGE:

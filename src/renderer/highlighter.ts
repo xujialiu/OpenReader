@@ -122,6 +122,9 @@ export const WORD_HIGHLIGHT = 'openreader-word';
 /** The name the program installs itself under. Both halves have to agree on it, so it is written once. */
 export const HIGHLIGHTER = '__openReaderHighlighter';
 
+/** epub.js splits a CFI at these characters even inside a literal element ID (#607). */
+export const CFI_DELIMITER = /[!,:/]/;
+
 /**
  * Which walk the program's `walk()` is: what turns a rendered section into
  * Blocks, and so into the sentences a Reading speaks and a Download saves.
@@ -138,8 +141,9 @@ export const HIGHLIGHTER = '__openReaderHighlighter';
  * 5 recognizes Blocks and Contents anchors inside headings (#262, #275).
  * 6 omits hidden line breaks from the text (#473).
  * 7 reports the end of a floated paragraph initial (#484).
+ * 8 preserves text that shares the Reader stylesheet ID (#870).
  */
-export const BLOCK_WALK = 7;
+export const BLOCK_WALK = 8;
 
 /**
  * The fonts **Appearance** offers, as the owner reads them and as CSS names
@@ -665,6 +669,10 @@ ${constants}
     return true;
   }
 
+  // The package is ready even when the library is still loading the Cover
+  // before it sends metadata. Use the same declaration in both Readers (#875).
+  var declaredLanguage = String(book.package && book.package.metadata && book.package.metadata.language || '').trim();
+
   /* Block id -> { text, cfi, section }. **What survives a render, and nothing
      else.**
 
@@ -879,12 +887,11 @@ ${constants}
       }) };
   }
 
-  // epub.js splits the range on commas and slashes even inside an ID.
   // Resolve the numeric path, then require the same ID at the recovered
   // endpoints before accepting the text, which may occur twice (#607).
   function selectionPath(cfi) {
     return cfi.replace(${HIGHLIGHT_CFI_ASSERTION}, function (assertion) {
-      return /[,/]/.test(assertion) ? '' : assertion;
+      return ${CFI_DELIMITER}.test(assertion) ? '' : assertion;
     });
   }
   function selectionRange(contents, cfi) {
@@ -1854,7 +1861,7 @@ ${constants}
             points.push({id:entry.id, title:entry.title, depth:entry.depth, parent:entry.parent, block:at});
       });
       post({type:'openreader:offline-section', token:token, index:index, total:book.spine.length,
-        language:String(book.package.metadata.language || '').trim() || 'en', points:points,
+        language:declaredLanguage || 'en', points:points,
         blocks:found.map(function(b) { return {text:b.text, role:roleOf(b.element), section:section.href, item:itemOf(b), lineBreaks:b.lineBreaks, dropCapEnd:b.dropCapEnd}; })});
     } catch (error) { post({type:'openreader:offline-error', token:token, detail:String(error)}); }
   };
@@ -1924,6 +1931,9 @@ ${constants}
 
 ${FONT_INHERITANCE_SOURCE}
 ${PARAGRAPH_SPACING_SOURCE}
+  // The Document can already own STYLE_ID, even on a paragraph (#870).
+  // Only write CSS to a stylesheet created by this program.
+  var readerStyles = new WeakMap();
   function ensureStyle(doc) {
     /* One element per document: the ::highlight() rules and the owner's
        Appearance are the same stylesheet because they have to live in the
@@ -1931,12 +1941,13 @@ ${PARAGRAPH_SPACING_SOURCE}
        constant any more — Appearance changes while the book is open — so this
        both creates and updates. Measure original alignment before creating it
        and original leading before applying the chosen spacing. */
-    var style = doc.getElementById(STYLE_ID);
+    var style = readerStyles.get(doc);
     if (!style) {
       markOwnAlignment(doc);
       style = doc.createElement('style');
-      style.id = STYLE_ID;
+      if (!doc.getElementById(STYLE_ID)) style.id = STYLE_ID;
       (doc.head || doc.documentElement).appendChild(style);
+      readerStyles.set(doc, style);
     }
     /* Three strings and still one element: SELECTABLE and the owner's Highlight
        Colours, the theme's page, and the owner's Appearance, which declares
@@ -2188,12 +2199,13 @@ ${PARAGRAPH_SPACING_SOURCE}
       var images = picture.querySelectorAll('image');
       if (images.length === 1 && !picture.querySelector('path, text, rect, circle, ellipse, polygon, polyline, line, use')) {
         var raster = images[0].href.baseVal;
-        // Unwrapping a rotated or mirrored image loses the orientation of the
-        // figure. An embedded raster can travel with its SVG transforms (#562).
-        var keepTransform = raster.toLowerCase().startsWith('data:image/') &&
-          (picture.hasAttribute('transform') || /transform/i.test(picture.getAttribute('style') || '') ||
-           picture.querySelector('[transform], [style*="transform" i]'));
-        if (!keepTransform) src = new URL(raster, picture.baseURI).href;
+        // The wrapper can rotate a single image or change its colours, even
+        // through a stylesheet. Keep those effects with embedded rasters (#562, #620).
+        var keepWrapper = raster.toLowerCase().startsWith('data:image/') &&
+          (picture.hasAttribute('transform') || picture.hasAttribute('filter') ||
+           /transform|filter/i.test(picture.getAttribute('style') || '') ||
+           picture.querySelector('style, [transform], [filter], [style*="transform" i], [style*="filter" i]'));
+        if (!keepWrapper) src = new URL(raster, picture.baseURI).href;
       }
       if (!src) {
         // A serialized SVG has no access to other files in the publication.
@@ -4308,6 +4320,7 @@ ${EPUB_GUARDS_SOURCE}
      NCX navigation still arrives as raw hrefs. A spine item that will not resolve contributes the
      empty string, which that lookup ignores, rather than shortening the array and
      shifting every index after it. */
+  var missingFiles = [];
   function spineHrefs() {
     var hrefs = [];
     for (var i = 0; i < book.spine.length; i++) {
@@ -4318,6 +4331,7 @@ ${EPUB_GUARDS_SOURCE}
         item = null;
       }
       hrefs.push(item && item.href ? item.href : '');
+      if (item && !item.href && item.linear === false) missingFiles.push(i);
     }
     return hrefs;
   }
@@ -4326,7 +4340,13 @@ ${EPUB_GUARDS_SOURCE}
      never has to act on a section without knowing whether another follows it.
      The spine's length is set by the unpack that a rendition cannot exist
      without, so by here it is a number. */
-  post({ type: DOCUMENT, spine: book.spine.length, hrefs: spineHrefs() });
+  post({ type: DOCUMENT, spine: book.spine.length, hrefs: spineHrefs(), language: declaredLanguage });
+  // epub.js skips slots without files (#234). Reading and Skip need their
+  // empty reports to cross them without requesting an impossible load (#858).
+  missingFiles.forEach(function (index) {
+    bySection.set(index, []);
+    post({ type: BLOCKS, sectionIndex: index, section: '', blocks: [], sizes: null });
+  });
   /* Installed from the library's onReady, which fires after rendition.display()
      resolved — so the first section has already been through epub.js's hook
      chain, before the hook above was registered. */

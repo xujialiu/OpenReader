@@ -3,7 +3,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { segmentDocument } from '../../src/app/segment';
-import { BLOCKS_MESSAGE, DOCUMENT_MESSAGE, FOLLOWING_STATE_MESSAGE, SELECTION_MESSAGE, type ReportedBlock } from '../../src/renderer/messages';
+import { BLOCKS_MESSAGE, DOCUMENT_MESSAGE, FOLLOWING_STATE_MESSAGE, SELECTION_MESSAGE, TEXT_ERROR_MESSAGE, type ReportedBlock } from '../../src/renderer/messages';
 import { useReaderBridge, type ReaderBridge } from '../../src/renderer/reader-bridge';
 import { standInPage } from './stand-in-page';
 
@@ -58,10 +58,10 @@ let bridge: ReaderBridge;
 let renderer: ReactTestRenderer | null = null;
 
 /** The real bridge, mounted in a component that renders nothing; `bridge` is what it returned last. */
-function mount() {
+function mount(onTextError?: (section: number, detail: string) => void) {
   let latest: ReaderBridge | null = null;
   function Probe() {
-    latest = useReaderBridge({});
+    latest = useReaderBridge({ onTextError });
     return null;
   }
   act(() => {
@@ -149,6 +149,147 @@ describe('selection delivery across a close, a hidden Reader or a replacement pa
     deliver(release);
     deliver(settled);
     expect(selected.mock.calls.map(([m]) => m)).toEqual([again, settled]);
+  });
+});
+
+describe('a Contents start across a page restart (#880)', () => {
+  const document = { type: DOCUMENT_MESSAGE, spine: 3, hrefs: ['s0.xhtml', 's1.xhtml', 's2.xhtml'] };
+  function start() {
+    mount();
+    bridge.readerProps.onWebViewMessage(document);
+    report(FIRST);
+    bridge.setUtterances(segmentDocument(FIRST, 'en'), FIRST);
+  }
+
+  it.each(['before', 'during'])('keeps a heading requested %s replacement until its own section reports', when => {
+    start();
+    if (when === 'before') bridge.goToSection(2, 'heading');
+    bridge.restart();
+    page.displayed.length = 0;
+    if (when === 'during') bridge.goToSection(2, 'heading');
+    expect.soft(page.displayed).toEqual([]);
+    page.displayed.length = 0;
+    bridge.readerProps.onWebViewMessage(document);
+    report(FIRST);
+    report(SECOND);
+    bridge.readerProps.onWebViewMessage(document);
+    expect(page.displayed).toEqual(['s2.xhtml#heading']);
+    bridge.restart();
+    bridge.readerProps.onWebViewMessage(document);
+    report(THIRD);
+    bridge.restart();
+    bridge.readerProps.onWebViewMessage(document);
+    expect(page.displayed).toEqual(['s2.xhtml#heading', 's2.xhtml#heading']);
+  });
+
+  it('does not display the chapter again when the Reading shows its sentence from onBlocks', () => {
+    function Probe() {
+      bridge = useReaderBridge({
+        onBlocks(blocks) {
+          bridge.setUtterances(segmentDocument(blocks, 'en'), blocks);
+          bridge.show(0);
+        },
+      });
+      return null;
+    }
+    act(() => { renderer = create(createElement(Probe)); });
+    bridge.readerProps.onWebViewMessage(document);
+    bridge.goToSection(2, 'heading');
+    bridge.restart();
+    page.displayed.length = 0;
+    bridge.readerProps.onWebViewMessage(document);
+    report(THIRD);
+    expect(page.displayed).toEqual(['s2.xhtml#heading']);
+    expect(kinds().filter(kind => kind === 'speak')).toHaveLength(1);
+  });
+
+  it('keeps only the last start and does not reveal a previous row over it', () => {
+    start();
+    bridge.show(0);
+    bridge.goToSection(1);
+    bridge.restart();
+    page.sent.length = 0;
+    page.displayed.length = 0;
+    bridge.goToSection(2);
+    bridge.goToSection(1, 'latest');
+    bridge.readerProps.onWebViewMessage(document);
+    report(FIRST);
+    expect(page.displayed).toEqual(['s1.xhtml#latest']);
+    expect(kinds()).not.toContain('speak');
+  });
+
+  it.each(['start', 'sentence', 'browse'])('forgets a pending chapter after a newer %s choice', action => {
+    start();
+    bridge.goToSection(2);
+    if (action === 'start') bridge.goToSection(0);
+    if (action === 'sentence') bridge.show(0);
+    if (action === 'browse') bridge.browse(1);
+    bridge.restart();
+    page.displayed.length = 0;
+    bridge.readerProps.onWebViewMessage(document);
+    report(FIRST);
+    expect(page.displayed).toEqual([]);
+  });
+});
+
+describe('missing text across a page restart (#845)', () => {
+  const document = { type: DOCUMENT_MESSAGE, spine: 3, hrefs: ['s0.xhtml', 's1.xhtml', 's2.xhtml'] };
+  const requests = () => page.sent.filter(m => m.kind === 'prepare').map(m => m.section);
+  afterEach(() => { vi.useRealTimers(); });
+
+  it.each(['before', 'during'])('delivers a request made %s replacement once per new page until the section reports', when => {
+    vi.useFakeTimers();
+    const failed = vi.fn();
+    mount(failed);
+    const deliver = bridge.readerProps.onWebViewMessage;
+    deliver(document);
+    report(SECOND);
+    if (when === 'before') bridge.prepareSection(0);
+    bridge.restart();
+    page.sent.length = 0;
+    bridge.prepareSection(0);
+    expect.soft(requests()).toEqual([]);
+    page.sent.length = 0;
+    deliver(document);
+    deliver(document);
+    bridge.prepareSection(0);
+    expect(requests()).toEqual([0]);
+    bridge.restart();
+    deliver(document);
+    expect(requests()).toEqual([0, 0]);
+    report(FIRST);
+    bridge.restart();
+    deliver(document);
+    expect(requests()).toEqual([0, 0]);
+    expect(page.displayed).toEqual([]);
+    vi.advanceTimersByTime(15_000);
+    expect(failed).not.toHaveBeenCalled();
+  });
+
+  it('keeps the deadline and retires failed, expired or unmounted requests', () => {
+    vi.useFakeTimers();
+    const failed = vi.fn();
+    mount(failed);
+    const deliver = bridge.readerProps.onWebViewMessage;
+    deliver(document);
+    bridge.prepareSection(0);
+    bridge.prepareSection(2);
+    deliver({ type: TEXT_ERROR_MESSAGE, sectionIndex: 2, detail: 'Unavailable' });
+    vi.advanceTimersByTime(14_999);
+    bridge.restart();
+    page.sent.length = 0;
+    deliver(document);
+    expect(requests()).toEqual([0]);
+    bridge.restart();
+    vi.advanceTimersByTime(1);
+    deliver(document);
+    expect(requests()).toEqual([0]);
+    expect(failed.mock.calls.map(([index]) => index)).toEqual([2, 0]);
+    bridge.prepareSection(0);
+    act(() => renderer!.unmount());
+    renderer = null;
+    vi.advanceTimersByTime(15_000);
+    expect(failed).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -367,8 +508,8 @@ describe('a new page after the web content process ended (#120)', () => {
   });
 });
 
-it('browses to a Saved Highlight whose ID contains CFI delimiters (#607)', () => {
+it.each([['part/1,2', ''], ['part:1', '/2'], ['part!1', '/2']])('browses to a Saved Highlight under ID %s (#607)', (id, child) => {
   opened();
-  bridge.browse(1, '', 'epubcfi(/6/4[chapter]!/4/2[part/1,2],/1:10,/1:14)');
-  expect(page.displayed.at(-1)).toBe('epubcfi(/6/4[chapter]!/4/2,/1:10,/1:14)');
+  bridge.browse(1, '', 'epubcfi(/6/4[chapter]!/4/2[' + id + ']' + child + ',/1:10,/1:14)');
+  expect(page.displayed.at(-1)).toBe('epubcfi(/6/4[chapter]!/4/2' + child + ',/1:10,/1:14)');
 });

@@ -5,6 +5,7 @@ import { tokenize } from '../../src/core/align';
 import { prepareSpeechText } from '../../src/core/speech-text';
 import { sectionChapters } from '../../src/offline/model';
 import { utteranceAt } from '../../src/renderer/cursor';
+import { themeCss } from '../../src/renderer/highlighter';
 import { TAP_MESSAGE } from '../../src/renderer/messages';
 
 import { standInPage, type Section, type StandInPage } from './stand-in-page';
@@ -36,6 +37,39 @@ const blocksOf = (body: string) => {
   return page.blocks(section);
 };
 const sentencesOf = (body: string) => segmentDocument(blocksOf(body), 'en').map((u) => u.text);
+
+describe('a chapter that uses the Reader stylesheet ID (#870)', () => {
+  it.each(['ordinary', 'openreader-highlight'])('keeps the paragraph, anchor and Speech Text at %s', async id => {
+    const { page, section } = open('<p>First.</p><p id="' + id + '">Hope then hope.</p>');
+    const doc = section.document;
+    const reading = segmentDocument(page.blocks(section), 'en').map(u => prepareSpeechText(u.text, true).text);
+    expect.soft(reading).toEqual(['First.', 'Hope then hope.']);
+    page.send({ kind: 'theme', css: themeCss('dark') });
+    const prepared = await page.prepare(3, [{ id: 'chapter', title: 'Chapter', depth: 0, parent: null, fragment: id }]);
+    expect(prepared.points[0].block).toBe(1);
+    expect.soft(prepared.blocks.map((block: { text: string }) => block.text)).toEqual(['First.', 'Hope then hope.']);
+    expect(doc.getElementById(id).textContent).toBe('Hope then hope.');
+    const styles = doc.head.getElementsByTagName('style');
+    expect(styles[styles.length - 1].textContent).toContain(themeCss('dark'));
+  });
+
+  it('keeps the publisher stylesheet and updates one separate Reader stylesheet', () => {
+    const page = standInPage();
+    const section = page.addSection(3, '<p>Unchanged.</p>');
+    const doc = section.document;
+    const publisher = doc.createElement('style');
+    publisher.setAttribute('id', 'openreader-highlight');
+    publisher.textContent = 'p { color: navy; }';
+    doc.head.appendChild(publisher);
+    page.sweep();
+    page.send({ kind: 'theme', css: themeCss('dark') });
+    page.send({ kind: 'theme', css: themeCss('light') });
+    expect(publisher.textContent).toBe('p { color: navy; }');
+    const styles = doc.head.getElementsByTagName('style');
+    expect(styles).toHaveLength(2);
+    expect(styles[1].getAttribute('id')).not.toBe('openreader-highlight');
+  });
+});
 
 describe('list items, definition-list entries and table cells (#184)', () => {
   it('a bulleted list of lowercase items without full stops is read an item at a time', () => {

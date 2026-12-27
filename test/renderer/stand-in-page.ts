@@ -106,7 +106,14 @@ export interface Section {
  * @param options.debugMode The program as a Debug Mode build has it, with
  * `renderer-log.ts` spliced in (ADR 0054). Absent: the plain program.
  */
-export function standInPage(options: { toc?: readonly unknown[]; debugMode?: boolean; bodyTextSize?: number | null; resize?: (width: number, height: number, target?: string) => void } = {}) {
+export function standInPage(options: {
+  toc?: readonly unknown[];
+  language?: string;
+  spine?: readonly { href?: string; linear: boolean }[];
+  debugMode?: boolean;
+  bodyTextSize?: number | null;
+  resize?: (width: number, height: number, target?: string) => void;
+} = {}) {
   const posted: any[] = [];
   /** What the program asked epub.js to display, in order. */
   const displays: unknown[] = [];
@@ -151,7 +158,12 @@ export function standInPage(options: { toc?: readonly unknown[]; debugMode?: boo
     getContents: () => contents.filter((one) => one.document.defaultView),
   };
   const book = {
-    spine: { length: 10, last: () => ({ index: 8 }), get: (index: number) => ({ href: 'ch' + index + '.xhtml', index, next: () => null }) }, package: { metadata: { language: 'en' } },
+    spine: {
+      length: options.spine?.length ?? 10,
+      last: () => ({ index: options.spine ? options.spine.length - 1 : 8 }),
+      get: (index: number) => ({ ...(options.spine?.[index] ?? { href: 'ch' + index + '.xhtml' }), index, next: () => null }),
+    },
+    package: { metadata: { language: options.language ?? 'en' } },
     navigation: options.toc ? { toc: options.toc } : undefined,
   };
   const setTimeout = (fn: () => void) => timers.push(fn);

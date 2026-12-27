@@ -1575,7 +1575,11 @@ export function useReading(
    * from and without them every row of it is unreachable (ADR 0020).
    */
   const handleDocument = useCallback((document: ReportedDocument) => {
-    setStatus((was) => ({ ...was, spineHrefs: document.hrefs }));
+    // onReady can precede the library's Cover-dependent metadata. The next
+    // message can already contain Blocks, so set the splitter's ref now (#875).
+    const language = document.language === undefined ? null : documentLanguage(document.language);
+    if (language) languageRef.current = language.language;
+    setStatus((was) => ({ ...was, spineHrefs: document.hrefs, language: language ?? was.language }));
   }, []);
 
   /**

@@ -43,9 +43,9 @@ describe('opening an illustration', () => {
       .toEqual(['#ffffff', '#111114', '#ffffff']);
   });
 
-  function tapSvg(panels: string) {
+  function tapSvg(panels: string, attributes = '') {
     const page = standInPage();
-    const section = page.addSection(1, '<a href="chapter2.xhtml"><svg id="figure" xmlns="http://www.w3.org/2000/svg">' + panels + '</svg></a>');
+    const section = page.addSection(1, '<a href="chapter2.xhtml"><svg id="figure" xmlns="http://www.w3.org/2000/svg" ' + attributes + '>' + panels + '</svg></a>');
     const svg = section.document.getElementById('figure');
     const target = section.document.getElementById('left');
     target.closest = () => svg;
@@ -89,6 +89,19 @@ describe('opening an illustration', () => {
     expect(messages[0].type).toBe(ILLUSTRATION_MESSAGE);
     const source = decodeURIComponent(messages[0].src);
     expect(source).toContain(rotation);
+    expect(source).toContain(strip);
+  });
+
+  it.each([
+    ['stylesheet', '<style id="theme">image{filter:invert(1)}</style>' + raster, ''],
+    ['inline style', raster.replace('<image ', '<image style="filter:invert(1)" '), ''],
+    ['group', '<g id="group" filter="invert(1)">' + raster + '</g>', ''],
+    ['root', raster, 'filter="invert(1)"'],
+  ])('keeps the %s filter of a single embedded picture in the full-screen source (#620)', (_, picture, attributes) => {
+    const [message] = tapSvg(picture, attributes);
+    expect(message.src).toMatch(/^data:image\/svg\+xml/);
+    const source = decodeURIComponent(message.src);
+    expect(source).toContain('invert(1)');
     expect(source).toContain(strip);
   });
 

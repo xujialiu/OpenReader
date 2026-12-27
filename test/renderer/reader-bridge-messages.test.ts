@@ -2,13 +2,14 @@ import { createElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { segmentDocument } from '../../src/app/segment';
+import { readingExtent, segmentDocument } from '../../src/app/segment';
 import {
   BLOCKS_MESSAGE,
   DOCUMENT_MESSAGE,
   FOLLOWING_STATE_MESSAGE,
   ILLUSTRATION_MESSAGE,
   PROBLEM_MESSAGE,
+  type ReportedBlock,
   SELECTION_MESSAGE,
   TAP_MESSAGE,
 } from '../../src/renderer/messages';
@@ -57,6 +58,32 @@ function arrive(bridge: ReaderBridge, message: unknown) {
 }
 
 const BLOCK = { id: '0.0', text: 'Chapter One.', role: 'heading', section: 'a.xhtml', sectionIndex: 0, cfi: 'epubcfi(/6/2!/4/2)' };
+
+it('keeps Reading contiguous across a missing file while waiting for named sections (#858)', () => {
+  const web = standInPage({ spine: [
+    { href: 'a.xhtml', linear: true },
+    { linear: false },
+    { href: 'b.xhtml', linear: true },
+    { href: 'notes.xhtml', linear: false },
+  ] });
+  web.addSection(0, '<p>First.</p>');
+  web.addSection(2, '<p>Second.</p>');
+  web.sweep();
+  const reported = new Set<number>();
+  let blocks: readonly ReportedBlock[] = [];
+  const bridge = mount({
+    onBlocks(next, section) {
+      reported.add(section.index);
+      blocks = next;
+    },
+  });
+  expect(web.posted[0]).toEqual({ type: DOCUMENT_MESSAGE, spine: 4, hrefs: ['a.xhtml', '', 'b.xhtml', 'notes.xhtml'], language: 'en' });
+  for (const message of web.posted) arrive(bridge, message);
+  expect(blocks.map(block => block.id)).toEqual(['0.0', '2.0']);
+  expect(readingExtent(segmentDocument(blocks, 'en'), blocks, 0, reported, 4)).toEqual({ end: 2, next: 3 });
+  expect(reported.has(1)).toBe(true);
+  expect(reported.has(3)).toBe(false);
+});
 
 describe('Double-tap to choose a sentence (#555)', () => {
   const passage = { ...BLOCK, role: 'paragraph' as const, text: 'Read this line. Read this line.' };
@@ -288,6 +315,7 @@ describe('a message with a known type is taken only whole', () => {
     ['a Blocks message with sizes that are not sizes', { type: BLOCKS_MESSAGE, sectionIndex: 0, section: 'a.xhtml', blocks: [BLOCK], sizes: 'many' }],
     ['a Blocks message whose anchors are an object', { type: BLOCKS_MESSAGE, sectionIndex: 0, section: 'a.xhtml', blocks: [BLOCK], sizes: null, anchors: { c1: 0 } }],
     ['a Blocks message whose anchor has no Block', { type: BLOCKS_MESSAGE, sectionIndex: 0, section: 'a.xhtml', blocks: [BLOCK], sizes: null, anchors: [['c1', -1]] }],
+    ['a document message with invalid language', { type: DOCUMENT_MESSAGE, spine: 1, hrefs: ['a.xhtml'], language: [] }],
     ['a document message with no hrefs', { type: DOCUMENT_MESSAGE, spine: 1 }],
     ['a problem with no detail', { type: PROBLEM_MESSAGE }],
     ['a following state that is not a boolean', { type: FOLLOWING_STATE_MESSAGE, following: 'yes' }],

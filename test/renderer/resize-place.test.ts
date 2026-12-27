@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { highlighterSource } from '../../src/renderer/highlighter';
 import { pin } from '../structural';
+import { RESIZE_PROGRAM } from './resize-program';
 
 const require = createRequire(import.meta.url);
 const source = (require('@epubjs-react-native/core/lib/commonjs/epubjs.js') as { default: string }).default;
@@ -72,13 +73,7 @@ function page(patched: boolean, covered = 0, image = false) {
     lookupHeld: false, lookupSelection: null, lookupResize: null,
     report: (message: string) => { throw new Error(message); },
   });
-  if (patched) {
-    const program = highlighterSource();
-    const begin = program.indexOf('  function keepPlaceOnResize(manager) {');
-    if (begin < 0) throw new Error('resize wrapper missing');
-    const end = program.indexOf('\n  }\n', begin) + '\n  }\n'.length;
-    vm.runInContext(`${program.slice(begin, end)}\nkeepPlaceOnResize(rendition.manager);`, environment);
-  }
+  if (patched) vm.runInContext(RESIZE_PROGRAM, environment);
   return {
     resize: (width: number, height: number, target?: string) => {
       // A native window resize changes the container BEFORE the observer calls
@@ -102,6 +97,13 @@ function page(patched: boolean, covered = 0, image = false) {
 }
 
 describe('resize keeps the current upper passage, not the last reported one (#319)', () => {
+  it('preserves the nested text step below a parent with a colon in its ID (#607)', () => {
+    const p = page(true);
+    p.nextPassage('epubcfi(/6/8!/4/2[part:1]/2/1:7)');
+    p.resize(375, 476);
+    expect(p.display).toHaveBeenCalledExactlyOnceWith('epubcfi(/6/8!/4/2/2/1:7)');
+  });
+
   it('captures text below the visible header, not the earlier text hidden behind it', () => {
     const p = page(true, 54);
     p.resize(375, 476);
