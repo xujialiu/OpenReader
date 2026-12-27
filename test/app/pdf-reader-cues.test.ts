@@ -149,6 +149,49 @@ it('moves an active PDF cue when Line Position changes and leaves Browsing alone
   reader.detach();
 });
 
+it.each(['press', 'mark'])('holds Following through a PDF lookup opened by %s and returns to the current word (#891)', kind => {
+  vi.useFakeTimers();
+  const { reader, cue, latest, command, received } = mounted();
+  const select = { kind: 'selection' as const, ranges: [{ page: 0, start: 0, end: 3 }], top: 0, bottom: 10 };
+  reader.send({ kind: 'lookup', enabled: true });
+  reader.send({ ...cue, words: null });
+  if (kind === 'mark') {
+    reader.send({ kind: 'savedHighlights', marks: [{ id: 1, section: 0, cfi: 'pdf-selection:1:0.0.3',
+      text: 'The', colour: 'yellow', hasNote: false }] });
+    reader.event({ kind: 'tap', page: 0, offset: 1, x: 50, y: 95 });
+  } else reader.event(select);
+  const paints = () => command.mock.calls.map(([json]) => JSON.parse(json)).filter(c => c.kind === 'paint');
+  expect(paints().at(-1)).toMatchObject({ follow: false });
+  reader.send({ ...cue, utterance: 1, reveal: true });
+  reader.event({ ...select, adjusted: true });
+  reader.send({ ...cue, utterance: 2 });
+  vi.advanceTimersByTime(120);
+  expect(paints().slice(1).every(c => !c.follow && c.request === undefined)).toBe(true);
+  expect(latest().word).toHaveLength(1);
+  reader.send({ kind: 'lookup', close: true, resumeFollow: true });
+  expect(received.at(-1)).toMatchObject({ following: true });
+  expect(latest()).toMatchObject({ kind: 'paint', follow: true, word: [{ page: 0, start: 0, end: 3 }] });
+  reader.detach();
+});
+
+it.each(['prior', 'paused drag', 'paused still'])('restores the PDF Browsing state on lookup dismissal (%s) (#891)', action => {
+  const { reader, cue, latest, command } = mounted();
+  if (action === 'prior') reader.event({ kind: 'browse' });
+  reader.send({ ...cue, words: null });
+  const request = latest().request;
+  reader.event({ kind: 'selection', ranges: [{ page: 0, start: 0, end: 3 }], top: 2, bottom: 5 });
+  if (action === 'paused drag') reader.event({ kind: 'browse' });
+  if (action === 'prior') {
+    expect(request).toEqual(expect.any(Number));
+    reader.event({ kind: 'recover', request });
+  }
+  expect(reader.browsing).toBe(true);
+  reader.send({ kind: 'lookup', close: true, resumeFollow: action === 'prior' });
+  expect(reader.browsing).toBe(action !== 'paused still');
+  expect(command.mock.calls.map(([json]) => JSON.parse(json)).filter(c => c.follow)).toHaveLength(action === 'prior' ? 0 : 1);
+  reader.detach();
+});
+
 it('asks once at a new sentence and resumes only when its beginning is visible', () => {
   vi.useFakeTimers();
   const { reader, cue, latest, received } = mounted();

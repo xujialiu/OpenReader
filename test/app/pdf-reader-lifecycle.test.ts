@@ -191,6 +191,40 @@ describe('PDF Reader and Reading', () => {
     expect(p.status.utterance).toBe(3);
   });
 
+  it('holds the selected original through SDT attachment without choosing speech on a second tap (#891)', async () => {
+    const block = layout.blocks[1];
+    const p = await mount(4, readingPlaceAt(createLocator('pdf', block.cfi), block.text, 0, block.text.length));
+    await p.press(r => r.bridge.setLookupEnabled(true));
+    await p.event({ kind: 'ready', page: 0 });
+    await p.original();
+    await p.event({ kind: 'selection', ranges: [{ page: 0, start: 0, end: 5 }], top: 5, bottom: 20 });
+    await p.load();
+    expect(p.commands.filter(c => c.kind === 'paint').at(-1)).toMatchObject({ follow: false });
+    await p.event({ kind: 'selection', ranges: [], top: 0, bottom: 0 });
+    await p.event({ kind: 'tap', page: 0, offset: 4, x: 60, y: 84 });
+    expect(p.pointed).not.toHaveBeenCalled();
+    expect(p.status.utterance).toBe(1);
+    await p.press(r => r.bridge.closeLookup(false));
+    await p.event({ kind: 'tap', page: 0, offset: 4, x: 60, y: 84 });
+    expect(p.status.utterance).toBe(0);
+  });
+
+  it.each(['original', 'verification'])('uses the visible page after lookup during %s and a missed resume (#891)', async phase => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const p = await mount(4, missing);
+    await p.press(r => r.bridge.setLookupEnabled(true));
+    await p.event({ kind: 'ready', page: 0 });
+    if (phase === 'original') await p.original();
+    else await p.load(longBook());
+    await p.event({ kind: 'selection', ranges: [{ page: 0, start: 0, end: 5 }], top: 5, bottom: 20 });
+    if (phase === 'original') await p.load();
+    await act(async () => { await vi.runAllTimersAsync(); });
+    expect(p.commands.filter(c => c.kind === 'go')).toEqual([]);
+    await p.press(r => r.bridge.closeLookup(false));
+    await p.press(r => r.play());
+    expect(probe.starts).toEqual([0]);
+  });
+
   it('keeps a drag on the original page while SDT is pending even without a page event (#685)', async () => {
     const p = await mount(4, missing);
     await p.event({ kind: 'ready', page: 0 });

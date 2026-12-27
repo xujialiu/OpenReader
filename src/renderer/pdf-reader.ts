@@ -99,6 +99,8 @@ export class PdfReader {
   private pendingBrowse?: string;
   private session = 1;
   private generation = 0;
+  private lookup?: { following: boolean; browsed: boolean };
+  private lookupEnabled = true;
   private activeSelection = '';
   private marks: (HighlightPaintMark & { ranges: PdfRange[] })[] = [];
   private colours = DEFAULT_HIGHLIGHT_COLOURS;
@@ -177,6 +179,7 @@ export class PdfReader {
     this.blockIndices.clear();
     this.pendingTaps = [];
     this.pendingBrowse = undefined;
+    this.lookup = undefined;
     this.activeSelection = '';
     this.marks = [];
     this.cue = this.lastSpoken = this.start = undefined;
@@ -346,9 +349,21 @@ export class PdfReader {
 
   private follow(on: boolean) {
     this.recovery++;
+    if (on && this.lookup) return;
     if (on === this.following) return;
     this.following = on;
     this.receive?.({ type: FOLLOWING_STATE_MESSAGE, following: on });
+  }
+
+  private holdPage() {
+    // Until verification ends, this.page may still name the local fallback.
+    // A drag or selection need not cross a page boundary.
+    if (this.restoreFrom !== undefined || this.sourceOnly) {
+      this.page = this.restoreFrom ?? this.page;
+      this.restoreFrom = undefined;
+      this.changed?.(this.page);
+    }
+    this.follow(false);
   }
 
   setColours(colours: HighlightColours) {
@@ -434,7 +449,7 @@ export class PdfReader {
         if (m.reveal) this.follow(true);
         // Only a newly spoken sentence can recover Following. Ask native
         // once, while it is painting the first cue, never at a word tick.
-        const recover = !this.following && m.recover && m.durationMs > 0 && this.lastSpoken?.index !== m.utterance;
+        const recover = !this.lookup && !this.following && m.recover && m.durationMs > 0 && this.lastSpoken?.index !== m.utterance;
         this.recovery++;
         this.reportGap(m);
         this.tick(performance.now(), false, true, recover ? this.recovery : undefined);
@@ -502,24 +517,39 @@ export class PdfReader {
       }
       case 'lookup':
         if (m.generation !== undefined) this.generation = m.generation;
+        if (m.enabled !== undefined) this.lookupEnabled = m.enabled;
         if (m.close || m.enabled === false) {
           this.session++;
           this.activeSelection = '';
           this.command({ kind: 'select', ranges: [] });
+          const previous = this.lookup;
+          this.lookup = undefined;
+          if (previous?.following && (m.resumeFollow || !previous.browsed)) {
+            this.follow(true);
+            if (m.resumeFollow && this.cue) this.paint();
+          }
         }
         if (m.expand && m.expand.from === this.activeSelection) {
           const ranges = selectionRanges(m.expand.to);
           this.select(ranges, 0, 0);
           this.command({ kind: 'select', ranges });
         }
-        if (m.releaseBrowsing || m.resumeFollow) this.follow(true);
+        if (m.releaseBrowsing) this.follow(true);
         break;
     }
   };
 
   private select(ranges: PdfRange[], top: number, bottom: number, tapped?: HighlightPaintMark) {
+    if (!this.lookupEnabled) return;
     const passage = this.layout && passageFor(this.layout, ranges);
     if (!passage) return;
+    if (!this.lookup) {
+      // Keep painting speech, but stop any native glide and hold the page
+      // through handle changes and later cues until the Drawer closes.
+      this.lookup = { following: this.following, browsed: false };
+      this.holdPage();
+      if (this.cue) this.paint(false);
+    }
     // A long press can already have crossed other marks before release.
     // Only reopen an enclosing passage. A partial overlap still needs the
     // full selection for joining, including every line on later pages.
@@ -545,6 +575,7 @@ export class PdfReader {
       this.command({ kind: 'select', ranges: mark.ranges });
       return;
     }
+    if (this.lookup) return;
     if (!this.layout || this.sourceOnly) {
       // Preserve the lock and time of the touch. Even a locked tap can
       // turn out to be on a Saved Highlight when the original arrives.
@@ -589,14 +620,8 @@ export class PdfReader {
         this.changed?.(this.page);
         break;
       case 'browse':
-        // A drag need not cross a page boundary. Until verification ends
-        // this.page can still name the local fallback, not the visible page.
-        if (this.restoreFrom !== undefined) {
-          this.page = this.restoreFrom;
-          this.restoreFrom = undefined;
-          this.changed?.(this.page);
-        }
-        this.follow(false);
+        if (this.lookup) this.lookup.browsed = true;
+        this.holdPage();
         break;
       case 'selection':
         // Reusing an edit session moves its Saved Highlight automatically.
