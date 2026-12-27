@@ -262,7 +262,8 @@ export function createWebDAVClient(cfg: WebDAVConfig, deps: { fetch: typeof fetc
         if (!made.ok && made.status !== 405) throw failed(`Creating the folder ${url}`, made);
         response = await put();
       }
-      if (!response.ok) throw failed('Upload', response);
+      // A pending operation (202) cannot retire the legacy filename.
+      if (![200, 201, 204].includes(response.status)) throw failed('Upload', response);
     },
 
     async download(name) {
@@ -271,7 +272,8 @@ export function createWebDAVClient(cfg: WebDAVConfig, deps: { fetch: typeof fetc
       // Revalidate even a fresh cached copy: another device may have just uploaded.
       return request('GET', target, (response) => {
         if (response.status === 404) throw new WebDAVError('not-found', `No backup on the server yet (${target} not found).`, 404);
-        if (!response.ok) throw failed('Download', response);
+        // Only a complete representation may enter the malformed-file repair path.
+        if (response.status !== 200) throw failed('Download', response);
         return response.text();
       }, { headers: { 'Cache-Control': 'no-cache' } });
     },

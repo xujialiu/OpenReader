@@ -361,6 +361,49 @@ describe('WebDAV filename transition', () => {
   const current = 'openreader-positions.json';
   const legacy = 'xujialiu-positions.json';
 
+  const folder = { url: 'https://dav.example/', username: '', password: '' };
+
+  it.each([
+    [current, 202], [current, 204], [current, 206], [current, 207], [legacy, 206],
+  ] as const)('does not merge or replace %s after GET %i (#597)', async (name, status) => {
+    const bytes = serializePositionsFile([item(A, 10)]);
+    const complete = vi.fn();
+    const puts: string[] = [];
+    const client = createWebDAVClient(folder, { fetch: async (url, init) => {
+      if (init?.method === 'PUT') {
+        puts.push(String(url));
+        return new Response(null, { status: 201 });
+      }
+      if (!String(url).endsWith(name)) return new Response(bytes);
+      const body = status === 206 ? bytes.slice(0, -1) : status === 207 ? '<multistatus/>' : null;
+      return new Response(body, { status });
+    } });
+    const h = harness(null, [item(B, 5)], { client, pendingMerge: () => complete });
+    expect(await h.transport.flush('open')).toMatchObject({ result: 'error', uploaded: false });
+    expect(h.adopted).toEqual([]);
+    expect(puts).toEqual([]);
+    expect(complete).not.toHaveBeenCalled();
+  });
+
+  it.each([202, 207])('keeps both names eligible for retry after PUT %i (#597)', async status => {
+    const complete = vi.fn();
+    const puts: string[] = [];
+    let bytes = serializePositionsFile([item(A, 10)]);
+    const client = createWebDAVClient(folder, { fetch: async (url, init) => {
+      if (String(url).endsWith(legacy)) return new Response(bytes);
+      if (init?.method === 'GET') return new Response(null, { status: 404 });
+      puts.push(String(init?.body));
+      return new Response(null, { status: puts.length === 1 ? status : 204 });
+    } });
+    const h = harness(null, [], { client, pendingMerge: () => complete });
+    expect(await h.transport.flush('open')).toMatchObject({ result: 'error', uploaded: false });
+    expect(complete).not.toHaveBeenCalled();
+    bytes = serializePositionsFile([item(A, 20)]);
+    expect(await h.transport.flush('retry')).toMatchObject({ result: 'ok', uploaded: true });
+    expect(puts[1]).toBe(bytes);
+    expect(complete).toHaveBeenCalledOnce();
+  });
+
   it.each([current, legacy])('freezes both copies when %s uses a newer layout (#392)', async (future) => {
     const upload = vi.fn();
     const complete = vi.fn();
