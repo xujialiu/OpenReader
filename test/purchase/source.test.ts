@@ -460,6 +460,78 @@ it('an older asynchronous read cannot overwrite a newer verified purchase', asyn
   expect(saved()?.record.unlocked).toBe(true);
 });
 
+it.each([
+  { productId: UNLOCK_PRODUCT, via: 'update' },
+  { productId: TRIAL_PRODUCT, via: 'update' },
+  { productId: UNLOCK_PRODUCT, via: 'snapshot' },
+])('a refund via $via wins over a late $productId purchase result (#795)', async ({ productId, via }) => {
+  const purchase = Promise.withResolvers<StorePurchase>();
+  const transaction = { productId, purchaseDate: NOW, transactionId: 'original', source: SOURCE, revoked: false };
+  const refund = { ...transaction, revoked: true };
+  let answer = EMPTY;
+  const { controller, event, saved } = setup({
+    snapshot: async () => answer, store: { purchase: () => purchase.promise },
+  });
+  await controller.ready();
+  const press = productId === TRIAL_PRODUCT ? controller.startTrial() : controller.unlock();
+  await new Promise(resolve => setImmediate(resolve));
+  if (via === 'update') event(refund);
+  else {
+    answer = { ...EMPTY, revoked: [productId], revokedTransactions: [refund] };
+    await controller.refresh();
+  }
+  purchase.resolve({ outcome: 'purchased', transaction });
+  expect(await press).toBe(false);
+  expect(controller.canStartSpeech()).toBe(false);
+  answer = EMPTY;
+  await controller.refresh();
+  expect(saved()?.record).toEqual(EMPTY_RECORD);
+});
+
+it.each(['other source', 'repurchase', 'other product'])('a refund for a different transaction leaves the purchase intact (%s, #795)', async kind => {
+  const purchase = Promise.withResolvers<StorePurchase>();
+  const transaction = { productId: UNLOCK_PRODUCT, purchaseDate: NOW, transactionId: 'new', source: SOURCE, revoked: false };
+  const { controller, event } = setup({ store: { purchase: () => purchase.promise } });
+  await controller.ready();
+  const press = controller.unlock();
+  await new Promise(resolve => setImmediate(resolve));
+  event({ ...transaction, revoked: true,
+    source: kind === 'other source' ? FAKE_SOURCE : SOURCE,
+    transactionId: kind === 'repurchase' ? 'old' : 'new',
+    productId: kind === 'other product' ? TRIAL_PRODUCT : UNLOCK_PRODUCT,
+  });
+  await controller.ready();
+  purchase.resolve({ outcome: 'purchased', transaction });
+  expect(await press).toBe(true);
+  expect(controller.access().kind).toBe('unlocked');
+});
+
+it.each([true, false])('matches the latest refund against a snapshot entitlement by transaction ID (same purchase %s, #795)', async same => {
+  const item = { productId: UNLOCK_PRODUCT, purchaseDate: NOW, transactionId: 'new' };
+  const refund = { ...item, source: SOURCE, revoked: true, transactionId: same ? 'new' : 'old' };
+  const { controller } = setup({ snapshot: async () => ({
+    ...EMPTY, owned: [item], revoked: [UNLOCK_PRODUCT], revokedTransactions: [refund],
+  }) });
+  await controller.ready();
+  expect(controller.allowsSpeech()).toBe(!same);
+});
+
+it.each([true, false])('a check finishing after approval can revoke only that same transaction (%s, #795)', async same => {
+  const check = Promise.withResolvers<StoreSnapshot>();
+  let first = true;
+  const { controller, event, saved } = setup({ snapshot: () => first ? Promise.resolve(EMPTY) : check.promise });
+  await controller.ready();
+  first = false;
+  const refresh = controller.refresh();
+  const grant = { productId: UNLOCK_PRODUCT, purchaseDate: NOW, transactionId: 'new', source: SOURCE, revoked: false };
+  event(grant);
+  check.resolve({ ...EMPTY, revoked: [UNLOCK_PRODUCT],
+    revokedTransactions: [{ ...grant, transactionId: same ? 'new' : 'old', revoked: true }] });
+  await refresh;
+  await new Promise(resolve => setImmediate(resolve));
+  expect(saved()?.record.unlocked).toBe(!same);
+});
+
 it('applies a same-source refund and does not apply a different-source refund', async () => {
   const { controller, event } = setup({ cache: purchaseCache(SOURCE, { unlocked: true, trialStartedAt: null }) });
   await controller.ready();

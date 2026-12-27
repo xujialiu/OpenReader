@@ -84,8 +84,12 @@ public final class OpenReaderStoreModule: Module {
       }
       let revoked = refunds.filter {
         OpenReaderStoreModule.source($0.environment, $0.appTransactionID) == source
-      }.map { $0.productID }
-      return ["source": source as Any? ?? NSNull(), "owned": owned, "revoked": revoked]
+      }
+      return [
+        "source": source as Any? ?? NSNull(), "owned": owned,
+        "revoked": revoked.map { $0.productID },
+        "revokedTransactions": revoked.map(OpenReaderStoreModule.describe),
+      ]
     }
 
     // Keep cancellation typed before Expo turns thrown errors into descriptions (#164).
@@ -148,6 +152,7 @@ public final class OpenReaderStoreModule: Module {
   private static func describe(_ transaction: StoreKit.Transaction) -> [String: Any] {
     [
       "productId": transaction.productID,
+      "transactionId": String(transaction.id),
       "purchaseDate": transaction.purchaseDate.timeIntervalSince1970 * 1000,
       "revoked": transaction.revocationDate != nil,
       "source": source(transaction.environment, transaction.appTransactionID) as Any? ?? NSNull(),

@@ -3,7 +3,7 @@ import { accessOf, speaks, type Access } from './access';
 import { applyFacts, purchaseCache, type PendingFacts, type PurchaseCache } from './cache';
 import { PRODUCTS, TRIAL_PRODUCT, UNLOCK_PRODUCT } from './products';
 import { applyTransaction, EMPTY_RECORD, mergeRecord, sameRecord, type PurchaseRecord } from './record';
-import { parseSource, sameSource, type PurchaseSource, type Store, type StoreProduct, type StorePurchase, type StoreTransaction } from './store';
+import { parseSource, sameSource, type PurchaseSource, type Store, type StoreEntitlement, type StoreProduct, type StorePurchase, type StoreTransaction } from './store';
 
 /**
  * How the person is asked (#148, ADR 0075): the phone's own alert in the app
@@ -87,6 +87,12 @@ export interface Purchases {
 
 const DEFAULT_PRODUCT_TIMEOUT_MS = 15_000;
 
+function revokedBy(item: StoreEntitlement, source: PurchaseSource | null, refunds: readonly StoreTransaction[]): boolean {
+  return refunds.some(refund => refund.productId === item.productId && refund.revoked
+    && (sameSource(source, refund.source) || (!source && !refund.source && !!item.transactionId))
+    && (item.transactionId ? item.transactionId === refund.transactionId : item.purchaseDate === refund.purchaseDate));
+}
+
 export function createPurchases(deps: PurchaseDeps): Purchases {
   const { store, ask, log } = deps;
   // A refused startup read leaves the backup unknown. Retry inside verification,
@@ -118,6 +124,8 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
   let products: StoreProduct[] | null = null;
   let failedProducts = false;
   let loading: Promise<StoreProduct[] | null> | null = null;
+  // A result can arrive after its own refund. Keep the evidence only during checkout.
+  let checkoutRefunds: StoreTransaction[] | null = null;
   let asking: Promise<boolean> | null = null;
   let started = false;
   let stopListening: (() => void) | null = null;
@@ -195,7 +203,10 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       // A newer Unlock decision already identified the source. Only the
       // independent Trial from that same source can still add information.
       if (updatesDuringRead?.has(UNLOCK_PRODUCT) && !sameSource(source, nextSource)) return;
-      const owned = answer.owned.filter((item) => PRODUCTS.some((id) => id === item.productId) && Number.isFinite(item.purchaseDate));
+      const refunds = answer.revokedTransactions ?? [];
+      checkoutRefunds?.push(...refunds);
+      const owned = answer.owned.filter(item => PRODUCTS.some(id => id === item.productId)
+        && Number.isFinite(item.purchaseDate) && !revokedBy(item, nextSource, refunds));
       // Only a verified source resolves pending events. A failed or unscoped
       // check must leave them available for the next retry (#546).
       const earlier = nextSource
@@ -225,7 +236,10 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       let next = reconcile(prior(nextSource));
       // Each intervening transaction supersedes only its own product (#460, #535).
       for (const update of updatesDuringRead?.values() ?? []) {
-        if (sameSource(nextSource, update.source)) next = applyTransaction(next, update);
+        // A later refund of this exact transaction also supersedes the approval.
+        if (sameSource(nextSource, update.source) && !revokedBy(update, nextSource, refunds)) {
+          next = applyTransaction(next, update);
+        }
       }
       keep(next, nextSource);
     } catch (problem) {
@@ -326,6 +340,8 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
   /** The purchase the person chose. Rejected, it says the App Store could not be reached. */
   async function buy(id: string): Promise<boolean> {
     let result: StorePurchase;
+    const refunds: StoreTransaction[] = [];
+    checkoutRefunds = refunds;
     try {
       result = await store.purchase(id);
       if (result.outcome === 'purchased' && (result.transaction.productId !== id || result.transaction.revoked ||
@@ -335,10 +351,13 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       log(`purchase of ${id} failed: ${String(problem)}`);
       await ask.unavailable();
       return false;
+    } finally {
+      checkoutRefunds = null;
     }
     if (stopped) return false;
     log(`purchase of ${id}: ${result.outcome}`);
     if (result.outcome !== 'purchased') return false;
+    if (revokedBy(result.transaction, result.transaction.source, refunds)) return canStartSpeech();
     bought(result.transaction);
     return speaks(access());
   }
@@ -432,6 +451,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       stopListening = store.listen((transaction) => {
         if (stopped || !PRODUCTS.some((id) => id === transaction.productId)) return;
         log(`transaction: ${transaction.productId} ${transaction.revoked ? 'revoked' : 'owned'}`);
+        if (transaction.revoked) checkoutRefunds?.push(transaction);
         const incoming = parseSource(transaction.source);
         if (verificationFailure !== 'unknown' && sameSource(source, incoming)) bought(transaction);
         else {
