@@ -20,7 +20,11 @@ vi.mock('expo-file-system', () => ({
     constructor(directory: string, name: string) { this.path = `${directory}/${name}`; disk.opened.push(this.path); }
     get exists() { return disk.files.has(this.path); }
     textSync() { return disk.files.get(this.path)!; }
-    write(text: string) {
+    async write(text: string) {
+      await Promise.resolve();
+      this.writeSync(text);
+    }
+    writeSync(text: string) {
       if (disk.failWrite) throw new Error('Synthetic disk refusal');
       disk.files.set(this.path, text); disk.writes.push(text);
     }
@@ -387,6 +391,65 @@ it('bounds the idle gate lifetime and request metadata, restores fetch on overfl
   expect(readStatus()?.gate).toMatchObject({ installed: false, count: 65, pending: 0, overflow: true, stoppedBy: 'overflow' });
   expect(readStatus()?.gate?.requests).toHaveLength(64);
   expect(disk.files.get('Documents/lookup-gate-status.json')!.length).toBeLessThan(20_000);
+  expect(globalThis.fetch).toBe(original);
+});
+
+it('publishes the requested receipt before starting fetch (#840)', async () => {
+  const atDispatch: number[] = [];
+  globalThis.fetch = async () => {
+    atDispatch.push(readStatus()!.gate!.pending);
+    return definition();
+  };
+  await mount(); await command('hold', { service: 'free-dictionary' });
+  const pending = fetch(endpoint('hope')).catch(error => error);
+  await act(async () => {});
+  await command('restore');
+  expect((await pending).name).toBe('AbortError');
+  expect(atDispatch).toEqual([1]);
+});
+
+it('passes the first lookup after expiry straight through even before timers resume (#840)', async () => {
+  const original = vi.fn<typeof fetch>(async () => definition());
+  globalThis.fetch = original;
+  await mount(); await command('hold', { service: 'free-dictionary' });
+  vi.setSystemTime(Date.now() + 120_000);
+  const pending = fetch(endpoint('hope')).catch(error => error);
+  await act(async () => {});
+  expect(globalThis.fetch).toBe(original);
+  expect(readStatus()?.gate).toMatchObject({ count: 0, installed: false, stoppedBy: 'expired' });
+  expect(await pending).toBeInstanceOf(Response);
+});
+
+it('rejects release after the gate expires even inside the request deadline (#840)', async () => {
+  const original = vi.fn<typeof fetch>(async () => definition());
+  globalThis.fetch = original;
+  await mount(); await command('hold', { service: 'free-dictionary' });
+  vi.setSystemTime(Date.now() + 119_000);
+  const pending = fetch(endpoint('hope')).catch(error => error);
+  await act(async () => {});
+  vi.setSystemTime(Date.now() + 1_000);
+  const status = await command('release');
+  expect(status?.command).toMatchObject({ ok: false, released: 0 });
+  expect(status?.gate).toMatchObject({ pending: 0, stoppedBy: 'expired' });
+  expect((await pending).name).toBe('AbortError');
+  expect(globalThis.fetch).toBe(original);
+});
+
+it('cancels a newer held response if a still-requested lookup has already timed out (#840)', async () => {
+  const original = vi.fn<typeof fetch>(async () => definition()).mockImplementationOnce(() => new Promise(() => {}));
+  globalThis.fetch = original;
+  await mount(); await command('hold', { service: 'free-dictionary' });
+  const first = fetch(endpoint('one')).catch(error => error);
+  vi.setSystemTime(Date.now() + 1_000);
+  const second = fetch(endpoint('two')).catch(error => error);
+  await act(async () => {});
+  expect(readStatus()?.gate).toMatchObject({ pending: 2, held: 1 });
+  vi.setSystemTime(Date.now() + 11_000);
+  const status = await command('release');
+  expect(status?.command).toMatchObject({ ok: false, released: 0 });
+  expect(status?.gate).toMatchObject({ pending: 0, stoppedBy: 'deadline' });
+  expect((await first).name).toBe('AbortError');
+  expect((await second).name).toBe('AbortError');
   expect(globalThis.fetch).toBe(original);
 });
 

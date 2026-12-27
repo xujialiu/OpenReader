@@ -126,7 +126,7 @@ function writeLookupGateStatus(): void {
   if (!DEBUG_MODE) return;
   try {
     const status: LookupGateStatus = { version: 1, observedAt: Date.now(), command: gateCommand, gate: lookupGate?.snapshot() ?? null };
-    new File(Paths.document, 'lookup-gate-status.json').write(JSON.stringify(status));
+    new File(Paths.document, 'lookup-gate-status.json').writeSync(JSON.stringify(status));
   } catch {
     lookupGate?.restore('status-write-failed');
     hlog('lookup gate status unavailable; control cancelled');
