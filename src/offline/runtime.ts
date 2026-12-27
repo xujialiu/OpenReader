@@ -80,9 +80,9 @@ let loaded = false;
 // Neither they nor an unrelated successful persist can bypass this check.
 let preparationCurrent = false;
 let fishModelChangedBeforeLoad = false;
-// A disable can happen before the task list loads or before a selection
-// finishes its checks. Re-enabling must not revive either one (#895).
-const lastDisabled = new Map<ProviderId, symbol>();
+// Switching off retires pending work. Switching on also retires work that
+// began while disabled, before it can use a new Address or Model (#895, #897).
+const activationChanges = new Map<ProviderId, symbol>();
 // Delete can arrive before Download selected has a task to retire (#896).
 const pendingSelections = new Set<Pick<DownloadTask, 'document' | 'voice' | 'chapters'>>();
 let online = true;
@@ -1124,8 +1124,8 @@ const resumesAutomatically = (task: DownloadTask) => pausing.GOES_ON.includes(ta
 /** Each permission wait belongs to the Provider activation that asked. */
 function downloadPermission(voice: OfflineVoice) {
   const provider = speechProvider(settings, voice.provider);
-  const activation = provider && lastDisabled.get(provider);
-  return () => !!provider && lastDisabled.get(provider) === activation && canDownload(voice);
+  const activation = provider && activationChanges.get(provider);
+  return () => !!provider && activationChanges.get(provider) === activation && canDownload(voice);
 }
 export function configureDownloads(next: AppSettings): void {
   const rekey = !!settings && speechKeying(settings) !== speechKeying(next);
@@ -1134,16 +1134,18 @@ export function configureDownloads(next: AppSettings): void {
   const changedAtOnce = !!settings && JSON.stringify(settings.sentencesAtOnce) !== JSON.stringify(next.sentencesAtOnce);
   const changedCatalogue = !!settings && settings.compatible.migratedOpenAI !== next.compatible.migratedOpenAI;
   const disabled = settings?.enabledProviders.filter(id => !next.enabledProviders.includes(id)) ?? [];
+  const enabled = settings ? next.enabledProviders.filter(id => !settings.enabledProviders.includes(id)) : [];
   settings = next;
-  if (disabled.length) {
-    for (const provider of disabled) lastDisabled.set(provider, Symbol());
+  if (disabled.length || enabled.length) {
+    const changed = new Set([...disabled, ...enabled]);
+    for (const provider of changed) activationChanges.set(provider, Symbol());
     // A pending key or Consent read checks the task again before dispatch.
     // Adapters can still be waiting on a queue, warm-up, socket or retry.
     // Keep a POST already out, but revoke every subsequent send (#799).
     let paused = false;
     for (const task of tasks) {
       const provider = speechProvider(next, task.voice.provider);
-      if (provider && disabled.includes(provider) && resumesAutomatically(task)) {
+      if (provider && changed.has(provider) && resumesAutomatically(task)) {
         pausing.pauseAll(task);
         paused = true;
       }
@@ -1242,7 +1244,7 @@ export function startDownloads(): () => void {
         // Settings may have changed before async task loading finished.
         const provider = speechProvider(settings, task.voice.provider);
         if (task.state !== 'done' && ((task.voice.provider === 'fish' && fishModelChangedBeforeLoad)
-          || (provider && lastDisabled.has(provider) && resumesAutomatically(task))
+          || (provider && activationChanges.has(provider) && resumesAutomatically(task))
           || !canDownload(task.voice)
           || (task.voice.provider === 'openai-official' && !consent.allows(providerRecipient(settings, 'compatible', false).key)))) {
           pausing.pauseAll(task);

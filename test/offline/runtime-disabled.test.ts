@@ -9,12 +9,19 @@ import { SEGMENTATION } from '../../src/core/segmenter/revision';
 const host = vi.hoisted(() => ({
   repository: {} as Record<string, unknown>,
   key: vi.fn<typeof import('../../src/keys/store').readProviderKey>(),
+  connectivity: (_event: { connected: boolean }) => {},
 }));
 vi.mock('react-native', () => ({
   AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) }, Platform: { OS: 'ios' },
 }));
 vi.mock('expo-file-system', () => ({ FileMode: { ReadOnly: 'r' } }));
-vi.mock('../../modules/open-reader-offline', () => ({ offlineNative: null }));
+vi.mock('../../modules/open-reader-offline', () => ({ offlineNative: {
+  addListener(name: string, listener: typeof host.connectivity) {
+    if (name === 'connectivity') host.connectivity = listener;
+    return { remove() {} };
+  },
+  beginBackground: async () => true, endBackground: async () => {}, submitContinued: async () => false,
+} }));
 vi.mock('../../src/app/library', () => ({ documentFile: () => { throw new Error('Already prepared'); } }));
 vi.mock('../../src/keys/store', () => ({ readProviderKey: host.key, readGatewayHeaders: async () => ({ outcome: 'absent' }) }));
 vi.mock('../../src/offline/database', () => ({ offlineRepository: async () => host.repository }));
@@ -62,6 +69,64 @@ beforeEach(async () => {
   vi.useFakeTimers();
 });
 afterEach(() => { stop(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+it.each(['first key', 'restored', 'loading', 'selection', 'Resume all', 'ring', 'online', 'other Provider'])(
+  'keeps a disabled Provider’s earlier work out of a subsequent activation, %s (#897)', async action => {
+    stop();
+    vi.resetModules();
+    const gate = Promise.withResolvers<void>();
+    const paused = action === 'Resume all' || action === 'ring';
+    const restored = ['restored', 'loading'].includes(action);
+    host.repository.tasks = async () => {
+      if (action === 'loading') await gate.promise;
+      return restored || paused ? [{
+        id: 'work', document: 'book', voice, chapters: ['a'], state: paused ? 'paused' : 'queued',
+        paused: paused ? ['a'] : [], failed: [], error: null,
+      }] : [];
+    };
+    runtime = await import('../../src/offline/runtime');
+    (await import('../../src/app/consent')).configureConsent({ kept: () => true, keep: () => {}, ask: async () => true });
+    runtime.configureDownloads(action === 'other Provider' ? { ...settings, enabledProviders: ['compatible'] } : disabled);
+    stop = runtime.startDownloads();
+    if (action !== 'online') host.connectivity({ connected: false });
+    await vi.advanceTimersByTimeAsync(5);
+    let start: Promise<boolean> | undefined;
+    if (action === 'first key') host.key.mockImplementationOnce(async () => {
+      await gate.promise;
+      return { outcome: 'found', secret: 'fixture' };
+    });
+    if (action === 'ring') runtime.toggleChapter(task(), 'a');
+    else if (paused) runtime.toggleTask(task());
+    else if (!restored) start = runtime.startDownload('book', voice, ['a']);
+    await vi.advanceTimersByTimeAsync(10);
+    if (action === 'online') expect(task()).toMatchObject({ state: 'blocked', error: expect.stringContaining('disabled') });
+    expect(transport).not.toHaveBeenCalled();
+
+    const next = action === 'other Provider' ? settings :
+      { ...settings, compatible: { baseURL: 'https://second.example', model: 'second' } };
+    runtime.configureDownloads(next);
+    gate.resolve();
+    host.connectivity({ connected: true });
+    await vi.advanceTimersByTimeAsync(5000);
+    if (action !== 'other Provider') {
+      expect(transport).not.toHaveBeenCalled();
+      if (action === 'first key') {
+        expect(await start).toBe(false);
+        expect(runtime.downloadTasks('book')).toEqual([]);
+        expect(await runtime.startDownload('book', voice, ['a'])).toBe(true);
+      } else {
+        expect(task().state).toBe(action === 'online' ? 'blocked' : 'paused');
+        runtime.toggleTask(task());
+      }
+      await vi.advanceTimersByTimeAsync(10);
+    }
+    expect(transport).toHaveBeenCalledOnce();
+    const [url, init] = transport.mock.calls[0];
+    expect(String(url)).toContain(next.compatible.baseURL);
+    expect(JSON.parse(String(init?.body)).model).toBe(next.compatible.model);
+    expect(save).toHaveBeenCalledOnce();
+    expect(task().state).toBe('done');
+  });
 
 it.each(['first key', 'restored task', 'unrelated key', 'unrelated task'])(
   'remembers disablement before the Download is queued, %s (#895)', async wait => {
