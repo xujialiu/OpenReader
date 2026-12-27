@@ -133,6 +133,41 @@ class MacInstallTests(unittest.TestCase):
                 installer.install(args)
             run.assert_not_called()
 
+    def attempt_backup(self, source, target, backup):
+        args = types.SimpleNamespace(app=source, replace=True, backup_dir=backup, no_backup=False, launch=False)
+        with patch.object(installer, "TARGET", target), patch.object(Path, "home", return_value=self.root), \
+             patch.object(installer, "mac_id", return_value="MAC_UDID"), \
+             patch.object(installer, "inspect_app", side_effect=lambda app, device: installer.app_bundle(app)), \
+             patch.object(installer, "running_mac_app", return_value=False), patch("builtins.print"):
+            installer.install(args)
+
+    def test_backup_cannot_be_part_of_a_package_or_its_own_input(self):
+        source, _ = self.wrapper("New.app")
+        target, _ = self.wrapper()
+        container = self.root / "Library/Containers" / installer.BUNDLE
+        container.mkdir(parents=True)
+        alias = self.root / "alias"
+        alias.symlink_to(source)
+        for index, parent in enumerate((source, target, container, alias)):
+            backup = parent / f"nested-{index}/backup"
+            with self.subTest(parent=parent), patch.object(installer, "run") as run:
+                with self.assertRaisesRegex(ValueError, "Backup directory"):
+                    self.attempt_backup(source, target, backup)
+                run.assert_not_called()
+                self.assertFalse(backup.parent.exists())
+
+    def test_sibling_backup_precedes_authorization(self):
+        source, _ = self.wrapper("New.app")
+        target, _ = self.wrapper()
+        container = self.root / "Library/Containers" / installer.BUNDLE
+        container.mkdir(parents=True)
+        backup = self.root / "OpenReader.app.backup"
+        with patch.object(installer, "run") as run:
+            self.attempt_backup(source, target, backup)
+            self.assertEqual(run.call_args_list[0].args[0], ["ditto", container, backup.resolve() / "container"])
+            self.assertEqual(run.call_args_list[1].args[0][0], "osascript")
+        self.assertTrue((backup / "README.txt").is_file())
+
     def test_install_plan_stages_and_checks_before_move_and_never_deletes_data(self):
         source, _ = self.wrapper("A 'quoted' new.app")
         target, _ = self.wrapper()

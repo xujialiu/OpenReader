@@ -209,10 +209,18 @@ def install(args):
             raise ValueError("The target is another application; refusing replacement.")
     if args.backup_dir:
         backup = args.backup_dir.expanduser().absolute()
-        if backup.exists():
+        if backup.exists() or backup.is_symlink():
             raise ValueError("Backup directory already exists; choose a new private directory.")
-        backup.mkdir(parents=True, mode=0o700)
+        backup = backup.resolve()
         container = Path.home() / "Library/Containers" / BUNDLE
+        # The source wrapper is copied in full and the old package moves to
+        # Trash. Compare existing ancestors by identity on case-insensitive Macs.
+        for directory in (source, TARGET, container):
+            if backup.is_relative_to(directory.resolve()) or (
+                directory.exists() and any(p.exists() and p.samefile(directory) for p in backup.parents)
+            ):
+                raise ValueError("Backup directory must be outside both app packages and the app container.")
+        backup.mkdir(parents=True, mode=0o700)
         if container.exists():
             run(["ditto", container, backup / "container"])
         (backup / "README.txt").write_text("OpenReader app-container copy only. Keychain is NOT included. Quit the app before restoring.\n")
