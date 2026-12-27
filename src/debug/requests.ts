@@ -21,7 +21,13 @@ export function loggedFetch(category: 'provider' | 'lookup', who: string, fetch:
       debugLog(category, `${who} ${method} ${cutAddress(url)} -> ${response.status} in ${Date.now() - started} ms`);
       return response;
     } catch (problem) {
-      debugLog(category, `${who} ${method} ${cutAddress(url)} failed after ${Date.now() - started} ms: ${describeProblem(problem)}`);
+      const elapsed = Date.now() - started;
+      // An error can echo the original typed address (including spaces), or a normalized URL.
+      const address = cutAddress(url);
+      const detail = describeProblem(problem);
+      const typed = /^https?:\/\//i.test(url) ? detail.split(url).join(address) : detail;
+      const safe = typed.replace(/\bhttps?:\/\/[^\s"]+/gi, cutAddress);
+      debugLog(category, `${who} ${method} ${address} failed after ${elapsed} ms: ${safe}`);
       throw problem;
     }
   };

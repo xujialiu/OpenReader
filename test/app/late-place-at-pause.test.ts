@@ -99,7 +99,12 @@ vi.mock('../../src/app/use-voices', () => ({ useVoiceLists: () => ({ voicesOf: (
 vi.mock('../../src/app/voice-catalog', () => ({ knownVoice: () => null }));
 vi.mock('../../src/app/controls', () => ({ INK: { page: '#fff', quiet: '#888' } }));
 vi.mock('../../src/app/text-styles', () => ({ TEXT: { subhead: {} } }));
-vi.mock('../../src/app/walkthrough-harness', () => ({ hlog() {}, probeScript: () => '', statusLine: () => '', useHarnessCommands() {} }));
+const lines = vi.hoisted(() => [] as string[]);
+vi.mock('../../src/app/walkthrough-harness', () => ({
+  hlog(line: string) { lines.push(line); },
+  statusLine: (s: { playing: boolean; utterance: number | null }) => `playing=${s.playing} utterance=${s.utterance}`,
+  probeScript: () => '', useHarnessCommands() {},
+}));
 vi.mock('../../src/app/use-provider-secrets', () => ({ useProviderKey: () => ({ presence: { state: 'held' } }) }));
 vi.mock('../../src/app/document', () => ({
   identifyFile: async () => { throw new Error('not in this test'); },
@@ -357,4 +362,34 @@ describe('a newer place that arrives while the phone speaks, again, a sentence i
   it('control, passing today (#105): wins when the phone is still on the sentence the Document opened at', async () => {
     expect(await afternoon({ stored: true, heard: [0] })).toEqual(NEWEST_WINS);
   });
+});
+
+it.each([750, 250])('records active Reading while sentence cues arrive every %i ms (#320)', async (spacing) => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'], now: START });
+  const page = Array.from({ length: 32 }, (_, i) => ({
+    ...PAGE[0], id: `0.${i}`, text: `Sentence number ${i}.`, cfi: `epubcfi(/6/2[s0]!/4/${2 * (i + 1)})`,
+  }));
+  const m = await open(false, folder().deps, page);
+  try {
+    await m.pass(500);
+    await m.press('play');
+    expect(world.engines[0].calls).toContain('play');
+    lines.length = 0;
+    const count = 6_000 / spacing;
+    for (let i = 0; i < count; i++) {
+      await m.hears(i);
+      await m.pass(spacing);
+    }
+    expect(lines.length).toBeGreaterThan(1);
+    expect(lines.at(-1)).toBe(`playing=true utterance=${count - 1}`);
+    lines.length = 0;
+    await m.pass(5_000);
+    expect(lines).toEqual([`playing=true utterance=${count - 1}`]);
+    await m.press('pause');
+    await m.pass(500);
+    expect(lines.at(-1)).toMatch(/^playing=false/);
+  } finally { await m.down(); }
+  lines.length = 0;
+  await m.pass(5_000);
+  expect(lines).toEqual([]);
 });

@@ -203,6 +203,55 @@ describe('a request line', () => {
     expect(lines.join('\n')).not.toMatch(/SECRET|pw-in-url|SELECTED/);
   });
 
+  it.each(['provider', 'lookup'] as const)('filters URL echoes in a failed %s request without changing the rejection (#864)', async category => {
+    const output: string[] = [];
+    const writer = createDebugLog({
+      files: { list: () => [], size: () => 0, append: (_name, text) => void output.push(text), remove() {} },
+      now: Date.now, systemLog: line => void output.push(line),
+    });
+    setDebugLogWriter(writer);
+    try {
+      const url = 'https://tester:private-password@host.invalid/query?q=private selection&sig=private-signature#private-fragment';
+      const problem = category === 'provider' ? new Error(`failed to send ${url} during transfer`)
+        : { reason: 'failed to send', address: 'https://host.invalid/query?q=private%20selection&sig=private-signature' };
+      const request = loggedFetch(category, 'fixture', async () => { throw problem; });
+      await expect(request(url)).rejects.toBe(problem);
+      writer.flush();
+      expect(output).toHaveLength(2);
+      for (const line of output) {
+        expect(line).not.toMatch(/private-|sig=|\?q=/);
+        expect(line).toContain('fixture GET https://host.invalid/query failed after');
+        expect(line).toContain('failed to send');
+        expect(line.match(/https:\/\/host\.invalid\/query/g)).toHaveLength(2);
+        if (category === 'provider') expect(line).toContain('during transfer');
+      }
+    } finally { setDebugLogWriter(null); }
+  });
+
+  it('a failed system sink cannot turn a successful request into a rejection (#850)', async () => {
+    const file: string[] = [];
+    const log = createDebugLog({
+      files: { list: () => [], size: () => 0, append: (_name, text) => void file.push(text), remove() {} },
+      now: Date.now, systemLog() { throw new Error('sink unavailable'); },
+    });
+    setDebugLogWriter(log);
+    try {
+      const response = new Response('ok');
+      const transport = vi.fn<typeof fetch>(async () => response);
+      const request = loggedFetch('provider', 'fixture', transport);
+      await expect(request('https://example.invalid')).resolves.toBe(response);
+      log.flush();
+      expect(transport).toHaveBeenCalledOnce();
+      expect(file.join('')).toContain('GET https://example.invalid -> 200');
+    } finally { setDebugLogWriter(null); }
+  });
+
+  it('preserves the original fetch rejection when diagnostic properties throw (#850)', async () => {
+    const problem = Object.defineProperty(new Error('network'), 'kind', { get() { throw new Error('getter'); } });
+    const request = loggedFetch('provider', 'fixture', async () => { throw problem; });
+    await expect(request('https://example.invalid')).rejects.toBe(problem);
+  });
+
   it('reads nothing of a request but its address and method', () => {
     const code = readFileSync(new URL('../../src/debug/requests.ts', import.meta.url), 'utf8').replace(/\/\*\*[\s\S]*?\*\//g, '');
     expect(code).not.toMatch(/\.headers|\.body|\binit\?\.(?!method)/);

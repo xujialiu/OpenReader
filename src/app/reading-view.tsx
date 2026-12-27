@@ -44,7 +44,7 @@ import { useLookup } from './use-lookup';
 import { illustrationSource } from './illustration-page';
 import { IllustrationView, type OpenIllustration } from './illustration-view';
 import { Reader, useReader } from '@epubjs-react-native/core';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { PdfReader, skippedPages } from '../renderer/pdf-reader';
 import type { PdfLayout, PdfSource } from '../core/document/pdf';
 import { pdfNavigation } from './pdf-navigation';
@@ -984,16 +984,18 @@ export function ReadingView({
     }
   }, 'reader', command => command.do !== 'js' || (page.ready && page.generation === liveGeneration.current));
   const watched = useRef({ line: '', ticks: 0 });
+  // Cues can change status faster than the interval. Read it at the tick without restarting the clock (#320).
+  const logStatus = useEffectEvent(() => {
+    const line = statusLine(status, AppState.currentState ?? 'unknown');
+    watched.current.ticks += 1;
+    if (line === watched.current.line && watched.current.ticks % 10 !== 0) return;
+    watched.current.line = line;
+    hlog(line);
+  });
   useEffect(() => {
-    const timer = setInterval(() => {
-      const line = statusLine(status, AppState.currentState ?? 'unknown');
-      watched.current.ticks += 1;
-      if (line === watched.current.line && watched.current.ticks % 10 !== 0) return;
-      watched.current.line = line;
-      hlog(line);
-    }, 500);
+    const timer = setInterval(() => logStatus(), 500);
     return () => clearInterval(timer);
-  }, [status]);
+  }, []);
   /**
    * A Debug Note just written (#305): the Reading's state at Save, beside it
    * in the Debug Log, the status line now rather than up to 5 s later and the

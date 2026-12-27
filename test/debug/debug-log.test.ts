@@ -169,6 +169,12 @@ describe('a Debug Log line', () => {
     expect(cutAddress('https://dav.example.com?to=a@b')).toBe('https://dav.example.com');
   });
 
+  it('redacts a known value crossing the address length limit (#834)', () => {
+    forbidCredential('fixture', 'synthetic-crossing-value');
+    const address = 'https://example.invalid/'.padEnd(TEXT_CHARS - 12, 'a') + 'synthetic-crossing-value';
+    expect(cutAddress(address)).not.toContain('synthetic');
+  });
+
   it('goes to the system log at once, without the stamp, one call per line', () => {
     const disk = folder();
     const systemLog = vi.fn();
@@ -212,6 +218,21 @@ describe('batching: never one file write per line', () => {
     const lines = disk.text.get('debug-log-000001.txt')!.trim().split('\n');
     expect(lines).toHaveLength(BUFFERED_LINES + 1);
     expect(lines.at(-1)).toContain('[app] 7 lines were dropped');
+  });
+
+  it('filters, flattens and bounds the public report of an append failure (#850)', () => {
+    const disk = folder();
+    const systemLog = vi.fn();
+    const log = createDebugLog({
+      files: { ...disk.files, append() { throw new Error('Authorization: Bearer synthetic-token\n' + 'x'.repeat(3000)); } },
+      now: () => AT, systemLog,
+    });
+    log.write('hx', 'example');
+    log.flush();
+    const report = systemLog.mock.lastCall![0] as string;
+    expect(report).not.toMatch(/synthetic-token|\n/);
+    expect(report).toContain('Authorization: [credential] ⏎ ');
+    expect(report.length).toBeLessThanOrEqual('[app] '.length + LINE_CHARS);
   });
 
   it('says in the system log when a batch could not be written, and writes the next', () => {
@@ -259,6 +280,19 @@ describe('rolling: twenty files of 5 MB, the oldest dropped first (#305)', () =>
     expect(disk.files.list().filter((name) => name.startsWith('debug-log-')).sort()).toEqual(
       Array.from({ length: 20 }, (_, i) => serialName(i + 2)),
     );
+  });
+
+  it('retains the Debug Note after rotating a full batch and counting overflow (#838)', () => {
+    const disk = folder({ [serialName(1)]: FILE_BYTES - 10 });
+    const log = createDebugLog({ files: disk.files, now: () => AT });
+    for (let i = 0; i < BUFFERED_LINES + 3; i++) log.write('hx', 'busy');
+    log.write('debug-note', 'saved');
+    log.flush();
+    const lines = disk.text.get(serialName(2))!.trim().split('\n');
+    expect(lines.at(-1)).toContain('[debug-note] saved');
+    expect(lines.at(-2)).toContain('[app] 3 lines were dropped');
+    expect(lines).toHaveLength(BUFFERED_LINES + 2);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('splits a multibyte flush at whole lines and keeps their order (#430)', () => {

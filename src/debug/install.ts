@@ -21,6 +21,7 @@ import {
   describeValue,
   flushDebugLog,
   setDebugLogWriter,
+  writeSystemLine,
   type ClearedLog,
   type DebugLogFiles,
   type DebugLogVersion,
@@ -73,7 +74,7 @@ export function installDebugLog(): void {
     folder.create({ intermediates: true, idempotent: true });
     offlineNative?.excludeFromBackup(folder.uri);
   } catch (problem) {
-    systemLog?.(`[app] the Debug Log's folder could not be made: ${describeValue(problem)}`);
+    writeSystemLine(systemLog, 'app', `the Debug Log's folder could not be made: ${describeValue(problem)}`);
   }
   const files = folderFiles(folder);
   // Only Debug gets here; its Build Number is the formal base + 2 (#324).
@@ -82,7 +83,7 @@ export function installDebugLog(): void {
   try {
     cleared = clearForVersion(files, versionFile(folder), version);
   } catch (problem) {
-    systemLog?.(`[app] the Debug Log of another version could not be cleared: ${describeValue(problem)}`);
+    writeSystemLine(systemLog, 'app', `the Debug Log of another version could not be cleared: ${describeValue(problem)}`);
   }
   setDebugLogWriter(createDebugLog({ files, now: () => Date.now(), systemLog }));
 
@@ -95,12 +96,26 @@ export function installDebugLog(): void {
 
   // Capture at native event time, not at the later JS delivery time. No native
   // subscription or timer exists without Debug Mode. Empty drains write nothing.
+  let capturing = false;
+  let drainFailed = false;
   const drainPlayback = () => {
-    if (native) recordNativePlayback(native.drainPlaybackCapture(), Date.now());
+    if (!native || !capturing) return;
+    try {
+      recordNativePlayback(native.drainPlaybackCapture(), Date.now());
+      drainFailed = false;
+    } catch {
+      if (!drainFailed) debugLog('app', 'playback capture drain failed');
+      drainFailed = true;
+    }
   };
   if (native) {
-    native.startPlaybackCapture();
-    setInterval(drainPlayback, 1_000);
+    try {
+      native.startPlaybackCapture();
+      capturing = true;
+      setInterval(drainPlayback, 1_000);
+    } catch {
+      debugLog('app', 'playback capture start failed');
+    }
   }
 
   AppState.addEventListener('change', (state) => {
@@ -120,6 +135,8 @@ export function installDebugLog(): void {
   const errors = (globalThis as { ErrorUtils?: ErrorUtilsShape }).ErrorUtils;
   const previous = errors?.getGlobalHandler();
   errors?.setGlobalHandler((error, isFatal) => {
+    // A full batch would discard the fatal error before the final flush (#838).
+    if (isFatal) flushDebugLog();
     debugLog('error', `${isFatal ? 'fatal' : 'uncaught'} ${describeValue(error)}`);
     // The app may be gone before the next flush.
     if (isFatal) flushDebugLog();

@@ -57,7 +57,7 @@ export class LookupResponseGate {
 
   constructor(readonly run: string, private readonly original: typeof fetch, private readonly changed: () => void) {
     this.wrapper = (input, init) => {
-      if (!this.installed) return this.original(input, init);
+      if (!this.active()) return this.original(input, init);
       const match = lookupQuery(input, init);
       if (!match) return this.original(input, init);
       this.count += 1;
@@ -88,7 +88,6 @@ export class LookupResponseGate {
           },
           release: () => {
             if (settled || !response) return false;
-            if (Date.now() >= record.deadlineAt) { this.restore('deadline'); return false; }
             settled = true; cleanup();
             // The original Response may still be streaming after fetch resolves.
             // Preserve caller-owned body cancellation without wrapping its readers
@@ -108,8 +107,7 @@ export class LookupResponseGate {
         if (!this.installed) return; // A failed status write cancels the control.
         try {
           void this.original(input, { ...init, signal: controller.signal }).then(answer => {
-            if (settled) return;
-            if (Date.now() >= record.deadlineAt) { this.restore('deadline'); return; }
+            if (settled || !this.active()) return;
             response = answer; record.state = 'held'; record.heldAt = Date.now();
             this.changed();
           }, error => {
@@ -127,8 +125,21 @@ export class LookupResponseGate {
     this.expiry = setTimeout(() => this.restore('expired'), 120_000);
   }
 
+  /** After suspension a command or fetch can run before the expired timers (#840).
+   * Any overdue request cancels the whole control, even one still waiting for headers. */
+  private active(): boolean {
+    if (!this.installed) return false;
+    const now = Date.now();
+    if (globalThis.fetch !== this.wrapper) this.restore('observer-changed');
+    else if (now >= this.expiresAt) this.restore('expired');
+    else if (this.requests.some(r => (r.state === 'requested' || r.state === 'held') && now >= r.deadlineAt)) {
+      this.restore('deadline');
+    }
+    return this.installed;
+  }
+
   snapshot(): LookupGateSnapshot {
-    if (this.installed && globalThis.fetch !== this.wrapper) this.restore('observer-changed');
+    this.active();
     return {
       run: this.run, service: 'free-dictionary', installed: this.installed, installedAt: this.installedAt, expiresAt: this.expiresAt,
       count: this.count, pending: this.pending.size, held: this.requests.filter(request => request.state === 'held').length,
@@ -136,6 +147,7 @@ export class LookupResponseGate {
     };
   }
   release(): number {
+    if (!this.active()) return 0;
     let released = 0;
     for (const entry of this.pending) if (entry.release()) released += 1;
     return released;
