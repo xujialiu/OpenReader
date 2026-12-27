@@ -82,6 +82,7 @@ final class PdfSpacing {
   private var corrections: [Int: String] = [:]
   private var clip: CGRect?
   private var origins: [Origin] = []
+  private var titleOrigins = false
   private let text: NSString
   private let page: PDFPage
   private lazy var sameOffsets = page.string?.utf16.elementsEqual((text as String).utf16) == true
@@ -101,12 +102,13 @@ final class PdfSpacing {
     analyze(page, text: text)?.insertions
   }
 
-  static func analyze(_ page: PDFPage, text: String) -> Analysis? {
+  static func analyze(_ page: PDFPage, text: String, titleOrigins: Bool = false) -> Analysis? {
     guard !text.isEmpty, let ref = page.pageRef, let table = CGPDFOperatorTableCreate() else { return nil }
     defer { CGPDFOperatorTableRelease(table) }
     let stream = CGPDFContentStreamCreateWithPage(ref)
     defer { CGPDFContentStreamRelease(stream) }
     let state = PdfSpacing(page, text as NSString, stream, table)
+    state.titleOrigins = titleOrigins
     CGPDFOperatorTableSetCallback(table, "Do") { scanner, info in
       guard let info else { return }
       let state = Unmanaged<PdfSpacing>.fromOpaque(info).takeUnretainedValue()
@@ -254,7 +256,7 @@ final class PdfSpacing {
       aligned?.replaceCharacters(in: NSRange(location: offset, length: 1), with: glyph)
     }
     return Analysis(insertions: insertions.isEmpty ? nil : insertions,
-                    origins: clipped && state.origins.count < 8192 ? state.origins : [],
+                    origins: (clipped || titleOrigins) && state.origins.count < 8192 ? state.origins : [],
                     alignedText: aligned as String?,
                     expansions: state.expansions.isEmpty ? nil : state.expansions.sorted { $0.key < $1.key }
                       .map { PdfInsertion(at: $0.key, text: $0.value) })
@@ -669,7 +671,8 @@ final class PdfSpacing {
         glyphPen = (pen.x + dx * size * pen.scale, pen.y, pen.scale, pen.vertical)
       }
     }
-    if let matrix, let transform = style.transform, size > 0, !bytes.isEmpty, origins.count < 8192 {
+    if let matrix, let transform = titleOrigins ? style.glyphTransform : style.transform,
+       transform.d > 0, size > 0, !bytes.isEmpty, origins.count < 8192 {
       let point = CGPoint(x: matrix.x, y: matrix.y).applying(transform)
       if depth == 0, bytes.count == 1, bytes[0] < 32, style.horizontalScale == 100,
          style.spacing == 0, adjustment == 0, matrix.scale == matrix.vertical {
