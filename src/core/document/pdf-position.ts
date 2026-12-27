@@ -61,8 +61,10 @@ export function pdfSilentResume(layout: PdfLayout, position: ReadingPlace, utter
     const prefix = normalize(position.anchor.prefix);
     if (prefix ? !before.endsWith(prefix) : !!before) return null;
   }
+  // A continuation can start inside an Utterance. Its first source unit
+  // can also precede the next spoken span (padding or a silent divider).
   const utterance = next ? utterances.findIndex(u => u.speakable && u.spans.some(s =>
-    s.block === next.block && s.start <= next.offset && next.offset < s.end)) : -1;
+    s.block > next.block || (s.block === next.block && next.offset < s.end))) : -1;
   return { page: loc.page, utterance };
 }
 

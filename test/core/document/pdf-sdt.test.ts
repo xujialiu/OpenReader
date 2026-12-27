@@ -60,6 +60,29 @@ it('rejoins the explicit page continuation past a figure and embedded table titl
   expect(pdfHit(layout, 1, 9)).toBeNull();
   expect(layout.silentRegions?.find(r => r.page === 1 && r.start <= 9 && 9 < r.end)?.next)
     .toEqual({ block: 1, offset: 0 });
+  const old = project(source, [node('paragraph', 'Table 2. Marine survey', 1, 15, 40, 160)]);
+  const savedRow = pdfReadingPlace(pdfNarration(old.blocks, 'en')[0], old.blocks)!;
+  expect(pdfSilentResume(layout, savedRow, us)).toEqual({ page: 1, utterance: 1 });
+  expect(pdfSilentResume(layout, { ...savedRow, anchor: { ...savedRow.anchor, exact: 'Unrelated' } }, us)).toBeNull();
+});
+
+it.each([['   First body sentence.', 1], ['——', 2]] as const)('resumes beyond a silent table followed by “%s” (#882)', (after, expected) => {
+  const rows: Row[] = [['Before.', 10, 20, 120], ['Total 34', 10, 40, 100],
+    [after, 10, 70, 160], ['Last sentence.', 10, 90, 140]];
+  const source = { pages: [sheet(rows)], outline: [] };
+  const nodes = rows.map(([text, x, y, w]) => node('paragraph', text, 0, x, y, w));
+  const old = project(source, nodes);
+  const place = pdfReadingPlace(pdfNarration(old.blocks, 'en')[1], old.blocks)!;
+  const resume = (content: Node[]) => {
+    const layout = project(source, content);
+    const us = pdfNarration(layout.blocks, 'en');
+    const found = pdfSilentResume(layout, place, us);
+    expect(found?.page).toBe(0);
+    return found!.utterance;
+  };
+  nodes[1].type = 'table';
+  expect(resume(nodes)).toBe(expected);
+  expect(resume(nodes.slice(0, 2))).toBe(-1);
 });
 
 it.each(['Table 3. Lake depth', 'Lake depth'])('skips the caption “%s” and keeps independent and detached prose', title => {
