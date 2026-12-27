@@ -528,6 +528,39 @@ it('publishes a repaired duplicate without writing or changing its saved positio
   expect(disk.files.get('file:///documents/library.json')).toBe(original);
 });
 
+it.each(['hidden', 'read refused', 'hidden with peer'])('retries migration after an EPUB was %s (#774)', async fault => {
+  const rule = 'file:///documents/library-id-rule';
+  disk.files.delete(rule);
+  const packed = (text: string) => Buffer.from(zip([{ name: 'part.xhtml', data: utf8(text) }])).toString('latin1');
+  const legacy = documentFile(entry.id, 'epub');
+  disk.files.set(legacy.uri, packed('First'));
+  const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
+  const { identity } = await identifyFile(legacy);
+  if (fault === 'hidden with peer') {
+    disk.files.set(documentFile(newId, 'epub').uri, packed('Peer'));
+    disk.files.set('file:///documents/library.json', serializeLibrary([entry, { ...entry, id: newId, title: 'Peer' }]));
+  }
+  const open = vi.spyOn(File.prototype, 'open');
+  if (fault === 'read refused') {
+    const handle = legacy.open();
+    vi.spyOn(handle, 'readBytesSync').mockImplementation(() => { throw new Error('Read refused'); });
+    open.mockReturnValueOnce(handle);
+  } else disk.inaccessible = legacy.uri;
+  const app = await mount();
+  open.mockRestore();
+  expect(app.library.current(entry.id)).toEqual(entry);
+  expect(disk.files.has(rule)).toBe(false);
+  expect(app.library.note).toContain('could not be read');
+  if (fault === 'hidden with peer') expect(app.library.current(newId)).toBeNull();
+
+  disk.inaccessible = '';
+  const retry = await mount();
+  expect(retry.library.current(identity.id)).toEqual({ ...entry, ...identity });
+  expect(retry.library.current(entry.id)).toBeNull();
+  expect(disk.files.get(rule)).toBe(DOCUMENT_ID_RULE);
+  expectNoStaging();
+});
+
 it.each(['missing', 'different', 'different with write refusal'])('protects both entries when a migration target is %s (#772)', async fault => {
   const rule = 'file:///documents/library-id-rule';
   disk.files.delete(rule);

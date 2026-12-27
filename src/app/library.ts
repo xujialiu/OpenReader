@@ -427,10 +427,6 @@ export function migrateDocumentIds(loaded: LoadedLibrary): IdMigration {
   const newFiles: File[] = [];
   try {
     plan = planIdMigration(loaded.entries, identifyStored);
-    if (plan.entries === loaded.entries) {
-      writeIdRule(rule);
-      return unchanged;
-    }
     for (const rename of plan.renames) {
       if (!rename.superseded) {
         const target = documentFile(rename.to, rename.format);
@@ -438,7 +434,7 @@ export function migrateDocumentIds(loaded: LoadedLibrary): IdMigration {
         keepDocument(rename.to, rename.format, documentFile(rename.from, rename.format), { move: false });
       }
     }
-    writeLibrary(plan.entries, loaded);
+    if (plan.entries !== loaded.entries) writeLibrary(plan.entries, loaded);
   } catch (problem) {
     let note = `The book files could not be updated: ${describe(problem)}. OpenReader will try again at the next launch.`;
     for (const file of newFiles) {
@@ -457,7 +453,9 @@ export function migrateDocumentIds(loaded: LoadedLibrary): IdMigration {
   } catch (problem) {
     return { entries: plan.entries, note: `The Library was updated. An old book file could not be removed: ${describe(problem)}` };
   }
-  writeIdRule(rule);
+  // A missing file or a short read can be temporary. Keep the next launch
+  // eligible to finish migration even if the other entries were updated.
+  if (!plan.unreadable) writeIdRule(rule);
   return { entries: plan.entries, note: migrationSentence(plan) };
 }
 
