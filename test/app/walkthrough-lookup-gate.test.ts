@@ -379,6 +379,17 @@ it('consumes a gate command once globally and ignores stale/replayed sequence nu
   expect(globalThis.fetch).toBe(original); expect(readStatus()?.command.seq).toBe(seq);
 });
 
+it('does not spend a lookup gate sequence on a malformed numeric string (#857)', async () => {
+  const original = vi.fn<typeof fetch>(async () => definition());
+  globalThis.fetch = original;
+  await mount();
+  await command('hold', { service: 'free-dictionary' });
+  await command('state', { seq: String(Number.MAX_SAFE_INTEGER) });
+  const status = await command('restore');
+  expect(status?.command).toMatchObject({ seq, action: 'restore', ok: true });
+  expect(globalThis.fetch).toBe(original);
+});
+
 it('bounds the idle gate lifetime and request metadata, restores fetch on overflow and cancels every pending promise', async () => {
   const original = vi.fn<typeof fetch>(async () => definition()); globalThis.fetch = original;
   await mount(); await command('hold', { service: 'free-dictionary' });

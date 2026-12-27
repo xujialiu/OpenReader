@@ -66,6 +66,29 @@ it('does not repeatedly dispatch a command with an unreadable sequence (#575)', 
   expect(run).not.toHaveBeenCalled();
 });
 
+it('rejects malformed commands before dispatch or sequence accounting (#857)', async () => {
+  vi.resetModules();
+  vi.doMock('../../src/debug/mode', () => ({ DEBUG_MODE: true }));
+  const { useHarnessCommands } = await import('../../src/app/walkthrough-harness');
+  const run = vi.fn();
+  function Probe() { useHarnessCommands(run, 'reader'); return null; }
+  let tree!: ReturnType<typeof create>;
+  await act(async () => { tree = create(createElement(Probe)); });
+  try {
+    const send = async (body: unknown) => {
+      disk.body = JSON.stringify(body);
+      await act(async () => { vi.advanceTimersByTime(250); });
+    };
+    for (const seq of [true, '', '2', [3], -2, 1.5, Number.MAX_SAFE_INTEGER + 1]) await send({ seq, do: 'play' });
+    await send({ seq: 4, do: ['play'] });
+    await send({ seq: 5, do: 'watchfetch', host: ['example.invalid'] });
+    await send({ seq: 6, do: 'breakfetch', host: 'example.invalid', from: true });
+    await send({ seq: 7 });
+    await send({ seq: 7, do: 'pause' });
+    expect(run.mock.calls).toEqual([[{ seq: 7, do: 'pause' }]]);
+  } finally { await act(async () => tree.unmount()); }
+});
+
 it.each([
   ['reader', 'js'], ['reader', 'play'], ['illustration', 'illustrationstate'], ['screen', 'appearsheet'],
 ] as const)('delivers a staged %s command %s once across replacement views (#575)', async (target, action) => {

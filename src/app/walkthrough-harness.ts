@@ -83,9 +83,13 @@ export function useHarnessCommands(
       try {
         const file = new File(Paths.document, 'harness.json');
         if (!file.exists) return;
-        const body = JSON.parse(file.textSync()) as HarnessCommand & { seq?: number };
-        const seq = Number(body.seq ?? -1);
-        if (!Number.isFinite(seq) || seq === -1 || seq === seenByTarget.get(target)) return;
+        const body = JSON.parse(file.textSync()) as HarnessCommand | null;
+        // Validate before spending a sequence. Coercion can turn [1] into 1 or ['play'] into Play.
+        if (!body || typeof body.do !== 'string' || !body.do.trim()) return;
+        const seq = body.seq;
+        if (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 0 || seq === seenByTarget.get(target)) return;
+        if ((body.do === 'watchfetch' || body.do === 'breakfetch') && typeof body.host !== 'string') return;
+        if (body.do === 'breakfetch' && body.from !== undefined && typeof body.from !== 'number') return;
         // Leave a staged measurement on disk until its web bridge is ready.
         // The next poll reads the latest command, so Pause is never queued
         // behind a probe for a page that may not finish loading.
@@ -94,7 +98,7 @@ export function useHarnessCommands(
         if (body.do === 'lookupgate') {
           // Shell, ReaderScreen and ReadingView poll the same file. This app-
           // runtime command is consumed once, not once per mounted reader.
-          if (Number.isSafeInteger(seq) && seq > seenLookupGateSeq) {
+          if (seq > seenLookupGateSeq) {
             seenLookupGateSeq = seq;
             runLookupGateCommand(body, seq);
           }
@@ -142,7 +146,7 @@ function runLookupGateCommand(command: HarnessCommand, seq: number): void {
   const run = typeof command.run === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(command.run) ? command.run : null;
   gateCommand = { seq, action, run, ok: false, error: null, released: 0 };
   const refuse = (error: string) => { gateCommand.error = error; writeLookupGateStatus(); };
-  if (!action || !run || !Number.isSafeInteger(command.seq) ||
+  if (!action || !run ||
       Object.keys(command).some(key => !['seq', 'do', 'action', 'run', 'service'].includes(key))) {
     refuse('invalid-command');
     return;
