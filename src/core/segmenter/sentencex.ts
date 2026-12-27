@@ -81,18 +81,20 @@ import { locate, type SplitSentences } from './sentences';
 export const splitWithSentencex: SplitSentences = (language, text) => {
   const rule = sentencexLanguage(language);
   const pieces = segment(rule, text);
-  if (rule !== 'en' || pieces.length < 2 || !pieces.some(piece => PREFIXED_TITLE.test(piece))) return pieces;
+  const title = (piece: string) => rule === 'en' && PREFIXED_TITLE.test(piece);
+  if (pieces.length < 2 || !pieces.some(piece => title(piece) || DECIMAL_POINT.test(piece))) return pieces;
 
-  // sentencex misses an abbreviation attached to an opening quote or an
-  // em dash. Restore the name to its title, including the
-  // exact whitespace that the package dropped between the pieces (#662).
+  // The splitter drops spaces. Inspect the original gap to keep a title with
+  // its name (#662) or a decimal point directly between two digits (#797).
   const spans = locate(text, pieces);
   if (!spans || spans.length !== pieces.length) return pieces;
   const result: string[] = [];
   for (const [i, piece] of pieces.entries()) {
-    if (i && PREFIXED_TITLE.test(pieces[i - 1])) {
+    if (i) {
+      const previous = pieces[i - 1];
       const following = text.slice(spans[i].start, spans[i].end);
-      if (/^[ \t\u00a0]+\p{Lu}\p{Ll}/u.test(following)) {
+      if ((title(previous) && /^[ \t\u00a0]+\p{Lu}\p{Ll}/u.test(following)) ||
+          (DECIMAL_POINT.test(previous) && /^\p{Nd}/u.test(following))) {
         result[result.length - 1] += following;
         continue;
       }
@@ -102,6 +104,7 @@ export const splitWithSentencex: SplitSentences = (language, text) => {
   return result;
 };
 
+const DECIMAL_POINT = /\p{Nd}[.．﹒]$/u;
 const PREFIXED_TITLE = /[‘“'"—](?:Mr|Mrs|Ms|Dr|Prof)\.$/u;
 
 /**

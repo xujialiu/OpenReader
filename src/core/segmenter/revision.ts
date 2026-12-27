@@ -17,5 +17,6 @@
  * 11: keep closing German single quotation marks with the quoted text (#475).
  * 12: keep English titles after quotes or dashes with the name (#662)
  * and verified PDF section numbers with their headings (#706).
+ * 13: keep decimal points between Unicode digits inside the number (#797).
  */
-export const SEGMENTATION = 12;
+export const SEGMENTATION = 13;

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import esmSegment from 'sentencex';
 // @ts-expect-error -- the pinned package has no declarations for its readable source.
 import sourceLanguages from '../../../node_modules/sentencex/src/languages/index.js';
+import { splitWithSentencex } from '../../../src/core/segmenter/sentencex';
 import { segmentDocument } from '../../../src/app/segment';
 import { sectionChapters } from '../../../src/offline/model';
 import type { SplitSentences } from '../../../src/core/segmenter/sentences';
@@ -167,6 +168,29 @@ describe('a paragraph ending inside a quotation or bracket group (#550)', () => 
       [{ block: 1, start: 0, end: next.length, textOffset: 0 }],
     ]);
     expect(sectionChapters(0, blocks, [], language).flatMap((c) => c.texts)).toEqual([first, next]);
+  });
+});
+
+describe('decimal points between Unicode digits (#797)', () => {
+  it.each([
+    ['hi', 'वह ३.१४ है। वह 3.14 है।', ['वह ३.१४ है।', 'वह 3.14 है।']],
+    ['ar', '٣.١٤', ['٣.١٤']],
+    ['zh', '我有３．１４元。５人。', ['我有３．１４元。', '５人。']],
+    ['ja', '３．１４円。２円。', ['３．１４円。', '２円。']],
+    ['en', '‘Dr. Vale wrote 2.𝟙.𝟛. Then 2.𝟙.𝟛.', ['‘Dr. Vale wrote 2.𝟙.𝟛.', 'Then 2.𝟙.𝟛.']],
+    ['en', '٣. ١٤. ٣... ١٤.', ['٣.', '١٤.', '٣...', '١٤.']],
+    ['hi', '३।१४', ['३।', '१४']],
+  ] as const)('keeps the original %s digits and real sentence boundaries in %s', (language, text, expected) => {
+    expect(splitWithSentencex(language, text)).toEqual(expected);
+    const utterances = segmentDocument([{ text }], language);
+    expect(utterances.map(u => u.text)).toEqual(expected);
+    expect(download(language, text)).toEqual(expected);
+    let from = 0;
+    for (const u of utterances) {
+      const start = text.indexOf(u.text, from);
+      from = start + u.text.length;
+      expect(u.spans).toEqual([{ block: 0, start, end: from, textOffset: 0 }]);
+    }
   });
 });
 
