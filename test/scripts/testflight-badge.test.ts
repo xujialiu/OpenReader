@@ -29,7 +29,7 @@ it('runs the TestFlight CLI through a symlink while imports stay silent (#225)',
     const link = join(dir, 'feed.mjs');
     symlinkSync(script, link);
     symlinkSync(join(ROOT, 'scripts'), join(dir, 'scripts'), 'dir');
-    const run = (...args: string[]) => spawnSync(process.execPath, args, { env: {}, encoding: 'utf8' });
+    const run = (...args: string[]) => spawnSync(process.execPath, args, { env: { NODE_ENV: 'test' }, encoding: 'utf8' });
     expect(run('--input-type=module', '-e', "import './scripts/testflight-badge.mjs';"))
       .toMatchObject({ status: 0, stdout: '', stderr: '' });
     for (const file of [script, link, join(dir, 'scripts/testflight-badge.mjs')]) {
@@ -107,7 +107,7 @@ describe('a failed TestFlight read cannot replace the last published answer (#86
     `;
     return spawnSync(process.execPath, [
       '--import', 'data:text/javascript,' + encodeURIComponent(setup), join(ROOT, 'scripts/testflight-badge.mjs'),
-    ], { env: { ASC_KEY_ID: 'fixture', ASC_ISSUER_ID: 'fixture' }, encoding: 'utf8' });
+    ], { env: { NODE_ENV: 'test', ASC_KEY_ID: 'fixture', ASC_ISSUER_ID: 'fixture' }, encoding: 'utf8' });
   }
 
   it.each([

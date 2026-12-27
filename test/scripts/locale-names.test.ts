@@ -24,7 +24,7 @@ it('generates the same Language table through a symlink and stays silent on impo
     `;
     const run = (...args: string[]) => execFileSync(process.execPath, [
       '--import', 'data:text/javascript,' + encodeURIComponent(setup), ...args,
-    ], { env: {}, encoding: 'utf8' });
+    ], { env: { NODE_ENV: 'test' }, encoding: 'utf8' });
     expect(run('--input-type=module', '-e', `import ${JSON.stringify(pathToFileURL(link).href)};`)).toBe('');
     expect(existsSync(table)).toBe(false);
     const summary = run(script);
