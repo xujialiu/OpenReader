@@ -226,6 +226,32 @@ describe('the refusal shown at a stop (#532)', () => {
   });
 });
 
+describe('Play before the chosen Contents start arrives (#623)', () => {
+  it.each(['text', 'empty', 'Pause'] as const)('holds speech for the selected section: %s', async action => {
+    const book = await open(4);
+    try {
+      const earlier = blocks(0, ['Earlier.']);
+      const prefix = [...earlier, ...blocks(1, ['Unrelated.'])];
+      await book.report(earlier, 0);
+      await book.press(r => r.goToSection(2));
+      await book.play();
+      await book.report(prefix, 1);
+      expect(world.synthesize).not.toHaveBeenCalled();
+      expect(book.reading.readingPosition()).toBeNull();
+      if (action === 'Pause') await book.pause();
+      if (action === 'empty') await book.report(prefix, 2);
+      const target = action === 'empty' ? 3 : 2;
+      await book.report([...prefix, ...blocks(target, ['Chosen.'])], target);
+      if (action === 'Pause') {
+        expect(world.synthesize).not.toHaveBeenCalled();
+        await book.play();
+      }
+      expect(world.synthesize.mock.calls.map(([text]) => text)).toEqual(['Chosen.']);
+      expect(book.reading.readingPosition()?.anchor.exact).toBe('Chosen.');
+    } finally { await book.close(); }
+  });
+});
+
 describe('the last spine item holds no text', () => {
   it('reporting after the last sentence was spoken: the Reading stops at the end of the book', async () => {
     const book = await open();

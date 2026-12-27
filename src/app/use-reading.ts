@@ -1162,6 +1162,7 @@ export function useReading(
     }
     pendingSectionRef.current = null;
     if (target.kind === 'nothing') return;
+    seekingRef.current = false;
     playIntent.current = false;
     const engine = engineRef.current;
     engine?.pause();
@@ -1172,6 +1173,7 @@ export function useReading(
       ...was,
       playing: false,
       buffering: false,
+      seeking: false,
       note: 'Nothing after this point of the document can be read aloud.',
     }));
   }, [seekTo]);
@@ -1437,7 +1439,7 @@ export function useReading(
       if (next.length === 0) {
         if (pdf && resumeRef.current && tryResume(next, reported)) return;
         if (pendingSkipRef.current) adopt(next, reported);
-        if (seekingRef.current) walkForward(section);
+        if (seekingRef.current && !pendingSectionRef.current) walkForward(section);
         const waited = pendingSectionRef.current;
         if (waited?.section === section.index) {
           if (waited.onward) followRow(section.index, true, waited.fragment);
@@ -1832,6 +1834,14 @@ export function useReading(
      * below). Nothing moves the page before this press: the cover may be exactly
      * what the owner wanted to look at.
      */
+    // An unread Document can have text from other sections while the
+    // starting point chosen in Contents is still on its way (#623).
+    if (pendingSectionRef.current) {
+      pendingSectionRef.current.onward = true;
+      seekingRef.current = true;
+      setStatus((was) => ({ ...was, seeking: true }));
+      return;
+    }
     if (loadedRef.current.length === 0) {
       seekingRef.current = true;
       setStatus((was) => ({ ...was, seeking: true, note: null }));
@@ -1939,11 +1949,13 @@ export function useReading(
    * Provider and an audio session is not work to do from inside it.
    */
   useEffect(() => {
-    if (!seekingRef.current || loadedRef.current.length === 0) return;
+    // The chosen section can lead to an already known sentence without
+    // changing the number of Utterances. Other reports can arrive first.
+    if (!seekingRef.current || pendingSectionRef.current || loadedRef.current.length === 0) return;
     seekingRef.current = false;
     setStatus((was) => ({ ...was, seeking: false }));
     start();
-  }, [status.known, start]);
+  }, [status, start]);
 
   /**
    * The place Play was waiting for has landed, or its section reported without
