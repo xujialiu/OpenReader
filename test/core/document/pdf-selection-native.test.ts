@@ -60,6 +60,29 @@ describe.runIf(process.platform === 'darwin')('PDFKit point selections and Share
     return { source, order, text, check };
   }
 
+  it('separates a large number painted to the right of a title in the same PDFKit line (#819)', () => {
+    const { source, check, text } = open(pdf([
+      'BT /F 24 Tf 462 700 Td (Chapter) Tj ET BT /F 92 Tf 465 626.6 Td (13) Tj ET ' +
+      'BT /F 34 Tf 243 626 Td (River Crossing) Tj ET BT /F 12 Tf 60 548 Td (13Tests follow.) Tj ET',
+    ]));
+    const page = source.pages[0];
+    const range = (value: string) => {
+      const start = page.text.indexOf(value);
+      return { page: 0, start, end: start + value.length };
+    };
+    const title = range('River Crossing'), number = range('13');
+    const lines = page.lines.map(l => page.text.slice(l.start, l.end));
+    expect(lines).toEqual(expect.arrayContaining(['13', 'River Crossing', '13Tests follow.']));
+    const result = check([[0, 248, 635], [0, 371, 635], [0, 481, 645], [0, 532, 645]], [[title], [number]]);
+    expect(result.words.map(text)).toEqual(['River', 'Crossing', '13', '13']);
+    for (const boxes of [result.boxes, result.annotations.map(a => a.quads)]) {
+      expect(boxes[0][0][0]).toBeCloseTo(243, 0);
+      expect(boxes[0][0][3]).toBeCloseTo(34, 0);
+      expect(boxes[1][0][0]).toBeCloseTo(465, 0);
+      expect(boxes[1][0][3]).toBeCloseTo(92, 0);
+    }
+  });
+
   it('uses the split margin and body for points, painted ranges and outgoing quads (#654)', () => {
     const { source, order, text, check } = open(pdf([
       'BT /F 10 Tf 533 748 Td (Page) Tj ET BT /F 11 Tf 573 714 Td (123) Tj ET ' +

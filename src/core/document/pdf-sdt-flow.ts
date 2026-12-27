@@ -1,4 +1,5 @@
-import { adjacent, validRect, type PdfStructuredText, type SdtNode } from './pdf-sdt-geometry';
+import { adjacent, mappedText, validRect, type PdfStructuredText, type SdtNode } from './pdf-sdt-geometry';
+import { diagramParagraphs, NUMBERED_FIGURE } from './pdf-sdt-diagrams';
 
 export function plain(node: SdtNode): string {
   return node.text ?? (node.content ?? []).map(plain).join(node.content?.some(child => child.type) ? ' ' : '');
@@ -62,6 +63,76 @@ function isPanelChart(nodes: SdtNode[], rects: number[][][], i: number) {
   return new Set(scales.map(scale => scale.trim())).size < scales.length;
 }
 
+// Rows can be a single widely spaced text object. A second row of keys
+// can itself be classified as a caption before the actual caption.
+function panelKeys(nodes: SdtNode[], rects: number[][][], i: number) {
+  const node = nodes[i];
+  const [page, left, bottom, right, top] = rects[i][0];
+  const lower = nodes[i + 1], box = rects[i + 1][0];
+  const split = /^[A-Z\s]+$/u.test(plain(lower)) && box[0] === page && bottom > box[4] &&
+    Math.abs(left - box[1]) < box[4] - box[2] && Math.abs(right - box[3]) < box[4] - box[2];
+  const end = split ? i + 2 : i + 1;
+  const caption = nodes[end];
+  if (caption?.type !== 'caption' || rects[end].length !== 1 || !NUMBERED_FIGURE.test(plain(caption).trim())) return false;
+  const [other, x, y, x2, y2] = rects[end][0];
+  const gap = (split ? box[2] : bottom) - y2;
+  if (other !== page || gap < 0 || gap > 3 * (y2 - y) ||
+      Math.min(right, x2) - Math.max(left, x) < 0.5 * Math.min(right - left, x2 - x)) return false;
+
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const keys = (plain(node) + (split ? ' ' + plain(lower) : ''))
+    .replace(/(?:\s+\d+(?:\.\d+)?[μµmc\ue000-\uf8ff]?m)+$/u, '').replace(/\s/gu, '');
+  if (keys.length < 2 || keys.length > alphabet.length || [...keys].sort().join('') !== alphabet.slice(0, keys.length)) return false;
+  const named = new Set<string>();
+  for (const [, first, last] of plain(caption).matchAll(/\(([A-Z])(?:[–-]([A-Z]))?\)/gu)) {
+    for (const c of alphabet.slice(alphabet.indexOf(first), alphabet.indexOf(last ?? first) + 1)) named.add(c);
+  }
+  if (![...keys].every(c => named.has(c))) return false;
+  const labels = (node.content ?? []).flatMap(child => child.text ? mappedText(child, []) : [])
+    .filter(piece => /^[A-Z\s]+$/u.test(piece.text) && piece.text.trim());
+  return labels.length > 0 && labels.every(piece => {
+    if (piece.rects.length !== 1 || piece.rects[0][0] !== page) return false;
+    const [, l, b, r, t] = piece.rects[0];
+    return Math.max(right - left, top - bottom) > 5 * (t - b) &&
+      (piece.text.trim().length === 1 || r - l > 3 * (t - b) * piece.text.trim().length);
+  });
+}
+
+// A single ordinary SDT paragraph can collect text from across an entire
+// figure. The caption must belong to that column on the same printed page.
+function isFigureLabelGroup(nodes: SdtNode[], rects: number[][][], i: number) {
+  const node = nodes[i], caption = nodes[i + 1];
+  if (node.type !== 'paragraph' || node.previousPart || node.nextPart || rects[i].length !== 1 ||
+      caption?.type !== 'caption' || rects[i + 1].length !== 1) return false;
+  if (panelKeys(nodes, rects, i)) return true;
+  if (!NUMBERED_FIGURE.test(plain(caption).trim())) return false;
+  const [page, left, bottom, right, top] = rects[i][0];
+  const [other, x, y, x2, y2] = rects[i + 1][0];
+  if (page !== other || bottom < y2 || bottom - y2 > 3 * (y2 - y) ||
+      Math.min(right, x2) - Math.max(left, x) < 0.6 * Math.min(right - left, x2 - x)) return false;
+
+  // A vector plot can have no image sibling. Numeric prose on a few
+  // baselines or a coarse paragraph box is insufficient.
+  const bands = new Set<number>();
+  let area = 0, labels = 0;
+  for (const child of node.content ?? []) {
+    if (child.text === undefined) return false;
+    if (!child.text.trim()) continue;
+    for (const piece of mappedText(child, [])) {
+      if (piece.rects.length !== 1 || piece.rects[0][0] !== page) return false;
+      const [, x, y, x2, y2] = piece.rects[0];
+      if (x < left - 1 || y < bottom - 1 || x2 > right + 1 || y2 > top + 1 ||
+          /\p{L}{2,}\s+\p{L}.*[.!?。！？]$/u.test(piece.text.trim())) return false;
+      area += (x2 - x) * (y2 - y);
+      if (/^[+−-]?\d+(?:\.\d+)?°?$/u.test(piece.text.trim())) {
+        labels++;
+        bands.add(Math.floor(8 * ((y + y2) / 2 - bottom) / (top - bottom)));
+      }
+    }
+  }
+  return labels >= 6 && bands.size >= 4 && area < (right - left) * (top - bottom) * 0.15;
+}
+
 // SDT sometimes gives only the right column of a figure legend its caption
 // type. Match the bounded left column without extending the ordinary float scan.
 function leftLegendParagraphs(nodes: SdtNode[], rects: number[][][], image: number): SdtNode[] {
@@ -98,10 +169,11 @@ function auxiliaryPolicy(nodes: SdtNode[]) {
   const silent = new Set<SdtNode>(), titles = new Set<SdtNode>(), associated = new Set<SdtNode>();
   const rects = nodes.map(n => n.anchor?.pageRects?.filter(validRect) ?? []);
   const touches = (i: number, j: number) => rects[i].some(a => rects[j].some(b => adjacent(a, b)));
-  const formerFigureParagraphs = new Set(nodes.filter((_, i) => isPanelChart(nodes, rects, i)));
+  const formerFigureParagraphs = new Set(nodes.filter((_, i) => isPanelChart(nodes, rects, i) || isFigureLabelGroup(nodes, rects, i)));
   const objects = nodes.flatMap((node, i) => ['table', 'image'].includes(node.type!) ? [i] : []);
   for (const [i, node] of nodes.entries()) {
     if (node.type !== 'caption') continue;
+    for (const part of diagramParagraphs(nodes, rects, i)) formerFigureParagraphs.add(part);
     const title = plain(node).trim();
     const nearby = objects.filter(j => touches(i, j));
     // A title stays silent but bounds the scan for attached rows and notes.
@@ -152,8 +224,44 @@ export interface PhysicalPart {
   formerFigureParagraph: boolean;
 }
 
+// A running title may be classified as a heading on just one page. Require
+// excluded copies on both sides and a separate page number in the same band.
+function runningHeadings(doc: PdfStructuredText) {
+  const excluded = new Map<string, number[]>(), numbers = new Map<number, number[][]>();
+  const candidates = new Map<SdtNode, string>();
+  for (const node of doc.content) {
+    if (node.anchor?.pageRects?.length !== 1 || node.previousPart || node.nextPart ||
+        (node.type !== 'heading' && node.flowClass !== 'excluded')) continue;
+    const [rect] = node.anchor.pageRects;
+    if (!validRect(rect)) continue;
+    const [page, , y] = rect, view = doc.catalog.pages[page]?.viewRect;
+    if (!view || y < view[3] - (view[3] - view[1]) * 0.08) continue;
+    const text = plain(node).trim();
+    const key = JSON.stringify([text, ...rect.slice(1)]);
+    if (node.flowClass !== 'excluded') candidates.set(node, key);
+    else if (/^\d+$/u.test(text)) {
+      const list = numbers.get(page) ?? [];
+      list.push(rect);
+      numbers.set(page, list);
+    } else {
+      const list = excluded.get(key) ?? [];
+      list.push(page);
+      excluded.set(key, list);
+    }
+  }
+  const running = new Set<SdtNode>();
+  for (const [node, key] of candidates) {
+    const [page, x, y, right, top] = node.anchor!.pageRects![0];
+    const copies = excluded.get(key);
+    if (copies?.some(p => p < page) && copies.some(p => p > page) &&
+        numbers.get(page)?.some(([, l, b, r, t]) => (r <= x || l >= right) && b < top && y < t)) running.add(node);
+  }
+  return running;
+}
+
 export function physicalParts(doc: PdfStructuredText) {
   const parts: PhysicalPart[] = [];
+  const running = runningHeadings(doc);
   const seen = new Set<SdtNode>(), byNode = new Map<SdtNode, PhysicalPart>();
   let bibliography = false;
 
@@ -161,10 +269,12 @@ export function physicalParts(doc: PdfStructuredText) {
     const auxiliary = auxiliaryPolicy(nodes);
     for (const [i, node] of nodes.entries()) {
       const ref = [...path, i], rects = node.anchor?.pageRects?.filter(validRect) ?? parentRects;
-      if (node.type === 'heading' && node.flowClass !== 'excluded' && !excluded) bibliography = BIBLIOGRAPHY.test(plain(node).trim());
+      if (node.type === 'heading' && node.flowClass !== 'excluded' && !excluded && !running.has(node)) {
+        bibliography = BIBLIOGRAPHY.test(plain(node).trim());
+      }
       const formerFigureParagraph = !excluded && !bibliography && !node.reference && auxiliary.formerFigureParagraphs.has(node);
       const float = object || formerFigureParagraph || ['image', 'table'].includes(node.type!) || auxiliary.associated.has(node);
-      const silent = formerFigureParagraph || excluded || bibliography || auxiliary.silent.has(node) || node.flowClass === 'excluded' ||
+      const silent = formerFigureParagraph || excluded || bibliography || running.has(node) || auxiliary.silent.has(node) || node.flowClass === 'excluded' ||
         node.reference === true || ['image', 'table', 'note', 'math'].includes(node.type!);
       if (node.content?.some(n => n.type)) {
         collect(node.content, ref, rects, silent, float);

@@ -13,7 +13,10 @@ function spelling(raw: string, expansions?: Map<number, string>, base = 0): Spel
   for (let i = 0; i < raw.length; i++) {
     const glyph = raw[i];
     if (/[\s\u00ad]/u.test(glyph)) continue;
-    const letters = expansions?.get(base + i) ?? (/[ﬀ-ﬆ]/u.test(glyph) ? glyph.normalize('NFKC') : glyph);
+    // SDT may keep the accent as a separate unit where PDFKit composed it.
+    // Compare the full decomposition and retain the source offset of every unit.
+    const letters = expansions?.get(base + i) ?? (glyph < '\u0080' ? glyph :
+      glyph.normalize(/[ﬀ-ﬆ]/u.test(glyph) ? 'NFKD' : 'NFD'));
     text += letters;
     for (let j = 0; j < letters.length; j++) offsets.push(base + i);
   }
@@ -23,6 +26,7 @@ function spelling(raw: string, expansions?: Map<number, string>, base = 0): Spel
 interface NativeLine {
   box: Box;
   spelling: Spelling;
+  original?: boolean;
 }
 
 export interface SdtAlignment {
@@ -37,8 +41,15 @@ export function pageAlignment(page: PdfPage, info: SdtPage, pageIndex: number): 
   for (const l of page.lines) {
     if (l.end > page.text.length || l.start < 0 || l.end <= l.start || !(l.width > 0 && l.height > 0)) continue;
     const box = { left: l.x, top: l.y, right: l.x + l.width, bottom: l.y + l.height };
-    const s = spelling(page.text.slice(l.start, l.end), expansions, l.start);
+    const raw = page.text.slice(l.start, l.end);
+    const s = spelling(raw, expansions, l.start);
     if (s.text) lines.push({ box, spelling: s });
+    // The processor can retain the same private code as PDFKit. Only its
+    // original location can say which of several fonts supplied that code.
+    if (expansions.size && /[\ue000-\uf8ff]/u.test(raw)) {
+      const original = spelling(raw, undefined, l.start);
+      if (original.text !== s.text) lines.push({ box, spelling: original, original: true });
+    }
   }
 
   function align(pieces: TextPiece[]): PdfRun[] {
@@ -97,6 +108,7 @@ export function pageAlignment(page: PdfPage, info: SdtPage, pageIndex: number): 
         const matchLine = sdt.text.length >= lineText.length;
         const haystack = matchLine ? sdt.text : lineText;
         const needle = matchLine ? lineText : sdt.text;
+        if (line.original && !/[\ue000-\uf8ff]/u.test(needle)) continue;
         const found = haystack.indexOf(needle);
         if (found < 0) continue;
         const repeated = haystack.indexOf(needle, found + 1) >= 0;
@@ -111,7 +123,10 @@ export function pageAlignment(page: PdfPage, info: SdtPage, pageIndex: number): 
           // A single letter inside an expanded ligature cannot verify that
           // glyph. A complete match can map several letters to one offset.
           if (native.offsets[ni] === native.offsets[ni - 1] ||
-              native.offsets[ni + needle.length] === native.offsets[ni + needle.length - 1]) continue;
+              native.offsets[ni + needle.length] === native.offsets[ni + needle.length - 1] ||
+              sdt.offsets[si] === sdt.offsets[si - 1] ||
+              sdt.offsets[si + needle.length] === sdt.offsets[si + needle.length - 1] ||
+              /\p{M}/u.test(haystack[m + needle.length] ?? '')) continue;
           for (let k = 0; k < needle.length; k++) {
             assign(sdt.offsets[si + k], repeated ? -2 : native.offsets[ni + k]);
           }

@@ -3,7 +3,7 @@ import type { PdfPage, PdfSource } from '../../../src/core/document/pdf';
 import { pdfHit, pdfRanges } from '../../../src/core/document/pdf-layout';
 import { pdfNarration } from '../../../src/core/document/pdf-narration';
 import { passageFor, selectionRanges } from '../../../src/core/document/pdf-passage';
-import { pdfReadingPlace, pdfSilentResume } from '../../../src/core/document/pdf-position';
+import { pdfPlaces, pdfReadingPlace, pdfSilentResume } from '../../../src/core/document/pdf-position';
 import { buildSdtPdfLayout, type PdfStructuredText } from '../../../src/core/document/pdf-sdt';
 import { pdfPlan } from '../../../src/offline/pdf-plan';
 
@@ -73,6 +73,143 @@ it.each(['Table 3. Lake depth', 'Lake depth'])('skips the caption “%s” and k
   expect(pdfHit(layout, 0, 0)).toBeNull();
   expect(passageFor(layout, [{ page: 0, start: 0, end: title.length }])?.text).toBe(title);
   expect(pdfPlan(layout, pdfRanges).chapters[0].texts).toEqual(values.slice(4));
+});
+
+it('keeps a sparse plot above its caption out of Reading and Download and resumes in prose (#768)', () => {
+  const labels: Row[] = ['10', '20', '30', '40', '50', '60'].map((t, i) => [t, 30 + i % 2 * 150, 30 + 30 * i, 12]);
+  const caption: Row = ['Fig. 4. Readings', 25, 208, 180];
+  const prose: Row = ['Figure 4 shows 10, 20 and 30.', 25, 240, 180];
+  const page = sheet([...labels, caption, prose]);
+  const source = { pages: [page], outline: [] };
+  const chart: Node = {
+    type: 'paragraph', anchor: { pageRects: [[0, 30, 410, 192, 570]] },
+    content: labels.map(([value, x, y, w], i) => ({ text: (i ? ' ' : '') + value,
+      anchor: { textMap: JSON.stringify([[0, 0, x, 590 - y, x + w, 600 - y, 6, 6]]) } })),
+  };
+  const title = node('caption', caption[0], 0, 25, 208, 180);
+  const body = node('paragraph', prose[0], 0, 25, 240, 180);
+  const labelsText = labels.map(l => l[0]).join(' ');
+  const before = project(source, [chart, body]);
+  const saved = pdfReadingPlace(pdfNarration(before.blocks, 'en')[0], before.blocks)!;
+  const layout = project(source, [chart, title, body]);
+  const us = pdfNarration(layout.blocks, 'en');
+  expect(us.map(u => u.text)).toEqual([prose[0]]);
+  expect(pdfPlan(layout, pdfRanges).chapters[0].texts).toEqual([prose[0]]);
+  expect(pdfSilentResume(layout, saved, us)).toEqual({ page: 0, utterance: 0 });
+  for (const line of page.lines.slice(0, -1)) {
+    const range = { page: 0, start: line.start, end: line.end };
+    expect(passageFor(layout, [range])?.text).toBe(page.text.slice(line.start, line.end));
+    expect(pdfHit(layout, 0, line.start)).toBeNull();
+  }
+  expect(pdfHit(layout, 0, page.lines.at(-1)!.start)).toEqual({ block: 0, offset: 0 });
+
+  const dense = { ...chart, content: chart.content!.map((c, i) => ({ ...c,
+    anchor: { textMap: JSON.stringify([[0, 0, 30, 560 - 30 * i, 192, 570 - 30 * i, 81, 81]]) } })) };
+  const rows = { ...chart, content: chart.content!.map((c, i) => ({ ...c,
+    anchor: { textMap: JSON.stringify([[0, 0, 30 + i * 15, 550, 42 + i * 15, 560, 6, 6]]) } })) };
+  const mixed = { ...chart, content: [...chart.content!, { text: ' All samples aged.',
+    anchor: { pageRects: [[0, 55, 520, 160, 530]] } }] };
+  expect(project(source, [mixed, title, body]).blocks[0].text).toBe(labelsText + ' All samples aged.');
+  for (const [candidate, next] of [
+    [dense, title], [rows, title], [{ ...chart, content: [{ text: labelsText }] }, title],
+    [{ ...chart, nextPart: [2] }, title], [chart, node('caption', 'Sources', 0, 25, 208, 180)],
+    [chart, node('caption', caption[0], 0, 218, 208, 160)], [chart, node('caption', caption[0], 0, 25, 270, 180)],
+  ]) {
+    expect(project(source, [candidate, next, body]).blocks[0].text).toBe(labelsText);
+  }
+  const other = node('caption', caption[0], 1, 25, 208, 180);
+  expect(project({ ...source, pages: [page, sheet([caption])] }, [chart, other, body]).blocks[0].text).toBe(labelsText);
+});
+
+it.each(['AB CD', 'AB C D'])('excludes distributed panel letters %s only above their own numbered caption (#846)', text => {
+  const caption = 'Fig. 4. Survey (A) Top. (B) Side. (C) Base. (D) Rear.';
+  const body = 'Figure 4 explains how ABCD works.';
+  const page = sheet([['A', 15, 20, 7], ['B', 155, 20, 7], ['C', 15, 120, 7], ['D', 155, 120, 7],
+    [caption, 15, 143, 170], [body, 15, 160, 170]]);
+  const source = { pages: [page], outline: [] };
+  const panel: Node = { type: 'paragraph', anchor: { pageRects: [[0, 15, 470, 162, 580]] }, content: [{
+    text, anchor: { textMap: JSON.stringify(page.lines.slice(0, 4).map(l => [0, 0, l.x, 590 - l.y, l.x + 7, 600 - l.y])) },
+  }] };
+  const title = node('caption', caption, 0, 15, 143, 170);
+  const prose = node('paragraph', body, 0, 15, 160, 170);
+  const layout = project(source, [panel, title, prose]);
+  expect(pdfPlan(layout, pdfRanges).chapters[0].texts).toEqual([body]);
+  expect(passageFor(layout, [{ page: 0, start: 2, end: 3 }])?.text).toBe('B');
+  expect(pdfHit(layout, 0, 2)).toBeNull();
+  const translated = node('caption', '图 4. (A) 甲 (B) 乙 (C) 丙 (D) 丁', 0, 15, 143, 170);
+  expect(project(source, [panel, translated, prose]).blocks.map(b => b.text)).toEqual([body]);
+  for (const [candidate, next] of [
+    [node('paragraph', text, 0, 15, 120, 28), title], [{ ...panel, previousPart: [0] }, title],
+    [panel, node('caption', caption, 0, 210, 143, 170)],
+    [panel, node('caption', caption.replace('(D)', '(E)'), 0, 15, 143, 170)],
+  ]) expect(project(source, [candidate, next, prose]).blocks[0].text).toBe(text);
+});
+
+it('matches split panel rows and ranges of keys with scale labels, preserving measurements in prose (#846)', () => {
+  const page = sheet([['AB', 10, 20, 280], ['CD', 10, 160, 280], ['Fig. 1. (A–D)', 50, 180, 200]]);
+  const panel = (type: string, text: string, y: number) => node(type, text, 0, 10, y, 280, {
+    content: [{ text, anchor: { textMap: JSON.stringify([[0, 0, 10, 590 - y, 290, 600 - y, 273, 7]]) } }],
+  });
+  const a = panel('paragraph', 'AB', 20), b = panel('caption', 'CD', 160);
+  const title = node('caption', 'Fig. 1. (A–D)', 0, 50, 180, 200);
+  expect(project({ pages: [page], outline: [] }, [a, b, title]).blocks).toEqual([]);
+  const measured = { ...a, content: [...a.content!, { text: ' 20μm 20μm' }] };
+  const pair = node('caption', 'Figure 1. (A–B)', 0, 50, 40, 200);
+  expect(project({ pages: [page], outline: [] }, [measured, pair]).blocks).toEqual([]);
+  const comparison = { ...a, content: [...a.content!, { text: ' measures 20μm.' }] };
+  expect(project({ pages: [page], outline: [] }, [comparison, pair]).blocks[0].text).toBe('AB measures 20μm.');
+});
+
+function diagram(values: string[], x: number, y: number, width = 150): Node {
+  const height = 18 * Math.ceil(values.length / 3);
+  return { type: 'paragraph', anchor: { pageRects: [[0, x, 600 - y - height, x + width, 600 - y]] },
+    content: values.map((word, i) => {
+      const left = x + i % 3 * width / 3, top = 600 - y - 18 * Math.floor(i / 3);
+      const run = [0, 0, left, top - 7, left + 20, top, ...Array(word.replace(/\s/g, '').length).fill(3)];
+      return { text: (i ? ' ' : '') + word, anchor: { textMap: JSON.stringify([run]) } };
+    }) };
+}
+
+it('skips measured diagram labels and nested captions while retaining independent prose (#866)', () => {
+  const body = 'Data for 20, 30, 40, 50, 60, 70 and 80 are in Fig. 8.';
+  const labels = ['Up', 'Down', 'Left', 'Hub', 'Side', 'Wing', 'Base', 'Rear', 'Top'];
+  const chart = diagram(labels, 10, 20);
+  const title = node('caption', 'Figure 8. View / 视图', 0, 10, 90, 145);
+  const explanation = node('paragraph', body, 0, 210, 30, 170);
+  const source = { pages: [sheet([['Up', 10, 20, 20], [body, 210, 30, 170]])], outline: [] };
+  const tag = node('caption', 'A', 0, 45, 40, 12);
+  const label = node('paragraph', 'Axis', 0, 50, 60, 20);
+  const layout = project(source, [chart, tag, label, title, explanation]);
+  expect(pdfPlan(layout, pdfRanges).chapters[0].texts).toEqual([body]);
+  expect(pdfHit(layout, 0, 0)).toBeNull();
+  expect(passageFor(layout, [{ page: 0, start: 0, end: 2 }])?.text).toBe('Up');
+  expect(pdfHit(layout, 0, 3)).toEqual({ block: 0, offset: 0 });
+
+  const numeric = diagram(['Values', '20', '30', '40', '50', '60', '70', '80', 'were recorded.'], 10, 20);
+  const counts = diagram(['In May', '20', '30', '40', '50', '60', '70', '80', 'were low.'], 10, 20);
+  for (const [candidate, caption] of [
+    [chart, node('caption', '图 8. View', 0, 220, 90, 150)],
+    [chart, node('caption', 'Fig. 8. Remote', 0, 10, 400, 150)],
+    [numeric, title], [counts, title], [{ ...chart, nextPart: [2] }, title],
+    [node('paragraph', labels.join(' '), 0, 10, 65, 130), title],
+  ]) expect(project(source, [candidate, caption, explanation]).blocks).toHaveLength(2);
+  const chinese = node('caption', '图 8. 视图 / View', 0, 10, 90, 145);
+  expect(project(source, [chart, chinese, explanation]).blocks.map(b => b.text)).toEqual([body]);
+});
+
+it('links stacked numeric plots through internal legends above a shared caption (#866)', () => {
+  const numbers = Array.from({ length: 30 }, (_, i) => String(i + 10));
+  const upper = diagram(numbers, 10, 10), lower = diagram(numbers, 10, 210);
+  const key = node('caption', 'Measurements', 0, 15, 194, 80);
+  const inset = node('caption', 'Scale', 0, 20, 275, 40);
+  const mark = diagram(['V2', 'μ'], 10, 382);
+  const title = node('caption', 'Fig. 10. The survey', 0, 10, 412, 160);
+  const source = { pages: [sheet([])], outline: [] };
+  const data = [upper, key, lower, inset, mark];
+  expect(project(source, [...data, title]).blocks).toEqual([]);
+  expect(project(source, data).blocks).toHaveLength(3);
+  const other = node('paragraph', 'Readings were taken in winter.', 0, 215, 380, 165);
+  expect(project(source, [upper, key, lower, inset, other, title]).blocks).toHaveLength(3);
 });
 
 it('skips panel labels grouped as a chart paragraph and resumes after them in Reading order (#746)', () => {
@@ -200,6 +337,92 @@ it('uses each discontiguous rectangle, leaves ambiguous text unpainted and resto
   expect(layout.blocks[2].cfi).toBe('pdf:1:0:' + page.lines[5].start);
   expect(pdfHit(layout, 0, page.lines[3].start)).toBeNull();
   expect(pdfHit(layout, 0, page.lines[5].start + 7)).toEqual({ block: 2, offset: 7 });
+});
+
+it('uses each matched private glyph at its own offset in SDT, Reading and Download (#770)', () => {
+  const raw = 'A \ue01f\ue01fh \ue01fag. We le\ue01f.';
+  const printed = 'A fifth flag. We left.';
+  const page = sheet([[raw, 10, 10, 170], ['An o\ue01fce.', 10, 30, 100]]);
+  const spellings = ['fi', 'ft', 'fl', 'ft', 'ffi'];
+  page.expansions = [...page.text.matchAll(/\ue01f/gu)].map((m, i) => ({ at: m.index, text: spellings[i] }));
+  const layout = project({ pages: [page], outline: [] }, [
+    node('paragraph', raw, 0, 10, 10, 170), node('paragraph', 'An office.', 0, 10, 30, 100),
+  ]);
+  expect(layout.blocks[0]).toMatchObject({ text: printed, pdfOriginalText: raw });
+  expect(layout.pageSpans![0]).toEqual([{ page: 0, start: 0, end: printed.length }]);
+  expect(pdfPlan(layout, pdfRanges).chapters[0].texts).toEqual(['A fifth flag.', 'We left.', 'An office.']);
+  for (const { at, text } of page.expansions) {
+    const { block, offset } = pdfHit(layout, 0, at)!;
+    expect(layout.blocks[block].text.slice(offset, offset + text.length)).toBe(text);
+    for (let i = 0; i < text.length; i++) {
+      expect(pdfRanges(layout, block, offset + i, offset + i + 1)).toEqual([{ page: 0, start: at, end: at + 1 }]);
+    }
+  }
+  const us = pdfNarration(layout.blocks, 'en');
+  const old = pdfReadingPlace(us[1], layout.blocks, 'original')!;
+  expect(old.anchor.exact).toBe('We le\ue01f.');
+  expect(pdfPlaces(us, layout.blocks).at(old.locator)[0].match!(old.anchor)).toMatchObject({
+    start: printed.indexOf('We'), end: printed.length,
+  });
+});
+
+it('still matches the expanded spelling beside an unrelated private symbol (#770)', () => {
+  const raw = '\ue001 A \ue01feld.';
+  const page = sheet([[raw, 10, 10, 120]]);
+  page.expansions = [{ at: 4, text: 'fi' }];
+  const layout = project({ pages: [page], outline: [] }, [node('paragraph', '\ue001 A field.', 0, 10, 10, 120)]);
+  expect(pdfHit(layout, 0, 5)).toEqual({ block: 0, offset: 6 });
+  expect(layout.blocks[0].pdfOriginalText).toBe(raw);
+});
+
+it('leaves unresolved private glyphs alone when occurrences compete or native evidence is missing (#770)', () => {
+  const raw = 'A \ue01fat.';
+  const page = sheet([[raw, 10, 10, 80], [raw, 140, 10, 80], [raw, 10, 60, 80]]);
+  page.expansions = [{ at: 2, text: 'fl' }, { at: page.lines[1].start + 2, text: 'fi' }];
+  const broad = node('paragraph', raw, 0, 10, 10, 210);
+  const narrow = node('paragraph', raw, 0, 10, 10, 80);
+  for (const nodes of [[broad], [narrow, { ...narrow }]]) {
+    const layout = project({ pages: [page], outline: [] }, [...nodes, node('paragraph', raw, 0, 10, 60, 80)]);
+    expect(layout.blocks.map(b => b.text)).toEqual(Array(nodes.length + 1).fill(raw));
+    expect(layout.runs.slice(0, -1).every(runs => !runs.length)).toBe(true);
+    expect(pdfHit(layout, 0, page.lines[2].start + 2)).toEqual({ block: nodes.length, offset: 2 });
+  }
+});
+
+it('maps both units of a decomposed SDT accent without changing the spoken spelling (#807)', () => {
+  const raw = 'Café noir', spoken = 'Cafe\u0301 noir';
+  const page = sheet([[raw, 20, 10, 90], [spoken, 170, 10, 90]]);
+  const layout = project({ pages: [page], outline: [] }, [node('heading', spoken, 0, 20, 10, 90)]);
+  expect(pdfRanges(layout, 0, 0, spoken.length)).toEqual([{ page: 0, start: 0, end: raw.length }]);
+  expect(layout.blocks[0].text).toBe(spoken);
+  for (const offset of [3, 4]) {
+    expect(pdfRanges(layout, 0, offset, offset + 1)).toEqual([{ page: 0, start: 3, end: 4 }]);
+  }
+  expect(pdfHit(layout, 0, 5)).toEqual({ block: 0, offset: 6 });
+  for (const [value, width] of [['Cafe', 90], ['Cafe\u0300 noir', 90], [spoken, 260]] as const) {
+    expect(project({ pages: [page], outline: [] }, [node('heading', value, 0, 20, 10, width)]).runs[0]).toEqual([]);
+  }
+});
+
+it('skips a running heading between matching excluded copies, keeping the body and chapter opening (#836)', () => {
+  const title = 'Valleys 5';
+  const pages = Array.from({ length: 3 }, (_, i) =>
+    sheet([[title, 220, 22, 110], [String(12 + i), 350, 22, 20], [title, 40, 90, 110]]));
+  const excluded = { flowClass: 'excluded' };
+  const first = node('paragraph', title, 0, 220, 22, 110, excluded);
+  const current = node('heading', title, 1, 220, 22, 110);
+  const number = node('paragraph', '13', 1, 350, 22, 20, excluded);
+  const last = node('paragraph', title, 2, 220, 22, 110, excluded);
+  const body = node('heading', title, 1, 40, 90, 110);
+  const source = { pages, outline: [] };
+  const layout = project(source, [first, current, number, body, last]);
+  expect(layout.blocks.map(b => b.text)).toEqual([title]);
+  expect(pdfHit(layout, 1, 0)).toBeNull();
+  expect(pdfHit(layout, 1, pages[1].lines[2].start)).toEqual({ block: 0, offset: 0 });
+  expect(pdfPlan(layout, pdfRanges).chapters[1].texts).toEqual([title]);
+  for (const controls of [[current, number, last], [first, current, number], [first, current, last]]) {
+    expect(project(source, controls).blocks.map(b => b.text)).toEqual([title]);
+  }
 });
 
 it('applies the native affine transform and maps a specific occurrence in PDFKit UTF-16 offsets', () => {
