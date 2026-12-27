@@ -13,7 +13,10 @@ function spelling(raw: string, expansions?: Map<number, string>, base = 0): Spel
   for (let i = 0; i < raw.length; i++) {
     const glyph = raw[i];
     if (/[\s\u00ad]/u.test(glyph)) continue;
-    const letters = expansions?.get(base + i) ?? (/[ﬀ-ﬆ]/u.test(glyph) ? glyph.normalize('NFKC') : glyph);
+    // SDT may keep the accent as a separate unit where PDFKit composed it.
+    // Compare the full decomposition and retain the source offset of every unit.
+    const letters = expansions?.get(base + i) ?? (glyph < '\u0080' ? glyph :
+      glyph.normalize(/[ﬀ-ﬆ]/u.test(glyph) ? 'NFKD' : 'NFD'));
     text += letters;
     for (let j = 0; j < letters.length; j++) offsets.push(base + i);
   }
@@ -120,7 +123,10 @@ export function pageAlignment(page: PdfPage, info: SdtPage, pageIndex: number): 
           // A single letter inside an expanded ligature cannot verify that
           // glyph. A complete match can map several letters to one offset.
           if (native.offsets[ni] === native.offsets[ni - 1] ||
-              native.offsets[ni + needle.length] === native.offsets[ni + needle.length - 1]) continue;
+              native.offsets[ni + needle.length] === native.offsets[ni + needle.length - 1] ||
+              sdt.offsets[si] === sdt.offsets[si - 1] ||
+              sdt.offsets[si + needle.length] === sdt.offsets[si + needle.length - 1] ||
+              /\p{M}/u.test(haystack[m + needle.length] ?? '')) continue;
           for (let k = 0; k < needle.length; k++) {
             assign(sdt.offsets[si + k], repeated ? -2 : native.offsets[ni + k]);
           }

@@ -298,6 +298,21 @@ it('leaves unresolved private glyphs alone when occurrences compete or native ev
   }
 });
 
+it('maps both units of a decomposed SDT accent without changing the spoken spelling (#807)', () => {
+  const raw = 'Café noir', spoken = 'Cafe\u0301 noir';
+  const page = sheet([[raw, 20, 10, 90], [spoken, 170, 10, 90]]);
+  const layout = project({ pages: [page], outline: [] }, [node('heading', spoken, 0, 20, 10, 90)]);
+  expect(pdfRanges(layout, 0, 0, spoken.length)).toEqual([{ page: 0, start: 0, end: raw.length }]);
+  expect(layout.blocks[0].text).toBe(spoken);
+  for (const offset of [3, 4]) {
+    expect(pdfRanges(layout, 0, offset, offset + 1)).toEqual([{ page: 0, start: 3, end: 4 }]);
+  }
+  expect(pdfHit(layout, 0, 5)).toEqual({ block: 0, offset: 6 });
+  for (const [value, width] of [['Cafe', 90], ['Cafe\u0300 noir', 90], [spoken, 260]] as const) {
+    expect(project({ pages: [page], outline: [] }, [node('heading', value, 0, 20, 10, width)]).runs[0]).toEqual([]);
+  }
+});
+
 it('applies the native affine transform and maps a specific occurrence in PDFKit UTF-16 offsets', () => {
   const text = '𠮷 saw an oﬃce.';
   const page = sheet([[text, 210, 60, 110], [text, 30, 60, 110]]);
