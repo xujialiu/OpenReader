@@ -97,6 +97,8 @@ export class PdfReader {
   private tapLock = false;
   private pendingTaps: PdfTap[] = [];
   private pendingBrowse?: string;
+  // null retires grips already drawn by the native canvas before attachment.
+  private pendingSelection?: Extract<PdfEvent, { kind: 'selection' }> | null;
   private session = 1;
   private generation = 0;
   private lookup?: { following: boolean; browsed: boolean };
@@ -142,11 +144,30 @@ export class PdfReader {
     this.error = error;
     this.blockIndices = new Map(layout.blocks.map((block, i) => [block.id, i]));
     this.page = page >= 0 && page < layout.source.pages.length ? page : 0;
-    this.command({ kind: 'order', ranges: selectionOrder(layout.source).flat(), margins: selectionMargins(layout.source) });
+    const order = selectionOrder(layout.source), margins = selectionMargins(layout.source);
+    this.command({ kind: 'order', ranges: order.flat(), margins });
     const target = this.pendingBrowse;
     this.pendingBrowse = undefined;
     this.following = true; // DOCUMENT_MESSAGE resets the bridge to Following.
     receive({ type: DOCUMENT_MESSAGE, spine: 1, hrefs: ['document.pdf'] });
+    if (this.pendingSelection !== undefined) {
+      const selection = this.pendingSelection;
+      this.pendingSelection = undefined;
+      // Before receiving the order, native could only check the hit on
+      // the page. Verify the entire printed word before opening lookup.
+      const printed = ({ page, start, end }: PdfRange) => {
+        const contains = (line: PdfRange) => line.page === page && line.start <= start && end <= line.end;
+        return order[page]?.some(contains) || margins.some(contains);
+      };
+      if (selection?.ranges.every(printed)) {
+        if (restore) this.restoreFrom = openingPage;
+        this.event(selection);
+      } else this.command({ kind: 'select', ranges: [] });
+    }
+    // A mark is already verifiable on the original, even if SDT fails.
+    const tap = this.pendingTaps.at(-1);
+    if (tap) this.selectMark(tap.event, restore ? openingPage : undefined);
+    if (this.lookup) restore = false;
     // Reporting Blocks can synchronously reveal a saved sentence. Resolve
     // that cursor without moving a page already browsed during extraction.
     this.openingBrowse = !restore || !!target;
@@ -179,6 +200,7 @@ export class PdfReader {
     this.blockIndices.clear();
     this.pendingTaps = [];
     this.pendingBrowse = undefined;
+    this.pendingSelection = undefined;
     this.lookup = undefined;
     this.activeSelection = '';
     this.marks = [];
@@ -475,6 +497,7 @@ export class PdfReader {
         // A Contents or Highlights jump can stay on this page, so there
         // may be no native page event to retire a tap waiting for SDT.
         this.pendingTaps = [];
+        if (this.pendingSelection) this.pendingSelection = null;
         this.follow(false);
         break;
       case 'doubleTap': this.doubleTap = m.on; break;
@@ -520,6 +543,8 @@ export class PdfReader {
         if (m.enabled !== undefined) this.lookupEnabled = m.enabled;
         if (m.close || m.enabled === false) {
           this.session++;
+          if (!layout || m.close) this.pendingTaps = [];
+          if (this.pendingSelection) this.pendingSelection = null;
           this.activeSelection = '';
           this.command({ kind: 'select', ranges: [] });
           const previous = this.lookup;
@@ -564,18 +589,22 @@ export class PdfReader {
     });
   }
 
-  private tap(tap: PdfTap) {
-    const { event, time, sequence, locked } = tap;
+  private selectMark(event: PdfTap['event'], openingPage?: number) {
     const mark = this.marks.find(m => m.ranges.some(r => r.page === event.page &&
       r.start <= event.offset && event.offset < r.end));
-    if (mark) {
-      this.pendingTaps = [];
-      this.session++;
-      this.select(mark.ranges, event.y, event.y, mark);
-      this.command({ kind: 'select', ranges: mark.ranges });
-      return;
-    }
-    if (this.lookup) return;
+    if (!mark) return false;
+    this.pendingTaps = [];
+    if (!this.lookupEnabled) return true;
+    if (openingPage !== undefined) this.restoreFrom = openingPage;
+    this.session++;
+    this.select(mark.ranges, event.y, event.y, mark);
+    this.command({ kind: 'select', ranges: mark.ranges });
+    return true;
+  }
+
+  private tap(tap: PdfTap) {
+    const { event, time, sequence, locked } = tap;
+    if (this.selectMark(event) || this.lookup) return;
     if (!this.layout || this.sourceOnly) {
       // Preserve the lock and time of the touch. Even a locked tap can
       // turn out to be on a Saved Highlight when the original arrives.
@@ -590,6 +619,12 @@ export class PdfReader {
   }
 
   event(event: PdfEvent, time = performance.now()) {
+    if (!this.layout) {
+      if (event.kind === 'selection') this.pendingSelection = event.ranges.length && this.lookupEnabled ? event : undefined;
+      else if (this.pendingSelection && (event.kind === 'tap' || event.kind === 'browse' || event.kind === 'page')) {
+        this.pendingSelection = null;
+      }
+    }
     if (event.kind === 'tap') {
       this.pendingBrowse = undefined;
       this.tap({ event, time, sequence: ++this.sequence, locked: this.tapLock });

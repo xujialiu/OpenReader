@@ -191,6 +191,49 @@ describe('PDF Reader and Reading', () => {
     expect(p.status.utterance).toBe(3);
   });
 
+  const early = { kind: 'selection' as const, ranges: [{ page: 0, start: 0, end: 5 }], top: 12, bottom: 28 };
+
+  it.each([false, true])('delivers only the latest verified press with original first=%s (#894)', async original => {
+    const block = layout.blocks[1];
+    const p = await mount(4, readingPlaceAt(createLocator('pdf', block.cfi), block.text, 0, block.text.length));
+    const selected = vi.fn();
+    await p.press(r => { r.bridge.setLookupEnabled(true); r.bridge.onSelection(selected); });
+    await p.event({ kind: 'ready', page: 0 });
+    await p.event({ ...early, ranges: [{ page: 0, start: 6, end: 14 }] });
+    await p.event(early);
+    expect(selected).not.toHaveBeenCalled();
+    if (original) {
+      await p.original();
+      expect(selected).toHaveBeenCalledOnce();
+    }
+    await p.load();
+    expect(selected).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      text: 'First', location: expect.objectContaining({ cfi: 'pdf-selection:1:0.0.5', top: 12, bottom: 28 }),
+    }));
+    expect(p.status.utterance).toBe(1);
+    expect(p.status.following).toBe(false);
+    expect(p.commands.filter(c => c.kind === 'paint').at(-1)).toMatchObject({ follow: false });
+    expect(p.pointed).not.toHaveBeenCalled();
+  });
+
+  it.each(['clear', 'drag', 'close', 'disable', 'Back', 'unprinted'])('discards an early PDF selection after %s (#894)', async action => {
+    const p = await mount();
+    const selected = vi.fn();
+    await p.press(r => { r.bridge.setLookupEnabled(true); r.bridge.onSelection(selected); });
+    await p.event({ kind: 'ready', page: 0 });
+    await p.event(early);
+    if (action === 'clear') await p.event({ ...early, ranges: [] });
+    if (action === 'drag') await p.event({ kind: 'browse' });
+    if (action === 'close') await p.press(r => r.bridge.closeLookup(false));
+    if (action === 'disable') await p.press(r => { r.bridge.setLookupEnabled(false); r.bridge.setLookupEnabled(true); });
+    if (action === 'Back') await act(async () => { tree!.unmount(); tree = undefined; });
+    const pages = [...layout.source.pages];
+    if (action === 'unprinted') pages[0] = { ...pages[0], lines: [], allTextClipped: true };
+    await p.load({ ...layout, source: { ...layout.source, pages } });
+    expect(selected).not.toHaveBeenCalled();
+    expect(p.pointed).not.toHaveBeenCalled();
+  });
+
   it('holds the selected original through SDT attachment without choosing speech on a second tap (#891)', async () => {
     const block = layout.blocks[1];
     const p = await mount(4, readingPlaceAt(createLocator('pdf', block.cfi), block.text, 0, block.text.length));
@@ -283,7 +326,7 @@ describe('PDF Reader and Reading', () => {
     expect(p.status.utterance).toBe(0);
   });
 
-  it('opens a Saved Highlight under Tap Lock when the PDF layout arrives (#888)', async () => {
+  it.each(['cached', 'original', 'dismissed'])('opens a current Saved Highlight under Tap Lock (%s) (#888, #894)', async phase => {
     const p = await mount();
     await p.event({ kind: 'ready', page: 0 });
     const selected = vi.fn();
@@ -295,8 +338,14 @@ describe('PDF Reader and Reading', () => {
         text: 'First', colour: 'yellow', hasNote: true }]);
     });
     await p.event({ kind: 'tap', page: 0, offset: 2, x: 60, y: 84 });
+    if (phase === 'dismissed') await p.press(r => r.bridge.closeLookup(false));
+    if (phase === 'original') {
+      await p.original();
+      expect(selected).toHaveBeenCalledOnce();
+    }
     await p.load();
-    expect(selected).toHaveBeenCalledWith(expect.objectContaining({ tappedMark: 'note', text: 'First' }));
+    if (phase === 'dismissed') expect(selected).not.toHaveBeenCalled();
+    else expect(selected).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ tappedMark: 'note', text: 'First' }));
     expect(p.pointed).not.toHaveBeenCalled();
   });
 
