@@ -4309,6 +4309,7 @@ ${EPUB_GUARDS_SOURCE}
      NCX navigation still arrives as raw hrefs. A spine item that will not resolve contributes the
      empty string, which that lookup ignores, rather than shortening the array and
      shifting every index after it. */
+  var missingFiles = [];
   function spineHrefs() {
     var hrefs = [];
     for (var i = 0; i < book.spine.length; i++) {
@@ -4319,6 +4320,7 @@ ${EPUB_GUARDS_SOURCE}
         item = null;
       }
       hrefs.push(item && item.href ? item.href : '');
+      if (item && !item.href && item.linear === false) missingFiles.push(i);
     }
     return hrefs;
   }
@@ -4328,6 +4330,12 @@ ${EPUB_GUARDS_SOURCE}
      The spine's length is set by the unpack that a rendition cannot exist
      without, so by here it is a number. */
   post({ type: DOCUMENT, spine: book.spine.length, hrefs: spineHrefs() });
+  // epub.js skips slots without files (#234). Reading and Skip need their
+  // empty reports to cross them without requesting an impossible load (#858).
+  missingFiles.forEach(function (index) {
+    bySection.set(index, []);
+    post({ type: BLOCKS, sectionIndex: index, section: '', blocks: [], sizes: null });
+  });
   /* Installed from the library's onReady, which fires after rendition.display()
      resolved — so the first section has already been through epub.js's hook
      chain, before the hook above was registered. */
