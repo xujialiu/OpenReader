@@ -53,7 +53,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const { DebugNoteAlert } = await import('../../src/app/debug-note-alert');
 const { ReaderActions } = await import('../../src/app/reader-actions');
-const { createDebugLog, localStamp, setDebugLogWriter } = await import('../../src/debug/debug-log');
+const { BUFFERED_LINES, createDebugLog, debugLog, localStamp, setDebugLogWriter } = await import('../../src/debug/debug-log');
 
 const TIME = '2026-10-20 14:03:12.345 +08:00';
 
@@ -183,6 +183,20 @@ describe("the reader's Debug row (#305)", () => {
     expect(d.onClose).toHaveBeenCalledOnce();
     expect(d.all('Alert')).toEqual([]);
     await d.unmount();
+  });
+
+  it('keeps Save and Copy searchable even if diagnostics filled the batch (#838)', async () => {
+    const d = await drawer(true);
+    try {
+      await d.press('Debug');
+      for (let i = 0; i < BUFFERED_LINES + 2; i++) debugLog('hx', 'busy');
+      native.value = 'right here';
+      await act(async () => d.button('Save and Copy').props.onPress());
+      expect(clipboard.copied).toEqual([`${localStamp(TAPPED)} right here`]);
+      expect(d.lines().at(-1)).toContain(`[debug-note] ${localStamp(TAPPED)}`);
+      expect(d.lines().at(-1)).toContain('right here');
+      expect(d.lines().at(-2)).toContain('[app] 2 lines were dropped');
+    } finally { await d.unmount(); }
   });
 
   it('keeps the note and the drawer when the copy fails, and says so under the rows', async () => {

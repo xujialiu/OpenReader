@@ -267,6 +267,19 @@ describe('rolling: twenty files of 5 MB, the oldest dropped first (#305)', () =>
     );
   });
 
+  it('retains the Debug Note after rotating a full batch and counting overflow (#838)', () => {
+    const disk = folder({ [serialName(1)]: FILE_BYTES - 10 });
+    const log = createDebugLog({ files: disk.files, now: () => AT });
+    for (let i = 0; i < BUFFERED_LINES + 3; i++) log.write('hx', 'busy');
+    log.write('debug-note', 'saved');
+    log.flush();
+    const lines = disk.text.get(serialName(2))!.trim().split('\n');
+    expect(lines.at(-1)).toContain('[debug-note] saved');
+    expect(lines.at(-2)).toContain('[app] 3 lines were dropped');
+    expect(lines).toHaveLength(BUFFERED_LINES + 2);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('splits a multibyte flush at whole lines and keeps their order (#430)', () => {
     const disk = folder();
     const log = createDebugLog({ files: disk.files, now: () => AT });

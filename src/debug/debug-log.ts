@@ -291,6 +291,8 @@ export function createDebugLog(deps: DebugLogDeps): DebugLogWriter {
   function write(category: DebugCategory, message: string, ...fields: LogField[]) {
     const text = shorten(formatLogMessage(message, ...fields).replace(/\r\n|\r|\n/g, ' ⏎ '), LINE_CHARS);
     deps.systemLog?.(`[${category}] ${text}`);
+    // Save and Copy must keep the note itself even when the batch it flushes is already full.
+    if (category === 'debug-note' && waiting.length >= BUFFERED_LINES) flush();
     if (waiting.length >= BUFFERED_LINES) {
       dropped += 1;
       return;

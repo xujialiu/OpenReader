@@ -120,6 +120,8 @@ export function installDebugLog(): void {
   const errors = (globalThis as { ErrorUtils?: ErrorUtilsShape }).ErrorUtils;
   const previous = errors?.getGlobalHandler();
   errors?.setGlobalHandler((error, isFatal) => {
+    // A full batch would discard the fatal error before the final flush (#838).
+    if (isFatal) flushDebugLog();
     debugLog('error', `${isFatal ? 'fatal' : 'uncaught'} ${describeValue(error)}`);
     // The app may be gone before the next flush.
     if (isFatal) flushDebugLog();

@@ -254,6 +254,17 @@ describe('a build with Debug Mode', () => {
     expect(previousHandler).toHaveBeenCalledWith(expect.any(TypeError), true);
   });
 
+  it('flushes a fatal error even when the batch is full (#838)', async () => {
+    const log = await install(true);
+    for (let i = 0; i < log.BUFFERED_LINES; i++) log.debugLog('hx', 'busy');
+    const problem = new Error('fixture failure');
+    installedHandler!(problem, true);
+    expect(previousHandler).toHaveBeenCalledWith(problem, true);
+    const lines = written().trim().split('\n');
+    expect(lines.at(-1)).toContain('[error] fatal Error: fixture failure');
+    expect(lines.at(-2)).toContain('[app] 1 lines were dropped'); // Launch used one slot.
+  });
+
   it('tracks unhandled rejections in an embedded bundle, and leaves React Native\'s own tracker in a Metro one', async () => {
     const log = await install(true, false);
     tracker!.onUnhandled(3, new Error('no voice'));
