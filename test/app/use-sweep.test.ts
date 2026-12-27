@@ -73,6 +73,35 @@ it('selects, retracts and deselects mixed Library ranges with the real sweep con
   expect([...h.select.mock.lastCall![0]]).toEqual([ids[0], ids[2], ids[3]]);
   await h.close();
 });
+it.each([
+  { action: 'Clear', next: [] }, { action: 'Select all', next: ids }, { action: 'another pair', next: ids.slice(2) },
+])('ends a sweep when a later action replaces its selection with $action (#855)', async ({ next }) => {
+  vi.useFakeTimers();
+  const h = await mount();
+  try {
+    const scrollToOffset = vi.fn();
+    h.sweep.list.ref({ scrollToOffset });
+    h.sweep.list.onLayout(layout(0, 120));
+    h.sweep.list.onContentSizeChange(300, 240);
+    handlers.start({ y: 10 });
+    // Library reconstructs selectedKeys from the visible rows on every render.
+    await h.update({ selected: new Set([ids[0]]) });
+    handlers.update({ y: 115 });
+    expect([...h.select.mock.lastCall![0]]).toEqual(ids.slice(0, 2));
+    await h.update({ selected: new Set(ids.slice(0, 2)) });
+    const replacement = new Set(next);
+    await h.update({ selected: replacement });
+    h.select.mockClear();
+    vi.advanceTimersByTime(160);
+    handlers.update({ y: 20 });
+    handlers.end();
+    expect(h.select).not.toHaveBeenCalled();
+    expect(scrollToOffset).not.toHaveBeenCalled();
+    handlers.start({ y: 10 });
+    expect([...h.select.mock.lastCall![0]]).toEqual(replacement.has(ids[0]) ? ids.slice(1) : [...next, ids[0]]);
+  } finally { await h.close(); }
+});
+
 it('ends an active sweep when disabled or when the row order changes', async () => {
   vi.useFakeTimers();
   const h = await mount();

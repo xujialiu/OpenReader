@@ -1,4 +1,4 @@
-import { useEffect, useState, type ComponentProps } from 'react';
+import { useEffect, useLayoutEffect, useState, type ComponentProps } from 'react';
 import { View, type FlatList, type FlatListProps, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { Gesture } from 'react-native-gesture-handler';
 import type { Chapter } from '../offline/model';
@@ -51,6 +51,7 @@ class SweepController<T> {
   private touched = 0;
   private active: {
     rows: readonly (readonly string[])[]; ids: readonly string[]; state: Sweep;
+    published: ReadonlySet<string>;
     /** The row the fingers are over, and their height in the list. */
     at: number; y: number;
     last: number; timer: ReturnType<typeof setInterval>;
@@ -86,6 +87,11 @@ class SweepController<T> {
 
   /** The drawer as it was last drawn, for the next sweep to read. */
   show(rows: SelectableRows, select: (next: Set<string>) => void): void {
+    // A later Cancel or Select all wins over a still-held sweep. Library
+    // rebuilds its set on each render, so compare the selected keys (#855).
+    const published = this.active?.published;
+    if (published && published !== rows.selected &&
+        (published.size !== rows.selected.size || [...published].some(id => !rows.selected.has(id)))) this.end();
     if (rows.enabled === false || rows.scope !== this.rows.scope ||
         rows.ids.length !== this.rows.ids.length || rows.ids.some((id, at) => id !== this.rows.ids[at]) ||
         rows.values.some((value, at) => value.length !== this.rows.values[at]?.length || value.some((id, index) => id !== this.rows.values[at]?.[index]))) this.end();
@@ -106,8 +112,9 @@ class SweepController<T> {
     if (anchor < 0) return;
     this.sweeps += 1;
     const state = beginSweep(rows, anchor, selected);
-    this.active = { rows, ids, state, at: anchor, y, last: Date.now(), timer: setInterval(() => this.edge(), 16) };
-    this.select(sweepTo(rows, state, anchor));
+    const published = sweepTo(rows, state, anchor);
+    this.active = { rows, ids, state, published, at: anchor, y, last: Date.now(), timer: setInterval(() => this.edge(), 16) };
+    this.select(published);
   }
 
   move(y: number): void {
@@ -122,7 +129,9 @@ class SweepController<T> {
     const at = this.under(now.ids, now.y);
     if (at < 0 || at === now.at) return;
     now.at = at;
-    this.select(sweepTo(now.rows, now.state, at));
+    const next = sweepTo(now.rows, now.state, at);
+    now.published = next;
+    this.select(next);
   }
 
   /** While the fingers are held in a band at either edge, the list scrolls by itself and the run follows it. */
@@ -225,7 +234,7 @@ export function useSweep(rows: SweepRows, select: (next: Set<string>) => void) {
 export function useRowSweep<T>(rows: SelectableRows, select: (next: Set<string>) => void) {
   const [controller] = useState(() => new SweepController<T>());
   // After render, never during it: the gesture reads them only when fingers move.
-  useEffect(() => controller.show(rows, select));
-  useEffect(() => () => controller.end(), [controller]);
+  useLayoutEffect(() => controller.show(rows, select));
+  useLayoutEffect(() => () => controller.end(), [controller]);
   return { gesture: controller.gesture, nativeGesture: controller.nativeGesture, list: controller.list, guard: controller.guard };
 }
