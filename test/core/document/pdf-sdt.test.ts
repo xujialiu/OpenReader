@@ -98,6 +98,34 @@ it.each(['Table 3. Lake depth', 'Lake depth'])('skips the caption “%s” and k
   expect(pdfPlan(layout, pdfRanges).chapters[0].texts).toEqual(values.slice(4));
 });
 
+it.each(['Table 7 lists all field stations by number.', 'Table 1.5 shows a summary of the results.'])(
+  'keeps a detached prose reference classified as a caption between matching body lines: %s (#890)', reference => {
+    const before = 'We record the weather.', after = 'The tide rose.';
+    const page = sheet([[before, 30, 104, 240], [reference, 30, 159, 213], [after, 30, 249, 219]]);
+    const source = { pages: [page], outline: [] };
+    const a = node('paragraph', before, 0, 30, 104, 240);
+    const b = node('caption', reference, 0, 30, 159, 213, { flowClass: 'auxiliary' });
+    const c = node('paragraph', after, 0, 30, 249, 219);
+    const layout = project(source, [a, b, c]);
+    expect(pdfPlan(layout, pdfRanges).chapters[0].texts).toEqual([before, reference, after]);
+    expect(pdfHit(layout, 0, page.lines[1].start)).toEqual({ block: 1, offset: 0 });
+    const auxiliary = { ...c, flowClass: 'auxiliary' };
+    expect(project(source, [a, b, auxiliary]).blocks.map(block => block.text)).toEqual([before, reference, after]);
+    expect(project(source, [{ ...a, flowClass: 'auxiliary' }, b, auxiliary]).blocks.map(block => block.text)).toEqual([before, after]);
+    const note = node('paragraph', 'Note: values are estimates.', 0, 30, 172, 200, { flowClass: 'auxiliary' });
+    expect(project(source, [a, b, note]).blocks.map(block => block.text)).not.toContain(reference);
+    const grid = node('table', 'West 3 12 4', 0, 30, 172, 200);
+    for (const middle of [
+      node('caption', 'Table 7. Field stations.', 0, 30, 159, 213),
+      node('caption', 'Figure 1. Monitoring stations.', 0, 30, 159, 213),
+      node('caption', reference, 0, 170, 159, 200),
+      { ...b, flowClass: 'excluded' },
+    ]) expect(project(source, [a, middle, c]).blocks.map(block => block.text)).toEqual([before, after]);
+    expect(project(source, [a, b, c, grid]).blocks.map(block => block.text)).toEqual([before, after]);
+    expect(project(source, [b, c]).blocks.map(block => block.text)).toEqual([after]);
+  },
+);
+
 it('keeps a sparse plot above its caption out of Reading and Download and resumes in prose (#768)', () => {
   const labels: Row[] = ['10', '20', '30', '40', '50', '60'].map((t, i) => [t, 30 + i % 2 * 150, 30 + 30 * i, 12]);
   const caption: Row = ['Fig. 4. Readings', 25, 208, 180];

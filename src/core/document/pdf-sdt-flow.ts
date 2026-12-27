@@ -165,6 +165,23 @@ function leftLegendParagraphs(nodes: SdtNode[], rects: number[][][], image: numb
   return [];
 }
 
+// SDT can classify a whole sentence like “Table 7 lists the sites.” as a
+// standalone caption. Require the same margin and type as both body lines.
+function detachedTableReference(nodes: SdtNode[], rects: number[][][], i: number, text: string) {
+  if (rects[i].length !== 1 || (nodes[i - 1]?.flowClass && nodes[i + 1]?.flowClass) ||
+      !/^[Tt]able\s+\d+(?:[.-]\d+)*\s+(?:lists|shows|summarizes|presents|compares|reports)\s+.+[.!?]$/u.test(text)) return false;
+  const [page, x, bottom, , top] = rects[i][0];
+  return [i - 1, i + 1].every(j => {
+    const body = nodes[j];
+    if (body?.type !== 'paragraph' || body.flowClass === 'excluded' || body.reference || rects[j].length !== 1 ||
+        (body.flowClass === 'auxiliary' && adjacent(rects[i][0], rects[j][0])) ||
+        !/[.!?]$/u.test(plain(body).trim())) return false;
+    const [other, left, y, , y2] = rects[j][0];
+    return other === page && Math.abs(left - x) <= 1 && Math.abs((y2 - y) - (top - bottom)) <= 1 &&
+      (j < i ? y >= top : y2 <= bottom);
+  });
+}
+
 function auxiliaryPolicy(nodes: SdtNode[]) {
   const silent = new Set<SdtNode>(), titles = new Set<SdtNode>(), associated = new Set<SdtNode>();
   const rects = nodes.map(n => n.anchor?.pageRects?.filter(validRect) ?? []);
@@ -176,6 +193,7 @@ function auxiliaryPolicy(nodes: SdtNode[]) {
     for (const part of diagramParagraphs(nodes, rects, i)) formerFigureParagraphs.add(part);
     const title = plain(node).trim();
     const nearby = objects.filter(j => touches(i, j));
+    if (!nearby.length && detachedTableReference(nodes, rects, i, title)) continue;
     // A title stays silent but bounds the scan for attached rows and notes.
     // An unnumbered caption can establish the same boundary beside its grid.
     const border = nearby.some(j => Math.abs(i - j) === 1 && nodes[j].type === 'table' &&
