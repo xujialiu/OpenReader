@@ -1344,7 +1344,7 @@ describe('the spine’s hrefs cross once, unmodified (ADR 0020)', () => {
     // `RenderedSection.href` delivers one per section as it renders, far too late for
     // a list that opens before most of 2,077 sections have.
     const program = code('highlighter.ts');
-    expect(program).toContain('post({ type: DOCUMENT, spine: book.spine.length, hrefs: spineHrefs() });');
+    pin(program, 'post({ type: DOCUMENT, spine: book.spine.length, hrefs: spineHrefs(), language: declaredLanguage });', 'Document report before the first sweep');
     expect(program.match(/type: DOCUMENT/g)).toHaveLength(1);
   });
 

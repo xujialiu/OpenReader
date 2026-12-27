@@ -107,6 +107,8 @@ export interface RenderedSection {
  * `book.spine` lives there.
  */
 export interface ReportedDocument {
+  /** The package language, before the first Blocks and independent of the Cover (#875). */
+  language?: string;
   /** How many spine items the document has. */
   spine: number;
   /**
@@ -1125,7 +1127,7 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
         if (followOnly.current.on || followOnly.current.linksAsText) send({ kind: 'followOnly', ...followOnly.current });
         // And a Tap Lock it missed (#325): a new page would otherwise act on taps.
         if (tapLock.current) send({ kind: 'tapLock', on: true });
-        latest.current.onDocument?.({ spine: message.spine, hrefs: message.hrefs });
+        latest.current.onDocument?.({ spine: message.spine, hrefs: message.hrefs, language: message.language });
         if (awaiting.current !== null) paintAgain();
         return;
       }

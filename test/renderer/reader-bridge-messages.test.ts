@@ -77,7 +77,7 @@ it('keeps Reading contiguous across a missing file while waiting for named secti
       blocks = next;
     },
   });
-  expect(web.posted[0]).toEqual({ type: DOCUMENT_MESSAGE, spine: 4, hrefs: ['a.xhtml', '', 'b.xhtml', 'notes.xhtml'] });
+  expect(web.posted[0]).toEqual({ type: DOCUMENT_MESSAGE, spine: 4, hrefs: ['a.xhtml', '', 'b.xhtml', 'notes.xhtml'], language: 'en' });
   for (const message of web.posted) arrive(bridge, message);
   expect(blocks.map(block => block.id)).toEqual(['0.0', '2.0']);
   expect(readingExtent(segmentDocument(blocks, 'en'), blocks, 0, reported, 4)).toEqual({ end: 2, next: 3 });
@@ -315,6 +315,7 @@ describe('a message with a known type is taken only whole', () => {
     ['a Blocks message with sizes that are not sizes', { type: BLOCKS_MESSAGE, sectionIndex: 0, section: 'a.xhtml', blocks: [BLOCK], sizes: 'many' }],
     ['a Blocks message whose anchors are an object', { type: BLOCKS_MESSAGE, sectionIndex: 0, section: 'a.xhtml', blocks: [BLOCK], sizes: null, anchors: { c1: 0 } }],
     ['a Blocks message whose anchor has no Block', { type: BLOCKS_MESSAGE, sectionIndex: 0, section: 'a.xhtml', blocks: [BLOCK], sizes: null, anchors: [['c1', -1]] }],
+    ['a document message with invalid language', { type: DOCUMENT_MESSAGE, spine: 1, hrefs: ['a.xhtml'], language: [] }],
     ['a document message with no hrefs', { type: DOCUMENT_MESSAGE, spine: 1 }],
     ['a problem with no detail', { type: PROBLEM_MESSAGE }],
     ['a following state that is not a boolean', { type: FOLLOWING_STATE_MESSAGE, following: 'yes' }],

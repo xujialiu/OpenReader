@@ -669,6 +669,10 @@ ${constants}
     return true;
   }
 
+  // The package is ready even when the library is still loading the Cover
+  // before it sends metadata. Use the same declaration in both Readers (#875).
+  var declaredLanguage = String(book.package && book.package.metadata && book.package.metadata.language || '').trim();
+
   /* Block id -> { text, cfi, section }. **What survives a render, and nothing
      else.**
 
@@ -1857,7 +1861,7 @@ ${constants}
             points.push({id:entry.id, title:entry.title, depth:entry.depth, parent:entry.parent, block:at});
       });
       post({type:'openreader:offline-section', token:token, index:index, total:book.spine.length,
-        language:String(book.package.metadata.language || '').trim() || 'en', points:points,
+        language:declaredLanguage || 'en', points:points,
         blocks:found.map(function(b) { return {text:b.text, role:roleOf(b.element), section:section.href, item:itemOf(b), lineBreaks:b.lineBreaks, dropCapEnd:b.dropCapEnd}; })});
     } catch (error) { post({type:'openreader:offline-error', token:token, detail:String(error)}); }
   };
@@ -4336,7 +4340,7 @@ ${EPUB_GUARDS_SOURCE}
      never has to act on a section without knowing whether another follows it.
      The spine's length is set by the unpack that a rendition cannot exist
      without, so by here it is a number. */
-  post({ type: DOCUMENT, spine: book.spine.length, hrefs: spineHrefs() });
+  post({ type: DOCUMENT, spine: book.spine.length, hrefs: spineHrefs(), language: declaredLanguage });
   // epub.js skips slots without files (#234). Reading and Skip need their
   // empty reports to cross them without requesting an impossible load (#858).
   missingFiles.forEach(function (index) {

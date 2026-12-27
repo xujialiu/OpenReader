@@ -108,6 +108,7 @@ export interface Section {
  */
 export function standInPage(options: {
   toc?: readonly unknown[];
+  language?: string;
   spine?: readonly { href?: string; linear: boolean }[];
   debugMode?: boolean;
   bodyTextSize?: number | null;
@@ -162,7 +163,7 @@ export function standInPage(options: {
       last: () => ({ index: options.spine ? options.spine.length - 1 : 8 }),
       get: (index: number) => ({ ...(options.spine?.[index] ?? { href: 'ch' + index + '.xhtml' }), index, next: () => null }),
     },
-    package: { metadata: { language: 'en' } },
+    package: { metadata: { language: options.language ?? 'en' } },
     navigation: options.toc ? { toc: options.toc } : undefined,
   };
   const setTimeout = (fn: () => void) => timers.push(fn);
