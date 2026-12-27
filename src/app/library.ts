@@ -79,6 +79,7 @@ import {
 import { migrationSentence, planIdMigration } from './document-ids';
 import { assertLibraryWritable } from './library-protection';
 import { readLocalRecord } from './local-record';
+import { restorePdfPercentages } from './pdf-progress-cache';
 
 /** The Library itself. One file, rewritten whole (ADR 0019). */
 const LIBRARY_FILE = 'library.json';
@@ -263,6 +264,28 @@ export interface LoadedLibrary {
 
 const EMPTY: LoadedLibrary = { entries: [], problems: [], ignored: [], frozen: false, note: null };
 
+/** Set up the disposable progress index even on a new, empty Library. */
+function withPdfProgress(loaded: LoadedLibrary): LoadedLibrary {
+  const cache = () => new File(Paths.cache, 'pdf-reading-progress.json');
+  restorePdfPercentages(loaded.entries, {
+    read() {
+      const file = cache();
+      return file.exists ? file.textSync() : null;
+    },
+    write(value) {
+      offlineNative?.writeJson(cache().uri, value);
+    },
+    source(id) {
+      const file = new File(Paths.document, BOOKS_DIRECTORY, fileNameOf(id, 'pdf'));
+      const modified = file.modificationTime;
+      const size = file.size;
+      if (!modified || !size) return null;
+      return [Platform.OS, Platform.Version, size, modified].join('/');
+    },
+  });
+  return loaded;
+}
+
 /**
  * Read the Library. Once, at launch (ADR 0019).
  *
@@ -274,7 +297,7 @@ export function readLibrary(): LoadedLibrary {
   let text: string | null;
   try {
     text = readLocalRecord(file);
-    if (text === null) return EMPTY;
+    if (text === null) return withPdfProgress(EMPTY);
   } catch (problem) {
     return { ...EMPTY, frozen: true, note: `The Library file could not be read: ${describe(problem)} Nothing was written.` };
   }
@@ -300,7 +323,7 @@ export function readLibrary(): LoadedLibrary {
     };
   }
 
-  return { entries: parsed.entries, problems: parsed.problems, ignored: parsed.ignored, frozen: false, note: null };
+  return withPdfProgress({ entries: parsed.entries, problems: parsed.problems, ignored: parsed.ignored, frozen: false, note: null });
 }
 
 /**

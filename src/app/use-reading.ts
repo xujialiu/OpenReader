@@ -45,7 +45,8 @@ import { asDocumentId, createLocator, readLocator, readingPlaceAt, type ReadingP
 import { hasSavedVoice, inventoryReady, offlineProvider } from '../offline/runtime';
 import type { ProviderId } from '../core/providers/types';
 import type { Utterance } from '../core/segmenter';
-import { debugLog } from '../debug/debug-log';
+import { debugLog, shortId } from '../debug/debug-log';
+import { DEBUG_MODE } from '../debug/mode';
 import { consent, isDeclined } from './consent';
 import { purchases } from './purchase';
 import { lockScreenPosition, markPlayPending, restateNowPlaying } from '../now-playing';
@@ -72,6 +73,7 @@ import {
   type RenderedSection,
   type ReportedBlock,
   type ReportedDocument,
+  type Resume,
 } from '../renderer';
 
 import { readBodyTextSize, writeBodyTextSize } from './body-text-sizes';
@@ -649,6 +651,7 @@ export function useReading(
    */
   const abandonResume = useCallback(() => {
     if (!resumeRef.current) return;
+    pdf?.cancelResume();
     resumeRef.current = null;
     adoptedPendingRef.current = false;
     const lost = resumeLostRef.current;
@@ -659,7 +662,7 @@ export function useReading(
         lost ??
         'The place this book was left at had not rendered yet when the reading was moved, so it starts there instead.',
     }));
-  }, []);
+  }, [pdf]);
 
   /**
    * The spine item an Utterance is in, and the ordinal within it of the Block it
@@ -1001,7 +1004,7 @@ export function useReading(
    * `resume()` in it, so a paused reading stays paused with its highlight moved,
    * which is what Zotero does and what ADR 0020 requires.
    */
-  const seekTo = useCallback((utterance: number) => {
+  const seekTo = useCallback((utterance: number, reveal = true) => {
     const list = loadedRef.current;
     // Nothing loaded is not a position to clamp into: `navigation.ts` throws on it
     // rather than fabricate one, and there is nothing here to seek either.
@@ -1015,7 +1018,8 @@ export function useReading(
     abandonResume();
     const at = Math.min(list.length - 1, Math.max(0, Math.trunc(utterance)));
     atRef.current = at;
-    bridgeRef.current?.show(at);
+    if (reveal) bridgeRef.current?.show(at);
+    else bridgeRef.current?.show(at, { reveal: false });
     // The Utterance, but not the Highlight Level: whether the Clip that is about to
     // be fetched carries Word Timings is not known yet, and the last Clip's answer
     // is the honest thing to keep showing until it is.
@@ -1247,6 +1251,7 @@ export function useReading(
       const stored = resumeRef.current;
       if (!stored) return false;
       const rendered = { spine: renderedRef.current?.spine ?? 0, reported: reportedSectionsRef.current };
+      const signal = pdf?.beginResume();
       const silent = pdf?.restoreSilentPosition(stored, next) ?? null;
       if (silent !== null) {
         resumeRef.current = null;
@@ -1257,28 +1262,59 @@ export function useReading(
         bridgeRef.current?.clear();
         before?.();
         setStatus(was => ({ ...was, utterance: null, resume: null, resumeNeedsAttention: false }));
+        pdf?.finishResume();
         return true;
       }
-      const found = resolveResume(stored, next, reported, rendered);
-      if (found.outcome === 'waiting') {
+      const searchStart = signal && DEBUG_MODE ? performance.now() : 0;
+      const result = resolveResume(stored, next, reported, rendered, signal);
+      const apply = (found: Resume, delayed: boolean) => {
+        if (found.outcome !== 'resumed') {
+          resumeLostRef.current = found.outcome === 'waiting' ? null : resumeSentence(found);
+          return false;
+        }
+        resumeRef.current = null;
         resumeLostRef.current = null;
-        return false;
+        adoptedPendingRef.current = false;
+        const sentence = resumeSentence(found);
+        atRef.current = found.utterance;
+        if (!delayed) before?.();
+        seekTo(found.utterance, !delayed || !pdf?.browsing);
+        setStatus((was) => ({ ...was, resume: sentence, resumeNeedsAttention: found.moved !== null || found.agreement === 'aligned' }));
+        return true;
+      };
+      if (!(result instanceof Promise)) {
+        const landed = apply(result, false);
+        pdf?.finishResume();
+        return landed;
       }
-      if (found.outcome !== 'resumed') {
-        resumeLostRef.current = resumeSentence(found);
-        return false;
-      }
-      resumeRef.current = null;
-      resumeLostRef.current = null;
-      adoptedPendingRef.current = false;
-      const sentence = resumeSentence(found);
-      atRef.current = found.utterance;
+      // The PDF is interactive while verification runs. A new tap needs the
+      // actual Utterances immediately and takes precedence over this search.
       before?.();
-      seekTo(found.utterance);
-      setStatus((was) => ({ ...was, resume: sentence, resumeNeedsAttention: found.moved !== null || found.agreement === 'aligned' }));
+      void result.then(found => {
+        const cancelled = signal?.aborted || endedRef.current || resumeRef.current !== stored;
+        if (DEBUG_MODE) {
+          const outcome = cancelled || !found ? 'cancelled' : found.outcome === 'resumed'
+            ? `resumed agreement=${found.agreement} utterance=${found.utterance}` : found.outcome;
+          debugLog('probe', `pdf-resume ${shortId(document)} ${outcome} elapsedMs=${Math.round(performance.now() - searchStart)}`);
+        }
+        if (!found || cancelled) return;
+        const landed = apply(found, true);
+        pdf?.finishResume();
+        if (!landed && awaitingPlaceRef.current) abandonResume();
+      }, error => {
+        if (signal?.aborted || endedRef.current) return;
+        if (awaitingPlaceRef.current) {
+          awaitingPlaceRef.current = false;
+          setStatus(was => ({ ...was, playing: false, buffering: false }));
+          restateNowPlaying();
+        }
+        pdf?.finishResume();
+        resumeLostRef.current = resumeSentence({ outcome: 'lost', because: null, why: 'uncertain' });
+        report(error);
+      });
       return true;
     },
-    [pdf, seekTo],
+    [pdf, seekTo, abandonResume, report, document],
   );
 
   /**
@@ -1756,7 +1792,7 @@ export function useReading(
      * take the page away from the section being displayed for the place.
      */
     const pending = resumeRef.current;
-    if (pending && awaitedSection(pending, { spine: renderedRef.current?.spine ?? 0, reported: reportedSectionsRef.current }) !== null) {
+    if (pending && (pdf?.resolving || awaitedSection(pending, { spine: renderedRef.current?.spine ?? 0, reported: reportedSectionsRef.current }) !== null)) {
       awaitingPlaceRef.current = true;
       setStatus((was) => ({ ...was, playing: true, buffering: true, note: null }));
       return;
@@ -2196,11 +2232,12 @@ export function useReading(
     endedRef.current = false;
     return () => {
       endedRef.current = true;
+      pdf?.cancelResume();
       retirePlay();
       takeLatePlace();
       disposeEngine();
     };
-  }, [disposeEngine, takeLatePlace, retirePlay]);
+  }, [disposeEngine, takeLatePlace, retirePlay, pdf]);
 
   /**
    * The Utterance being spoken, written down as a place in the document.

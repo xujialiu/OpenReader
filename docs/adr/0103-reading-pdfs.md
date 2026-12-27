@@ -28,6 +28,12 @@ For a cache miss on a PDF of at least 192 pages and at most 96 MiB, two to four 
 
 On the 971-page Mac control, the original two-worker implementation and a narrower punctuation search reduced median complete native extraction and cache publication from 11,561 to 4,920 ms. All 21,641 Utterances and 57,317 projected ranges matched the serial control. In a separate paired run the adaptive implementation took 3,527 ms against 5,071 ms with two workers, with identical decoded sources.
 
+## Recover a moved Reading Position without holding up Library (#766)
+
+Keep [Locator and Text Anchor verification](0008-positions-are-cfis-verified-by-text.md) first. When the Locator fails, scan the NFC text for possible literal occurrences before paying for word comparison across the book. Search the same joined Blocks and original spellings as the full matcher. A substring is only a candidate. Verify its boundaries and rank all hits by context, refusing ties. An exact hit outranks every aligned hit. With no verified exact result the ordinary word comparison still runs.
+
+The resolver retains the current winner and ties when it yields. Reader and Library give input a turn after about 6 ms or 2,048 candidates, checking the budget every 16 candidates. A single expensive comparison can exceed that interval. Leaving the paused Reader, replacing it, choosing another sentence or adopting a new position cancels the obsolete search. A drag preserves the browsed page, even if no page boundary was crossed. Play can wait for the current decision. The local page is a fallback after verification, and a recovered sentence alone never earns a newer Stamp.
+
 ## The first page supplies the Cover
 
 The [PDF Cover](../design/0103-reading-pdfs.md#recognising-a-pdf-by-its-cover) uses page zero of the stored original (#739). PDFKit draws the rotated crop box onto white, including annotations already visible in the file. Opening a separate PDFDocument keeps the reader's selection and OpenReader marks out of the picture. An image-only scan and an empty page both work without text extraction.

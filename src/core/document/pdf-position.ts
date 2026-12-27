@@ -1,5 +1,5 @@
 import type { Utterance } from '../segmenter';
-import { compareMatches, createTextAnchor, searchTextAnchor, type TextAnchor } from './anchor';
+import { compareMatches, createTextAnchor, normalizeAnchorText, searchTextAnchor, type TextAnchor } from './anchor';
 import type { PdfLayout, PdfRange } from './pdf';
 import { createLocator, readingPlaceAt, readLocator, type Place, type PlaceReader, type ReadingPlace } from './position';
 
@@ -174,15 +174,17 @@ export function pdfPlaces(utterances: readonly Utterance[], blocks: readonly Pos
     if (text !== null) joined.set(first.block, text);
   }
 
+  function place(block: PositionBlock, quote: Quotation) {
+    return {
+      locator: createLocator('pdf', block.cfi), blockId: block.id, text: quote.text,
+      match: (anchor: TextAnchor) => matchQuotation(anchor, quote, block.text.length),
+    };
+  }
   function* places(locator?: string) {
     for (const [index, block] of blocks.entries()) {
       if (locator !== undefined && block.cfi !== locator) continue;
       if (!pdfLocator(block.cfi)) continue;
-      const quote = joined.get(index) ?? block;
-      yield {
-        locator: createLocator('pdf', block.cfi), blockId: block.id, text: quote.text,
-        match: (anchor: TextAnchor) => matchQuotation(anchor, quote, block.text.length),
-      };
+      yield place(block, joined.get(index) ?? block);
     }
   }
   return {
@@ -191,5 +193,13 @@ export function pdfPlaces(utterances: readonly Utterance[], blocks: readonly Pos
       return cfi ? [...places(cfi)] : [];
     },
     places,
+    *exactCandidates(literal) {
+      for (const [index, block] of blocks.entries()) {
+        const quote = joined.get(index) ?? block;
+        const possible = normalizeAnchorText(quote.text).includes(literal) ||
+          (quote.pdfOriginalText && normalizeAnchorText(quote.pdfOriginalText).includes(literal));
+        yield possible && pdfLocator(block.cfi) ? place(block, quote) : null;
+      }
+    },
   };
 }

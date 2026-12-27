@@ -53,7 +53,8 @@ import { pdfLocator, pdfPlaces } from '../core/document/pdf-position';
  */
 
 import type { AnchorAgreement, LocatorProblem, Place, PlaceReader, ReadingPlace, SearchProblem } from '../core/document';
-import { createLocator, readLocator, resolveReadingPosition } from '../core/document';
+import { createLocator, readLocator } from '../core/document';
+import { resolvePositionSteps, type PositionResolution } from '../core/document/position';
 import type { Timestamp } from '../core/providers/types';
 import type { Utterance } from '../core/segmenter';
 import type { ClipCue, PositionCorrection } from '../playback/reader-clock';
@@ -490,17 +491,47 @@ export type Resume =
  * step, or one past the end — has no section to wait for and is searched for at
  * once, as before.
  */
+export function resolveResume(position: ReadingPlace, utterances: readonly Utterance[],
+  blocks: readonly ReportedBlock[], rendered: RenderedSections): Resume;
+export function resolveResume(position: ReadingPlace, utterances: readonly Utterance[],
+  blocks: readonly ReportedBlock[], rendered: RenderedSections, signal: AbortSignal | undefined): Resume | Promise<Resume | null>;
 export function resolveResume(
   position: ReadingPlace,
   utterances: readonly Utterance[],
   blocks: readonly ReportedBlock[],
   rendered: RenderedSections,
-): Resume {
+  signal?: AbortSignal,
+): Resume | Promise<Resume | null> {
+  if (signal?.aborted) return Promise.resolve(null);
   const section = awaitedSection(position, rendered);
   if (section !== null) return { outcome: 'waiting', section };
 
   const places = readLocator(position.locator, 'pdf') !== null ? pdfPlaces(utterances, blocks) : reportedPlaces(blocks);
-  const resolution = resolveReadingPosition(position, places);
+  const search = resolvePositionSteps(position, places);
+  // Keep a verified Locator synchronous. A fallback over a long PDF must
+  // give touches a turn, even when a rapid scan stays below the time budget.
+  function slice(): Resume | undefined {
+    const until = signal ? performance.now() + 6 : Infinity;
+    for (let batch = 0; ; batch++) {
+      const step = search.next();
+      if (step.done) return resumeFrom(step.value, utterances, blocks);
+      if (signal && (batch >= 127 || performance.now() >= until)) return;
+    }
+  }
+  const immediate = slice();
+  if (immediate) return immediate;
+  return (async () => {
+    for (;;) {
+      await new Promise<void>(resolve => setTimeout(resolve, 0));
+      if (signal?.aborted) return null;
+      const result = slice();
+      if (result) return result;
+    }
+  })();
+}
+
+function resumeFrom(resolution: PositionResolution<Place & { blockId: string }>,
+  utterances: readonly Utterance[], blocks: readonly ReportedBlock[]): Resume {
   if (resolution.outcome === 'unresolved') {
     return { outcome: 'lost', because: resolution.because, why: resolution.search };
   }

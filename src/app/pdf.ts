@@ -10,7 +10,7 @@ import { documentFile } from './library';
 import { materializePdfLayout, readForPdfLayout } from './pdf-layout-cache';
 import { nativePdf } from './pdf-native';
 import { pdfReadingPercentage } from './pdf-progress';
-import { pdfPercentages } from './pdf-progress-cache';
+import { checkPdfPercentage, forgetPdfPercentage, knownPdfPercentage } from './pdf-progress-cache';
 import type { Library } from './use-library';
 
 export async function inspectPdf(uri: string): Promise<DocumentId> {
@@ -160,14 +160,13 @@ export function loadPdf(id: DocumentId, { signal, progress = false, original }: 
 }
 
 export async function pdfProgress(id: DocumentId, position: ReadingPosition, signal: AbortSignal) {
-  const state = pdfPercentages.get(id) ?? {};
-  if (state.saved?.position === position) return state.saved.percent;
-  pdfPercentages.set(id, state);
+  if (signal.aborted) return null;
+  const check = checkPdfPercentage(id, position, signal);
+  const known = knownPdfPercentage(id, position);
+  if (known !== null) return known;
   const layout = await loadPdf(id, { signal, progress: true });
-  if (signal.aborted || pdfPercentages.get(id) !== state) return null;
-  const percent = pdfReadingPercentage(layout, position);
-  if (percent !== null) state.saved = { position, percent };
-  return percent;
+  if (!check.current()) return null;
+  return check.keep(await pdfReadingPercentage(layout, position, signal));
 }
 
 function localPage(id: DocumentId) {
@@ -205,7 +204,7 @@ export function openPdfPageWriter(id: DocumentId) {
 
 export async function forgetPdf(id: DocumentId) {
   pageWriters.delete(id);
-  pdfPercentages.delete(id);
+  forgetPdfPercentage(id);
   const job = pending.get(id);
   pending.delete(id);
   if (job) {

@@ -79,6 +79,8 @@ export class PdfReader {
   private recovery = 0;
   private openingBrowse = false;
   private reportingBlocks = false;
+  private resumeSearch?: AbortController;
+  private restoreFrom?: number;
   private sourceOnly = false;
   private insets: PdfInsets = { top: 0, bottom: 0 };
   private readonly insetListeners = new Set<() => void>();
@@ -120,6 +122,7 @@ export class PdfReader {
   attach(view: PdfViewHandle, layout: PdfLayout, page: number, receive: (message: WebViewMessage) => void,
     changed: (page: number) => void, notice: (pages: number[]) => void, error: (reason: string) => void,
     restore = true, openingPage = 0, sourceOnly = false) {
+    this.cancelResume();
     this.view = view;
     if (this.sourceOnly && !this.following) restore = false;
     this.sourceOnly = sourceOnly;
@@ -143,12 +146,11 @@ export class PdfReader {
       anchors: [...layout.anchors], blocks: layout.blocks });
     this.reportingBlocks = false;
     this.openingBrowse = false;
-    // Native may already have opened the local page. A verified Reading
-    // Position reveals its own sentence during the Blocks report.
-    if (restore && !target) {
-      if (this.sentence.length) this.page = this.sentence[0].page;
-      else if (this.page !== openingPage) this.command({ kind: 'go', page: this.page });
-      if (!sourceOnly) changed(this.page);
+    // A fallback search can outlive this report. Do not jump to the local
+    // page, or save the cover over it, while the sentence is still pending.
+    if (restore && !target && !sourceOnly) {
+      this.restoreFrom = openingPage;
+      if (!this.resumeSearch) this.finishResume();
     }
     if (!restore || target) this.follow(false);
     if (target) this.goToLocation(target);
@@ -160,6 +162,7 @@ export class PdfReader {
   }
 
   detach() {
+    this.cancelResume();
     clearTimeout(this.timer);
     this.sourceOnly = false;
     this.layout = undefined;
@@ -179,6 +182,33 @@ export class PdfReader {
     this.view = undefined;
     this.receive = undefined;
     this.changed = this.error = this.notice = undefined;
+  }
+
+  get resolving() { return !!this.resumeSearch; }
+
+  get browsing() { return !this.following || this.openingBrowse; }
+
+  beginResume() {
+    // Sync can replace the opening position without retiring its page fallback.
+    this.resumeSearch?.abort();
+    this.resumeSearch = new AbortController();
+    return this.resumeSearch.signal;
+  }
+
+  cancelResume() {
+    this.resumeSearch?.abort();
+    this.resumeSearch = undefined;
+    this.restoreFrom = undefined;
+  }
+
+  finishResume() {
+    this.resumeSearch = undefined;
+    const openingPage = this.restoreFrom;
+    this.restoreFrom = undefined;
+    if (openingPage === undefined || !this.following) return;
+    if (this.sentence.length) this.page = this.sentence[0].page;
+    else if (this.page !== openingPage) this.command({ kind: 'go', page: this.page });
+    this.changed?.(this.page);
   }
 
   private command(value: { kind: string; [key: string]: unknown }) {
@@ -511,9 +541,19 @@ export class PdfReader {
         break;
       case 'page':
         this.page = event.page;
+        if (this.restoreFrom !== undefined) this.restoreFrom = event.page;
         this.changed?.(this.page);
         break;
-      case 'browse': this.follow(false); break;
+      case 'browse':
+        // A drag need not cross a page boundary. Until verification ends
+        // this.page can still name the local fallback, not the visible page.
+        if (this.restoreFrom !== undefined) {
+          this.page = this.restoreFrom;
+          this.restoreFrom = undefined;
+          this.changed?.(this.page);
+        }
+        this.follow(false);
+        break;
       case 'tap': {
         const mark = this.marks.find(m => m.ranges.some(r => r.page === event.page &&
           r.start <= event.offset && event.offset < r.end));

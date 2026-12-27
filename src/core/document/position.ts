@@ -34,7 +34,7 @@ import { isKindleFormat } from './identity';
  * finds the Utterance inside the Block.
  */
 
-import { anchorHasWords, compareMatches, createTextAnchor, searchTextAnchor, type AnchorEvidence, type AnchorAgreement, type AnchorMatch, type TextAnchor } from './anchor';
+import { anchorHasWords, compareMatches, createTextAnchor, normalizeAnchorText, searchTextAnchor, type AnchorEvidence, type AnchorAgreement, type AnchorMatch, type TextAnchor } from './anchor';
 import type { DocumentFormat } from './identity';
 import type { Stamp } from './stamp';
 
@@ -153,6 +153,9 @@ export interface PlaceReader<P extends Place = Place> {
    * walking a whole book's Blocks across the bridge is not free.
    */
   places(): Iterable<P>;
+  /** Optional cheap first pass. Include every possible NFC character hit.
+   * A null counts a skipped Block toward the caller's slice budget. */
+  exactCandidates?(literal: string): Iterable<P | null>;
 }
 
 /** Why the stored locator was not used as it stood. */
@@ -232,8 +235,13 @@ export type PositionResolution<P extends Place = Place> =
  *    position survive a document the locator no longer describes.
  */
 export function resolveReadingPosition<P extends Place>(position: ReadingPlace, document: PlaceReader<P>): PositionResolution<P> {
+  return finish(resolvePositionSteps(position, document));
+}
+
+/** Same ranking across every slice. Pausing never publishes a provisional winner. */
+export function* resolvePositionSteps<P extends Place>(position: ReadingPlace, document: PlaceReader<P>): Generator<void, PositionResolution<P>> {
   const candidates = document.at(position.locator);
-  const local = searchPlaces(position.anchor, candidates);
+  const local = yield* searchPlaces(position.anchor, candidates);
   if (local === 'uncertain') return { outcome: 'unresolved', because: 'text-disagreed', search: local };
   if (local) {
     if (local.ambiguous) return { outcome: 'unresolved', because: 'text-disagreed', search: 'ambiguous' };
@@ -241,7 +249,12 @@ export function resolveReadingPosition<P extends Place>(position: ReadingPlace, 
   }
 
   const because: LocatorProblem = candidates.length ? 'text-disagreed' : 'locator-did-not-resolve';
-  const search = searchPlaces(position.anchor, document.places());
+  // An exact match outranks any aligned match. A substring alone does not
+  // suffice: check word edges, context, alternate spellings and all ties.
+  const candidatesByText = document.exactCandidates?.(normalizeAnchorText(position.anchor.exact));
+  const exact = candidatesByText && (yield* searchPlaces(position.anchor, candidatesByText));
+  const search = exact && exact !== 'uncertain' && exact.match.agreement === 'exact'
+    ? exact : yield* searchPlaces(position.anchor, document.places());
   if (search === 'uncertain') return { outcome: 'unresolved', because, search };
   if (!search) return { outcome: 'unresolved', because, search: anchorHasWords(position.anchor) ? 'not-found' : 'anchor-not-matchable' };
   if (search.ambiguous) return { outcome: 'unresolved', because, search: 'ambiguous' };
@@ -267,15 +280,24 @@ export interface AnchorSearch<P extends Place = Place> {
  * pass over the document's Blocks, paid only on the fallback path.
  */
 export function findAnchor<P extends Place>(anchor: TextAnchor, places: Iterable<P>): AnchorSearch<P> | null {
-  const result = searchPlaces(anchor, places);
+  const result = finish(searchPlaces(anchor, places));
   return result === 'uncertain' ? null : result;
 }
 
-function searchPlaces<P extends Place>(anchor: TextAnchor, places: Iterable<P>): AnchorSearch<P> | 'uncertain' | null {
+function finish<T>(steps: Generator<void, T>): T {
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+}
+
+function* searchPlaces<P extends Place>(anchor: TextAnchor, places: Iterable<P | null>): Generator<void, AnchorSearch<P> | 'uncertain' | null> {
   let incomplete = false;
   let best: { place: P; match: AnchorMatch } | null = null;
   let tied = false;
+  let count = 0;
   for (const place of places) {
+    if (++count % 16 === 0) yield;
+    if (!place) continue;
     const match = place.match ? place.match(anchor) : searchTextAnchor(anchor, place.text);
     if (match === 'uncertain') {
       incomplete = true;

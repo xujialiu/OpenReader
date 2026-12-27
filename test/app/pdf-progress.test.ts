@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { pdfReadingPercentage } from '../../src/app/pdf-progress';
 import { createLocator, readingPlaceAt } from '../../src/core/document';
 import type { PdfLayout } from '../../src/core/document/pdf';
@@ -38,4 +38,20 @@ it('uses a recovered quotation but omits lost, ambiguous and silent positions', 
   expect(pdfReadingPercentage(pdf, saved(1, 'Same.'))).toBeNull();
   expect(pdfReadingPercentage(layout('...'), saved(0, '...'))).toBeNull();
   expect(pdfReadingPercentage(layout(), saved(0, 'Here.'))).toBeNull();
+});
+
+it('withdraws a Library check when its row loses focus during recovery (#766)', async () => {
+  const book = layout('Heading', 'Line.', ...Array(2200).fill('Next.'));
+  const position = saved(0, 'Line.');
+  const controller = new AbortController();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    const check = pdfReadingPercentage(book, position, controller.signal);
+    controller.abort();
+    await vi.runAllTimersAsync();
+    expect(await check).toBeNull();
+    const visible = pdfReadingPercentage(book, position, new AbortController().signal);
+    await vi.runAllTimersAsync();
+    expect(await visible).toBe(0);
+  } finally { vi.useRealTimers(); }
 });

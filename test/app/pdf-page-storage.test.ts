@@ -65,7 +65,11 @@ async function mount(document = id) {
   });
   const page = tree.root.find(node => typeof node.type === 'string' && !!node.props.onPdfEvent);
   const send = (index: number, kind = 'page') => page.props.onPdfEvent({ nativeEvent: { kind, page: index } });
-  await act(async () => { send(0, 'ready'); });
+  await act(async () => {
+    send(0, 'ready');
+    // The first cache miss also imports the SDT builder. Native ready can win.
+    await vi.dynamicImportSettled();
+  });
   expect(ready).toHaveBeenCalledOnce();
   return {
     initial: onPage.mock.calls[0][0] as number,

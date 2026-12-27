@@ -62,6 +62,7 @@ afterEach(async () => {
   await act(async () => { tree?.unmount(); });
   tree = undefined;
   probe.starts.length = 0;
+  vi.useRealTimers();
 });
 
 async function mount(initial = 0, resume: ReadingPlace | null = null, doubleTapToChooseSentence = false) {
@@ -93,6 +94,80 @@ async function mount(initial = 0, resume: ReadingPlace | null = null, doubleTapT
 }
 
 describe('PDF Reader and Reading', () => {
+  it('waits for the verified PDF sentence on Play without revealing the local fallback first (#766)', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const p = await mount(4, moved);
+    await p.load(longBook());
+    await p.event({ kind: 'ready', page: 0 });
+    await p.press(r => r.play());
+    expect(probe.starts).toEqual([]);
+    expect(p.status.buffering).toBe(true);
+    expect(p.onPage).not.toHaveBeenCalled();
+    await act(async () => { await vi.runAllTimersAsync(); });
+    expect(probe.starts).toEqual([1]);
+    expect(p.onPage).toHaveBeenCalledExactlyOnceWith(2);
+    expect(p.commands.filter(c => c.kind === 'go')).toEqual([]);
+    expect(p.pointed).not.toHaveBeenCalled();
+  });
+
+  it.each(['newer Sync', 'tap', 'Browsing', 'Pause'])('respects %s during a whole-PDF search (#766)', async action => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const p = await mount(4, moved);
+    await p.event({ kind: 'ready', page: 0 });
+    await p.load(longBook());
+    expect(p.status.utterance).toBeNull();
+    if (action === 'newer Sync') {
+      await p.press(r => { r.resumeAt(readingPlaceAt(createLocator('pdf', 'pdf:1:0:0'), 'First sentence.', 0, 15)); });
+    } else if (action === 'tap') {
+      await p.event({ kind: 'tap', page: 0, offset: 5, x: 60, y: 84 });
+    } else if (action === 'Browsing') {
+      await p.event({ kind: 'browse' });
+      await p.event({ kind: 'page', page: 3 });
+    } else {
+      await p.press(r => r.play());
+      await p.press(r => r.pause());
+    }
+    await act(async () => { await vi.runAllTimersAsync(); });
+    expect(probe.starts).toEqual([]);
+    expect(p.status.utterance).toBe(action === 'tap' || action === 'newer Sync' ? 0 : 1);
+    expect(p.pointed).toHaveBeenCalledTimes(action === 'tap' ? 1 : 0);
+    expect(p.commands.filter(c => c.kind === 'go')).toEqual([]);
+    if (action === 'Browsing') {
+      expect(p.status.following).toBe(false);
+      expect(p.onPage).toHaveBeenLastCalledWith(3);
+      expect(p.onPage).not.toHaveBeenCalledWith(2);
+      expect(p.commands.at(-1)).toMatchObject({ kind: 'paint', follow: false });
+    }
+  });
+
+  it('does not let a delayed miss override a drag within the opening page (#766)', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const p = await mount(4, missing);
+    await p.event({ kind: 'ready', page: 0 });
+    await p.load(longBook());
+    await p.event({ kind: 'browse' });
+    await act(async () => { await vi.runAllTimersAsync(); });
+    expect(p.commands.filter(c => c.kind === 'go')).toEqual([]);
+    await p.press(r => r.play());
+    expect(probe.starts).toEqual([0]);
+  });
+
+  it('accepts Back while looking for a moved sentence without saving or painting a late position (#766)', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const p = await mount(4, moved);
+    await p.event({ kind: 'ready', page: 0 });
+    await p.load(longBook());
+    expect(p.onPage).not.toHaveBeenCalled();
+    expect(p.status.utterance).toBeNull();
+    await act(async () => { tree!.unmount(); tree = undefined; });
+    const count = p.commands.length;
+    await act(async () => { await vi.runAllTimersAsync(); });
+    expect(p.commands).toHaveLength(count);
+    expect(p.onPage).not.toHaveBeenCalled();
+    expect(p.pointed).not.toHaveBeenCalled();
+    expect(probe.starts).toEqual([]);
+  });
+
   it('retains the page reached before text extraction', async () => {
     const p = await mount(2);
     await p.event({ kind: 'ready', page: 0 });
@@ -372,3 +447,17 @@ describe('PDF Reader and Reading', () => {
     expect(probe.starts).toEqual([1]);
   });
 });
+
+const moved = readingPlaceAt(createLocator('pdf', 'pdf:1:0:0'), 'Third page.', 0, 11);
+
+function longBook(): PdfLayout {
+  const blocks = [...layout.blocks];
+  const pages = [...layout.pages];
+  const runs = [...layout.runs];
+  for (let i = 0; i < 2200; i++) {
+    blocks.push({ ...blocks[0], text: `Other line ${i}.`, id: 'extra' + i, cfi: 'pdf:sdt:4:' + i });
+    pages.push([4]);
+    runs.push([]);
+  }
+  return { ...layout, blocks, pages, runs };
+}

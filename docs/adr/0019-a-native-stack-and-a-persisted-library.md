@@ -313,6 +313,12 @@ The v2 length cache introduced CSS display declarations in section styles, local
 
 Local saves and positions adopted from the Positions File use the same calculation. The Library formats the position’s own Stamp as `YYYY/MM/DD HH:mm` in the device time zone. One text run holds the available fields, joined with a space on either side of the middle dot. A legacy position with the oldest Stamp has no recorded date. The old quotation decision below records the cost of the Reader’s original index.
 
+### PDF percentages after relaunch (#767)
+
+Before publishing the parsed Library, restore previously verified PDF percentages from the device-local `pdf-reading-progress.json` in Caches. Each entry holds a Document Id, a whole-number percentage and a digest binding that number to the complete Reading Position, PDF and segmentation revisions, OS version, original file size and modification time. The index stores no sentence text. The file metadata detects ordinary replacements without reading every PDF at launch. The Reader still verifies its source and sentence independently.
+
+On a miss, the row can show its date while [position recovery](0103-reading-pdfs.md#recover-a-moved-reading-position-without-holding-up-library-766) runs. An aborted or superseded result cannot replace a newer one. Removal invalidates the entry. A failed index read or write leaves the Library and Positions File alone.
+
 ### Earlier decision on the quotation
 
 "How far through the reading got" is the last Utterance spoken, quoted. A

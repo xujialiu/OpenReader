@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { pdfReadingPercentage } from '../../src/app/pdf-progress';
 import { itemsOf, planAdoption } from '../../src/app/sync-items';
 import { asDocumentId, createLocator, parseLibrary, readingPlaceAt, serializeLibrary, stampPlace,
@@ -45,6 +45,46 @@ function roundTrip(place: ReadingPlace) {
 
 const winds = paper('The wind', 'was strong.', 'The wind', 'was light.');
 const resumed = { outcome: 'resumed', agreement: 'exact', utterance: 1 };
+
+it('lets Back cancel recovery after a heading splits off the saved PDF paragraph (#766)', async () => {
+  const quote = 'The passage belongs to the second paragraph.';
+  const book = paper('Heading', quote, ...Array.from({ length: 4096 }, (_, i) => `Other sentence ${i}.`));
+  book.blocks[1].cfi = 'pdf:1:0:8';
+  const place = roundTrip(saved(0, quote, 'Heading '));
+  const utterances = segmentNarration(book.blocks, book.language);
+  const rendered = { spine: 1, reported: new Set([0]) };
+  const controller = new AbortController();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    setTimeout(() => controller.abort(), 0);
+    const pending = resolveResume(place, utterances, book.blocks, rendered, controller.signal);
+    await vi.runAllTimersAsync();
+    expect(await pending).toBeNull();
+    const again = resolveResume(place, utterances, book.blocks, rendered, new AbortController().signal);
+    await vi.runAllTimersAsync();
+    expect(await again).toEqual({ ...resumed, moved: 'text-disagreed' });
+  } finally { vi.useRealTimers(); }
+});
+
+it('compares every copy across slices and retries changed spacing only after exact recovery fails (#766)', async () => {
+  const middle = Array.from({ length: 2200 }, (_, i) => `Other sentence ${i}.`);
+  const layout = paper('First.', 'A fine day.', ...middle, 'A fine day. Later.', 'Some  rain.');
+  const list = segmentNarration(layout.blocks, layout.language);
+  const rendered = { spine: 1, reported: new Set([0]) };
+  const resolve = async (place: ReadingPlace) => {
+    const pending = resolveResume(place, list, layout.blocks, rendered, new AbortController().signal);
+    await vi.runAllTimersAsync();
+    return pending;
+  };
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    expect(await resolve(saved(0, 'A fine day.'))).toMatchObject({ outcome: 'lost', why: 'ambiguous' });
+    expect(await resolve(saved(0, 'A fine day.', '', ' Later.')))
+      .toMatchObject({ outcome: 'resumed', agreement: 'exact', utterance: 2202 });
+    expect(await resolve(saved(0, 'Some rain.')))
+      .toMatchObject({ outcome: 'resumed', agreement: 'aligned', utterance: 2204 });
+  } finally { vi.useRealTimers(); }
+});
 
 function repaired(...lines: string[]) {
   return buildPdfLayout({ outline: [], pages: lines.map(text => ({

@@ -156,8 +156,8 @@ describe('coming back to a book resumes the reading, not only the page (ADR 0008
     // the order below to differ.
     const reading = code('use-reading.ts');
     expect(reading.match(/resolveResume\(/g)).toHaveLength(1);
-    const attempt = within(reading, 'const tryResume = useCallback(', '[pdf, seekTo],');
-    expect(attempt).toContain('resolveResume(stored, next, reported, rendered)');
+    const attempt = within(reading, 'const tryResume = useCallback(', '\n    [pdf, seekTo,');
+    expect(attempt).toContain('resolveResume(stored, next, reported, rendered, signal)');
     // What has rendered goes with it, so a place waits for its own section rather
     // than being found in whatever reported first — a contents page (#51).
     expect(attempt).toContain('reported: reportedSectionsRef.current');
@@ -172,11 +172,15 @@ describe('coming back to a book resumes the reading, not only the page (ADR 0008
     // have handed it to the engine before `seekTo` names it — seeking into the old
     // list lands somewhere else entirely. `before` is that `adopt`, handed in by
     // `handleBlocks`; the contents tap has the same ordering for the same reason.
-    const attempt = within(code('use-reading.ts'), 'const tryResume = useCallback(', '[pdf, seekTo],');
-    const resume = within(attempt, 'const found = resolveResume(', '[pdf, seekTo],');
+    const attempt = within(code('use-reading.ts'), 'const tryResume = useCallback(', '\n    [pdf, seekTo,');
+    // A deferred PDF search installs the Utterances before yielding for input.
+    // The synchronous path still anchors the cursor before adoption (#46).
+    const resume = within(attempt, 'const apply = (found: Resume', 'if (!(result instanceof Promise))');
     expect(resume).toContain('atRef.current = found.utterance;');
+    expect(resume).toContain('if (!delayed) before?.();');
     expect(resume.indexOf('atRef.current = found.utterance;')).toBeLessThan(resume.indexOf('before?.();'));
-    expect(resume.indexOf('before?.();')).toBeLessThan(resume.indexOf('seekTo(found.utterance);'));
+    expect(resume.indexOf('before?.();')).toBeLessThan(resume.indexOf('seekTo(found.utterance,'));
+    expect(attempt).toContain('before?.();\n      void result.then(');
   });
 
   it('stops competing the moment the owner points somewhere else', () => {
@@ -187,7 +191,7 @@ describe('coming back to a book resumes the reading, not only the page (ADR 0008
     const reading = code('use-reading.ts');
     expect(within(reading, 'const seekTo = useCallback(', '}, [placeOf')).toContain('abandonResume();');
     expect(within(reading, 'const start = useCallback(', '}, [settings, build, report, walkForward')).toContain('abandonResume();');
-    expect(within(reading, 'const abandonResume = useCallback(', '}, []);')).toContain('resumeRef.current = null;');
+    expect(within(reading, 'const abandonResume = useCallback(', '}, [pdf]);')).toContain('resumeRef.current = null;');
   });
 
   it('waits for a place still on its way when Play is pressed, rather than giving it up (#54)', () => {
@@ -284,7 +288,7 @@ describe('changing the Voice keeps the place (ADR 0025, notes/NOTES_2026-09-20.m
     // Only a lost renumbering (#46) or a verified old position in newly
     // silent PDF material (#636) clears the cursor. A Voice change does neither.
     expect(reading.match(/atRef\.current = null;/g)).toHaveLength(2);
-    pin(within(reading, 'if (silent !== null) {', 'const found = resolveResume('), 'atRef.current = null;', 'silent PDF resume');
+    pin(within(reading, 'if (silent !== null) {', 'const result = resolveResume('), 'atRef.current = null;', 'silent PDF resume');
     pin(within(reading, 'const adopt = useCallback(', '}, [placeOf, cancelPendingSkip'), 'atRef.current = null;', 'use-reading.ts, adopt');
   });
 
