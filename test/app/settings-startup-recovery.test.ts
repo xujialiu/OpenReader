@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import type { SecretLookup } from '../../src/keys/store';
 import { ProviderScreen } from '../../src/app/provider-screen';
 import { SyncScreen } from '../../src/app/sync-screen';
 import { flushProviderEdits } from '../../src/app/provider-edits';
@@ -41,7 +42,7 @@ vi.mock('../../modules/open-reader-offline', () => ({
 let shell: Shell;
 let detail: 'provider' | 'sync' | undefined;
 const writeCredential = vi.hoisted(() => vi.fn(async () => ({ outcome: 'done' })));
-const credentials = vi.hoisted(() => ({ read: vi.fn(async () => ({ outcome: 'found', secret: 'synthetic' })) }));
+const credentials = vi.hoisted(() => ({ read: vi.fn(async (): Promise<SecretLookup> => ({ outcome: 'found', secret: 'synthetic' })) }));
 vi.mock('../../src/app/routes', () => ({
   useShell: () => shell,
   ShellContext: { Provider: ({ value }: { value: Shell }) => {
@@ -275,6 +276,54 @@ it.each(['provider', 'sync'] as const)('protects locked %s credentials during a 
   })));
   await tryClear();
   expect(writeCredential).toHaveBeenCalledTimes(fields().length);
+});
+
+it.each(['paste', 'reopen'])('keeps the migrated Address locked through a pending key edit on %s (#843)', async visit => {
+  disk.unreadable = false;
+  const compatible = { baseURL: 'https://api.openai.com', model: 'tts-1', migratedOpenAI: true } as const;
+  writeSettings({ ...DEFAULT_SETTINGS, compatible });
+  let held = visit === 'reopen';
+  credentials.read.mockImplementation(async () => held ? { outcome: 'found', secret: 'synthetic' } : { outcome: 'absent' });
+  const save = Promise.withResolvers<void>();
+  writeCredential.mockImplementationOnce(async () => {
+    held = false; // The Keychain wrapper deletes the entry before replacing it.
+    await save.promise;
+    held = true;
+    return { outcome: 'done' };
+  });
+  const field = (label: string) => tree!.root.find(node => String(node.type) === 'FieldRow' && node.props.label === label);
+  try {
+    detail = 'provider';
+    await launch();
+    expect(field('Address').props.editable).toBe(!held);
+    const earlierAddressEdit = field('Address').props.onChangeText;
+    await act(async () => field('API key').props.onChangeText('replacement'));
+    expect(writeCredential).toHaveBeenCalledTimes(1);
+    if (visit === 'reopen') {
+      detail = undefined;
+      await act(async () => tree!.update(createElement(OpenReader)));
+      detail = 'provider';
+      await act(async () => tree!.update(createElement(OpenReader)));
+    }
+    expect.soft(field('Address').props.editable).toBe(false);
+    await act(async () => field('Address').props.onChangeText('https://other.invalid'));
+    expect.soft(readSettings().compatible).toEqual(compatible);
+    if (visit === 'paste') {
+      await act(async () => earlierAddressEdit('https://queued.invalid'));
+      expect.soft(readSettings().compatible).toEqual(compatible);
+    }
+    await act(async () => { save.resolve(); await flushProviderEdits('compatible'); });
+    expect(field('Address').props.editable).toBe(false);
+    writeCredential.mockImplementationOnce(async () => { held = false; return { outcome: 'done' }; });
+    await act(async () => { field('API key').props.onChangeText(''); await flushProviderEdits('compatible'); });
+    expect(field('Address').props.editable).toBe(true);
+    await act(async () => field('Address').props.onChangeText('https://other.invalid'));
+    expect(readSettings().compatible.baseURL).toBe('https://other.invalid');
+  } finally {
+    await act(async () => { save.resolve(); await flushProviderEdits('compatible'); });
+    credentials.read.mockReset();
+    writeCredential.mockReset();
+  }
 });
 
 it('finishes the legacy Provider upgrade before the shell publishes settings (#588)', async () => {
