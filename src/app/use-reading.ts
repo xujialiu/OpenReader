@@ -457,6 +457,7 @@ export function useReading(
     provider: ProviderId;
     voice: string;
     fishModel?: string;
+    cacheIdentity: string;
     selected(): void;
     prepare(): void;
   } | null>(null);
@@ -2023,7 +2024,8 @@ export function useReading(
     // Prepare with the target Model before publishing it. A failed switch must leave
     // both the current Reading and the old Model's Downloads alone (#587).
     const next = selectVoice(settings, provider, voice, fishModel);
-    if (engineIdentity(next) === engineIdentity(settings)) return;
+    const cacheIdentity = engineIdentity(next);
+    if (cacheIdentity === engineIdentity(settings)) return;
     if (!playIntent.current) {
       // A paused selection is a preference, not a request to start synthesizing.
       selected();
@@ -2049,7 +2051,6 @@ export function useReading(
         const target = offlineProvider(document, next);
         // A live handover retains the engine, including Clips prepared for
         // an earlier choice before this Provider's settings changed (#526).
-        const cacheIdentity = engineIdentity(next);
         engine.switchVoice({ ...target, cacheIdentity }, voice, () => {
           if (request !== switchRequest.current || engine !== engineRef.current) return;
           pendingChoice.current = null;
@@ -2062,7 +2063,7 @@ export function useReading(
         failed(error);
       }
     }
-    pendingChoice.current = { provider, voice, fishModel, selected, prepare };
+    pendingChoice.current = { provider, voice, fishModel, cacheIdentity, selected, prepare };
     setStatus((was) => ({ ...was, pendingVoice: { provider, voice, fishModel } }));
     prepare();
   }, [settings, document]);
@@ -2216,6 +2217,15 @@ export function useReading(
       }));
     }, []);
   const previousIdentity = useRef(identity);
+  // The pending Provider can be disabled or edited independently of the
+  // active one. Retract even a queued replacement before it lands (#785).
+  useLayoutEffect(() => {
+    const choice = pendingChoice.current;
+    if (!choice || previousIdentity.current !== identity) return;
+    const next = selectVoice(settings, choice.provider, choice.voice, choice.fishModel);
+    if (engineIdentity(next) !== choice.cacheIdentity) cancelVoiceChoice();
+  }, [identity, settings, cancelVoiceChoice]);
+
   useEffect(() => {
     if (previousIdentity.current === identity) return;
     previousIdentity.current = identity;

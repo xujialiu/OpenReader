@@ -17,6 +17,7 @@ const page = vi.hoisted(() => ({
 }));
 const audio = vi.hoisted(() => ({
   source: null as BufferSource | null,
+  gate: null as Promise<void> | null,
   frames: new Map<string, number>(),
   requests: [] as { voice: string; text: string }[],
 }));
@@ -70,6 +71,7 @@ vi.mock('../../src/offline/runtime', () => ({
   hasSavedVoice: () => false,
   offlineProvider: (_document: string, current: AppSettings) => ({
     id: current.provider, capabilities: { wordTimestamps: false },
+    ensureConsent: current.provider === 'compatible' ? async () => { await audio.gate; } : undefined,
     synthesize: async (text: string, { voice }: { voice: string }) => {
       audio.requests.push({ voice, text });
       if (current.provider === 'fish' && current.fish.model === 'refused') throw new Error('No credit');
@@ -91,6 +93,77 @@ const sections = ['First chapter.', 'Middle chapter.', 'Last chapter.'].map((tex
   id: `${index}.0`, text, role: 'paragraph', section: `s${index}.xhtml`, sectionIndex: index,
   cfi: `epubcfi(/6/${2 * (index + 1)}[s${index}]!/4/2)`,
 }));
+
+it('retires a pending Voice before Consent clears when its Provider is disabled (#785)', async () => {
+  audio.requests.length = 0;
+  const initial: AppSettings = { ...settings, enabledProviders: ['local', 'compatible'] };
+  let reading!: Reading;
+  function Reader({ current }: { current: AppSettings }) {
+    reading = useReading(current, { hasKey: false, writtenAt: 0 }, null, 'sha256:' + 'b'.repeat(64));
+    return null;
+  }
+  let tree!: ReactTestRenderer;
+  let allow!: () => void;
+  audio.gate = new Promise<void>(resolve => { allow = resolve; });
+  try {
+    await act(async () => { tree = create(createElement(Reader, { current: initial })); });
+    await act(async () => {
+      page.report!([{ ...sections[0]!, text: 'Opening. Ending.' }], { index: 0, href: 's0.xhtml', spine: 1 });
+    });
+    await act(async () => { reading.play(); });
+    const selected = vi.fn();
+    await act(async () => { reading.chooseVoice('compatible', 'nova', selected); });
+    expect(reading.status.pendingVoice?.voice).toBe('nova');
+    await act(async () => { tree.update(createElement(Reader, { current: settings })); });
+    await act(async () => { allow(); });
+    expect(audio.requests.filter(({ voice }) => voice === 'nova')).toEqual([]);
+    expect(reading.status).toMatchObject({ playing: true, pendingVoice: null });
+    expect(selected).not.toHaveBeenCalled();
+  } finally {
+    allow();
+    audio.gate = null;
+    await act(async () => { tree.unmount(); });
+  }
+});
+
+it.each(['disable', 'Model', 'Address', 'speed'] as const)('rechecks a pending Voice after a Settings change (%s) (#785)', async change => {
+  audio.requests.length = 0;
+  let current: AppSettings = {
+    ...settings, enabledProviders: ['local', 'compatible'],
+    compatible: { baseURL: 'https://first.invalid', model: 'first' },
+  };
+  let reading!: Reading;
+  function Reader() {
+    reading = useReading(current, { hasKey: false, writtenAt: 0 }, null, 'sha256:' + 'b'.repeat(64));
+    return null;
+  }
+  let tree!: ReactTestRenderer;
+  await act(async () => { tree = create(createElement(Reader)); });
+  try {
+    await act(async () => {
+      page.report!([{ ...sections[0]!, text: 'Opening. Middle. Ending.' }], { index: 0, href: 's0.xhtml', spine: 1 });
+    });
+    await act(async () => { reading.play(); });
+    const source = audio.source!;
+    const selected = vi.fn(() => { current = selectVoice(current, 'compatible', 'nova'); });
+    await act(async () => { reading.chooseVoice('compatible', 'nova', selected); });
+    expect(audio.requests.filter(({ voice }) => voice === 'nova')).toHaveLength(2);
+    expect(reading.status.pendingVoice?.voice).toBe('nova');
+    audio.requests.length = 0;
+    if (change === 'disable') current = { ...current, enabledProviders: ['local'] };
+    if (change === 'Model') current = { ...current, compatible: { ...current.compatible, model: 'second' } };
+    if (change === 'Address') current = { ...current, compatible: { ...current.compatible, baseURL: 'https://second.invalid' } };
+    if (change === 'speed') current = { ...current, rate: 2 };
+    await act(async () => { tree.update(createElement(Reader)); });
+    await act(async () => { source.onBufferEnded!({ bufferId: source.queue.shift()!, isLastBufferInQueue: false }); });
+    expect(audio.requests.filter(({ voice }) => voice === 'nova').map(({ text }) => text))
+      .toEqual(change === 'speed' ? ['Ending.'] : []);
+    expect(selected).toHaveBeenCalledTimes(change === 'speed' ? 1 : 0);
+    expect(current.voice).toBe(change === 'speed' ? 'nova' : settings.voice);
+    expect(reading.status).toMatchObject({ playing: true, pendingVoice: null, utterance: 1 });
+    expect(audio.source).toBe(source);
+  } finally { await act(async () => { tree.unmount(); }); }
+});
 
 it.each(['Model', 'Address', 'neither'] as const)('a cancelled Voice is chosen again after changing %s (#526)', async (change) => {
   audio.requests.length = 0;
