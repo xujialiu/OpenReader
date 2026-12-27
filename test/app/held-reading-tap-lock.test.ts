@@ -49,6 +49,9 @@ const world = vi.hoisted(() => ({
   },
   epub: null as EpubContext | null,
   contents: null as ContentsSheetProps['contents'] | null,
+  goToRow: null as ContentsSheetProps['onGo'] | null,
+  consent: vi.fn<() => Promise<void>>(),
+  requests: vi.fn(),
   canRun: null as null | ((command: { do: string }) => boolean),
   rendererMounts: 0,
 }));
@@ -123,9 +126,13 @@ vi.mock('../../src/playback/audio-graph', () => ({
 vi.mock('../../src/offline/runtime', () => ({
   hasSavedVoice: () => false, inventoryReady: () => true, inventoryError: () => null, planOf: () => null, chapterProgress: () => new Map(),
   releaseProgress: () => {}, requestProgress: () => {}, requestInventory: async () => {}, useDownloads: () => 0, prioritizeRecheck: () => {}, setReadingPlays: () => {},
-  offlineProvider: () => ({
+  offlineProvider: (document: DocumentId, settings: AppSettings) => ({
     id: 'local', capabilities: { wordTimestamps: false }, listVoices: async () => [],
-    synthesize: async () => ({ audio: 'pcm' as const, samples: new Uint8Array(4800), sampleRate: 24000 }),
+    ensureConsent: settings.voice === 'af_heart' ? world.consent : undefined,
+    synthesize: async (text: string) => {
+      world.requests(document, settings.voice, text);
+      return { audio: 'pcm' as const, samples: new Uint8Array(4800), sampleRate: 24000 };
+    },
   }),
 }));
 vi.mock('../../src/now-playing', () => ({ lockScreenPosition: () => {}, restateNowPlaying: () => {}, chapterOf: () => null, useNowPlaying: () => {} }));
@@ -143,7 +150,7 @@ vi.mock('../../src/app/pdf-view-module', () => {
   return { loadPdfViewComponent: vi.fn(() => PdfPage) };
 });
 vi.mock('../../src/app/contents-sheet', () => ({
-  ContentsSheet: (props: ContentsSheetProps) => { world.contents = props.contents; return null; },
+  ContentsSheet: (props: ContentsSheetProps) => { world.contents = props.contents; world.goToRow = props.onGo; return null; },
 }));
 vi.mock('../../src/app/voice-sheet', () => ({ VoiceSheet: () => null }));
 vi.mock('../../src/app/saved-highlights', () => ({ SavedHighlights: ({ renderLookup }: { renderLookup(): unknown }) => renderLookup() }));
@@ -246,6 +253,8 @@ const told = () => world.told.filter((on, at) => at === 0 || on !== world.told[a
 
 beforeEach(() => {
   vi.mocked(loadPdfViewComponent).mockClear();
+  world.requests.mockClear();
+  world.consent.mockReset();
   world.page = null; world.player = null; world.told = []; world.log = [];
   world.renderer = null; world.rendererMounts = 0; world.canRun = null;
   Object.assign(insets, { top: 62, bottom: 34, left: 0, right: 0 });
@@ -345,6 +354,49 @@ it('passes the reading background to the isolated illustration view under Tap Lo
     expect(views()).toHaveLength(0);
     expect(world.player!.tapLock).toBe(true);
   } finally { await act(async () => tree.unmount()); }
+});
+
+it.each(['construction', 'Voice', 'Contents'])('retires pending %s work when the Reader changes Document (#863, #610, #785, #623)', async stage => {
+  const tree = await mountReader();
+  let allow!: () => void;
+  const permission = new Promise<void>(resolve => { allow = resolve; });
+  world.consent.mockImplementation(() => permission);
+  try {
+    const previous = world.page!;
+    await act(async () => previous.onBlocks!(BLOCKS, { index: 0, href: 's0.xhtml', spine: 2 }));
+    if (stage === 'construction') {
+      await act(async () => {
+        world.player!.onPlay();
+        await Promise.resolve(); // Sync has answered, but build has not loaded text yet.
+        world.player!.onPause();
+        handle().show(OTHER);
+      });
+    } else {
+      if (stage === 'Contents') await act(async () => world.goToRow!(1, ''));
+      await play();
+      if (stage === 'Voice') {
+        expect(world.requests).toHaveBeenCalledWith(DOCUMENT, 'af_bella', BLOCKS[0].text);
+        await act(async () => handle().chooseVoice('local', 'af_heart'));
+        await settle();
+        expect(world.consent).toHaveBeenCalled();
+        expect(world.requests).not.toHaveBeenCalledWith(DOCUMENT, 'af_heart', expect.any(String));
+        world.requests.mockClear();
+      }
+      await show(OTHER);
+    }
+    await settle();
+    expect(held()).toMatchObject({ id: OTHER, opened: true, playing: false, place: null });
+    await act(async () => {
+      allow();
+      const late = { ...BLOCKS[0], text: 'Old chapter.', id: '1.0', section: 's1.xhtml', sectionIndex: 1 };
+      previous.onBlocks!([...BLOCKS, late], { index: 1, href: late.section, spine: 2 });
+    });
+    await settle();
+    expect(world.requests).not.toHaveBeenCalled();
+    await act(async () => world.page!.onBlocks!([{ ...BLOCKS[0], text: 'Next document.' }], { index: 0, href: 's0.xhtml', spine: 1 }));
+    await play();
+    expect(world.requests).toHaveBeenCalledExactlyOnceWith(OTHER, 'af_bella', 'Next document.');
+  } finally { allow(); await act(async () => tree.unmount()); }
 });
 
 async function measureReader(tree: ReactTestRenderer) {

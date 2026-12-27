@@ -117,20 +117,18 @@ interface Opened {
   adoptedAt: number | null;
 }
 
+type Live = Pick<HeldReading, 'playing' | 'buffering' | 'chrome' | 'place' | 'samplePage' | 'pendingModel' | 'voiceError'>;
+const BEFORE_OPEN: Live = { playing: false, buffering: false, chrome: true, place: null, voiceError: null };
+
 export function ReadingHost({ children, landscapeEdge = null }: {
   children: ReactNode; landscapeEdge?: 'left' | 'right' | null;
 }) {
   const { settings, setSettings, library, secretRevisions, sync } = useShell();
   const insets = useSafeAreaInsets();
-  const [held, setHeld] = useState<{ id: DocumentId; shown: boolean; opened: Opened | null; note: string | null } | null>(null);
-  /**
-   * What the view last said about itself, and which Document said it: a Reading
-   * just started has said nothing yet, and the one before it was unmounted with
-   * its last word still here.
-   */
-  const [live, setLive] = useState<Pick<HeldReading, 'playing' | 'buffering' | 'chrome' | 'place' | 'samplePage' | 'pendingModel' | 'voiceError'> & { id: DocumentId | null }>(
-    { id: null, playing: false, buffering: false, chrome: true, place: null },
-  );
+  // Live reports belong to one Reading, even if the next one opens the same
+  // Document. Only parking keeps that Reading's controls and speech (#863).
+  const [held, setHeld] = useState<{ id: DocumentId; shown: boolean; opened: Opened | null; note: string | null; live: Live } | null>(null);
+  const live = held?.live ?? BEFORE_OPEN;
   const [voiceDocument, showVoice] = useState<DocumentId | null>(null);
   // The landscape controls reserve no strip, even while parked. Keep the
   // measured portrait height for the return trip. With a landscape first
@@ -140,14 +138,11 @@ export function ReadingHost({ children, landscapeEdge = null }: {
   if (landscapeEdge && barHeight === 0) {
     setBarHeight(Number.parseInt(String(Platform.Version), 10) >= 26 ? 54 : 44);
   }
-  /** Read by `left`, which runs in a cleanup and must see the state of now, not of the render it closed over. */
-  const playingRef = useRef(false);
-
   const show = useCallback(
     (id: DocumentId) => {
       setHeld((was) => {
         if (was?.id === id) return was.shown ? was : { ...was, shown: true };
-        return { id, shown: true, opened: null, note: null };
+        return { id, shown: true, opened: null, note: null, live: BEFORE_OPEN };
       });
     },
     [],
@@ -158,7 +153,7 @@ export function ReadingHost({ children, landscapeEdge = null }: {
     showVoice((was) => was === id ? null : was);
     setHeld((was) => {
       if (!was || was.id !== id) return was;
-      return playingRef.current ? { ...was, shown: false } : null;
+      return was.live.playing ? { ...was, shown: false } : null;
     });
   }, []);
   const end = useCallback((id: DocumentId) => {
@@ -170,12 +165,8 @@ export function ReadingHost({ children, landscapeEdge = null }: {
     if (open) showVoice(heldId);
     else showVoice((was) => was === heldId ? null : was);
   }, [heldId]);
-  const mine = live.id !== null && live.id === heldId;
-  useEffect(() => {
-    playingRef.current = mine && live.playing;
-  }, [mine, live.playing]);
-  const plays = mine && live.playing;
-  const recheckSection = mine ? live.place?.sectionIndex ?? 0 : 0;
+  const plays = live.playing;
+  const recheckSection = live.place?.sectionIndex ?? 0;
   useEffect(() => {
     prioritizeRecheck(heldId, recheckSection);
     return () => prioritizeRecheck(null);
@@ -297,28 +288,27 @@ export function ReadingHost({ children, landscapeEdge = null }: {
     library.reached(openedId, place);
     if (speakingRef.current || source === 'paused-choice') library.heard(openedId);
   }, [library, openedId]);
+  const report = useCallback((update: (previous: Live) => Live) => {
+    setHeld(was => {
+      if (!was || was.opened !== opened) return was;
+      const next = update(was.live);
+      return next === was.live ? was : { ...was, live: next };
+    });
+  }, [opened]);
   const onChrome = useCallback(
-    (chrome: boolean) => setLive((was) => (was.id === openedId ? (was.chrome === chrome ? was : { ...was, chrome }) : { id: openedId, playing: false, buffering: false, chrome, place: null })),
-    [openedId],
+    (chrome: boolean) => report(was => was.chrome === chrome ? was : { ...was, chrome }),
+    [report],
   );
   const onSection = useCallback(
     (place: ReadingSpineItem | null, samplePage?: SamplePage) =>
-      setLive((was) =>
-        was.id === openedId
-          ? (was.place === place && was.samplePage === samplePage ? was : { ...was, place, samplePage })
-          : { id: openedId, playing: false, buffering: false, chrome: true, place, samplePage },
-      ),
-    [openedId],
+      report(was => was.place === place && was.samplePage === samplePage ? was : { ...was, place, samplePage }),
+    [report],
   );
   const onState = useCallback(
     (playing: boolean, buffering: boolean, pendingModel?: string, voiceError?: string | null) =>
-      setLive((was) => {
-        const status = { playing, buffering, pendingModel, voiceError };
-        if (was.id !== openedId) return { id: openedId, ...status, chrome: true, place: null };
-        return was.playing === playing && was.buffering === buffering && was.pendingModel === pendingModel && was.voiceError === voiceError
-          ? was : { ...was, ...status };
-      }),
-    [openedId],
+      report(was => was.playing === playing && was.buffering === buffering && was.pendingModel === pendingModel && was.voiceError === voiceError
+        ? was : { ...was, playing, buffering, pendingModel, voiceError }),
+    [report],
   );
 
   const closeHighlights = useCallback(() => showHighlights(null), []);
@@ -330,13 +320,8 @@ export function ReadingHost({ children, landscapeEdge = null }: {
             shown: held.shown,
             opened: held.opened !== null,
             note: held.note,
-            playing: mine && live.playing,
-            buffering: mine && live.buffering,
-            pendingModel: mine ? live.pendingModel : undefined,
-            voiceError: mine ? live.voiceError : null,
-            chrome: mine ? live.chrome : true,
-            place: mine ? live.place : null,
-            samplePage: mine && held.shown ? live.samplePage : undefined,
+            ...live,
+            samplePage: held.shown ? live.samplePage : undefined,
           }
         : null,
       show,
@@ -348,7 +333,7 @@ export function ReadingHost({ children, landscapeEdge = null }: {
       landscapeEdge,
       chooseVoice,
     }),
-    [held, live, mine, show, left, end, landscapeEdge, chooseVoice],
+    [held, live, show, left, end, landscapeEdge, chooseVoice],
   );
 
   return (

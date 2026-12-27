@@ -3,6 +3,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { DocumentId, LibraryEntry } from '../../src/core/document';
+import { openDocument } from '../../src/app/document';
 import { ReadingHost, readerSlot, useHeldReading, type ReadingHandle } from '../../src/app/reading-host';
 import { DEFAULT_SETTINGS, type AppSettings } from '../../src/app/settings';
 
@@ -60,7 +61,7 @@ vi.mock('../../src/app/reading-view', async () => {
   };
 });
 vi.mock('../../src/app/document', () => ({
-  openDocument: async (entry: { id: string; format: string; title: string }) => ({ identity: { id: entry.id, format: entry.format }, title: entry.title, packageUri: 'file:///fixture/content.opf' }),
+  openDocument: vi.fn(async (entry: { id: string; format: string; title: string }) => ({ identity: { id: entry.id, format: entry.format }, title: entry.title, packageUri: 'file:///fixture/content.opf' })),
 }));
 vi.mock('../../src/app/routes', () => ({ useShell: () => shell.current }));
 vi.mock('../../src/app/use-provider-secrets', () => ({ useProviderKey: () => ({ presence: { state: 'held' } }) }));
@@ -108,6 +109,41 @@ async function host() {
 }
 
 describe('the Reading outlives the Reader while it plays (#68)', () => {
+  it('never revives playback, chapter or recency when reopening fails (#863)', async () => {
+    const h = await host();
+    try {
+      await h.run(r => r.show(A));
+      await h.run(() => views.section!({ sectionIndex: 12 }));
+      await h.run(() => views.state!(true, false));
+      await h.run(r => r.left(A));
+      expect(h.handle.current!.current?.playing).toBe(true);
+      vi.mocked(openDocument).mockRejectedValueOnce(new Error('Unavailable B')).mockRejectedValueOnce(new Error('Unavailable A'));
+      await h.run(r => r.show(B));
+      await h.run(r => r.left(B));
+      await h.run(r => r.show(A));
+      expect.soft(h.handle.current!.current).toMatchObject({ id: A, opened: false, note: 'Unavailable A', playing: false, place: null });
+      expect.soft(downloads.readingPlays).toBe(false);
+      expect.soft(told.heard).toEqual([A]);
+      await h.run(r => r.left(A));
+      expect(h.handle.current!.current).toBeNull();
+    } finally { await h.close(); }
+  });
+
+  it('ignores status reports from an earlier visit to the same Document (#863)', async () => {
+    const h = await host();
+    try {
+      await h.run(r => r.show(A));
+      const report = views.state!;
+      const section = views.section!;
+      await h.run(r => r.left(A));
+      await h.run(r => r.show(A));
+      await h.run(() => { report(true, false); section({ sectionIndex: 12 }); });
+      expect(h.handle.current!.current).toMatchObject({ id: A, opened: true, playing: false, place: null });
+      await h.run(() => views.state!(true, false));
+      expect(h.handle.current!.current?.playing).toBe(true);
+    } finally { await h.close(); }
+  });
+
   it('moves the page into the Reader’s slot while the Reader shows it, and out when it goes', async () => {
     const h = await host();
     await h.run((r) => r.show(A));

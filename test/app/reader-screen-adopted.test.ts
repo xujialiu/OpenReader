@@ -31,7 +31,7 @@ vi.mock('@react-navigation/native', () => ({ useIsFocused: () => true, useTheme:
 vi.mock('../../modules/open-reader-window', () => ({ WindowTraitsObserver: () => null }));
 const seen = vi.hoisted(() => [] as Seen[]);
 /** Each open waits here until the test lets it finish, as reading a 34 MB file does. */
-const opening = vi.hoisted(() => new Map<string, () => void>());
+const opening = vi.hoisted(() => new Map<string, (failure?: Error) => void>());
 const shell = vi.hoisted(() => ({ current: null as unknown }));
 
 vi.mock('react-native', () => ({ Platform: { OS: 'ios', Version: '27.0' }, ScrollView: 'ScrollView', StyleSheet: { create: <T,>(styles: T) => styles }, Text: 'Text', View: 'View' }));
@@ -43,8 +43,9 @@ vi.mock('../../src/app/reading-view', () => ({
 }));
 vi.mock('../../src/app/document', () => ({
   openDocument: (entry: { id: string; format: string; title: string }) =>
-    new Promise((resolve) => {
-      opening.set(entry.id, () => resolve({ identity: { id: entry.id, format: entry.format }, title: entry.title, packageUri: 'file:///fixture/content.opf' }));
+    new Promise((resolve, reject) => {
+      opening.set(entry.id, failure => failure ? reject(failure) :
+        resolve({ identity: { id: entry.id, format: entry.format }, title: entry.title, packageUri: 'file:///fixture/content.opf' }));
     }),
 }));
 vi.mock('../../src/app/routes', () => ({ useShell: () => shell.current }));
@@ -173,6 +174,33 @@ describe('the place the Reader hands over as adopted (#55)', () => {
     expect(seen.at(-1)).toEqual({ id: B, position: deskB, adopted: null });
     await r.close();
   });
+});
+
+it.each([null, 'left', 'right'] as const)('keeps navigation available on a failed reopen after collapse, landscape edge %s (#863)', async landscapeEdge => {
+  library([entry(A, null)], {});
+  const navigation = { setOptions: vi.fn(), goBack: vi.fn() };
+  const render = (shown: boolean) => {
+    const screen = createElement(ReaderScreen, { navigation, route: { params: { id: A } } } as never);
+    const host = { landscapeEdge, children: shown ? screen : null };
+    return createElement(ReadingHost, host);
+  };
+  let tree!: ReactTestRenderer;
+  const controlsVisible = () => landscapeEdge
+    ? tree.root.findAllByProps({ testID: 'LandscapeReaderButtons' }).length === 1
+    : Object.assign({}, ...navigation.setOptions.mock.calls.map(([options]) => options)).headerShown;
+  try {
+    await act(async () => { tree = create(render(true)); });
+    await act(async () => opening.get(A)!());
+    await act(async () => tree.root.findByType(ReadingView).props.onChrome(false));
+    expect(controlsVisible()).toBe(false);
+    await act(async () => tree.update(render(false)));
+    expect(tree.root.findAllByType(ReadingView)).toHaveLength(0);
+    await act(async () => tree.update(render(true)));
+    expect.soft(controlsVisible()).toBe(true);
+    await act(async () => opening.get(A)!(new Error('File unavailable')));
+    expect(tree.root.findAllByType(ReadingView)).toHaveLength(0);
+    expect(controlsVisible()).toBe(true);
+  } finally { await act(async () => tree.unmount()); }
 });
 
 it.each(['left', 'right'] as const)('keeps the portrait reservation when the Reader starts on the %s and turns while collapsed (#750)', async edge => {
