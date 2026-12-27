@@ -40,10 +40,10 @@ const world = vi.hoisted(() => ({
   asked: 0,
   restated: 0,
   spinners: 0,
-  key: 'held' as 'held' | 'absent',
+  key: 'held' as 'held' | 'absent' | 'refused' | 'unknown',
   /** Now Playing, which the Lock Screen and the headphones reach: what it is told, and the handler a press there calls. */
   remote: null as null | { playing: boolean; live: boolean; press(intent: 'play' | 'pause'): void },
-  player: null as null | { playing: boolean; buffering: boolean; notes: readonly { said: string }[]; onCollapsed(value: boolean): void; onPlay(): void },
+  player: null as null | { enabled: boolean; playing: boolean; buffering: boolean; notes: readonly { said: string }[]; onCollapsed(value: boolean): void; onPlay(): void },
   disk: { entries: [] as unknown[] },
   /** The Reading the host holds, as the Reading Button is told, and the Reader's way out. */
   held: null as null | { playing: boolean; buffering: boolean; chrome: boolean },
@@ -131,7 +131,7 @@ vi.mock('../../../src/app/document', () => ({
   openDocument: async (entry: { id: string; format: string; title: string }) => ({ identity: { id: entry.id, format: entry.format }, title: entry.title, packageUri: 'file:///fixture/content.opf' }),
 }));
 vi.mock('../../../src/keys/store', () => ({ readSyncPassword: async () => ({ outcome: 'absent' }) }));
-vi.mock('../../../src/app/use-provider-secrets', () => ({ useProviderKey: () => ({ presence: { state: world.key } }) }));
+vi.mock('../../../src/app/use-provider-secrets', () => ({ useProviderKey: () => ({ presence: { state: world.key, message: 'read refused' } }) }));
 // The view's own children, which draw and decide nothing here. Each is doubled because it does not load under Node.
 vi.mock('../../../src/app/body-text-sizes', () => ({ readBodyTextSize: () => null, writeBodyTextSize: () => {} }));
 vi.mock('../../../src/app/use-lookup', () => ({ useLookup: () => ({ selection: null, cancelAudio() {} }) }));
@@ -236,6 +236,21 @@ beforeEach(() => {
   } satisfies LibraryEntry];
 });
 afterEach(() => { vi.useRealTimers(); });
+
+it.each([
+  ['absent', 'Xiaomi MiMo needs an API key.'],
+  ['refused', 'The Keychain would not say whether a key is saved: read refused'],
+  ['unknown', null],
+] as const)('reports only confirmed missing credentials before and after remote Play when key presence is %s (#286)', async (key, note) => {
+  world.key = key;
+  const reading = await openReading();
+  try {
+    expect(world.player!.enabled).toBe(false);
+    expect.soft(shown().note).toBe(note);
+    await press(() => world.remote!.press('play'));
+    expect(shown()).toMatchObject({ note, asked: 0, audioRunning: false, nowPlaying: 'paused' });
+  } finally { await reading.down(); }
+});
 
 describe('after the last sentence of the Document has been spoken', () => {
   it('restates the paused card when remote Play rebuilds the engine at the end (#788)', async () => {
