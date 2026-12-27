@@ -80,7 +80,7 @@ export interface PdfCacheEntry<T> {
 /** A source slice at this UTF-16 offset in the Block. */
 export interface PdfRun extends PdfRange {
   offset: number;
-  /** A single original glyph can supply several letters. */
+  /** Block length of an indivisible glyph whose source and spoken lengths differ. */
   expandedLength?: number;
 }
 

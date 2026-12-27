@@ -46,6 +46,8 @@ function removeConflicts(fragments: Fragment[], length: number) {
   for (const f of fragments) {
     const runs: PdfRun[] = [];
     for (const run of f.runs) {
+      // A composed letter cannot retain just its accent or its base.
+      if (run.expandedLength && claimed.subarray(run.start, run.end).includes(2)) continue;
       for (let start = run.start; start < run.end;) {
         while (start < run.end && claimed[start] === 2) start++;
         let end = start;
@@ -77,7 +79,9 @@ function originalSpellings(layout: PdfLayout) {
       if (!run.expandedLength && page.originalText === undefined) continue;
       const raw = (page.originalText ?? page.text).slice(run.start, run.end);
       const length = run.expandedLength ?? run.end - run.start;
-      if (block.text.slice(run.offset, run.offset + length) === raw) continue;
+      // A longer native spelling is a canonical decomposition. Text Anchors
+      // already compare NFC, so keep the SDT offsets in both spellings.
+      if (raw.length > length || block.text.slice(run.offset, run.offset + length) === raw) continue;
       original += block.text.slice(from, run.offset) + raw;
       from = run.offset + length;
       for (let j = raw.length; j < length; j++) extra.push(run.offset + j);

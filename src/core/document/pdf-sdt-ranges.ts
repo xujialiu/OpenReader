@@ -93,9 +93,14 @@ export function pageAlignment(page: PdfPage, info: SdtPage, pageIndex: number): 
     // Every candidate must agree on the original occurrence. In particular,
     // never choose the first of two identical lines intersecting a broad box.
     const hits = new Int32Array(text.length).fill(-1);
-    const assign = (at: number, native: number) => {
-      if (hits[at] === -1) hits[at] = native;
-      else if (hits[at] !== native) hits[at] = -2;
+    // One composed SDT character can cover a base and combining marks in
+    // PDFKit. Keep the last native unit only for these wider matches.
+    const tails = new Map<number, number>();
+    const assign = (at: number, first: number, last: number) => {
+      if (hits[at] === -1) {
+        hits[at] = first;
+        if (last > first) tails.set(at, last);
+      } else if (hits[at] !== first || (tails.get(at) ?? first) !== last) hits[at] = -2;
     };
     for (const [line, spans] of windows) {
       const native = line.spelling;
@@ -128,7 +133,13 @@ export function pageAlignment(page: PdfPage, info: SdtPage, pageIndex: number): 
               sdt.offsets[si + needle.length] === sdt.offsets[si + needle.length - 1] ||
               /\p{M}/u.test(haystack[m + needle.length] ?? '')) continue;
           for (let k = 0; k < needle.length; k++) {
-            assign(sdt.offsets[si + k], repeated ? -2 : native.offsets[ni + k]);
+            const at = sdt.offsets[si + k], first = native.offsets[ni + k];
+            while (k + 1 < needle.length && sdt.offsets[si + k + 1] === at) k++;
+            const last = native.offsets[ni + k];
+            // Spelling ignores whitespace and soft hyphens. Neither may
+            // intervene inside a verified original character.
+            if (repeated || (last > first && page.text.slice(first, last + 1).normalize('NFC') !== text[at])) hits[at] = -2;
+            else assign(at, first, last);
           }
         }
       }
@@ -137,8 +148,10 @@ export function pageAlignment(page: PdfPage, info: SdtPage, pageIndex: number): 
     // Whitespace has a range only when both adjoining matches enclose the
     // very same characters in PDFKit. Inserted spaces have no native offset.
     for (const m of text.matchAll(/\s+/gu)) {
-      const at = m.index, stop = at + m[0].length, before = hits[at - 1], after = hits[stop];
-      if (before >= 0 && after >= 0 && after === before + m[0].length + 1 &&
+      const at = m.index, stop = at + m[0].length, after = hits[stop];
+      if (!at || hits[at - 1] < 0) continue;
+      const before = tails.get(at - 1) ?? hits[at - 1];
+      if (after === before + m[0].length + 1 &&
           page.text.slice(before + 1, after) === m[0]) {
         for (let i = at; i < stop; i++) hits[i] = before + 1 + i - at;
       }
@@ -149,10 +162,10 @@ export function pageAlignment(page: PdfPage, info: SdtPage, pageIndex: number): 
       const at = i++, native = hits[at];
       if (native < 0) continue;
       while (i < hits.length && hits[i] === native) i++;
-      const run: PdfRun = { page: pageIndex, start: native, end: native + 1, offset: at };
-      if (i - at > 1) run.expandedLength = i - at;
+      const run: PdfRun = { page: pageIndex, start: native, end: (tails.get(at) ?? native) + 1, offset: at };
+      if (i - at > 1 || run.end > native + 1) run.expandedLength = i - at;
       else {
-        while (i < hits.length && hits[i] === run.end && hits[i + 1] !== hits[i]) {
+        while (i < hits.length && hits[i] === run.end && hits[i + 1] !== hits[i] && !tails.has(i)) {
           i++;
           run.end++;
         }

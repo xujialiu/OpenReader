@@ -427,6 +427,34 @@ it('maps both units of a decomposed SDT accent without changing the spoken spell
   }
 });
 
+it('maps a composed SDT letter to the whole decomposed PDFKit accent and keeps later positions (#887)', () => {
+  const raw = 'Cafe\u0301 noir. Das Gru\u0308n bleibt.', spoken = 'Café noir. Das Grün bleibt.';
+  const page = sheet([[raw, 10, 10, 160], [spoken, 210, 10, 160]]);
+  const source = { pages: [page], outline: [] };
+  const paragraph = node('paragraph', spoken, 0, 10, 10, 160);
+  const layout = project(source, [paragraph]);
+  expect(pdfRanges(layout, 0, 0, spoken.length)).toEqual([{ page: 0, start: 0, end: raw.length }]);
+  for (const [start, offset] of [[3, 3], [raw.indexOf('u'), spoken.indexOf('ü')]]) {
+    const range = { page: 0, start, end: start + 2 };
+    expect(pdfRanges(layout, 0, offset, offset + 1)).toEqual([range]);
+    expect(passageFor(layout, [range])?.text).toBe(raw.slice(start, start + 2));
+    for (const unit of [start, start + 1]) expect(pdfHit(layout, 0, unit)).toEqual({ block: 0, offset });
+    expect(pdfHit(layout, 0, start + 2)).toEqual({ block: 0, offset: offset + 1 });
+  }
+  const old = project(source, [node('paragraph', raw, 0, 10, 10, 160)]);
+  const place = pdfReadingPlace(pdfNarration(old.blocks, 'en')[1], old.blocks)!;
+  const us = pdfNarration(layout.blocks, 'en');
+  expect(pdfPlaces(us, layout.blocks).at(place.locator)[0].match!(place.anchor)).toMatchObject({
+    start: spoken.indexOf('Das'), end: spoken.length, ambiguous: false,
+  });
+  expect(pdfPlan(layout, pdfRanges).chapters[0].texts).toEqual(['Café noir.', 'Das Grün bleibt.']);
+  for (const [value, width] of [['Cafe', 160], ['Cafè noir.', 160], [spoken, 360]] as const) {
+    expect(project(source, [node('paragraph', value, 0, 10, 10, width)]).runs[0]).toEqual([]);
+  }
+  const gap = sheet([[raw.replace('e', 'e '), 10, 10, 160]]);
+  expect(pdfRanges(project({ pages: [gap], outline: [] }, [paragraph]), 0, 3, 4)).toEqual([]);
+});
+
 it('skips a running heading between matching excluded copies, keeping the body and chapter opening (#836)', () => {
   const title = 'Valleys 5';
   const pages = Array.from({ length: 3 }, (_, i) =>
