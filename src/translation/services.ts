@@ -83,16 +83,26 @@ export function parseYoudaoDictionary(html: string, word: string, direction: Loo
 }
 
 export function parseTranslation(value: unknown, service: TranslationService): LookupResult {
-  let text = '';
+  let segments: unknown[];
   if (service === 'youdao') {
     const data = record(value);
     if (data.errorCode !== '0' && data.errorCode !== 0) throw new Error('Youdao could not translate this text. Try again.');
-    text = list(data.translation).map(string).filter(nonempty).join('\n');
+    segments = list(data.translation);
   } else if (service === 'google') {
-    text = list(list(value)[0]).map((row) => string(list(row)[0])).filter(nonempty).join('');
+    segments = [];
+    for (const row of list(list(value)[0])) {
+      const [translated, source, ...metadata] = list(row);
+      // Pronunciation rows have neither translated nor source text.
+      if (translated === null && source === null && metadata.some(v => typeof v === 'string')) continue;
+      segments.push(translated);
+    }
   } else {
-    text = list(record(list(value)[0]).translations).map((v) => string(record(v).text)).filter(nonempty).join('\n');
+    segments = list(record(list(value)[0]).translations).map(v => record(v).text);
   }
+  // A separator can be a segment of its own. Dropping a missing segment
+  // would silently present the rest as a complete translation.
+  const text = segments.every(v => typeof v === 'string' && v.length > 0)
+    ? segments.join(service === 'google' ? '' : '\n') : '';
   if (!text.trim()) throw new Error(`${SERVICE_NAMES[service]} returned no translation.`);
   return { source: SERVICE_NAMES[service], text, pronunciations: [] };
 }
