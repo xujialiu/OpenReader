@@ -489,6 +489,33 @@ it.each(['close', 'replace', 'Highlight', 'Dictionary'] as const)(
     expect(handle.result?.text).toContain('The original response definition.');
   });
 
+it.each(['missing key', 'long selection'] as const)(
+  'leaves first-use Consent for a sendable Microsoft translation after a %s (#824)', async failure => {
+    const network = vi.fn<typeof fetch>(async () => Response.json([{ translations: [{ text: 'hello' }] }]));
+    globalThis.fetch = network;
+    await mount();
+    const { readTranslationKey } = await import('../../src/keys/store');
+    const { configureConsent } = await import('../../src/app/consent');
+    const kept = new Set<string>();
+    const ask = vi.fn(async () => true);
+    configureConsent({ kept: key => kept.has(key), keep: key => { kept.add(key); }, ask });
+    const key = { outcome: 'found', secret: 'synthetic' } as const;
+    vi.mocked(readTranslationKey).mockResolvedValueOnce(failure === 'missing key' ? { outcome: 'absent' } : key)
+      .mockResolvedValueOnce(key);
+    settings = { ...settings, preferredMode: 'translation', service: 'microsoft' };
+    await act(async () => { tree!.update(createElement(Probe, { width: 900 })); });
+    await selected(failure === 'missing key' ? 'hello' : 'a'.repeat(5001));
+    expect(handle.error).toContain(failure === 'missing key' ? 'Add a Microsoft Translator key' : 'Select at most');
+    expect(network).not.toHaveBeenCalled();
+    expect.soft(ask).not.toHaveBeenCalled();
+    expect.soft(kept.size).toBe(0);
+    if (failure === 'missing key') await act(async () => handle.retry());
+    else await selected('hello');
+    expect(ask).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ key: 'lookup:microsoft', withKey: true }));
+    expect(network).toHaveBeenCalledOnce();
+    expect(handle.result?.text).toBe('hello');
+  });
+
 it('real HTTP refusal semantics survive held delivery instead of becoming a fake dictionary success', async () => {
   const response = new Response('{"message":"not found"}', { status: 404 });
   const original = vi.fn<typeof fetch>(async () => response); globalThis.fetch = original;

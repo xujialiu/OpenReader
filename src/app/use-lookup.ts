@@ -4,6 +4,7 @@ import { debugLog } from '../debug/debug-log';
 import { loggedFetch } from '../debug/requests';
 import { readTranslationKey } from '../keys/store';
 import type { ReaderBridge } from '../renderer/reader-bridge';
+import { validateLookup } from '../translation/request';
 import { lookup, type LookupResult } from '../translation/services';
 import { createPronunciationController } from '../translation/pronunciation';
 import { playPronunciation, watchAudioLoss } from '../translation/pronunciation-audio';
@@ -156,10 +157,12 @@ export function useLookup(settings: LookupSettings, reading: {
         if (saved.outcome === 'found') microsoftKey = saved.secret;
       }
       if (abort.signal.aborted) return;
+      const request = { ...requestSettings, ...selection, microsoftKey };
+      validateLookup(request);
       // Asked before the selection leaves the phone (#109, ADR 0064). Each lookup
       // is the owner asking, so an earlier no is asked about again. A no sends
       // nothing and closes the lookup, as its own close button does.
-      const recipient = lookupRecipient({ ...requestSettings, mode: selection.mode }, microsoftKey !== undefined);
+      const recipient = lookupRecipient(request, microsoftKey !== undefined);
       consent.again(recipient.key);
       if (!(await consent.ensure(recipient))) {
         debugLog('lookup', `${asked}: not allowed to reach ${recipient.name}`);
@@ -167,7 +170,7 @@ export function useLookup(settings: LookupSettings, reading: {
         return;
       }
       if (abort.signal.aborted) return;
-      const answer = await lookup({ ...requestSettings, ...selection, microsoftKey }, {
+      const answer = await lookup(request, {
         fetch: loggedFetch('lookup', selection.mode, (url, init) => fetch(url, init)), signal: abort.signal,
       });
       debugLog('lookup', `${asked} answered in ${Date.now() - started} ms from ${answer.source}: `, { documentText: answer.text });

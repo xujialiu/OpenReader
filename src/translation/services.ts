@@ -1,14 +1,11 @@
 import { parseDocument, DomUtils } from 'htmlparser2';
-import { type LookupDirection, type LookupMode, type TranslationService, type TranslationTarget, SERVICE_NAMES } from './settings';
+import { type LookupDirection, type TranslationService, SERVICE_NAMES } from './settings';
+import { type LookupRequest, validateLookup } from './request';
+export { type LookupRequest, MAX_LOOKUP_LENGTH } from './request';
 type Element = ReturnType<typeof DomUtils.findAll>[number];
 
 export interface Pronunciation { label: string; url: string }
 export interface LookupResult { source: string; text: string; phonetic?: string; pronunciations: Pronunciation[] }
-export interface LookupRequest {
-  text: string; mode: LookupMode; direction: LookupDirection; target: TranslationTarget;
-  service: TranslationService; microsoftRegion: string; microsoftKey?: string;
-}
-export const MAX_LOOKUP_LENGTH = 5000;
 const record = (v: unknown): Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {};
 const list = (v: unknown): unknown[] => Array.isArray(v) ? v : [];
 const string = (v: unknown): string => typeof v === 'string' ? v : '';
@@ -133,12 +130,7 @@ async function transfer<T>(read: () => Promise<T>, signal: AbortSignal): Promise
 
 /** One explicitly chosen service per request. No fallback, persistent cache, or document context. */
 export async function lookup(request: LookupRequest, deps: { fetch: typeof fetch; signal?: AbortSignal }): Promise<LookupResult> {
-  const text = request.text.trim();
-  if (!text) throw new Error('Select some text first.');
-  // A code point takes at most two UTF-16 units. Reject larger passages before allocating the array.
-  if (text.length > 2 * MAX_LOOKUP_LENGTH || Array.from(text).length > MAX_LOOKUP_LENGTH) {
-    throw new Error(`Select at most ${MAX_LOOKUP_LENGTH.toLocaleString()} characters.`);
-  }
+  const { text, microsoftKey } = validateLookup(request);
   const abort = new AbortController();
   const cancel = () => abort.abort();
   deps.signal?.addEventListener('abort', cancel);
@@ -157,9 +149,8 @@ export async function lookup(request: LookupRequest, deps: { fetch: typeof fetch
     } else if (request.service === 'google') {
       url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${request.target}&dt=t&q=${encodeURIComponent(text)}`;
     } else {
-      if (!request.microsoftKey?.trim()) throw new Error('Add a Microsoft Translator key in Settings.');
       url = `https://api.cognitive.microsofttranslator.com/translate?api-version=3.0&to=${request.target === 'en' ? 'en' : 'zh-Hans'}`;
-      init = { ...init, method: 'POST', headers: { 'Content-Type': 'application/json', 'Ocp-Apim-Subscription-Key': request.microsoftKey.trim(),
+      init = { ...init, method: 'POST', headers: { 'Content-Type': 'application/json', 'Ocp-Apim-Subscription-Key': microsoftKey,
         ...(request.microsoftRegion.trim() ? { 'Ocp-Apim-Subscription-Region': request.microsoftRegion.trim() } : {}) }, body: JSON.stringify([{ Text: text }]) };
     }
     const response = await transfer(() => deps.fetch(url, init), abort.signal);
