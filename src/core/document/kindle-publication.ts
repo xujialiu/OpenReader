@@ -65,6 +65,14 @@ function attachTargets(page: ReturnType<typeof sectionDom>, targets: Target[], d
   let byte = 0, character = 0, next = 0;
   const elements = page.elements.filter(el => !['html', 'head', 'body', 'guide', 'reference'].includes(el.name));
   const ids = new Set(elements.map(el => el.attribs.id).filter(Boolean));
+  const textIds = new Map<typeof page.nodes[number], string>();
+  let nodeIndex = 0;
+  function newId() {
+    let id = 'openreader-k-' + byte;
+    while (ids.has(id)) id += '-';
+    ids.add(id);
+    return id;
+  }
   const open: Element[] = [];
   for (const target of targets.sort((a, b) => a.offset - b.offset)) {
     character += decode(page.raw.slice(byte, target.offset)).length;
@@ -85,17 +93,21 @@ function attachTargets(page: ReturnType<typeof sectionDom>, targets: Target[], d
       if (enclosing === previous || page.raw[at] !== '<') el = enclosing;
     }
     let href = part(target.section);
-    if (el) {
-      if (!el.attribs.id) {
-        let id = 'openreader-k-' + byte;
-        while (ids.has(id)) id += '-';
-        ids.add(id);
-        el.attribs.id = id;
-      }
+    // Direct body text has no element to carry an id. Anchor that text only
+    // when addressed, without moving the surrounding elements on other pages.
+    while (nodeIndex < page.nodes.length && page.nodes[nodeIndex].endIndex! < character) nodeIndex++;
+    const node = page.nodes[nodeIndex];
+    if (node?.type === 'text' && node.startIndex! <= character && node.data.trim()) {
+      const id = textIds.get(node) ?? newId();
+      textIds.set(node, id);
+      href += '#' + id;
+    } else if (el) {
+      el.attribs.id ||= newId();
       href += '#' + encodeURIComponent(el.attribs.id);
     }
     resolved.set(target.href, href);
   }
+  return textIds;
 }
 
 const removed = new Set(['script', 'iframe', 'object', 'embed', 'form', 'base', 'mbp:pagebreak', 'pagebreak', 'guide', 'reference']);
@@ -165,7 +177,7 @@ export async function generateKindleEpub(bytes: Uint8Array, fallbackTitle: strin
   collectContents(contents);
   for (const page of pages) for (const el of page.elements) if (el.name === 'a') collect(sourceLink(el));
   const resolved = new Map<string, string>();
-  pages.forEach((page, i) => attachTargets(page, targets[i], decode, resolved));
+  const textIds = pages.map((page, i) => attachTargets(page, targets[i], decode, resolved));
   const resolve = (key: string) => resolved.get(key);
   const serialize = (el: Parameters<typeof DomUtils.getOuterHTML>[0]) => DomUtils.getOuterHTML(el, { xmlMode: true, encodeEntities: 'utf8' });
   const sections = [];
@@ -176,8 +188,11 @@ export async function generateKindleEpub(bytes: Uint8Array, fallbackTitle: strin
     const styles = page.head ? DomUtils.findAll(el => el.name === 'style' || (el.name === 'link' && el.attribs.rel === 'stylesheet'), page.head.children) : [];
     const head = await resources.replace(styles.map(serialize).join(''));
     const props = ['svg', 'math'].filter(tag => page.elements.some(el => el.name === tag)).map(tag => tag === 'math' ? 'mathml' : tag);
-    sections.push({ href: part(i), title: label, body: page.nodes.filter(el => el.type !== 'directive').map(serialize).join(''),
-      head, properties: props.join(' ') });
+    const body = page.nodes.filter(el => el.type !== 'directive').map(node => {
+      const anchor = textIds[i].get(node);
+      return anchor ? `<span id="${anchor}">${serialize(node)}</span>` : serialize(node);
+    }).join('');
+    sections.push({ href: part(i), title: label, body, head, properties: props.join(' ') });
     if (i % 16 === 15) await new Promise(resolve => setTimeout(resolve, 0));
   }
   if (exth?.coverOffset !== undefined && exth.coverOffset < 0xffffffff)

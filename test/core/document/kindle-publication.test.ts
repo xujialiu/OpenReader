@@ -101,6 +101,17 @@ it.each([
   expect(doc.getElementById(anchor)?.textContent).toBe(expected);
 });
 
+it.each(['', '<mbp:pagebreak/>'])('keeps a MOBI link to direct body text after %s on the note (#600)', async marker => {
+  const before = '<html><body><p>海 <a filepos="0000000000">Read note</a></p>' + marker;
+  const html = before.replace('0000000000', String(Buffer.byteLength(before)).padStart(10, '0')) +
+    'Note &amp; more.<p>After.</p></body></html>';
+  const files = unzipSync(await generateKindleEpub(plainMobi(html), 'Notes', 'id'));
+  const parse = (path: string) => new DOMParser().parseFromString(strFromU8(files['EPUB/' + path]), 'application/xml');
+  const [part, id] = parse('part-1.xhtml').getElementsByTagName('a')[0].getAttribute('href')!.split('#');
+  expect(part).toBe(marker ? 'part-2.xhtml' : 'part-1.xhtml');
+  expect(parse(part).getElementById(id)?.textContent).toBe('Note & more.');
+});
+
 it.each(['', '<a ></a> <a ></a> <a ></a>'])(
   'keeps a MOBI separator and its empty tail %s out of synthesized Contents (#524)', async tail => {
     const html = '<html><body><p>Start</p><mbp:pagebreak/><svg width="12" height="12"><circle cx="6" cy="6" r="5"/></svg>' +
