@@ -78,6 +78,25 @@ it('commits audio before metadata and does not delete the target when the move r
   expect(fake.excluded).toHaveBeenCalled();
 });
 
+it.each(['.m4a', '.json'])('retries a Clip deletion when its %s file was inaccessible (#612)', async suffix => {
+  const { catalog, close } = testCatalog();
+  try {
+    await catalog.initialize();
+    const repository = new OfflineRepository(catalog, audioFiles);
+    await repository.saveClip('book', voice, 'Hi', clip, () => true);
+    fake.hidden = [...fake.files.keys()].find(file => file.endsWith(suffix))!;
+    await expect(repository.removeOtherVoices('book', { ...voice, voice: 'B' })).rejects.toThrow('Access refused');
+    expect(fake.files.has(fake.hidden)).toBe(true);
+    expect(await catalog.pendingDeletes()).toHaveLength(1);
+    fake.hidden = '';
+    const reopened = new OfflineRepository(catalog, audioFiles);
+    await reopened.recover();
+    await reopened.cleanup;
+    expect(fake.files.size).toBe(0);
+    expect(await catalog.pendingDeletes()).toEqual([]);
+  } finally { close(); }
+});
+
 it('retries a refused directory removal on recovery before retiring its intent (#585)', async () => {
   const { catalog, close } = testCatalog();
   try {
@@ -331,4 +350,52 @@ it('without the native module, a saved clip is found and reads back as the sampl
   expect(saved?.format).toBe('gzip-pcm');
   expect(await audioFiles.read(saved!)).toEqual({ audio: 'pcm', samples: new Uint8Array([0, 1, 0, 2]), sampleRate: 24000, timestamps: clip.timestamps });
   expect([...fake.files.keys()].some((key) => key.includes('.pending'))).toBe(false);
+});
+
+it.each(['cancelled', 'temporary'] as const)(
+  'keeps unrelated audio available while a %s file cannot be cleaned on launch (#813)', async mode => {
+    const { writer, catalog, repository, close } = await pendingClip();
+    try {
+      await writer.saveClip('other', voice, 'Other', clip, () => true);
+      const payload = [...fake.files.keys()].find(file => file.endsWith('.m4a'))!;
+      if (mode === 'cancelled') {
+        await writer.removeOtherVoices('book', { ...voice, voice: 'B' });
+        fake.hidden = payload;
+      } else {
+        fake.hidden = payload.replace('.m4a', '.pending.pcm');
+        fake.files.set(fake.hidden, clip.samples);
+      }
+      const denied = fake.hidden;
+      await repository.recover();
+      await repository.cleanup;
+      expect(await repository.hasClip('other', voice, 'Other')).toBe(true);
+      expect(await catalog.pendingWrites()).toHaveLength(1);
+      expect(fake.files.has(denied)).toBe(true);
+      fake.hidden = '';
+      expect(await repository.hasClip('book', voice, 'Hi')).toBe(mode === 'temporary');
+      expect(fake.files.has(denied)).toBe(false);
+      expect(await catalog.pendingWrites()).toEqual([]);
+      expect(fake.compress).toHaveBeenCalledTimes(2);
+    } finally { close(); }
+  },
+);
+
+it('retains the write intent when temporary PCM is inaccessible after compression (#813)', async () => {
+  const { catalog, close } = testCatalog();
+  try {
+    await catalog.initialize();
+    const repository = new OfflineRepository(catalog, audioFiles);
+    fake.compress.mockImplementationOnce(async (input: string, output: string) => {
+      fake.files.set(output, new Uint8Array([7, 8, 9]));
+      fake.hidden = input;
+    });
+    await expect(repository.saveClip('book', voice, 'Hi', clip, () => true)).rejects.toThrow('Access refused');
+    expect(await catalog.pendingWrites()).toHaveLength(1);
+    const denied = fake.hidden;
+    fake.hidden = '';
+    expect(await repository.hasClip('book', voice, 'Hi')).toBe(true);
+    expect(fake.files.has(denied)).toBe(false);
+    expect(await catalog.pendingWrites()).toEqual([]);
+    expect(fake.compress).toHaveBeenCalledOnce();
+  } finally { close(); }
 });

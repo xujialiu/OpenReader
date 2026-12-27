@@ -498,6 +498,8 @@ export class OfflineCatalog {
         // including changed labels, formerly silent pages and new boundaries.
         // A late Recheck cannot recreate a deleted Download.
         if (pdf.replacing && !(await tx.getAllAsync('SELECT 1 FROM plans WHERE document=?', document)).length) return;
+        const keys = JSON.stringify(Object.fromEntries(chapters.map(c => [c.id, c.keys])));
+        if (pdf.replacing) await this.holdPdfReplacements(tx, document, keys);
         await tx.runAsync(`INSERT OR REPLACE INTO plans(document,version,sections,prepared_sections)
           VALUES(?,2,?,'[0]')`, document, JSON.stringify(pdf.sections));
         await tx.runAsync('DELETE FROM chapters WHERE document=?', document);
@@ -508,9 +510,8 @@ export class OfflineCatalog {
             1,value->'texts',json_array_length(value,'$.texts') FROM json_each(?)`, document, rows);
         // Keep the chapter id out of each array so SQLite never has to
         // parse a long chapter's JSON again for every sentence in it.
-        const keys = Object.fromEntries(chapters.map(c => [c.id, c.keys]));
         await tx.runAsync(`INSERT INTO memberships(document,chapter,ordinal,clip_key)
-          SELECT ?,c.key,k.key,k.value FROM json_each(?) c,json_each(c.value) k`, document, JSON.stringify(keys));
+          SELECT ?,c.key,k.key,k.value FROM json_each(?) c,json_each(c.value) k`, document, keys);
         if (pdf.retired) {
           const { taskDocument, ids } = pdf.retired;
           await tx.runAsync(`DELETE FROM recheck_holds WHERE document=?
@@ -532,6 +533,27 @@ export class OfflineCatalog {
         LEFT JOIN clips c ON c.document=m.document AND c.voice=json_extract(old.value,'$.voice') AND c.key=m.clip_key AND c.state='ready'
         GROUP BY old.value HAVING ch.text_count>0 AND COUNT(c.key)<ch.text_count`, JSON.stringify(checked), document);
     });
+  }
+  /** A partial PDF can lose previously saved speech too (#783). Compare
+   * occurrences within each chapter before replacing its memberships. A
+   * removed figure alone and a new cut of only unsaved text need no hold. */
+  private async holdPdfReplacements(tx: SqlSession, document: string, keys: string) {
+    await tx.runAsync(`WITH occurrences(chapter,clip_key,prior) AS (
+        SELECT m.chapter,m.clip_key,1 FROM memberships m
+        JOIN chapters ch ON ch.document=m.document AND ch.id=m.chapter
+        WHERE m.document=? AND ch.recheck=1
+        UNION ALL
+        SELECT ch.key,k.value,0 FROM json_each(?) ch,json_each(ch.value) k
+      ), changed AS (
+        SELECT chapter,clip_key,SUM(prior) AS old_count,COUNT(*)-SUM(prior) AS new_count
+        FROM occurrences GROUP BY chapter,clip_key HAVING old_count<>new_count
+      )
+      INSERT OR IGNORE INTO recheck_holds(document,voice,chapter)
+      SELECT v.document,v.key,d.chapter FROM changed d JOIN voices v ON v.document=?
+      LEFT JOIN clips c ON c.document=v.document AND c.voice=v.key AND c.key=d.clip_key AND c.state='ready'
+      GROUP BY v.key,d.chapter
+      HAVING MAX(d.old_count>d.new_count AND c.key IS NOT NULL)
+         AND MAX(d.old_count=0 AND c.key IS NULL)`, document, keys, document);
   }
   private async saveRenderedSection(tx: SqlSession, document: string, section: number, chapters: PreparedChapter[]) {
     const stored = await tx.getAllAsync<{ id: string }>(

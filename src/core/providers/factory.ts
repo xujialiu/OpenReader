@@ -48,6 +48,7 @@ export type ProviderDeps = {
   getWebSocket: () => HeaderWebSocket;
   /** 32 hex digits, for Azure's `X-ConnectionId` and `X-RequestId`. */
   newRequestId: () => string;
+  beforeAzureSend?: () => void;
 };
 
 /**
@@ -91,7 +92,7 @@ export function createProvider(id: ProviderId, settings: ProviderSettings, deps:
       return createCompatibleProvider({ ...settings.compatible, headers: parseHeaderList(settings.compatible.headers) }, { fetch: deps.fetch });
 
     case 'azure':
-      return createAzureProvider(settings.azure, { fetch: deps.fetch, getWebSocket: deps.getWebSocket, newRequestId: deps.newRequestId });
+      return createAzureProvider(settings.azure, deps);
 
     case 'speechify':
       return createSpeechifyProvider(settings.speechify, { fetch: deps.fetch });

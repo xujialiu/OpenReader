@@ -189,19 +189,26 @@ export function DownloadContent({ document, title, voice, playing, place, sample
   // Counts and checks describe today's saved audio. A past completed pass
   // says nothing about coverage after a settings change or Recheck (#278).
   const status = task && task.chapters.length > 0 && !manage && !(task.state === 'done' && !task.failed.length) ? task : null;
-  const act = () => {
+  const submit = async () => {
+    // While this action waits, the reader can start another selection or
+    // change pages. Only restore a refused selection if nothing replaced it.
+    const pending = new Set<string>();
+    setSelected(pending);
+    const restore = () => setSelected(current => current === pending ? selected : current);
     try {
-      if (manage) Alert.alert('Delete downloaded audio?', 'The document and reading position will be kept.', [
-        { text: 'Cancel', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => {
-          void downloads.deleteDownloaded(document, choice, chosen).then(()=>setSelected(new Set()),e=>Alert.alert('Could not delete audio',String(e)));
-        } },
-      ]);
-      // The Provider is asked about first (#109): "Don't Allow" starts nothing and keeps the selection.
-      else void downloads.startDownload(document, choice, chosen).then((started) => {
-        if (!started) return;
-        setSelected(new Set());
-      }, (e) => Alert.alert('Download could not start', String(e)));
-    } catch (e) { Alert.alert('Download could not start', String(e)); }
+      if (manage) await downloads.deleteDownloaded(document, choice, chosen);
+      else if (!await downloads.startDownload(document, choice, chosen)) restore();
+    } catch (e) {
+      restore();
+      Alert.alert(manage ? 'Could not delete audio' : 'Download could not start', String(e));
+    }
+  };
+  const act = () => {
+    if (manage) Alert.alert('Delete downloaded audio?', 'The document and reading position will be kept.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete', style: 'destructive', onPress: () => { void submit(); } },
+    ]);
+    else void submit();
   };
   /**
    * Everything saved for this Document, whatever voice or bracket setting it

@@ -291,13 +291,14 @@ it('adds chapters to an unfinished selection and resumes only its work after rel
   expect((await shown()).downloaded).toEqual(['one', 'two']);
 });
 
-it('picks up a chapter added during the final progress read without resuming paused work (#492)', async () => {
+it.each(['added', 'resumed'])('picks up a chapter %s during the final progress read without resuming other work (#492, #603)', async action => {
   await open([
     { id: 'one', texts: ['First.'] }, { id: 'paused', texts: ['Paused.'] }, { id: 'added', texts: ['Added.'] },
   ], async (_repository, catalog) => {
     mock.hold = true;
+    const paused = action === 'resumed' ? ['paused', 'added'] : ['paused'];
     await catalog.saveTasks([{ id: 'active', document: 'book', voice, state: 'queued',
-      chapters: ['one', 'paused'], paused: ['paused'], failed: [], error: null }]);
+      chapters: ['one', ...paused], paused, failed: [], error: null }]);
   });
   await vi.waitFor(() => expect(mock.held.has('First.')).toBe(true));
   const [task] = runtime.downloadTasks('book');
@@ -317,7 +318,8 @@ it('picks up a chapter added during the final progress read without resuming pau
     mock.hold = false;
     answerAll();
     await finalRead.promise;
-    await runtime.startDownload('book', voice, ['added']);
+    if (action === 'resumed') runtime.toggleChapter(task, 'added');
+    else await runtime.startDownload('book', voice, ['added']);
   } finally {
     read.mockRestore();
     release.resolve();
@@ -325,6 +327,7 @@ it('picks up a chapter added during the final progress read without resuming pau
   await vi.waitFor(() => expect(task.state).toBe('paused'));
   expect(mock.asked).toEqual(['First.', 'Added.']);
   expect(task.paused).toEqual(['paused']);
+  expect((await shown()).downloaded).toEqual(['one', 'added']);
 });
 
 it('adding a chapter to an active download retries only selected failures (#408)', async () => {
@@ -347,6 +350,26 @@ it('adding a chapter to an active download retries only selected failures (#408)
   await vi.waitFor(() => expect(task.state).toBe('done'));
   expect(mock.asked).toEqual(['In flight.', 'Added.', 'Failed.']);
   expect(task.failed).toEqual([]);
+});
+
+it.each([false, true])('preserves earlier failures after another selection unless its Clip covers them, shared=%s (#602)', async shared => {
+  await open([{ id: 'a', texts: ['Failed.'] }, { id: 'b', texts: [shared ? 'Failed.' : 'Chosen.'] }], async (_, catalog) => {
+    await catalog.saveTasks([{ id: 't', document: 'book', voice, state: 'done', chapters: ['a'], failed: ['a'], error: 'Failed.' }]);
+  });
+  const task = () => runtime.downloadTasks('book')[0];
+  await runtime.startDownload('book', voice, ['b']);
+  await vi.waitFor(() => expect(task().state).toBe('done'));
+  expect(mock.asked).toEqual([shared ? 'Failed.' : 'Chosen.']);
+  await launch(settings);
+  expect((await shown()).downloaded).toEqual(shared ? ['a', 'b'] : ['b']);
+  expect(task().failed).toEqual(shared ? [] : ['a']);
+  if (!shared) {
+    runtime.toggleTask(task());
+    await vi.waitFor(() => expect(task().state).toBe('done'));
+    expect(mock.asked).toEqual(['Chosen.', 'Failed.']);
+    expect(task().failed).toEqual([]);
+    expect((await shown()).downloaded).toEqual(['a', 'b']);
+  }
 });
 
 it('Retry failed on a legacy completed task requests only its failed chapters (#402)', async () => {

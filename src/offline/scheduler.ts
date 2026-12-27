@@ -464,10 +464,13 @@ export function createScheduler(deps: SchedulerDeps) {
           let away = false;
           try { ({ plan: last, away } = await write(task, pass)); }
           finally { task.writing = []; }
-          // A pause can land after the final requests went out. Shared saved
-          // texts may not have been checked by this pass at all (#171).
-          if (manuallyPaused(task) || task.paused?.length) {
+          // Late replies and shared Clips can cover a paused or failed
+          // chapter even when the pass never sent its texts (#171, #602).
+          if (manuallyPaused(task) || task.paused?.length || task.failed.length) {
             for (const id of await deps.completed?.(task) ?? []) finished.add(id);
+            if (task.failed.length && (active(task) || manuallyPaused(task))) {
+              task.failed = task.failed.filter((id) => !finished.has(id));
+            }
           }
           if (deps.tasks().includes(task) && (active(task) || manuallyPaused(task)) && selectionComplete(task, last, finished)) {
             finishSelection(task);

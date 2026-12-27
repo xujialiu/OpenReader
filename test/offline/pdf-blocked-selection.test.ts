@@ -216,3 +216,56 @@ it.each([
   expect(sent()).toEqual(failure === 'write' ? [missing] : [missing, missing]);
   expect((await host.repo!.progress(id, voice))[0].complete).toBe(true);
 });
+
+it.each(['paused', 'interrupted', 'failed', 'blocked', 'unchanged'] as const)(
+  'holds replacement speech in a partial PDF across %s work until Download selected (#783)', async mode => {
+    const earlier = current();
+    earlier.sections![0]!.pdfRevision = 6;
+    const saved = mode === 'unchanged' ? 'It was calm.' : 'It was ca\uE001m.';
+    earlier.chapters[0].texts = [saved, missing];
+    host.plan.mockResolvedValueOnce(earlier);
+    await open();
+    await host.repo!.saveClip(id, voice, saved, clip, () => true);
+    const third = 'pdf:p2';
+    const active = mode === 'interrupted' || mode === 'unchanged';
+    await store.catalog.saveTasks([{
+      id: 'work', document: id, voice, state: active ? 'interrupted' : mode === 'failed' ? 'done' : mode,
+      chapters: active ? [first, second, third] : [first],
+      paused: active ? [third] : mode === 'paused' ? [first] : [],
+      failed: mode === 'failed' ? [first] : [], error: null,
+    }]);
+    await open(2);
+    if (active) await until(() => expect(task().state).toBe('paused'));
+    if (mode === 'unchanged') {
+      expect(sent()).toEqual([missing, 'We left.']);
+      expect(task().recheckHeld).toBeUndefined();
+      expect(task().paused).toEqual([third]);
+      return;
+    }
+    const allowed = active ? ['We left.'] : [];
+    expect(sent()).toEqual(allowed);
+    expect(task().recheckHeld).toEqual([first]);
+    expect(runtime.chapterProgress(id, voice).get(first)).toMatchObject({ count: 0, complete: false });
+    expect(marker(runtime.planOf(id)!.chapters[0], undefined, task(), false)).toEqual({ kind: 'checkbox' });
+    expect(payloads.has(audioAddress(id, voice, saved).key)).toBe(true);
+    await open();
+    expect(task().recheckHeld).toEqual([first]);
+    host.connectivity({ connected: false });
+    runtime.toggleChapter(task(), first);
+    if (!active) runtime.toggleTask(task());
+    host.connectivity({ connected: true });
+    if (!active) await until(() => expect(task().state).toBe('done'));
+    expect(sent()).toEqual(allowed);
+    if (active) expect(task().paused).toContain(third);
+
+    await runtime.startDownload(id, voice, [first]);
+    await until(() => expect(runtime.chapterProgress(id, voice).get(first)?.complete).toBe(true));
+    expect(sent()).toEqual([...allowed, 'It was calm.', missing]);
+    expect(payloads.has(audioAddress(id, voice, saved).key)).toBe(true);
+    expect(task().recheckHeld).toBeUndefined();
+    if (active) expect(task().paused).toContain(third);
+    await open();
+    expect(task().recheckHeld).toBeUndefined();
+    expect(sent()).toEqual([...allowed, 'It was calm.', missing]);
+  },
+);

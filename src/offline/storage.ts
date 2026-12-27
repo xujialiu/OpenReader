@@ -23,6 +23,12 @@ export function writeJson(file: File, value: unknown): void {
   temp.writeSync(JSON.stringify(value));
   temp.moveSync(file, { overwrite: true });
 }
+/** File.exists can be false on denial. A refused info lookup must leave
+ * the write or deletion pending until cleanup can finish (#612, #813). */
+export function deleteIfPresent(file: File): void {
+  if (file.exists || file.info().exists) file.delete();
+}
+
 interface ClipMeta {
   format: "alac" | "gzip-pcm" | "encoded";
   size: number;
@@ -71,8 +77,7 @@ export async function saveClip(
     } satisfies ClipMeta);
     return true;
   } finally {
-    if (raw.exists) raw.delete();
-    const unfinished = new File(tempUri);
-    if (unfinished.exists) unfinished.delete();
+    deleteIfPresent(raw);
+    deleteIfPresent(new File(tempUri));
   }
 }
