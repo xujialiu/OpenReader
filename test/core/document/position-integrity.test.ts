@@ -80,6 +80,28 @@ describe('a heading is not a substring of a longer word or number (#282)', () =>
   });
 });
 
+describe('the outer context cut can split a token (#775)', () => {
+  it.each([
+    ['1 is the number you were given? Yes. 11 is the number you were given? Yes.', 3, null],
+    ['Yes. You should type in the number 11. Yes. You should type in the number 1.', 0, null],
+    ['11 is the number you were given? Yes. 12 is the number you were given? Yes.', 3, 3],
+    ['Yes. You should type in the number 11. Yes. You should type in the number 21.', 0, 0],
+    ['11 is the cafe\u0301 number you used? Yes. 12 is the cafe\u0301 number you used? Yes.', 3, 3],
+  ] as const)('uses only the retained context in %s', (text, saved, expected) => {
+    const block: ReportedBlock = { id: '0.0', text, role: 'paragraph', section: 's.xhtml', sectionIndex: 0, cfi: 'epubcfi(/6/2!/4/2)' };
+    const utterances = segmentDocument([block], 'en');
+    const span = utterances[saved].spans[0];
+    const position = readingPlaceAt(locator, text, span.start, span.end);
+    expect(position.anchor.exact).toBe('Yes.');
+    const result = resolveResume(position, utterances, [block], { spine: 1, reported: new Set([0]) });
+    expect(result).toMatchObject(expected === null ? { outcome: 'lost', why: 'ambiguous' } : { outcome: 'resumed', utterance: expected });
+  });
+
+  it('keeps a short uncut context distinct from part of a longer number', () => {
+    expect(matchAnchor(createTextAnchor('1? Yes.', 3, 7), '1? Yes. 11? Yes.')).toMatchObject({ start: 3, ambiguous: false });
+  });
+});
+
 describe('every occurrence can be the stored one (#283)', () => {
   it.each([64, 65, 100])('finds the last Yes. among %i copies through the real splitter and cursor', (copies) => {
     const text = Array.from({ length: copies }, (_, i) => `Is this number ${i}? Yes.`).join(' ');

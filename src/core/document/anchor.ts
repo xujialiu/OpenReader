@@ -210,6 +210,11 @@ function searchNormalized(anchor: TextAnchor, text: string, startsBefore: number
 
   const prefixKeys = tokenize(anchor.prefix).map((token) => token.key);
   const suffixKeys = tokenize(anchor.suffix).map((token) => token.key);
+  // The outer cut is made before NFC and can leave part of a word. A
+  // verbatim window then agrees even if its outer token is longer here.
+  const mayBeCut = (context: string) => context.length <= ANCHOR_CONTEXT && context.normalize('NFD').length >= ANCHOR_CONTEXT;
+  const prefixCut = mayBeCut(anchor.prefix);
+  const suffixCut = mayBeCut(anchor.suffix);
 
   function bestOf(spans: Iterable<Span>, agreement: AnchorAgreement, equallyRanked = false): AnchorMatch | null {
     let best: AnchorMatch | null = null;
@@ -220,7 +225,10 @@ function searchNormalized(anchor: TextAnchor, text: string, startsBefore: number
       if (best && span.matched < best.matched) continue;
       if (!quotationEdgesAgree(anchor, text, tokens, span)) continue;
       if (best && equallyRanked) return { ...best, ambiguous: true };
-      const candidate = { ...span, agreement, context: contextScore(tokens, prefixKeys, suffixKeys, span), ambiguous: false };
+      const context = contextScore(tokens, prefixKeys, suffixKeys, span,
+        agreement === 'exact' && prefixCut && text.endsWith(anchor.prefix, span.start),
+        agreement === 'exact' && suffixCut && text.startsWith(anchor.suffix, span.end));
+      const candidate = { ...span, agreement, context, ambiguous: false };
       const order = best ? compareMatches(candidate, best) : -1;
       if (order < 0) best = candidate;
       else if (order === 0 && best) best.ambiguous = true;
@@ -334,19 +342,26 @@ function* approximateSpans(tokens: readonly Token[], total: number, aligned: Ite
  * punctuation or normalisation differs still scores; the keys are
  * `core/align.ts`'s, so this is the same comparison the match itself used.
  */
-function contextScore(tokens: readonly Token[], prefixKeys: readonly string[], suffixKeys: readonly string[], span: Span): number {
+function contextScore(tokens: readonly Token[], prefixKeys: readonly string[], suffixKeys: readonly string[], span: Span,
+  fullPrefix: boolean, fullSuffix: boolean): number {
   // Tokens are ordered in original-text coordinates. Find the two edges in
   // log time, then inspect only the stored context (32 code units per side).
-  const before = tokenBoundary(tokens, (token) => token.end > span.start);
-  const after = tokenBoundary(tokens, (token) => token.start >= span.end);
   let score = 0;
-  for (let i = 1; i <= Math.min(before, prefixKeys.length); i++) {
-    if (tokens[before - i].key !== prefixKeys[prefixKeys.length - i]) break;
-    score++;
+  if (fullPrefix) score += prefixKeys.length;
+  else {
+    const before = tokenBoundary(tokens, (token) => token.end > span.start);
+    for (let i = 1; i <= Math.min(before, prefixKeys.length); i++) {
+      if (tokens[before - i].key !== prefixKeys[prefixKeys.length - i]) break;
+      score++;
+    }
   }
-  for (let i = 0; i < Math.min(tokens.length - after, suffixKeys.length); i++) {
-    if (tokens[after + i].key !== suffixKeys[i]) break;
-    score++;
+  if (fullSuffix) score += suffixKeys.length;
+  else {
+    const after = tokenBoundary(tokens, (token) => token.start >= span.end);
+    for (let i = 0; i < Math.min(tokens.length - after, suffixKeys.length); i++) {
+      if (tokens[after + i].key !== suffixKeys[i]) break;
+      score++;
+    }
   }
   return score;
 }
