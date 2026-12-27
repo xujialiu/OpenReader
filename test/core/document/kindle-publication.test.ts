@@ -254,6 +254,25 @@ it('keeps the whole Kindle spine when only a later section has reading text (#81
   expect(strFromU8(unzipSync(bytes)['EPUB/part-2.xhtml'])).toContain('<body>Visible.</body>');
 });
 
+it('preserves a nested Kindle SVG and inherited xlink namespace in the chapter XML (#825)', async () => {
+  const xlink = 'http://www.w3.org/1999/xlink';
+  const html = `<html xmlns:xlink="${xlink}"><body><p width="90">Text.</p><div>` +
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 40"><defs>' +
+    '<linearGradient id="paint" gradientUnits="userSpaceOnUse"><stop offset="1" stop-color="red"/></linearGradient>' +
+    '<rect id="box" width="80" height="40" fill="url(#paint)"/></defs>' +
+    '<use xlink:href="#box" width="80" height="40" color="red" onclick="ignore()"/></svg></div></body></html>';
+  const files = unzipSync(await generateKindleEpub(plainMobi(html), 'Drawing', 'id'));
+  const doc = new DOMParser().parseFromString(strFromU8(files['EPUB/part-1.xhtml']), 'application/xml');
+  const svg = doc.getElementsByTagNameNS('http://www.w3.org/2000/svg', 'svg')[0];
+  expect(svg.getAttribute('viewBox')).toBe('0 0 80 40');
+  expect(svg.getElementsByTagName('linearGradient')[0].getAttribute('gradientUnits')).toBe('userSpaceOnUse');
+  const use = svg.getElementsByTagName('use')[0];
+  expect(use.getAttributeNS(xlink, 'href')).toBe('#box');
+  expect(doc.getElementById('box')?.getAttribute('fill')).toBe('url(#paint)');
+  expect(['width', 'height', 'color', 'onclick'].map(name => use.getAttribute(name))).toEqual(['80', '40', 'red', null]);
+  expect(doc.getElementsByTagName('p')[0].hasAttribute('width')).toBe(false);
+});
+
 it('rejects DRM, fixed layout and unrelated content before producing a reading copy', async () => {
   const bytes = fixture('harbour.azw3');
   const view = new DataView(bytes.buffer);

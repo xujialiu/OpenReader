@@ -166,7 +166,7 @@ function hasReadingText(node: Element['children'][number]): boolean {
 }
 
 const legacyTags: Record<string, string> = { font: 'span', center: 'div', big: 'span', small: 'small', strike: 's', tt: 'code' };
-async function prepareElement(el: Element, resources: KindleResources, resolve: (key: string) => string | undefined) {
+async function prepareElement(el: Element, resources: KindleResources, resolve: (key: string) => string | undefined, inSvg: boolean) {
   if (omitted(el)) { DomUtils.removeElement(el); return; }
   if (el.name === 'a') {
     const href = sourceLink(el);
@@ -180,16 +180,21 @@ async function prepareElement(el: Element, resources: KindleResources, resolve: 
     if (el.attribs.recindex) el.attribs.src = (await resources.save('embed', Number(el.attribs.recindex))).href;
     el.attribs.alt ??= '';
   }
-  if (el.name === 'svg') el.attribs.xmlns = 'http://www.w3.org/2000/svg';
+  if (el.name === 'svg') {
+    el.attribs.xmlns = 'http://www.w3.org/2000/svg';
+    // The original html root may have supplied this binding (#825).
+    el.attribs['xmlns:xlink'] = 'http://www.w3.org/1999/xlink';
+  }
   if (el.name === 'math') el.attribs.xmlns = 'http://www.w3.org/1998/Math/MathML';
   const style = el.attribs.style ? [el.attribs.style] : [];
   if (el.name === 'center') style.push('text-align:center');
   if (el.attribs.align && /^(left|right|center|justify)$/i.test(el.attribs.align)) style.push('text-align:' + el.attribs.align);
   if (style.length) el.attribs.style = style.join(';');
-  el.name = legacyTags[el.name] ?? el.name;
+  if (!inSvg) el.name = legacyTags[el.name] ?? el.name;
   for (const [key, value] of Object.entries(el.attribs)) {
-    if (/^on/i.test(key) || ['filepos', 'recindex', 'aid', 'align', 'bgcolor', 'face', 'size', 'color', 'border', 'cellpadding', 'cellspacing'].includes(key) ||
-      (['height', 'width'].includes(key) && !['img', 'svg', 'image', 'rect', 'table', 'td', 'th', 'video'].includes(el.name))) {
+    const legacy = !inSvg && (['align', 'bgcolor', 'face', 'size', 'color', 'border', 'cellpadding', 'cellspacing'].includes(key) ||
+      (['height', 'width'].includes(key) && !['img', 'image', 'rect', 'table', 'td', 'th', 'video'].includes(el.name)));
+    if (/^on/i.test(key) || ['filepos', 'recindex', 'aid'].includes(key) || legacy) {
       delete el.attribs[key];
     } else if (value.includes('kindle:')) el.attribs[key] = await resources.replace(value);
   }
@@ -234,10 +239,19 @@ export async function generateKindleEpub(bytes: Uint8Array, fallbackTitle: strin
   const resolved = new Map<string, string>();
   const textIds = pages.map((page, i) => attachTargets(page, targets[i], decode, resolved));
   const resolve = (key: string) => resolved.get(key);
-  const serialize = (el: Parameters<typeof DomUtils.getOuterHTML>[0]) => DomUtils.getOuterHTML(el, { xmlMode: true, encodeEntities: 'utf8' });
   const sections = [];
   for (const [i, page] of pages.entries()) {
-    for (const el of page.elements) await prepareElement(el, resources, resolve);
+    const svg = new Set<Element>();
+    for (const el of page.elements) {
+      const inSvg = el.name === 'svg' || !!(el.parent && 'name' in el.parent && svg.has(el.parent));
+      if (inSvg) svg.add(el);
+      await prepareElement(el, resources, resolve, inSvg);
+    }
+    // The HTML parser lowercases SVG names. Restore viewBox, gradients and
+    // other case-sensitive drawing names when writing XML.
+    const serialize = (el: Parameters<typeof DomUtils.getOuterHTML>[0]) => DomUtils.getOuterHTML(el, {
+      xmlMode: svg.size ? 'foreign' : true, encodeEntities: 'utf8', selfClosingTags: true, emptyAttrs: true,
+    });
     const heading = page.elements.find(el => /^h[1-6]$/.test(el.name));
     const label = (heading && contentsLabel(heading)) || title;
     const styles = page.head ? DomUtils.findAll(el => el.name === 'style' || (el.name === 'link' && el.attribs.rel === 'stylesheet'), page.head.children) : [];
