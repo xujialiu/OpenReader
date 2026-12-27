@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { segmentDocument } from '../../src/app/segment';
 import { standInPage } from './stand-in-page';
 import { blockIds, EMPTY_BLOCKS, withSection, type BlockIndex } from '../../src/renderer/blocks';
-import { BLOCKS_MESSAGE, type BlocksMessage, type ReportedBlock } from '../../src/renderer/messages';
+import { BLOCKS_MESSAGE, readWebViewMessage, type BlocksMessage, type ReportedBlock } from '../../src/renderer/messages';
 
 /**
  * epub.js renders one section at a time, out of order, and more than once.
@@ -38,6 +38,19 @@ describe('withSection', () => {
     index = withSection(index, message(1, ['chapter one']));
     index = withSection(index, message(3, ['chapter three']));
     expect(texts(index)).toEqual(['chapter one', 'chapter three', 'chapter five']);
+  });
+
+  it('accepts a section larger than the argument limit and keeps the next chapter in place (#852)', () => {
+    const count = 131_072;
+    const long = message(0, Array(count).fill('A paragraph.'));
+    expect(readWebViewMessage(long)).toBe(long);
+    const next = withSection(EMPTY_BLOCKS, message(1, ['Next chapter.']));
+    const index = withSection(next, long);
+    expect(index.blocks).toHaveLength(count + 1);
+    expect(index.blocks[0]).toBe(long.blocks[0]);
+    expect(index.blocks[count - 1]).toBe(long.blocks[count - 1]);
+    expect(index.blocks[count]).toBe(next.blocks[0]);
+    expect(withSection(index, long)).toBe(index);
   });
 
   it('replaces a section rather than adding to it when epub.js renders it again', () => {
