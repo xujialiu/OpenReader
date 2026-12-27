@@ -83,6 +83,16 @@ export const providerDeps: ProviderDeps = {
   newRequestId: () => Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join(''),
 };
 
+/** Check each Download POST after any warm-up, including adapter retries.
+ * An Azure socket submits its speech after the connection opens (#799). */
+export function downloadProviderDeps(beforeSend: () => void): ProviderDeps {
+  const send: typeof fetch = (input, init) => {
+    if (init?.method === 'POST') beforeSend();
+    return platformFetch(input, init);
+  };
+  return { ...providerDeps, beforeAzureSend: beforeSend, fetch: (input, init) => connections.fetch(input, init, send) };
+}
+
 /**
  * `providerDeps` for one Provider, with each of its requests a Debug Log line
  * in Debug Mode (ADR 0054): the method, the address, the status and how long it

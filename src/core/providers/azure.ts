@@ -68,6 +68,8 @@ export type AzureDeps = {
   getWebSocket: () => HeaderWebSocket;
   /** 32 hex digits, which Azure takes as both `X-ConnectionId` and `X-RequestId`. */
   newRequestId: () => string;
+  /** Opening the socket can outlast permission to submit speech (#799). */
+  beforeAzureSend?: () => void;
   /** The pause before a retry; `setTimeout` when absent, nothing in the tests. */
   wait?: (ms: number) => Promise<void>;
 };
@@ -210,6 +212,7 @@ export function createAzureProvider(cfg: AzureConfig, deps: AzureDeps): TTSProvi
             'X-Timestamp': new Date().toISOString(),
             'Content-Type': contentType,
           });
+          deps.beforeAzureSend?.();
           socket.send(buildTextFrame(headers('speech.config', 'application/json'), JSON.stringify({ context: { system: { name: 'openreader' } } })));
           socket.send(
             buildTextFrame(

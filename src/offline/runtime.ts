@@ -28,7 +28,7 @@ import {
   headersAreOffered,
   keepWarm,
   keyIsOffered,
-  providerDeps,
+  downloadProviderDeps,
   providerDepsFor,
   providerSettings,
   readiness,
@@ -108,6 +108,7 @@ const planJobs = new Map<string, Promise<NarrationPlan | null>>();
 const deletionEpochs = new Map<string, number>();
 let starting: Promise<void> | null = null;
 const flights = new Map<string, { result: Promise<SynthesisResult>; demand: SynthesisDemand }>();
+const downloadRequests = new Map<AbortController, { provider: ProviderId; sent: boolean; disabled: boolean }>();
 const memory = createMemoryCache<StoredClip>({ maxBytes: 96 * 1024 * 1024 });
 const indexing = new Map<
   string,
@@ -593,12 +594,17 @@ async function synthesize(
       // In the Debug Log (ADR 0054), the Reading's every request, and only a
       // download's failures: a long download asks for tens of thousands of
       // sentences, which would push everything else out of it.
+      const controller = new AbortController();
+      const request = { provider: configured.provider, sent: false, disabled: false };
       const provider = createProvider(
         configured.provider,
         { ...configuration, speechify },
-        download ? providerDeps : providerDepsFor(configured.provider),
+        download ? downloadProviderDeps(() => {
+          if (request.disabled) throw new SupersededClip();
+          request.sent = true;
+        }) : providerDepsFor(configured.provider),
       );
-      const controller = new AbortController();
+      if (download) downloadRequests.set(controller, request);
       const started = Date.now();
       const asked = `${configured.provider} for ${download ? "a download" : "the Reading"}`;
       if (!download) debugLog("provider", `synthesis ${asked}, voice ${voice.voice}, ${text.length} chars `, { documentText: text });
@@ -620,6 +626,8 @@ async function synthesize(
       } catch (problem) {
         debugLog("provider", `synthesis ${asked} failed after ${Date.now() - started} ms: ${describeProblem(problem)}`);
         throw problem;
+      } finally {
+        downloadRequests.delete(controller);
       }
       if (!download) debugLog("provider", `synthesis ${asked} done in ${Date.now() - started} ms: ${clipFacts(result)}`);
       await memory.put(key, toStored(result));
@@ -1089,7 +1097,27 @@ export function configureDownloads(next: AppSettings): void {
   // Read each time a place is to be filled (#311): a running download looks again at once, so a higher number is used now.
   const changedAtOnce = !!settings && JSON.stringify(settings.sentencesAtOnce) !== JSON.stringify(next.sentencesAtOnce);
   const changedCatalogue = !!settings && settings.compatible.migratedOpenAI !== next.compatible.migratedOpenAI;
+  const disabled = settings?.enabledProviders.filter(id => !next.enabledProviders.includes(id)) ?? [];
   settings = next;
+  if (disabled.length) {
+    // A pending key or Consent read checks the task again before dispatch.
+    // Adapters can still be waiting on a queue, warm-up, socket or retry.
+    // Keep a POST already out, but revoke every subsequent send (#799).
+    let paused = false;
+    for (const task of tasks) {
+      const provider = speechProvider(next, task.voice.provider);
+      if (provider && disabled.includes(provider) && (pausing.GOES_ON.includes(task.state) || task.state === 'interrupted')) {
+        pausing.pauseAll(task);
+        paused = true;
+      }
+    }
+    for (const [controller, request] of downloadRequests) {
+      if (!disabled.includes(request.provider)) continue;
+      request.disabled = true;
+      if (!request.sent) controller.abort();
+    }
+    if (paused) fire(persist().then(kick));
+  }
   if (changedCatalogue) {
     for (const task of tasks) if (task.state !== 'done' && !speechProvider(next, task.voice.provider)) pausing.pauseAll(task);
     if (loaded) fire(persist());
