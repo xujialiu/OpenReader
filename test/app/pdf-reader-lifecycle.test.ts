@@ -14,7 +14,7 @@ import { buildPdfLayout } from '../../src/core/document/pdf-layout';
 import { PdfReader, type PdfEvent } from '../../src/renderer/pdf-reader';
 
 const probe = vi.hoisted(() => ({
-  load: vi.fn<() => Promise<PdfLayout>>(),
+  load: vi.fn<(id: DocumentId, options: { original(source: PdfLayout['source']): void }) => Promise<PdfLayout>>(),
   read: vi.fn(() => 0),
   starts: [] as number[],
   cue: (_: number) => {},
@@ -84,8 +84,10 @@ async function mount(initial = 0, resume: ReadingPlace | null = null, doubleTapT
   }
   await act(async () => { tree = create(createElement(Probe), { createNodeMock: () => view }); });
   const native = tree!.root.find(node => !!node.props.onPdfEvent).props.onPdfEvent;
+  const original = probe.load.mock.calls.at(-1)![1].original;
   return {
     ready, error, onPage, onSkip, pointed, commands,
+    original: () => act(async () => { original(layout.source); }),
     event: (nativeEvent: PdfEvent) => act(async () => { native({ nativeEvent }); }),
     load: (data = layout) => act(async () => { resolve(data); }),
     press: (action: (reading: Reading) => void) => act(async () => { action(reading); }),
@@ -188,6 +190,37 @@ describe('PDF Reader and Reading', () => {
     await p.load();
     expect(p.status.utterance).toBe(3);
   });
+
+  it('keeps a drag on the original page while SDT is pending even without a page event (#685)', async () => {
+    const p = await mount(4, missing);
+    await p.event({ kind: 'ready', page: 0 });
+    await p.original();
+    await p.event({ kind: 'browse' });
+    await p.load();
+    expect(p.commands.filter(c => c.kind === 'go')).toEqual([]);
+    expect(p.status.following).toBe(false);
+    await p.press(r => r.play());
+    expect(probe.starts).toEqual([0]);
+  });
+
+  it.each(['Contents', 'Saved Highlight', 'no later action'])(
+    'replays a tap while SDT is pending only if still current after %s (#685)', async action => {
+      const block = layout.blocks[1];
+      const p = await mount(4, readingPlaceAt(createLocator('pdf', block.cfi), block.text, 0, block.text.length));
+      await p.event({ kind: 'ready', page: 0 });
+      await p.original();
+      await p.event({ kind: 'tap', page: 0, offset: 2, x: 60, y: 84 });
+      // A jump on the same page produces no native page change.
+      if (action === 'Contents') await p.press(r => r.bridge.browse(0, 'p0'));
+      if (action === 'Saved Highlight') await p.press(r => r.bridge.browse(0, '', 'pdf-selection:1:0.6.14'));
+      await p.load();
+      const tapped = action === 'no later action';
+      expect(p.pointed).toHaveBeenCalledTimes(tapped ? 1 : 0);
+      expect(p.status.utterance).toBe(tapped ? 0 : 1);
+      expect(p.status.following).toBe(tapped);
+      await p.press(r => r.play());
+      expect(probe.starts).toEqual([tapped ? 0 : 1]);
+    });
 
   it('does not replay a tap abandoned by a later drag', async () => {
     const p = await mount();

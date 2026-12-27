@@ -145,9 +145,12 @@ export default function PdfView({ id, uri, hasPosition, reader, receive, opened,
       if (nativeEvent.kind === 'browse' || (!installed.current && nativeEvent.kind === 'page' && openingPage.current !== null)) {
         browsed.current = true;
       }
-      if (!installed.current && openingPage.current !== null) {
-        if (nativeEvent.kind === 'page') changed(nativeEvent.page);
-        if (nativeEvent.kind === 'browse' && current.current === null) changed(openingPage.current);
+      if (openingPage.current !== null) {
+        if (!installed.current && nativeEvent.kind === 'page') changed(nativeEvent.page);
+        // A drag on the original may stay on the cover through SDT preparation.
+        if ((!installed.current || sourceOnly.current) && nativeEvent.kind === 'browse' && current.current === null) {
+          changed(openingPage.current);
+        }
       }
       reader.event(nativeEvent);
     }

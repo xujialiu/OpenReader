@@ -449,7 +449,12 @@ export class PdfReader {
         this.sentencePages = []; this.wordPage = undefined;
         this.paint(false);
         break;
-      case 'browse': this.follow(false); break;
+      case 'browse':
+        // A Contents or Highlights jump can stay on this page, so there
+        // may be no native page event to retire a tap waiting for SDT.
+        this.pendingTaps = [];
+        this.follow(false);
+        break;
       case 'doubleTap': this.doubleTap = m.on; break;
       case 'return': this.follow(true); this.paint(); break;
       case 'followOnly': this.command({ kind: 'lock', locked: m.on, linksAsText: m.linksAsText }); break;
