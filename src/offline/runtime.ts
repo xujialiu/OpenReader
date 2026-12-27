@@ -28,7 +28,6 @@ import {
   headersAreOffered,
   keepWarm,
   keyIsOffered,
-  downloadProviderDeps,
   providerDepsFor,
   providerSettings,
   readiness,
@@ -81,6 +80,11 @@ let loaded = false;
 // Neither they nor an unrelated successful persist can bypass this check.
 let preparationCurrent = false;
 let fishModelChangedBeforeLoad = false;
+// A disable can happen before the task list loads or before a selection
+// finishes its checks. Re-enabling must not revive either one (#895).
+const lastDisabled = new Map<ProviderId, symbol>();
+// Delete can arrive before Download selected has a task to retire (#896).
+const pendingSelections = new Set<Pick<DownloadTask, 'document' | 'voice' | 'chapters'>>();
 let online = true;
 let foreground = AppState.currentState === "active";
 let expired = false;
@@ -107,8 +111,13 @@ const progressDirty = new Set<string>();
 const planJobs = new Map<string, Promise<NarrationPlan | null>>();
 const deletionEpochs = new Map<string, number>();
 let starting: Promise<void> | null = null;
-const flights = new Map<string, { result: Promise<SynthesisResult>; demand: SynthesisDemand }>();
-const downloadRequests = new Map<AbortController, { provider: ProviderId; sent: boolean; disabled: boolean }>();
+interface SpeechRequest {
+  provider: ProviderId | null;
+  controller: AbortController;
+  sent: boolean;
+  withdrawn: boolean;
+}
+const flights = new Map<string, { result: Promise<SynthesisResult>; demand: SynthesisDemand; request: SpeechRequest }>();
 const memory = createMemoryCache<StoredClip>({ maxBytes: 96 * 1024 * 1024 });
 const indexing = new Map<
   string,
@@ -564,13 +573,29 @@ async function synthesize(
   }
   const key = requestKey(document, voice, text, current);
   let flight = flights.get(key);
+  // A new activation can still use a paid reply, but it must read its own
+  // credentials if the previous request failed or never went out (#881).
+  if (flight?.request.withdrawn) {
+    if (flight.request.sent) {
+      try { return await flight.result; }
+      catch { /* A fresh caller can try again below. */ }
+    }
+    if (flights.get(key) === flight) flights.delete(key);
+    flight = flights.get(key);
+  }
   if (flight) flight.demand.add(wanted);
   else {
     const demand = new SynthesisDemand(wanted);
+    const controller = new AbortController();
+    const request: SpeechRequest = { provider: speechProvider(current, voice.provider), controller, sent: false, withdrawn: false };
+    const check = () => {
+      if (request.withdrawn) throw new SupersededClip();
+      demand.check();
+    };
     const result = (async () => {
       const cached = await memory.match(key);
       if (cached) return cached.clip;
-      demand.check();
+      check();
       const { configured, credentials, recipient } = await sendable(voice, current);
       // Asked here, once the request could go out and before anything is built
       // or sent (#109, ADR 0064). A Reading and a download both send from here,
@@ -579,10 +604,10 @@ async function synthesize(
       // and a download stops for it (`scheduler.ts`). A Reading's question has
       // usually been asked already, by `ensureConsent`, before the engine's clock
       // started, and then this answers at once.
-      demand.check();
+      check();
       if (!(await consent.ensure(recipient)))
         throw new SynthesisError("declined", declinedSentence(recipient));
-      demand.check();
+      check();
       const configuration = providerSettings(configured, credentials);
       // Speechify queues its own requests, so a download's number has to
       // reach its queue as well as the scheduler (#64), and so does whose
@@ -594,17 +619,20 @@ async function synthesize(
       // In the Debug Log (ADR 0054), the Reading's every request, and only a
       // download's failures: a long download asks for tens of thousands of
       // sentences, which would push everything else out of it.
-      const controller = new AbortController();
-      const request = { provider: configured.provider, sent: false, disabled: false };
       const provider = createProvider(
         configured.provider,
         { ...configuration, speechify },
-        download ? downloadProviderDeps(() => {
-          if (request.disabled) throw new SupersededClip();
+        providerDepsFor(download ? null : configured.provider, () => {
+          // The queue, warm-up or socket may have outlasted every caller.
+          // After the first send, Pause keeps the normal retries (ADR 0084).
+          if (!request.sent && !demand.wanted()) {
+            request.withdrawn = true;
+            controller.abort();
+          }
+          if (request.withdrawn) throw new SupersededClip();
           request.sent = true;
-        }) : providerDepsFor(configured.provider),
+        }),
       );
-      if (download) downloadRequests.set(controller, request);
       const started = Date.now();
       const asked = `${configured.provider} for ${download ? "a download" : "the Reading"}`;
       if (!download) debugLog("provider", `synthesis ${asked}, voice ${voice.voice}, ${text.length} chars `, { documentText: text });
@@ -624,18 +652,19 @@ async function synthesize(
           () => controller.abort(),
         );
       } catch (problem) {
+        if (request.withdrawn) throw new SupersededClip();
         debugLog("provider", `synthesis ${asked} failed after ${Date.now() - started} ms: ${describeProblem(problem)}`);
         throw problem;
-      } finally {
-        downloadRequests.delete(controller);
       }
       if (!download) debugLog("provider", `synthesis ${asked} done in ${Date.now() - started} ms: ${clipFacts(result)}`);
       await memory.put(key, toStored(result));
       return result;
     })();
-    flight = { result, demand };
+    flight = { result, demand, request };
     flights.set(key, flight);
-    void result.catch(() => {}).finally(() => flights.delete(key));
+    void result.catch(() => {}).finally(() => {
+      if (flights.get(key) === flight) flights.delete(key);
+    });
   }
   return flight.result;
 }
@@ -1091,6 +1120,13 @@ const kick = () => {
 const canDownload = (voice: OfflineVoice) =>
   (settings ? !!speechProvider(settings, voice.provider) : voice.provider !== 'openai-official')
   && inFishModel(voice, settings?.fish.model ?? DEFAULT_FISH_MODEL);
+const resumesAutomatically = (task: DownloadTask) => pausing.GOES_ON.includes(task.state) || task.state === 'interrupted';
+/** Each permission wait belongs to the Provider activation that asked. */
+function downloadPermission(voice: OfflineVoice) {
+  const provider = speechProvider(settings, voice.provider);
+  const activation = provider && lastDisabled.get(provider);
+  return () => !!provider && lastDisabled.get(provider) === activation && canDownload(voice);
+}
 export function configureDownloads(next: AppSettings): void {
   const rekey = !!settings && speechKeying(settings) !== speechKeying(next);
   const changedModel = !!settings && settings.fish.model !== next.fish.model;
@@ -1100,21 +1136,22 @@ export function configureDownloads(next: AppSettings): void {
   const disabled = settings?.enabledProviders.filter(id => !next.enabledProviders.includes(id)) ?? [];
   settings = next;
   if (disabled.length) {
+    for (const provider of disabled) lastDisabled.set(provider, Symbol());
     // A pending key or Consent read checks the task again before dispatch.
     // Adapters can still be waiting on a queue, warm-up, socket or retry.
     // Keep a POST already out, but revoke every subsequent send (#799).
     let paused = false;
     for (const task of tasks) {
       const provider = speechProvider(next, task.voice.provider);
-      if (provider && disabled.includes(provider) && (pausing.GOES_ON.includes(task.state) || task.state === 'interrupted')) {
+      if (provider && disabled.includes(provider) && resumesAutomatically(task)) {
         pausing.pauseAll(task);
         paused = true;
       }
     }
-    for (const [controller, request] of downloadRequests) {
-      if (!disabled.includes(request.provider)) continue;
-      request.disabled = true;
-      if (!request.sent) controller.abort();
+    for (const { request } of flights.values()) {
+      if (!request.provider || !disabled.includes(request.provider)) continue;
+      request.withdrawn = true;
+      if (!request.sent) request.controller.abort();
     }
     if (paused) fire(persist().then(kick));
   }
@@ -1203,7 +1240,9 @@ export function startDownloads(): () => void {
         if ((task.state === 'waiting' || task.state === 'queued') && task.error === NETWORK_WAIT_MESSAGE) task.error = null;
         registerVoice(task.voice);
         // Settings may have changed before async task loading finished.
+        const provider = speechProvider(settings, task.voice.provider);
         if (task.state !== 'done' && ((task.voice.provider === 'fish' && fishModelChangedBeforeLoad)
+          || (provider && lastDisabled.has(provider) && resumesAutomatically(task))
           || !canDownload(task.voice)
           || (task.voice.provider === 'openai-official' && !consent.allows(providerRecipient(settings, 'compatible', false).key)))) {
           pausing.pauseAll(task);
@@ -1374,16 +1413,26 @@ export async function startDownload(
   if (!canDownload(voice)) return false;
   const provider = speechProvider(settings, voice.provider);
   if (!provider) return false;
-  const found = keyIsOffered(provider) && (await readProviderKey(provider)).outcome === "found";
-  const recipient = providerRecipient(settings, provider, found);
-  // The Trial and the Unlock first (#148, ADR 0075): no Consent is asked for a
-  // download that could not be written.
-  if (!(await purchases.askForSpeech())) return false;
-  consent.again(recipient.key);
-  if (!(await consent.ensure(recipient))) return false;
-  if (!canDownload(voice)) return false;
-  await enqueue(document, voice, chapters);
-  return true;
+  const selection = { document, voice, chapters };
+  const permitted = downloadPermission(voice);
+  const current = () => selection.chapters.length > 0 && permitted();
+  pendingSelections.add(selection);
+  try {
+    const found = keyIsOffered(provider) && (await readProviderKey(provider)).outcome === "found";
+    if (!current()) return false;
+    const recipient = providerRecipient(settings, provider, found);
+    // The Trial and the Unlock first (#148, ADR 0075): no Consent is asked for a
+    // download that could not be written.
+    if (!(await purchases.askForSpeech())) return false;
+    if (!current()) return false;
+    consent.again(recipient.key);
+    if (!(await consent.ensure(recipient))) return false;
+    if (!current()) return false;
+    chapters = selection.chapters;
+    return enqueue(document, voice, chapters);
+  } finally {
+    pendingSelections.delete(selection);
+  }
 }
 /** Keep every chapter's saved audio visible across selections. An unfinished
  * Download also carries its outstanding work into the next enqueue. */
@@ -1401,18 +1450,29 @@ export async function enqueue(
   document: string,
   voice: OfflineVoice,
   chapters: string[],
-): Promise<void> {
-  if (!preparationCurrent || !chapters.length) return;
+): Promise<boolean> {
+  if (!preparationCurrent || !chapters.length) return false;
   voice = withFishModel(voice, voice.model ?? settings?.fish.model ?? DEFAULT_FISH_MODEL);
-  if (!canDownload(voice)) return;
+  if (!canDownload(voice)) return false;
   const task = tasks.find(
     (t) => t.document === document && sameVoice(t.voice, voice),
   );
   if (task?.recheckHeld?.some((id) => chapters.includes(id))) {
-    await (await offlineRepository()).catalog.allowRechecked(documentKey(document), voiceKey(voice), chapters);
-    // A delete while permission was being saved must not resurrect its task.
-    if ((task && !tasks.includes(task)) || !canDownload(voice)) return;
-    await refreshRecheckHolds(document);
+    const selection = { document, voice, chapters };
+    const permitted = downloadPermission(voice);
+    const current = () => selection.chapters.length > 0 && tasks.includes(task) && permitted();
+    pendingSelections.add(selection);
+    try {
+      const repository = await offlineRepository();
+      if (!current()) return false;
+      await repository.catalog.allowRechecked(documentKey(document), voiceKey(voice), selection.chapters);
+      if (!current()) return false;
+      await refreshRecheckHolds(document);
+      if (!current()) return false;
+      chapters = selection.chapters;
+    } finally {
+      pendingSelections.delete(selection);
+    }
   }
   if (task) {
     // Adding a selection must not resume a blocked or paused Download
@@ -1441,6 +1501,7 @@ export async function enqueue(
   logDownload(task ? 'added to' : 'started', queued, `Download selected (${chapters.length} chosen)`);
   continueAway();
   fire(persist().then(kick));
+  return true;
 }
 /**
  * The download's complete chapters as far as the drawer's progress for its
@@ -1467,7 +1528,8 @@ export function toggleTask(task: DownloadTask): void {
     // Resuming is asking for speech: while read-aloud is locked, the person is
     // asked first, and the resume happens only once it is allowed (#148).
     if (!purchases.canStartSpeech()) {
-      void purchases.askForSpeech().then((yes) => { if (yes) toggleTask(task); });
+      const current = downloadPermission(task.voice);
+      void purchases.askForSpeech().then((yes) => { if (yes && current()) toggleTask(task); });
       return;
     }
     // Resume all, or Retry failed: the owner asking again, so a Provider they
@@ -1487,7 +1549,8 @@ export function toggleChapter(task: DownloadTask, chapter: string): void {
     !pausing.GOES_ON.includes(task.state) || pausing.isPaused(task, chapter);
   // A ring that resumes is asking for speech, as Resume all is (#148).
   if (resumes && !purchases.canStartSpeech()) {
-    void purchases.askForSpeech().then((yes) => { if (yes) toggleChapter(task, chapter); });
+    const current = downloadPermission(task.voice);
+    void purchases.askForSpeech().then((yes) => { if (yes && current()) toggleChapter(task, chapter); });
     return;
   }
   pausing.tapChapter(task, chapter, completeIn(task));
@@ -1539,7 +1602,10 @@ export async function deleteDownloaded(document: string, voice: OfflineVoice, ch
 async function deleteSelectedChapters(document: string, voice: OfflineVoice, chapters: string[]): Promise<void> {
   if (!planOf(document)) return;
   const selected = new Set(chapters);
-  const matches = (task: DownloadTask) => task.document === document && sameVoice(task.voice, voice);
+  const matches = (task: Pick<DownloadTask, 'document' | 'voice'>) => task.document === document && sameVoice(task.voice, voice);
+  for (const pending of pendingSelections) {
+    if (matches(pending)) pending.chapters = pending.chapters.filter(id => !selected.has(id));
+  }
   for (const chapter of selected) {
     const key = JSON.stringify([document, narrationIdentity(voice), chapter]);
     deletionEpochs.set(key, (deletionEpochs.get(key) ?? 0) + 1);
@@ -1599,6 +1665,9 @@ function releaseOwnership(matches: (task: DownloadTask) => boolean, selected?: S
  * SQLite accepts the removal (#486). Replacing the task also detaches late
  * replies, even if the same chapter is selected again during removal. */
 async function retireDownloads(document: string, keep?: OfflineVoice) {
+  for (const pending of pendingSelections) {
+    if (pending.document === document && (!keep || !sameVoice(pending.voice, keep))) pending.chapters = [];
+  }
   const retired = new Set<DownloadTask>();
   tasks = tasks.map((task) => {
     if (task.document !== document || (keep && sameVoice(task.voice, keep))) return task;

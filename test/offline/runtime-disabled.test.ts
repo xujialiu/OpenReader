@@ -31,6 +31,9 @@ const save = vi.fn(async (_document: string, _voice: unknown, _text: string) => 
 let runtime: typeof import('../../src/offline/runtime');
 let stop = () => {};
 const task = () => runtime.downloadTasks('book')[0];
+const read = (text: string, chosen = settings) => runtime.offlineProvider('book', chosen).synthesize(text, {
+  voice: chosen.voice, signal: new AbortController().signal,
+});
 
 beforeEach(async () => {
   vi.resetModules();
@@ -42,7 +45,8 @@ beforeEach(async () => {
   }));
   host.repository = {
     tasks: async () => [], catalog: {
-      saveTasks: async () => {}, preparedWalk: async () => BLOCK_WALK, preparedSegmentation: async () => SEGMENTATION,
+      saveTasks: async () => {}, recheckHolds: async () => [], recheckSections: async () => [],
+      preparedWalk: async () => BLOCK_WALK, preparedSegmentation: async () => SEGMENTATION,
       speechKeying: async () => speechKeying(settings),
     },
     plan: async () => ({ version: 2, chapters }),
@@ -58,6 +62,109 @@ beforeEach(async () => {
   vi.useFakeTimers();
 });
 afterEach(() => { stop(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+it.each(['first key', 'restored task', 'unrelated key', 'unrelated task'])(
+  'remembers disablement before the Download is queued, %s (#895)', async wait => {
+    const gate = Promise.withResolvers<void>();
+    const loading = wait.endsWith('task');
+    const unrelated = wait.startsWith('unrelated');
+    let start: Promise<boolean> | undefined;
+    if (loading) {
+      stop();
+      vi.resetModules();
+      host.repository.tasks = async () => {
+        await gate.promise;
+        return [{ id: 'old', document: 'book', voice, chapters: ['a'], state: 'interrupted', failed: [], error: null }];
+      };
+      runtime = await import('../../src/offline/runtime');
+      (await import('../../src/app/consent')).configureConsent({ kept: () => true, keep: () => {}, ask: async () => true });
+      runtime.configureDownloads(settings);
+      stop = runtime.startDownloads();
+    } else {
+      host.key.mockImplementationOnce(async () => {
+        await gate.promise;
+        return { outcome: 'found', secret: 'fixture' };
+      });
+      start = runtime.startDownload('book', voice, ['a']);
+    }
+    await vi.advanceTimersByTimeAsync(5);
+    expect(runtime.downloadTasks('book')).toEqual([]);
+    const next = unrelated ? settings : { ...settings, compatible: { baseURL: 'https://second.example', model: 'second' } };
+    runtime.configureDownloads(unrelated ? { ...settings, enabledProviders: ['compatible'] } : disabled);
+    runtime.configureDownloads(next);
+    gate.resolve();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(runtime.downloadsReady()).toBe(true);
+    if (!unrelated) {
+      expect(transport).not.toHaveBeenCalled();
+      if (loading) {
+        expect(task().state).toBe('paused');
+        runtime.toggleTask(task());
+      } else {
+        expect(await start).toBe(false);
+        expect(runtime.downloadTasks('book')).toEqual([]);
+        expect(await runtime.startDownload('book', voice, ['a'])).toBe(true);
+      }
+      await vi.advanceTimersByTimeAsync(10);
+    }
+    expect(transport).toHaveBeenCalledOnce();
+    const [url, init] = transport.mock.calls[0];
+    expect(String(url)).toContain(next.compatible.baseURL);
+    expect(JSON.parse(String(init?.body)).model).toBe(next.compatible.model);
+    expect(task().state).toBe('done');
+  });
+
+it('keeps a Recheck selection from starting on a re-enabled Provider during its hold update (#895)', async () => {
+  await runtime.startDownload('book', voice, ['a']);
+  await vi.advanceTimersByTimeAsync(5);
+  expect(task().state).toBe('done');
+  task().recheckHeld = ['b'];
+  const gate = Promise.withResolvers<void>();
+  const allow = vi.fn(() => gate.promise);
+  Object.assign(host.repository.catalog as object, { allowRechecked: allow });
+  const start = runtime.startDownload('book', voice, ['b']);
+  await vi.advanceTimersByTimeAsync(5);
+  expect(allow).toHaveBeenCalledOnce();
+  runtime.configureDownloads(disabled);
+  runtime.configureDownloads(settings);
+  gate.resolve();
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(transport).toHaveBeenCalledOnce();
+  expect(await start).toBe(false);
+  expect(task().chapters).toEqual(['a']);
+  expect(await runtime.startDownload('book', voice, ['b'])).toBe(true);
+  await vi.advanceTimersByTimeAsync(5);
+  expect(transport).toHaveBeenCalledTimes(2);
+});
+
+it.each(['Resume all', 'ring'])('retires a %s waiting for permission across disablement (#895)', async control => {
+  await runtime.enqueue('book', voice, ['a']);
+  runtime.toggleTask(task());
+  await vi.advanceTimersByTimeAsync(5);
+  expect(task().state).toBe('paused');
+  const { purchases } = await import('../../src/app/purchase');
+  const permission = Promise.withResolvers<boolean>();
+  const allowed = vi.spyOn(purchases, 'canStartSpeech').mockReturnValueOnce(false);
+  const ask = vi.spyOn(purchases, 'askForSpeech').mockReturnValueOnce(permission.promise);
+  const resume = () => control === 'Resume all' ? runtime.toggleTask(task()) : runtime.toggleChapter(task(), 'a');
+  try {
+    resume();
+    expect(ask).toHaveBeenCalledOnce();
+    runtime.configureDownloads(disabled);
+    runtime.configureDownloads(settings);
+    permission.resolve(true);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(transport).not.toHaveBeenCalled();
+    expect(task().state).toBe('paused');
+    resume();
+    await vi.advanceTimersByTimeAsync(5);
+    expect(transport).toHaveBeenCalledOnce();
+    expect(task().state).toBe('done');
+  } finally {
+    allowed.mockRestore();
+    ask.mockRestore();
+  }
+});
 
 it.each(['off', 'new Address', 'new Model', 'other Provider'])('checks a pending key read after %s (#799)', async change => {
   const key = Promise.withResolvers<void>();
@@ -95,6 +202,172 @@ it.each(['off', 'new Address', 'new Model', 'other Provider'])('checks a pending
   expect(task().state).toBe('done');
 });
 
+it.each(['Reading', 'Reading then Download', 'Download then Reading', 'other Provider'])(
+  'checks disablement during a shared 503 retry, %s (#881)', async order => {
+    transport.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    if (order.startsWith('Download')) {
+      await runtime.startDownload('book', voice, ['a']);
+      await vi.advanceTimersByTimeAsync(5);
+    }
+    const pending = read('a.').catch(error => error);
+    await vi.advanceTimersByTimeAsync(5);
+    if (order.endsWith('Download') || order === 'other Provider') {
+      await runtime.startDownload('book', voice, ['a']);
+      await vi.advanceTimersByTimeAsync(5);
+    }
+    expect(transport).toHaveBeenCalledOnce();
+    runtime.configureDownloads(order === 'other Provider' ? { ...settings, enabledProviders: ['compatible'] } : disabled);
+    await vi.advanceTimersByTimeAsync(5000);
+    if (order === 'other Provider') {
+      expect(transport).toHaveBeenCalledTimes(2);
+      expect(await pending).toMatchObject({ audio: 'pcm' });
+      expect(save).toHaveBeenCalledOnce();
+      return;
+    }
+    expect(transport).toHaveBeenCalledOnce();
+    expect(await pending).toBeInstanceOf(Error);
+    expect(save).not.toHaveBeenCalled();
+    if (order !== 'Reading') expect(task().state).toBe('paused');
+    runtime.configureDownloads(settings);
+    await expect(read('a.')).resolves.toMatchObject({ audio: 'pcm' });
+    expect(transport).toHaveBeenCalledTimes(2);
+  });
+
+it.each([false, true])('a new Reading can reuse a paid reply across disablement, retry=%s (#881)', async retry => {
+  const gate = Promise.withResolvers<Response>();
+  transport.mockReturnValueOnce(gate.promise);
+  const old = read('a.').catch(error => error);
+  await vi.advanceTimersByTimeAsync(5);
+  runtime.configureDownloads(disabled);
+  runtime.configureDownloads(settings);
+  const fresh = read('a.');
+  await vi.advanceTimersByTimeAsync(5);
+  expect(transport).toHaveBeenCalledOnce();
+  gate.resolve(retry ? new Response(null, { status: 503 }) : pcm());
+  await vi.advanceTimersByTimeAsync(5000);
+  await expect(fresh).resolves.toMatchObject({ audio: 'pcm' });
+  if (retry) expect(await old).toBeInstanceOf(Error);
+  else expect(await old).toMatchObject({ audio: 'pcm' });
+  expect(transport).toHaveBeenCalledTimes(retry ? 2 : 1);
+  expect(host.key).toHaveBeenCalledTimes(retry ? 2 : 1);
+});
+
+it('keeps an old key read out of the re-enabled Reading and its Download (#881)', async () => {
+  const gate = Promise.withResolvers<void>();
+  host.key.mockImplementationOnce(async () => {
+    await gate.promise;
+    return { outcome: 'found', secret: 'obsolete' };
+  });
+  const old = read('a.').catch(error => error);
+  await vi.advanceTimersByTimeAsync(5);
+  expect(host.key).toHaveBeenCalledOnce();
+  runtime.configureDownloads(disabled);
+  runtime.configureDownloads(settings);
+  const reply = Promise.withResolvers<Response>();
+  transport.mockReturnValueOnce(reply.promise);
+  const fresh = read('a.');
+  await vi.advanceTimersByTimeAsync(5);
+  expect(transport).toHaveBeenCalledOnce();
+  gate.resolve();
+  expect(await old).toBeInstanceOf(Error);
+  await runtime.startDownload('book', voice, ['a']);
+  await vi.advanceTimersByTimeAsync(5);
+  reply.resolve(pcm());
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(transport).toHaveBeenCalledOnce();
+  await expect(fresh).resolves.toMatchObject({ audio: 'pcm' });
+  expect(save).toHaveBeenCalledOnce();
+});
+
+it('withdraws a Reading during a warm-up even after a Download joins (#881)', async () => {
+  await read('Prime.');
+  await vi.advanceTimersByTimeAsync(31_000);
+  const gate = Promise.withResolvers<Response>();
+  transport.mockReturnValueOnce(gate.promise);
+  const pending = read('a.').catch(error => error);
+  await vi.advanceTimersByTimeAsync(5);
+  await runtime.startDownload('book', voice, ['a']);
+  await vi.advanceTimersByTimeAsync(5);
+  const methods = () => transport.mock.calls.map(([, init]) => init?.method);
+  expect(methods()).toEqual(['POST', 'GET']);
+  runtime.configureDownloads(disabled);
+  gate.resolve(pcm());
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(methods()).toEqual(['POST', 'GET']);
+  expect(await pending).toBeInstanceOf(Error);
+  expect(task().state).toBe('paused');
+  expect(save).not.toHaveBeenCalled();
+});
+
+it.each(['both', 'Download', 'Reading', 'Download only'])('checks demand after warming when pausing %s (#886)', async pause => {
+  await read('Prime.');
+  await vi.advanceTimersByTimeAsync(31_000);
+  const gate = Promise.withResolvers<Response>();
+  transport.mockReturnValueOnce(gate.promise);
+  let wanted = true;
+  const pending = pause === 'Download only' ? null : runtime.offlineProvider('book', settings).synthesize('a.', {
+    voice: voice.voice, signal: new AbortController().signal, wanted: () => wanted,
+  }).catch(error => error);
+  await vi.advanceTimersByTimeAsync(5);
+  await runtime.startDownload('book', voice, ['a']);
+  await vi.advanceTimersByTimeAsync(5);
+  const methods = () => transport.mock.calls.map(([, init]) => init?.method);
+  expect(methods()).toEqual(['POST', 'GET']);
+  if (pause !== 'Reading') runtime.toggleTask(task());
+  wanted = pause === 'Download';
+  gate.resolve(pcm());
+  await vi.advanceTimersByTimeAsync(5000);
+  if (pause === 'both' || pause === 'Download only') {
+    expect(methods()).toEqual(['POST', 'GET']);
+    if (pending) expect(await pending).toMatchObject({ name: 'SupersededClip' });
+    expect(save).not.toHaveBeenCalled();
+    expect(task().state).toBe('paused');
+    runtime.toggleTask(task());
+    await vi.advanceTimersByTimeAsync(5);
+  } else expect(await pending).toMatchObject({ audio: 'pcm' });
+  expect(methods()).toEqual(['POST', 'GET', 'POST']);
+  expect(save).toHaveBeenCalledOnce();
+});
+
+it('keeps the retry for a sentence already sent before Pause (#886)', async () => {
+  transport.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  await runtime.startDownload('book', voice, ['a']);
+  await vi.advanceTimersByTimeAsync(5);
+  expect(transport).toHaveBeenCalledOnce();
+  runtime.toggleTask(task());
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(transport).toHaveBeenCalledTimes(2);
+  expect(save).toHaveBeenCalledOnce();
+});
+
+function azureSocket() {
+  class Socket {
+    static latest: Socket;
+    onopen?: () => void;
+    onmessage?: (event: { data: string | ArrayBuffer }) => void;
+    send = vi.fn();
+    close = vi.fn();
+    constructor() { Socket.latest = this; }
+  }
+  vi.stubGlobal('WebSocket', Socket);
+  return Socket;
+}
+
+it('drops an Azure submission if the Reading ended before the socket opened (#886)', async () => {
+  const Socket = azureSocket();
+  const chosen: AppSettings = { ...settings, provider: 'azure', voice: 'en-US-AvaNeural', enabledProviders: ['azure'], azure: { region: 'eastasia' } };
+  runtime.configureDownloads(chosen);
+  let wanted = true;
+  const pending = runtime.offlineProvider('book', chosen).synthesize('a.', {
+    voice: chosen.voice, signal: new AbortController().signal, wanted: () => wanted,
+  }).catch(error => error);
+  await vi.advanceTimersByTimeAsync(5);
+  wanted = false;
+  Socket.latest.onopen!();
+  expect(Socket.latest.send).not.toHaveBeenCalled();
+  expect(await pending).toMatchObject({ name: 'SupersededClip' });
+});
+
 it('stops a 503 retry after disablement (#799)', async () => {
   transport.mockResolvedValueOnce(new Response(null, { status: 503 }));
   await runtime.startDownload('book', voice, ['a']);
@@ -125,9 +398,11 @@ it('withdraws a Download before its warm-up finishes (#799)', async () => {
   expect(save).toHaveBeenCalledOnce();
 });
 
-it('keeps the reply already sent and leaves the next sentence paused (#799)', async () => {
+it.each([false, true])('keeps the reply already sent and leaves the next sentence paused, Reading first=%s (#799, #881)', async readingFirst => {
   const reply = Promise.withResolvers<Response>();
   transport.mockReturnValueOnce(reply.promise);
+  const pending = readingFirst ? read('a.') : null;
+  await vi.advanceTimersByTimeAsync(5);
   await runtime.startDownload('book', voice, ['a', 'b']);
   await vi.advanceTimersByTimeAsync(5);
   expect(transport).toHaveBeenCalledOnce();
@@ -135,23 +410,20 @@ it('keeps the reply already sent and leaves the next sentence paused (#799)', as
   expect(transport.mock.calls[0][1]?.signal?.aborted).toBe(false);
   reply.resolve(pcm());
   await vi.advanceTimersByTimeAsync(5000);
+  if (pending) await expect(pending).resolves.toMatchObject({ audio: 'pcm' });
   expect(transport).toHaveBeenCalledOnce();
   expect(save.mock.calls.map(([, , text]) => text)).toEqual(['a.']);
   expect(task().state).toBe('paused');
 });
 
-it.each([false, true])('disables Azure with speech already sent=%s (#799)', async sent => {
-  class Socket {
-    static latest: Socket;
-    onopen?: () => void;
-    onmessage?: (event: { data: string | ArrayBuffer }) => void;
-    send = vi.fn();
-    close = vi.fn();
-    constructor() { Socket.latest = this; }
-  }
-  vi.stubGlobal('WebSocket', Socket);
+it.each([[false, false], [true, false], [false, true], [true, true]])(
+  'disables Azure with speech already sent=%s, Reading first=%s (#799, #881)', async (sent, readingFirst) => {
+  const Socket = azureSocket();
   const azure = { ...voice, provider: 'azure' as const, voice: 'en-US-AvaNeural' };
-  runtime.configureDownloads({ ...settings, enabledProviders: ['azure'], azure: { region: 'eastasia' } });
+  const chosen: AppSettings = { ...settings, provider: azure.provider, voice: azure.voice, enabledProviders: ['azure'], azure: { region: 'eastasia' } };
+  runtime.configureDownloads(chosen);
+  const pending = readingFirst ? read('a.', chosen).catch(error => error) : null;
+  await vi.advanceTimersByTimeAsync(5);
   await runtime.startDownload('book', azure, ['a', 'b']);
   await vi.advanceTimersByTimeAsync(5);
   const socket = Socket.latest;
@@ -169,6 +441,10 @@ it.each([false, true])('disables Azure with speech already sent=%s (#799)', asyn
   }
   await vi.advanceTimersByTimeAsync(5000);
   expect(socket.send).toHaveBeenCalledTimes(sent ? 3 : 0);
+  if (pending) {
+    if (sent) expect(await pending).toMatchObject({ audio: 'pcm' });
+    else expect(await pending).toBeInstanceOf(Error);
+  }
   expect(save).toHaveBeenCalledTimes(sent ? 1 : 0);
   expect(task().state).toBe('paused');
 });

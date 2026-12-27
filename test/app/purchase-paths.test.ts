@@ -102,10 +102,11 @@ describe('a download speaks only through the gate', () => {
 
   it('asks before Resume all and a resuming ring', () => {
     const task = between(runtime, 'export function toggleTask(', 'export function toggleChapter(', 'toggleTask()');
-    pin(task, 'void purchases.askForSpeech().then((yes) => { if (yes) toggleTask(task); });', 'toggleTask()');
+    pin(task, 'void purchases.askForSpeech().then((yes) => { if (yes && current()) toggleTask(task); });', 'toggleTask()');
     expect(task.indexOf('purchases.canStartSpeech()')).toBeLessThan(task.indexOf('pausing.resumeAll(task);'));
     const ring = between(runtime, 'export function toggleChapter(', 'export async function deleteDownloaded(', 'toggleChapter()');
     pin(ring, 'if (resumes && !purchases.canStartSpeech()) {', 'toggleChapter()');
+    pin(ring, 'void purchases.askForSpeech().then((yes) => { if (yes && current()) toggleChapter(task, chapter); });', 'toggleChapter()');
     expect(ring.indexOf('purchases.canStartSpeech()')).toBeLessThan(ring.indexOf('pausing.tapChapter('));
   });
 

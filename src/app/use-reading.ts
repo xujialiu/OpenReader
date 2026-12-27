@@ -1385,6 +1385,13 @@ export function useReading(
       // sentence back to its start, and keeping it would do that at the pause.
       const migrated = reachedRef.current.place;
       if (afterSilentRegion.current !== null && migrated && samePlace(migrated, place, dialect)) return true;
+      // A paused adoption establishes the Reading Position even if it
+      // matches the current cursor. An older unread Contents start must
+      // neither redirect Play nor claim a later section report (#892).
+      if (!playIntent.current) {
+        pendingSectionRef.current = null;
+        unreadRef.current = false;
+      }
       const at = atRef.current;
       const here = resumeRef.current === null && at !== null ? placeAt(at) : null;
       if (here && samePlace(here, place, dialect)) {
@@ -1412,8 +1419,6 @@ export function useReading(
       resumeRef.current = place;
       resumeLostRef.current = null;
       adoptedPendingRef.current = true;
-      // A place the owner reached on another device is a Reading Position here too.
-      unreadRef.current = false;
       setStatus((was) => ({ ...was, resume: null, resumeNeedsAttention: false }));
       if (loadedRef.current.length > 0 && tryResume(loadedRef.current, blocksRef.current)) return true;
       // Pending, the way the place a book opens with is — and, unlike that one,

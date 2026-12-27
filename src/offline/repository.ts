@@ -395,7 +395,12 @@ export class OfflineRepository {
       }
       prepared.push({ ...chapter, keys });
     }
-    await this.catalog.saveSection(documentKey(document), section, prepared, pdf);
+    const key = documentKey(document);
+    // A recovered payload can be the only evidence that corrected PDF
+    // speech needs Download selected. Resolve it before Recheck replaces
+    // the old memberships, or keep those memberships for a retry (#889).
+    if (pdf?.replacing && this.deferredWrites.size) await this.retryWrites(key);
+    await this.catalog.saveSection(key, section, prepared, pdf);
   }
   /**
    * Every prepared chapter's membership keys computed again from its stored

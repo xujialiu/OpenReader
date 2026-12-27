@@ -103,6 +103,14 @@ export function DownloadContent({ document, title, voice, playing, place, sample
   }
   const playerVoice = withFishModel({ ...voice, provider: recordingProvider(settings, voice.provider) }, settings.fish.model);
   const choice = manage && managedVoice ? withFishModel(managedVoice, settings.fish.model) : playerVoice;
+  // A live handover can land long after Switch voice, even on Manage.
+  // Retire the previous Voice's selection and any pending restore (#893).
+  const shownKey = voiceKey(choice);
+  const [selectionVoice, setSelectionVoice] = useState(shownKey);
+  if (selectionVoice !== shownKey) {
+    setSelectionVoice(shownKey);
+    setSelected(new Set());
+  }
   // ReaderActions can stay mounted with another book's menu while files are removed.
   const activeDocument = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -173,7 +181,6 @@ export function DownloadContent({ document, title, voice, playing, place, sample
   const completed = [...progress.values()].filter((p) => p.complete).length;
   const state = downloads.indexingState(document);
   // Switch voice's menu (#329): every Voice with saved audio here, in the Model shown, the one shown among them.
-  const shownKey = voiceKey(choice);
   const switchable = voiceChoices(downloads.savedVoices(document).filter((v) => inFishModel(v, settings.fish.model) && downloads.occupied(document, v) > 0), PROVIDER_LABELS);
   const switchTo = (key: string) => {
     const next = switchable.find((entry) => entry.value === key)?.voice;
