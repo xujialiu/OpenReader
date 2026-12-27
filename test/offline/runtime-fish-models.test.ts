@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { DEFAULT_SETTINGS, type AppSettings } from '../../src/app/settings';
+import { DEFAULT_SETTINGS, selectSavedVoice, selectVoice, type AppSettings } from '../../src/app/settings';
+import { openRouterVoiceId } from '../../src/core/providers/openrouter';
 import type { ProviderId, SynthesisResult } from '../../src/core/providers/types';
 import { audioAddress, audioKey, voiceKey } from '../../src/offline/catalog-keys';
 import type { StoredAudio } from '../../src/offline/catalog';
@@ -26,7 +27,8 @@ vi.mock('../../src/offline/database', () => ({ offlineRepository: async () => mo
 vi.mock('../../src/core/providers/factory', () => ({
   createProvider: (id: ProviderId, configuration: { fish: { model: string } }) => ({
     id, capabilities: { wordTimestamps: false }, listVoices: async () => [],
-    synthesize: (text: string) => mock.synthesize(id === 'fish' ? configuration.fish.model : id, text),
+    synthesize: (text: string, options: { voice: string }) => mock.synthesize(
+      id === 'openrouter' ? options.voice : id === 'fish' ? configuration.fish.model : id, text),
   }),
 }));
 const FREE = 's2.1-pro-free';
@@ -43,7 +45,7 @@ let stop = () => {};
 beforeEach(() => { vi.resetModules(); mock.synthesize.mockReset().mockImplementation(async (model) => clip(model)); });
 afterEach(() => { stop(); close(); });
 
-async function fixture() {
+async function fixture(initial = settings()) {
   const database = testCatalog();
   close = database.close;
   const { catalog } = database;
@@ -76,13 +78,172 @@ async function fixture() {
   }
   (await import('../../src/app/consent')).configureConsent({ kept: () => true, keep: () => {}, ask: async () => true });
   const runtime = await import('../../src/offline/runtime');
-  runtime.configureDownloads(settings());
+  runtime.configureDownloads(initial);
   return { ...database, repository, runtime, audio, files };
 }
 async function start(runtime: typeof import('../../src/offline/runtime')) {
   stop = runtime.startDownloads();
   await vi.waitFor(() => expect(runtime.downloadsReady()).toBe(true));
 }
+
+const routerModel = 'fish-audio/s2-pro';
+const routerFree = routerModel + ':free';
+const speaker = 'b'.repeat(32);
+const routerVoice = (model: string, id = speaker): OfflineVoice => ({
+  provider: 'openrouter', voice: openRouterVoiceId(model, id), label: 'Sarah',
+});
+const freeSarah = routerVoice(routerFree);
+const paidSarah = routerVoice(routerModel);
+const routerSettings = selectVoice({ ...settings(), enabledProviders: ['fish', 'speechify', 'openrouter'] }, 'openrouter', freeSarah.voice);
+const paidSettings = selectVoice(routerSettings, 'openrouter', paidSarah.voice);
+
+it('isolates OpenRouter flights and cached Clips by pair, regardless of the configured Model or Voice sources (#899)', async () => {
+  const { runtime } = await fixture(routerSettings);
+  const edited = { ...routerSettings, openrouter: { ...routerSettings.openrouter, model: routerModel,
+    sources: { [routerFree]: { includeOfficial: false, includeManual: false, voices: '' } } } };
+  const read = (current: AppSettings) => runtime.offlineProvider('book', current)
+    .synthesize('Same words.', { ...options, voice: current.voice });
+  const [free, same, other] = await Promise.all([read(routerSettings), read(edited), read(paidSettings)]);
+  expect(same).toBe(free);
+  expect(free.note).toBe(freeSarah.voice);
+  expect(other.note).toBe(paidSarah.voice);
+  expect(await read(edited)).toBe(free);
+  expect(mock.synthesize).toHaveBeenCalledTimes(2);
+});
+
+it('keeps OpenRouter Consent separate from Fish Audio and retires a pending Download on a switch away and back (#899)', async () => {
+  const { runtime } = await fixture(routerSettings);
+  await start(runtime);
+  const answer = Promise.withResolvers<boolean>();
+  const ask = vi.fn<() => Promise<boolean>>().mockResolvedValueOnce(false).mockReturnValueOnce(answer.promise);
+  (await import('../../src/app/consent')).configureConsent({ kept: key => key === 'provider:fish', keep: () => {}, ask });
+  const provider = runtime.offlineProvider('book', routerSettings);
+  await expect(provider.ensureConsent!('One.', { voice: freeSarah.voice })).rejects.toMatchObject({ kind: 'declined' });
+  expect(ask).toHaveBeenCalledWith(expect.objectContaining({ key: 'provider:openrouter', name: 'OpenRouter', withKey: true }));
+  const pending = runtime.startDownload('book', freeSarah, ['a']);
+  await vi.waitFor(() => expect(ask).toHaveBeenCalledTimes(2));
+  runtime.configureDownloads(paidSettings);
+  runtime.configureDownloads(routerSettings);
+  answer.resolve(true);
+  expect(await pending).toBe(false);
+  expect(runtime.downloadTasks('book')).toEqual([]);
+  expect(mock.synthesize).not.toHaveBeenCalled();
+});
+
+it.each(['other Model', 'away and back'])('persists a launch-time OpenRouter pause, %s (#899)', async scenario => {
+  const { runtime, catalog, repository } = await fixture(scenario === 'other Model' ? paidSettings : routerSettings);
+  await catalog.saveTasks([
+    { id: 'old', document: 'book', voice: freeSarah, chapters: ['a'], state: 'downloading', error: null, failed: [] },
+    { id: 'blocked', document: 'other', voice: freeSarah, chapters: ['a'], state: 'blocked', error: 'No credit', failed: [] },
+  ]);
+  const gate = Promise.withResolvers<void>();
+  const load = vi.spyOn(repository, 'tasks').mockImplementationOnce(async () => { await gate.promise; return (await catalog.readTasks())!; });
+  const ready = start(runtime);
+  await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
+  if (scenario === 'away and back') {
+    runtime.configureDownloads(paidSettings);
+    runtime.configureDownloads(routerSettings);
+  }
+  gate.resolve();
+  await ready;
+  expect(runtime.downloadTasks('book')[0].state).toBe('paused');
+  expect(runtime.downloadTasks('other')[0].state).toBe('paused');
+  expect((await catalog.readTasks())?.[0]).toMatchObject({ state: 'paused', voice: freeSarah });
+  expect(mock.synthesize).not.toHaveBeenCalled();
+});
+
+it('continues an active Fish Audio Download when every Voice source is turned off (#899)', async () => {
+  const { runtime } = await fixture();
+  const reply = Promise.withResolvers<SynthesisResult>();
+  mock.synthesize.mockReturnValueOnce(reply.promise);
+  await start(runtime);
+  await runtime.startDownload('book', voice, ['a']);
+  await vi.waitFor(() => expect(mock.synthesize).toHaveBeenCalledOnce());
+  const current = settings();
+  runtime.configureDownloads({ ...current, fish: { ...current.fish, includeOfficial: false, includeManual: false, includeOwn: false, voices: '' } });
+  reply.resolve(clip(FREE));
+  await vi.waitFor(() => expect(runtime.downloadTasks('book')[0].state).toBe('done'));
+  expect(mock.synthesize.mock.calls).toEqual([[FREE, 'One.'], [FREE, 'Two.']]);
+});
+
+it('pauses only Downloads for the previous OpenRouter Model, keeps a late Clip and resumes explicitly after restart (#899)', async () => {
+  const { runtime, repository, catalog } = await fixture(routerSettings);
+  const late = Promise.withResolvers<SynthesisResult>();
+  mock.synthesize.mockReturnValueOnce(late.promise);
+  await start(runtime);
+  expect(await runtime.startDownload('book', freeSarah, ['a'])).toBe(true);
+  await vi.waitFor(() => expect(mock.synthesize).toHaveBeenCalledWith(freeSarah.voice, 'One.'));
+  const old = runtime.downloadTasks('book')[0];
+  const second = routerVoice(routerFree, 'a'.repeat(32));
+  runtime.configureDownloads(selectVoice(routerSettings, 'openrouter', second.voice));
+  expect(old.state).toBe('downloading');
+  await runtime.enqueue('other', second, ['a']);
+  await runtime.enqueue('other', voice, ['a']);
+  const edited: AppSettings = {
+    ...routerSettings, provider: 'fish', voice: voice.voice,
+    fish: { ...routerSettings.fish, includeOfficial: false, includeManual: false, voices: '' },
+    openrouter: { ...routerSettings.openrouter, model: routerModel,
+      sources: { [routerFree]: { includeOfficial: false, includeManual: false, voices: '' } } },
+  };
+  runtime.configureDownloads(edited);
+  expect(old.state).toBe('downloading');
+  expect(runtime.downloadTasks('other').map(t => t.state)).toEqual(['queued', 'queued']);
+  expect(await runtime.startDownload('book', paidSarah, ['a'])).toBe(false);
+  runtime.configureDownloads(selectSavedVoice(edited, 'openrouter', paidSarah.voice));
+  expect(runtime.downloadTasks('other').map(t => t.state)).toEqual(['paused', 'queued']);
+  runtime.toggleTask(old);
+  runtime.toggleChapter(old, 'a');
+  expect(old.state).toBe('paused');
+  const timestamps = [{ charStart: 0, charEnd: 3, start: 0.1, end: 0.46 }];
+  late.resolve({ ...clip(freeSarah.voice), timestamps });
+  await vi.waitFor(() => expect(runtime.downloadTasks('other')[1].state).toBe('done'));
+  expect((await repository.readClip('book', freeSarah, 'One.')).clip?.timestamps).toEqual(timestamps);
+  expect((await repository.readClip('book', paidSarah, 'One.')).clip).toBeNull();
+  expect(await runtime.startDownload('book', paidSarah, ['a'])).toBe(true);
+  await vi.waitFor(() => expect(runtime.downloadTasks('book')[1].state).toBe('done'));
+  runtime.configureDownloads(routerSettings);
+  await vi.waitFor(async () => expect((await catalog.readTasks())?.[0].state).toBe('paused'));
+  expect(mock.synthesize.mock.calls.filter(([id]) => id === freeSarah.voice)).toHaveLength(1);
+
+  stop();
+  vi.resetModules();
+  mock.synthesize.mockClear();
+  const restarted = await import('../../src/offline/runtime');
+  const offline = { ...routerSettings, enabledProviders: [] };
+  restarted.configureDownloads(offline);
+  const ask = vi.fn(async () => false);
+  (await import('../../src/app/consent')).configureConsent({ kept: () => false, keep: () => {}, ask });
+  await start(restarted);
+  await restarted.requestInventory('book', freeSarah);
+  expect(restarted.savedVoices('book')).toEqual(expect.arrayContaining([freeSarah, paidSarah]));
+  for (const v of [freeSarah, paidSarah]) {
+    expect(restarted.hasSavedVoice('book', 'openrouter', v.voice)).toBe(true);
+    restarted.requestProgress('book', v);
+    const provider = restarted.offlineProvider('book', selectSavedVoice(offline, 'openrouter', v.voice));
+    expect(provider.capabilities.wordTimestamps).toBe(true);
+    await provider.ensureConsent!('One.', { voice: v.voice });
+    const saved = await provider.synthesize('One.', { ...options, voice: v.voice });
+    expect(saved.note).toBe(v.voice);
+    expect(saved.timestamps).toEqual(v === freeSarah ? timestamps : undefined);
+  }
+  await vi.waitFor(() => {
+    expect(restarted.chapterProgress('book', freeSarah).get('a')).toMatchObject({ complete: false, count: 1 });
+    expect(restarted.chapterProgress('book', paidSarah).get('a')).toMatchObject({ complete: true, count: 2 });
+  });
+  expect(await restarted.startDownload('book', freeSarah, ['a'])).toBe(false);
+  expect(ask).not.toHaveBeenCalled();
+  const restored = restarted.downloadTasks('book')[0];
+  restarted.configureDownloads(edited);
+  expect(restored.state).toBe('paused');
+  expect(mock.synthesize).not.toHaveBeenCalled();
+  (await import('../../src/app/consent')).configureConsent({ kept: () => true, keep: () => {}, ask });
+  restarted.toggleTask(restored);
+  await vi.waitFor(() => expect(restored.state).toBe('done'));
+  expect(mock.synthesize).toHaveBeenCalledExactlyOnceWith(freeSarah.voice, 'Two.');
+  await restarted.removeOtherVoiceDownloads('book', paidSarah);
+  expect(await repository.savedVoices('book')).toEqual([paidSarah]);
+  expect(restarted.downloadTasks('other')[0].state).toBe('paused');
+});
 
 it('keeps a switch-away-and-back paused even before saved tasks have loaded', async () => {
   const { runtime, catalog } = await fixture();
@@ -439,7 +600,6 @@ it.each([true, false])('keeps both saved catalogues distinct when official OpenA
   const selected: AppSettings = { ...settings(), provider: 'compatible', voice: old.voice, enabledProviders: ['compatible'],
     compatible: moved ? { baseURL: 'https://api.openai.com', model: 'tts-1', migratedOpenAI: true }
       : { baseURL: 'https://tts.example', model: 'tts-1' } };
-  const { selectSavedVoice } = await import('../../src/app/settings');
   const { configureConsent } = await import('../../src/app/consent');
   const ask = vi.fn(async () => true);
   configureConsent({ kept: () => false, keep: () => {}, ask });
