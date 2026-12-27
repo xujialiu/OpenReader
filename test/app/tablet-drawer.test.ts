@@ -11,6 +11,7 @@ import { LookupDrawer } from '../../src/app/lookup-drawer';
 import { useLookup, type LookupHandle } from '../../src/app/use-lookup';
 import type { SavedHighlight } from '../../src/core/document/saved-highlight';
 import { SavedHighlights } from '../../src/app/saved-highlights';
+import * as store from '../../src/app/saved-highlight-store';
 import { readHighlights, saveHighlight, saveHighlightNote } from '../../src/app/saved-highlight-store';
 import { ContentsSheet } from '../../src/app/contents-sheet';
 import { contentsOf, EMPTY_CONTENTS } from '../../src/core/document/contents';
@@ -262,7 +263,12 @@ async function mountHighlights(document: string, listOpen = false) {
       renderLookup: tab => createElement(LookupDrawer, { ...tab, lookup, service: 'youdao', onService: vi.fn() }) });
   }
   await act(async () => { mounted = create(createElement(Reader, { listOpen })); });
+  const openList = () => act(async () => view().update(createElement(Reader, { listOpen: true })));
   const closeList = () => act(async () => view().update(createElement(Reader, { listOpen: false })));
+  const selectNew = () => act(async () => {
+    select({ type: SELECTION_MESSAGE, session: 1, text: 'soil', multipleWords: false, selecting: false,
+      location: { section: 0, cfi: 'next', text: 'soil', block: 1, offset: 0, endBlock: 1, inside: null, top: 40, bottom: 60 } });
+  });
   const selectMark = (id: number, direct = false) => act(async () => {
     const passage = readHighlights(document).find(mark => mark.id === id)!;
     select({ type: SELECTION_MESSAGE, session: 1, text: passage.text, multipleWords: passage.text.includes(' '), selecting: false,
@@ -271,7 +277,7 @@ async function mountHighlights(document: string, listOpen = false) {
   const press = (label: string) => act(async () => {
     view().root.findByProps({ accessibilityLabel: label }).props.onPress();
   });
-  return { bridge, publish, closeList, selectMark, press };
+  return { bridge, publish, openList, closeList, selectMark, selectNew, press };
 }
 
 it('returns to the same Highlight after an interrupted Edit note (#553)', async () => {
@@ -336,6 +342,75 @@ it.each([true, false])('preserves the open Note when Undo expires during editing
   expect(publish.mock.calls.length).toBeGreaterThan(reports);
   await report();
   expect(readHighlights(document).map(mark => mark.note)).toEqual(['First note\n\nRevised second']);
+});
+
+it.each([true, false])('edits the complete joined Note despite a failed list refresh (direct=%s) (#800)', async direct => {
+  const document = 'join-refresh-' + direct;
+  const whole = { section: 0, cfi: 'whole', text: 'white cloud', block: 1, offset: 0, endBlock: 1 };
+  const part = { ...whole, cfi: 'part', text: 'cloud', offset: 6 };
+  const inner = saveHighlight(document, part, 'One', 'one');
+  const outer = saveHighlight(document, whole, 'One', 'one');
+  saveHighlightNote(document, inner, 'Keep', 100);
+  saveHighlightNote(document, outer, 'Outer', 200);
+  const { publish, selectMark, press } = await mountHighlights(document);
+  const [members, receive] = publish.mock.lastCall!;
+  const fault = vi.spyOn(store, 'readHighlights').mockImplementationOnce(() => { throw new Error('disk I/O error'); });
+  try {
+    await act(async () => receive!([{ passage: whole, members: [...members] }]));
+  } finally { fault.mockRestore(); }
+  expect(readHighlights(document).map(row => row.note)).toEqual(['Outer\n\nKeep']);
+  await selectMark(outer, direct);
+  if (!direct) await press('Edit note');
+  const field = view().root.findByProps({ accessibilityLabel: 'Note text' });
+  await act(async () => field.props.onChangeText(field.props.defaultValue + '!'));
+  await press('Done');
+  expect(readHighlights(document).map(row => row.note)).toEqual(['Outer\n\nKeep!']);
+  expect(publish.mock.lastCall![0].map(mark => mark.id)).toEqual([outer]);
+});
+
+it.each(['Highlights', 'save'])('recovers a failed first read on the next %s (#822)', async action => {
+  const document = 'read-recovery-' + action;
+  const mark = { section: 0, cfi: 'first', text: 'cloud', block: 0, offset: 0, endBlock: 0 };
+  const id = saveHighlight(document, mark, 'One', '1');
+  saveHighlightNote(document, id, 'Thought', 1);
+  const fault = vi.spyOn(store, 'readHighlights').mockImplementationOnce(() => { throw new Error('disk I/O error'); });
+  try {
+    const { publish, openList, press, selectNew } = await mountHighlights(document);
+    expect(app.alert).toHaveBeenLastCalledWith('Could not read highlights', expect.stringContaining('disk I/O error'));
+    if (action === 'save') {
+      await selectNew();
+      await press('pink');
+      expect(publish.mock.lastCall![0]).toMatchObject([{ id, hasNote: true }, { text: 'soil', colour: 'pink' }]);
+    } else {
+      await openList();
+      expect(publish.mock.lastCall![0]).toMatchObject([{ id, hasNote: true }]);
+      expect(view().root.findAllByProps({ accessibilityLabel: 'cloud, has note' })).toHaveLength(1);
+    }
+  } finally { fault.mockRestore(); }
+});
+
+it.each(['read', 'write'])('only keeps Done open when the Note write fails (%s refusal, #822)', async failure => {
+  const document = 'done-' + failure;
+  const mark = { section: 0, cfi: 'first', text: 'cloud', block: 0, offset: 0, endBlock: 0 };
+  const id = saveHighlight(document, mark, 'One', '1');
+  saveHighlightNote(document, id, 'Earlier', 100);
+  const { selectMark, press } = await mountHighlights(document);
+  await selectMark(id, true);
+  const editor = view().root.findAll(node => String(node.type) === 'BottomSheet').at(-1)!;
+  const field = view().root.findByProps({ accessibilityLabel: 'Note text' });
+  await act(async () => field.props.onChangeText('Updated'));
+  const refuse = () => { throw new Error('disk I/O error'); };
+  const fault = failure === 'read' ? vi.spyOn(store, 'readHighlights').mockImplementationOnce(refuse)
+    : vi.spyOn(store, 'saveHighlightNote').mockImplementationOnce(refuse);
+  try { await press('Done'); } finally { fault.mockRestore(); }
+  if (failure === 'write') {
+    expect(readHighlights(document)[0].note).toBe('Earlier');
+    expect(editor.props.isPresented).toBe(true);
+    expect(view().root.findByProps({ accessibilityLabel: 'Note text' })).toBe(field);
+    await press('Done');
+  }
+  expect(readHighlights(document)[0]).toMatchObject({ note: 'Updated', noteCreatedAt: 100 });
+  expect(editor.props.isPresented).toBe(false);
 });
 
 async function drawer(extra = {}) {

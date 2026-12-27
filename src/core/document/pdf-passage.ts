@@ -65,14 +65,14 @@ export function selectionText(source: PdfSource, ranges: readonly PdfRange[], or
   return parts ? parts.map(part => part.text).join('').trim() : '';
 }
 
-function excerpt(source: PdfSource, ranges: readonly PdfRange[], mode: 'original' | 'printed' | 'legacy') {
+function excerpt(source: PdfSource, ranges: readonly PdfRange[], mode: 'original' | 'printed' | 'legacy' | 'aligned') {
   const parts: { text: string; inserted?: boolean }[] = [];
   for (const [i, { page, start, end }] of ranges.entries()) {
     const sheet = source.pages[page];
     if (!sheet) return null;
     // Some PDFs supply a blank for a printed ligature. The verified
     // replacement has the same length, but Share still sees PDFKit's text.
-    const text = mode === 'printed' ? sheet.text : sheet.originalText ?? sheet.text;
+    const text = mode === 'printed' || mode === 'aligned' ? sheet.text : sheet.originalText ?? sheet.text;
     if (!text || start < 0 || start >= end || end > text.length) return null;
     if (i) parts.push({ text: '\n' });
     function slice(from: number, to: number) {
@@ -107,9 +107,14 @@ function excerpt(source: PdfSource, ranges: readonly PdfRange[], mode: 'original
 export function matchesSelection(source: PdfSource, ranges: readonly PdfRange[], text: string) {
   if (!text || text.trim() !== text) return false;
   if (selectionText(source, ranges) === text || selectionText(source, ranges, true) === text) return true;
+  const aligned = ranges.some(r => source.pages[r.page]?.originalText);
+  const expanded = ranges.some(r => source.pages[r.page]?.expansions?.length);
+  // After #696 and before #737, a selection could include repaired blanks
+  // and still contain the original private glyphs, even across pages (#811).
+  if (aligned && expanded && matchesEarlier(excerpt(source, ranges, 'aligned'), text)) return true;
   if (!ranges.some(r => source.pages[r.page]?.insertions?.length)) return false;
   if (matchesEarlier(excerpt(source, ranges, 'legacy'), text)) return true;
-  return ranges.some(r => source.pages[r.page]?.originalText || source.pages[r.page]?.expansions) && matchesEarlier(excerpt(source, ranges, 'printed'), text);
+  return (aligned || expanded) && matchesEarlier(excerpt(source, ranges, 'printed'), text);
 }
 
 // An earlier extractor can have recovered only some of the gaps and
