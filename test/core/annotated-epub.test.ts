@@ -250,3 +250,16 @@ it.each(['p,1', 'part/1', 'part/1,2%'])('verifies the full ID %s before sharing 
   expect(span.textContent).toBe('hope');
   await expect(sharedChapter(body, { cfi: cfi.replace(id, 'wrong/1') })).rejects.toThrow(/located/);
 });
+
+it.each(['2.0', '3.0'])('shares a Note with page breaks as valid EPUB %s chapter XML (#808)', async version => {
+  const note = 'One\fTwo\u000bThree\u001fFour\ufffeFive\uffff\t\r\n✍🏽 <&>';
+  const saved = { ...mark, note };
+  const chunks: Uint8Array[] = [];
+  await writeAnnotatedEpub(archive(book(version)), [saved], chunk => chunks.push(chunk));
+  const xml = strFromU8(unzipSync(Buffer.concat(chunks))['OPS/c.xhtml']);
+  expect(xml).not.toMatch(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/u);
+  const doc = new DOMParser().parseFromString(xml, 'application/xhtml+xml');
+  const writing = doc.getElementById('openreader-note-1')!.getElementsByTagName('p')[0];
+  expect(writing.textContent).toBe('One\ufffdTwo\ufffdThree\ufffdFour\ufffdFive\ufffd\t\r\n✍🏽 <&>');
+  expect(saved.note).toBe(note);
+});

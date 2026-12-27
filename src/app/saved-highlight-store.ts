@@ -61,7 +61,8 @@ export function colourHighlight(document: string, id: number, colour: HighlightC
 }
 
 export function saveHighlightNote(document: string, id: number, text: string, createdAt: number): void {
-  const note = text.trim() ? text : null;
+  // expo-sqlite binds TEXT as a C string. A pasted NUL would truncate the Note.
+  const note = text.trim() ? text.replaceAll('\0', '\ufffd') : null;
   const result = db().runSync(`UPDATE highlight SET note = ?,
     noteCreatedAt = CASE WHEN ? IS NULL THEN NULL ELSE COALESCE(noteCreatedAt, ?) END
     WHERE document = ? AND id = ?`, note, note, createdAt, document, id);

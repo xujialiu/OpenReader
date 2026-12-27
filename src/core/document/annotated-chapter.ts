@@ -207,7 +207,9 @@ export function annotateChapter(source: string, marks: SavedHighlight[], fragmen
     aside.appendChild(back);
     const writing = element('p');
     writing.setAttribute('style', 'white-space:pre-wrap');
-    writing.textContent = mark.note!;
+    // XML 1.0 forbids these characters even as numeric references. Match
+    // the reading copy's replacement rule, leaving the stored Note intact.
+    writing.textContent = mark.note!.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]/gu, '\ufffd');
     aside.appendChild(writing);
     note.parent.insertBefore(aside, note.before);
   }
