@@ -586,6 +586,27 @@ describe('createSpeechifyProvider', () => {
       expect(fetchImpl.mock.calls.map((_, at) => call(fetchImpl, at).body.input)).toEqual(['D1', 'R1', 'R2', 'D2', 'D3']);
     });
 
+    it('a cancelled Voice listing immediately releases a waiting Download slot (#798)', async () => {
+      const queue = new RequestQueue();
+      const first = deferred<Response>();
+      const fetch = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValueOnce(reply([]));
+      const download = provider(fetch, { atOnce: 2, download: true }, { queue });
+      const one = download.synthesize('One', GEORGE);
+      const abort = new AbortController();
+      const listing = provider(fetch, {}, { queue }).listVoices({ signal: abort.signal });
+      const two = download.synthesize('Two', GEORGE);
+      expect(fetch).toHaveBeenCalledOnce();
+      abort.abort();
+      const outcome = await Promise.race([listing.catch(error => error), new Promise(resolve => setImmediate(() => resolve('pending')))]);
+      const started = fetch.mock.calls.length;
+      first.resolve(reply([]));
+      await Promise.all([one, two]);
+      expect(outcome).toMatchObject({ retriable: false, message: /aborted/ });
+      expect(started).toBe(2);
+      expect(call(fetch, 1).body.input).toBe('Two');
+      expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
     it('drops a request whose signal was aborted while it waited, unsent, and goes on with the next', async () => {
       const first = deferred<Response>();
       const fetchImpl = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValueOnce(reply([]));

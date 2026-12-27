@@ -101,12 +101,23 @@ export class RequestQueue {
 
   run<T>(task: () => Promise<T>, signal?: AbortSignal, width = 1, download = false): Promise<T> {
     return new Promise<T>((resolve, reject) => {
+      const cancelled = () => reject(new SynthesisError('unknown', 'aborted while waiting for the queue'));
+      if (signal?.aborted) return cancelled();
       const start = () => {
-        if (signal?.aborted) { reject(new SynthesisError('unknown', 'aborted while waiting for the queue')); return; }
+        signal?.removeEventListener('abort', onAbort);
+        if (signal?.aborted) return cancelled();
         this.out++;
         (async () => task())().then(resolve, reject).finally(() => { this.out--; this.next(); });
       };
       const entry = { width: Math.max(1, Math.floor(width) || 1), download, start };
+      const onAbort = () => {
+        const index = this.waiting.indexOf(entry);
+        if (index < 0) return;
+        this.waiting.splice(index, 1);
+        cancelled();
+        this.next(); // A wider Download behind this entry may already have a free slot.
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
       const firstDownload = download ? -1 : this.waiting.findIndex((waiting) => waiting.download);
       if (firstDownload < 0) this.waiting.push(entry);
       else this.waiting.splice(firstDownload, 0, entry);
