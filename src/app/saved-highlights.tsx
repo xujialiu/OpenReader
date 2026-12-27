@@ -12,7 +12,7 @@ import { HighlightExcerpt } from './highlight-excerpt';
 import { Icon } from './icon';
 import type { HighlightTab } from './lookup-drawer';
 import { SelectionButton } from './selection-button';
-import { colourHighlight, joinHighlights, readHighlights, removeHighlights, restoreHighlight, saveHighlightNote } from './saved-highlight-store';
+import { colourHighlight, joinHighlights, orderHighlights, readHighlights, removeHighlights, restoreHighlight, saveHighlightNote } from './saved-highlight-store';
 import { TEXT } from './text-styles';
 import type { LookupHandle } from './use-lookup';
 import { useRowSweep } from './use-sweep';
@@ -277,7 +277,11 @@ export function SavedHighlights({ document, pdf, lookup, bridge, contents, ancho
     return true;
   };
   const undo = removed ? <Action label="Undo remove" onPress={() => {
-    if (change(() => restoreHighlight(document, removed))) setRemoved(null);
+    change(() => restoreHighlight(document, removed), () => {
+      // The insert committed this exact row, even if the next read fails.
+      setMarks(current => orderHighlights([...current, removed], pdf));
+      setRemoved(null);
+    });
   }} /> : null;
   const selectedColour = marks.find((mark) => mark.id === palette)?.colour;
   const colourPicker = palette !== null ? <View style={styles.overlay}>

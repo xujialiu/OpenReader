@@ -29,7 +29,11 @@ function db(): SQLiteDatabase {
 }
 
 export function readHighlights(document: string, pdf?: PdfSource): SavedHighlight[] {
-  const rows = db().getAllSync<SavedHighlight>('SELECT * FROM highlight WHERE document = ? ORDER BY section, block, offset, id', document);
+  return orderHighlights(db().getAllSync<SavedHighlight>('SELECT * FROM highlight WHERE document = ?', document), pdf);
+}
+
+export function orderHighlights(rows: SavedHighlight[], pdf?: PdfSource): SavedHighlight[] {
+  rows.sort((a, b) => a.section - b.section || a.block - b.block || a.offset - b.offset || a.id - b.id);
   if (rows.length < 2 || !rows[0].cfi.startsWith('pdf-selection:')) return rows;
   // Older PDF marks used speech Block numbers. All versions have a
   // physical page, even while waiting for the current column order (#705).
