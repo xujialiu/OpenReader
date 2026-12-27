@@ -31,7 +31,7 @@ const world = vi.hoisted(() => ({
   visiblePlace: { sectionIndex: 0, block: 0 } as ReadingSpineItem,
   sample: (receive: (place: ReadingSpineItem) => void) => receive(world.visiblePlace),
   shared: false,
-  player: null as null | { onPlay(): void; onPause(): void; onContents(): void; onVoices(): void },
+  player: null as null | { shown: boolean; onPlay(): void; onPause(): void; onContents(): void; onVoices(): void },
 }));
 
 vi.mock('react-native', () => ({
@@ -181,6 +181,18 @@ const comeBack = async () => {
 };
 
 describe('a Drawer of the Reader, open when the Reader is left (#214)', () => {
+  it('tells the Player when its speed controls are parked and shown again (#841)', async () => {
+    const tree = await playing();
+    try {
+      expect(world.player!.shown).toBe(true);
+      await leave();
+      expect(held()?.playing).toBe(true);
+      expect(world.player!.shown).toBe(false);
+      await comeBack();
+      expect(world.player!.shown).toBe(true);
+    } finally { await act(async () => tree.unmount()); }
+  });
+
   it('while the Reading plays, Contents is closed as the page is parked, and stays closed on coming back', async () => {
     const tree = await playing();
     await act(async () => { world.player!.onContents(); });

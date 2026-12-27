@@ -1076,6 +1076,7 @@ function ReadingPage({
         if (status.playing || status.buffering) reading.returnToReading();
       }} /> : null}
       {!hidePlayer ? <Player
+        shown={shown}
         phoneLandscape={!!landscapeEdge}
         settings={settings}
         playing={status.playing || awaitingSync}

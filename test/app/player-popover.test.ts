@@ -103,6 +103,60 @@ describe('the speed trigger keeps its full reserved touch area (#348)', () => {
   });
 });
 
+describe('a held playback speed control (#841)', () => {
+  it.each(['dismiss', 'resize', 'park'] as const)('ends the hold on %s before a delayed release', async exit => {
+    vi.useFakeTimers();
+    const onRate = vi.fn();
+    const p = await player({ playing: true, settings: { ...DEFAULT_SETTINGS, rate: 1.5 }, onRate });
+    try {
+      await p.toggle();
+      const faster = () => p.root().findByProps({ accessibilityLabel: 'Faster' }).props;
+      await act(async () => faster().onPressIn());
+      expect(onRate).toHaveBeenCalledExactlyOnceWith(1.55);
+      await p.update({}, { settings: { ...DEFAULT_SETTINGS, rate: 1.55 } });
+      if (exit === 'dismiss') await p.dismiss();
+      else if (exit === 'resize') await p.update({ height: 800 });
+      else await p.update({}, { shown: false });
+      expect.soft(p.open()).toBe(false);
+      onRate.mockClear();
+      await act(async () => { vi.advanceTimersByTime(1000); });
+      expect(onRate).not.toHaveBeenCalled();
+      if (exit === 'park') await p.update({}, { shown: true });
+      expect(p.open()).toBe(false);
+      await p.toggle();
+      await act(async () => { vi.advanceTimersByTime(1000); });
+      expect(onRate).not.toHaveBeenCalled();
+      await act(async () => { faster().onPressIn(); faster().onPressOut(); });
+      expect(onRate).toHaveBeenCalledExactlyOnceWith(1.60);
+    } finally {
+      await p.unmount();
+      vi.useRealTimers();
+    }
+  });
+
+  it('repeats while held, then stops on release or dismissal during repeat', async () => {
+    vi.useFakeTimers();
+    const onRate = vi.fn();
+    const p = await player({ settings: { ...DEFAULT_SETTINGS, rate: 1.5 }, onRate });
+    try {
+      await p.toggle();
+      const slower = () => p.root().findByProps({ accessibilityLabel: 'Slower' }).props;
+      for (const end of ['release', 'dismiss']) {
+        onRate.mockClear();
+        await act(async () => { slower().onPressIn(); vi.advanceTimersByTime(470); });
+        expect(onRate).toHaveBeenCalledTimes(2);
+        if (end === 'release') await act(async () => slower().onPressOut());
+        else await p.dismiss();
+        await act(async () => { vi.advanceTimersByTime(1000); });
+        expect(onRate).toHaveBeenCalledTimes(2);
+      }
+    } finally {
+      await p.unmount();
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe('player speed popover geometry (#124)', () => {
   it.each([[0, 84], [84, 0], [20, 44]])('opens toward the Player interior with left=%s right=%s (#346)', async (left, right) => {
     Object.assign(insets, { left, right });

@@ -53,7 +53,7 @@
 
 import { Group, Host, Popover, RNHostView } from '@expo/ui/swift-ui';
 import { frame } from '@expo/ui/swift-ui/modifiers';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { type LayoutChangeEvent, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -105,6 +105,8 @@ const HOLD_COARSE_STEPS = 3;
 
 export interface PlayerProps {
   settings: AppSettings;
+  /** A playing Reading can stay mounted behind the Library. */
+  shown?: boolean;
   playing: boolean;
   buffering?: boolean;
   phoneLandscape?: boolean;
@@ -209,6 +211,7 @@ function voiceLine(settings: AppSettings, inUse: { label: string; locale: string
 
 export function Player({
   settings,
+  shown = true,
   playing,
   buffering = false,
   phoneLandscape = false,
@@ -252,7 +255,7 @@ export function Player({
   // Close before children commit against a moved popover anchor, not in an
   // effect after that commit. Remembering the dimensions also keeps it closed
   // when the owner returns to the previous text size or width (#124).
-  if (speedGeometry !== geometry) {
+  if (speedGeometry !== geometry || (speedOpen && (!shown || (collapsed && !notes.length)))) {
     setSpeedGeometry(geometry);
     setSpeedOpen(false);
   }
@@ -552,7 +555,7 @@ function SpeedBubble({ rate, onRate, open, onOpen, width, height, landscapeWidth
                 content-sized. A fixed RN width would overflow its native host. */}
             <RNHostView matchContents={beside ? { vertical: true } : true}>
               <View style={[styles.bubble, { width: beside ? '100%' : bubbleWidth }]} accessibilityLabel="Playback speed">
-                <Speed rate={rate} onRate={onRate} />
+                <Speed open={open} rate={rate} onRate={onRate} />
               </View>
             </RNHostView>
           </Group>
@@ -581,7 +584,7 @@ function SpeedBubble({ rate, onRate, open, onOpen, width, height, landscapeWidth
  * are both given, and no sum of 0.05s ever reaches the screen (`rate.ts` is the
  * argument, and it is not a small one).
  */
-function Speed({ rate, onRate }: { rate: number; onRate(next: number): void }) {
+function Speed({ open, rate, onRate }: { open: boolean; rate: number; onRate(next: number): void }) {
   /** The live rate for the repeat below, which fires from a timer and cannot read a prop. */
   const rateRef = useRef(rate);
   useEffect(() => {
@@ -598,12 +601,15 @@ function Speed({ rate, onRate }: { rate: number; onRate(next: number): void }) {
     repeat.current = null;
   }, []);
 
-  // A finger held when the player closes, or when the screen goes away, would
-  // otherwise leave an interval changing the reading speed of nothing.
-  useEffect(() => release, [release]);
+  // Popover.Content stays mounted on dismissal. End the hold as soon as
+  // the control closes, even if Pressable has not sent onPressOut (#841).
+  useLayoutEffect(() => {
+    if (open) return release;
+  }, [open, release]);
 
   const hold = useCallback(
     (direction: 1 | -1) => {
+      if (!open) return;
       release();
       onRate(stepRate(rateRef.current, direction));
       delay.current = setTimeout(() => {
@@ -619,7 +625,7 @@ function Speed({ rate, onRate }: { rate: number; onRate(next: number): void }) {
         }, HOLD_INTERVAL_MS);
       }, HOLD_DELAY_MS);
     },
-    [onRate, release],
+    [open, onRate, release],
   );
 
   const shown = snapRate(rate);
