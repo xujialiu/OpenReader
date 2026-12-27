@@ -278,6 +278,8 @@ export function createAzureProvider(cfg: AzureConfig, deps: AzureDeps): TTSProvi
     // Speakable text that comes back silent is a fault, not a pause: ADR 0027's
     // missing audio stops the reading where a skip would lose words unheard.
     if (!spoken.audio.length) throw new SynthesisError('unknown', `Azure returned no audio for “${text.slice(0, 60)}”.`);
+    // Message boundaries may split a sample. Only the complete turn must be frame-aligned.
+    if (spoken.audio.length % 2) throw new SynthesisError('decode-failed', 'Azure returned an incomplete PCM audio frame.');
     const pcm = { audio: 'pcm' as const, samples: spoken.audio, sampleRate: AZURE_SAMPLE_RATE };
     const { words } = spoken;
     if (!words.length) return { ...pcm, note: `${voice}: no word boundaries${after}` };

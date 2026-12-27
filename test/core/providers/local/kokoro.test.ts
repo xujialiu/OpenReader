@@ -39,6 +39,10 @@ describe('kokoroAdapter', () => {
     expect(kokoroAdapter.capabilities.wordTimestamps).toBe(true);
   });
 
+  it('handles a null Voice list like a reply without a voices field (#796)', async () => {
+    await expect(provider(async () => Response.json(null)).listVoices()).resolves.toEqual([]);
+  });
+
   it('lists voices from the voices endpoint with derived locales', async () => {
     const fetchImpl = vi.fn(async () => Response.json({ voices: ['af_bella', 'zf_xiaobei'] }));
     const voices = await provider(fetchImpl).listVoices();
@@ -113,6 +117,26 @@ describe('kokoroAdapter', () => {
     // No speed: the clip is made at the voice's Natural Pace and the playback layer stretches it (ADR 0009)
     expect(JSON.parse(init.body)).not.toHaveProperty('speed');
     expect(result).toMatchObject({ audio: 'pcm', samples: Uint8Array.from([1, 2, 3, 4]), sampleRate: 24_000 });
+  });
+
+  it('keeps the audio without a backwards Word Timing (#782)', async () => {
+    const fetch = vi.fn(async () => Response.json({
+      audio: AUDIO_B64, timestamps: [{ word: 'Test', start_time: 0.5, end_time: 0.3 }],
+    }));
+    const clip = await provider(fetch).synthesize('Test', opts);
+    expect(clip).toMatchObject({ audio: 'pcm', samples: Uint8Array.of(1, 2, 3, 4) });
+    expect(clip.timestamps).toBeUndefined();
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it('keeps a valid negative start among unusable Word Timings (#782)', async () => {
+    const fetch = async () => new Response(`{"audio":"${AUDIO_B64}","timestamps":[
+      {"word":"One","start_time":-0.05,"end_time":0.2},
+      {"word":"two","start_time":0.5,"end_time":0.3},
+      {"word":"three","start_time":0.6,"end_time":1e400}
+    ]}`);
+    const clip = await provider(fetch).synthesize('One two three', opts);
+    expect(clip.timestamps).toEqual([{ start: -0.05, end: 0.2, charStart: 0, charEnd: 3 }]);
   });
 
   it('aligns returned word timings onto source character offsets', async () => {
@@ -289,10 +313,10 @@ describe('kokoroAdapter', () => {
     });
   });
 
-  it('falls back to plain endpoint when captioned response has no audio field', async () => {
+  it.each([null, { timestamps: [] }])('falls back when the captioned response %j has no audio field (#793)', async body => {
     const fetchImpl = vi
       .fn()
-      .mockResolvedValueOnce(Response.json({ timestamps: [] }))
+      .mockResolvedValueOnce(Response.json(body))
       .mockResolvedValueOnce(pcmResponse(7, 0));
 
     const result = await provider(fetchImpl).synthesize('Hello', opts);
@@ -380,8 +404,8 @@ describe('checkWordTimestamps', () => {
     expect(result.detail).toMatch(/OpenAI Compatible/);
   });
 
-  it('says so when the endpoint answers without word timestamps', async () => {
-    const result = await provider(vi.fn(async () => Response.json({ audio: AUDIO_B64, timestamps: [] }))).checkWordTimestamps!('af_bella');
+  it.each([null, { audio: AUDIO_B64, timestamps: [] }])('reports a reply without word timestamps %j (#793)', async body => {
+    const result = await provider(async () => Response.json(body)).checkWordTimestamps!('af_bella');
     expect(result.ok).toBe(false);
     expect(result.detail).toMatch(/without word timestamps/);
   });

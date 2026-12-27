@@ -38,6 +38,7 @@ function toTimedWords(raw: CaptionedResponse['timestamps']): TimedWord[] {
     if (typeof t?.word !== 'string' || typeof t.start_time !== 'number' || typeof t.end_time !== 'number') {
       continue;
     }
+    if (!Number.isFinite(t.start_time) || !Number.isFinite(t.end_time) || t.end_time < t.start_time) continue;
     words.push({ text: t.word, start: t.start_time, end: t.end_time });
   }
   return words;
@@ -136,7 +137,7 @@ function createKokoroProvider(rawBaseURL: string, deps: LocalEngineDeps): TTSPro
     }
 
     if (captioned.ok) {
-      let body: CaptionedResponse;
+      let body: CaptionedResponse | null;
       try {
         body = await responseJSON(captioned, 'Kokoro speech', o.signal);
       } catch (e) {
@@ -144,7 +145,7 @@ function createKokoroProvider(rawBaseURL: string, deps: LocalEngineDeps): TTSPro
         throw new SynthesisError('decode-failed', `Kokoro captioned response is not valid JSON: ${e}`);
       }
       // An empty string is no audio either: the plain route is asked, and refuses a reply with none (#235).
-      if (typeof body.audio === 'string' && body.audio.trim()) {
+      if (typeof body?.audio === 'string' && body.audio.trim()) {
         // The audio arrives inside JSON, so there is no Content-Type to read:
         // readClip has only the bytes to go on, and reports `encoded` if a
         // server ignored `response_format` and sent a container anyway.
@@ -191,7 +192,7 @@ function createKokoroProvider(rawBaseURL: string, deps: LocalEngineDeps): TTSPro
       if (!response.ok) {
         throw statusError('Kokoro voices', response.status);
       }
-      let body: { voices?: unknown };
+      let body: { voices?: unknown } | null;
       try {
         body = await responseJSON(response, 'Kokoro voices', options?.signal);
       } catch (e) {
@@ -200,7 +201,7 @@ function createKokoroProvider(rawBaseURL: string, deps: LocalEngineDeps): TTSPro
       }
       // Older servers list plain ids; current Kokoro-FastAPI lists
       // `{ id, name }` objects. Accept both, or the list comes back empty.
-      const entries = Array.isArray(body.voices) ? body.voices : [];
+      const entries = Array.isArray(body?.voices) ? body.voices : [];
       const voices: VoiceInfo[] = [];
       for (const entry of entries) {
         const id = typeof entry === 'string' ? entry : (entry as { id?: unknown })?.id;
@@ -240,14 +241,14 @@ function createKokoroProvider(rawBaseURL: string, deps: LocalEngineDeps): TTSPro
       if (!captioned.ok) {
         return { ok: false, detail: `/dev/captioned_speech returned ${captioned.status} — ${notKokoro}` };
       }
-      let body: CaptionedResponse;
+      let body: CaptionedResponse | null;
       try {
         body = await responseJSON(captioned, 'Kokoro speech');
       } catch (error) {
         if (error instanceof SynthesisError) throw error;
         return { ok: false, detail: `the reply to /dev/captioned_speech is not captioned JSON — ${notKokoro}` };
       }
-      return toTimedWords(body.timestamps).length
+      return toTimedWords(body?.timestamps).length
         ? { ok: true }
         : { ok: false, detail: 'the server answered /dev/captioned_speech without word timestamps' };
     },

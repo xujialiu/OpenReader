@@ -90,6 +90,29 @@ describe('the numbers', () => {
 });
 
 describe('a request that is not a GET, after a quiet spell', () => {
+  it.each(['init', 'Request'])('cancels only the waiting caller with a signal in %s (#802)', async source => {
+    const net = network();
+    const time = clock();
+    const warm = createWarmConnections({ fetch: net.fetch, now: time.now });
+    await warm.fetch(`${FISH}/model`);
+    time.pass(QUIET_MS);
+    net.hold();
+    const controller = new AbortController();
+    const init = { method: 'POST', signal: controller.signal };
+    const first = source === 'init' ? warm.fetch(TTS, init) : warm.fetch(new Request(TTS, init));
+    const live = warm.fetch(TTS, SYNTHESIS);
+    const outcome = first.then(() => 'sent', () => 'cancelled');
+    controller.abort();
+    const early = await Promise.race([outcome, settle().then(() => 'pending')]);
+    expect(net.sent[1].init?.signal?.aborted).toBe(false);
+    net.sent[1].answer();
+    await settle();
+    for (const request of net.sent.slice(2)) request.answer();
+    await live;
+    expect(early).toBe('cancelled');
+    expect(net.lines()).toEqual([`GET ${FISH}/model`, `GET ${FISH}/`, `POST ${TTS}`]);
+  });
+
   it('is preceded by exactly one GET to the origin root, carrying none of its headers', async () => {
     const net = network();
     const time = clock();

@@ -101,12 +101,23 @@ export class RequestQueue {
 
   run<T>(task: () => Promise<T>, signal?: AbortSignal, width = 1, download = false): Promise<T> {
     return new Promise<T>((resolve, reject) => {
+      const cancelled = () => reject(new SynthesisError('unknown', 'aborted while waiting for the queue'));
+      if (signal?.aborted) return cancelled();
       const start = () => {
-        if (signal?.aborted) { reject(new SynthesisError('unknown', 'aborted while waiting for the queue')); return; }
+        signal?.removeEventListener('abort', onAbort);
+        if (signal?.aborted) return cancelled();
         this.out++;
         (async () => task())().then(resolve, reject).finally(() => { this.out--; this.next(); });
       };
       const entry = { width: Math.max(1, Math.floor(width) || 1), download, start };
+      const onAbort = () => {
+        const index = this.waiting.indexOf(entry);
+        if (index < 0) return;
+        this.waiting.splice(index, 1);
+        cancelled();
+        this.next(); // A wider Download behind this entry may already have a free slot.
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
       const firstDownload = download ? -1 : this.waiting.findIndex((waiting) => waiting.download);
       if (firstDownload < 0) this.waiting.push(entry);
       else this.waiting.splice(firstDownload, 0, entry);
@@ -135,7 +146,7 @@ export type SpeechifyVoice = { id?: unknown; display_name?: unknown; gender?: un
  */
 export function speechifyVoices(list: readonly SpeechifyVoice[]): VoiceInfo[] {
   const entries = list.flatMap((voice) => {
-    const id = str(voice.id);
+    const id = str(voice?.id);
     if (!id) return [];
     const gender = str(voice.gender);
     return [{ id, locale: str(voice.locale) || MULTILINGUAL, name: str(voice.display_name) || id, gender: gender === 'male' || gender === 'female' ? gender : '' }];
@@ -305,7 +316,7 @@ export function createSpeechifyProvider(cfg: SpeechifyConfig, deps: SpeechifyDep
    * The note says what happened; the Debug Log shows each try as its own
    * request line.
    */
-  function exchange(path: string, init: RequestInit, what: string, signal?: AbortSignal): Promise<{ response: Response; note: string }> {
+  function exchange<T>(path: string, init: RequestInit, what: string, signal?: AbortSignal): Promise<{ reply: T; note: string }> {
     return queue.run(async () => {
       let waits = 0;
       const retried: number[] = [];
@@ -314,7 +325,8 @@ export function createSpeechifyProvider(cfg: SpeechifyConfig, deps: SpeechifyDep
         const response = await request(path, init, what);
         if (response.ok) {
           const waited = waits ? ` after ${waits} rate-limit wait${waits === 1 ? '' : 's'}` : '';
-          return { response, note: `${serverErrorNote(retried)}${waited}` };
+          // Headers alone do not finish a transfer. Hold the shared slot until the body settles.
+          return { reply: await readReply<T>(response, what, signal), note: `${serverErrorNote(retried)}${waited}` };
         }
         const body = await responseErrorText(response, what, signal);
         if (response.status === 429 && waits < RATE_LIMIT_RETRIES && !isQuota(429, speechifyReason(body))) {
@@ -359,8 +371,7 @@ export function createSpeechifyProvider(cfg: SpeechifyConfig, deps: SpeechifyDep
 
   async function synthesizeOnce(body: Record<string, unknown>, what: string, signal?: AbortSignal): Promise<{ reply: SpeechReply; note: string }> {
     const init: RequestInit = { method: 'POST', headers: { ...headers(), 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal };
-    const { response, note } = await exchange('/v1/audio/speech', init, what, signal);
-    return { reply: await readReply<SpeechReply>(response, what, signal), note };
+    return exchange<SpeechReply>('/v1/audio/speech', init, what, signal);
   }
 
   /** A word can only belong to the request that timed it, even if another piece contains the same word. */
@@ -413,9 +424,9 @@ export function createSpeechifyProvider(cfg: SpeechifyConfig, deps: SpeechifyDep
     let notes = '';
     for (const piece of pieces) {
       const { reply, note } = await synthesizeOnce({ input: piece.text, ...base }, what, signal);
+      const bytes = audioBytes(reply, what);
       const format = str(reply.audio_format);
       if (format !== 'pcm') throw new SynthesisError('unknown', `${what}: asked for PCM for a piece of a long utterance, got ${format || 'no format'}`);
-      const bytes = audioBytes(reply, what);
       chunks.push(bytes);
       timestamps.push(...pieceTimings(reply, piece, seconds));
       seconds += pcmSeconds(bytes.length, PCM_SAMPLE_RATE);
@@ -442,8 +453,9 @@ export function createSpeechifyProvider(cfg: SpeechifyConfig, deps: SpeechifyDep
       let cursor = '';
       for (let pages = 0; pages < MAX_PAGES; pages++) {
         const path = `/v1/voices?limit=${PAGE_SIZE}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
-        const { response } = await exchange(path, { headers: headers(), signal: options?.signal }, what, options?.signal);
-        const reply = await readReply<{ voices?: unknown; has_more?: unknown; next_cursor?: unknown }>(response, what, options?.signal);
+        const { reply } = await exchange<{ voices?: unknown; has_more?: unknown; next_cursor?: unknown }>(
+          path, { headers: headers(), signal: options?.signal }, what, options?.signal,
+        );
         const list = reply?.voices;
         if (!Array.isArray(list)) throw new SynthesisError('unknown', `${what}: the reply was not a voice list`);
         raw.push(...(list as SpeechifyVoice[]));

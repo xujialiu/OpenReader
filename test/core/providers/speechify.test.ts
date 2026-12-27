@@ -188,6 +188,11 @@ describe('createSpeechifyProvider', () => {
   });
 
   describe('listVoices', () => {
+    it('keeps Voices next to a null row (#796)', async () => {
+      const p = provider(async () => page([null, voice('george', 'en-US')]));
+      await expect(p.listVoices()).resolves.toEqual([{ id: 'en-US/george', label: 'George (male)', locale: 'en-US' }]);
+    });
+
     it('lists every page with the key, following the cursor until has_more is false', async () => {
       const fetchImpl = vi
         .fn()
@@ -493,6 +498,32 @@ describe('createSpeechifyProvider', () => {
       expect(call(fetchImpl, 1).body.input).toBe('Two');
     });
 
+    it.each(['speech', 'Voice list'])('holds the shared slot through the %s body read (#790)', async route => {
+      const queue = new RequestQueue();
+      const body = deferred<string>();
+      const first = new Response();
+      const read = vi.spyOn(first, 'text').mockReturnValue(body.promise);
+      const fetch = vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce(reply([]));
+      const abort = new AbortController();
+      const firstProvider = provider(fetch, {}, { queue });
+      const pending = route === 'speech'
+        ? firstProvider.synthesize('One', { ...GEORGE, signal: abort.signal })
+        : firstProvider.listVoices({ signal: abort.signal });
+      const next = provider(fetch, {}, { queue }).synthesize('Two', GEORGE);
+      await new Promise(resolve => setImmediate(resolve));
+      expect(read).toHaveBeenCalledOnce();
+      expect(fetch).toHaveBeenCalledOnce();
+      if (route === 'speech') {
+        body.resolve(await reply([]).text());
+        await pending;
+      } else {
+        abort.abort();
+        await expect(pending).rejects.toMatchObject({ retriable: false, message: /aborted/ });
+      }
+      await next;
+      expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
     it('shares the queue between instances, since a provider is built per call', async () => {
       const queue = new RequestQueue();
       const first = deferred<Response>();
@@ -555,6 +586,27 @@ describe('createSpeechifyProvider', () => {
       expect(fetchImpl.mock.calls.map((_, at) => call(fetchImpl, at).body.input)).toEqual(['D1', 'R1', 'R2', 'D2', 'D3']);
     });
 
+    it('a cancelled Voice listing immediately releases a waiting Download slot (#798)', async () => {
+      const queue = new RequestQueue();
+      const first = deferred<Response>();
+      const fetch = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValueOnce(reply([]));
+      const download = provider(fetch, { atOnce: 2, download: true }, { queue });
+      const one = download.synthesize('One', GEORGE);
+      const abort = new AbortController();
+      const listing = provider(fetch, {}, { queue }).listVoices({ signal: abort.signal });
+      const two = download.synthesize('Two', GEORGE);
+      expect(fetch).toHaveBeenCalledOnce();
+      abort.abort();
+      const outcome = await Promise.race([listing.catch(error => error), new Promise(resolve => setImmediate(() => resolve('pending')))]);
+      const started = fetch.mock.calls.length;
+      first.resolve(reply([]));
+      await Promise.all([one, two]);
+      expect(outcome).toMatchObject({ retriable: false, message: /aborted/ });
+      expect(started).toBe(2);
+      expect(call(fetch, 1).body.input).toBe('Two');
+      expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
     it('drops a request whose signal was aborted while it waited, unsent, and goes on with the next', async () => {
       const first = deferred<Response>();
       const fetchImpl = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValueOnce(reply([]));
@@ -588,6 +640,14 @@ describe('createSpeechifyProvider', () => {
         name: 'SynthesisError', retriable: false, message: expect.stringMatching(/no audio|incomplete PCM/i),
       });
       expect(fetch).toHaveBeenCalledTimes(requests);
+    });
+
+    it('reports no audio when a later piece is null (#793)', async () => {
+      const fetch = vi.fn().mockResolvedValueOnce(reply([])).mockResolvedValueOnce(Response.json(null));
+      await expect(provider(fetch).synthesize('a'.repeat(MAX_INPUT_CHARS + 1), GEORGE)).rejects.toMatchObject({
+        name: 'SynthesisError', retriable: false, message: expect.stringContaining('no audio'),
+      });
+      expect(fetch).toHaveBeenCalledTimes(2);
     });
 
     it('accepts complete PCM frames and odd-length encoded bytes (#515)', async () => {
