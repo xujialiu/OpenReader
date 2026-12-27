@@ -154,8 +154,29 @@ export function createWarmConnections(deps: WarmConnectionsDeps): WarmConnection
   }
 
   const warmFetch: WarmConnections['fetch'] = async (input, init, send = deps.fetch) => {
+    const signal = init?.signal ?? (typeof input === 'object' && 'signal' in input ? input.signal : undefined);
+    const cancelled = () => signal?.reason ?? new Error('Request aborted');
+    if (signal?.aborted) throw cancelled();
     const origin = originOf(input);
-    if (origin !== null && methodOf(input, init) !== 'GET' && quiet(origin, QUIET_MS)) await warmUp(origin, 'warm-up');
+    if (origin !== null && methodOf(input, init) !== 'GET' && quiet(origin, QUIET_MS)) {
+      // Only the caller leaves the wait. The shared GET has its own signal and deadline.
+      const flight = warmUp(origin, 'warm-up');
+      if (!signal) await flight;
+      else {
+        if (signal.aborted) throw cancelled();
+        let onAbort!: () => void;
+        const aborted = new Promise<never>((_, reject) => {
+          onAbort = () => reject(cancelled());
+          signal.addEventListener('abort', onAbort, { once: true });
+        });
+        try {
+          await Promise.race([flight, aborted]);
+        } finally {
+          signal.removeEventListener('abort', onAbort);
+        }
+        if (signal.aborted) throw cancelled();
+      }
+    }
     try {
       return await send(input, init);
     } finally {
