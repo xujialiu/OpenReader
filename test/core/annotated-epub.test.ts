@@ -182,3 +182,19 @@ it('keeps Note links out of a readable EPUB Contents list and returns to each pa
     expect(links[i].getElementsByTagName('span')[0].textContent).toBe(marks[i].text);
   }
 });
+
+it.each([
+  ['<svg xmlns="http://www.w3.org/2000/svg"><text>B</text></svg>', 'B'],
+  ['<svg xmlns="http://www.w3.org/2000/svg"><style>.r{fill:red}</style><rect class="r" width="5" height="5"/></svg>', '.r{fill:red}'],
+  ['<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>B</mi></math>', 'B'],
+])('keeps the graphic intact when sharing a passage across %s (#592)', async (graphic, content) => {
+  const body = '<p>A</p>' + graphic + '<p>C</p>';
+  const selection = { cfi: 'epubcfi(/6/2[c]!/4,/2/1:0,/6/1:1)', text: 'A\nC', rangeText: 'A' + content + 'C', note: writing };
+  const doc = await sharedChapter(body, selection);
+  expect(Array.from(doc.getElementsByTagName('span'), span => span.textContent)).toEqual(['A', 'C']);
+  expect(doc.getElementsByTagName('p')[0].nextSibling?.toString()).toBe(graphic);
+  const ref = doc.getElementById('openreader-ref-1')!;
+  expect(ref.previousSibling?.textContent).toBe('C');
+  expect(doc.getElementById(ref.getAttribute('href')!.slice(1))!.getElementsByTagName('p')[0].textContent).toBe(writing);
+  await expect(sharedChapter(body, { ...selection, rangeText: 'AC' })).rejects.toThrow(/located/);
+});

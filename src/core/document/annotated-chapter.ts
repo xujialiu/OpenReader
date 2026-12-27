@@ -164,6 +164,9 @@ export function annotateChapter(source: string, marks: SavedHighlight[], fragmen
       const end = i === last ? to.offset : node.length;
       if (end <= start) continue;
       parts.push(node.data.slice(start, end).replace(/\r\n?/g, '\n'));
+      // SVG and MathML text belongs to the verified Range, but an XHTML
+      // span inside a label, formula or stylesheet can break the graphic.
+      if (node.parentElement?.namespaceURI !== body.namespaceURI) continue;
       const list = slices.get(node) ?? [];
       list.push({ start, end, mark });
       slices.set(node, list);
