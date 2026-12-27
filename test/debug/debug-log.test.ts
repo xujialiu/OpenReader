@@ -169,6 +169,12 @@ describe('a Debug Log line', () => {
     expect(cutAddress('https://dav.example.com?to=a@b')).toBe('https://dav.example.com');
   });
 
+  it('redacts a known value crossing the address length limit (#834)', () => {
+    forbidCredential('fixture', 'synthetic-crossing-value');
+    const address = 'https://example.invalid/'.padEnd(TEXT_CHARS - 12, 'a') + 'synthetic-crossing-value';
+    expect(cutAddress(address)).not.toContain('synthetic');
+  });
+
   it('goes to the system log at once, without the stamp, one call per line', () => {
     const disk = folder();
     const systemLog = vi.fn();

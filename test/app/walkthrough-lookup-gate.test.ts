@@ -413,6 +413,8 @@ it.each(['formal', 'free'] as const)('the actual %s role ignores all gate comman
   const original = vi.fn<typeof fetch>(async () => definition()); globalThis.fetch = original;
   vi.stubGlobal('__DEV__', true);
   await mount(variant);
+  harness.hlog('playing=true app=active note="synthetic status"');
+  expect(console.log).not.toHaveBeenCalled();
   for (const action of ['hold', 'state', 'release', 'restore']) await command(action, { service: 'free-dictionary' });
   harness.breakFetch('api.dictionaryapi.dev', 1); harness.watchFetch('api.dictionaryapi.dev'); harness.unbreakFetch();
   expect(disk.opened).toEqual([]); expect(readStatus()).toBeNull();
@@ -603,4 +605,37 @@ it.each([undefined, null] as const)('preserves original Response identity, read 
   parent.abort();
   expect(original.mock.calls[0]![1]?.signal?.aborted).toBe(true);
   expect((await body).name).toBe('AbortError'); expect(json).toHaveBeenCalledTimes(1);
+});
+
+it('keeps credentials out of HX console, file and system output for both fetch controls (#834)', async () => {
+  const original = vi.fn<typeof fetch>(async () => definition());
+  globalThis.fetch = original;
+  await mount();
+  const { forbidCredential } = await import('../../src/debug/credentials');
+  const { createDebugLog, setDebugLogWriter, flushDebugLog } = await import('../../src/debug/debug-log');
+  const system: string[] = [], file: string[] = [];
+  setDebugLogWriter(createDebugLog({
+    files: { list: () => [], size: () => 0, append: (_name, text) => void file.push(text), remove() {} },
+    now: Date.now, systemLog: line => void system.push(line),
+  }));
+  try {
+    const secret = 'synthetic-crossing-value';
+    forbidCredential('fixture', secret);
+    harness.hlog(`diagnostic ${secret}`);
+    const url = 'https://user:private-pw@server.invalid/path?key=private-query#private-fragment';
+    const init = { method: 'POST', body: 'ordinary '.padEnd(389, ' ') + secret };
+    harness.watchFetch('server.invalid');
+    await fetch(url, init);
+    expect(original).toHaveBeenCalledWith(url, init);
+    harness.breakFetch('server.invalid', 1);
+    await expect(fetch(url)).rejects.toThrow('network connection was lost');
+    flushDebugLog();
+    for (const lines of [vi.mocked(console.log).mock.calls.flat(), system, file]) {
+      const out = lines.join('\n');
+      expect(out).not.toMatch(/private-|synthetic/);
+      expect(out).toContain('diagnostic [credential]');
+      expect(out).toContain('fetch POST https://server.invalid/path ordinary');
+      expect(out).toContain('fetch refused (1) https://server.invalid/path');
+    }
+  } finally { setDebugLogWriter(null); }
 });

@@ -144,7 +144,7 @@ export function formatLogMessage(message: string, ...fields: LogField[]): string
  */
 export function cutAddress(url: string): string {
   const found = /^([a-z][a-z0-9+.-]*:\/\/)(?:[^/?#]*@)?([^/?#]*)([^?#]*)/i.exec(url.trim());
-  return shorten(found ? `${found[1]}${found[2]}${found[3]}` : '(not a URL)', TEXT_CHARS);
+  return found ? shorten(withoutCredentials(`${found[1]}${found[2]}${found[3]}`), TEXT_CHARS) : '(not a URL)';
 }
 
 /** A Document Id's first eight hex digits, enough to tell the owner's documents apart in a line. */

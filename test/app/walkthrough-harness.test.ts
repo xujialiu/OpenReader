@@ -200,3 +200,17 @@ it('writes the app’s state right after playing= in the status line', async () 
     'playing=true app=background utterance=467 known=468 section=33 rendered=33/253 level=word seeking=false resume=null note=null',
   );
 });
+
+it('filters complete credentials before shortening the two status fields (#834)', async () => {
+  vi.resetModules();
+  vi.doMock('../../src/debug/mode', () => ({ DEBUG_MODE: true }));
+  const { statusLine } = await import('../../src/app/walkthrough-harness');
+  const { forbidCredential } = await import('../../src/debug/credentials');
+  forbidCredential('fixture', 'synthetic-crossing-value');
+  const line = statusLine({
+    playing: false, utterance: 2, known: 10, section: 1, rendered: null, level: 'word', seeking: false,
+    resume: 'a'.repeat(48) + 'synthetic-crossing-value', note: 'b'.repeat(488) + 'synthetic-crossing-value',
+  }, 'active');
+  expect(line).not.toContain('synthetic');
+  expect(line.match(/\[credential\]/g)).toHaveLength(2);
+});

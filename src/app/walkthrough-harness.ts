@@ -11,7 +11,8 @@
 import { useEffect, useRef } from 'react';
 import { File, Paths } from 'expo-file-system';
 
-import { debugLog } from '../debug/debug-log';
+import { withoutCredentials } from '../debug/credentials';
+import { cutAddress, debugLog } from '../debug/debug-log';
 import { DEBUG_MODE } from '../debug/mode';
 import { PROBE_MESSAGE } from '../renderer/messages';
 
@@ -21,7 +22,8 @@ import { LookupResponseGate, type LookupGateAction, type LookupGateStatus } from
 export type HarnessCommand = Record<string, unknown>;
 
 export function hlog(line: string): void {
-  console.log(`HX ${line}`);
+  if (!DEBUG_MODE) return;
+  console.log(`HX ${withoutCredentials(line)}`);
   debugLog('hx', line);
 }
 
@@ -39,8 +41,8 @@ export function statusLine(
   return (
     `playing=${status.playing} app=${app} utterance=${status.utterance} known=${status.known} ` +
     `section=${status.section} rendered=${status.rendered?.index ?? null}/${status.rendered?.spine ?? null} ` +
-    `level=${status.level} seeking=${status.seeking} resume=${status.resume ? JSON.stringify(status.resume.slice(0, 60)) : null} ` +
-    `note=${status.note ? JSON.stringify(status.note.slice(0, 500)) : null}`
+    `level=${status.level} seeking=${status.seeking} resume=${status.resume ? JSON.stringify(withoutCredentials(status.resume).slice(0, 60)) : null} ` +
+    `note=${status.note ? JSON.stringify(withoutCredentials(status.note).slice(0, 500)) : null}`
   );
 }
 
@@ -174,7 +176,7 @@ export function breakFetch(host: string, from: number): void {
     if (url.includes(host)) {
       seen += 1;
       if (seen >= from) {
-        hlog(`fetch refused (${seen}) ${url}`);
+        hlog(`fetch refused (${seen}) ${cutAddress(url)}`);
         return Promise.reject(
           new TypeError(
             'fetch failed: UnexpectedException: The network connection was lost. (at ExpoModulesCore/Promise.swift:56)',
@@ -204,7 +206,10 @@ export function watchFetch(host: string): void {
   if (lookupGate?.snapshot().installed) { hlog('fetch hook refused: lookup gate installed'); return; }
   globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : (input as Request).url;
-    if (url.includes(host)) hlog(`fetch ${init?.method ?? 'GET'} ${url}${typeof init?.body === 'string' ? ` ${init.body.slice(0, 400)}` : ''}`);
+    if (url.includes(host)) {
+      const body = typeof init?.body === 'string' ? ` ${withoutCredentials(init.body).slice(0, 400)}` : '';
+      hlog(`fetch ${init?.method ?? 'GET'} ${cutAddress(url)}${body}`);
+    }
     return realFetch(input as RequestInfo, init);
   }) as typeof fetch;
   hlog(`fetch watched for ${host}`);
