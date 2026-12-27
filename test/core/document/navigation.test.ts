@@ -1,4 +1,6 @@
 import { expect, it } from 'vitest';
+import { downloadedRows } from '../../../src/app/download-rows';
+import { contentsOf } from '../../../src/core/document/contents';
 import { readDocumentNavigation } from '../../../src/core/document/navigation';
 import { navigationPlan, withPreparedSection, fullyPrepared, descendants } from '../../../src/offline/model';
 import { bytesAsArchive, readZipDirectory } from '../../../src/core/document/zip';
@@ -39,12 +41,83 @@ it('reads nested EPUB3 names and fragments without inflating or reading chapter 
   expect(fullyPrepared(prepared)).toBe(false);
   expect(fullyPrepared(withPreparedSection(prepared, 1, []))).toBe(true);
 });
+it.each([
+  ['../text/', 'one.xhtml#first'],
+  ['../text/.', 'one.xhtml#first'],
+  ['../text/parts/..', 'one.xhtml#first'],
+  ['../text/index.xhtml', 'one.xhtml#first'],
+  ['../text/one.xhtml', '#first'],
+])('resolves a Download chapter against the EPUB 3 base %s and link %s (#613)', (base, href) => {
+  const nav = `<html xmlns:epub="http://www.idpf.org/2007/ops"><head><base target="_self"/><base href="${base}"/><base href="ignored/"/></head>
+    <body><nav epub:type="toc"><ol><li><a href="${href}">One</a></li></ol></nav></body></html>`;
+  const plan = navigationPlan(readDocumentNavigation(bytesAsArchive(fixture(nav))));
+  expect(plan.chapters.find(c => c.id === 'nav.0')).toMatchObject({ title: 'One', section: 0, fragment: 'first' });
+});
+
+it.each([['../text/', 1], ['https://example.org/', null], ['../../../', null], ['bad%/', null]])(
+  'does not substitute a namesake next to the navigation document for base %s (#613)', (base, section) => {
+    const bytes = zip([
+      { name: 'META-INF/container.xml', data: utf8(container) },
+      { name: 'OPS/package.opf', data: utf8(`<package><manifest><item id="nav" href="nav/n.xhtml" properties="nav"/>
+        <item id="one" href="nav/a.xhtml"/><item id="two" href="text/a.xhtml"/>
+        </manifest><spine><itemref idref="one"/><itemref idref="two"/></spine></package>`) },
+      { name: 'OPS/nav/n.xhtml', data: utf8(`<html xmlns:epub="http://www.idpf.org/2007/ops"><head><base href="${base}"/></head>
+        <body><nav epub:type="toc"><ol><li><a href="a.xhtml">Two</a></li></ol></nav></body></html>`) },
+    ]);
+    const result = readDocumentNavigation(bytesAsArchive(bytes));
+    expect(result.chapters[0]).toMatchObject({ title: 'Two', section });
+    expect(result.sections).toHaveLength(2);
+  });
+
+it('resolves padded manifest, navigation and base hrefs without changing ZIP names (#621)', () => {
+  const bytes = zip([
+    { name: 'META-INF/container.xml', data: utf8(container) },
+    { name: 'OPS/package.opf', data: utf8(`<package><manifest>
+      <item id="nav" href=" nav.xhtml " properties="nav"/>
+      <item id="one" href=" text/a%20b.xhtml "/>
+      </manifest><spine><itemref idref="one"/></spine></package>`) },
+    { name: 'OPS/nav.xhtml', data: utf8(`<html xmlns:epub="http://www.idpf.org/2007/ops">
+      <head><base href=" text/ "/></head><body><nav epub:type="toc"><ol>
+      <li><a href=" a%20b.xhtml ">One</a></li>
+      <li><a href=" https://example.org/a.xhtml ">Remote</a></li></ol></nav></body></html>`) },
+  ]);
+  const { chapters, sections } = readDocumentNavigation(bytesAsArchive(bytes));
+  expect(sections[0]?.path).toBe('OPS/text/a b.xhtml');
+  expect(chapters.map(c => c.section)).toEqual([0, null]);
+});
+
+it('ignores surrounding URL whitespace without trimming escaped fragment spaces (#621)', () => {
+  const nav = '<html xmlns:epub="http://www.idpf.org/2007/ops"><nav epub:type="toc"><ol>' +
+    '<li><a href=" \n ../text/one.xhtml#start ">First</a></li>' +
+    '<li><a href="../text/two.xhtml#end%20 ">Second</a></li></ol></nav></html>';
+  const { chapters } = readDocumentNavigation(bytesAsArchive(fixture(nav)));
+  expect(chapters.map(c => [c.section, c.fragment])).toEqual([[0, 'start'], [1, 'end ']]);
+});
+
 it('reads EPUB2 NCX navigation in its own directory, including a standard external DOCTYPE without fetching it', () => {
   const bytes = fixture('<!DOCTYPE ncx PUBLIC "-//NISO//DTD ncx 2005-1//EN" "http://www.daisy.org/z3986/2005/ncx-2005-1.dtd"><ncx><navMap><navPoint><navLabel><text>Chapter One</text></navLabel><content src="../text/one.xhtml"/></navPoint></navMap></ncx>', true);
   const result = readDocumentNavigation(bytesAsArchive(bytes));
   expect(result.chapters[0]).toMatchObject({ id: 'nav.0', title: 'Chapter One', section: 0, fragment: '' });
   expect(navigationPlan(result).chapters.map((c) => c.id)).toEqual(['nav.0', 'section-1']);
 });
+it.each(['one', 'alias'])('matches the first occurrence when the spine repeats %s (#823)', repeat => {
+  const bytes = zip([
+    { name: 'META-INF/container.xml', data: utf8(container) },
+    { name: 'OPS/package.opf', data: utf8(`<package><manifest>
+      <item id="nav" href="nav.xhtml" properties="nav"/><item id="one" href="a.xhtml"/>
+      <item id="two" href="b.xhtml"/><item id="alias" href="%61.xhtml"/></manifest>
+      <spine><itemref idref="one"/><itemref idref="two"/><itemref idref="${repeat}"/></spine></package>`) },
+    { name: 'OPS/nav.xhtml', data: utf8('<html xmlns:epub="http://www.idpf.org/2007/ops"><nav epub:type="toc"><ol><li><a href="a.xhtml">A</a></li></ol></nav></html>') },
+  ]);
+  const navigation = readDocumentNavigation(bytesAsArchive(bytes));
+  const { chapters } = navigationPlan(navigation);
+  const { rows } = contentsOf([{ id: 'a', href: '/a.xhtml', label: 'A' }], navigation.sections.map(s => s!.href));
+  const checked = (id: string) => downloadedRows(rows, chapters, new Map([[id, { id, count: 1, complete: true }]]));
+  expect(checked('nav.0')).toEqual(new Set([0]));
+  expect(checked('section-2')).toEqual(new Set());
+  expect(chapters.map(c => [c.id, c.section])).toEqual([['nav.0', 0], ['section-1', 1], ['section-2', 2]]);
+});
+
 it('offers a thousands-of-chapters catalogue without inspecting its body files', () => {
   const count = 2200;
   const items = Array.from({ length: count }, (_, i) => `<item id="c${i}" href="c${i}.xhtml"/>`).join('');
@@ -82,12 +155,40 @@ it('gives a link that climbs out of the archive no file, and loses no other entr
   // The plan still has every file to offer.
   expect(navigationPlan(navigation).chapters.map((c) => c.id)).toEqual(['nav.0', 'nav.1', 'section-1']);
 });
+it.each(['text%2ftwo.xhtml', 'text%2Ftwo.xhtml', 'text/two.xhtml/', 'text/two.xhtml/.', 'text/two.xhtml/extra/%2e.'])(
+  'keeps a non-file link %s from claiming a chapter (#831)', href => {
+    const plan = navigationPlan(readDocumentNavigation(withSecondLink(href)));
+    expect(plan.chapters.map(c => [c.id, c.section])).toEqual([['nav.0', 0], ['nav.1', null], ['section-1', 1]]);
+  });
+
+it('separates an escaped slash from a directory and a literal percent sequence in the spine (#831)', () => {
+  const bytes = zip([
+    { name: 'META-INF/container.xml', data: utf8(container) },
+    { name: 'OPS/package.opf', data: utf8(`<package><manifest>
+      <item id="nav" href="nav.xhtml" properties="nav"/>
+      <item id="bad" href="sub%2Fa.xhtml"/><item id="directory" href="sub/a.xhtml/"/>
+      <item id="one" href="sub/a.xhtml"/><item id="two" href="sub%252Fa.xhtml"/></manifest>
+      <spine><itemref idref="bad"/><itemref idref="directory"/><itemref idref="one"/><itemref idref="two"/></spine></package>`) },
+    { name: 'OPS/nav.xhtml', data: utf8(`<html xmlns:epub="http://www.idpf.org/2007/ops"><nav epub:type="toc"><ol>
+      <li><a href="sub/a.xhtml">One</a></li><li><a href="sub%252Fa.xhtml">Two</a></li>
+      </ol></nav></html>`) },
+    { name: 'OPS/sub/a.xhtml', data: utf8('One') },
+    { name: 'OPS/sub%2Fa.xhtml', data: utf8('Two') },
+  ]);
+  const plan = navigationPlan(readDocumentNavigation(bytesAsArchive(bytes)));
+  expect(plan.chapters.map(c => [c.title, c.section])).toEqual([['One', 2], ['Two', 3]]);
+});
+
 it('gives a path with a stray % no file either (#201)', () => {
   const navigation = readDocumentNavigation(withSecondLink('text/tw%o.xhtml'));
   expect(navigation.chapters.map((c) => [c.title, c.section])).toEqual([['One', 0], ['Two', null]]);
 });
 
-it.each(['', '<item id="bad"/>'])('keeps spine indices across an itemref with no file (#234): %j', (badItem) => {
+it.each([
+  '', '<item id="bad"/>', '<item id="bad" href="  "/>', '<item id="bad" href="#fragment"/>',
+  '<item id="bad" href="bad%.xhtml"/>', '<item id="bad" href="../../outside.xhtml"/>',
+  '<item id="bad" href="https://example.org/bad.xhtml"/>',
+])('keeps spine indices across an itemref with no file (#234): %j', (badItem) => {
   const pack = OPF.replace('</manifest>', badItem + '</manifest>')
     .replace('<itemref idref="two"/>', '<itemref idref="bad"/><itemref idref="two"/>');
   const bytes = zip([
@@ -97,10 +198,19 @@ it.each(['', '<item id="bad"/>'])('keeps spine indices across an itemref with no
   ]);
   const plan = navigationPlan(readDocumentNavigation(bytesAsArchive(bytes)));
   expect(plan.chapters.map(c => [c.id, c.section])).toEqual([['section-0', 0], ['nav.0', 2]]);
+  expect(plan.sections?.[1]).toBeNull();
   expect(plan.sections?.[2]?.href).toBe('text/two.xhtml');
   const first = withPreparedSection(plan, 0, []);
   expect(fullyPrepared(first)).toBe(false);
   expect(fullyPrepared(withPreparedSection(first, 2, []))).toBe(true);
+});
+
+it('still refuses a spine with no usable local references (#234)', () => {
+  const bytes = zip([
+    { name: 'META-INF/container.xml', data: utf8(container) },
+    { name: 'OPS/package.opf', data: utf8('<package><manifest><item id="a" href="bad%.xhtml"/></manifest><spine><itemref idref="a"/></spine></package>') },
+  ]);
+  expect(() => readDocumentNavigation(bytesAsArchive(bytes))).toThrow('no content file');
 });
 
 it.each(['Q&A', 'One&nbsp;Two'])('offers the readable spine when EPUB 3 Contents has an invalid XML title %j (#284)', (title) => {
@@ -126,6 +236,15 @@ it('includes image alternatives in Download chapter names without reading the im
   expect(plan.chapters.map(c => [c.title, c.section, c.parent])).toEqual([
     ['Volume One', null, null], ['Chapter 1', 0, 'nav.0'], ['Chapter 2 & more', 1, 'nav.0'],
   ]);
+});
+
+it('separates words across line breaks in Download chapter titles (#616)', () => {
+  const nav = '<html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>' +
+    '<li><a href="../text/one.xhtml">The <span>red</span><br/>and blue</a></li>' +
+    '<li><a href="../text/two.xhtml">Chap<em>ter<br/><img alt="2" src="two.png"/></em> <br/> End</a></li>' +
+    '</ol></nav></body></html>';
+  const plan = navigationPlan(readDocumentNavigation(bytesAsArchive(fixture(nav))));
+  expect(plan.chapters.map(c => [c.title, c.section])).toEqual([['The red and blue', 0], ['Chapter 2 End', 1]]);
 });
 
 it('only uses a Contents link title when there is no label text (#503)', () => {

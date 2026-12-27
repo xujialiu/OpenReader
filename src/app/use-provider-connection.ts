@@ -2,9 +2,10 @@ import { useCallback, useState, useSyncExternalStore } from 'react';
 import type { ProviderId } from '../core/providers/types';
 import { useShell } from './routes';
 import { testProviderConnection } from './provider-connection';
-import { flushProviderEdits } from './provider-edits';
+import { flushProviderEdits, latestProviderEdit } from './provider-edits';
 import { providerConfiguration } from './settings';
 import { rememberVoices } from './voice-catalog';
+import { voiceLists } from './use-voices';
 
 const checking = new Set<ProviderId>();
 const listeners = new Set<() => void>();
@@ -36,12 +37,16 @@ export function useProviderConnection(id: ProviderId) {
     if (retrySettingsRead || checking.has(id)) return;
     // A later visit still sees the running check. Only this visit owns its note.
     const pending = { id, config, note: null };
+    // The last input event can arrive before the fields lock (#848).
+    const edit = latestProviderEdit(id);
     setResult(pending);
     setChecking(id, true);
     let note: string;
     try {
       await flushProviderEdits(id);
+      if (latestProviderEdit(id) !== edit) return;
       const voices = await testProviderConnection(settings, id);
+      if (latestProviderEdit(id) !== edit) return;
       rememberVoices(settings, id, voices);
       if (enable) setSettings((previous) => {
         if (!matchesCheck(config, providerConfiguration(previous, id))) return previous;
@@ -56,6 +61,7 @@ export function useProviderConnection(id: ProviderId) {
     setResult((current) => current === pending ? { ...pending, note } : current);
   };
   const disable = () => {
+    voiceLists.cancel(id);
     setSettings((previous) => ({ ...previous, enabledProviders: previous.enabledProviders.filter((provider) => provider !== id) }));
     clearNote();
   };

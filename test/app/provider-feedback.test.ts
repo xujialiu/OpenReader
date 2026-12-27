@@ -7,7 +7,7 @@ import type { ScreenProps } from '../../src/app/routes';
 import { DEFAULT_SETTINGS, type AppSettings } from '../../src/app/settings';
 
 const store = vi.hoisted(() => ({
-  settings: null as unknown as AppSettings, key: '', refuseHeaders: false, test: vi.fn(),
+  settings: null as unknown as AppSettings, key: '', refuseHeaders: false, test: vi.fn(), remember: vi.fn(),
 }));
 vi.mock('../../src/app/reading-host', () => ({ useHeldReading: () => ({ current: null }) }));
 vi.mock('@react-navigation/native', () => ({ useFocusEffect: () => {} }));
@@ -16,7 +16,8 @@ vi.mock('../../src/app/routes', () => ({ useShell: () => ({
   setSettings: (next: (previous: AppSettings) => AppSettings) => { store.settings = next(store.settings); },
 }) }));
 vi.mock('../../src/app/provider-connection', () => ({ testProviderConnection: store.test }));
-vi.mock('../../src/app/voice-catalog', () => ({ rememberVoices() {} }));
+vi.mock('../../src/app/use-voices', () => ({ voiceLists: { cancel() {} } }));
+vi.mock('../../src/app/voice-catalog', () => ({ rememberVoices: store.remember }));
 vi.mock('../../src/app/use-provider-secrets', () => {
   const key = {
     with: async (read: (value: string) => unknown) => read(store.key),
@@ -65,6 +66,7 @@ beforeEach(async () => {
   store.key = '';
   store.refuseHeaders = false;
   store.test.mockReset().mockResolvedValue([]);
+  store.remember.mockClear();
   await show();
 });
 afterEach(close);
@@ -78,6 +80,46 @@ it.each(['Address', 'Model', 'API key', 'Extra headers'])('retires the tested re
   await edit(label, 'changed');
   expect(notes()).toEqual([]);
   expect(store.test).toHaveBeenCalledTimes(1);
+});
+
+it.each(['API key', 'Extra headers'])('does not start Enable on an edit overtaken by the final %s event (#848)', async label => {
+  store.refuseHeaders = label === 'Extra headers';
+  try {
+    await act(async () => {
+      row('Enabled').props.onChange(true);
+      row(label).props.onChangeText('revision');
+      await flushProviderEdits('compatible').catch(() => {});
+    });
+    expect(store.settings.enabledProviders).toEqual([]);
+    expect(store.test).not.toHaveBeenCalled();
+    expect(store.remember).not.toHaveBeenCalled();
+    expect(row('Enabled').props.disabled).toBe(false);
+  } finally {
+    store.refuseHeaders = false;
+    store.settings = { ...store.settings, enabledProviders: [] };
+    await show();
+    await edit(label, 'repaired');
+  }
+  await act(async () => row('Enabled').props.onChange(true));
+  expect(store.settings.enabledProviders).toEqual(['compatible']);
+  expect(store.remember).toHaveBeenCalledTimes(1);
+});
+
+it('discards the previous account’s checked Voices and Enable result after a queued API key edit (#848)', async () => {
+  const check = Promise.withResolvers<unknown[]>();
+  store.test.mockReturnValueOnce(check.promise);
+  const lastInput = row('API key').props.onChangeText;
+  await act(async () => row('Enabled').props.onChange(true));
+  expect(store.test).toHaveBeenCalledTimes(1);
+  await act(async () => { lastInput('replacement'); await flushProviderEdits('compatible'); });
+  expect(store.key).toBe('replacement');
+  await act(async () => check.resolve([{ id: 'previous', label: 'Previous', locale: 'en' }]));
+  expect(store.settings.enabledProviders).toEqual([]);
+  expect(store.remember).not.toHaveBeenCalled();
+  expect(notes()).toEqual([]);
+  await act(async () => row('Enabled').props.onChange(true));
+  expect(store.settings.enabledProviders).toEqual(['compatible']);
+  expect(store.remember).toHaveBeenCalledTimes(1);
 });
 
 it('opens a fresh detail after a failed check', async () => {

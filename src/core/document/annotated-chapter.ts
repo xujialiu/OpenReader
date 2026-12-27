@@ -1,5 +1,5 @@
 import { DOMParser, XMLSerializer, type Element, type Node, type Text } from '@xmldom/xmldom';
-import { HIGHLIGHT_PALETTE, type SavedHighlight } from './saved-highlight';
+import { HIGHLIGHT_CFI_ASSERTION, HIGHLIGHT_PALETTE, type SavedHighlight } from './saved-highlight';
 
 const XHTML = 'http://www.w3.org/1999/xhtml';
 const EPUB = 'http://www.idpf.org/2007/ops';
@@ -68,7 +68,7 @@ function endpoint(root: Element, path: string) {
     const n = Number(step[1]);
     const children: PathNode[] = displayedChildren(node).filter(child => child.nodeType === (n % 2 ? 3 : 1));
     const next = children[Math.floor((n - 1) / 2)];
-    if (!next || (step[2] && (next as Element).getAttribute?.('id') !== step[2])) return unresolved();
+    if (!next || (step[2] && (next as Element).getAttribute?.('id') !== decodeURIComponent(step[2]))) return unresolved();
     node = next;
   }
   if (consumed !== terminal.index || node.nodeType !== 3) return unresolved();
@@ -82,6 +82,10 @@ type Slice = { start: number; end: number; mark: SavedHighlight };
 type Note = { id: string; reference: string; number: number; parent: Element; before: Node | null };
 
 const noteContainers = new Set(['body', 'section', 'article', 'main', 'aside', 'blockquote', 'div', 'li', 'dd', 'td', 'th']);
+
+// Indentation between items, rows and cells participates in a DOM Range.
+// Wrapping it would add an illegal element alongside the structural children.
+const structuralContainers = new Set(['ol', 'ul', 'dl', 'menu', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'colgroup']);
 
 /** A typed EPUB navigation list permits only one link per entry (#525). */
 function navigationList(node: Node): Element | undefined {
@@ -149,7 +153,10 @@ export function annotateChapter(source: string, marks: SavedHighlight[], fragmen
   };
   const endings = new Map<Text, Map<number, Note[]>>();
   for (const mark of marks) {
-    const range = /^epubcfi\(\/\d+\/(\d+)(?:\[[^\]]*\])?!([^,]*),([^,]+),([^,]+)\)$/.exec(mark.cfi);
+    // Protect the raw ID from the range and step separators. Decode once
+    // when comparing the assertion with the original XML attribute (#607).
+    const cfi = mark.cfi.replace(HIGHLIGHT_CFI_ASSERTION, (_, id: string) => '[' + encodeURIComponent(id) + ']');
+    const range = /^epubcfi\(\/\d+\/(\d+)(?:\[[^\]]*\])?!([^,]*),([^,]+),([^,]+)\)$/.exec(cfi);
     if (!range || Number(range[1]) !== 2 * (mark.section + 1)) return unresolved();
     const base = range[2] === '/' ? '' : range[2];
     const from = endpoint(doc.documentElement, base + range[3]);
@@ -164,6 +171,14 @@ export function annotateChapter(source: string, marks: SavedHighlight[], fragmen
       const end = i === last ? to.offset : node.length;
       if (end <= start) continue;
       parts.push(node.data.slice(start, end).replace(/\r\n?/g, '\n'));
+      // SVG and MathML text belongs to the verified Range, but an XHTML
+      // span inside a label, formula or stylesheet can break the graphic.
+      const parent = node.parentElement;
+      if (!parent || parent.namespaceURI !== body.namespaceURI) continue;
+      if (structuralContainers.has(parent.localName ?? '') ||
+          (parent.localName === 'div' && parent.parentElement?.localName === 'dl')) continue;
+      // A span beside a Contents link would itself become the entry's label.
+      if (parent.localName === 'li' && navigationList(node)) continue;
       const list = slices.get(node) ?? [];
       list.push({ start, end, mark });
       slices.set(node, list);
@@ -194,11 +209,18 @@ export function annotateChapter(source: string, marks: SavedHighlight[], fragmen
     aside.appendChild(back);
     const writing = element('p');
     writing.setAttribute('style', 'white-space:pre-wrap');
-    writing.textContent = mark.note!;
+    // XML 1.0 forbids these characters even as numeric references. Match
+    // the reading copy's replacement rule, leaving the stored Note intact.
+    writing.textContent = mark.note!.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]/gu, '\ufffd');
     aside.appendChild(writing);
     note.parent.insertBefore(aside, note.before);
   }
   const lastReference = new Map<Element, Element>();
+  function appendReferenceAfter(element: Element, ref: Element) {
+    const after = lastReference.get(element) ?? element;
+    after.parentNode!.insertBefore(ref, after.nextSibling);
+    lastReference.set(element, ref);
+  }
   for (const [node, segments] of slices) {
     const parent = node.parentNode!;
     const cuts = [...new Set([0, node.length, ...segments.flatMap(s => [s.start, s.end])])].sort((a, b) => a - b);
@@ -227,16 +249,14 @@ export function annotateChapter(source: string, marks: SavedHighlight[], fragmen
           const target = span && !span.hasAttribute('id') ? span : element('span');
           target.setAttribute('id', note.reference);
           if (target !== span) parent.insertBefore(target, node);
-          const after = lastReference.get(navigation) ?? navigation;
-          after.parentNode!.insertBefore(ref, after.nextSibling);
-          lastReference.set(navigation, ref);
+          appendReferenceAfter(navigation, ref);
           continue;
         }
         // Keep the publisher's hyperlink usable and avoid nesting anchors.
         ref.setAttribute('id', note.reference);
-        let anchor: Node | null = parent;
-        while (anchor && anchor.localName !== 'a') anchor = anchor.parentNode;
-        if (anchor) anchor.parentNode!.insertBefore(ref, anchor.nextSibling);
+        let anchor = node.parentElement;
+        while (anchor && anchor.localName !== 'a') anchor = anchor.parentElement;
+        if (anchor) appendReferenceAfter(anchor, ref);
         else parent.insertBefore(ref, node);
       }
     }

@@ -28,7 +28,7 @@ function stylesIn(archive: ArchiveBytes, members: Map<string, LocatedZipMember>)
 }
 
 /** Count body text without retaining a DOM. For a saved CFI retain only its element's text. */
-async function measure(source: string, steps: number[], hidden: (at: number, css?: string) => boolean, yieldIfBusy: () => Promise<void>) {
+async function measure(source: string, steps: number[], hidden: (at: number, css?: string) => boolean | undefined, yieldIfBusy: () => Promise<void>) {
   const stack: { name: string; implied: boolean; children: number; visible: boolean; onPath: boolean }[] = [];
   let length = 0;
   let start: number | null = null;
@@ -68,7 +68,7 @@ async function measure(source: string, steps: number[], hidden: (at: number, css
         enter(name === 'tr' ? 'tbody' : 'colgroup', parent.visible, true);
       }
       const visible = (name === 'body' || !!parent?.visible) && !excluded.has(name)
-        && attributes.hidden === undefined && !hidden(parser.startIndex, attributes.style);
+        && !(hidden(parser.startIndex, attributes.style) ?? (attributes.hidden !== undefined));
       enter(name, visible);
       if (!visible || !inside) return;
       if (name === 'br') { parts.push('\n'); textOffset++; }
@@ -97,7 +97,11 @@ export async function indexReadingText(archive: ArchiveBytes, yieldIfBusy: () =>
   const lengths: SectionLength[] = [];
   for (const section of sections) {
     await yieldIfBusy();
-    if (!section) throw new Error('Missing spine reference.');
+    if (!section) {
+      // The Reader skips this slot but later CFIs still count it (#234, #828).
+      lengths.push({ path: '', length: 0 });
+      continue;
+    }
     const source = markup(archive, members.get(section.path));
     const result = await measure(source, [], await display(section.path, source, yieldIfBusy), yieldIfBusy);
     lengths.push({ path: section.path, length: result.length });
@@ -109,7 +113,7 @@ export async function readingPercentage(archive: ArchiveBytes, sections: Section
   const cfi = canonicalCfi(readLocator(place.locator, 'epub') ?? '');
   const section = spineIndexOf(cfi);
   const path = /!((?:\/\d+)+)\)$/.exec(cfi);
-  if (section === null || !sections[section] || !path) return null;
+  if (section === null || !sections[section]?.path || !path) return null;
   const total = sections.reduce((sum, item) => sum + item.length, 0);
   if (!total) return null;
   const members = new Map(readZipDirectory(archive).map(item => [strFromU8(item.name), item]));

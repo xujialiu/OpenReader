@@ -44,7 +44,7 @@ import { useLookup } from './use-lookup';
 import { illustrationSource } from './illustration-page';
 import { IllustrationView, type OpenIllustration } from './illustration-view';
 import { Reader, ReaderProvider, useReader } from '@epubjs-react-native/core';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { PdfReader, skippedPages } from '../renderer/pdf-reader';
 import type { PdfLayout, PdfSource } from '../core/document/pdf';
 import { pdfNavigation } from './pdf-navigation';
@@ -335,7 +335,8 @@ function ReadingPage({
   const rememberSkip = useCallback((pages: number[]) =>
     setSkipped(held => [...new Set([...held, ...pages])].sort((a,b) => a-b)), []);
   useEffect(() => { pdf?.setColours(settings.appearance.highlight); }, [pdf, settings.appearance.highlight]);
-  const reading = useReading(settings, { hasKey: keyPresence.state === 'held', writtenAt: credentialsWrittenAt }, position, document.identity.id, onStopped, onSpeech, onSlept, onPointed, showIllustration, pdf);
+  const hasKey = keyPresence.state === 'refused' || keyPresence.state === 'unknown' ? null : keyPresence.state === 'held';
+  const reading = useReading(settings, { hasKey, writtenAt: credentialsWrittenAt }, position, document.identity.id, onStopped, onSpeech, onSlept, onPointed, showIllustration, pdf);
   /** Set beside Play, which also owns the pre-Play sync wait. */
   const pauseRef = useRef<typeof reading.pauseForSelection>(() => undefined);
   const pauseForLookup = useCallback((carryOn: () => void) => pauseRef.current(carryOn), []);
@@ -799,7 +800,7 @@ function ReadingPage({
     onIntent: (intent) => (intent === 'play' ? play() : pause()),
   });
 
-  const ready = readiness(settings, keyPresence.state === 'held');
+  const ready = readiness(settings, hasKey);
   // Nothing is claimed about a key while the Keychain is still being asked.
   const sayWhatIsMissing = inventoryReady(document.identity.id) && !savedVoice && !ready.ready && keyPresence.state !== 'unknown';
   const inventoryProblem=inventoryError(document.identity.id);
@@ -990,16 +991,18 @@ function ReadingPage({
     }
   }, 'reader', command => command.do !== 'js' || (page.ready && page.generation === liveGeneration.current));
   const watched = useRef({ line: '', ticks: 0 });
+  // Cues can change status faster than the interval. Read it at the tick without restarting the clock (#320).
+  const logStatus = useEffectEvent(() => {
+    const line = statusLine(status, AppState.currentState ?? 'unknown');
+    watched.current.ticks += 1;
+    if (line === watched.current.line && watched.current.ticks % 10 !== 0) return;
+    watched.current.line = line;
+    hlog(line);
+  });
   useEffect(() => {
-    const timer = setInterval(() => {
-      const line = statusLine(status, AppState.currentState ?? 'unknown');
-      watched.current.ticks += 1;
-      if (line === watched.current.line && watched.current.ticks % 10 !== 0) return;
-      watched.current.line = line;
-      hlog(line);
-    }, 500);
+    const timer = setInterval(() => logStatus(), 500);
     return () => clearInterval(timer);
-  }, [status]);
+  }, []);
   /**
    * A Debug Note just written (#305): the Reading's state at Save, beside it
    * in the Debug Log, the status line now rather than up to 5 s later and the

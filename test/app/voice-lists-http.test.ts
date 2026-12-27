@@ -3,21 +3,28 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import { createOpenAICompatibleProvider } from '../../src/core/providers/openai-compatible';
 import { COMPATIBLE_DEFAULT_VOICES } from '../../src/core/providers/compatible';
-import { DEFAULT_SETTINGS } from '../../src/app/settings';
+import { useProviderConnection } from '../../src/app/use-provider-connection';
+import { DEFAULT_SETTINGS, type AppSettings } from '../../src/app/settings';
 import { useVoiceLists, voiceLists, type VoiceLists } from '../../src/app/use-voices';
 
 // Doubled: the disk, the Keychain and the network. Everything else is the app's own.
 const disk = vi.hoisted(() => new Map<string, string>());
+vi.mock('../../modules/open-reader-offline', () => ({ offlineNative: null }));
 vi.mock('expo-file-system', () => ({ Paths: { document: 'test' }, File: class {
   constructor(_directory: string, private name: string) {}
   get exists() { return disk.has(this.name); }
   textSync() { return disk.get(this.name); }
   writeSync(value: string) { disk.set(this.name, value); }
 } }));
-vi.mock('../../src/keys/store', () => ({
-  readProviderKey: async () => ({ outcome: 'missing' }),
-  readGatewayHeaders: async () => ({ outcome: 'missing' }),
+const keys = vi.hoisted(() => ({
+  readProviderKey: vi.fn(async () => ({ outcome: 'absent' })),
+  readGatewayHeaders: vi.fn(async (): Promise<{ outcome: string; secret?: string }> => ({ outcome: 'absent' })),
 }));
+vi.mock('../../src/keys/store', () => keys);
+let current: AppSettings;
+vi.mock('../../src/app/routes', () => ({ useShell: () => ({
+  settings: current, setSettings: (edit: (settings: AppSettings) => AppSettings) => { current = edit(current); },
+}) }));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const answering = (reply: () => Response): typeof fetch => (async () => reply()) as unknown as typeof fetch;
@@ -43,6 +50,44 @@ describe('the app: the start-up listing, then the Voice list opened once the ser
   const SERVER = { voices: ['Emily.wav', 'Olivia.wav'] };
   const settingsFor = (host: string) => ({ ...DEFAULT_SETTINGS, provider: 'compatible' as const, voice: 'Emily.wav',
     enabledProviders: ['compatible'] as const, compatible: { baseURL: `https://${host}.example`, model: 'chatterbox' } });
+
+  it('withdraws a startup listing before it can use new Extra headers at a disabled Address (#837)', async () => {
+    const old = settingsFor('previous');
+    current = old;
+    const key = Promise.withResolvers<{ outcome: string }>();
+    keys.readProviderKey.mockReturnValueOnce(key.promise);
+    const sent: { host: string; gateway: boolean }[] = [];
+    const previous = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      sent.push({ host: new URL(String(input)).host, gateway: new Headers(init?.headers).has('X-Gateway') });
+      return Response.json(SERVER);
+    };
+    let connection!: ReturnType<typeof useProviderConnection>;
+    function Probe() { connection = useProviderConnection('compatible'); return null; }
+    let tree!: ReactTestRenderer;
+    try {
+      await act(async () => { tree = create(createElement(Probe)); });
+      voiceLists.prefetch(old);
+      const pending = voiceLists.load(old, 'compatible').catch(() => null);
+      await act(async () => connection.toggle());
+      expect(current.enabledProviders).toEqual([]);
+      keys.readGatewayHeaders.mockResolvedValue({ outcome: 'found', secret: 'X-Gateway: fixture' });
+      current = { ...current, compatible: settingsFor('current').compatible };
+      key.resolve({ outcome: 'absent' });
+      await pending;
+      expect(sent).toEqual([]);
+      expect(keys.readGatewayHeaders).not.toHaveBeenCalled();
+      await act(async () => tree.update(createElement(Probe)));
+      await act(async () => { connection.toggle(); await settle(); });
+      expect(current.enabledProviders).toEqual(['compatible']);
+      expect(sent).toContainEqual({ host: 'current.example', gateway: true });
+      expect(sent.every(call => call.host === 'current.example')).toBe(true);
+    } finally {
+      globalThis.fetch = previous;
+      keys.readGatewayHeaders.mockReset();
+      await act(async () => tree.unmount());
+    }
+  });
 
   /** The real hook, and the check the Voice Drawer makes as it opens (src/app/voice-sheet.tsx:118-119). */
   async function openVoiceList(settings: ReturnType<typeof settingsFor>) {

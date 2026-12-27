@@ -100,7 +100,7 @@
  * section document.
  */
 
-import { HIGHLIGHT_PALETTE, NOTE_FOLD } from '../core/document/saved-highlight';
+import { HIGHLIGHT_CFI_ASSERTION, HIGHLIGHT_PALETTE, NOTE_FOLD } from '../core/document/saved-highlight';
 import { isPixelSize, PLAIN_BODY_TEXT_SIZE } from './body-text';
 import { BROWSING_SOURCE } from './browsing';
 import { EPUB_GUARDS_SOURCE } from './epub-guards';
@@ -868,7 +868,7 @@ ${constants}
     if (!first || !last) throw new Error('highlight endpoints are unavailable');
     var raw = r.toString().trim(), text = renderedExcerpt(contents, r);
     var cfi = contents.cfiFromRange(r);
-    var recovered = contents.range(cfi);
+    var recovered = selectionRange(contents, cfi);
     if (!recovered || r.compareBoundaryPoints(0, recovered) || r.compareBoundaryPoints(2, recovered)) {
       throw new Error('combined highlight did not resolve to its endpoints');
     }
@@ -879,8 +879,23 @@ ${constants}
       }) };
   }
 
+  // epub.js splits the range on commas and slashes even inside an ID.
+  // Resolve the numeric path, then require the same ID at the recovered
+  // endpoints before accepting the text, which may occur twice (#607).
+  function selectionPath(cfi) {
+    return cfi.replace(${HIGHLIGHT_CFI_ASSERTION}, function (assertion) {
+      return /[,/]/.test(assertion) ? '' : assertion;
+    });
+  }
+  function selectionRange(contents, cfi) {
+    var path = selectionPath(cfi);
+    var range = contents.range(path);
+    if (path !== cfi && range && contents.cfiFromRange(range) !== cfi) return null;
+    return range;
+  }
+
   function verifiedSavedRange(contents, cfi, text) {
-    var r = contents.range(cfi);
+    var r = selectionRange(contents, cfi);
     return r && !r.collapsed && r.toString().trim() === text ? r : null;
   }
 
@@ -1270,7 +1285,7 @@ ${constants}
         rect.top < 0 || rect.bottom > bounds.height || !rect.height) return;
     var start = contents.locationOf(anchor.cfi).top;
     if (rect.top < start - 1 || rect.bottom > start + height + 1) {
-      anchor.cfi = lookupSelection.cfi;
+      anchor.cfi = selectionPath(lookupSelection.cfi);
       // Leave a line above the first handle where the selected passage fits.
       anchor.gap = Math.max(0, Math.min(height - rect.height, range.getClientRects()[0].height));
     }
@@ -1290,7 +1305,7 @@ ${constants}
       return;
     }
     try {
-      var range = contents.range(saved.cfi);
+      var range = selectionRange(contents, saved.cfi);
       if (!range || range.collapsed || contents.cfiFromRange(range) !== saved.cfi) throw new Error('lookup range did not round-trip');
       var selection = contents.document.getSelection();
       if (!selection) return;
@@ -1315,7 +1330,7 @@ ${constants}
     var contents = rendition.getContents().find(function (item) { return item.document === selectionDoc; });
     try {
       if (!contents) throw new Error('the selected chapter is no longer visible');
-      var range = contents.range(to);
+      var range = selectionRange(contents, to);
       var selection = selectionDoc.getSelection();
       if (!range || range.collapsed || !selection || !selection.rangeCount ||
           contents.cfiFromRange(selection.getRangeAt(0)) !== from || contents.cfiFromRange(range) !== to) {
@@ -4139,7 +4154,7 @@ ${EPUB_GUARDS_SOURCE}
           var location = rendition.located(visible);
           if (location && location.start && location.start.cfi) {
             rendition.location = location;
-            target = location.start.cfi;
+            target = selectionPath(location.start.cfi);
             if (browsing || !state || !state.follow) resizeAnchor = { cfi: target, section: location.start.index };
           }
         } catch (error) {

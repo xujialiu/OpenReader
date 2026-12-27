@@ -182,3 +182,113 @@ it('keeps Note links out of a readable EPUB Contents list and returns to each pa
     expect(links[i].getElementsByTagName('span')[0].textContent).toBe(marks[i].text);
   }
 });
+
+it.each([
+  ['<svg xmlns="http://www.w3.org/2000/svg"><text>B</text></svg>', 'B'],
+  ['<svg xmlns="http://www.w3.org/2000/svg"><style>.r{fill:red}</style><rect class="r" width="5" height="5"/></svg>', '.r{fill:red}'],
+  ['<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>B</mi></math>', 'B'],
+])('keeps the graphic intact when sharing a passage across %s (#592)', async (graphic, content) => {
+  const body = '<p>A</p>' + graphic + '<p>C</p>';
+  const selection = { cfi: 'epubcfi(/6/2[c]!/4,/2/1:0,/6/1:1)', text: 'A\nC', rangeText: 'A' + content + 'C', note: writing };
+  const doc = await sharedChapter(body, selection);
+  expect(Array.from(doc.getElementsByTagName('span'), span => span.textContent)).toEqual(['A', 'C']);
+  expect(doc.getElementsByTagName('p')[0].nextSibling?.toString()).toBe(graphic);
+  const ref = doc.getElementById('openreader-ref-1')!;
+  expect(ref.previousSibling?.textContent).toBe('C');
+  expect(doc.getElementById(ref.getAttribute('href')!.slice(1))!.getElementsByTagName('p')[0].textContent).toBe(writing);
+  await expect(sharedChapter(body, { ...selection, rangeText: 'AC' })).rejects.toThrow(/located/);
+});
+
+it.each(['2.0', '3.0'])('keeps references for two Notes on one publisher link in reading order in EPUB %s (#593)', async version => {
+  const source = chapter.replace(/<body>.*<\/body>/, '<body><p><a href="#next">A B</a></p><p id="next">Next</p></body>');
+  const marks = ['A', 'B'].map((text, i) => ({
+    ...mark, text, id: i + 1, offset: 2 * i, note: 'About ' + text,
+    cfi: 'epubcfi(/6/2[c]!/4/2/2,/1:' + (2 * i) + ',/1:' + (2 * i + 1) + ')',
+  }));
+  const chunks: Uint8Array[] = [];
+  await writeAnnotatedEpub(archive(book(version, source)), marks, chunk => chunks.push(chunk));
+  const xml = strFromU8(unzipSync(Buffer.concat(chunks))['OPS/c.xhtml']);
+  const doc = new DOMParser().parseFromString(xml, 'application/xhtml+xml');
+  const [link, ...refs] = Array.from(doc.getElementsByTagName('p')[0].getElementsByTagName('a'));
+  expect(link.getAttribute('href')).toBe('#next');
+  expect(link.textContent).toBe('A B');
+  expect(refs.map(ref => ref.textContent)).toEqual(['1', '2']);
+  for (const [i, ref] of refs.entries()) {
+    const note = doc.getElementById(ref.getAttribute('href')!.slice(1))!;
+    expect(note.getElementsByTagName('p')[0].textContent).toBe(marks[i].note);
+    expect(note.getElementsByTagName('a')[0].getAttribute('href')).toBe('#' + ref.getAttribute('id'));
+  }
+});
+
+it.each([
+  ['<ol><li>A</li>\n<li>B</li></ol>', '/4/2', 'ol', 'li', '\n'],
+  ['<table><tr><td>A</td> <td>B</td></tr></table>', '/4/2/2/2', 'tr', 'td', ' '],
+])('keeps structural whitespace between highlighted items in %s (#598)', async (body, path, parent, child, space) => {
+  const doc = await sharedChapter(body, {
+    text: 'A B', rangeText: 'A' + space + 'B', cfi: 'epubcfi(/6/2[c]!' + path + ',/2/1:0,/4/1:1)',
+  });
+  const container = doc.getElementsByTagName(parent)[0];
+  expect(Array.from(container.childNodes, node => node.nodeName)).toEqual([child, '#text', child]);
+  expect(container.textContent).toBe('A' + space + 'B');
+  expect(Array.from(container.getElementsByTagName('span'), span => span.textContent)).toEqual(['A', 'B']);
+});
+
+it('paints the space between two inline elements in a shared highlight (#598)', async () => {
+  const doc = await sharedChapter('<p><b>A</b> <em>B</em></p>', {
+    text: 'A B', cfi: 'epubcfi(/6/2[c]!/4/2,/2/1:0,/4/1:1)',
+  });
+  expect(Array.from(doc.getElementsByTagName('span'), span => span.textContent)).toEqual(['A', ' ', 'B']);
+});
+
+it.each(['p,1', 'part/1', 'part/1,2%'])('verifies the full ID %s before sharing the selected occurrence (#607)', async id => {
+  const cfi = 'epubcfi(/6/2[c]!/4/2[' + id + '],/1:10,/1:14)';
+  const body = '<p id="' + id + '">hope then hope</p>';
+  const doc = await sharedChapter(body, { cfi });
+  const span = doc.getElementsByTagName('span')[0];
+  expect(span.parentNode).toBe(doc.getElementById(id));
+  expect(span.previousSibling?.textContent).toBe('hope then ');
+  expect(span.textContent).toBe('hope');
+  await expect(sharedChapter(body, { cfi: cfi.replace(id, 'wrong/1') })).rejects.toThrow(/located/);
+});
+
+it.each(['2.0', '3.0'])('shares a Note with page breaks as valid EPUB %s chapter XML (#808)', async version => {
+  const note = 'One\fTwo\u000bThree\u001fFour\ufffeFive\uffff\t\r\n✍🏽 <&>';
+  const saved = { ...mark, note };
+  const chunks: Uint8Array[] = [];
+  await writeAnnotatedEpub(archive(book(version)), [saved], chunk => chunks.push(chunk));
+  const xml = strFromU8(unzipSync(Buffer.concat(chunks))['OPS/c.xhtml']);
+  expect(xml).not.toMatch(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/u);
+  const doc = new DOMParser().parseFromString(xml, 'application/xhtml+xml');
+  const writing = doc.getElementById('openreader-note-1')!.getElementsByTagName('p')[0];
+  expect(writing.textContent).toBe('One\ufffdTwo\ufffdThree\ufffdFour\ufffdFive\ufffd\t\r\n✍🏽 <&>');
+  expect(saved.note).toBe(note);
+});
+
+it('keeps indentation outside the marked labels in a typed Contents list (#598, #525)', async () => {
+  const contents = nav.replace('<body>', '<head><title>Contents</title></head><body>')
+    .replaceAll('<li>', '<li>\n  ').replaceAll('</li>', '\n</li>');
+  const files = unzipSync(book('3.0'));
+  files['OPS/content.opf'] = strToU8(strFromU8(files['OPS/content.opf']).replace('</spine>', '<itemref idref="nav"/></spine>'));
+  files['OPS/toc.xhtml'] = strToU8(contents);
+  const input = archive(zipSync(files));
+  const chunks: Uint8Array[] = [];
+  await writeAnnotatedEpub(input, [{ ...mark, section: 1, text: 'First\nSecond', rangeText: 'First\n\n  Second',
+    cfi: 'epubcfi(/6/4[nav]!/4/2/2,/2/2/1:0,/4/2/1:6)', note: writing }], chunk => chunks.push(chunk));
+  const output = Buffer.concat(chunks);
+  expect(readDocumentNavigation(archive(output))).toEqual(readDocumentNavigation(input));
+  const doc = new DOMParser().parseFromString(strFromU8(unzipSync(output)['OPS/toc.xhtml']), 'application/xhtml+xml');
+  for (const [i, item] of Array.from(doc.getElementsByTagName('li')).entries()) {
+    expect(Array.from(item.childNodes, node => node.nodeName)).toEqual(['#text', 'a', '#text']);
+    expect(item.getElementsByTagName('span')[0].textContent).toBe(i ? 'Second' : 'First');
+    expect(item.firstChild?.textContent).toBe('\n  ');
+  }
+  expect(doc.getElementById('openreader-ref-1')?.textContent).toBe('Second');
+  expect(doc.getElementById('openreader-note-1')?.getElementsByTagName('p')[0].textContent).toBe(writing);
+});
+
+it('keeps a marked space between inline words in an ordinary list item (#598)', async () => {
+  const doc = await sharedChapter('<ol><li><b>A</b> <em>B</em></li></ol>', {
+    text: 'A B', cfi: 'epubcfi(/6/2[c]!/4/2/2,/2/1:0,/4/1:1)',
+  });
+  expect(Array.from(doc.getElementsByTagName('span'), span => span.textContent)).toEqual(['A', ' ', 'B']);
+});

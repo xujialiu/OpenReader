@@ -6,7 +6,7 @@ import type { ProviderId, VoiceInfo } from '../core/providers/types';
 import { readGatewayHeaders, readProviderKey } from '../keys/store';
 
 import { catalogVoices, rememberVoices, scope, subscribeVoiceCatalog, voiceCatalogSnapshot } from './voice-catalog';
-import { createVoiceLists } from './voice-lists';
+import { createVoiceLists, VoiceListingCancelled } from './voice-lists';
 import {
   enabledProviders,
   headersAreOffered,
@@ -25,10 +25,12 @@ import {
 export const voiceLists = createVoiceLists({
   async list(settings, provider, signal) {
     const key = keyIsOffered(provider) ? await readProviderKey(provider) : null;
+    if (signal.aborted) throw new VoiceListingCancelled();
     if (key?.outcome === 'refused') {
       throw new Error(`The Keychain would not hand over the key: ${key.refusal.message}`);
     }
     const gateway = headersAreOffered(provider) ? await readGatewayHeaders(provider) : null;
+    if (signal.aborted) throw new VoiceListingCancelled();
     if (gateway?.outcome === 'refused') {
       throw new Error(`The Keychain would not hand over the gateway headers: ${gateway.refusal.message}`);
     }
@@ -121,7 +123,7 @@ export function useVoiceLists(settings: AppSettings): VoiceLists {
       (listed) => {
         if (listed.length === 0) file(`${label} answered, and published no Voices.`);
       },
-      (problem: unknown) => file(describe(problem)),
+      (problem: unknown) => { if (!(problem instanceof VoiceListingCancelled)) file(describe(problem)); },
     );
   }, []);
 

@@ -2,7 +2,7 @@ import { createRequire } from 'node:module';
 
 import { createElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 
 import type { BuildVariant } from '../../src/build/build-variant';
 import type { LookupGateStatus } from '../../src/app/walkthrough-lookup-gate';
@@ -20,14 +20,18 @@ vi.mock('expo-file-system', () => ({
     constructor(directory: string, name: string) { this.path = `${directory}/${name}`; disk.opened.push(this.path); }
     get exists() { return disk.files.has(this.path); }
     textSync() { return disk.files.get(this.path)!; }
-    write(text: string) {
+    async write(text: string) {
+      await Promise.resolve();
+      this.writeSync(text);
+    }
+    writeSync(text: string) {
       if (disk.failWrite) throw new Error('Synthetic disk refusal');
       disk.files.set(this.path, text); disk.writes.push(text);
     }
   },
 }));
 vi.mock('react-native', () => ({ AppState: { addEventListener: () => ({ remove() {} }) } }));
-vi.mock('../../src/keys/store', () => ({ readTranslationKey: async () => ({ outcome: 'absent' }) }));
+vi.mock('../../src/keys/store', () => ({ readTranslationKey: vi.fn(async () => ({ outcome: 'absent' })) }));
 vi.mock('../../src/translation/pronunciation-audio', () => ({ playPronunciation: async () => {} }));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -375,6 +379,17 @@ it('consumes a gate command once globally and ignores stale/replayed sequence nu
   expect(globalThis.fetch).toBe(original); expect(readStatus()?.command.seq).toBe(seq);
 });
 
+it('does not spend a lookup gate sequence on a malformed numeric string (#857)', async () => {
+  const original = vi.fn<typeof fetch>(async () => definition());
+  globalThis.fetch = original;
+  await mount();
+  await command('hold', { service: 'free-dictionary' });
+  await command('state', { seq: String(Number.MAX_SAFE_INTEGER) });
+  const status = await command('restore');
+  expect(status?.command).toMatchObject({ seq, action: 'restore', ok: true });
+  expect(globalThis.fetch).toBe(original);
+});
+
 it('bounds the idle gate lifetime and request metadata, restores fetch on overflow and cancels every pending promise', async () => {
   const original = vi.fn<typeof fetch>(async () => definition()); globalThis.fetch = original;
   await mount(); await command('hold', { service: 'free-dictionary' });
@@ -387,6 +402,65 @@ it('bounds the idle gate lifetime and request metadata, restores fetch on overfl
   expect(readStatus()?.gate).toMatchObject({ installed: false, count: 65, pending: 0, overflow: true, stoppedBy: 'overflow' });
   expect(readStatus()?.gate?.requests).toHaveLength(64);
   expect(disk.files.get('Documents/lookup-gate-status.json')!.length).toBeLessThan(20_000);
+  expect(globalThis.fetch).toBe(original);
+});
+
+it('publishes the requested receipt before starting fetch (#840)', async () => {
+  const atDispatch: number[] = [];
+  globalThis.fetch = async () => {
+    atDispatch.push(readStatus()!.gate!.pending);
+    return definition();
+  };
+  await mount(); await command('hold', { service: 'free-dictionary' });
+  const pending = fetch(endpoint('hope')).catch(error => error);
+  await act(async () => {});
+  await command('restore');
+  expect((await pending).name).toBe('AbortError');
+  expect(atDispatch).toEqual([1]);
+});
+
+it('passes the first lookup after expiry straight through even before timers resume (#840)', async () => {
+  const original = vi.fn<typeof fetch>(async () => definition());
+  globalThis.fetch = original;
+  await mount(); await command('hold', { service: 'free-dictionary' });
+  vi.setSystemTime(Date.now() + 120_000);
+  const pending = fetch(endpoint('hope')).catch(error => error);
+  await act(async () => {});
+  expect(globalThis.fetch).toBe(original);
+  expect(readStatus()?.gate).toMatchObject({ count: 0, installed: false, stoppedBy: 'expired' });
+  expect(await pending).toBeInstanceOf(Response);
+});
+
+it('rejects release after the gate expires even inside the request deadline (#840)', async () => {
+  const original = vi.fn<typeof fetch>(async () => definition());
+  globalThis.fetch = original;
+  await mount(); await command('hold', { service: 'free-dictionary' });
+  vi.setSystemTime(Date.now() + 119_000);
+  const pending = fetch(endpoint('hope')).catch(error => error);
+  await act(async () => {});
+  vi.setSystemTime(Date.now() + 1_000);
+  const status = await command('release');
+  expect(status?.command).toMatchObject({ ok: false, released: 0 });
+  expect(status?.gate).toMatchObject({ pending: 0, stoppedBy: 'expired' });
+  expect((await pending).name).toBe('AbortError');
+  expect(globalThis.fetch).toBe(original);
+});
+
+it('cancels a newer held response if a still-requested lookup has already timed out (#840)', async () => {
+  const original = vi.fn<typeof fetch>(async () => definition()).mockImplementationOnce(() => new Promise(() => {}));
+  globalThis.fetch = original;
+  await mount(); await command('hold', { service: 'free-dictionary' });
+  const first = fetch(endpoint('one')).catch(error => error);
+  vi.setSystemTime(Date.now() + 1_000);
+  const second = fetch(endpoint('two')).catch(error => error);
+  await act(async () => {});
+  expect(readStatus()?.gate).toMatchObject({ pending: 2, held: 1 });
+  vi.setSystemTime(Date.now() + 11_000);
+  const status = await command('release');
+  expect(status?.command).toMatchObject({ ok: false, released: 0 });
+  expect(status?.gate).toMatchObject({ pending: 0, stoppedBy: 'deadline' });
+  expect((await first).name).toBe('AbortError');
+  expect((await second).name).toBe('AbortError');
   expect(globalThis.fetch).toBe(original);
 });
 
@@ -413,6 +487,8 @@ it.each(['formal', 'free'] as const)('the actual %s role ignores all gate comman
   const original = vi.fn<typeof fetch>(async () => definition()); globalThis.fetch = original;
   vi.stubGlobal('__DEV__', true);
   await mount(variant);
+  harness.hlog('playing=true app=active note="synthetic status"');
+  expect(console.log).not.toHaveBeenCalled();
   for (const action of ['hold', 'state', 'release', 'restore']) await command(action, { service: 'free-dictionary' });
   harness.breakFetch('api.dictionaryapi.dev', 1); harness.watchFetch('api.dictionaryapi.dev'); harness.unbreakFetch();
   expect(disk.opened).toEqual([]); expect(readStatus()).toBeNull();
@@ -447,6 +523,105 @@ it('the real lookup hook owns selection cancellation; a new query cannot revive 
   expect(handle.selection?.text).toBe('chapter'); expect(handle.result?.text).toContain('The new query definition.');
   expect(handle.result?.text).not.toContain('The old query definition.'); expect(globalThis.fetch).toBe(original);
 });
+
+it('keeps one pending request for a repeated selection and aborts immediately on close (#815)', async () => {
+  const network = vi.fn<typeof fetch>(() => new Promise(() => {}));
+  globalThis.fetch = network;
+  await mount();
+  await selected('chapter');
+  await selected('chapter');
+  expect(network).toHaveBeenCalledOnce();
+  const signal = network.mock.calls[0][1]?.signal;
+  expect(signal?.aborted).toBe(false);
+  await act(async () => {
+    handle.close();
+    expect(signal?.aborted).toBe(true);
+  });
+  expect(handle.loading).toBe(false);
+});
+
+it.each(['close', 'replace', 'Highlight', 'Dictionary'] as const)(
+  'does not dispatch a pending Microsoft translation after %s in the same turn as the key read (#815)', async action => {
+    const network = vi.fn<typeof fetch>(async () => definition());
+    globalThis.fetch = network;
+    await mount();
+    const { readTranslationKey } = await import('../../src/keys/store');
+    const key = deferred<{ outcome: 'found'; secret: string }>();
+    vi.mocked(readTranslationKey).mockReturnValueOnce(key.promise);
+    settings = { ...settings, service: 'microsoft' };
+    await act(async () => { tree!.update(createElement(Probe, { width: 900 })); });
+    await act(async () => select({ type: 'openreader:selection', text: 'old passage', multipleWords: true, selecting: false }));
+    expect(handle.loading).toBe(true);
+    expect(network).not.toHaveBeenCalled();
+    await act(async () => {
+      if (action === 'close') handle.close();
+      else if (action === 'replace') select({ type: 'openreader:selection', text: 'chapter', multipleWords: false, selecting: false });
+      else if (action === 'Highlight') handle.editHighlight(null);
+      else handle.mode('dictionary');
+      key.resolve({ outcome: 'found', secret: 'synthetic' });
+    });
+    if (action === 'close' || action === 'Highlight') await selected('chapter');
+    expect(network.mock.calls.map(([url]) => url)).toEqual([endpoint(action === 'Dictionary' ? 'old passage' : 'chapter')]);
+    expect(handle.result?.text).toContain('The original response definition.');
+  });
+
+it.each(['missing key', 'long selection'] as const)(
+  'leaves first-use Consent for a sendable Microsoft translation after a %s (#824)', async failure => {
+    const network = vi.fn<typeof fetch>(async () => Response.json([{ translations: [{ text: 'hello' }] }]));
+    globalThis.fetch = network;
+    await mount();
+    const { readTranslationKey } = await import('../../src/keys/store');
+    const { configureConsent } = await import('../../src/app/consent');
+    const kept = new Set<string>();
+    const ask = vi.fn(async () => true);
+    configureConsent({ kept: key => kept.has(key), keep: key => { kept.add(key); }, ask });
+    const key = { outcome: 'found', secret: 'synthetic' } as const;
+    vi.mocked(readTranslationKey).mockResolvedValueOnce(failure === 'missing key' ? { outcome: 'absent' } : key)
+      .mockResolvedValueOnce(key);
+    settings = { ...settings, preferredMode: 'translation', service: 'microsoft' };
+    await act(async () => { tree!.update(createElement(Probe, { width: 900 })); });
+    await selected(failure === 'missing key' ? 'hello' : 'a'.repeat(5001));
+    expect(handle.error).toContain(failure === 'missing key' ? 'Add a Microsoft Translator key' : 'Select at most');
+    expect(network).not.toHaveBeenCalled();
+    expect.soft(ask).not.toHaveBeenCalled();
+    expect.soft(kept.size).toBe(0);
+    if (failure === 'missing key') await act(async () => handle.retry());
+    else await selected('hello');
+    expect(ask).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ key: 'lookup:microsoft', withKey: true }));
+    expect(network).toHaveBeenCalledOnce();
+    expect(handle.result?.text).toBe('hello');
+  });
+
+it.each(['extend', 'close', 'Dictionary'] as const)(
+  'waits for the actual release after a mode change during selection, then %s (#832)', async action => {
+    const network = vi.fn<typeof fetch>(async (_url, init) => init?.method === 'POST'
+      ? Response.json([{ translations: [{ text: 'complete' }] }]) : definition());
+    globalThis.fetch = network;
+    await mount();
+    const { readTranslationKey } = await import('../../src/keys/store');
+    const read = vi.mocked(readTranslationKey).mockResolvedValue({ outcome: 'found', secret: 'synthetic' });
+    onTestFinished(() => { read.mockReset(); });
+    settings = { ...settings, service: 'microsoft' };
+    await act(async () => { tree!.update(createElement(Probe, { width: 900 })); });
+    const drag = (text: string, selecting: boolean) => act(async () => {
+      select({ type: 'openreader:selection', text, multipleWords: text.includes(' '), selecting });
+    });
+    const dictionary = action === 'Dictionary';
+    await drag(dictionary ? 'give up' : 'give', true);
+    await act(async () => handle.mode(dictionary ? 'dictionary' : 'translation'));
+    expect.soft(network).not.toHaveBeenCalled();
+    if (action === 'close') {
+      await act(async () => handle.close());
+      expect(network).not.toHaveBeenCalled();
+      return;
+    }
+    if (!dictionary) await drag('give up', true);
+    await drag('give up', false);
+    expect(network).toHaveBeenCalledOnce();
+    const [url, init] = network.mock.calls[0];
+    if (dictionary) expect(url).toBe(endpoint('give up'));
+    else expect(JSON.parse(String(init?.body))).toEqual([{ Text: 'give up' }]);
+  });
 
 it('real HTTP refusal semantics survive held delivery instead of becoming a fake dictionary success', async () => {
   const response = new Response('{"message":"not found"}', { status: 404 });
@@ -603,4 +778,112 @@ it.each([undefined, null] as const)('preserves original Response identity, read 
   parent.abort();
   expect(original.mock.calls[0]![1]?.signal?.aborted).toBe(true);
   expect((await body).name).toBe('AbortError'); expect(json).toHaveBeenCalledTimes(1);
+});
+
+it('keeps credentials out of HX console, file and system output for both fetch controls (#834)', async () => {
+  const original = vi.fn<typeof fetch>(async () => definition());
+  globalThis.fetch = original;
+  await mount();
+  const { forbidCredential } = await import('../../src/debug/credentials');
+  const { createDebugLog, setDebugLogWriter, flushDebugLog } = await import('../../src/debug/debug-log');
+  const system: string[] = [], file: string[] = [];
+  setDebugLogWriter(createDebugLog({
+    files: { list: () => [], size: () => 0, append: (_name, text) => void file.push(text), remove() {} },
+    now: Date.now, systemLog: line => void system.push(line),
+  }));
+  try {
+    const secret = 'synthetic-crossing-value';
+    forbidCredential('fixture', secret);
+    harness.hlog(`diagnostic ${secret}`);
+    const url = 'https://user:private-pw@server.invalid/path?key=private-query#private-fragment';
+    const init = { method: 'POST', body: 'ordinary '.padEnd(389, ' ') + secret };
+    harness.watchFetch('server.invalid');
+    await fetch(url, init);
+    expect(original).toHaveBeenCalledWith(url, init);
+    harness.breakFetch('server.invalid', 1);
+    await expect(fetch(url)).rejects.toThrow('network connection was lost');
+    flushDebugLog();
+    for (const lines of [vi.mocked(console.log).mock.calls.flat(), system, file]) {
+      const out = lines.join('\n');
+      expect(out).not.toMatch(/private-|synthetic/);
+      expect(out).toContain('diagnostic [credential]');
+      expect(out).toContain('fetch POST https://server.invalid/path ordinary');
+      expect(out).toContain('fetch refused (1) https://server.invalid/path');
+    }
+  } finally { setDebugLogWriter(null); }
+});
+
+it('counts matching hosts and subdomains and simulates an Expo connection loss (#844)', async () => {
+  const original = vi.fn<typeof fetch>(async () => definition());
+  globalThis.fetch = original;
+  await mount();
+  harness.breakFetch('YouDao.com', 2);
+  await fetch('https://www.youdao.com/first');
+  const problem = await fetch('https://aidemo.YOUDAO.com/second').catch(error => error);
+  expect(problem).toBeInstanceOf(Error);
+  expect(problem).not.toBeInstanceOf(TypeError);
+  expect(problem.message).toContain('network connection was lost');
+  expect(original).toHaveBeenCalledTimes(1);
+});
+
+it('matches the selected port and host only, never text elsewhere in a URL (#844)', async () => {
+  const original = vi.fn<typeof fetch>(async () => definition());
+  globalThis.fetch = original;
+  await mount();
+  const unrelated = [
+    'https://somewhere.invalid/fixture.invalid:8915', 'https://other.invalid/?server=fixture.invalid:8915',
+    'https://notfixture.invalid:8915/', 'https://fixture.invalid:8916/',
+    'https://fixture.invalid:8915@other.invalid/', 'https://fixture.invalid.evil.invalid:8915/',
+  ];
+  harness.watchFetch('fixture.invalid:8915');
+  for (const url of unrelated) await fetch(url, { method: 'POST', body: 'unrelated' });
+  const request = new Request('https://fixture.invalid:8915/selected', { method: 'POST' });
+  await fetch(request);
+  await fetch(request, { method: 'PUT' });
+  const watched = vi.mocked(console.log).mock.calls.flat().filter(line => /^HX fetch (GET|POST|PUT) /.test(line));
+  expect(watched).toEqual(['HX fetch POST https://fixture.invalid:8915/selected', 'HX fetch PUT https://fixture.invalid:8915/selected']);
+  harness.breakFetch('fixture.invalid:8915', 1);
+  for (const url of unrelated) await fetch(url);
+  await expect(fetch(request)).rejects.toThrow('network connection was lost');
+});
+
+it('reports an unusable fetch command without replacing the active hook (#844)', async () => {
+  globalThis.fetch = vi.fn<typeof fetch>(async () => definition());
+  await mount();
+  harness.breakFetch('server.invalid', 1);
+  const installed = globalThis.fetch;
+  harness.watchFetch('');
+  harness.breakFetch('server.invalid', NaN);
+  expect(globalThis.fetch).toBe(installed);
+  expect(console.log).toHaveBeenCalledWith(expect.stringContaining('fetch hook refused'));
+  await expect(fetch('https://server.invalid')).rejects.toThrow('network connection was lost');
+});
+
+it('retires references captured before replacement and unbreakfetch (#844)', async () => {
+  const original = vi.fn<typeof fetch>(async () => definition());
+  globalThis.fetch = original;
+  await mount();
+  harness.breakFetch('server.invalid', 1);
+  const broken = globalThis.fetch;
+  harness.watchFetch('server.invalid');
+  const watched = globalThis.fetch;
+  await broken('https://server.invalid');
+  harness.unbreakFetch();
+  await watched('https://server.invalid');
+  expect(original).toHaveBeenCalledTimes(2);
+  expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining('HX fetch GET'));
+});
+
+it.each([false, true])('retires the last request hook on unmount with foreign replacement = %s (#844)', async replacement => {
+  const original = vi.fn<typeof fetch>(async () => definition());
+  globalThis.fetch = original;
+  await mount();
+  harness.breakFetch('server.invalid', 1);
+  const captured = globalThis.fetch;
+  const current = replacement ? vi.fn<typeof fetch>(original) : original;
+  if (replacement) globalThis.fetch = current;
+  await act(async () => { tree!.unmount(); }); tree = undefined;
+  expect(globalThis.fetch).toBe(current);
+  await captured('https://server.invalid');
+  expect(original).toHaveBeenCalledTimes(1);
 });

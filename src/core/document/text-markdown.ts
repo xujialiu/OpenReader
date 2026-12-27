@@ -82,4 +82,5 @@ export function markdownSpine(text: string, spine: TextSpine) {
       // Raw HTML, including scripts, embedded documents and remote resources, contributes no markup.
     }
   }
+  spine.finish();
 }

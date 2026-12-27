@@ -5,12 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PhoneLandscape } from '../../src/app/reader-landscape';
 import { HighlightPage } from '../../src/app/highlight-section';
 import { DEFAULT_APPEARANCE } from '../../src/renderer/highlighter';
-import { Drawer } from '../../src/app/drawer';
+import { Drawer, DrawerRow } from '../../src/app/drawer';
 import { drawerDetentHeight } from '../../src/app/drawer-height';
 import { LookupDrawer } from '../../src/app/lookup-drawer';
 import { useLookup, type LookupHandle } from '../../src/app/use-lookup';
 import type { SavedHighlight } from '../../src/core/document/saved-highlight';
 import { SavedHighlights } from '../../src/app/saved-highlights';
+import * as store from '../../src/app/saved-highlight-store';
 import { readHighlights, saveHighlight, saveHighlightNote } from '../../src/app/saved-highlight-store';
 import { ContentsSheet } from '../../src/app/contents-sheet';
 import { contentsOf, EMPTY_CONTENTS } from '../../src/core/document/contents';
@@ -55,7 +56,8 @@ vi.mock('../../src/app/controls', () => ({
 }));
 vi.mock('../../src/app/icon', () => ({ Icon: 'Icon' }));
 vi.mock('../../modules/open-reader-palette', () => ({ NativePalette: 'Palette' }));
-vi.mock('expo-clipboard', () => ({}));
+const clipboard = vi.hoisted(() => vi.fn<(text: string) => Promise<boolean>>());
+vi.mock('expo-clipboard', () => ({ setStringAsync: clipboard }));
 vi.mock('../../src/app/translation-screen', () => ({ TRANSLATION_SERVICES: [] }));
 vi.mock('../../src/app/routes', () => ({ useShell: () => ({ settings }) }));
 vi.mock('react-native-gesture-handler', () => ({ GestureDetector: 'GestureDetector' }));
@@ -88,7 +90,7 @@ async function lookupSheet() {
   const lookup: LookupHandle = {
     selection: word, highlightOnly: true, result: null, error: null, audioError: null, loading: false, pronouncing: false,
     writingNote: null, setWritingNote: vi.fn(),
-    close: vi.fn(), mode: vi.fn(), editHighlight: vi.fn(), retry: vi.fn(), pronounce: vi.fn(), cancelAudio: vi.fn(),
+    close: vi.fn(), mode: vi.fn(), editHighlight: vi.fn(), retry: vi.fn(), pronounce: vi.fn(), cancelAudio: vi.fn(), cancelRequest: vi.fn(),
   };
   const render = () => createElement(LookupDrawer, {
     lookup, service: 'youdao' as const, onService: vi.fn(), onHighlight: vi.fn(), highlightContent: null, onSaveNote: vi.fn(), onScreenChange,
@@ -198,7 +200,7 @@ it.each(['Add note', 'Edit note'] as const)('saves from %s and returns to its de
       view().update(render());
     },
     highlightOnly: true, result: null, error: null, audioError: null, loading: false, pronouncing: false,
-    close: vi.fn(), mode: vi.fn(), editHighlight: vi.fn(), retry: vi.fn(), pronounce: vi.fn(), cancelAudio: vi.fn(),
+    close: vi.fn(), mode: vi.fn(), editHighlight: vi.fn(), retry: vi.fn(), pronounce: vi.fn(), cancelAudio: vi.fn(), cancelRequest: vi.fn(),
   };
   const save = vi.fn(() => true);
   const render = () => createElement(LookupDrawer, {
@@ -262,7 +264,12 @@ async function mountHighlights(document: string, listOpen = false) {
       renderLookup: tab => createElement(LookupDrawer, { ...tab, lookup, service: 'youdao', onService: vi.fn() }) });
   }
   await act(async () => { mounted = create(createElement(Reader, { listOpen })); });
+  const openList = () => act(async () => view().update(createElement(Reader, { listOpen: true })));
   const closeList = () => act(async () => view().update(createElement(Reader, { listOpen: false })));
+  const selectNew = () => act(async () => {
+    select({ type: SELECTION_MESSAGE, session: 1, text: 'soil', multipleWords: false, selecting: false,
+      location: { section: 0, cfi: 'next', text: 'soil', block: 1, offset: 0, endBlock: 1, inside: null, top: 40, bottom: 60 } });
+  });
   const selectMark = (id: number, direct = false) => act(async () => {
     const passage = readHighlights(document).find(mark => mark.id === id)!;
     select({ type: SELECTION_MESSAGE, session: 1, text: passage.text, multipleWords: passage.text.includes(' '), selecting: false,
@@ -271,7 +278,7 @@ async function mountHighlights(document: string, listOpen = false) {
   const press = (label: string) => act(async () => {
     view().root.findByProps({ accessibilityLabel: label }).props.onPress();
   });
-  return { bridge, publish, closeList, selectMark, press };
+  return { bridge, publish, openList, closeList, selectMark, selectNew, press };
 }
 
 it('returns to the same Highlight after an interrupted Edit note (#553)', async () => {
@@ -336,6 +343,75 @@ it.each([true, false])('preserves the open Note when Undo expires during editing
   expect(publish.mock.calls.length).toBeGreaterThan(reports);
   await report();
   expect(readHighlights(document).map(mark => mark.note)).toEqual(['First note\n\nRevised second']);
+});
+
+it.each([true, false])('edits the complete joined Note despite a failed list refresh (direct=%s) (#800)', async direct => {
+  const document = 'join-refresh-' + direct;
+  const whole = { section: 0, cfi: 'whole', text: 'white cloud', block: 1, offset: 0, endBlock: 1 };
+  const part = { ...whole, cfi: 'part', text: 'cloud', offset: 6 };
+  const inner = saveHighlight(document, part, 'One', 'one');
+  const outer = saveHighlight(document, whole, 'One', 'one');
+  saveHighlightNote(document, inner, 'Keep', 100);
+  saveHighlightNote(document, outer, 'Outer', 200);
+  const { publish, selectMark, press } = await mountHighlights(document);
+  const [members, receive] = publish.mock.lastCall!;
+  const fault = vi.spyOn(store, 'readHighlights').mockImplementationOnce(() => { throw new Error('disk I/O error'); });
+  try {
+    await act(async () => receive!([{ passage: whole, members: [...members] }]));
+  } finally { fault.mockRestore(); }
+  expect(readHighlights(document).map(row => row.note)).toEqual(['Outer\n\nKeep']);
+  await selectMark(outer, direct);
+  if (!direct) await press('Edit note');
+  const field = view().root.findByProps({ accessibilityLabel: 'Note text' });
+  await act(async () => field.props.onChangeText(field.props.defaultValue + '!'));
+  await press('Done');
+  expect(readHighlights(document).map(row => row.note)).toEqual(['Outer\n\nKeep!']);
+  expect(publish.mock.lastCall![0].map(mark => mark.id)).toEqual([outer]);
+});
+
+it.each(['Highlights', 'save'])('recovers a failed first read on the next %s (#822)', async action => {
+  const document = 'read-recovery-' + action;
+  const mark = { section: 0, cfi: 'first', text: 'cloud', block: 0, offset: 0, endBlock: 0 };
+  const id = saveHighlight(document, mark, 'One', '1');
+  saveHighlightNote(document, id, 'Thought', 1);
+  const fault = vi.spyOn(store, 'readHighlights').mockImplementationOnce(() => { throw new Error('disk I/O error'); });
+  try {
+    const { publish, openList, press, selectNew } = await mountHighlights(document);
+    expect(app.alert).toHaveBeenLastCalledWith('Could not read highlights', expect.stringContaining('disk I/O error'));
+    if (action === 'save') {
+      await selectNew();
+      await press('pink');
+      expect(publish.mock.lastCall![0]).toMatchObject([{ id, hasNote: true }, { text: 'soil', colour: 'pink' }]);
+    } else {
+      await openList();
+      expect(publish.mock.lastCall![0]).toMatchObject([{ id, hasNote: true }]);
+      expect(view().root.findAllByProps({ accessibilityLabel: 'cloud, has note' })).toHaveLength(1);
+    }
+  } finally { fault.mockRestore(); }
+});
+
+it.each(['read', 'write'])('only keeps Done open when the Note write fails (%s refusal, #822)', async failure => {
+  const document = 'done-' + failure;
+  const mark = { section: 0, cfi: 'first', text: 'cloud', block: 0, offset: 0, endBlock: 0 };
+  const id = saveHighlight(document, mark, 'One', '1');
+  saveHighlightNote(document, id, 'Earlier', 100);
+  const { selectMark, press } = await mountHighlights(document);
+  await selectMark(id, true);
+  const editor = view().root.findAll(node => String(node.type) === 'BottomSheet').at(-1)!;
+  const field = view().root.findByProps({ accessibilityLabel: 'Note text' });
+  await act(async () => field.props.onChangeText('Updated'));
+  const refuse = () => { throw new Error('disk I/O error'); };
+  const fault = failure === 'read' ? vi.spyOn(store, 'readHighlights').mockImplementationOnce(refuse)
+    : vi.spyOn(store, 'saveHighlightNote').mockImplementationOnce(refuse);
+  try { await press('Done'); } finally { fault.mockRestore(); }
+  if (failure === 'write') {
+    expect(readHighlights(document)[0].note).toBe('Earlier');
+    expect(editor.props.isPresented).toBe(true);
+    expect(view().root.findByProps({ accessibilityLabel: 'Note text' })).toBe(field);
+    await press('Done');
+  }
+  expect(readHighlights(document)[0]).toMatchObject({ note: 'Updated', noteCreatedAt: 100 });
+  expect(editor.props.isPresented).toBe(false);
 });
 
 async function drawer(extra = {}) {
@@ -514,6 +590,66 @@ it('keeps native sheet detents in compact height only for the ordinary landscape
   expect(modifiers()).not.toContainEqual({ $type: 'openReaderLandscapeDrawer' });
 });
 
+async function translationDrawer() {
+  const cancelRequest = vi.fn(), onService = vi.fn();
+  const lookup: LookupHandle = {
+    selection: { text: 'tall trees', mode: 'translation', selecting: false, attempt: 0 },
+    result: null, highlightOnly: false, error: null, audioError: null, loading: false, pronouncing: false,
+    writingNote: null, setWritingNote: vi.fn(), cancelRequest,
+    close: vi.fn(), mode: vi.fn(), editHighlight: vi.fn(), retry: vi.fn(), pronounce: vi.fn(), cancelAudio: vi.fn(),
+  };
+  const render = () => createElement(LookupDrawer, {
+    lookup, service: 'microsoft', onService, onHighlight: vi.fn(), onSaveNote: vi.fn(), highlightContent: null,
+  });
+  await act(async () => { mounted = create(render()); });
+  const result = async (text: string) => {
+    lookup.result = { source: 'Microsoft', text, pronunciations: [] };
+    await act(async () => view().update(render()));
+  };
+  return { cancelRequest, onService, result };
+}
+
+it('retires a pending translation only when the Service actually changes (#815)', async () => {
+  const { cancelRequest, onService } = await translationDrawer();
+  const menu = view().root.find(node => String(node.type) === 'ChoiceMenu');
+  await act(async () => menu.props.onChoose('microsoft'));
+  expect(cancelRequest).not.toHaveBeenCalled();
+  await act(async () => menu.props.onChoose('google'));
+  expect(cancelRequest).toHaveBeenCalledOnce();
+  expect(onService).toHaveBeenLastCalledWith('google');
+});
+
+it.each(['success', 'failure'])('ignores a late Copy result %s after the result changes (#835)', async outcome => {
+  const { result } = await translationDrawer();
+  await result('first translation');
+  const pending = Promise.withResolvers<boolean>();
+  clipboard.mockReset().mockReturnValueOnce(pending.promise);
+  const copy = (label: string) => view().root.find(node => String(node.type) === 'Pressable' && node.props.accessibilityLabel === label);
+  const feedback = () => copy('Copy result').find(node => String(node.type) === 'Text').props.children;
+  const errors = () => view().root.findAll(node => String(node.type) === 'Text' && node.props.children === 'Could not copy. Try again.');
+  await act(async () => copy('Copy result').props.onPress());
+  expect(clipboard).toHaveBeenCalledExactlyOnceWith('first translation');
+  await result('second translation');
+  await act(async () => {
+    if (outcome === 'success') pending.resolve(true);
+    else pending.reject(new Error('Clipboard refused'));
+  });
+  expect(feedback()).toBe('Copy result');
+  expect(errors()).toHaveLength(0);
+  clipboard.mockResolvedValueOnce(true).mockRejectedValueOnce(new Error('Clipboard refused')).mockResolvedValue(true);
+  await act(async () => copy('Copy result').props.onPress());
+  expect(clipboard).toHaveBeenLastCalledWith('second translation');
+  expect(feedback()).toBe('Copied');
+  await act(async () => copy('Copy result').props.onPress());
+  expect(errors()).toHaveLength(1);
+  expect(feedback()).toBe('Copy result');
+  await act(async () => copy('Copy result').props.onPress());
+  expect(feedback()).toBe('Copied');
+  expect(errors()).toHaveLength(0);
+  await act(async () => copy('Copy selected').props.onPress());
+  expect(clipboard).toHaveBeenLastCalledWith('tall trees');
+});
+
 describe('short Drawer content (#752)', () => {
   it('keeps Contents explanations readable without crowding out the list at large text sizes', async () => {
     const contents = contentsOf([{ id: '1', label: 'Chapter', href: 'unknown', subitems: [] }], []);
@@ -533,7 +669,7 @@ describe('short Drawer content (#752)', () => {
       result: { source: 'Youdao', text: 'Trees', pronunciations: [] },
       highlightOnly: false, error: null, audioError: null, loading: false, pronouncing: false,
       writingNote: null, setWritingNote: vi.fn(),
-      close: vi.fn(), mode: vi.fn(), editHighlight: vi.fn(), retry: vi.fn(), pronounce: vi.fn(), cancelAudio: vi.fn(),
+      close: vi.fn(), mode: vi.fn(), editHighlight: vi.fn(), retry: vi.fn(), pronounce: vi.fn(), cancelAudio: vi.fn(), cancelRequest: vi.fn(),
     };
     await act(async () => {
       mounted = create(createElement(LookupDrawer, {
@@ -568,4 +704,134 @@ describe('short Drawer content (#752)', () => {
       expect(current).toBe(palette);
     }
   });
+});
+
+it.each(['handoff', 'expansion', 'swipe first'])('keeps repeated dismissal reports in the original Drawer presentation (%s, #851)', async scenario => {
+  const complete = vi.fn();
+  const sheets = () => view().root.findAll(node => String(node.type) === 'BottomSheet');
+  const render = (contents: boolean, voice: boolean) => {
+    const first = { title: 'Contents', visible: contents, children: null, onDismiss: complete,
+      onClose: () => view().update(render(false, voice)) };
+    const second = { title: 'Voice', visible: voice, children: null, onClose: vi.fn() };
+    return createElement('View', null, createElement(Drawer, first), createElement(Drawer, second));
+  };
+  await act(async () => { mounted = create(render(true, false)); });
+  const first = sheets()[0];
+  if (scenario === 'swipe first') {
+    const { onDismiss, onIsPresentedChange } = first.props;
+    await act(async () => { onDismiss(); onDismiss(); });
+    await act(async () => onIsPresentedChange(false));
+    await act(async () => view().update(render(false, true)));
+    expect(sheets()[1].props.isPresented).toBe(true);
+    expect(complete).toHaveBeenCalledOnce();
+    return;
+  }
+  await act(async () => view().update(render(false, false)));
+  const previous = first.props;
+  await act(async () => view().update(render(true, false)));
+  expect(first.props.isPresented).toBe(false);
+  await act(async () => previous.onDismiss());
+  const reopened = sheets()[0];
+  expect(reopened.props.isPresented).toBe(true);
+  const selection = () => reopened.find(node => String(node.type) === 'Group').props.modifiers
+    .find((modifier: { detents?: unknown }) => modifier.detents).options;
+  await act(async () => selection().onSelectionChange('large'));
+  await act(async () => previous.onDismiss());
+  if (scenario === 'expansion') {
+    expect(selection().selection).toBe('large');
+    await act(async () => previous.onIsPresentedChange(false));
+    expect(reopened.props.isPresented).toBe(true);
+    expect(complete).toHaveBeenCalledOnce();
+    expect(first).not.toBe(reopened);
+    return;
+  }
+  await act(async () => view().update(render(true, true)));
+  expect(reopened.props.isPresented).toBe(false);
+  expect(sheets()[1].props.isPresented).toBe(false);
+  await act(async () => reopened.props.onDismiss());
+  expect(sheets()[1].props.isPresented).toBe(true);
+  expect(complete).toHaveBeenCalledTimes(2);
+});
+
+it.each(['Highlights', 'Download'])('keeps the %s actions and title inside a narrow header at large text sizes (#865)', async title => {
+  // Local system font reference widths at 17 and 60 points, before padding.
+  // The sheet can be narrower than the window and the same buttons stay mounted.
+  const select = vi.fn();
+  const cancel = vi.fn();
+  const all = { label: 'Deselect all', onPress: select };
+  const d = await drawer(title === 'Highlights'
+    ? { title, leadingAction: all, action: { label: 'Cancel', onPress: cancel } }
+    : { title, onBack: cancel, action: all });
+  const heading = view().root.find(node => String(node.type) === 'Text' && node.props.accessibilityRole === 'header');
+  const actions = view().root.findAll(node => String(node.type) === 'Pressable');
+  const style = (styles: unknown) => Object.assign({}, ...[styles].flat());
+  try {
+    for (const [width, scale] of [[402, 1], [402, 3.53], [375, 3.53], [580, 3.53], [375, 1]]) {
+      screen.fontScale = scale;
+      await d.update();
+      const interior = width - 2 * style(heading.parent!.parent!.props.style).paddingHorizontal;
+      const ends = [];
+      for (const button of actions) {
+        const text = button.findAll(node => String(node.type) === 'Text')[0];
+        const target = style(button.props.style({ pressed: false }));
+        expect(target.height).toBeGreaterThanOrEqual(44);
+        if (!text) { ends.push(target.width); continue; }
+        const label = text.props.children;
+        const natural = label === 'Cancel' ? (scale === 1 ? 52 : 178) : (scale === 1 ? 88 : 292);
+        const end = view().root.find(node => String(node.type) === 'View' && node.props.onLayout &&
+          !node.props.onAccessibilityEscape && node.findAll(child => child === button).length > 0);
+        const limit = style(end.props.style).maxWidth;
+        const ideal = natural + 2 * target.paddingHorizontal + 2 * target.borderWidth;
+        const actual = limit?.endsWith('%') ? Math.min(ideal, interior * parseFloat(limit) / 100) : ideal;
+        ends.push(actual);
+        await act(async () => end.props.onLayout({ nativeEvent: { layout: { width: actual } } }));
+        if (scale === 1) expect(actual).toBe(ideal);
+        if (actual < ideal || (scale > 1 && target.height < 71)) {
+          expect(text.props.adjustsFontSizeToFit).toBe(true);
+          expect(button.props.accessibilityLabel).toBe(label);
+          expect(target.flexShrink).toBe(1);
+        }
+      }
+      expect(ends[0] + ends[1]).toBeLessThan(interior);
+      const clearance = style(heading.parent!.props.style).marginHorizontal;
+      expect(clearance).toBeGreaterThanOrEqual(Math.max(...ends));
+      expect(interior - 2 * clearance).toBeGreaterThanOrEqual(82);
+      if (scale > 1) expect(heading.props.adjustsFontSizeToFit).toBe(true);
+    }
+    await act(async () => { for (const button of actions) button.props.onPress(); });
+    expect(select).toHaveBeenCalledOnce();
+    expect(cancel).toHaveBeenCalledOnce();
+  } finally {
+    screen.fontScale = 1;
+  }
+});
+
+it.each([
+  // Column width, nesting level, accessory width, expected room for words.
+  [220, 7, 56, 49.5], [220, 5, 88, 33.5], [375, 24, 0, 163],
+  [220, 1, 56, 83], [580, 7, 56, 347], [375, 0, 0, 326],
+])('keeps chapter words beside their controls at width %i, depth %i, controls %i (#872)', async (width, level, controls, expected) => {
+  const press = vi.fn();
+  const props = { level, onPress: press, accessibilityLabel: 'Chapter',
+    accessory: controls ? createElement('Controls', { style: { width: controls } }) : null,
+    children: createElement('Text', null, 'Chapter') };
+  await drawer({ children: createElement(DrawerRow, props) });
+  const row = view().root.find(node => String(node.type) === 'Pressable' && node.props.accessibilityLabel === 'Chapter');
+  const style = Object.assign({}, ...row.props.style({ pressed: false }));
+  const line = row.find(node => String(node.type) === 'View' && [node.props.style].flat().some(style => style?.flexDirection === 'row' && style.gap));
+  const gap = Object.assign({}, ...line.props.style).gap;
+  const available = width - style.paddingLeft - style.paddingRight - (controls ? controls + gap : 0);
+  const spacer = line.findAll(node => String(node.type) === 'View' && node.props.style?.maxWidth)[0];
+  if (level) {
+    // Yoga resolves a direct flex child's maximum against the full row
+    // during space allocation. Only the inner row knows the words' width.
+    expect(spacer?.parent?.props.style.flexDirection).toBe('row');
+    expect(spacer?.parent?.parent?.props.style.flex).toBe(1);
+  }
+  const indent = spacer?.props.style;
+  const offset = indent ? Math.min(indent.width, available * parseFloat(indent.maxWidth) / 100) : 0;
+  expect(available - offset).toBe(expected);
+  expect(row.find(node => String(node.type) === 'Text').props.children).toBe('Chapter');
+  await act(async () => row.props.onPress());
+  expect(press).toHaveBeenCalledOnce();
 });

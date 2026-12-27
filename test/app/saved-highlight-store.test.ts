@@ -97,9 +97,21 @@ it('joins a legacy group atomically in its newest colour and preserves writing i
   store.saveHighlightNote('legacy overlap', pink, 'cloud note', 200);
   const members = [{ id: green, cfi: right.cfi }, { id: pink, cfi: left.cfi }];
   const group = { passage: at('union', 'white cloud soil', 0), members };
-  expect(store.joinHighlights('legacy overlap', group, { kind: 'upgrade' })).toBe(pink);
+  expect(store.joinHighlights('legacy overlap', group, { kind: 'upgrade' })?.id).toBe(pink);
   expect(store.readHighlights('legacy overlap')).toMatchObject([
     { id: pink, colour: 'pink', text: 'white cloud soil', note: 'cloud note\n\nsoil note' },
   ]);
   expect(store.joinHighlights('legacy overlap', group, { kind: 'upgrade' })).toBeNull();
+});
+
+it('keeps writing after an embedded NUL through a new read and Undo (#808)', () => {
+  const document = 'note-control';
+  const mark = { cfi: 'p', section: 0, block: 0, endBlock: 0, text: 'Excerpt', offset: 0 };
+  const id = saveHighlight(document, mark, 'One', 'one');
+  saveHighlightNote(document, id, 'First\0Second\fThird\n✍🏽', 100);
+  const [row] = readHighlights(document);
+  expect(row.note).toBe('First\ufffdSecond\fThird\n✍🏽');
+  removeHighlights(document, [row]);
+  restoreHighlight(document, row);
+  expect(readHighlights(document)).toEqual([row]);
 });

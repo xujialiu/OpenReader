@@ -12,6 +12,7 @@ import type { PdfRange, PdfSource } from '../../src/core/document/pdf';
 import { buildPdfLayout } from '../../src/core/document/pdf-layout';
 import { measurePdfHighlight, passageFor, selectionOrder, selectionRanges } from '../../src/core/document/pdf-passage';
 import { highlightPaintMark, type Passage } from '../../src/core/document/saved-highlight';
+import { SELECTION_MESSAGE, type SelectionMessage } from '../../src/renderer/messages';
 import { PdfReader } from '../../src/renderer/pdf-reader';
 import type { ReaderBridge } from '../../src/renderer/reader-bridge';
 
@@ -20,13 +21,13 @@ vi.mock('expo', () => ({ requireNativeModule: () => native }));
 vi.mock('expo-file-system', () => ({}));
 vi.mock('../../modules/open-reader-offline', () => ({}));
 vi.mock('../../src/app/library', () => ({}));
-vi.mock('react-native', () => ({ Alert: { alert: vi.fn() }, ScrollView: 'ScrollView', Text: 'Text',
+vi.mock('react-native', () => ({ Alert: { alert: vi.fn() }, Pressable: 'Pressable', View: 'View', ScrollView: 'ScrollView', Text: 'Text',
   StyleSheet: { create: (styles: unknown) => styles } }));
 vi.mock('react-native-gesture-handler', () => ({}));
 vi.mock('../../src/app/use-sweep', () => ({}));
-vi.mock('../../src/app/icon', () => ({}));
+vi.mock('../../src/app/icon', () => ({ Icon: 'Icon' }));
 vi.mock('../../src/app/controls', () => ({ INK: {} }));
-vi.mock('../../src/app/drawer', () => ({}));
+vi.mock('../../src/app/drawer', () => ({ DrawerFooter: 'DrawerFooter' }));
 vi.mock('../../src/app/selection-button', () => ({}));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -79,7 +80,8 @@ it('orders independent old and new marks within a page by column and then offset
   expect(readHighlights(id, book.source)).toEqual(marks);
 });
 
-async function saveSelection(document: string, selection: Passage, book = layout) {
+async function saveSelection(document: string, selection: Passage, book = layout,
+  fresh?: { inside: number | null; highlightOnly: boolean }) {
   let tab!: HighlightTab;
   let tree!: ReactTestRenderer;
   const bridge = {
@@ -89,13 +91,21 @@ async function saveSelection(document: string, selection: Passage, book = layout
       return () => {};
     },
   } as Pick<ReaderBridge, 'setSavedHighlights' | 'measureHighlight'>;
-  const lookup = { editHighlight: vi.fn(), selection: { location: { ...selection, inside: null }, adjusted: true } } as unknown as LookupHandle;
-  await act(async () => { tree = create(createElement(SavedHighlights, {
-    document, lookup, bridge: bridge as ReaderBridge, contents: EMPTY_CONTENTS, anchors: new Map(), listOpen: false,
-    renderLookup: value => { tab = value; return null; },
-  })); });
-  await act(async () => tab.onHighlight());
-  await act(async () => tree.unmount());
+  const editHighlight = vi.fn();
+  const render = (selected: boolean) => createElement(SavedHighlights, {
+    document, bridge: bridge as ReaderBridge, contents: EMPTY_CONTENTS, anchors: new Map(), listOpen: false,
+    lookup: { editHighlight, highlightOnly: fresh?.highlightOnly,
+      selection: selected ? { location: { ...selection, inside: fresh?.inside ?? null }, adjusted: !fresh } : null } as unknown as LookupHandle,
+    renderLookup: value => { tab = value; return selected && fresh?.highlightOnly ? value.highlightContent : null; },
+  });
+  await act(async () => { tree = create(render(false)); });
+  try {
+    await act(async () => tree.update(render(true)));
+    if (fresh?.highlightOnly) {
+      expect(editHighlight).toHaveBeenCalledWith(null, undefined);
+      await act(async () => tree.root.findByProps({ accessibilityLabel: 'blue' }).props.onPress());
+    } else await act(async () => tab.onHighlight());
+  } finally { await act(async () => tree.unmount()); }
 }
 
 it('joins older PDF marks using original overlaps even when speech skips the final line (#705)', async () => {
@@ -126,7 +136,7 @@ it('keeps Notes in physical order through overlap, edits, removal and Undo (#705
   const selection = at(...order.slice(1, 5));
   const marks = readHighlights(id);
   const group = measurePdfHighlight(layout, selection, marks.map(highlightPaintMark))!;
-  const joined = joinHighlights(id, group, { kind: 'save', chapter: 'Page 1', chapterKey: 'pdf-page-0' }, marks)!;
+  const joined = joinHighlights(id, group, { kind: 'save', chapter: 'Page 1', chapterKey: 'pdf-page-0' }, marks)!.id;
   expect(readHighlights(id)).toMatchObject([{ id: joined, note: 'First.\n\nSecond.', text: selection.text }]);
   saveHighlightNote(id, joined, 'Edited.', 300);
   colourHighlight(id, joined, 'pink');
@@ -244,7 +254,77 @@ it('keeps the moving mark and its Note, and rejects an old handle measurement af
   expect(joinHighlights(id, group, action, snapshot)).toBeNull();
   expect(readHighlights(id)).toEqual([snapshot[0]]);
   restoreHighlight(id, snapshot[1]);
-  expect(joinHighlights(id, group, action, snapshot)).toBe(moving);
+  expect(joinHighlights(id, group, action, snapshot)?.id).toBe(moving);
   expect(readHighlights(id)).toMatchObject([{ id: moving, colour: 'purple', text: selection.text,
     note: 'A thought.\n\nThe source.', noteCreatedAt: 100 }]);
+});
+
+it.each([false, true])('keeps a Note from before PDF glyph expansion across pages (spacing=%s) (#811)', async spacing => {
+  const first = { ...sheet(['A proﬁle.']), originalText: 'A pro le.' };
+  const last = { ...sheet(['The\ue01feld.']), insertions: spacing ? [{ at: 3, text: ' ' }] : undefined };
+  const older = buildPdfLayout({ pages: [first, last], outline: [] });
+  const ranges = selectionOrder(older.source).flat();
+  const passage = passageFor(older, ranges)!;
+  const gap = spacing ? ' ' : '';
+  expect(passage.text).toBe('A proﬁle.\nThe' + gap + '\ue01feld.');
+  const document = 'mixed-glyphs-' + spacing;
+  const id = saveHighlight(document, passage, 'Page 1', 'pdf-page-0');
+  saveHighlightNote(document, id, 'Keep this.', 1);
+  const marks = readHighlights(document);
+  const current = buildPdfLayout({ pages: [first, { ...last, expansions: [{ at: 3, text: 'fi' }] }], outline: [] });
+  const reader = new PdfReader();
+  const commands: unknown[] = [];
+  reader.attach({ command: async json => { commands.push(JSON.parse(json)); } }, current, 0,
+    () => {}, () => {}, () => {}, error => { throw new Error(error); });
+  reader.send({ kind: 'savedHighlights', marks: marks.map(highlightPaintMark) });
+  reader.detach();
+  expect.soft(commands.at(-1)).toMatchObject({ kind: 'marks', marks: [{ id, hasNote: true, ranges }] });
+  const overlap = passageFor(current, [ranges[1]])!;
+  expect.soft(measurePdfHighlight(current, overlap, marks.map(highlightPaintMark))?.passage.text)
+    .toBe('A proﬁle.\nThe' + gap + 'field.');
+  native.extract.mockResolvedValue(JSON.stringify(current.source));
+  native.annotate.mockClear();
+  await exportPdf('original.pdf', 'copy.pdf', marks);
+  expect(JSON.parse(native.annotate.mock.calls[0][2])).toMatchObject([
+    { ranges, text: first.originalText + '\n' + last.text, note: 'Keep this.' },
+  ]);
+  for (const text of [passage.text.replace('ﬁ', 'fi'), passage.text.replace('\n', ''), passage.text.replace('eld', 'end')]) {
+    await expect(exportPdf('original.pdf', 'copy.pdf', [{ ...marks[0], text }])).rejects.toThrow('could not be located');
+  }
+  expect(native.annotate).toHaveBeenCalledOnce();
+  expect(readHighlights(document)).toEqual(marks);
+});
+
+it.each([true, false])('joins both Notes on the first drag across PDF pages (Highlight only=%s) (#816)', async highlightOnly => {
+  const document = 'initial-drag-' + highlightOnly;
+  const book = buildPdfLayout({ outline: [], pages: [sheet(['White cloud']), sheet(['over green soil.'])] });
+  const first = { page: 0, start: 6, end: 11 };
+  const last = { page: 1, start: 5, end: 10 };
+  for (const [index, word] of [first, last].entries()) {
+    const id = saveHighlight(document, passageFor(book, [word])!, 'Page ' + (index + 1), 'pdf-page-' + index, 'yellow');
+    saveHighlightNote(document, id, index ? 'Second' : 'First', index);
+  }
+  const reader = new PdfReader();
+  const messages: SelectionMessage[] = [];
+  reader.attach({ command: async () => {} }, book, 0, m => {
+    if (m.type === SELECTION_MESSAGE) messages.push(m);
+  }, () => {}, () => {}, error => { throw new Error(error); });
+  const before = readHighlights(document);
+  reader.send({ kind: 'savedHighlights', marks: before.map(highlightPaintMark) });
+  const release = (...ranges: PdfRange[]) => {
+    reader.event({ kind: 'selection', ranges, top: 0, bottom: 20 });
+    return messages.at(-1)!.location!;
+  };
+  expect(release({ ...first, start: 7 }).inside).toBe(before[0].id);
+  expect.soft(release({ ...first, start: 0 }).inside).toBeNull();
+  expect.soft(release({ ...last, end: 15 }).inside).toBeNull();
+  expect(release(first, { ...last, start: 0 }).inside).toBeNull();
+  const location = release({ ...first, start: 0 }, { ...last, start: 0, end: 15 });
+  await saveSelection(document, location, book, { inside: location.inside, highlightOnly });
+  expect(readHighlights(document)).toMatchObject([{ text: 'White cloud\nover green soil', cfi: location.cfi,
+    note: 'First\n\nSecond', colour: highlightOnly ? 'blue' : 'yellow' }]);
+  const joined = readHighlights(document);
+  reader.send({ kind: 'savedHighlights', marks: joined.map(highlightPaintMark) });
+  expect(release(first, { ...last, start: 0 }).inside).toBe(joined[0].id);
+  reader.detach();
 });

@@ -18,7 +18,7 @@
  * secure input so it can be edited or cleared (ADR 0026).
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 
 import type { ProviderId } from '../core/providers/types';
 import {
@@ -33,6 +33,7 @@ import {
 } from '../keys/store';
 
 import { useShell } from './routes';
+import { latestProviderEdit, subscribeProviderEdits } from './provider-edits';
 import { headersAreOffered, keyIsOffered } from './settings';
 
 /**
@@ -118,7 +119,10 @@ function useProviderSecret(provider: ProviderId, store: SecretStore): ProviderSe
    * derives that rather than briefly claiming the previous Provider's secret
    * belongs to this one.
    */
-  const [answered, setAnswered] = useState<{ provider: ProviderId; presence: SecretPresence } | null>(null);
+  const edit = useSyncExternalStore(subscribeProviderEdits, () => latestProviderEdit(provider));
+  const [answered, setAnswered] = useState<{
+    provider: ProviderId; edit: typeof edit; presence: SecretPresence;
+  } | null>(null);
 
   const look = useCallback(async (): Promise<SecretPresence> => {
     if (!store.offered(provider)) return { state: 'not-offered' };
@@ -130,32 +134,33 @@ function useProviderSecret(provider: ProviderId, store: SecretStore): ProviderSe
 
   useEffect(() => {
     let watching = true;
-    void look().then((found) => {
-      if (watching) setAnswered({ provider, presence: found });
-    });
+    void (async () => {
+      await edit;
+      if (!watching) return;
+      const presence = await look();
+      if (watching) setAnswered({ provider, edit, presence });
+    })();
     return () => {
       watching = false;
     };
-  }, [look, provider, secretsWritten]);
+  }, [look, provider, secretsWritten, edit]);
 
-  const presence: SecretPresence = answered?.provider === provider ? answered.presence : { state: 'unknown' };
+  const presence: SecretPresence = answered?.provider === provider && answered.edit === edit ? answered.presence : { state: 'unknown' };
 
   const save = useCallback(
     async (secret: string) => {
       const change = await store.save(provider, secret.trim());
-      setAnswered({ provider, presence: await look() });
       noteSecretWritten(provider);
       return change.outcome === 'done' ? null : change.refusal.message;
     },
-    [provider, look, store, noteSecretWritten],
+    [provider, store, noteSecretWritten],
   );
 
   const forget = useCallback(async () => {
     const change = await store.forget(provider);
-    setAnswered({ provider, presence: await look() });
     noteSecretWritten(provider);
     return change.outcome === 'done' ? null : change.refusal.message;
-  }, [provider, look, store, noteSecretWritten]);
+  }, [provider, store, noteSecretWritten]);
 
   const withSecret = useCallback(
     async <T,>(use: (secret: string) => Promise<T>): Promise<T> => {

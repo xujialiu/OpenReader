@@ -29,7 +29,11 @@ function db(): SQLiteDatabase {
 }
 
 export function readHighlights(document: string, pdf?: PdfSource): SavedHighlight[] {
-  const rows = db().getAllSync<SavedHighlight>('SELECT * FROM highlight WHERE document = ? ORDER BY section, block, offset, id', document);
+  return orderHighlights(db().getAllSync<SavedHighlight>('SELECT * FROM highlight WHERE document = ?', document), pdf);
+}
+
+export function orderHighlights(rows: SavedHighlight[], pdf?: PdfSource): SavedHighlight[] {
+  rows.sort((a, b) => a.section - b.section || a.block - b.block || a.offset - b.offset || a.id - b.id);
   if (rows.length < 2 || !rows[0].cfi.startsWith('pdf-selection:')) return rows;
   // Older PDF marks used speech Block numbers. All versions have a
   // physical page, even while waiting for the current column order (#705).
@@ -44,24 +48,29 @@ export function readHighlights(document: string, pdf?: PdfSource): SavedHighligh
 export function saveHighlight(document: string, passage: Passage, chapter: string, chapterKey: string, colour?: HighlightColour): number {
   const exact = db().getFirstSync<SavedHighlight>('SELECT * FROM highlight WHERE document = ? AND cfi = ?', document, passage.cfi);
   if (exact && !colour) return exact.id;
-  return joinHighlights(document, { passage, members: exact ? [exact] : [] }, { kind: 'save', chapter, chapterKey, colour })!;
+  return joinHighlights(document, { passage, members: exact ? [exact] : [] }, { kind: 'save', chapter, chapterKey, colour })!.id;
 }
 
-export function colourHighlight(document: string, id: number, colour: HighlightColour): void {
+export function colourHighlight(document: string, id: number, colour: HighlightColour): SavedHighlight {
   const connection = db();
+  let result: SavedHighlight | null = null;
   connection.withTransactionSync(() => {
-    if (connection.runSync('UPDATE highlight SET colour = ? WHERE document = ? AND id = ?', colour, document, id).changes) {
-      connection.runSync('INSERT OR REPLACE INTO pen VALUES (1, ?)', colour);
-    }
+    result = connection.getFirstSync<SavedHighlight>(
+      'UPDATE highlight SET colour = ? WHERE document = ? AND id = ? RETURNING *', colour, document, id);
+    if (result) connection.runSync('INSERT OR REPLACE INTO pen VALUES (1, ?)', colour);
   });
+  if (!result) throw new Error('The highlight is no longer available.');
+  return result;
 }
 
-export function saveHighlightNote(document: string, id: number, text: string, createdAt: number): void {
-  const note = text.trim() ? text : null;
-  const result = db().runSync(`UPDATE highlight SET note = ?,
+export function saveHighlightNote(document: string, id: number, text: string, createdAt: number): SavedHighlight {
+  // expo-sqlite binds TEXT as a C string. A pasted NUL would truncate the Note.
+  const note = text.trim() ? text.replaceAll('\0', '\ufffd') : null;
+  const result = db().getFirstSync<SavedHighlight>(`UPDATE highlight SET note = ?,
     noteCreatedAt = CASE WHEN ? IS NULL THEN NULL ELSE COALESCE(noteCreatedAt, ?) END
-    WHERE document = ? AND id = ?`, note, note, createdAt, document, id);
-  if (!result.changes) throw new Error('The highlight is no longer available.');
+    WHERE document = ? AND id = ? RETURNING *`, note, note, createdAt, document, id);
+  if (!result) throw new Error('The highlight is no longer available.');
+  return result;
 }
 
 type JoinAction =
@@ -71,10 +80,10 @@ type JoinAction =
 
 /** A delayed measurement may refer to a mark already moved or removed. */
 export function joinHighlights(document: string, group: HighlightGroup, action: JoinAction,
-  snapshot?: readonly Pick<SavedHighlight, 'id' | 'cfi'>[]): number | null {
+  snapshot?: readonly Pick<SavedHighlight, 'id' | 'cfi'>[]): SavedHighlight | null {
   const connection = db();
   const { section, cfi, text, rangeText, block, offset, endBlock } = group.passage;
-  let result: number | null = null;
+  let result: SavedHighlight | null = null;
   connection.withTransactionSync(() => {
     const rows = connection.getAllSync<SavedHighlight>(
       'SELECT * FROM highlight WHERE document = ? AND section = ? ORDER BY block, offset, id', document, section);
@@ -121,15 +130,14 @@ export function joinHighlights(document: string, group: HighlightGroup, action: 
       if (row.id !== target?.id) connection.runSync('DELETE FROM highlight WHERE document = ? AND id = ?', document, row.id);
     }
     if (target) {
-      connection.runSync(`UPDATE highlight SET section = ?, cfi = ?, text = ?, rangeText = ?, block = ?, offset = ?,
-        endBlock = ?, chapter = ?, chapterKey = ?, colour = ?, note = ?, noteCreatedAt = ? WHERE document = ? AND id = ?`,
+      result = connection.getFirstSync<SavedHighlight>(`UPDATE highlight SET section = ?, cfi = ?, text = ?, rangeText = ?, block = ?, offset = ?,
+        endBlock = ?, chapter = ?, chapterKey = ?, colour = ?, note = ?, noteCreatedAt = ? WHERE document = ? AND id = ? RETURNING *`,
       section, cfi, text, rangeText ?? null, block, offset, endBlock, chapter, chapterKey, colour, note, created, document, target.id);
-      result = target.id;
     } else {
-      result = connection.getFirstSync<{ id: number }>(`INSERT INTO highlight
+      result = connection.getFirstSync<SavedHighlight>(`INSERT INTO highlight
         (document, section, cfi, text, rangeText, block, offset, endBlock, chapter, chapterKey, colour)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-      document, section, cfi, text, rangeText ?? null, block, offset, endBlock, chapter, chapterKey, colour)!.id;
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+      document, section, cfi, text, rangeText ?? null, block, offset, endBlock, chapter, chapterKey, colour);
     }
     if (action.kind === 'save' && action.colour) connection.runSync('INSERT OR REPLACE INTO pen VALUES (1, ?)', colour);
   });

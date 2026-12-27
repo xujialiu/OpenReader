@@ -34,6 +34,39 @@ it.each(['harbour.mobi', 'harbour.azw3', 'harbour-hybrid.mobi'])('preserves navi
   expect(await generateKindleEpub(source, 'Other file name', id)).toEqual(bytes);
 });
 
+it.each([
+  ['   ', 'File &amp; name'],
+  [' \0\0 ', 'File &amp; name'],
+  [' 海港\0\0', '海港'],
+  ['A &amp; B &#x2014; <Notes> & C', 'A & B — <Notes> & C'],
+  ['A &amp;amp; B', 'A &amp; B'],
+])('uses a readable Kindle title for the package, section and fallback Contents from %j (#830)', async (title, expected) => {
+  const bytes = await generateKindleEpub(plainMobi('<p>Text.</p>', title), 'File &amp; name', 'id');
+  const files = unzipSync(bytes);
+  const parse = (path: string) => new DOMParser().parseFromString(strFromU8(files['EPUB/' + path]), 'application/xml');
+  expect(parse('package.opf').getElementsByTagName('dc:title')[0].textContent).toBe(expected);
+  expect(parse('part-1.xhtml').getElementsByTagName('title')[0].textContent).toBe(expected);
+  expect(readDocumentNavigation(bytesAsArchive(bytes)).chapters[0].title).toBe(expected);
+});
+
+it('keeps Kindle chapter XML readable across control characters without moving file positions (#821)', async () => {
+  const before = '<html><head><style>p {\f color: red; }</style></head><body>' +
+    '<p title="a\vb">海\t&amp; 📘\nA\fB\0C&#1;D&#xFFFF;E</p><a filepos="0000000000">N</a>';
+  const source = plainMobi(before.replace('0000000000', String(Buffer.byteLength(before)).padStart(10, '0')) +
+    '<p>Note.</p><p>After.</p></body></html>');
+  const original = source.slice();
+  const files = unzipSync(await generateKindleEpub(source, 'Notes', 'id'));
+  const section = strFromU8(files['EPUB/part-1.xhtml']);
+  expect(section).not.toMatch(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]|&#xfff[ef];/i);
+  const doc = new DOMParser().parseFromString(section, 'application/xml');
+  const first = doc.getElementsByTagName('p')[0];
+  expect(first.textContent).toBe('海\t& 📘\nA\nB\ufffdC\ufffdD\ufffdE');
+  expect(first.getAttribute('title')).toBe('a\ufffdb');
+  const id = doc.getElementsByTagName('a')[0].getAttribute('href')!.split('#')[1];
+  expect(doc.getElementById(id)?.textContent).toBe('Note.');
+  expect(source).toEqual(original);
+});
+
 it('counts each paired MOBI line break once without moving later footnote targets (#502)', async () => {
   const before = '<html><body><p>甲<br></br>B<br class="verse"></br>C<br>D<br/>E<br><br>F<br></br><br></br>G</p>' +
     '<p><a filepos="0000000000">Note</a></p>';
@@ -48,6 +81,27 @@ it('counts each paired MOBI line break once without moving later footnote target
   expect(verse.getElementsByTagName('br')[1].getAttribute('class')).toBe('verse');
   const anchor = dom.getElementsByTagName('a')[0].getAttribute('href')!.split('#')[1];
   expect(dom.getElementById(anchor)?.textContent).toBe('Note body.');
+});
+
+it.each([
+  '<!-- <mbp:pagebreak/> <p>Editorial note.</p> -->',
+  '<span title="<pagebreak/>"></span>',
+  '<script>const example = "<mbp:pagebreak/>";</script>',
+])('splits only at a real MOBI page separator after %s (#804)', async hidden => {
+  const before = '<html><body><p>海</p>' + hidden + '<a filepos="0000000000">N</a><mbp:pagebreak title="a > b"/>';
+  const html = before.replace('0000000000', String(Buffer.byteLength(before)).padStart(10, '0')) +
+    '<p>Note.</p></body></html>';
+  const bytes = await generateKindleEpub(plainMobi(html), 'Notes', 'id');
+  const nav = readDocumentNavigation(bytesAsArchive(bytes));
+  expect(nav.chapters.map(c => c.section)).toEqual([0, 1]);
+  const files = unzipSync(bytes);
+  const [first, second] = nav.sections.map(section => new DOMParser()
+    .parseFromString(strFromU8(files[section!.path]), 'application/xml').getElementsByTagName('body')[0]);
+  expect(first.textContent).toBe('海N');
+  expect(second.textContent).toBe('Note.');
+  const [part, id] = first.getElementsByTagName('a')[0].getAttribute('href')!.split('#');
+  expect(part).toBe('part-2.xhtml');
+  expect(second.ownerDocument!.getElementById(id)?.textContent).toBe('Note.');
 });
 
 it.each(['<mbp:pagebreak/>', '<mbp:pagebreak></mbp:pagebreak>', '<pagebreak/>'])(
@@ -68,6 +122,30 @@ it.each(['<mbp:pagebreak/>', '<mbp:pagebreak></mbp:pagebreak>', '<pagebreak/>'])
       expect(parse('EPUB/part-2.xhtml').getElementById(chapters[0].fragment)?.textContent).toBe('Note body.');
     }
   });
+
+it('keeps image labels and line breaks in MOBI guide titles and their original targets (#809)', async () => {
+  const head = '<html><head><guide><reference type="toc" filepos="0000000000"/></guide></head><body>';
+  const links = '<a filepos="1111111111"><img alt="One &amp; only"/></a>' +
+    '<a filepos="2222222222">Chap<b>ter<br/>Two</b> <img alt="2"/></a>' +
+    '<a filepos="2222222222"><img alt="" title="Decoration"/></a>';
+  const first = '<mbp:pagebreak/><p>First</p>', second = '<mbp:pagebreak/><p>Second</p>';
+  const at = (prefix: string) => String(Buffer.byteLength(prefix)).padStart(10, '0');
+  const html = head.replace('0000000000', at(head)) +
+    links.replace('1111111111', at(head + links)).replace('2222222222', at(head + links + first)) +
+    first + second + '</body></html>';
+  const bytes = await generateKindleEpub(plainMobi(html), 'Notes', 'id');
+  const { chapters, sections } = readDocumentNavigation(bytesAsArchive(bytes));
+  expect(chapters.map(c => [c.title, c.section])).toEqual([['One & only', 1], ['Chapter Two 2', 2]]);
+  const files = unzipSync(bytes);
+  expect(chapters.map(c => new DOMParser().parseFromString(strFromU8(files[sections[c.section!]!.path]), 'application/xml')
+    .getElementById(c.fragment)?.textContent)).toEqual(['First', 'Second']);
+});
+
+it('keeps image alternatives and line breaks in a fallback Kindle heading (#809)', async () => {
+  const source = plainMobi('<h1>Chapter <img alt="1"/><br/>North</h1><p>Text.</p>');
+  const bytes = await generateKindleEpub(source, 'Notes', 'id');
+  expect(readDocumentNavigation(bytesAsArchive(bytes)).chapters[0].title).toBe('Chapter 1 North');
+});
 
 it.each(['<a filepos="2222222222"', 'Chapter One'])(
   'excludes earlier note links when the MOBI guide points at %s in Contents (#512)', async start => {
@@ -101,6 +179,59 @@ it.each([
   expect(doc.getElementById(anchor)?.textContent).toBe(expected);
 });
 
+it('keeps MOBI fragment and filepos links on a named note and its return link (#812)', async () => {
+  const before = '<p id="call"><a href="#caf%C3%A9">N</a> <a filepos="0000000000">Also N</a></p><mbp:pagebreak/>';
+  const html = before.replace('0000000000', String(Buffer.byteLength(before)).padStart(10, '0')) +
+    '<a name="café">Note</a><p><a href="#call">Back</a></p>';
+  const files = unzipSync(await generateKindleEpub(plainMobi(html), 'Notes', 'id'));
+  const parse = (path: string) => new DOMParser().parseFromString(strFromU8(files['EPUB/' + path]), 'application/xml');
+  const links = Array.from(parse('part-1.xhtml').getElementsByTagName('a'));
+  expect(links).toHaveLength(2);
+  for (const link of links) {
+    const [part, id] = link.getAttribute('href')!.split('#');
+    expect(part).toBe('part-2.xhtml');
+    expect(parse(part).getElementById(decodeURIComponent(id))?.textContent).toBe('Note');
+  }
+  const back = parse('part-2.xhtml').getElementsByTagName('a')[1].getAttribute('href');
+  expect(back).toBe('part-1.xhtml#call');
+  expect(parse('part-1.xhtml').getElementById('call')?.textContent).toBe('N Also N');
+});
+
+it('leaves local, ambiguous, unknown and external MOBI links alone (#812)', async () => {
+  const html = '<p id="here"><a href="#here">Local</a><a href="#twice">Ambiguous</a>' +
+    '<a href="#unknown">Unknown</a><a href="https://example.org/#here">External</a></p>' +
+    '<mbp:pagebreak/><p id="twice">One</p><mbp:pagebreak/><p id="twice">Two</p>';
+  const files = unzipSync(await generateKindleEpub(plainMobi(html), 'Notes', 'id'));
+  const first = new DOMParser().parseFromString(strFromU8(files['EPUB/part-1.xhtml']), 'application/xml');
+  expect(Array.from(first.getElementsByTagName('a'), a => a.getAttribute('href')))
+    .toEqual(['#here', '#twice', '#unknown', 'https://example.org/#here']);
+});
+
+it.each(['mbp:pagebreak', 'pagebreak'])('keeps a link on a paired %s with the direct text after it (#600)', async tag => {
+  const before = '<p>海 <a filepos="0000000000">N</a></p>';
+  const marker = `<${tag}></${tag}>`;
+  for (const offset of [0, marker.indexOf('</'), marker.length]) {
+    const position = Buffer.byteLength(before) + offset;
+    const source = before.replace('0000000000', String(position).padStart(10, '0')) + marker + 'A<p>B</p>';
+    const files = unzipSync(await generateKindleEpub(plainMobi(source), 'Notes', 'id'));
+    const parse = (path: string) => new DOMParser().parseFromString(strFromU8(files['EPUB/' + path]), 'application/xml');
+    const [part, id] = parse('part-1.xhtml').getElementsByTagName('a')[0].getAttribute('href')!.split('#');
+    expect(part).toBe('part-2.xhtml');
+    expect(parse(part).getElementById(id)?.textContent).toBe('A');
+  }
+});
+
+it.each(['', '<mbp:pagebreak/>'])('keeps a MOBI link to direct body text after %s on the note (#600)', async marker => {
+  const before = '<html><body><p>海 <a filepos="0000000000">Read note</a></p>' + marker;
+  const html = before.replace('0000000000', String(Buffer.byteLength(before)).padStart(10, '0')) +
+    'Note &amp; more.<p>After.</p></body></html>';
+  const files = unzipSync(await generateKindleEpub(plainMobi(html), 'Notes', 'id'));
+  const parse = (path: string) => new DOMParser().parseFromString(strFromU8(files['EPUB/' + path]), 'application/xml');
+  const [part, id] = parse('part-1.xhtml').getElementsByTagName('a')[0].getAttribute('href')!.split('#');
+  expect(part).toBe(marker ? 'part-2.xhtml' : 'part-1.xhtml');
+  expect(parse(part).getElementById(id)?.textContent).toBe('Note & more.');
+});
+
 it.each(['', '<a ></a> <a ></a> <a ></a>'])(
   'keeps a MOBI separator and its empty tail %s out of synthesized Contents (#524)', async tail => {
     const html = '<html><body><p>Start</p><mbp:pagebreak/><svg width="12" height="12"><circle cx="6" cy="6" r="5"/></svg>' +
@@ -119,6 +250,42 @@ it('retains an authored MOBI Contents target on an otherwise empty page (#524)',
   const bytes = await generateKindleEpub(plainMobi(html), 'Short', 'id');
   const nav = readDocumentNavigation(bytesAsArchive(bytes));
   expect(nav.chapters).toMatchObject([{ title: 'End', section: 1 }]);
+});
+
+it.each([
+  '<html><body><script>let n=1;</script></body></html>',
+  '<style>p { color: red; }</style>',
+  '<html><head><title>Title</title></head></html>',
+  '<form><p>Submit</p></form>',
+  '<div hidden><p>Hidden</p></div>',
+])('rejects a Kindle Document whose only text is in %s (#817)', async html => {
+  await expect(generateKindleEpub(plainMobi(html), 'Empty', 'id')).rejects.toThrow('no readable text');
+});
+
+it('keeps the whole Kindle spine when only a later section has reading text (#817)', async () => {
+  const source = plainMobi('<script>let n=1;</script><mbp:pagebreak/>Visible.');
+  const bytes = await generateKindleEpub(source, 'Notes', 'id');
+  expect(readDocumentNavigation(bytesAsArchive(bytes)).sections).toHaveLength(2);
+  expect(strFromU8(unzipSync(bytes)['EPUB/part-2.xhtml'])).toContain('<body>Visible.</body>');
+});
+
+it('preserves a nested Kindle SVG and inherited xlink namespace in the chapter XML (#825)', async () => {
+  const xlink = 'http://www.w3.org/1999/xlink';
+  const html = `<html xmlns:xlink="${xlink}"><body><p width="90">Text.</p><div>` +
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 40"><defs>' +
+    '<linearGradient id="paint" gradientUnits="userSpaceOnUse"><stop offset="1" stop-color="red"/></linearGradient>' +
+    '<rect id="box" width="80" height="40" fill="url(#paint)"/></defs>' +
+    '<use xlink:href="#box" width="80" height="40" color="red" onclick="ignore()"/></svg></div></body></html>';
+  const files = unzipSync(await generateKindleEpub(plainMobi(html), 'Drawing', 'id'));
+  const doc = new DOMParser().parseFromString(strFromU8(files['EPUB/part-1.xhtml']), 'application/xml');
+  const svg = doc.getElementsByTagNameNS('http://www.w3.org/2000/svg', 'svg')[0];
+  expect(svg.getAttribute('viewBox')).toBe('0 0 80 40');
+  expect(svg.getElementsByTagName('linearGradient')[0].getAttribute('gradientUnits')).toBe('userSpaceOnUse');
+  const use = svg.getElementsByTagName('use')[0];
+  expect(use.getAttributeNS(xlink, 'href')).toBe('#box');
+  expect(doc.getElementById('box')?.getAttribute('fill')).toBe('url(#paint)');
+  expect(['width', 'height', 'color', 'onclick'].map(name => use.getAttribute(name))).toEqual(['80', '40', 'red', null]);
+  expect(doc.getElementsByTagName('p')[0].hasAttribute('width')).toBe(false);
 });
 
 it('rejects DRM, fixed layout and unrelated content before producing a reading copy', async () => {

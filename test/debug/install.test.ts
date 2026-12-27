@@ -26,6 +26,7 @@ const world = vi.hoisted(() => ({
   captureStarts: 0,
   captureDrains: 0,
   nativeEvents: [] as unknown[],
+  fault: '',
 }));
 
 vi.mock('expo-file-system', () => {
@@ -39,6 +40,7 @@ vi.mock('expo-file-system', () => {
       return new Directory(this.uri.replace(/\/[^/]+$/, ''));
     }
     create() {
+      if (world.fault === 'folder') throw new Error('https://test:private-value@example.invalid/');
       world.made.push(this.uri);
     }
     get exists() {
@@ -69,6 +71,7 @@ vi.mock('expo-file-system', () => {
       return world.files.has(this.uri);
     }
     textSync() {
+      if (world.fault === 'version') throw new Error('https://test:private-value@example.invalid/');
       return world.files.get(this.uri) ?? '';
     }
     writeSync(text: string, options?: { append?: boolean }) {
@@ -86,8 +89,15 @@ vi.mock('react-native', () => ({
 vi.mock('../../modules/open-reader-debug-log', () => ({
   debugLogNative: {
     nativeVersion: '0.0.1', nativeBuild: '1', systemLog: (line: string) => void world.system.push(line),
-    startPlaybackCapture() { world.captureStarts++; },
-    drainPlaybackCapture() { world.captureDrains++; const events = world.nativeEvents.splice(0); return { events, dropped: 0 }; },
+    startPlaybackCapture() {
+      world.captureStarts++;
+      if (world.fault === 'start') throw new Error('start failed');
+    },
+    drainPlaybackCapture() {
+      world.captureDrains++;
+      if (world.fault === 'drain') throw new Error('drain failed');
+      return { events: world.nativeEvents.splice(0), dropped: 0 };
+    },
   },
 }));
 vi.mock('../../modules/open-reader-offline', () => ({
@@ -119,6 +129,7 @@ const written = () => world.files.get(`${FOLDER}/debug-log-000001.txt`) ?? '';
 
 beforeEach(() => {
   vi.useFakeTimers();
+  world.fault = '';
   world.made = [];
   world.files.clear();
   world.excluded = [];
@@ -179,6 +190,51 @@ describe('a build without Debug Mode', () => {
 });
 
 describe('a build with Debug Mode', () => {
+  it.each(['folder', 'version'])('redacts the public %s failure report (#850)', async fault => {
+    world.fault = fault;
+    world.files.set(`${FOLDER}/version.txt`, DEBUG_BUILD);
+    await install(true);
+    expect(world.system.join('\n')).not.toContain('private-value');
+    expect(world.system.join('\n')).toContain('https://[credential]@example.invalid/');
+  });
+
+  it('still installs the AppState and error handlers when capture cannot start (#850)', async () => {
+    world.fault = 'start';
+    await install(true);
+    vi.advanceTimersByTime(2_000);
+    expect(world.captureDrains).toBe(0);
+    world.appState[0]('background');
+    expect(written()).toContain('[app] app background');
+    expect(installedHandler).toBeTypeOf('function');
+  });
+
+  it('flushes on background despite a failed drain and recovers on the next tick (#850)', async () => {
+    const log = await install(true);
+    world.fault = 'drain';
+    vi.advanceTimersByTime(5_000);
+    world.appState[0]('background');
+    expect(written()).toContain('[app] app background');
+    expect(written().match(/playback capture drain failed/g)).toHaveLength(1);
+    world.fault = '';
+    world.nativeEvents.push({ event: 'capture.started', sequence: 1 });
+    vi.advanceTimersByTime(1_000);
+    log.flushDebugLog();
+    expect(written()).toContain('native capture.started');
+  });
+
+  it('still calls the console and previous fatal handler for an unprintable argument (#850)', async () => {
+    const warn = vi.fn();
+    console.warn = warn;
+    await install(true);
+    const value = Object.create(null);
+    value.toJSON = () => { throw new Error('fixture'); };
+    console.warn(value);
+    expect(warn).toHaveBeenCalledWith(value);
+    installedHandler!(value, true);
+    expect(previousHandler).toHaveBeenCalledWith(value, true);
+    expect(written()).toContain('[error] fatal [unprintable]');
+  });
+
   it('keeps native origin times across delayed JS delivery, and empty drains write nothing', async () => {
     const log = await install(true);
     expect(world.captureStarts).toBe(1);
@@ -252,6 +308,17 @@ describe('a build with Debug Mode', () => {
     installedHandler!(new TypeError('boom'), true);
     expect(written()).toMatch(/\[error\] fatal TypeError: boom/);
     expect(previousHandler).toHaveBeenCalledWith(expect.any(TypeError), true);
+  });
+
+  it('flushes a fatal error even when the batch is full (#838)', async () => {
+    const log = await install(true);
+    for (let i = 0; i < log.BUFFERED_LINES; i++) log.debugLog('hx', 'busy');
+    const problem = new Error('fixture failure');
+    installedHandler!(problem, true);
+    expect(previousHandler).toHaveBeenCalledWith(problem, true);
+    const lines = written().trim().split('\n');
+    expect(lines.at(-1)).toContain('[error] fatal Error: fixture failure');
+    expect(lines.at(-2)).toContain('[app] 1 lines were dropped'); // Launch used one slot.
   });
 
   it('tracks unhandled rejections in an embedded bundle, and leaves React Native\'s own tracker in a Metro one', async () => {

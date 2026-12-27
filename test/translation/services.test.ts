@@ -32,6 +32,21 @@ describe('lookup adapters', () => {
     expect(() => parseTranslation({ errorCode: '50' }, 'youdao')).toThrow();
     expect(() => parseTranslation([], 'microsoft')).toThrow();
   });
+  it.each([
+    ['youdao', { errorCode: '0', translation: ['First.', null] }],
+    ['google', [[['First.', '一'], [null, '二'], ['Third.', '三']]]],
+    ['google', [[['First.', '一'], ['', '二']]]],
+    ['microsoft', [{ translations: [{ text: 'First.' }, {}] }]],
+  ] as const)('rejects a partial %s translation without resending the selection (#611)', async (service, data) => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json(data));
+    await expect(lookup({ ...request, service, microsoftKey: 'test-only' }, { fetch: fetcher }))
+      .rejects.toThrow('returned no translation');
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+  it('keeps translated separators and skips Google pronunciation metadata (#611)', () => {
+    const rows = [['First.', '一'], ['\n', '\n'], ['Next.', '二'], [null, null, 'phonetic']];
+    expect(parseTranslation([rows], 'google').text).toBe('First.\nNext.');
+  });
   it('sends only selected text and automatic source with fixed target to Youdao', async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({ errorCode: '0', translation: ['你好'] })));
     await lookup({ ...request, microsoftKey: 'must-not-leak' }, { fetch: fetcher });

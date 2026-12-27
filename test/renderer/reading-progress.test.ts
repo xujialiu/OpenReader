@@ -30,6 +30,31 @@ describe('Reading Progress', () => {
   });
 });
 
+it.each(['', '<item id="gap"/>'])('keeps Reading Progress aligned across missing spine slots %j (#828)', async gap => {
+  const book = bytesAsArchive(zip([
+    { name: 'META-INF/container.xml', data: utf8('<container><rootfile full-path="book.opf"/></container>') },
+    { name: 'book.opf', data: utf8(`<package><manifest>${gap}<item id="a" href="a.xhtml"/><item id="b" href="b.xhtml"/></manifest>
+      <spine><itemref idref="gap"/><itemref idref="a"/><itemref idref="gap"/><itemref idref="b"/></spine></package>`) },
+    { name: 'a.xhtml', data: utf8('<html><head/><body><p>1234</p></body></html>') },
+    { name: 'b.xhtml', data: utf8('<html><head/><body><p>Read</p></body></html>') },
+  ]));
+  const lengths = await indexReadingText(book, yieldNow);
+  const progress = (step: number, text: string) => readingPercentage(book, lengths,
+    readingPlaceAt(createLocator('epub', `epubcfi(/6/${step}!/4/2)`), text, 0, text.length), yieldNow);
+  expect(await progress(2, '1234')).toBeNull();
+  expect(await progress(4, '1234')).toBe(0);
+  expect(await progress(6, 'Read')).toBeNull();
+  expect(await progress(8, 'Read')).toBe(50);
+});
+
+it('declines to cache an incomplete scan when a named chapter is unreadable (#828)', async () => {
+  const book = bytesAsArchive(zip([
+    { name: 'META-INF/container.xml', data: utf8('<container><rootfile full-path="book.opf"/></container>') },
+    { name: 'book.opf', data: utf8('<package><manifest><item id="a" href="a.xhtml"/></manifest><spine><itemref idref="a"/></spine></package>') },
+  ]));
+  await expect(indexReadingText(book, yieldNow)).rejects.toThrow('Missing spine section');
+});
+
 it.each([
   ['in a class', '<style>.extra { display: none }</style>', '', 0],
   ['in an imported sheet', '<style>@import url("../css/book.css") screen;</style>', '', 0],
@@ -37,6 +62,20 @@ it.each([
   ['overridden by a more specific rule', '<style>#first { display: block } .extra { display: none }</style>', '', 90],
   ['overridden by inline display', '<style>.extra { display: none }</style>', 'style="display:block"', 90],
   ['important in the sheet', '<style>.extra { display: none !important }</style>', 'style="display:block"', 0],
+  ['hidden by a CSS escape', '<style>.extra { display: n\\6f ne }</style>', '', 0],
+  ['hidden by an escaped inline property', '', 'style="d\\69splay:none"', 0],
+  ['not overridden by an invalid value', '<style>.extra { display:none }</style>', 'style="display:bogus"', 0],
+  ['not overridden by an invalid important rule', '<style>.extra { display:none; display:bogus!important }</style>', '', 0],
+  ['unaffected by an inert rule', '<style>.extra{display:none}</style><template><style>.extra{display:block}</style></template>', '', 0],
+  ['unaffected by a nested template', '<template><template></template><link rel="stylesheet" href="../css/book.css"/></template>', '', 90],
+  ['hidden after the template', '<template><style>.extra{display:block}</style></template><style>.extra{display:none}</style>', '', 0],
+  ['unaffected by a disabled stylesheet', '<link rel="stylesheet" disabled="" href="../css/book.css"/>', '', 90],
+  ['hidden by default', '', 'hidden=""', 0],
+  ['restored by a stylesheet over hidden', '<style>.extra{display:block}</style>', 'hidden=""', 90],
+  ['restored inline over hidden', '', 'hidden="" style="display:block"', 90],
+  ['still hidden after an invalid override', '', 'hidden="" style="display:bogus"', 0],
+  ['hidden after reverting to the default', '<style>.extra{display:block}</style>', 'hidden="" style="display:revert"', 0],
+  ['still hidden with an important rule', '<style>.extra{display:none!important}</style>', 'hidden="" style="display:block"', 0],
   ['only hidden for print', '<style>@media print { .extra { display: none } }</style>', '', 90],
   ['hidden outside print', '<style>@media not print { .extra { display: none } }</style>', '', 0],
   ['hidden for only all', '<style media="only all">.extra { display: none }</style>', '', 0],
@@ -55,5 +94,6 @@ it.each([
   ]));
   const place = readingPlaceAt(createLocator('epub', 'epubcfi(/6/2!/4/4)'), 'A', 0, 1);
   const lengths = await indexReadingText(book, yieldNow);
+  expect(lengths[0].length).toBe(expected === 0 ? 1 : 10);
   expect(await readingPercentage(book, lengths, place, yieldNow)).toBe(expected);
 });

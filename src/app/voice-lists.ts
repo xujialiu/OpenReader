@@ -44,7 +44,11 @@ export interface VoiceListDeps {
   scope(settings: AppSettings, provider: ProviderId): string;
 }
 
+export class VoiceListingCancelled extends Error {}
+
 export interface VoiceLists {
+  /** Disable withdraws the Provider's outstanding listings, even during a Keychain read. */
+  cancel(provider: ProviderId): void;
   /** The Provider's Voices, joining a listing already in flight for the same scope. Rejects with what went wrong. */
   load(settings: AppSettings, provider: ProviderId): Promise<readonly VoiceInfo[]>;
   /** Every enabled Provider, asked at once, and every failure kept to itself. */
@@ -55,7 +59,9 @@ export interface VoiceLists {
 }
 
 export function createVoiceLists(deps: VoiceListDeps): VoiceLists {
-  const inFlight = new Map<string, Promise<readonly VoiceInfo[]>>();
+  const inFlight = new Map<string, {
+    provider: ProviderId; abort: AbortController; promise: Promise<readonly VoiceInfo[]>;
+  }>();
   const listeners = new Set<() => void>();
   let snapshot: ReadonlySet<string> = new Set();
   const publish = () => {
@@ -66,17 +72,21 @@ export function createVoiceLists(deps: VoiceListDeps): VoiceLists {
   function load(settings: AppSettings, provider: ProviderId): Promise<readonly VoiceInfo[]> {
     const scope = deps.scope(settings, provider);
     const running = inFlight.get(scope);
-    if (running) return running;
+    if (running) return running.promise;
     const before = deps.current(scope);
     const label = PROVIDER_LABELS[provider];
     const abort = new AbortController();
+    const cancelled = new Promise<never>((_, reject) => {
+      abort.signal.addEventListener('abort', () => reject(new VoiceListingCancelled()), { once: true });
+    });
     const promise = withTimeout(
-      deps.list(settings, provider, abort.signal),
+      Promise.race([deps.list(settings, provider, abort.signal), cancelled]),
       ASK_TIMEOUT_MS,
       () => new Error(`${label} did not answer within ${ASK_TIMEOUT_MS / 1000} seconds.`),
       () => abort.abort(),
     )
       .then((voices) => {
+        if (abort.signal.aborted) throw new VoiceListingCancelled();
         // Enable or Test connection may have published a newer account's Voices (#551).
         const current = deps.current(scope);
         if (current && current !== before) return current;
@@ -84,16 +94,28 @@ export function createVoiceLists(deps: VoiceListDeps): VoiceLists {
         return voices as readonly VoiceInfo[];
       })
       .finally(() => {
+        // A new listing can occupy this scope immediately after Disable (#837).
+        if (inFlight.get(scope)?.promise !== promise) return;
         inFlight.delete(scope);
         publish();
       });
-    inFlight.set(scope, promise);
+    inFlight.set(scope, { provider, abort, promise });
     publish();
     return promise;
   }
 
   return {
     load,
+    cancel(provider) {
+      let changed = false;
+      for (const [scope, entry] of inFlight) {
+        if (entry.provider !== provider) continue;
+        inFlight.delete(scope);
+        entry.abort.abort();
+        changed = true;
+      }
+      if (changed) publish();
+    },
     prefetch(settings) {
       for (const provider of enabledProviders(settings)) void load(settings, provider).catch(() => {});
     },

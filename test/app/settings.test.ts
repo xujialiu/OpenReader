@@ -137,6 +137,16 @@ describe('readinessSentence', () => {
 });
 
 describe('readinessNote', () => {
+  it('still names a missing region but never presumes a missing key or API Token after a read refusal (#286)', () => {
+    const azure = settingsWith({ provider: 'azure', voice: 'A' });
+    expect(readinessNote('azure', readiness(azure, null))).toBe('Azure needs a region.');
+    const cloudflare = settingsWith({ provider: 'cloudflare', voice: 'B', cloudflare: { accountId: 'a'.repeat(32) } });
+    const refused = readiness(cloudflare, null);
+    expect(refused.ready).toBe(false);
+    expect(readinessNote('cloudflare', refused)).toBeNull();
+    expect(readinessNote('cloudflare', readiness(cloudflare, false))).toBe('Cloudflare Workers AI needs an API Token.');
+  });
+
   it('says nothing when ready, or when only a Voice is missing, which the Voice button already says (#103)', () => {
     expect(readinessNote('fish', { ready: true })).toBeNull();
     expect(readinessNote('compatible', { ready: false, missing: ['a Voice'] })).toBeNull();

@@ -8,17 +8,26 @@ const audio = vi.hoisted(() => {
     destination: {}, createBufferSource: () => source, decodeAudioData: vi.fn(async () => ({})),
     resume: vi.fn(async () => {}), close: vi.fn(async () => {}),
   };
-  return { source, context, activate: vi.fn(async () => {}), remove: vi.fn() };
+  const listeners = new Map<string, (event: object) => void>();
+  return { source, context, activate: vi.fn(async () => {}), remove: vi.fn(), listeners };
 });
 vi.mock('react-native-audio-api', () => ({
   AudioContext: vi.fn(function () { return audio.context; }),
   AudioManager: {
-    addSystemEventListener: () => ({ remove: audio.remove }), observeAudioInterruptions() {},
+    addSystemEventListener(name: string, listener: (event: object) => void) {
+      audio.listeners.set(name, listener);
+      return { remove() {
+        audio.remove();
+        if (audio.listeners.get(name) === listener) audio.listeners.delete(name);
+      } };
+    },
+    observeAudioInterruptions() {},
     setAudioSessionOptions() {}, setAudioSessionActivity: audio.activate,
   },
 }));
 
 beforeEach(() => {
+  audio.listeners.clear();
   vi.useFakeTimers();
   vi.clearAllMocks();
   vi.stubGlobal('fetch', async () => new Response(new ArrayBuffer(4)));
@@ -38,6 +47,43 @@ function reader(playing = true) {
 }
 
 const url = 'https://example.test/word.wav';
+it.each(['routeChange', 'interruption', 'unchanged'] as const)(
+  'honors %s during a pending native close before resuming the Reading (#829)', async event => {
+    const close = Promise.withResolvers<void>();
+    audio.context.close.mockReturnValueOnce(close.promise);
+    const t = reader();
+    const playing = t.controller.play(url);
+    await vi.advanceTimersByTimeAsync(1);
+    audio.source.onEnded?.();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(audio.context.close).toHaveBeenCalledOnce();
+    expect(t.resume).not.toHaveBeenCalled();
+    if (event === 'routeChange') audio.listeners.get(event)?.({ reason: 'OldDeviceUnavailable' });
+    if (event === 'interruption') audio.listeners.get(event)?.({ type: 'began' });
+    close.resolve();
+    await playing;
+    expect(t.resume).toHaveBeenCalledTimes(event === 'unchanged' ? 1 : 0);
+    expect(t.failed).not.toHaveBeenCalled();
+    expect(audio.source.stop).not.toHaveBeenCalled();
+    expect(audio.listeners.size).toBe(0);
+    expect(audio.remove).toHaveBeenCalledTimes(2);
+  });
+
+it('does not resume after output loss during cleanup of a failed decode (#829)', async () => {
+  const close = Promise.withResolvers<void>();
+  audio.context.decodeAudioData.mockRejectedValueOnce(new Error('No frames'));
+  audio.context.close.mockReturnValueOnce(close.promise);
+  const t = reader();
+  const playing = t.controller.play(url);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(audio.context.close).toHaveBeenCalledOnce();
+  audio.listeners.get('routeChange')?.({ reason: 'OldDeviceUnavailable' });
+  close.reject(new Error('Close failed'));
+  await playing;
+  expect(t.resume).not.toHaveBeenCalled();
+  expect(audio.listeners.size).toBe(0);
+});
+
 it('releases the Reading at the pronunciation deadline, before late decoding finishes (#458)', async () => {
   vi.stubGlobal('fetch', () => new Promise(resolve => setTimeout(() => resolve(new Response(new ArrayBuffer(4))), 14900)));
   audio.context.decodeAudioData.mockImplementationOnce(() => new Promise(resolve => setTimeout(() => resolve({}), 300)));

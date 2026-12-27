@@ -221,3 +221,82 @@ it.each(['read', 'write'] as const)('shows the committed removal and Undo state 
   expect(notes()).toEqual(['Thought']);
   expect(rows()).toHaveLength(1);
 });
+
+it.each(['read', 'write'] as const)('reflects the committed Undo when a list %s fails (#615)', async failure => {
+  const document = 'undo-' + failure;
+  const add = (text: string, offset: number) =>
+    saveHighlight(document, { section: 0, cfi: text, text, block: 0, endBlock: 0, offset }, 'One', 'one');
+  const id = add('cloud', 6);
+  saveHighlightNote(document, id, 'Keep', 10);
+  add('soil', 12);
+  add('white', 0);
+  const { press, choose, publish, notes } = await highlightsList(document);
+  await press('Actions for cloud');
+  await choose('Remove');
+  const undo = () => act(async () => tree.root.findByProps({ children: 'Undo remove' }).parent!.props.onPress());
+  const refuse = () => { throw new Error('disk I/O error'); };
+  const fault = failure === 'read' ? vi.spyOn(store, 'readHighlights').mockImplementationOnce(refuse)
+    : vi.spyOn(store, 'restoreHighlight').mockImplementationOnce(refuse);
+  try { await undo(); } finally { fault.mockRestore(); }
+  if (failure === 'write') {
+    expect(alert).toHaveBeenLastCalledWith('Could not change highlights', expect.stringContaining('disk I/O error'));
+    expect(notes()).toEqual([null, null]);
+    expect(publish.mock.lastCall![0].map(mark => mark.text)).toEqual(['white', 'soil']);
+    await undo();
+  }
+  expect(notes()).toEqual([null, 'Keep', null]);
+  expect(tree.root.findAllByProps({ accessibilityLabel: 'cloud, has note' })).toHaveLength(1);
+  expect(tree.root.findAllByProps({ children: 'Undo remove' })).toHaveLength(0);
+  expect(publish.mock.lastCall![0].map(mark => mark.text)).toEqual(['white', 'cloud', 'soil']);
+});
+
+it('restores a legacy PDF mark in page order even before extraction (#615, #705)', async () => {
+  const document = 'undo-legacy-pdf';
+  for (const [page, block] of [[0, 8], [1, 1]]) {
+    const text = 'Page ' + (page + 1);
+    saveHighlight(document, { section: 0, cfi: 'pdf-selection:1:' + page + '.0.6', text,
+      block, endBlock: block, offset: 0 }, text, 'pdf-page-' + page);
+  }
+  const { press, choose, publish } = await highlightsList(document);
+  await press('Actions for Page 1');
+  await choose('Remove');
+  await act(async () => tree.root.findByProps({ children: 'Undo remove' }).parent!.props.onPress());
+  expect(publish.mock.lastCall![0].map(mark => mark.text)).toEqual(['Page 1', 'Page 2']);
+});
+
+it('publishes the first joined Note if the next group fails to commit (#800)', async () => {
+  const document = 'partial-join';
+  const groups = [0, 1].map(block => {
+    const passage = { section: 0, block, endBlock: block, offset: 0, cfi: 'outer' + block, text: 'white cloud' + block };
+    const part = { ...passage, cfi: 'inner' + block, text: 'cloud', offset: 6 };
+    const members = [part, passage].map(row => {
+      const id = saveHighlight(document, row, 'One', 'one');
+      saveHighlightNote(document, id, row.cfi, 1);
+      return { id, cfi: row.cfi };
+    });
+    return { passage, members };
+  });
+  const { publish, notes } = await highlightsList(document);
+  const join = store.joinHighlights;
+  const fault = vi.spyOn(store, 'joinHighlights').mockImplementationOnce(join)
+    .mockImplementationOnce(() => { throw new Error('disk I/O error'); });
+  try { await act(async () => publish.mock.lastCall![1]!(groups)); }
+  finally { fault.mockRestore(); }
+  expect(notes()).toEqual(['outer0\n\ninner0', 'outer1', 'inner1']);
+  expect(publish.mock.lastCall![0].map(mark => mark.cfi)).toEqual(['outer0', 'outer1', 'inner1']);
+  expect(alert).toHaveBeenCalledWith('Could not change highlights', expect.stringContaining('disk I/O error'));
+});
+
+it('shows the committed colour if the next list read fails (#822)', async () => {
+  const document = 'colour-read';
+  const mark = { section: 0, cfi: 'first', text: 'cloud', block: 0, offset: 0, endBlock: 0 };
+  const id = saveHighlight(document, mark, 'One', '1', 'yellow');
+  const { press, choose, publish } = await highlightsList(document);
+  await press('Actions for cloud');
+  await choose('Recolour');
+  const fault = vi.spyOn(store, 'readHighlights').mockImplementationOnce(() => { throw new Error('disk I/O error'); });
+  try { await press('pink'); } finally { fault.mockRestore(); }
+  expect(readHighlights(document)).toMatchObject([{ id, colour: 'pink' }]);
+  expect(publish.mock.lastCall![0]).toMatchObject([{ id, colour: 'pink' }]);
+  expect(tree.root.findAllByProps({ accessibilityLabel: 'Close colours' })).toHaveLength(0);
+});

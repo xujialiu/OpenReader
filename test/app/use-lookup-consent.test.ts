@@ -105,6 +105,37 @@ it('sends nothing on a no and closes the lookup, then asks again at the next sel
   await vi.waitFor(() => expect(mock.lookup).toHaveBeenCalledTimes(1));
 });
 
+it('keeps a late Allow without sending the dismissed selection (#815)', async () => {
+  await mount();
+  await selected('retired');
+  await act(async () => {
+    handle!.close();
+    const pending = mock.asked.shift()!;
+    pending.answer(true);
+    await consent.ensure(pending.recipient);
+  });
+  expect(mock.kept.has('lookup:youdao')).toBe(true);
+  expect(mock.lookup).not.toHaveBeenCalled();
+  await selected('current');
+  expect(mock.lookup).toHaveBeenCalledOnce();
+  expect(handle?.result?.text).toBe('about current');
+});
+
+it('does not let a late refusal close a replacement selection (#815)', async () => {
+  await mount();
+  await selected('retired');
+  await act(async () => {
+    select({ text: 'current', multipleWords: false, selecting: false } as Selected);
+    const pending = mock.asked.shift()!;
+    pending.answer(false);
+    await consent.ensure(pending.recipient);
+  });
+  expect(handle?.selection?.text).toBe('current');
+  await answer(true);
+  expect(mock.lookup).toHaveBeenCalledOnce();
+  expect(handle?.result?.text).toBe('about current');
+});
+
 it('looks up without a question once the service is allowed, and asks about another service on its own', async () => {
   mock.kept.add('lookup:youdao');
   await mount();

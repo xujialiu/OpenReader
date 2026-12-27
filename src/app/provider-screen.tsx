@@ -20,6 +20,7 @@ import { useShell } from './routes';
 import { hasProviderAddress, headersAreOffered, keyIsOffered, PROVIDER_LABELS, SENTENCES_AT_ONCE, type AppSettings } from './settings';
 import { useProviderKey, useGatewayHeaders, type ProviderSecret } from './use-provider-secrets';
 import { useSecretInput } from './use-secret-input';
+import { latestProviderEdit } from './provider-edits';
 import { useProviderConnection } from './use-provider-connection';
 
 /** The Sentences at once menu (#64): the bare number, as the pause menus show theirs. */
@@ -57,6 +58,7 @@ export function ProviderScreen({ route, navigation }: ScreenProps<'Provider'>) {
   useFocusEffect(useCallback(() => connection.clearNote, [connection.clearNote]));
   const key = useProviderKey(id), headers = useGatewayHeaders(id);
   // A transferred key can only be used at the Address it came from.
+  const checkedEdit = latestProviderEdit(id);
   const protectedAddress = id === 'compatible' && settings.compatible.migratedOpenAI
     && key.presence.state !== 'absent';
   const checkingUnavailable = connection.busy || !!retrySettingsRead;
@@ -110,6 +112,8 @@ export function ProviderScreen({ route, navigation }: ScreenProps<'Provider'>) {
       {hasProviderAddress(id) ? <FieldRow label="Address" value={settings[id].baseURL}
         onChangeText={(baseURL) => {
           if (protectedAddress || locked) return;
+          // An input event can still hold the pre-save answer (#843).
+          if (id === 'compatible' && settings.compatible.migratedOpenAI && latestProviderEdit(id) !== checkedEdit) return;
           editConfiguration((previous) => id === 'compatible'
             ? { ...previous, savedCompatible: undefined, compatible: { baseURL, model: previous.compatible.model },
                 ...(previous.compatible.migratedOpenAI && previous.provider === 'compatible' && !previous.savedCompatible

@@ -44,6 +44,8 @@ function rangeDocument(doc: any, measureText: boolean) {
     return total;
   }
   for (const element of Array.from(doc.getElementsByTagName('*')) as any[]) {
+    // The bundled CFI codec reads the DOM id property. xmldom only exposes the attribute.
+    Object.defineProperty(element, 'id', { get: () => element.getAttribute('id') ?? '' });
     Object.defineProperty(element, 'children', { get: () => Array.from(element.childNodes).filter((child: any) => child.nodeType === 1) });
   }
   doc.createRange = () => {
@@ -786,4 +788,46 @@ it('keeps a Saved Highlight out of sentence choices when a single click follows 
   page.click(first.section, text);
   expect(f.messages().map(readWebViewMessage)).toEqual([expect.objectContaining({ tappedMark: 'highlight', text: 'repeat' })]);
   expect(page.posted.some(m => m.type === 'openreader:tap')).toBe(false);
+});
+
+it.each(['p,1', 'part/1', 'a[1]'])('recovers the second occurrence under ID %s across paint, measurement and resize (#607)', id => {
+  const f = fixture(true, true, '<p id="' + id + '">hope then hope</p>');
+  f.choose();
+  const passage = f.messages().at(-1)!.location;
+  expect(passage.cfi).toBe('epubcfi(/6/14!/4/2[' + id + '],/1:10,/1:14)');
+  const mark = { ...passage, id: 1, colour: 'yellow', hasNote: true };
+  const paint = (cfi: string) => f.page.send({ kind: 'savedHighlights', marks: [{ ...mark, cfi }] });
+  paint(passage.cfi);
+  const rects = (doc: typeof f.first.doc) => Array.from(doc.getElementsByTagName('rect') as ArrayLike<Element>);
+  expect(rects(f.first.doc).map(rect => rect.getAttribute('x'))).toEqual(['30']);
+  f.page.send({ kind: 'measureHighlight', request: 42, passage, marks: [mark] });
+  expect(readWebViewMessage(f.page.posted.at(-1))).toMatchObject({
+    type: HIGHLIGHT_GROUPS_MESSAGE, request: 42, groups: [{ passage: { cfi: passage.cfi, text: 'hope', offset: 10 } }],
+  });
+  f.resize();
+  const next = f.complete();
+  expect(next.selection.anchorOffset).toBe(10);
+  expect(next.selection.focusOffset).toBe(14);
+  expect(rects(next.doc).map(rect => rect.getAttribute('x'))).toEqual(['30']);
+  paint(passage.cfi.replace(id, 'different/1'));
+  expect(rects(next.doc)).toHaveLength(0);
+});
+
+it('uses a resolvable selection when a shorter window needs to scroll to the second word (#607, #757)', () => {
+  const f = fixture(true, true, '<p id="part/1">hope then hope</p>');
+  f.choose();
+  f.resize();
+  const starts: number[] = [];
+  f.complete(6, one => {
+    f.page.stage.getBoundingClientRect = () => ({ top: 0, bottom: 200, left: 0, right: 400 });
+    one.doc.selectionRect = { top: 300, bottom: 318, left: 20, right: 60, width: 40, height: 18 };
+    const contents = f.page.rendition.getContents()[0];
+    contents.locationOf = (cfi: string) => {
+      if (cfi === 'viewport-anchor') return { top: 0, left: 0 };
+      const range = codec.range.call(contents, cfi);
+      starts.push(range?.startOffset);
+      return { top: 300, left: 0 };
+    };
+  });
+  expect(starts[0]).toBe(10);
 });
