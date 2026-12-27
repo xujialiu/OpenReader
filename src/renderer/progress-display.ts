@@ -17,7 +17,7 @@ function displayDeclaration(nodes: List<CssNode>): Display | undefined {
     if (!node.important && winner?.important) return;
     const value = ident.decode(generate(node.value)).trim().toLowerCase();
     // Invalid declarations cannot undo a valid display rule. Revert restores the HTML default.
-    if (value !== 'none' && !lexer.matchProperty('display', value).matched) return;
+    if (value !== 'none' && lexer.matchProperty('display', value).error) return;
     winner = { hidden: value === 'revert' ? undefined : value === 'none', important: !!node.important };
   });
   return winner;
