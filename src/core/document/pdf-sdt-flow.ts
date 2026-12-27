@@ -62,19 +62,58 @@ function isPanelChart(nodes: SdtNode[], rects: number[][][], i: number) {
   return new Set(scales.map(scale => scale.trim())).size < scales.length;
 }
 
-// A vector plot can be a single ordinary paragraph with no image sibling.
-// Require measured labels across a mostly empty area above a numbered caption.
-// Numeric prose on a few baselines or a coarse paragraph box is insufficient.
-function isSparsePlot(nodes: SdtNode[], rects: number[][][], i: number) {
+const NUMBERED_FIGURE = /^(?:fig(?:ure)?\.?|图|圖)\s*\d/iu;
+
+// Rows can be a single widely spaced text object. A second row of keys
+// can itself be classified as a caption before the actual caption.
+function panelKeys(nodes: SdtNode[], rects: number[][][], i: number) {
+  const node = nodes[i];
+  const [page, left, bottom, right, top] = rects[i][0];
+  const lower = nodes[i + 1], box = rects[i + 1][0];
+  const split = /^[A-Z\s]+$/u.test(plain(lower)) && box[0] === page && bottom > box[4] &&
+    Math.abs(left - box[1]) < box[4] - box[2] && Math.abs(right - box[3]) < box[4] - box[2];
+  const end = split ? i + 2 : i + 1;
+  const caption = nodes[end];
+  if (caption?.type !== 'caption' || rects[end].length !== 1 || !NUMBERED_FIGURE.test(plain(caption).trim())) return false;
+  const [other, x, y, x2, y2] = rects[end][0];
+  const gap = (split ? box[2] : bottom) - y2;
+  if (other !== page || gap < 0 || gap > 3 * (y2 - y) ||
+      Math.min(right, x2) - Math.max(left, x) < 0.5 * Math.min(right - left, x2 - x)) return false;
+
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const keys = (plain(node) + (split ? ' ' + plain(lower) : ''))
+    .replace(/(?:\s+\d+(?:\.\d+)?[μµmc\ue000-\uf8ff]?m)+$/u, '').replace(/\s/gu, '');
+  if (keys.length < 2 || keys.length > alphabet.length || [...keys].sort().join('') !== alphabet.slice(0, keys.length)) return false;
+  const named = new Set<string>();
+  for (const [, first, last] of plain(caption).matchAll(/\(([A-Z])(?:[–-]([A-Z]))?\)/gu)) {
+    for (const c of alphabet.slice(alphabet.indexOf(first), alphabet.indexOf(last ?? first) + 1)) named.add(c);
+  }
+  if (![...keys].every(c => named.has(c))) return false;
+  const labels = (node.content ?? []).flatMap(child => child.text ? mappedText(child, []) : [])
+    .filter(piece => /^[A-Z\s]+$/u.test(piece.text) && piece.text.trim());
+  return labels.length > 0 && labels.every(piece => {
+    if (piece.rects.length !== 1 || piece.rects[0][0] !== page) return false;
+    const [, l, b, r, t] = piece.rects[0];
+    return Math.max(right - left, top - bottom) > 5 * (t - b) &&
+      (piece.text.trim().length === 1 || r - l > 3 * (t - b) * piece.text.trim().length);
+  });
+}
+
+// A single ordinary SDT paragraph can collect text from across an entire
+// figure. The caption must belong to that column on the same printed page.
+function isFigureLabelGroup(nodes: SdtNode[], rects: number[][][], i: number) {
   const node = nodes[i], caption = nodes[i + 1];
   if (node.type !== 'paragraph' || node.previousPart || node.nextPart || rects[i].length !== 1 ||
-      caption?.type !== 'caption' || rects[i + 1].length !== 1 ||
-      !/^(?:fig(?:ure)?\.?|图|圖)\s*\d/iu.test(plain(caption).trim())) return false;
+      caption?.type !== 'caption' || rects[i + 1].length !== 1) return false;
+  if (panelKeys(nodes, rects, i)) return true;
+  if (!NUMBERED_FIGURE.test(plain(caption).trim())) return false;
   const [page, left, bottom, right, top] = rects[i][0];
   const [other, x, y, x2, y2] = rects[i + 1][0];
   if (page !== other || bottom < y2 || bottom - y2 > 3 * (y2 - y) ||
       Math.min(right, x2) - Math.max(left, x) < 0.6 * Math.min(right - left, x2 - x)) return false;
 
+  // A vector plot can have no image sibling. Numeric prose on a few
+  // baselines or a coarse paragraph box is insufficient.
   const bands = new Set<number>();
   let area = 0, labels = 0;
   for (const child of node.content ?? []) {
@@ -131,7 +170,7 @@ function auxiliaryPolicy(nodes: SdtNode[]) {
   const silent = new Set<SdtNode>(), titles = new Set<SdtNode>(), associated = new Set<SdtNode>();
   const rects = nodes.map(n => n.anchor?.pageRects?.filter(validRect) ?? []);
   const touches = (i: number, j: number) => rects[i].some(a => rects[j].some(b => adjacent(a, b)));
-  const formerFigureParagraphs = new Set(nodes.filter((_, i) => isPanelChart(nodes, rects, i) || isSparsePlot(nodes, rects, i)));
+  const formerFigureParagraphs = new Set(nodes.filter((_, i) => isPanelChart(nodes, rects, i) || isFigureLabelGroup(nodes, rects, i)));
   const objects = nodes.flatMap((node, i) => ['table', 'image'].includes(node.type!) ? [i] : []);
   for (const [i, node] of nodes.entries()) {
     if (node.type !== 'caption') continue;

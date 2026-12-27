@@ -121,6 +121,45 @@ it('keeps a sparse plot above its caption out of Reading and Download and resume
   expect(project({ ...source, pages: [page, sheet([caption])] }, [chart, other, body]).blocks[0].text).toBe(labelsText);
 });
 
+it.each(['AB CD', 'AB C D'])('excludes distributed panel letters %s only above their own numbered caption (#846)', text => {
+  const caption = 'Fig. 4. Survey (A) Top. (B) Side. (C) Base. (D) Rear.';
+  const body = 'Figure 4 explains how ABCD works.';
+  const page = sheet([['A', 15, 20, 7], ['B', 155, 20, 7], ['C', 15, 120, 7], ['D', 155, 120, 7],
+    [caption, 15, 143, 170], [body, 15, 160, 170]]);
+  const source = { pages: [page], outline: [] };
+  const panel: Node = { type: 'paragraph', anchor: { pageRects: [[0, 15, 470, 162, 580]] }, content: [{
+    text, anchor: { textMap: JSON.stringify(page.lines.slice(0, 4).map(l => [0, 0, l.x, 590 - l.y, l.x + 7, 600 - l.y])) },
+  }] };
+  const title = node('caption', caption, 0, 15, 143, 170);
+  const prose = node('paragraph', body, 0, 15, 160, 170);
+  const layout = project(source, [panel, title, prose]);
+  expect(pdfPlan(layout, pdfRanges).chapters[0].texts).toEqual([body]);
+  expect(passageFor(layout, [{ page: 0, start: 2, end: 3 }])?.text).toBe('B');
+  expect(pdfHit(layout, 0, 2)).toBeNull();
+  const translated = node('caption', '图 4. (A) 甲 (B) 乙 (C) 丙 (D) 丁', 0, 15, 143, 170);
+  expect(project(source, [panel, translated, prose]).blocks.map(b => b.text)).toEqual([body]);
+  for (const [candidate, next] of [
+    [node('paragraph', text, 0, 15, 120, 28), title], [{ ...panel, previousPart: [0] }, title],
+    [panel, node('caption', caption, 0, 210, 143, 170)],
+    [panel, node('caption', caption.replace('(D)', '(E)'), 0, 15, 143, 170)],
+  ]) expect(project(source, [candidate, next, prose]).blocks[0].text).toBe(text);
+});
+
+it('matches split panel rows and ranges of keys with scale labels, preserving measurements in prose (#846)', () => {
+  const page = sheet([['AB', 10, 20, 280], ['CD', 10, 160, 280], ['Fig. 1. (A–D)', 50, 180, 200]]);
+  const panel = (type: string, text: string, y: number) => node(type, text, 0, 10, y, 280, {
+    content: [{ text, anchor: { textMap: JSON.stringify([[0, 0, 10, 590 - y, 290, 600 - y, 273, 7]]) } }],
+  });
+  const a = panel('paragraph', 'AB', 20), b = panel('caption', 'CD', 160);
+  const title = node('caption', 'Fig. 1. (A–D)', 0, 50, 180, 200);
+  expect(project({ pages: [page], outline: [] }, [a, b, title]).blocks).toEqual([]);
+  const measured = { ...a, content: [...a.content!, { text: ' 20μm 20μm' }] };
+  const pair = node('caption', 'Figure 1. (A–B)', 0, 50, 40, 200);
+  expect(project({ pages: [page], outline: [] }, [measured, pair]).blocks).toEqual([]);
+  const comparison = { ...a, content: [...a.content!, { text: ' measures 20μm.' }] };
+  expect(project({ pages: [page], outline: [] }, [comparison, pair]).blocks[0].text).toBe('AB measures 20μm.');
+});
+
 it('skips panel labels grouped as a chart paragraph and resumes after them in Reading order (#746)', () => {
   const before = 'Figure 7 shows the';
   const after = 'daily totals.';
