@@ -309,10 +309,10 @@ describe('kokoroAdapter', () => {
     });
   });
 
-  it('falls back to plain endpoint when captioned response has no audio field', async () => {
+  it.each([null, { timestamps: [] }])('falls back when the captioned response %j has no audio field (#793)', async body => {
     const fetchImpl = vi
       .fn()
-      .mockResolvedValueOnce(Response.json({ timestamps: [] }))
+      .mockResolvedValueOnce(Response.json(body))
       .mockResolvedValueOnce(pcmResponse(7, 0));
 
     const result = await provider(fetchImpl).synthesize('Hello', opts);
@@ -400,8 +400,8 @@ describe('checkWordTimestamps', () => {
     expect(result.detail).toMatch(/OpenAI Compatible/);
   });
 
-  it('says so when the endpoint answers without word timestamps', async () => {
-    const result = await provider(vi.fn(async () => Response.json({ audio: AUDIO_B64, timestamps: [] }))).checkWordTimestamps!('af_bella');
+  it.each([null, { audio: AUDIO_B64, timestamps: [] }])('reports a reply without word timestamps %j (#793)', async body => {
+    const result = await provider(async () => Response.json(body)).checkWordTimestamps!('af_bella');
     expect(result.ok).toBe(false);
     expect(result.detail).toMatch(/without word timestamps/);
   });

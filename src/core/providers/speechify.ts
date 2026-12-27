@@ -413,9 +413,9 @@ export function createSpeechifyProvider(cfg: SpeechifyConfig, deps: SpeechifyDep
     let notes = '';
     for (const piece of pieces) {
       const { reply, note } = await synthesizeOnce({ input: piece.text, ...base }, what, signal);
+      const bytes = audioBytes(reply, what);
       const format = str(reply.audio_format);
       if (format !== 'pcm') throw new SynthesisError('unknown', `${what}: asked for PCM for a piece of a long utterance, got ${format || 'no format'}`);
-      const bytes = audioBytes(reply, what);
       chunks.push(bytes);
       timestamps.push(...pieceTimings(reply, piece, seconds));
       seconds += pcmSeconds(bytes.length, PCM_SAMPLE_RATE);

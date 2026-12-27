@@ -616,6 +616,14 @@ describe('createSpeechifyProvider', () => {
       expect(fetch).toHaveBeenCalledTimes(requests);
     });
 
+    it('reports no audio when a later piece is null (#793)', async () => {
+      const fetch = vi.fn().mockResolvedValueOnce(reply([])).mockResolvedValueOnce(Response.json(null));
+      await expect(provider(fetch).synthesize('a'.repeat(MAX_INPUT_CHARS + 1), GEORGE)).rejects.toMatchObject({
+        name: 'SynthesisError', retriable: false, message: expect.stringContaining('no audio'),
+      });
+      expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
     it('accepts complete PCM frames and odd-length encoded bytes (#515)', async () => {
       const fetch = vi.fn().mockResolvedValueOnce(reply([], Uint8Array.of(32, 0)))
         .mockResolvedValueOnce(reply([], Uint8Array.of(0, 64)));
