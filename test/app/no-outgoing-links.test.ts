@@ -55,7 +55,7 @@ const REPOSITORY = 'https://github.com/xujialiu/OpenReader';
 
 /**
  * Every address the README and the site may name (#129). None is a Provider's
- * signup, pricing or key console. The five Provider addresses are the privacy
+ * signup, pricing or key console. The Provider addresses are the privacy
  * policy's pointers to each service's own data terms, which guideline 5.1.2(i)
  * makes worth giving.
  */
@@ -81,6 +81,7 @@ const PAGES_MAY_NAME = [
   'https://fish.audio/enterprise-terms/',
   'https://learn.microsoft.com/en-us/azure/foundry/responsible-ai/speech-service/text-to-speech/data-privacy-security',
   'https://speechify.com/privacy/',
+  'https://openrouter.ai/privacy',
 ];
 
 /** The pages one tap from the app: the README, and every page of the site. */

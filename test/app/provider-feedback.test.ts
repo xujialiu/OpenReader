@@ -5,6 +5,7 @@ import { ProviderScreen } from '../../src/app/provider-screen';
 import { flushProviderEdits } from '../../src/app/provider-edits';
 import type { ScreenProps } from '../../src/app/routes';
 import { DEFAULT_SETTINGS, type AppSettings } from '../../src/app/settings';
+import * as openrouter from '../../src/core/providers/openrouter';
 
 const store = vi.hoisted(() => ({
   settings: null as unknown as AppSettings, key: '', refuseHeaders: false, test: vi.fn(), remember: vi.fn(),
@@ -31,7 +32,7 @@ vi.mock('../../src/app/use-provider-secrets', () => {
 });
 vi.mock('../../src/app/controls', async () => {
   const { createElement } = await import('react');
-  const controls = ['ActionRow', 'FieldRow', 'Footnote', 'HeaderButton', 'SettingsGroup', 'SettingsPage', 'SwitchRow', 'TextRow', 'ValueRow'];
+  const controls = ['ActionRow', 'DetailRow', 'FieldRow', 'Footnote', 'HeaderButton', 'SettingsGroup', 'SettingsPage', 'SwitchRow', 'TextRow', 'ValueRow'];
   return Object.fromEntries(controls.map((name) => [
     name, ({ children, footer, ...props }: Record<string, unknown> & { children?: ReactNode; footer?: ReactNode }) =>
       createElement(name, props, children, footer),
@@ -40,13 +41,13 @@ vi.mock('../../src/app/controls', async () => {
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 let tree: ReactTestRenderer | undefined;
-const screen = () => createElement(ProviderScreen, {
-  route: { params: { id: 'compatible' } }, navigation: { setOptions() {} },
+const screen = (id: 'compatible' | 'openrouter') => createElement(ProviderScreen, {
+  route: { params: { id } }, navigation: { setOptions() {} },
 } as unknown as ScreenProps<'Provider'>);
-async function show() {
+async function show(id: 'compatible' | 'openrouter' = 'compatible') {
   await act(async () => {
-    if (tree) tree.update(screen());
-    else tree = create(screen());
+    if (tree) tree.update(screen(id));
+    else tree = create(screen(id));
   });
 }
 async function close() { await act(async () => tree?.unmount()); tree = undefined; }
@@ -70,6 +71,35 @@ beforeEach(async () => {
   await show();
 });
 afterEach(close);
+
+it('tests and enables OpenRouter without waiting for Models, publishing a list or applying a stale key check (#899)', async () => {
+  const models = Promise.withResolvers<{ id: string; label: string }[]>();
+  const lookup = vi.spyOn(openrouter, 'loadOpenRouterModels').mockReturnValueOnce(models.promise);
+  try {
+    await show('openrouter');
+    await testConnection();
+    expect(store.settings.enabledProviders).toEqual([]);
+    expect(notes()).toContain('Connection successful');
+    const pending = Promise.withResolvers<never[]>();
+    store.test.mockReturnValueOnce(pending.promise);
+    const lateEdit = row('API key').props.onChangeText;
+    await act(async () => row('Enabled').props.onChange(true));
+    await act(async () => { lateEdit('replacement'); await flushProviderEdits('openrouter'); });
+    await act(async () => pending.resolve([]));
+    expect(store.settings.enabledProviders).toEqual([]);
+    await act(async () => row('Enabled').props.onChange(true));
+    await show('openrouter');
+    expect(store.settings.enabledProviders).toEqual(['openrouter']);
+    expect(row('API key').props.editable).toBe(false);
+    await act(async () => models.reject(new Error('offline')));
+    expect(notes()).toEqual(['Connection successful', 'OpenRouter Models could not be loaded.']);
+    await testConnection();
+    expect(store.settings.enabledProviders).toEqual(['openrouter']);
+    expect(store.settings.voice).toBe('');
+    expect(store.remember).not.toHaveBeenCalled();
+    expect(lookup).toHaveBeenCalledTimes(1);
+  } finally { lookup.mockRestore(); }
+});
 
 it.each(['Address', 'Model', 'API key', 'Extra headers'])('retires the tested result when %s changes', async (label) => {
   await testConnection();

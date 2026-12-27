@@ -7,7 +7,7 @@ import { readMarginSetting } from '../renderer/margins';
 import { parseLookupSettings } from '../translation/settings';
 import { CONSENT_KEY } from './consent';
 import { readLocalRecord } from './local-record';
-import { type AppSettings, DEFAULT_SETTINGS, DRAWER_HEIGHTS, isProviderId, LINE_POSITIONS, PARAGRAPH_PAUSES_MS, SCROLLINGS, type Scrolling, SENTENCE_PAUSES_MS, SENTENCES_AT_ONCE } from './settings';
+import { type AppSettings, DEFAULT_SETTINGS, DRAWER_HEIGHTS, isOpenRouterFishModel, isProviderId, LINE_POSITIONS, PARAGRAPH_PAUSES_MS, SCROLLINGS, type Scrolling, SENTENCE_PAUSES_MS, SENTENCES_AT_ONCE } from './settings';
 import { OPENAI_ADDRESS } from '../core/providers/recording';
 
 const SETTINGS_FILE = 'settings.json';
@@ -72,6 +72,20 @@ function readSentencesAtOnce(value: unknown): AppSettings['sentencesAtOnce'] {
     [id, SENTENCES_AT_ONCE.find((n) => n === saved[id]) ?? fallback])) as AppSettings['sentencesAtOnce'];
 }
 
+function readOpenRouter(value: unknown): AppSettings['openrouter'] {
+  const saved = object(value);
+  const sources: AppSettings['openrouter']['sources'] = {};
+  for (const [model, entry] of Object.entries(object(saved.sources))) {
+    if (!isOpenRouterFishModel(model) || !isRecord(entry)) continue;
+    sources[model] = {
+      includeOfficial: entry.includeOfficial !== false,
+      includeManual: entry.includeManual === true,
+      voices: string(entry.voices, ''),
+    };
+  }
+  return { model: string(saved.model, '').trim(), activeModel: string(saved.activeModel, '').trim(), sources };
+}
+
 /** Explicit projection also prevents legacy credential fields from being persisted. */
 export function parseSettings(value: unknown): AppSettings {
   const root = object(value);
@@ -94,6 +108,7 @@ export function parseSettings(value: unknown): AppSettings {
       ...(compatible.migratedOpenAI === true && compatible.baseURL === OPENAI_ADDRESS ? { migratedOpenAI: true } : {}) },
     azure: { region: string(azure.region, '') },
     cloudflare: { accountId: string(object(data.cloudflare).accountId, '') },
+    openrouter: readOpenRouter(data.openrouter),
     local: { engine: string(local.engine, DEFAULT_SETTINGS.local.engine), baseURL: string(local.baseURL, DEFAULT_SETTINGS.local.baseURL) },
     fish: { model: string(fish.model, '').trim() || DEFAULT_SETTINGS.fish.model,
       includeOfficial: typeof fish.includeOfficial === 'boolean' ? fish.includeOfficial : true,

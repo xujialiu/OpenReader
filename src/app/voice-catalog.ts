@@ -3,7 +3,7 @@ import { File, Paths } from 'expo-file-system';
 import { offlineNative } from '../../modules/open-reader-offline';
 import { azureRegion } from '../core/providers/azure';
 import type { ProviderId, VoiceInfo } from '../core/providers/types';
-import type { AppSettings } from './settings';
+import { openRouterSources, type AppSettings } from './settings';
 
 type Snapshot = Readonly<Record<string, readonly VoiceInfo[]>>;
 let lists: Snapshot = {};
@@ -16,6 +16,10 @@ const file = () => new File(Paths.document, 'voice-names.json');
 // list is the region's own.
 export function scope(settings: AppSettings, provider: ProviderId): string {
   if (provider === 'cloudflare') return JSON.stringify([provider, settings.cloudflare.accountId.trim()]);
+  if (provider === 'openrouter') {
+    const { includeOfficial, includeManual, voices } = openRouterSources(settings.openrouter);
+    return JSON.stringify([provider, settings.openrouter.model, includeOfficial, includeManual, voices]);
+  }
   // Fish lists reference Voices by source. Changing the speech Model leaves that list intact.
   if (provider === 'fish') {
     const { includeOfficial, includeOwn, includeManual, voices } = settings.fish;
@@ -24,6 +28,12 @@ export function scope(settings: AppSettings, provider: ProviderId): string {
   return JSON.stringify([provider, provider === 'compatible' ? settings.compatible.baseURL.trim() :
     provider === 'local' ? `${settings.local.engine}:${settings.local.baseURL.trim()}` :
       provider === 'azure' ? azureRegion(settings.azure.region) ?? settings.azure.region.trim() : '']);
+}
+
+// OpenRouter Voice IDs contain the exact Model. Captions survive browsing a
+// different Model or removing a source, without becoming selectable there.
+function captionScope(provider: ProviderId, key: string) {
+  return provider === 'fish' || provider === 'openrouter' ? JSON.stringify([provider, null]) : key;
 }
 
 function mergeNames(older: readonly VoiceInfo[], newer: readonly VoiceInfo[]): VoiceInfo[] {
@@ -71,7 +81,7 @@ export function knownVoice(settings: AppSettings): VoiceInfo | null {
   // Retry a refused read on the next listing, never on every render.
   if (nameState === 'unread') loadNames();
   const key = scope(settings, settings.provider);
-  const nameKey = settings.provider === 'fish' ? JSON.stringify(['fish', null]) : key;
+  const nameKey = captionScope(settings.provider, key);
   return lists[key]?.find((voice) => voice.id === settings.voice) ??
     names[nameKey]?.find((voice) => voice.id === settings.voice) ?? null;
 }
@@ -79,10 +89,15 @@ export function rememberVoices(settings: AppSettings, provider: ProviderId, voic
   loadNames();
   const key = scope(settings, provider);
   const clean = voices.map(({ id, label, locale }) => ({ id, label, locale }));
+  // A disabled Fish account can have a new key. Its next Enable must retire
+  // every old source combination, including ones the reader can now switch back on.
+  if (provider === 'fish' && !settings.enabledProviders.includes(provider)) {
+    lists = Object.fromEntries(Object.entries(lists).filter(([old]) => !old.startsWith('["fish",')));
+  }
   lists = { ...lists, [key]: clean };
   // Keep names of previously selected voices even if a later list omits them.
   // Source filters change selectable voices, not the identity of a remembered speaker.
-  const nameKey = provider === 'fish' ? JSON.stringify(['fish', null]) : key;
+  const nameKey = captionScope(provider, key);
   names = { ...names, [nameKey]: mergeNames(names[nameKey] ?? [], clean) };
   if (nameState === 'loaded') {
     // A failed in-place write can truncate every Provider's saved captions (#853).

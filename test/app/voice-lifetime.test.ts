@@ -4,6 +4,7 @@ import { expect, it, vi } from 'vitest';
 import { DEFAULT_SETTINGS } from '../../src/app/settings';
 import { useVoiceLists, type VoiceLists } from '../../src/app/use-voices';
 import { voiceInList } from '../../src/app/voices';
+import { openRouterVoiceId } from '../../src/core/providers/openrouter';
 
 const disk = vi.hoisted(() => new Map<string, string>());
 const write = vi.hoisted(() => ({ fault: '' as '' | 'empty' | 'partial' | 'unavailable' }));
@@ -92,6 +93,36 @@ it('changes Fish selectable sources without losing a remembered voice caption', 
   const changed = { ...settings, fish: { ...settings.fish, includeOwn: true } };
   expect(catalog.catalogVoices(catalog.voiceCatalogSnapshot(), changed, 'fish')).toBeNull();
   expect(catalog.knownVoice(changed)?.label).toBe('My voice');
+});
+
+it('retires selectable Fish Voices from other source combinations when enabling a new account (#899)', async () => {
+  const catalog = await import('../../src/app/voice-catalog');
+  const previous = { ...DEFAULT_SETTINGS, provider: 'fish' as const, voice: 'en/private',
+    fish: { ...DEFAULT_SETTINGS.fish, includeOwn: true } };
+  catalog.rememberVoices(previous, 'fish', [{ id: previous.voice, label: 'My voice', locale: 'en' }]);
+  catalog.rememberVoices(DEFAULT_SETTINGS, 'fish', [{ id: 'en/official', label: 'Public', locale: 'en' }]);
+  expect(catalog.catalogVoices(catalog.voiceCatalogSnapshot(), previous, 'fish')).toBeNull();
+  expect(catalog.knownVoice(previous)?.label).toBe('My voice');
+});
+
+it('remembers the applied OpenRouter caption across Model changes, source edits and restart (#899)', async () => {
+  const catalog = await import('../../src/app/voice-catalog');
+  const model = 'fish-audio/s2-pro';
+  const other = model + ':free';
+  const settings = { ...DEFAULT_SETTINGS, provider: 'openrouter' as const, voice: openRouterVoiceId(model, 'sarah'),
+    openrouter: { model, activeModel: model, sources: {} } };
+  catalog.rememberVoices(settings, 'openrouter', [{ id: settings.voice, label: 'Sarah', locale: 'en' }]);
+  const edited = { ...settings, openrouter: { ...settings.openrouter, sources: {
+    [model]: { includeOfficial: false, includeManual: false, voices: 'saved' },
+  } } };
+  expect(catalog.catalogVoices(catalog.voiceCatalogSnapshot(), edited, 'openrouter')).toBeNull();
+  const configured = { ...edited, openrouter: { ...edited.openrouter, model: other } };
+  catalog.rememberVoices(configured, 'openrouter', [{ id: openRouterVoiceId(other, 'sarah'), label: 'Another Sarah', locale: 'en' }]);
+  expect(catalog.knownVoice(configured)?.label).toBe('Sarah');
+  vi.resetModules();
+  const restored = await import('../../src/app/voice-catalog');
+  expect(restored.knownVoice(configured)?.label).toBe('Sarah');
+  expect(restored.catalogVoices(restored.voiceCatalogSnapshot(), configured, 'openrouter')).toBeNull();
 });
 
 it('keeps the checked Voices when a startup listing finishes later at the same Address (#551)', async () => {

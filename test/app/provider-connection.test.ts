@@ -11,6 +11,28 @@ vi.mock('../../src/core/providers/factory', () => ({ createProvider: (...args: u
 } }));
 beforeEach(() => { vi.clearAllMocks(); mock.check.mockResolvedValue(undefined); });
 describe('connection test', () => {
+  it('checks only the OpenRouter key without a Model or a Voice list (#899)', async () => {
+    await expect(testProviderConnection(DEFAULT_SETTINGS, 'openrouter')).resolves.toEqual([]);
+    expect(mock.key).toHaveBeenCalledExactlyOnceWith('openrouter');
+    expect(mock.create.mock.calls[0][1]).toMatchObject({
+      openrouter: { model: '', apiKey: 'test-key' }, compatible: { apiKey: '' }, fish: { apiKey: '' },
+    });
+    expect(mock.check).toHaveBeenCalledTimes(1);
+    mock.check.mockRejectedValueOnce(new Error('Invalid key'));
+    await expect(testProviderConnection(DEFAULT_SETTINGS, 'openrouter')).rejects.toThrow('Invalid key');
+    mock.key.mockResolvedValueOnce({ outcome: 'absent', secret: '' });
+    await expect(testProviderConnection(DEFAULT_SETTINGS, 'openrouter')).rejects.toThrow('OpenRouter needs an API key.');
+    expect(mock.check).toHaveBeenCalledTimes(2);
+    expect(mock.list).not.toHaveBeenCalled();
+  });
+
+  it('still requires a nonempty Voice list for standalone Fish Audio (#899)', async () => {
+    mock.list.mockResolvedValueOnce([]);
+    await expect(testProviderConnection({ ...DEFAULT_SETTINGS, fish: { ...DEFAULT_SETTINGS.fish, includeOfficial: false } }, 'fish'))
+      .rejects.toThrow('No voices returned.');
+    expect(mock.check).toHaveBeenCalledTimes(1);
+  });
+
   it('tests a disabled provider with its own credentials without selecting or enabling it', async () => {
     const settings = { ...DEFAULT_SETTINGS, compatible: { baseURL: 'https://example.invalid', model: 'tts-1' } };
     await testProviderConnection(settings, 'compatible');
@@ -38,7 +60,7 @@ describe('connection test', () => {
   });
 });
 
-it.each(['azure', 'fish', 'speechify', 'mimo', 'cloudflare', 'compatible', 'local'] as const)(
+it.each(['azure', 'fish', 'speechify', 'mimo', 'cloudflare', 'compatible', 'local', 'openrouter'] as const)(
   'gives applicable timeout guidance for %s', async (id) => {
     vi.useFakeTimers();
     try {

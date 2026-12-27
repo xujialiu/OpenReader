@@ -27,6 +27,7 @@ import {
   type AppSettings,
 } from '../../src/app/settings';
 import { createProvider } from '../../src/core/providers/factory';
+import { openRouterVoiceId } from '../../src/core/providers/openrouter';
 
 /**
  * The part of the app that is not the platform.
@@ -207,7 +208,56 @@ describe('providerSettings', () => {
   });
 });
 
+describe('OpenRouter configuration and selection (#899)', () => {
+  const model = 'fish-audio/s2-pro';
+  const variant = model + ':free';
+  const sources = { [variant]: { includeOfficial: false, includeManual: true, voices: 'id' } };
+  const first = openRouterVoiceId(model, 'sarah');
+  const second = openRouterVoiceId(variant, 'sarah');
+  const settings = selectVoice(settingsWith({}), 'openrouter', first);
+  const edited = { ...settings, openrouter: { ...settings.openrouter, model: variant, sources } };
+
+  it('keeps the fixed Address and credentials distinct from an OpenAI Compatible server', () => {
+    expect(synthesisOrigin(settings, 'openrouter')).toBe('https://openrouter.ai');
+    expect(keyIsRequired('openrouter')).toBe(true);
+    expect(headersAreOffered('openrouter')).toBe(false);
+    const secrets = { key: 'key', headers: 'extra' };
+    expect(providerSettings(edited, secrets)).toMatchObject({
+      openrouter: { apiKey: 'key', model: variant, ...sources[variant] },
+      compatible: { apiKey: '', headers: '' }, fish: { apiKey: '', voices: '' },
+    });
+    expect(providerSettings({ ...settings, provider: 'compatible' }, secrets).openrouter)
+      .toEqual({ apiKey: '', model, includeOfficial: true, includeManual: false, voices: '' });
+  });
+
+  it('only changes the active pair on explicit selection and retains the last applied Model across Providers', () => {
+    expect(edited).toMatchObject({ voice: first, openrouter: { model: variant, activeModel: model } });
+    expect(engineIdentity(edited)).toBe(engineIdentity(settings));
+    expect(readiness(edited, true)).toEqual({ ready: true });
+    expect(readiness(edited, false)).toEqual({ ready: false, missing: ['an API key'] });
+    const selected = selectVoice(edited, 'openrouter', second);
+    expect(selected).toMatchObject({ voice: second, openrouter: { model: variant, activeModel: variant, sources } });
+    expect(engineIdentity(selected)).not.toBe(engineIdentity(settings));
+    expect(selectVoice(selected, 'local', 'af_bella').openrouter).toEqual(selected.openrouter);
+    expect(selectVoice(edited, 'openrouter', first).openrouter.model).toBe(model);
+    const disabled = { ...selected, enabledProviders: [] };
+    expect(selectVoice(disabled, 'openrouter', first)).toBe(disabled);
+    expect(selectSavedVoice(disabled, 'openrouter', first)).toMatchObject({
+      voice: first, enabledProviders: [], openrouter: { model, activeModel: model, sources },
+    });
+    expect(selectVoice(settings, 'openrouter', 'sarah')).toBe(settings);
+    expect(selectSavedVoice(settings, 'openrouter', 'sarah')).toBe(settings);
+  });
+});
+
 describe('engineIdentity', () => {
+  it('ignores standalone Fish Audio Voice source edits but retains its Model (#899)', () => {
+    const fish = settingsWith({ provider: 'fish', voice: 'en/ava' });
+    const changed = { ...fish, fish: { ...fish.fish, includeOfficial: false, includeOwn: true, includeManual: true, voices: 'id' } };
+    expect(engineIdentity(changed)).toBe(engineIdentity(fish));
+    expect(engineIdentity(selectVoice(changed, 'fish', fish.voice, 'drama-3'))).not.toBe(engineIdentity(fish));
+  });
+
   it('changes with the Provider, the Voice and the address, because each is a different engine', () => {
     const base = settingsWith({ voice: 'nova' });
     expect(engineIdentity(base)).not.toBe(engineIdentity({ ...base, voice: 'alloy' }));
@@ -245,7 +295,7 @@ describe('explicit provider enablement', () => {
   });
   it('lists active Providers alphabetically by label in Settings and in the Voice drawer (#588)', () => {
     expect(PROVIDER_ORDER.map(id => PROVIDER_LABELS[id])).toEqual([
-      'Azure', 'Cloudflare Workers AI', 'Fish Audio', 'Kokoro FastAPI', 'OpenAI Compatible', 'Speechify', 'Xiaomi MiMo',
+      'Azure', 'Cloudflare Workers AI', 'Fish Audio', 'Kokoro FastAPI', 'OpenAI Compatible', 'OpenRouter', 'Speechify', 'Xiaomi MiMo',
     ]);
     const configured = settingsWith({ provider: 'mimo', voice: 'v', enabledProviders: ['mimo', 'compatible', 'cloudflare', 'local'] });
     expect(enabledProviders(configured)).toEqual(['cloudflare', 'local', 'compatible', 'mimo']);
@@ -300,7 +350,9 @@ describe('gateway headers', () => {
     // apart without this failing.
     const built = providerSettings(DEFAULT_SETTINGS, { key: '', headers: TOKEN });
     for (const provider of PROVIDER_ORDER) {
-      expect(Object.keys(built[provider]).includes('headers'), provider).toBe(headersAreOffered(provider));
+      const section = built[provider];
+      if (!section) throw new Error(`Missing settings for ${provider}`);
+      expect(Object.keys(section).includes('headers'), provider).toBe(headersAreOffered(provider));
     }
   });
 

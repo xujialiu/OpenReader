@@ -22,6 +22,18 @@ const serverAt = (compatible: string, local = DEFAULT_SETTINGS.local.baseURL): A
 });
 
 describe('who receives a Document\'s text', () => {
+  it('asks separately for OpenRouter and discloses the routed speech service (#899)', () => {
+    const at = serverAt('https://openrouter.ai');
+    const recipient = providerRecipient(at, 'openrouter', true);
+    expect(recipient.key).toBe('provider:openrouter');
+    expect(recipient.key).not.toBe(providerRecipient(at, 'compatible', true).key);
+    expect(recipient.key).not.toBe(providerRecipient(at, 'fish', true).key);
+    expect(consentQuestion(recipient)).toEqual({
+      title: 'Send text to OpenRouter?',
+      message: "To read aloud, OpenReader sends your document's text to OpenRouter with your API key. OpenRouter forwards the text to the service running the selected Model. Both services’ privacy policies apply.",
+    });
+  });
+
   it('names a hosted Provider as the app does, and asks in the approved words', () => {
     const fish = providerRecipient(DEFAULT_SETTINGS, 'fish', true);
     expect(fish).toMatchObject({ key: 'provider:fish', name: 'Fish Audio', sends: 'document', withKey: true, company: true });
@@ -103,6 +115,7 @@ describe('where a yes is kept', () => {
   it('keeps every key a recipient can have, on this device, and nothing else', () => {
     const keys = [
       providerRecipient(DEFAULT_SETTINGS, 'fish', true).key,
+      providerRecipient(DEFAULT_SETTINGS, 'openrouter', true).key,
       providerRecipient(serverAt('http://192.168.1.20:8880/v1'), 'compatible', false).key,
       providerRecipient(serverAt('', 'http://127.0.0.1:8880'), 'local', false).key,
       lookupRecipient({ ...DEFAULT_LOOKUP, mode: 'dictionary', direction: 'en-en' }, false).key,
