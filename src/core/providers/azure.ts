@@ -2,6 +2,7 @@ import { alignWords, describeAlignment, type TimedWord } from '../align';
 import { concatBytes } from './audio';
 import { buildSSML, buildTextFrame, parseBinaryFrame, parseTextFrame, parseWordBoundaries, pinnedTail } from './azure-ws';
 import { SynthesisError } from './errors';
+import { responseJSON, throwIfAborted } from './response';
 import { mayRetryServerError, serverErrorNote, serverErrorPause } from './server-error';
 import { isSpeakable } from './speechify';
 import { MULTILINGUAL, type ListVoicesOptions, type SynthesisOptions, type SynthesisResult, type TTSProvider, type VoiceInfo } from './types';
@@ -298,23 +299,28 @@ export function createAzureProvider(cfg: AzureConfig, deps: AzureDeps): TTSProvi
     // without them is highlighted whole (MAI-Voice-2 voices send none).
     capabilities: { wordTimestamps: true },
 
-    async listVoices(options?: ListVoicesOptions): Promise<VoiceInfo[]> {
+    async listVoices({ signal }: ListVoicesOptions = {}): Promise<VoiceInfo[]> {
       const { key, region, host } = reach();
+      const what = 'Azure voice list';
+      throwIfAborted(signal, what);
       let response: Response;
       try {
         response = await deps.fetch(`https://${host}/cognitiveservices/voices/list`, {
           headers: { 'Ocp-Apim-Subscription-Key': key },
-          signal: options?.signal,
+          signal,
         });
       } catch (e) {
+        throwIfAborted(signal, what);
         throw new SynthesisError('network', `Cannot reach ${host} (${e})`);
       }
+      throwIfAborted(signal, what);
       if (!response.ok) throw refused(response.status, region, false);
 
       let list: unknown;
       try {
-        list = await response.json();
-      } catch {
+        list = await responseJSON(response, what, signal);
+      } catch (error) {
+        if (error instanceof SynthesisError) throw error;
         throw new SynthesisError('unknown', 'Azure answered the voice list with something that is not JSON.');
       }
       if (!Array.isArray(list)) throw new SynthesisError('unknown', 'Azure answered the voice list with something that is not a list.');
