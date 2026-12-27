@@ -6,7 +6,8 @@ import { exportPdf } from '../../src/app/pdf';
 import { SavedHighlights } from '../../src/app/saved-highlights';
 import { colourHighlight, joinHighlights, readHighlights, removeHighlights, restoreHighlight,
   saveHighlight, saveHighlightNote } from '../../src/app/saved-highlight-store';
-import type { LookupHandle } from '../../src/app/use-lookup';
+import { useLookup, type LookupHandle } from '../../src/app/use-lookup';
+import { DEFAULT_LOOKUP } from '../../src/translation/settings';
 import { EMPTY_CONTENTS } from '../../src/core/document/contents';
 import type { PdfRange, PdfSource } from '../../src/core/document/pdf';
 import { buildPdfLayout } from '../../src/core/document/pdf-layout';
@@ -14,15 +15,23 @@ import { measurePdfHighlight, passageFor, selectionOrder, selectionRanges } from
 import { highlightPaintMark, type Passage } from '../../src/core/document/saved-highlight';
 import { SELECTION_MESSAGE, type SelectionMessage } from '../../src/renderer/messages';
 import { PdfReader } from '../../src/renderer/pdf-reader';
-import type { ReaderBridge } from '../../src/renderer/reader-bridge';
+import { useReaderBridge, type ReaderBridge } from '../../src/renderer/reader-bridge';
 
 const native = vi.hoisted(() => ({ extract: vi.fn(), annotate: vi.fn() }));
 vi.mock('expo', () => ({ requireNativeModule: () => native }));
+vi.mock('@epubjs-react-native/core', () => ({ useReader: () => ({ changeTheme() {} }) }));
 vi.mock('expo-file-system', () => ({}));
 vi.mock('../../modules/open-reader-offline', () => ({}));
 vi.mock('../../src/app/library', () => ({}));
 vi.mock('react-native', () => ({ Alert: { alert: vi.fn() }, Pressable: 'Pressable', View: 'View', ScrollView: 'ScrollView', Text: 'Text',
+  AppState: { addEventListener: () => ({ remove() {} }) },
   StyleSheet: { create: (styles: unknown) => styles } }));
+vi.mock('../../src/app/consent', () => ({
+  consent: { again() {}, ensure: async () => true }, lookupRecipient: () => ({ key: 'test' }),
+}));
+vi.mock('../../src/keys/store', () => ({}));
+vi.mock('../../src/translation/services', () => ({ lookup: async () => ({ source: 'test', text: 'result' }) }));
+vi.mock('../../src/translation/pronunciation-audio', () => ({}));
 vi.mock('react-native-gesture-handler', () => ({}));
 vi.mock('../../src/app/use-sweep', () => ({}));
 vi.mock('../../src/app/icon', () => ({ Icon: 'Icon' }));
@@ -47,6 +56,52 @@ const source: PdfSource = { outline: [], pages: [
 const layout = buildPdfLayout(source);
 const [order] = selectionOrder(source);
 const at = (...ranges: PdfRange[]) => passageFor(layout, ranges)!;
+
+it.each([true, false])('keeps both PDF Notes after a fresh press with Highlight open (lookup=%s) (#884)', async enabled => {
+  const document = 'fresh-press-' + enabled;
+  const first = saveHighlight(document, at(order[0]), 'Page 1', 'pdf-page-0');
+  const second = saveHighlight(document, at(order[1]), 'Page 1', 'pdf-page-0');
+  saveHighlightNote(document, first, 'First note', 1);
+  saveHighlightNote(document, second, 'Second note', 2);
+  const reader = new PdfReader();
+  let bridge!: ReaderBridge;
+  let lookup!: LookupHandle, tab!: HighlightTab, tree!: ReactTestRenderer;
+  function Probe() {
+    bridge = useReaderBridge({ pdf: reader });
+    lookup = useLookup({ ...DEFAULT_LOOKUP, enabled }, {
+      bridge, pause() {}, play() {}, carryOn() {}, status: { playing: false },
+    }, true, () => {}, () => {});
+    return createElement(SavedHighlights, {
+      document, bridge, lookup, contents: EMPTY_CONTENTS, anchors: new Map(), listOpen: false,
+      renderLookup: value => { tab = value; return null; },
+    });
+  }
+  const release = (range: PdfRange, adjusted = false) => act(async () => {
+    const event = { kind: 'selection' as const, ranges: [range], top: 0, bottom: 20, adjusted };
+    reader.event(event);
+  });
+  await act(async () => { tree = create(createElement(Probe)); });
+  try {
+    reader.attach({ command: async () => {} }, layout, 0, bridge.readerProps.onWebViewMessage,
+      () => {}, () => {}, error => { throw new Error(error); });
+    await release({ ...order[0], end: 7 });
+    if (enabled) await act(async () => tab.onHighlight());
+    expect(lookup.selection?.highlight?.id).toBe(first);
+    expect(lookup.selection?.text).toBe('Opening line.');
+    const session = lookup.selection?.session;
+    await release({ ...order[0], end: 7 }, true);
+    expect(lookup.selection?.session).toBe(session);
+    const before = readHighlights(document);
+    expect(before).toMatchObject([{ id: first, text: 'Opening', note: 'First note' }, { id: second, note: 'Second note' }]);
+    await release({ ...order[1], end: order[1].start + 5 });
+    expect(readHighlights(document)).toEqual(before);
+    expect(lookup.selection?.session).not.toBe(session);
+    expect(lookup.selection?.highlight?.id).toBe(enabled ? undefined : second);
+  } finally {
+    await act(async () => tree.unmount());
+    reader.detach();
+  }
+});
 
 it('orders legacy speech Blocks with new marks by page, even before extraction (#705)', () => {
   const id = 'mixed-pages';

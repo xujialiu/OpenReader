@@ -21,7 +21,7 @@ export type PdfEvent =
   | { kind: 'recover'; request: number }
   | { kind: 'error'; detail: string }
   | { kind: 'tap'; page: number; offset: number; x: number; y: number }
-  | { kind: 'selection'; ranges: PdfRange[]; top: number; bottom: number }
+  | { kind: 'selection'; ranges: PdfRange[]; top: number; bottom: number; adjusted?: boolean }
   | { kind: 'browse' };
 
 export interface PdfViewHandle { command(json: string): Promise<void> }
@@ -568,6 +568,7 @@ export class PdfReader {
           r.start <= event.offset && event.offset < r.end));
         if (mark) {
           this.pendingTaps = [];
+          this.session++;
           this.select(mark.ranges, event.y, event.y, mark);
           this.command({ kind: 'select', ranges: mark.ranges });
           break;
@@ -583,7 +584,10 @@ export class PdfReader {
         break;
       }
       case 'selection':
-        if (event.ranges.length) this.select(event.ranges, event.top, event.bottom);
+        // Reusing an edit session moves its Saved Highlight automatically.
+        if (!event.ranges.length) break;
+        if (!event.adjusted) this.session++;
+        this.select(event.ranges, event.top, event.bottom);
         break;
     }
   }

@@ -7,7 +7,7 @@ import UIKit
 final class ReaderPdfSelection: UIView {
   var order = ReaderPdfOrder()
   weak var canvas: ReaderPdfCanvas? { didSet { select([]) } }
-  var changed: (([ReaderPdfRange], CGRect) -> Void)?
+  var changed: (([ReaderPdfRange], CGRect, Bool) -> Void)?
   private var ranges: [ReaderPdfRange] = []
   private(set) var boxes: [CGRect] = []
   private var firstAxis = ReaderPdfSource.Axis.right
@@ -52,9 +52,9 @@ final class ReaderPdfSelection: UIView {
     return true
   }
 
-  private func publish() {
+  private func publish(adjusted: Bool = false) {
     let box = boxes.reduce(CGRect.null) { $0.union($1) }
-    changed?(ranges, box.isNull ? .zero : convert(box, from: canvas))
+    changed?(ranges, box.isNull ? .zero : convert(box, from: canvas), adjusted)
   }
 
   private struct Grip {
@@ -144,7 +144,9 @@ final class ReaderPdfSelection: UIView {
     case .ended, .cancelled, .failed:
       guard fixed != nil else { return }
       endDrag()
-      publish()
+      // A long press can also span multiple words. Only a grip drag
+      // continues the selection already being edited in Highlight.
+      publish(adjusted: true)
     default: break
     }
   }
