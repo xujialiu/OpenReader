@@ -211,6 +211,35 @@ it('keeps the missing-file recovery message instead of showing reading details (
   }
 });
 
+it('loads the declared Cover when reimport restores a missing EPUB in the same row (#826)', async () => {
+  const book = entry('5', 'Restored');
+  entries = [book];
+  tree.documents = { [book.id]: 'inner' };
+  const file = new File('file:///restored.epub');
+  files.documentFile.mockReturnValue(file);
+  const page = await open();
+  const row = async () => {
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    return page.nodes('DocumentRow')[0].props;
+  };
+  try {
+    expect((await row()).cover).toBeNull();
+    file.writeSync(zip([
+      { name: 'META-INF/container.xml', data: utf8('<container><rootfile full-path="book.opf"/></container>') },
+      { name: 'book.opf', data: utf8('<package><manifest><item href="p.jpg" properties="cover-image" media-type="image/jpeg"/></manifest></package>') },
+      { name: 'p.jpg', data: reportCover.bytes },
+    ]));
+    entries = [...entries];
+    await page.update();
+    const restored = await row();
+    expect(restored.progress).toBe('Not started · EPUB');
+    expect(disk.files.get(restored.cover)).toBe(reportCover.stored);
+  } finally {
+    files.documentFile.mockImplementation(id => ({ exists: true, uri: 'file:///' + id }));
+    await page.close();
+  }
+});
+
 it('shows the adopted position’s time while its text is counted and omits an unknown legacy date', async () => {
   const stamp = { at: new Date(2026, 10, 24, 9, 5).getTime(), device: 'desktop' };
   const position = readingPositionAt(createLocator('epub', 'epubcfi(/6/2!/4/2)'), 'Read.', 0, 5, stamp);

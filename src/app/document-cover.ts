@@ -49,7 +49,8 @@ async function coverOf(entry: Pick<LibraryEntry, 'id' | 'format'>): Promise<stri
 export function useDocumentCover({ id, format }: Pick<LibraryEntry, 'id' | 'format'>, present = true): string | null | undefined {
   const available = format !== 'pdf' || present;
   const revision = format === 'pdf' ? pdfCoverRevision(id) : undefined;
-  const request = useMemo(() => ({ id, format, available, revision }), [id, format, available, revision]);
+  // Missing EPUBs can still have a cached Cover. Retry an uncached lookup when reimport restores the file.
+  const request = useMemo(() => ({ id, format, available, present, revision }), [id, format, available, present, revision]);
   const [found, setFound] = useState<{ request: typeof request; cover: string | null } | null>(null);
   useEffect(() => {
     if (!request.available) return;

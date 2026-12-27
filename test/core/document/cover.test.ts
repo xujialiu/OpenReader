@@ -33,6 +33,24 @@ describe('local EPUB covers', () => {
       { packageName: 'OPS/Edition 100%.opf', root });
     expect(readDocumentCover(bytesAsArchive(bytes))).toEqual({ extension: 'png', bytes: new Uint8Array([137, 80, 78, 71]) });
   });
+  it.each([
+    [' \n images/cover.png\t ', 'OPS/images/cover.png'],
+    [' images/cover.png%20 ', 'OPS/images/cover.png '],
+    ['images/cover.png\u3000', 'OPS/images/cover.png\u3000'],
+  ])('ignores only surrounding ASCII whitespace in the Cover href %j (#621)', (href, imageName) => {
+    const bytes = epub(`<package><manifest><item properties="cover-image" href="${href}" media-type="image/png"/></manifest></package>`, { imageName });
+    expect(readDocumentCover(bytesAsArchive(bytes))?.extension).toBe('png');
+  });
+  it('still rejects a remote Cover surrounded by spaces (#621)', () => {
+    const bytes = epub('<package><manifest><item properties="cover-image" href=" https://example.org/p.png " media-type="image/png"/></manifest></package>');
+    expect(() => readDocumentCover(bytesAsArchive(bytes))).toThrow('inside its document');
+  });
+  it('keeps escaped OCF package names separate from an escaped slash inside a Cover URL (#831)', () => {
+    const pack = (href: string) => epub(`<package><manifest><item properties="cover-image" href="${href}" media-type="image/png"/></manifest></package>`,
+      { root: 'OPS%2Fpackage.opf' });
+    expect(readDocumentCover(bytesAsArchive(pack('images/cover.png')))?.extension).toBe('png');
+    expect(() => readDocumentCover(bytesAsArchive(pack('images%2Fcover.png')))).toThrow();
+  });
   it('returns no cover for documents without one', () => {
     expect(readDocumentCover(bytesAsArchive(epub('<package><manifest/></package>')))).toBeNull();
   });
