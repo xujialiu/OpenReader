@@ -2,7 +2,7 @@ import { DOMParser, ParseError, type Element, type Document } from '@xmldom/xmld
 import { strFromU8 } from 'fflate';
 import { decodeEpubText } from './epub-text';
 import { fragmentOf } from './contents';
-import { readArchiveMember, resolveArchivePath, resolvePackagePath } from './cover';
+import { readArchiveMember, resolveArchivePath, resolvePackagePath, trimArchiveHref } from './cover';
 import { readZipDirectory, type ArchiveBytes } from './zip';
 
 export interface ChapterMetadata {
@@ -38,8 +38,8 @@ function contentsLabel(link?: Element): string {
 
 function navigationBase(doc: Document, path: string): string | null {
   const head = elements(doc, 'head')[0];
-  const href = head && children(head, 'base').find(el => el.hasAttribute('href'))?.getAttribute('href')?.trim();
-  const bare = href?.split(/[?#]/, 1)[0];
+  const href = head && children(head, 'base').find(el => el.hasAttribute('href'))?.getAttribute('href');
+  const bare = trimArchiveHref(href ?? '').split(/[?#]/, 1)[0];
   if (!bare) return path;
   try {
     const base = resolveArchivePath(path, bare);
@@ -99,7 +99,8 @@ export function readDocumentNavigation(archive: ArchiveBytes, publication = read
    * (`fragmentOf`); a path that leaves the archive or does not decode names no
    * spine item, as Contents' own lookup gives that row no target.
    */
-  function target(base: string | null, href: string) {
+  function target(base: string | null, reference: string) {
+    const href = trimArchiveHref(reference);
     if (base === null || !href || /^[a-z][a-z\d+.-]*:|^\/\//i.test(href)) return { section: null, fragment: '' };
     const bare = href.split('#')[0];
     const fragment = fragmentOf(href);

@@ -18,13 +18,22 @@ function xml(bytes: Uint8Array): XmlDocument {
     .parseFromString(text, 'application/xml');
 }
 
+/** Trim URL padding before decoding. Escaped spaces and non-ASCII characters belong to the member name. */
+export function trimArchiveHref(href: string): string {
+  let start = 0, end = href.length;
+  while (start < end && href.charCodeAt(start) <= 0x20) start++;
+  while (end > start && href.charCodeAt(end - 1) <= 0x20) end--;
+  return href.slice(start, end);
+}
+
 /**
  * EPUB paths are URI references relative to the package, not filesystem paths.
  *
  * Shared with `navigation.ts`, which reads the package, the `nav` document and
  * the NCX through it, so its messages name no Cover (#201).
  */
-export function resolveArchivePath(base: string, href: string): string {
+export function resolveArchivePath(base: string, reference: string): string {
+  const href = trimArchiveHref(reference);
   if (/^[a-z][a-z\d+.-]*:|^\/\//i.test(href)) throw new Error('A path must point inside its document.');
   const path = decodeURIComponent(href.split(/[?#]/, 1)[0]);
   const parts: string[] = path.startsWith('/') ? [] : base.split('/').slice(0, -1);

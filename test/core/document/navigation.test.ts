@@ -67,6 +67,31 @@ it.each([['../text/', 1], ['https://example.org/', null], ['../../../', null], [
     expect(result.sections).toHaveLength(2);
   });
 
+it('resolves padded manifest, navigation and base hrefs without changing ZIP names (#621)', () => {
+  const bytes = zip([
+    { name: 'META-INF/container.xml', data: utf8(container) },
+    { name: 'OPS/package.opf', data: utf8(`<package><manifest>
+      <item id="nav" href=" nav.xhtml " properties="nav"/>
+      <item id="one" href=" text/a%20b.xhtml "/>
+      </manifest><spine><itemref idref="one"/></spine></package>`) },
+    { name: 'OPS/nav.xhtml', data: utf8(`<html xmlns:epub="http://www.idpf.org/2007/ops">
+      <head><base href=" text/ "/></head><body><nav epub:type="toc"><ol>
+      <li><a href=" a%20b.xhtml ">One</a></li>
+      <li><a href=" https://example.org/a.xhtml ">Remote</a></li></ol></nav></body></html>`) },
+  ]);
+  const { chapters, sections } = readDocumentNavigation(bytesAsArchive(bytes));
+  expect(sections[0]?.path).toBe('OPS/text/a b.xhtml');
+  expect(chapters.map(c => c.section)).toEqual([0, null]);
+});
+
+it('ignores surrounding URL whitespace without trimming escaped fragment spaces (#621)', () => {
+  const nav = '<html xmlns:epub="http://www.idpf.org/2007/ops"><nav epub:type="toc"><ol>' +
+    '<li><a href=" \n ../text/one.xhtml#start ">First</a></li>' +
+    '<li><a href="../text/two.xhtml#end%20 ">Second</a></li></ol></nav></html>';
+  const { chapters } = readDocumentNavigation(bytesAsArchive(fixture(nav)));
+  expect(chapters.map(c => [c.section, c.fragment])).toEqual([[0, 'start'], [1, 'end ']]);
+});
+
 it('reads EPUB2 NCX navigation in its own directory, including a standard external DOCTYPE without fetching it', () => {
   const bytes = fixture('<!DOCTYPE ncx PUBLIC "-//NISO//DTD ncx 2005-1//EN" "http://www.daisy.org/z3986/2005/ncx-2005-1.dtd"><ncx><navMap><navPoint><navLabel><text>Chapter One</text></navLabel><content src="../text/one.xhtml"/></navPoint></navMap></ncx>', true);
   const result = readDocumentNavigation(bytesAsArchive(bytes));
