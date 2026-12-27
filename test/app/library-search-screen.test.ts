@@ -591,6 +591,46 @@ it('shows a PDF as present and forgets its layout on deletion without touching E
   } finally { await page.close(); }
 });
 
+it.each(['switch', 'close', 'leave'])('drops a delayed Delete prompt after %s (#778)', async action => {
+  tree = { ...tree, documents: {}, current: null };
+  const page = await open(null);
+  try {
+    let finish!: () => void;
+    vi.mocked(requestInventory).mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+    vi.mocked(Alert.alert).mockClear();
+    await act(async () => page.nodes('DocumentRow')[0].props.onActions());
+    await act(async () => page.nodes('ReaderActions')[0].props.onDelete());
+    if (action === 'leave') await act(async () => page.leave('Settings'));
+    else if (action === 'close') await act(async () => page.nodes('ReaderActions')[0].props.onClose());
+    else {
+      await act(async () => page.nodes('DocumentRow')[1].props.onActions());
+      expect(page.nodes('ReaderActions')[0].props.document).toBe(entries[1].id);
+    }
+    await act(async () => finish());
+    expect(Alert.alert).not.toHaveBeenCalled();
+  } finally { await page.close(); }
+});
+
+it('ignores a superseded confirmation and honours the current Delete once (#778)', async () => {
+  const page = await open(null);
+  try {
+    vi.mocked(requestInventory).mockResolvedValue(undefined);
+    vi.mocked(removeDownloads).mockClear();
+    files.remove.mockClear();
+    await act(async () => page.nodes('DocumentRow')[0].props.onActions());
+    const confirm = async () => {
+      await act(async () => page.nodes('ReaderActions')[0].props.onDelete());
+      return vi.mocked(Alert.alert).mock.lastCall![2]!.find(button => button.text === 'Delete')!.onPress!;
+    };
+    const first = await confirm();
+    const latest = await confirm();
+    await act(async () => first());
+    expect(removeDownloads).not.toHaveBeenCalled();
+    await act(async () => latest());
+    expect(files.remove).toHaveBeenCalledExactlyOnceWith(entries[0].id);
+  } finally { await page.close(); }
+});
+
 it('keeps the audio and publication when a confirmed deletion hits the Library protection (#443)', async () => {
   const page = await open(null, () => { throw new Error('Protected Library'); });
   try {
