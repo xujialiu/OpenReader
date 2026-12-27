@@ -66,7 +66,7 @@ vi.mock('react-native', () => ({
 vi.mock('@react-navigation/native', () => ({ createNavigationContainerRef: () => ({}) }));
 vi.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'View', useSafeAreaInsets: () => ({ top: 62, bottom: 34, left: 0, right: 0 }) }));
 vi.mock('react-native-teleport', () => ({ Portal: ({ children }: { children: unknown }) => children, PortalHost: () => null }));
-vi.mock('@epubjs-react-native/core', () => {
+vi.mock('@epubjs-react-native/core', async () => {
   function injectJavascript(code: string) {
     const payload = /\((\{.*\})\); true;$/.exec(code);
     if (world.web && payload) {
@@ -74,7 +74,8 @@ vi.mock('@epubjs-react-native/core', () => {
       if (message.kind === 'lookup') world.web.send(message);
     }
   }
-  return { Reader: () => null, useReader: () => ({ getMeta: () => ({}), toc: [], injectJavascript, changeTheme() {}, currentLocation: null }) };
+  return { ReaderProvider: (await import('react')).Fragment, Reader: () => null,
+    useReader: () => ({ getMeta: () => ({}), toc: [], injectJavascript, changeTheme() {}, currentLocation: null }) };
 });
 vi.mock('../../src/renderer', async (original) => {
   const renderer = await original<typeof import('../../src/renderer')>();

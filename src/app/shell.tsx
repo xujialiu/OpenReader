@@ -35,7 +35,6 @@ import { hlog, useHarnessCommands, breakFetch, unbreakFetch, watchFetch, type Ha
 import { asDocumentId } from '../core/document';
 import { readProviderKey, saveProviderKey } from '../keys/store';
 
-import { ReaderProvider } from '@epubjs-react-native/core';
 import { CommonActions, DarkTheme, DefaultTheme, NavigationContainer, type InitialState } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { StatusBar } from 'expo-status-bar';
@@ -413,16 +412,6 @@ function ReaderShell({ initial, upgrade }: { initial: AppSettings | null; upgrad
       <SchemeContext.Provider value={scheme}>
       <AccentContext.Provider value={accent}>
         <DownloadIndexer />
-        {/*
-         * `ReaderProvider` is `@epubjs-react-native/core`'s own context and has to
-         * sit above both `<Reader>` and `useReaderBridge`, which reads
-         * `injectJavascript` and `goToLocation` out of it (ADR 0011). It is above
-         * the navigator rather than inside the Reader route because it builds its
-         * value with hooks of its own, and a context created and destroyed per
-         * push is one more thing that can be half-torn-down while a WebView is
-         * still talking to it.
-         */}
-        <ReaderProvider>
           {/* The clock and the battery, over `PALETTE[scheme].panel`. Stated rather
               than left to `auto`, which reads the system's scheme and would be the
               one thing still light when the owner has chosen Dark on a light phone. */}
@@ -490,7 +479,6 @@ function ReaderShell({ initial, upgrade }: { initial: AppSettings | null; upgrad
           </ReadingHost>
           </PortalProvider>
           </SafeAreaProvider>
-        </ReaderProvider>
       </AccentContext.Provider>
       </SchemeContext.Provider>
     </ShellContext.Provider>

@@ -72,9 +72,9 @@ vi.mock('react-native', () => ({
 vi.mock('@react-navigation/native', () => ({ createNavigationContainerRef: () => ({}) }));
 vi.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'View', useSafeAreaInsets: () => ({ top: 62, bottom: 34, left: 0, right: 0 }) }));
 vi.mock('react-native-teleport', () => ({ Portal: ({ children }: { children: unknown }) => children, PortalHost: () => null }));
-vi.mock('@epubjs-react-native/core', () => {
+vi.mock('@epubjs-react-native/core', async () => {
   const reader = { getMeta: () => ({}), toc: [], changeTheme() {}, injectJavascript() {}, currentLocation: null };
-  return { Reader: () => null, useReader: () => reader };
+  return { ReaderProvider: (await import('react')).Fragment, Reader: () => null, useReader: () => reader };
 });
 // The page: the WebView bridge. The test reports a section's Blocks as the page would.
 vi.mock('../../src/renderer', async () => {

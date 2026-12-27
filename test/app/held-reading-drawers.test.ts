@@ -40,7 +40,8 @@ vi.mock('react-native', () => ({
 }));
 vi.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'View', useSafeAreaInsets: () => ({ top: 62, bottom: 34, left: 0, right: 0 }) }));
 vi.mock('react-native-teleport', () => ({ Portal: ({ children }: { children: unknown }) => children, PortalHost: () => null }));
-vi.mock('@epubjs-react-native/core', () => ({
+vi.mock('@epubjs-react-native/core', async () => ({
+  ReaderProvider: (await import('react')).Fragment,
   Reader: () => null,
   useReader: () => ({ getMeta: () => ({}), toc: ['Chapter 9', 'Chapter 10'].map((label, i) => ({ label, href: world.shared ? 's0.xhtml#c' + i : 's' + i + '.xhtml' })), injectJavascript() {}, currentLocation: { start: { index: 0 } } }),
 }));

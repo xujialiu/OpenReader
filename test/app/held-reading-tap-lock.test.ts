@@ -1,4 +1,5 @@
-import { createElement, useEffect } from 'react';
+import { createElement, useContext, useEffect, type Context } from 'react';
+import { ReaderProvider } from '@epubjs-react-native/core';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadPdfViewComponent } from '../../src/app/pdf-view-module';
@@ -6,6 +7,14 @@ import { type ReadingHandle, ReadingHost, useHeldReading } from '../../src/app/r
 import { type AppSettings, DEFAULT_SETTINGS } from '../../src/app/settings';
 import type { DocumentId, LibraryEntry } from '../../src/core/document';
 import type { ReportedBlock } from '../../src/renderer/messages';
+import type { ContentsSheetProps } from '../../src/app/contents-sheet';
+
+interface EpubContext {
+  setCurrentLocation(location: { start: { cfi: string } }): void;
+  setToc(rows: { label: string; href: string }[]): void;
+  setMeta(meta: { language: string }): void;
+  getMeta(): { language: string };
+}
 
 /**
  * **The Tap Lock ends with the visit to the reader (#336).** Turned on in the
@@ -35,8 +44,11 @@ const world = vi.hoisted(() => ({
   log: [] as string[],
   renderer: null as null | {
     width: number; height: number; enableSwipe?: boolean;
+    initialLocation?: string;
     onReady(): void; onContentProcessDidTerminate(): void;
   },
+  epub: null as EpubContext | null,
+  contents: null as ContentsSheetProps['contents'] | null,
   canRun: null as null | ((command: { do: string }) => boolean),
   rendererMounts: 0,
 }));
@@ -60,14 +72,21 @@ vi.mock('react-native-safe-area-context', () => ({
   }),
 }));
 vi.mock('react-native-teleport', () => ({ Portal: ({ children }: { children: unknown }) => children, PortalHost: () => null }));
-vi.mock('@epubjs-react-native/core', () => ({
-  Reader: (props: NonNullable<typeof world.renderer>) => {
-    world.renderer = props;
-    useEffect(() => { world.rendererMounts++; }, []);
-    return null;
-  },
-  useReader: () => ({ getMeta: () => ({}), toc: [], injectJavascript() {}, currentLocation: null }),
-}));
+vi.mock('@epubjs-react-native/core', async () => {
+  const { createRequire } = await import('node:module');
+  const require = createRequire(import.meta.url);
+  const { ReaderProvider, ReaderContext } = require('@epubjs-react-native/core/lib/commonjs/context.js');
+  const { useReader } = require('@epubjs-react-native/core/lib/commonjs/hooks/useReader.js');
+  return {
+    ReaderProvider, useReader,
+    Reader(props: NonNullable<typeof world.renderer>) {
+      world.epub = useContext(ReaderContext as Context<EpubContext>);
+      world.renderer = props;
+      useEffect(() => { world.rendererMounts++; }, []);
+      return null;
+    },
+  };
+});
 vi.mock('../../src/app/routes', () => ({ useShell: () => world.shell }));
 // The page: the test reports a section's Blocks as the WebView would.
 vi.mock('../../src/renderer', async () => {
@@ -123,7 +142,9 @@ vi.mock('../../src/app/pdf-view-module', () => {
   function PdfPage(props: { id: DocumentId }) { return createElement('PdfPage', props); }
   return { loadPdfViewComponent: vi.fn(() => PdfPage) };
 });
-vi.mock('../../src/app/contents-sheet', () => ({ ContentsSheet: () => null }));
+vi.mock('../../src/app/contents-sheet', () => ({
+  ContentsSheet: (props: ContentsSheetProps) => { world.contents = props.contents; return null; },
+}));
 vi.mock('../../src/app/voice-sheet', () => ({ VoiceSheet: () => null }));
 vi.mock('../../src/app/saved-highlights', () => ({ SavedHighlights: ({ renderLookup }: { renderLookup(): unknown }) => renderLookup() }));
 vi.mock('../../src/app/lookup-drawer', () => ({ LookupDrawer: () => null }));
@@ -326,12 +347,57 @@ it('passes the reading background to the isolated illustration view under Tap Lo
   } finally { await act(async () => tree.unmount()); }
 });
 
+async function measureReader(tree: ReactTestRenderer) {
+  const viewport = tree.root.find(node => String(node.type) === 'View' && typeof node.props.onLayout === 'function');
+  await act(async () => viewport.props.onLayout({ nativeEvent: { layout: { width: 402, height: 812 } } }));
+}
+
+it.each(['epub', 'md', 'pdf'] as const)('keeps EPUB state with a parked Reading and out of the next %s (#833)', async format => {
+  const previous = ENTRIES[1];
+  let tree!: ReactTestRenderer;
+  // Even a long-lived provider above the navigator must not carry page state between Readings.
+  await act(async () => {
+    tree = create(createElement(ReaderProvider, null, createElement(ReadingHost, null, createElement(Reader))));
+  });
+  try {
+    await settle();
+    await measureReader(tree);
+    const cfi = 'epubcfi(/6/14[previous]!/4/2)';
+    await act(async () => {
+      world.epub!.setToc([{ label: 'Previous chapter', href: 's0.xhtml' }]);
+      world.epub!.setCurrentLocation({ start: { cfi } });
+      world.epub!.setMeta({ language: 'de' });
+      world.page!.onBlocks!(BLOCKS, { index: 0, href: 's0.xhtml', spine: 1 });
+    });
+    await play();
+    await leave();
+    await show();
+    expect(world.contents!.rows.map(row => row.label)).toEqual(['Previous chapter']);
+    await act(async () => world.renderer!.onContentProcessDidTerminate());
+    expect(world.renderer!.initialLocation).toBe(cfi);
+    expect(world.epub!.getMeta().language).toBe('de');
+
+    ENTRIES[1] = { ...previous, format };
+    await show(OTHER);
+    expect(held()).toMatchObject({ id: OTHER, opened: true, playing: false });
+    expect.soft(world.contents!.rows).toEqual([]);
+    if (format !== 'pdf') {
+      await measureReader(tree);
+      expect.soft(world.epub!.getMeta().language).toBe('');
+      await act(async () => world.renderer!.onContentProcessDidTerminate());
+      expect(world.renderer!.initialLocation).toBeUndefined();
+      await act(async () => world.epub!.setToc([{ label: 'New chapter', href: 's0.xhtml' }]));
+      expect(world.contents!.rows.map(row => row.label)).toEqual(['New chapter']);
+    }
+  } finally {
+    ENTRIES[1] = previous;
+    await act(async () => tree.unmount());
+  }
+});
+
 it('enables EPUB swipes only after the current page is ready, including on restart and reopen (#583)', async () => {
   const tree = await mountReader();
-  const measure = async () => {
-    const viewport = tree.root.find(node => String(node.type) === 'View' && typeof node.props.onLayout === 'function');
-    await act(async () => viewport.props.onLayout({ nativeEvent: { layout: { width: 402, height: 812 } } }));
-  };
+  const measure = () => measureReader(tree);
   try {
     await measure();
     const first = world.renderer!;

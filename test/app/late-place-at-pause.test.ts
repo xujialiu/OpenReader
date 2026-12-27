@@ -38,7 +38,8 @@ const world = vi.hoisted(() => ({
 vi.mock('react-native', () => ({
   AppState: { currentState: 'active' }, StyleSheet: { create: <T,>(styles: T) => styles }, Text: 'Text', View: 'View', useColorScheme: () => 'light',
 }));
-vi.mock('@epubjs-react-native/core', () => ({
+vi.mock('@epubjs-react-native/core', async () => ({
+  ReaderProvider: (await import('react')).Fragment,
   Reader: () => null,
   useReader: () => ({ getMeta: () => ({}), toc: [], injectJavascript() {}, currentLocation: null }),
 }));

@@ -27,7 +27,9 @@ vi.mock('react-native', () => ({
 vi.mock('../../src/app/body-text-sizes', () => ({ readBodyTextSize: () => null, writeBodyTextSize() {} }));
 vi.mock('react-native-teleport', () => ({ Portal: ({ children }: { children: unknown }) => children }));
 vi.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'View', useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
-vi.mock('@epubjs-react-native/core', () => ({ useReader: () => ({ toc: [], getMeta: () => ({}) }) }));
+vi.mock('@epubjs-react-native/core', async () => ({
+  ReaderProvider: (await import('react')).Fragment, useReader: () => ({ toc: [], getMeta: () => ({}) }),
+}));
 vi.mock('../../src/renderer', async () => ({
   ...await vi.importActual('../../src/renderer/cursor'),
   useReaderBridge: (page: typeof host.page) => {

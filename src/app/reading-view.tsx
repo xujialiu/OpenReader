@@ -43,7 +43,7 @@ import { useLookup } from './use-lookup';
 
 import { illustrationSource } from './illustration-page';
 import { IllustrationView, type OpenIllustration } from './illustration-view';
-import { Reader, useReader } from '@epubjs-react-native/core';
+import { Reader, ReaderProvider, useReader } from '@epubjs-react-native/core';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { PdfReader, skippedPages } from '../renderer/pdf-reader';
 import type { PdfLayout, PdfSource } from '../core/document/pdf';
@@ -257,7 +257,14 @@ function highlightLine(status: ReadingStatus): string | null {
   return null;
 }
 
-export function ReadingView({
+// ReadingHost keys this view by Document. Keep the EPUB library's Contents,
+// language and last location through parking and page restarts, but never
+// expose them to the next Reading while its own page is opening (#833).
+export function ReadingView(props: ReadingViewProps) {
+  return <ReaderProvider><ReadingPage {...props} /></ReaderProvider>;
+}
+
+function ReadingPage({
   landscapeEdge, voicesOpen, setVoicesOpen, highlightList, closeHighlights, shown,
   document,
   settings,
