@@ -1,6 +1,6 @@
 import type { PdfLayout, PdfPage, PdfRange } from '../core/document/pdf';
 import { pdfHit, pdfPages, pdfRanges } from '../core/document/pdf-layout';
-import { intersects, measurePdfHighlight, passageFor, selectionMargins, selectionOrder, selectionRanges, matchesSelection } from '../core/document/pdf-passage';
+import { measurePdfHighlight, passageFor, selectionMargins, selectionOrder, selectionRanges, matchesSelection } from '../core/document/pdf-passage';
 import type { ReadingPlace } from '../core/document';
 import { pdfLocator, pdfSilentResume } from '../core/document/pdf-position';
 import { HIGHLIGHT_PALETTE, type HighlightPaintMark } from '../core/document/saved-highlight';
@@ -504,7 +504,11 @@ export class PdfReader {
   private select(ranges: PdfRange[], top: number, bottom: number, tapped?: HighlightPaintMark) {
     const passage = this.layout && passageFor(this.layout, ranges);
     if (!passage) return;
-    const mark = tapped ?? this.marks.find(m => m.ranges.some(a => ranges.some(b => intersects(a, b))));
+    // A long press can already have crossed other marks before release.
+    // Only reopen an enclosing passage. A partial overlap still needs the
+    // full selection for joining, including every line on later pages.
+    const mark = tapped ?? this.marks.find(m => ranges.every(selected => m.ranges.some(saved =>
+      saved.page === selected.page && saved.start <= selected.start && saved.end >= selected.end)));
     this.activeSelection = passage.cfi;
     this.receive?.({
       type: SELECTION_MESSAGE, text: passage.text, generation: this.generation, session: this.session,
