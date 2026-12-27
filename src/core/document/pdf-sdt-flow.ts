@@ -185,8 +185,44 @@ export interface PhysicalPart {
   formerFigureParagraph: boolean;
 }
 
+// A running title may be classified as a heading on just one page. Require
+// excluded copies on both sides and a separate page number in the same band.
+function runningHeadings(doc: PdfStructuredText) {
+  const excluded = new Map<string, number[]>(), numbers = new Map<number, number[][]>();
+  const candidates = new Map<SdtNode, string>();
+  for (const node of doc.content) {
+    if (node.anchor?.pageRects?.length !== 1 || node.previousPart || node.nextPart ||
+        (node.type !== 'heading' && node.flowClass !== 'excluded')) continue;
+    const [rect] = node.anchor.pageRects;
+    if (!validRect(rect)) continue;
+    const [page, , y] = rect, view = doc.catalog.pages[page]?.viewRect;
+    if (!view || y < view[3] - (view[3] - view[1]) * 0.08) continue;
+    const text = plain(node).trim();
+    const key = JSON.stringify([text, ...rect.slice(1)]);
+    if (node.flowClass !== 'excluded') candidates.set(node, key);
+    else if (/^\d+$/u.test(text)) {
+      const list = numbers.get(page) ?? [];
+      list.push(rect);
+      numbers.set(page, list);
+    } else {
+      const list = excluded.get(key) ?? [];
+      list.push(page);
+      excluded.set(key, list);
+    }
+  }
+  const running = new Set<SdtNode>();
+  for (const [node, key] of candidates) {
+    const [page, x, y, right, top] = node.anchor!.pageRects![0];
+    const copies = excluded.get(key);
+    if (copies?.some(p => p < page) && copies.some(p => p > page) &&
+        numbers.get(page)?.some(([, l, b, r, t]) => (r <= x || l >= right) && b < top && y < t)) running.add(node);
+  }
+  return running;
+}
+
 export function physicalParts(doc: PdfStructuredText) {
   const parts: PhysicalPart[] = [];
+  const running = runningHeadings(doc);
   const seen = new Set<SdtNode>(), byNode = new Map<SdtNode, PhysicalPart>();
   let bibliography = false;
 
@@ -194,10 +230,12 @@ export function physicalParts(doc: PdfStructuredText) {
     const auxiliary = auxiliaryPolicy(nodes);
     for (const [i, node] of nodes.entries()) {
       const ref = [...path, i], rects = node.anchor?.pageRects?.filter(validRect) ?? parentRects;
-      if (node.type === 'heading' && node.flowClass !== 'excluded' && !excluded) bibliography = BIBLIOGRAPHY.test(plain(node).trim());
+      if (node.type === 'heading' && node.flowClass !== 'excluded' && !excluded && !running.has(node)) {
+        bibliography = BIBLIOGRAPHY.test(plain(node).trim());
+      }
       const formerFigureParagraph = !excluded && !bibliography && !node.reference && auxiliary.formerFigureParagraphs.has(node);
       const float = object || formerFigureParagraph || ['image', 'table'].includes(node.type!) || auxiliary.associated.has(node);
-      const silent = formerFigureParagraph || excluded || bibliography || auxiliary.silent.has(node) || node.flowClass === 'excluded' ||
+      const silent = formerFigureParagraph || excluded || bibliography || running.has(node) || auxiliary.silent.has(node) || node.flowClass === 'excluded' ||
         node.reference === true || ['image', 'table', 'note', 'math'].includes(node.type!);
       if (node.content?.some(n => n.type)) {
         collect(node.content, ref, rects, silent, float);

@@ -313,6 +313,27 @@ it('maps both units of a decomposed SDT accent without changing the spoken spell
   }
 });
 
+it('skips a running heading between matching excluded copies, keeping the body and chapter opening (#836)', () => {
+  const title = 'Valleys 5';
+  const pages = Array.from({ length: 3 }, (_, i) =>
+    sheet([[title, 220, 22, 110], [String(12 + i), 350, 22, 20], [title, 40, 90, 110]]));
+  const excluded = { flowClass: 'excluded' };
+  const first = node('paragraph', title, 0, 220, 22, 110, excluded);
+  const current = node('heading', title, 1, 220, 22, 110);
+  const number = node('paragraph', '13', 1, 350, 22, 20, excluded);
+  const last = node('paragraph', title, 2, 220, 22, 110, excluded);
+  const body = node('heading', title, 1, 40, 90, 110);
+  const source = { pages, outline: [] };
+  const layout = project(source, [first, current, number, body, last]);
+  expect(layout.blocks.map(b => b.text)).toEqual([title]);
+  expect(pdfHit(layout, 1, 0)).toBeNull();
+  expect(pdfHit(layout, 1, pages[1].lines[2].start)).toEqual({ block: 0, offset: 0 });
+  expect(pdfPlan(layout, pdfRanges).chapters[1].texts).toEqual([title]);
+  for (const controls of [[current, number, last], [first, current, number], [first, current, last]]) {
+    expect(project(source, controls).blocks.map(b => b.text)).toEqual([title]);
+  }
+});
+
 it('applies the native affine transform and maps a specific occurrence in PDFKit UTF-16 offsets', () => {
   const text = '𠮷 saw an oﬃce.';
   const page = sheet([[text, 210, 60, 110], [text, 30, 60, 110]]);
