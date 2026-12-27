@@ -83,6 +83,8 @@ let fishModelChangedBeforeLoad = false;
 // A disable can happen before the task list loads or before a selection
 // finishes its checks. Re-enabling must not revive either one (#895).
 const lastDisabled = new Map<ProviderId, symbol>();
+// Delete can arrive before Download selected has a task to retire (#896).
+const pendingSelections = new Set<Pick<DownloadTask, 'document' | 'voice' | 'chapters'>>();
 let online = true;
 let foreground = AppState.currentState === "active";
 let expired = false;
@@ -1411,18 +1413,26 @@ export async function startDownload(
   if (!canDownload(voice)) return false;
   const provider = speechProvider(settings, voice.provider);
   if (!provider) return false;
-  const current = downloadPermission(voice);
-  const found = keyIsOffered(provider) && (await readProviderKey(provider)).outcome === "found";
-  if (!current()) return false;
-  const recipient = providerRecipient(settings, provider, found);
-  // The Trial and the Unlock first (#148, ADR 0075): no Consent is asked for a
-  // download that could not be written.
-  if (!(await purchases.askForSpeech())) return false;
-  if (!current()) return false;
-  consent.again(recipient.key);
-  if (!(await consent.ensure(recipient))) return false;
-  if (!current()) return false;
-  return enqueue(document, voice, chapters);
+  const selection = { document, voice, chapters };
+  const permitted = downloadPermission(voice);
+  const current = () => selection.chapters.length > 0 && permitted();
+  pendingSelections.add(selection);
+  try {
+    const found = keyIsOffered(provider) && (await readProviderKey(provider)).outcome === "found";
+    if (!current()) return false;
+    const recipient = providerRecipient(settings, provider, found);
+    // The Trial and the Unlock first (#148, ADR 0075): no Consent is asked for a
+    // download that could not be written.
+    if (!(await purchases.askForSpeech())) return false;
+    if (!current()) return false;
+    consent.again(recipient.key);
+    if (!(await consent.ensure(recipient))) return false;
+    if (!current()) return false;
+    chapters = selection.chapters;
+    return enqueue(document, voice, chapters);
+  } finally {
+    pendingSelections.delete(selection);
+  }
 }
 /** Keep every chapter's saved audio visible across selections. An unfinished
  * Download also carries its outstanding work into the next enqueue. */
@@ -1448,15 +1458,21 @@ export async function enqueue(
     (t) => t.document === document && sameVoice(t.voice, voice),
   );
   if (task?.recheckHeld?.some((id) => chapters.includes(id))) {
+    const selection = { document, voice, chapters };
     const permitted = downloadPermission(voice);
-    const current = () => tasks.includes(task) && permitted();
-    const repository = await offlineRepository();
-    if (!current()) return false;
-    await repository.catalog.allowRechecked(documentKey(document), voiceKey(voice), chapters);
-    // Deletion or disablement during either wait retires this selection.
-    if (!current()) return false;
-    await refreshRecheckHolds(document);
-    if (!current()) return false;
+    const current = () => selection.chapters.length > 0 && tasks.includes(task) && permitted();
+    pendingSelections.add(selection);
+    try {
+      const repository = await offlineRepository();
+      if (!current()) return false;
+      await repository.catalog.allowRechecked(documentKey(document), voiceKey(voice), selection.chapters);
+      if (!current()) return false;
+      await refreshRecheckHolds(document);
+      if (!current()) return false;
+      chapters = selection.chapters;
+    } finally {
+      pendingSelections.delete(selection);
+    }
   }
   if (task) {
     // Adding a selection must not resume a blocked or paused Download
@@ -1586,7 +1602,10 @@ export async function deleteDownloaded(document: string, voice: OfflineVoice, ch
 async function deleteSelectedChapters(document: string, voice: OfflineVoice, chapters: string[]): Promise<void> {
   if (!planOf(document)) return;
   const selected = new Set(chapters);
-  const matches = (task: DownloadTask) => task.document === document && sameVoice(task.voice, voice);
+  const matches = (task: Pick<DownloadTask, 'document' | 'voice'>) => task.document === document && sameVoice(task.voice, voice);
+  for (const pending of pendingSelections) {
+    if (matches(pending)) pending.chapters = pending.chapters.filter(id => !selected.has(id));
+  }
   for (const chapter of selected) {
     const key = JSON.stringify([document, narrationIdentity(voice), chapter]);
     deletionEpochs.set(key, (deletionEpochs.get(key) ?? 0) + 1);
@@ -1646,6 +1665,9 @@ function releaseOwnership(matches: (task: DownloadTask) => boolean, selected?: S
  * SQLite accepts the removal (#486). Replacing the task also detaches late
  * replies, even if the same chapter is selected again during removal. */
 async function retireDownloads(document: string, keep?: OfflineVoice) {
+  for (const pending of pendingSelections) {
+    if (pending.document === document && (!keep || !sameVoice(pending.voice, keep))) pending.chapters = [];
+  }
   const retired = new Set<DownloadTask>();
   tasks = tasks.map((task) => {
     if (task.document !== document || (keep && sameVoice(task.voice, keep))) return task;
