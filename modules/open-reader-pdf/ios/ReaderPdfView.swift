@@ -130,9 +130,9 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate {
     tap.require(toFail: press)
     scroll.addGestureRecognizer(press)
     scroll.addGestureRecognizer(tap)
-    handles.changed = { [weak self] ranges, box in
+    handles.changed = { [weak self] ranges, box, adjusted in
       self?.onPdfEvent(["kind": "selection", "ranges": ranges.map(\.event),
-                        "top": box.minY, "bottom": box.maxY])
+                        "top": box.minY, "bottom": box.maxY, "adjusted": adjusted])
     }
   }
 

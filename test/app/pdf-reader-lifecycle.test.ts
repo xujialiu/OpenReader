@@ -14,7 +14,7 @@ import { buildPdfLayout } from '../../src/core/document/pdf-layout';
 import { PdfReader, type PdfEvent } from '../../src/renderer/pdf-reader';
 
 const probe = vi.hoisted(() => ({
-  load: vi.fn<() => Promise<PdfLayout>>(),
+  load: vi.fn<(id: DocumentId, options: { original(source: PdfLayout['source']): void }) => Promise<PdfLayout>>(),
   read: vi.fn(() => 0),
   starts: [] as number[],
   cue: (_: number) => {},
@@ -84,8 +84,10 @@ async function mount(initial = 0, resume: ReadingPlace | null = null, doubleTapT
   }
   await act(async () => { tree = create(createElement(Probe), { createNodeMock: () => view }); });
   const native = tree!.root.find(node => !!node.props.onPdfEvent).props.onPdfEvent;
+  const original = probe.load.mock.calls.at(-1)![1].original;
   return {
     ready, error, onPage, onSkip, pointed, commands,
+    original: () => act(async () => { original(layout.source); }),
     event: (nativeEvent: PdfEvent) => act(async () => { native({ nativeEvent }); }),
     load: (data = layout) => act(async () => { resolve(data); }),
     press: (action: (reading: Reading) => void) => act(async () => { action(reading); }),
@@ -189,6 +191,114 @@ describe('PDF Reader and Reading', () => {
     expect(p.status.utterance).toBe(3);
   });
 
+  const early = { kind: 'selection' as const, ranges: [{ page: 0, start: 0, end: 5 }], top: 12, bottom: 28 };
+
+  it.each([false, true])('delivers only the latest verified press with original first=%s (#894)', async original => {
+    const block = layout.blocks[1];
+    const p = await mount(4, readingPlaceAt(createLocator('pdf', block.cfi), block.text, 0, block.text.length));
+    const selected = vi.fn();
+    await p.press(r => { r.bridge.setLookupEnabled(true); r.bridge.onSelection(selected); });
+    await p.event({ kind: 'ready', page: 0 });
+    await p.event({ ...early, ranges: [{ page: 0, start: 6, end: 14 }] });
+    await p.event(early);
+    expect(selected).not.toHaveBeenCalled();
+    if (original) {
+      await p.original();
+      expect(selected).toHaveBeenCalledOnce();
+    }
+    await p.load();
+    expect(selected).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      text: 'First', location: expect.objectContaining({ cfi: 'pdf-selection:1:0.0.5', top: 12, bottom: 28 }),
+    }));
+    expect(p.status.utterance).toBe(1);
+    expect(p.status.following).toBe(false);
+    expect(p.commands.filter(c => c.kind === 'paint').at(-1)).toMatchObject({ follow: false });
+    expect(p.pointed).not.toHaveBeenCalled();
+  });
+
+  it.each(['clear', 'drag', 'close', 'disable', 'Back', 'unprinted'])('discards an early PDF selection after %s (#894)', async action => {
+    const p = await mount();
+    const selected = vi.fn();
+    await p.press(r => { r.bridge.setLookupEnabled(true); r.bridge.onSelection(selected); });
+    await p.event({ kind: 'ready', page: 0 });
+    await p.event(early);
+    if (action === 'clear') await p.event({ ...early, ranges: [] });
+    if (action === 'drag') await p.event({ kind: 'browse' });
+    if (action === 'close') await p.press(r => r.bridge.closeLookup(false));
+    if (action === 'disable') await p.press(r => { r.bridge.setLookupEnabled(false); r.bridge.setLookupEnabled(true); });
+    if (action === 'Back') await act(async () => { tree!.unmount(); tree = undefined; });
+    const pages = [...layout.source.pages];
+    if (action === 'unprinted') pages[0] = { ...pages[0], lines: [], allTextClipped: true };
+    await p.load({ ...layout, source: { ...layout.source, pages } });
+    expect(selected).not.toHaveBeenCalled();
+    expect(p.pointed).not.toHaveBeenCalled();
+  });
+
+  it('holds the selected original through SDT attachment without choosing speech on a second tap (#891)', async () => {
+    const block = layout.blocks[1];
+    const p = await mount(4, readingPlaceAt(createLocator('pdf', block.cfi), block.text, 0, block.text.length));
+    await p.press(r => r.bridge.setLookupEnabled(true));
+    await p.event({ kind: 'ready', page: 0 });
+    await p.original();
+    await p.event({ kind: 'selection', ranges: [{ page: 0, start: 0, end: 5 }], top: 5, bottom: 20 });
+    await p.load();
+    expect(p.commands.filter(c => c.kind === 'paint').at(-1)).toMatchObject({ follow: false });
+    await p.event({ kind: 'selection', ranges: [], top: 0, bottom: 0 });
+    await p.event({ kind: 'tap', page: 0, offset: 4, x: 60, y: 84 });
+    expect(p.pointed).not.toHaveBeenCalled();
+    expect(p.status.utterance).toBe(1);
+    await p.press(r => r.bridge.closeLookup(false));
+    await p.event({ kind: 'tap', page: 0, offset: 4, x: 60, y: 84 });
+    expect(p.status.utterance).toBe(0);
+  });
+
+  it.each(['original', 'verification'])('uses the visible page after lookup during %s and a missed resume (#891)', async phase => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const p = await mount(4, missing);
+    await p.press(r => r.bridge.setLookupEnabled(true));
+    await p.event({ kind: 'ready', page: 0 });
+    if (phase === 'original') await p.original();
+    else await p.load(longBook());
+    await p.event({ kind: 'selection', ranges: [{ page: 0, start: 0, end: 5 }], top: 5, bottom: 20 });
+    if (phase === 'original') await p.load();
+    await act(async () => { await vi.runAllTimersAsync(); });
+    expect(p.commands.filter(c => c.kind === 'go')).toEqual([]);
+    await p.press(r => r.bridge.closeLookup(false));
+    await p.press(r => r.play());
+    expect(probe.starts).toEqual([0]);
+  });
+
+  it('keeps a drag on the original page while SDT is pending even without a page event (#685)', async () => {
+    const p = await mount(4, missing);
+    await p.event({ kind: 'ready', page: 0 });
+    await p.original();
+    await p.event({ kind: 'browse' });
+    await p.load();
+    expect(p.commands.filter(c => c.kind === 'go')).toEqual([]);
+    expect(p.status.following).toBe(false);
+    await p.press(r => r.play());
+    expect(probe.starts).toEqual([0]);
+  });
+
+  it.each(['Contents', 'Saved Highlight', 'no later action'])(
+    'replays a tap while SDT is pending only if still current after %s (#685)', async action => {
+      const block = layout.blocks[1];
+      const p = await mount(4, readingPlaceAt(createLocator('pdf', block.cfi), block.text, 0, block.text.length));
+      await p.event({ kind: 'ready', page: 0 });
+      await p.original();
+      await p.event({ kind: 'tap', page: 0, offset: 2, x: 60, y: 84 });
+      // A jump on the same page produces no native page change.
+      if (action === 'Contents') await p.press(r => r.bridge.browse(0, 'p0'));
+      if (action === 'Saved Highlight') await p.press(r => r.bridge.browse(0, '', 'pdf-selection:1:0.6.14'));
+      await p.load();
+      const tapped = action === 'no later action';
+      expect(p.pointed).toHaveBeenCalledTimes(tapped ? 1 : 0);
+      expect(p.status.utterance).toBe(tapped ? 0 : 1);
+      expect(p.status.following).toBe(tapped);
+      await p.press(r => r.play());
+      expect(probe.starts).toEqual([tapped ? 0 : 1]);
+    });
+
   it('does not replay a tap abandoned by a later drag', async () => {
     const p = await mount();
     await p.event({ kind: 'ready', page: 0 });
@@ -199,6 +309,84 @@ describe('PDF Reader and Reading', () => {
     expect(p.status.utterance).toBeNull();
     expect(p.status.following).toBe(false);
     expect(p.pointed).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('keeps Tap Lock on the queued PDF tap with original attached=%s (#888)', async attached => {
+    const p = await mount();
+    await p.event({ kind: 'ready', page: 0 });
+    if (attached) await p.original();
+    const tap = { kind: 'tap', page: 0, offset: 2, x: 60, y: 84 } as const;
+    await p.press(r => r.bridge.setTapLock(true));
+    await p.event(tap);
+    await p.press(r => r.bridge.setTapLock(false));
+    await p.load();
+    expect(p.pointed).not.toHaveBeenCalled();
+    expect(p.status.utterance).toBeNull();
+    await p.event(tap);
+    expect(p.status.utterance).toBe(0);
+  });
+
+  it.each(['cached', 'original', 'dismissed'])('opens a current Saved Highlight under Tap Lock (%s) (#888, #894)', async phase => {
+    const p = await mount();
+    await p.event({ kind: 'ready', page: 0 });
+    const selected = vi.fn();
+    await p.press(r => {
+      r.bridge.setLookupEnabled(true);
+      r.bridge.onSelection(selected);
+      r.bridge.setTapLock(true);
+      r.bridge.setSavedHighlights([{ id: 7, cfi: 'pdf-selection:1:0.0.5', section: 0,
+        text: 'First', colour: 'yellow', hasNote: true }]);
+    });
+    await p.event({ kind: 'tap', page: 0, offset: 2, x: 60, y: 84 });
+    if (phase === 'dismissed') await p.press(r => r.bridge.closeLookup(false));
+    if (phase === 'original') {
+      await p.original();
+      expect(selected).toHaveBeenCalledOnce();
+    }
+    await p.load();
+    if (phase === 'dismissed') expect(selected).not.toHaveBeenCalled();
+    else expect(selected).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ tappedMark: 'note', text: 'First' }));
+    expect(p.pointed).not.toHaveBeenCalled();
+  });
+
+  it('starts a new pair when Tap Lock changes between queued taps (#888)', async () => {
+    const p = await mount(0, null, true);
+    await p.event({ kind: 'ready', page: 0 });
+    const tap = { kind: 'tap', page: 0, offset: 2, x: 60, y: 84 } as const;
+    const now = vi.spyOn(performance, 'now').mockReturnValue(100);
+    try {
+      await p.event(tap);
+      await p.press(r => { r.bridge.setTapLock(true); r.bridge.setTapLock(false); });
+      now.mockReturnValue(300);
+      await p.event(tap);
+      await p.load();
+      expect(p.pointed).not.toHaveBeenCalled();
+      now.mockReturnValue(490);
+      await p.event(tap);
+      expect(p.status.utterance).toBe(0);
+    } finally { now.mockRestore(); }
+  });
+
+  it.each(['drag', 'silent text'])('breaks the PDF double tap after %s (#888)', async action => {
+    const p = await mount(0, null, true);
+    await p.event({ kind: 'ready', page: 0 });
+    const pages = [...layout.source.pages];
+    pages[0] = { ...pages[0], text: 'First sentence.\nNote', lines: [...pages[0].lines,
+      { start: 16, end: 20, x: 50, y: 100, width: 30, height: 12 }] };
+    await p.load({ ...layout, source: { ...layout.source, pages } });
+    const tap = { kind: 'tap', page: 0, offset: 2, x: 60, y: 84 } as const;
+    const now = vi.spyOn(performance, 'now').mockReturnValue(100);
+    try {
+      await p.event(tap);
+      await p.event(action === 'drag' ? { kind: 'browse' } : { ...tap, offset: 18, y: 105 });
+      now.mockReturnValue(300);
+      await p.event(tap);
+      expect(p.pointed).not.toHaveBeenCalled();
+      expect(p.status.utterance).toBeNull();
+      now.mockReturnValue(490);
+      await p.event(tap);
+      expect(p.status.utterance).toBe(0);
+    } finally { now.mockRestore(); }
   });
 
   it('observes Double-tap timing even when taps wait for the same layout', async () => {
