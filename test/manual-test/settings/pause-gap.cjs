@@ -31,6 +31,11 @@ if (!device || !container || !docId || sentenceMsArg === undefined || paragraphM
 }
 const sentenceMs = Number(sentenceMsArg), paragraphMs = Number(paragraphMsArg), start = Number(startArg);
 const wantTransitions = Number(transitionsArg ?? 1);
+const budgetMs = 6000 + 5000 * wantTransitions;
+if (![sentenceMs, paragraphMs, start, wantTransitions].every(n => Number.isSafeInteger(n) && n >= 0) ||
+    !wantTransitions || budgetMs > 2 ** 31 - 1) {
+  throw Error('Expected nonnegative integer pauses and start, and a positive transition count within the timer limit');
+}
 const harnessPath = `${container}/Documents/harness.json`;
 let seq = Math.floor(Date.now() / 1000);
 function send(cmd) {
@@ -51,8 +56,23 @@ const HELPERS = `
     const refs = () => { const f = props('ReadingView'); if (!f) return []; const values = []; for (let h = f.memoizedState; h; h = h.next) values.push(h.memoizedState); return values; };
     const player = () => props('Player')?.memoizedProps;
     const status = () => refs().find(v => v && typeof v.known === 'number' && 'buffering' in v);
-    const engine = () => refs().find(v => v?.current?.snapshot && v.current.switchVoice)?.current;
-    return { player, status, engine };
+    const documentId = () => props('ReadingView')?.memoizedProps.document.identity.id;
+    const ready = () => {
+      const p = player();
+      return documentId() === ${JSON.stringify(docId)} && p?.enabled && !p.playing &&
+        p.settings.rate === 1 && p.settings.pauses.sentenceMs === ${sentenceMs} &&
+        p.settings.pauses.paragraphMs === ${paragraphMs};
+    };
+    let stop;
+    function play() {
+      if (!ready() || status()?.utterance !== ${start}) throw Error('Reading changed before Play');
+      const p = player();
+      const timer = setTimeout(() => p.onPause(), ${budgetMs});
+      stop = () => { p.onPause(); clearTimeout(timer); stop = undefined; };
+      p.onPlay();
+      return true;
+    }
+    return { player, status, ready, play, stop: () => { stop?.(); return true; } };
   })();
   true;
 `;
@@ -107,9 +127,8 @@ const HELPERS = `
     }
     if (known <= start) throw new Error(`Fixture never rendered past Utterance ${start} (known=${known})`);
 
-    if (await evaluate('__pauseProbe.player()?.playing === true')) {
-      await evaluate('__pauseProbe.player().onPause(); true');
-      await sleep(300);
+    if (!(await evaluate('__pauseProbe.ready()')) || known <= start + wantTransitions) {
+      throw Error('Require the paused fixture Document, requested pauses, rate 1 and enough Utterances');
     }
     // `engine().seek()` needs a built engine, and the engine is built lazily on
     // the first Play (`use-reading.ts`'s `build()`), never on open. Before that
@@ -127,7 +146,7 @@ const HELPERS = `
       if ((await evaluate('__pauseProbe.status()?.utterance ?? null')) === start) { seeked = true; break; }
       await sleep(150);
     }
-    if (!seeked) console.error(`Warning: status().utterance did not confirm seek to ${start} before Play`);
+    if (!seeked) throw Error(`Seek to Utterance ${start} was not confirmed before Play`);
 
     // `set` immediately before `check`, not only once at the start of the
     // session: a reconnecting output device (Bluetooth, headphones) can put a
@@ -143,34 +162,46 @@ const HELPERS = `
     execFileSync('bash', [require.resolve('../kit/silence.sh'), 'check', device], { stdio: 'inherit' });
 
     const samples = [];
-    await evaluate('__pauseProbe.player().onPlay(); true');
-    // Long enough for every transition asked for, and no longer: the loop
-    // leaves the moment the last one is seen. A fixed 12 s cut a three-
-    // transition run (about 11 s of speech and pauses) short.
-    const runDeadline = Date.now() + 6000 + 5000 * wantTransitions;
     let seenTransitions = 0;
     let lastU = null;
-    while (Date.now() < runDeadline) {
-      const raw = await evaluate(
-        "(() => { const s = __pauseProbe.status(); return JSON.stringify({ t: Date.now(), u: s?.utterance ?? null, playing: __pauseProbe.player()?.playing ?? null, level: s?.level ?? null }); })()",
-      );
-      const sample = JSON.parse(raw);
-      samples.push(sample);
-      console.log(`SAMPLE t=${sample.t} u=${sample.u} playing=${sample.playing} level=${sample.level}`);
-      if (lastU !== null && sample.u !== lastU) {
-        seenTransitions += 1;
-        console.log(`TRANSITION ${lastU} -> ${sample.u} at t=${sample.t}`);
-        if (seenTransitions >= wantTransitions) break;
+    try {
+      // Arm the app timer before Play. A lost CDP reply can also prevent
+      // the host's finally block from reaching this Player.
+      const runDeadline = Date.now() + budgetMs;
+      await evaluate('__pauseProbe.play()');
+      while (Date.now() < runDeadline) {
+        const raw = await evaluate(
+          "(() => { const s = __pauseProbe.status(); return JSON.stringify({ t: Date.now(), u: s?.utterance ?? null, playing: __pauseProbe.player()?.playing ?? null, level: s?.level ?? null }); })()",
+        );
+        const sample = JSON.parse(raw);
+        samples.push(sample);
+        console.log(`SAMPLE t=${sample.t} u=${sample.u} playing=${sample.playing} level=${sample.level}`);
+        if (!Number.isSafeInteger(sample.u) || (lastU === null && sample.u !== start)) {
+          throw Error('Missing or incorrect starting Utterance');
+        }
+        if (lastU !== null && sample.u !== lastU) {
+          if (sample.u !== lastU + 1 || sample.playing !== true) throw Error('Missed a playing Utterance');
+          seenTransitions += 1;
+          console.log(`TRANSITION ${lastU} -> ${sample.u} at t=${sample.t}`);
+          if (seenTransitions >= wantTransitions) break;
+        }
+        lastU = sample.u;
+        if (sample.playing === false && samples.length > 1 && sample.t - samples[0].t > 3000) break;
+        // A local CDP round trip alone answered in ~1 ms, which turned a few
+        // seconds of playback into thousands of near-duplicate SAMPLE lines
+        // (measured: 5222 lines over 5857 ms). 25 ms is still far finer than the
+        // ~1000 ms gaps this script measures, at a log size worth reading.
+        await sleep(25);
       }
-      if (sample.u !== null) lastU = sample.u;
-      if (sample.playing === false && seenTransitions === 0 && samples.length > 1 && sample.t - samples[0].t > 3000) break;
-      // A local CDP round trip alone answered in ~1 ms, which turned a few
-      // seconds of playback into thousands of near-duplicate SAMPLE lines
-      // (measured: 5222 lines over 5857 ms). 25 ms is still far finer than the
-      // ~1000 ms gaps this script measures, at a log size worth reading.
-      await sleep(25);
+    } finally {
+      await evaluate('__pauseProbe.stop()');
+      const pauseDeadline = Date.now() + 1000;
+      while (!(await evaluate('__pauseProbe.player()?.playing === false'))) {
+        if (Date.now() >= pauseDeadline) throw Error('Pause was not confirmed after the timing probe');
+        await sleep(50);
+      }
     }
-    await evaluate('__pauseProbe.player().onPause(); true');
+    if (seenTransitions !== wantTransitions) throw Error(`Only ${seenTransitions} of ${wantTransitions} transitions observed`);
     console.log(
       `RUN sentenceMs=${sentenceMs} paragraphMs=${paragraphMs} start=${start} transitions=${seenTransitions} samples=${samples.length} elapsedMs=${samples.length ? samples[samples.length - 1].t - samples[0].t : 0}`,
     );

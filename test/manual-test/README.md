@@ -103,6 +103,8 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- **Require the complete pause timing run (#869).** A sampling error used to skip Pause, and a missed Utterance could produce a successful partial run. Check for the final `RUN` line and all requested transitions. The probe now sends Pause on errors and arms an in-app timer before Play in case CDP disconnects.
+
 - **Read every XCTest execution line (#862).** A passing retry used to hide an earlier `1 failure` because the runner only searched for `failures`. All totals for the single probe class must agree with the completed summary. Keep the raw failure even if the last line reports zero. A truncated summary blocks export.
 
 - **Check which simulator Metro serves before Play (#856).** If the selected simulator disconnects, the remaining OpenReader debugger can belong to another run. A volume check by UDID alone used to allow Play there. The CDP playback probes now require a unique booted name matching that UDID and one matching debugger. Resolve a duplicate simulator name or stale `OPENREADER_DEVICE` before retrying.

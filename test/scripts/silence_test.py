@@ -185,6 +185,29 @@ else: raise SystemExit(92)
         self.assertEqual(events, [])
         self.assertFalse((other / 'Documents/harness.json').exists())
 
+    def test_pause_timing_stops_after_play_and_never_accepts_partial_evidence(self):
+        self.env.pop('OPENREADER_DEVICE', None)
+        (self.home / 'Documents').mkdir()
+        for mode in ('error', 'disconnect', 'short', 'jump', 'pause', 'seek', 'settings', 'document', 'disabled', 'complete'):
+            with self.subTest(mode=mode):
+                self.env['FAKE_GAP'] = mode
+                result, events = self.run_player('settings/pause-gap.cjs', [DEVICE, self.home, 'id', '0', '0', '0'],
+                                                 ['Fixture'], True)
+                if mode in ('seek', 'settings', 'document', 'disabled'):
+                    self.assertNotIn('Play', events)
+                else:
+                    self.assertIn('Play', events)
+                    self.assertIn('Pause', events[events.index('Play') + 1:])
+                if mode == 'complete':
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn('TRANSITION 0 -> 1', result.stdout)
+                    self.assertIn('RUN ', result.stdout)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertNotIn('RUN ', result.stdout)
+                if 'Play' in events:
+                    self.assertIn('watchdog 11000', events)
+
     def test_real_check_accepts_zero_and_is_read_only(self):
         raw = self.audio.read_bytes()
         reply = self.shell_check()
