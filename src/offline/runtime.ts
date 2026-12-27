@@ -114,6 +114,7 @@ const deletionEpochs = new Map<string, number>();
 let starting: Promise<void> | null = null;
 interface SpeechRequest {
   provider: ProviderId | null;
+  openRouterModel?: string;
   controller: AbortController;
   sent: boolean;
   withdrawn: boolean;
@@ -597,7 +598,10 @@ async function synthesize(
   else {
     const demand = new SynthesisDemand(wanted);
     const controller = new AbortController();
-    const request: SpeechRequest = { provider: speechProvider(current, voice.provider), controller, sent: false, withdrawn: false };
+    const request: SpeechRequest = {
+      provider: speechProvider(current, voice.provider), openRouterModel: openRouterPair(voice)?.model,
+      controller, sent: false, withdrawn: false,
+    };
     const check = () => {
       if (request.withdrawn) throw new SupersededClip();
       demand.check();
@@ -1156,9 +1160,6 @@ export function configureDownloads(next: AppSettings): void {
   if (disabled.length || enabled.length) {
     const changed = new Set([...disabled, ...enabled]);
     for (const provider of changed) activationChanges.set(provider, Symbol());
-    // A pending key or Consent read checks the task again before dispatch.
-    // Adapters can still be waiting on a queue, warm-up, socket or retry.
-    // Keep a POST already out, but revoke every subsequent send (#799).
     let paused = false;
     for (const task of tasks) {
       const provider = speechProvider(next, task.voice.provider);
@@ -1167,12 +1168,17 @@ export function configureDownloads(next: AppSettings): void {
         paused = true;
       }
     }
+    if (paused) fire(persist().then(kick));
+  }
+  if (disabled.length || changedOpenRouter) {
+    // Keep the reply to a POST already out. A pending catalogue lookup,
+    // warm-up or retry cannot send after its Provider or Model retires.
     for (const { request } of flights.values()) {
-      if (!request.provider || !disabled.includes(request.provider)) continue;
+      const retired = changedOpenRouter && request.openRouterModel === previousOpenRouter;
+      if (!retired && (!request.provider || !disabled.includes(request.provider))) continue;
       request.withdrawn = true;
       if (!request.sent) request.controller.abort();
     }
-    if (paused) fire(persist().then(kick));
   }
   if (changedCatalogue) {
     for (const task of tasks) if (task.state !== 'done' && !speechProvider(next, task.voice.provider)) pausing.pauseAll(task);

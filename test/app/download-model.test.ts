@@ -309,7 +309,7 @@ it('switches saved OpenRouter pairs with the Provider disabled and keeps Manage 
   const free = pair('elevenlabs/multilingual-v2:free', 'sarah', 'Sarah');
   const paid = pair('elevenlabs/multilingual-v2', 'sarah', 'Sarah');
   const unnamed = pair('openai/tts-1', 'nova', '');
-  const defaultVoice = pair('openai/tts-1', '', '');
+  const defaultVoice = pair('speechify/simba', '', '');
   mock.saved = [free, paid, { ...unnamed, label: unnamed.voice }, defaultVoice];
   mock.removeOtherVoiceDownloads.mockClear();
   const onVoice = vi.fn();
@@ -324,7 +324,7 @@ it('switches saved OpenRouter pairs with the Provider disabled and keeps Manage 
     const choices = switchVoice(view).props.choices as { value: string; label: string }[];
     expect(choices.map(c => c.label)).toEqual(expect.arrayContaining([
       'Sarah (OpenRouter · elevenlabs/multilingual-v2:free)', 'Sarah (OpenRouter · elevenlabs/multilingual-v2)',
-      'nova (OpenRouter · openai/tts-1)', 'Default voice (OpenRouter · openai/tts-1)',
+      'nova (OpenRouter · openai/tts-1)', 'Default voice (OpenRouter · speechify/simba)',
     ]));
     expect(words()).toContain('Voice · Sarah');
     expect(words()).toContain('Model · OpenRouter · elevenlabs/multilingual-v2:free');

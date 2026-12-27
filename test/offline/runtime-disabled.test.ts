@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { DEFAULT_SETTINGS, type AppSettings } from '../../src/app/settings';
+import { DEFAULT_SETTINGS, selectVoice, type AppSettings } from '../../src/app/settings';
+import { openRouterVoiceId } from '../../src/core/providers/openrouter';
+import { model, MODELS, SPEECH } from '../core/providers/openrouter-fixture';
 import { speechKeying } from '../../src/offline/speech';
 import { BLOCK_WALK } from '../../src/renderer/highlighter';
 import { SEGMENTATION } from '../../src/core/segmenter/revision';
@@ -69,6 +71,82 @@ beforeEach(async () => {
   vi.useFakeTimers();
 });
 afterEach(() => { stop(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+const paid = 'fish-audio/s2-pro';
+const free = paid + ':free';
+const speaker = 'a'.repeat(32);
+const saved = { provider: 'openrouter' as const, voice: openRouterVoiceId(free, speaker), label: 'Sarah' };
+const configured: AppSettings = {
+  ...settings, provider: 'openrouter', voice: saved.voice, enabledProviders: ['openrouter'],
+  openrouter: { activeModel: free, model: paid, sources: {
+    [free]: { includeOfficial: false, includeManual: false, voices: '' },
+  } },
+};
+const routes = () => Response.json({ data: [model(free, [], ['mp3'], true), model(paid, [])] });
+
+it('sends the recorded OpenRouter pair even when hidden, and reuses the Reading Clip for Download (#899)', async () => {
+  runtime.configureDownloads(configured);
+  transport.mockImplementation(async (url, init) => {
+    if (String(url) === MODELS) return routes();
+    const { input } = JSON.parse(String(init?.body));
+    return Response.json({ audio: 'AQIDBA==', media_type: 'audio/mpeg',
+      words: [{ text: input, start: 0.02, end: 0.18 }] });
+  });
+  const clip = await read('a.', configured);
+  expect(clip.timestamps).toEqual([{ charStart: 0, charEnd: 1, start: 0.02, end: 0.18 }]);
+  expect(await runtime.startDownload('book', saved, ['a', 'b'])).toBe(true);
+  await vi.advanceTimersByTimeAsync(50);
+  expect(task().state).toBe('done');
+  expect(transport.mock.calls.map(([url]) => url)).toEqual([MODELS, SPEECH, SPEECH]);
+  expect(transport.mock.calls[0][1]?.headers).toEqual({});
+  expect(transport.mock.calls.slice(1).map(([, init]) => JSON.parse(String(init?.body)))).toEqual(
+    ['a.', 'b.'].map(input => ({ input, model: free, voice: speaker, response_format: 'mp3', timestamp_granularities: ['word'] })),
+  );
+  expect(save).toHaveBeenCalledWith('book', saved, 'a.', clip, expect.any(Function));
+
+  // After this origin has gone quiet, even a keep-warm GET would contact
+  // a disabled Provider for a sentence that is completely local.
+  const offline = { ...configured, enabledProviders: [] };
+  runtime.configureDownloads(offline);
+  host.repository.readClip = async () => ({ clip, dropped: false });
+  await vi.advanceTimersByTimeAsync(31_000);
+  expect(await read('a.', offline)).toBe(clip);
+  expect(transport).toHaveBeenCalledTimes(3);
+});
+
+it.each(['catalogue', 'retry'])('retires the old OpenRouter Model during a %s wait (#899)', async phase => {
+  runtime.configureDownloads(configured);
+  const metadata = Promise.withResolvers<Response>();
+  transport.mockReturnValueOnce(metadata.promise).mockResolvedValueOnce(new Response(null, { status: 503 }));
+  if (phase === 'retry') metadata.resolve(routes());
+  await runtime.startDownload('book', saved, ['a']);
+  await vi.advanceTimersByTimeAsync(50);
+  const sent = phase === 'retry' ? [MODELS, SPEECH] : [MODELS];
+  expect(transport.mock.calls.map(([url]) => url)).toEqual(sent);
+  runtime.configureDownloads(selectVoice(configured, 'openrouter', openRouterVoiceId(paid, speaker)));
+  runtime.configureDownloads(configured);
+  metadata.resolve(routes());
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(transport.mock.calls.map(([url]) => url)).toEqual(sent);
+  expect(save).not.toHaveBeenCalled();
+  expect(task().state).toBe('paused');
+});
+
+it('files an OpenRouter reply already in flight with the old Model and sends nothing more (#899)', async () => {
+  runtime.configureDownloads(configured);
+  const reply = Promise.withResolvers<Response>();
+  transport.mockResolvedValueOnce(routes()).mockReturnValueOnce(reply.promise);
+  await runtime.startDownload('book', saved, ['a', 'b']);
+  await vi.advanceTimersByTimeAsync(50);
+  expect(transport.mock.calls.map(([url]) => url)).toEqual([MODELS, SPEECH]);
+  runtime.configureDownloads(selectVoice(configured, 'openrouter', openRouterVoiceId(paid, speaker)));
+  expect(transport.mock.calls[1][1]?.signal?.aborted).toBe(false);
+  reply.resolve(Response.json({ audio: 'AQIDBA==', media_type: 'audio/mpeg' }));
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(save).toHaveBeenCalledExactlyOnceWith('book', saved, 'a.', expect.objectContaining({ audio: 'encoded' }), expect.any(Function));
+  expect(transport).toHaveBeenCalledTimes(2);
+  expect(task().state).toBe('paused');
+});
 
 it.each(['first key', 'restored', 'loading', 'selection', 'Resume all', 'ring', 'online', 'other Provider'])(
   'keeps a disabled Provider’s earlier work out of a subsequent activation, %s (#897)', async action => {
