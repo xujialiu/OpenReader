@@ -2,7 +2,7 @@ import { createRequire } from 'node:module';
 
 import { createElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 
 import type { BuildVariant } from '../../src/build/build-variant';
 import type { LookupGateStatus } from '../../src/app/walkthrough-lookup-gate';
@@ -514,6 +514,37 @@ it.each(['missing key', 'long selection'] as const)(
     expect(ask).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ key: 'lookup:microsoft', withKey: true }));
     expect(network).toHaveBeenCalledOnce();
     expect(handle.result?.text).toBe('hello');
+  });
+
+it.each(['extend', 'close', 'Dictionary'] as const)(
+  'waits for the actual release after a mode change during selection, then %s (#832)', async action => {
+    const network = vi.fn<typeof fetch>(async (_url, init) => init?.method === 'POST'
+      ? Response.json([{ translations: [{ text: 'complete' }] }]) : definition());
+    globalThis.fetch = network;
+    await mount();
+    const { readTranslationKey } = await import('../../src/keys/store');
+    const read = vi.mocked(readTranslationKey).mockResolvedValue({ outcome: 'found', secret: 'synthetic' });
+    onTestFinished(() => { read.mockReset(); });
+    settings = { ...settings, service: 'microsoft' };
+    await act(async () => { tree!.update(createElement(Probe, { width: 900 })); });
+    const drag = (text: string, selecting: boolean) => act(async () => {
+      select({ type: 'openreader:selection', text, multipleWords: text.includes(' '), selecting });
+    });
+    const dictionary = action === 'Dictionary';
+    await drag(dictionary ? 'give up' : 'give', true);
+    await act(async () => handle.mode(dictionary ? 'dictionary' : 'translation'));
+    expect.soft(network).not.toHaveBeenCalled();
+    if (action === 'close') {
+      await act(async () => handle.close());
+      expect(network).not.toHaveBeenCalled();
+      return;
+    }
+    if (!dictionary) await drag('give up', true);
+    await drag('give up', false);
+    expect(network).toHaveBeenCalledOnce();
+    const [url, init] = network.mock.calls[0];
+    if (dictionary) expect(url).toBe(endpoint('give up'));
+    else expect(JSON.parse(String(init?.body))).toEqual([{ Text: 'give up' }]);
   });
 
 it('real HTTP refusal semantics survive held delivery instead of becoming a fake dictionary success', async () => {

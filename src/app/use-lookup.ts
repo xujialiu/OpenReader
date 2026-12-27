@@ -189,7 +189,8 @@ export function useLookup(settings: LookupSettings, reading: {
     preferred.current = next;
     latest.current.rememberMode(next);
     editingSession.current = undefined;
-    setSelection((was) => was ? { ...was, highlight: undefined, mode: next, selecting: false } : null);
+    // A tab change is not the renderer's release of the selection handle (#832).
+    setSelection((was) => was ? { ...was, highlight: undefined, mode: next } : null);
   };
   const from = selection?.location?.cfi;
   const session = selection?.session;
