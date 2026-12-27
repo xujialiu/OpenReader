@@ -35,13 +35,18 @@ export function trimArchiveHref(href: string): string {
 export function resolveArchivePath(base: string, reference: string): string {
   const href = trimArchiveHref(reference);
   if (/^[a-z][a-z\d+.-]*:|^\/\//i.test(href)) throw new Error('A path must point inside its document.');
-  const path = decodeURIComponent(href.split(/[?#]/, 1)[0]);
+  const encoded = href.split(/[?#]/, 1)[0];
+  // An escaped slash belongs to one URL component. No ZIP filename can contain it (#831).
+  if (/%2f/i.test(encoded)) throw new Error('A document path contains an escaped separator.');
+  const path = decodeURIComponent(encoded);
   const parts: string[] = path.startsWith('/') ? [] : base.split('/').slice(0, -1);
   for (const part of path.split('/')) {
     if (!part || part === '.') continue;
     if (part === '..') { if (!parts.length) throw new Error('A path in the document leaves its archive.'); parts.pop(); }
     else parts.push(part);
   }
+  // Keep a directory base usable and distinct from a file of the same name.
+  if (parts.length && /(?:^|\/)\.{0,2}$/.test(path)) parts.push('');
   return parts.join('/');
 }
 
@@ -49,7 +54,8 @@ export function resolveArchivePath(base: string, reference: string): string {
 export function resolvePackagePath(root: string, hasMember: (path: string) => boolean): string {
   if (hasMember(root)) return root;
   // In full-path, '#' and '?' belong to the filename even in an otherwise escaped path.
-  const decoded = resolveArchivePath('', root.replace(/[?#]/g, character => encodeURIComponent(character)));
+  // Producers may escape the entire OCF member name, including directory separators.
+  const decoded = resolveArchivePath('', root.replace(/%2f/gi, '/').replace(/[?#]/g, character => encodeURIComponent(character)));
   if (!hasMember(decoded)) throw new Error(`Document metadata is missing: ${root}`);
   return decoded;
 }

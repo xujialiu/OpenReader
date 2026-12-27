@@ -155,6 +155,30 @@ it('gives a link that climbs out of the archive no file, and loses no other entr
   // The plan still has every file to offer.
   expect(navigationPlan(navigation).chapters.map((c) => c.id)).toEqual(['nav.0', 'nav.1', 'section-1']);
 });
+it.each(['text%2ftwo.xhtml', 'text%2Ftwo.xhtml', 'text/two.xhtml/', 'text/two.xhtml/.', 'text/two.xhtml/extra/%2e.'])(
+  'keeps a non-file link %s from claiming a chapter (#831)', href => {
+    const plan = navigationPlan(readDocumentNavigation(withSecondLink(href)));
+    expect(plan.chapters.map(c => [c.id, c.section])).toEqual([['nav.0', 0], ['nav.1', null], ['section-1', 1]]);
+  });
+
+it('separates an escaped slash from a directory and a literal percent sequence in the spine (#831)', () => {
+  const bytes = zip([
+    { name: 'META-INF/container.xml', data: utf8(container) },
+    { name: 'OPS/package.opf', data: utf8(`<package><manifest>
+      <item id="nav" href="nav.xhtml" properties="nav"/>
+      <item id="bad" href="sub%2Fa.xhtml"/><item id="directory" href="sub/a.xhtml/"/>
+      <item id="one" href="sub/a.xhtml"/><item id="two" href="sub%252Fa.xhtml"/></manifest>
+      <spine><itemref idref="bad"/><itemref idref="directory"/><itemref idref="one"/><itemref idref="two"/></spine></package>`) },
+    { name: 'OPS/nav.xhtml', data: utf8(`<html xmlns:epub="http://www.idpf.org/2007/ops"><nav epub:type="toc"><ol>
+      <li><a href="sub/a.xhtml">One</a></li><li><a href="sub%252Fa.xhtml">Two</a></li>
+      </ol></nav></html>`) },
+    { name: 'OPS/sub/a.xhtml', data: utf8('One') },
+    { name: 'OPS/sub%2Fa.xhtml', data: utf8('Two') },
+  ]);
+  const plan = navigationPlan(readDocumentNavigation(bytesAsArchive(bytes)));
+  expect(plan.chapters.map(c => [c.title, c.section])).toEqual([['One', 2], ['Two', 3]]);
+});
+
 it('gives a path with a stray % no file either (#201)', () => {
   const navigation = readDocumentNavigation(withSecondLink('text/tw%o.xhtml'));
   expect(navigation.chapters.map((c) => [c.title, c.section])).toEqual([['One', 0], ['Two', null]]);

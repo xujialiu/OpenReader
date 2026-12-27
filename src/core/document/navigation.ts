@@ -42,10 +42,7 @@ function navigationBase(doc: Document, path: string): string | null {
   const bare = trimArchiveHref(href ?? '').split(/[?#]/, 1)[0];
   if (!bare) return path;
   try {
-    const base = resolveArchivePath(path, bare);
-    // resolveArchivePath takes a file as its base. Keep the trailing slash
-    // for a directory, including a base ending in a dot segment.
-    return base && /(?:^|\/)\.{0,2}$/.test(decodeURIComponent(bare)) ? base + '/' : base;
+    return resolveArchivePath(path, bare);
   } catch {
     // A remote or invalid base must not accidentally select a local namesake.
     return null;
@@ -79,9 +76,10 @@ export function readDocumentPackage(archive: ArchiveBytes) {
   const manifest = new Map(elements(pack, 'item').map((item) => [item.getAttribute('id'), item]));
   const sections = elements(pack, 'itemref').map((ref) => {
     const href = manifest.get(ref.getAttribute('idref'))?.getAttribute('href');
-    if (!href || !trimArchiveHref(href).split(/[?#]/, 1)[0]) return null;
+    if (!href) return null;
     try {
-      return { href, path: resolveArchivePath(packPath, href) };
+      const path = resolveArchivePath(packPath, href);
+      return path && !path.endsWith('/') ? { href, path } : null;
     } catch {
       // An unusable local reference is a gap, just like an absent href (#234).
       return null;
