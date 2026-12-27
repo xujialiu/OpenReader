@@ -813,6 +813,26 @@ it.each(['p,1', 'part/1', 'a[1]'])('recovers the second occurrence under ID %s a
   expect(rects(next.doc)).toHaveLength(0);
 });
 
+it.each(['part:1', 'part!1'])('keeps a nested Saved Highlight off identical text in its parent %s (#607)', id => {
+  const f = fixture(true, true, '<div id="' + id + '">hope then hope<p>hope then hope</p></div>');
+  f.choose();
+  const passage = f.messages().at(-1)!.location;
+  expect(passage.cfi).toBe('epubcfi(/6/14!/4/2[' + id + ']/2,/1:10,/1:14)');
+  const mark = { ...passage, id: 1, colour: 'yellow', hasNote: true };
+  f.page.send({ kind: 'savedHighlights', marks: [mark] });
+  // 20px left edge, 14 characters of parent text and 10 before the selected word.
+  expect.soft(f.first.doc.getElementsByTagName('rect')[0]?.getAttribute('x')).toBe('44');
+  f.page.send({ kind: 'measureHighlight', request: 42, passage, marks: [mark] });
+  expect.soft(readWebViewMessage(f.page.posted.at(-1))).toMatchObject({
+    type: HIGHLIGHT_GROUPS_MESSAGE, request: 42, groups: [{ passage: { cfi: passage.cfi, text: 'hope' } }],
+  });
+  f.resize();
+  const next = f.complete();
+  expect(next.selection.anchorNode === next.text).toBe(true);
+  expect(next.selection.anchorOffset).toBe(10);
+  expect(next.selection.focusOffset).toBe(14);
+});
+
 it('uses a resolvable selection when a shorter window needs to scroll to the second word (#607, #757)', () => {
   const f = fixture(true, true, '<p id="part/1">hope then hope</p>');
   f.choose();

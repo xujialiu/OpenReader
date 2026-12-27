@@ -42,6 +42,7 @@ import { correctMessage, speakMessage, utteranceAt } from './cursor';
 import { EMPTY_LOCATIONS } from './reader-locations';
 import {
   appearanceCss,
+  CFI_DELIMITER,
   DEFAULT_APPEARANCE,
   highlightCall,
   highlightCss,
@@ -1003,7 +1004,7 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
       if (cued.current) cued.current = { ...cued.current, reveal: false };
       send({ kind: 'browse' });
       // A Saved Highlight can have range delimiters inside an ID (#607).
-      const place = cfi?.replace(HIGHLIGHT_CFI_ASSERTION, assertion => /[,/]/.test(assertion) ? '' : assertion)
+      const place = cfi?.replace(HIGHLIGHT_CFI_ASSERTION, assertion => CFI_DELIMITER.test(assertion) ? '' : assertion)
         ?? placeIn(index, fragment);
       debugLog('renderer', `the app asks epub.js to display section ${index}${place === String(index) ? '' : ` at ${cutText(place)}`} (browse)`);
       goToLocation(place);

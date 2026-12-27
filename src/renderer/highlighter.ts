@@ -122,6 +122,9 @@ export const WORD_HIGHLIGHT = 'openreader-word';
 /** The name the program installs itself under. Both halves have to agree on it, so it is written once. */
 export const HIGHLIGHTER = '__openReaderHighlighter';
 
+/** epub.js splits a CFI at these characters even inside a literal element ID (#607). */
+export const CFI_DELIMITER = /[!,:/]/;
+
 /**
  * Which walk the program's `walk()` is: what turns a rendered section into
  * Blocks, and so into the sentences a Reading speaks and a Download saves.
@@ -879,12 +882,11 @@ ${constants}
       }) };
   }
 
-  // epub.js splits the range on commas and slashes even inside an ID.
   // Resolve the numeric path, then require the same ID at the recovered
   // endpoints before accepting the text, which may occur twice (#607).
   function selectionPath(cfi) {
     return cfi.replace(${HIGHLIGHT_CFI_ASSERTION}, function (assertion) {
-      return /[,/]/.test(assertion) ? '' : assertion;
+      return ${CFI_DELIMITER}.test(assertion) ? '' : assertion;
     });
   }
   function selectionRange(contents, cfi) {

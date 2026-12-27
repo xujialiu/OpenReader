@@ -428,8 +428,8 @@ describe('a new page after the web content process ended (#120)', () => {
   });
 });
 
-it('browses to a Saved Highlight whose ID contains CFI delimiters (#607)', () => {
+it.each([['part/1,2', ''], ['part:1', '/2'], ['part!1', '/2']])('browses to a Saved Highlight under ID %s (#607)', (id, child) => {
   opened();
-  bridge.browse(1, '', 'epubcfi(/6/4[chapter]!/4/2[part/1,2],/1:10,/1:14)');
-  expect(page.displayed.at(-1)).toBe('epubcfi(/6/4[chapter]!/4/2,/1:10,/1:14)');
+  bridge.browse(1, '', 'epubcfi(/6/4[chapter]!/4/2[' + id + ']' + child + ',/1:10,/1:14)');
+  expect(page.displayed.at(-1)).toBe('epubcfi(/6/4[chapter]!/4/2' + child + ',/1:10,/1:14)');
 });

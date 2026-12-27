@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { EPUB_GUARDS_SOURCE } from '../../src/renderer/epub-guards';
 import { highlighterSource } from '../../src/renderer/highlighter';
 import { pin } from '../structural';
+import { RESIZE_PROGRAM } from './resize-program';
 
 const require = createRequire(import.meta.url);
 const bundled = (require('@epubjs-react-native/core/lib/commonjs/epubjs.js') as { default: string }).default;
@@ -87,11 +88,7 @@ function page(oldWidth: number, { guarded = true, count = 1 } = {}) {
     lookupHeld: false, lookupSelection: null, lookupResize: null,
     report: (message: string) => { throw new Error(message); },
   });
-  const program = highlighterSource();
-  const begin = program.indexOf('  function keepPlaceOnResize(manager) {');
-  const end = program.indexOf('\n  }\n', begin) + '\n  }\n'.length;
-  vm.runInContext(EPUB_GUARDS_SOURCE + '\n' + program.slice(begin, end) +
-    '\nkeepPlaceOnResize(rendition.manager);\n' +
+  vm.runInContext(EPUB_GUARDS_SOURCE + '\n' + RESIZE_PROGRAM +
     // Before the fix, run the actual unguarded path and fail on iframe width,
     // not a missing helper. The unguarded control stays after the fix.
     (guarded ? 'if (typeof readLocationWithoutReflow === "function") readLocationWithoutReflow(rendition.manager);' : ''), environment);
