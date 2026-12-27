@@ -37,8 +37,9 @@ export function createOpenRouterProvider(cfg: OpenRouterConfig, deps: FishDeps &
 
     async checkConnection({ signal } = {}) {
       const reply = await openRouterRequest(deps.fetch, { path: '/key', key: apiKey() }, signal);
-      const result = await openRouterJSON<{ data?: unknown } | null>(reply, signal);
-      if (!result?.data || typeof result.data !== 'object' || Array.isArray(result.data)) {
+      const result = await openRouterJSON<{ data?: { label?: unknown } | null } | null>(reply, signal);
+      const label = result?.data?.label;
+      if (typeof label !== 'string' || !label.trim()) {
         throw new SynthesisError('unknown', 'OpenRouter did not return API key information.');
       }
     },

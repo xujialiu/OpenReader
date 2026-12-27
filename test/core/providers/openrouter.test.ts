@@ -20,6 +20,20 @@ describe('OpenRouter key check', () => {
     expect(fetch).not.toHaveBeenCalled();
     await expect(provider().checkConnection!()).rejects.toThrow(/key information/);
   });
+
+  it.each([
+    ['missing', {}],
+    ['empty', { label: '' }],
+    ['whitespace-only', { label: '  \t ' }],
+    ['numeric', { label: 42 }],
+    ['array', { label: ['test-key'] }],
+  ])('rejects a successful key response without echoing credentials when the label is %s', async (_reason, data) => {
+    const { provider, fetch } = fixture([], () => Response.json({ data }));
+    await expect(provider().checkConnection!()).rejects.toMatchObject({
+      kind: 'unknown', message: 'OpenRouter did not return API key information.',
+    });
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(API + '/key', expect.objectContaining({ method: 'GET' }));
+  });
 });
 
 describe('OpenRouter speech', () => {
