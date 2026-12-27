@@ -33,7 +33,11 @@ export async function playPronunciation(url: string, signal: AbortSignal, onAudi
     end?.();
   };
   signal.addEventListener('abort', stop);
-  const unwatch = watchAudioLoss(() => { onAudioLost(); stop(); });
+  const unwatch = watchAudioLoss(() => {
+    if (signal.aborted) return; // A newer Pronunciation can own the pause during close.
+    onAudioLost();
+    stop();
+  });
   let timedOut = false;
   const timeout = setTimeout(() => {
     if (!abort.signal.aborted) { timedOut = true; stop(); }
@@ -74,11 +78,15 @@ export async function playPronunciation(url: string, signal: AbortSignal, onAudi
   } finally {
     clearTimeout(timeout);
     signal.removeEventListener('abort', stop);
-    unwatch();
-    if (source) source.onEnded = null;
-    const closing = context?.close();
-    // A queued close must not extend the deadline or replace cancellation.
-    if (abort.signal.aborted) void closing?.catch(() => {});
-    else await closing;
+    try {
+      if (source) { source.onEnded = null; source = undefined; }
+      const closing = context?.close();
+      // A queued close must not extend the deadline or replace cancellation.
+      if (abort.signal.aborted) void closing?.catch(() => {});
+      else await closing;
+    } finally {
+      // The controller can still resume the Reading until this wait ends (#829).
+      unwatch();
+    }
   }
 }
