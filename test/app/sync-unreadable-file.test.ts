@@ -168,6 +168,36 @@ describe('an unreadable Positions File is not an ordinary first sync (#178)', ()
     } finally { await app.close(); }
   });
 
+  it('reports a replacement from the old file when the Library is empty (#784)', async () => {
+    const legacy = serializePositionsFile([{ ...position, stamp: { at: 2, device: 'other' } }]);
+    const app = await open('damaged', { local: [], legacy });
+    try {
+      await app.sync();
+      expect(app.uploads).toEqual([legacy]);
+      for (const text of [app.line, app.logs]) {
+        expect(text).toContain('was replaced');
+        expect(text).not.toContain("this device's reading positions");
+      }
+      await app.sync();
+      expect(app.line).not.toContain('was replaced');
+    } finally { await app.close(); }
+  });
+
+  it('reports both unreadable files and their separate outcomes (#784)', async () => {
+    const app = await open('damaged', { legacy: '[]' });
+    try {
+      await app.sync();
+      expect(app.uploads).toEqual([serializePositionsFile([position])]);
+      for (const text of [app.line, app.logs]) {
+        expect(text).toContain('could not be read (not JSON)');
+        expect(text).toContain('was replaced');
+        expect(text).toContain('The old positions file could not be read (not an object). It remains in the Sync Folder.');
+      }
+      await app.sync();
+      expect(app.line).not.toContain('could not be read');
+    } finally { await app.close(); }
+  });
+
   it('still leaves a newer version alone', async () => {
     const remote = '{"format":"xujialiu-positions","version":2,"items":[]}';
     const app = await open(remote);

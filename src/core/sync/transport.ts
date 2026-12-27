@@ -85,7 +85,7 @@ export interface SyncOutcome {
   /** At least one file write was confirmed, even if a subsequent write failed. */
   uploaded: boolean;
   /** A damaged file is not an ordinary absent file, even when its repair succeeds. */
-  warning: { unreadable?: { reason: string; legacy: boolean }; dropped?: number; skippedLegacy?: number } | null;
+  warning: { unreadable?: string; unreadableLegacy?: string; dropped?: number; skippedLegacy?: number } | null;
   /** This run completed the final import of the old filename in its folder. */
   completedLegacyMerge?: boolean;
 }
@@ -96,16 +96,16 @@ export function syncWarning(outcome: SyncOutcome): string | null {
   if (!warning) return null;
   const notes: string[] = [];
   if (warning.unreadable) {
-    const { reason, legacy } = warning.unreadable;
-    if (legacy) notes.push(`The old positions file could not be read (${reason}). It remains in the Sync Folder.`);
-    else {
-      notes.push(`The positions file in the Sync Folder could not be read (${reason}).`);
-      if (outcome.uploaded && outcome.result === 'error') notes.push('The sync did not finish.');
-      else if (outcome.uploaded) notes.push("It was replaced with this device's reading positions.");
-      else if (outcome.result === 'error') notes.push('Its replacement was not confirmed.');
-      else notes.push('It was not replaced because this device has no reading positions.');
-    }
+    notes.push(`The positions file in the Sync Folder could not be read (${warning.unreadable}).`);
+    if (outcome.uploaded && outcome.result === 'error') notes.push('The sync did not finish.');
+    else if (outcome.uploaded) {
+      // An unreadable current file contributes nothing. Any remote rows
+      // came from the old file, including positions outside this Library.
+      notes.push(outcome.remote ? 'It was replaced with the merged reading positions.' : "It was replaced with this device's reading positions.");
+    } else if (outcome.result === 'error') notes.push('Its replacement was not confirmed.');
+    else notes.push('It was not replaced because this device has no reading positions.');
   }
+  if (warning.unreadableLegacy) notes.push(`The old positions file could not be read (${warning.unreadableLegacy}). It remains in the Sync Folder.`);
   if (warning.dropped) {
     const rows = `${warning.dropped} ${warning.dropped === 1 ? 'entry' : 'entries'} without a Document ID`;
     notes.push(outcome.uploaded ? `Sync omitted ${rows} from the updated positions file.` : `The positions file contained ${rows}.`);
@@ -215,7 +215,8 @@ export function createPositionsTransport(deps: PositionsTransportDeps): Position
           return finish({ at, trigger, result: 'frozen', error, remote: 0, adopted: [], uploaded: false, warning: null });
         } else {
           warning ??= {};
-          warning.unreadable ??= { reason: parsed.why, legacy: copy.name === LEGACY_POSITIONS_FILENAME };
+          if (copy.name === LEGACY_POSITIONS_FILENAME) warning.unreadableLegacy = parsed.why;
+          else warning.unreadable = parsed.why;
           copy.text = null;
         }
       }
