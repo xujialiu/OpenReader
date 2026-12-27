@@ -9,6 +9,7 @@ import { useVoiceLists, voiceLists, type VoiceLists } from '../../src/app/use-vo
 
 // Doubled: the disk, the Keychain and the network. Everything else is the app's own.
 const disk = vi.hoisted(() => new Map<string, string>());
+vi.mock('../../modules/open-reader-offline', () => ({ offlineNative: null }));
 vi.mock('expo-file-system', () => ({ Paths: { document: 'test' }, File: class {
   constructor(_directory: string, private name: string) {}
   get exists() { return disk.has(this.name); }

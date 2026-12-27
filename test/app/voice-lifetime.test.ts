@@ -6,9 +6,21 @@ import { useVoiceLists, type VoiceLists } from '../../src/app/use-voices';
 import { voiceInList } from '../../src/app/voices';
 
 const disk = vi.hoisted(() => new Map<string, string>());
+const write = vi.hoisted(() => ({ fault: '' as '' | 'empty' | 'partial' | 'unavailable' }));
+vi.mock('../../modules/open-reader-offline', () => ({
+  get offlineNative() {
+    return write.fault === 'unavailable' ? null : {
+      writeJson(uri: string, value: string) {
+        if (write.fault) throw new Error('Storage full');
+        disk.set(uri, value);
+      },
+    };
+  },
+}));
 const access = vi.hoisted(() => ({ fault: '' as '' | 'read' | 'hidden' | 'directory', reads: 0 }));
 vi.mock('expo-file-system', () => ({ Paths: { document: 'test' }, File: class {
   constructor(_directory: string, private name: string) {}
+  get uri() { return this.name; }
   get exists() { return access.fault !== 'hidden' && access.fault !== 'directory' && disk.has(this.name); }
   get parentDirectory() { return { list() {
     if (access.fault === 'directory') throw new Error('Listing refused');
@@ -19,7 +31,13 @@ vi.mock('expo-file-system', () => ({ Paths: { document: 'test' }, File: class {
     if (access.fault === 'read') throw new Error('Read refused');
     return disk.get(this.name);
   }
-  writeSync(value: string) { disk.set(this.name, value); }
+  writeSync(value: string) {
+    if (write.fault) {
+      disk.set(this.name, write.fault === 'partial' ? value.slice(0, 12) : '');
+      throw new Error('Storage full');
+    }
+    disk.set(this.name, value);
+  }
 } }));
 vi.mock('../../src/app/routes', () => ({ useShell: () => ({ secretsWritten: 0 }) }));
 vi.mock('../../src/keys/store', () => ({
@@ -133,4 +151,26 @@ it.each(['read', 'hidden', 'directory'] as const)('preserves Voice names through
   expect(restored.knownVoice(local)?.label).toBe('New');
   expect(restored.knownVoice({ ...local, voice: 'other' })?.label).toBe('Other');
   expect(restored.catalogVoices(restored.voiceCatalogSnapshot(), local, 'local')).toBeNull();
+});
+
+it.each(['empty', 'partial', 'unavailable'] as const)('preserves committed captions on write failure (%s) (#853)', async fault => {
+  const restart = async () => { vi.resetModules(); return import('../../src/app/voice-catalog'); };
+  const disabled = { ...DEFAULT_SETTINGS, provider: 'speechify' as const, voice: 'en/kept', enabledProviders: ['local'] as const };
+  const current = { ...disabled, provider: 'local' as const, voice: 'af_bella' };
+  const listed = [{ id: current.voice, label: 'Bella', locale: 'en-US' }];
+  const catalog = await restart();
+  catalog.rememberVoices(disabled, 'speechify', [{ id: disabled.voice, label: 'Kept', locale: 'en' }]);
+  const before = disk.get('voice-names.json');
+  write.fault = fault;
+  try {
+    catalog.rememberVoices(current, 'local', listed);
+    expect(catalog.catalogVoices(catalog.voiceCatalogSnapshot(), current, 'local')).toEqual(listed);
+    expect.soft(disk.get('voice-names.json')).toBe(before);
+  } finally { write.fault = ''; }
+  const restored = await restart();
+  expect(restored.knownVoice(disabled)?.label).toBe('Kept');
+  restored.rememberVoices(current, 'local', listed);
+  const saved = await restart();
+  expect(saved.knownVoice(current)?.label).toBe('Bella');
+  expect(saved.knownVoice(disabled)?.label).toBe('Kept');
 });

@@ -1,5 +1,6 @@
 /** Names already returned by a Provider, independent of any Reader's lifetime. */
 import { File, Paths } from 'expo-file-system';
+import { offlineNative } from '../../modules/open-reader-offline';
 import { azureRegion } from '../core/providers/azure';
 import type { ProviderId, VoiceInfo } from '../core/providers/types';
 import type { AppSettings } from './settings';
@@ -84,7 +85,8 @@ export function rememberVoices(settings: AppSettings, provider: ProviderId, voic
   const nameKey = provider === 'fish' ? JSON.stringify(['fish', null]) : key;
   names = { ...names, [nameKey]: mergeNames(names[nameKey] ?? [], clean) };
   if (nameState === 'loaded') {
-    try { file().writeSync(JSON.stringify(names)); } catch { /* The session still knows the name. */ }
+    // A failed in-place write can truncate every Provider's saved captions (#853).
+    try { offlineNative?.writeJson(file().uri, JSON.stringify(names)); } catch { /* The session still knows the name. */ }
   }
   for (const listener of listeners) listener();
 }
