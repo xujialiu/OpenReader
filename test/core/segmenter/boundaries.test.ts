@@ -104,6 +104,13 @@ const germanQuotations: Example[] = [
   ['de', '„Ich komme.“ Er stand auf.', ['„Ich komme.“', 'Er stand auf.']],
   ['de', '»Sie rief ›Los!‹«, sagte er.', ['»Sie rief ›Los!‹«, sagte er.']],
 ];
+const email: Example[] = [
+  ['en', '😀 Ada.Lovelace+abc@Lab.Example. Next.', ['😀 Ada.Lovelace+abc@Lab.Example.', 'Next.']],
+  ['en', 'Ada.Lovelace@localhost. Next.', ['Ada.', 'Lovelace@localhost.', 'Next.']],
+  ['en', 'Ada.Lovelace here. Then email Ada.Lovelace@Lab.Example.', ['Ada.', 'Lovelace here.', 'Then email Ada.Lovelace@Lab.Example.']],
+  ['en', 'Ada.Lovelace@Lab.Example. Ada.Lovelace@Lab.Example! Next.', ['Ada.Lovelace@Lab.Example.', 'Ada.Lovelace@Lab.Example!', 'Next.']],
+  ['en', 'First@a.com+More.Name@B.Example. Next.', ['First@a.com+More.Name@B.Example.', 'Next.']],
+];
 const controls: Example[] = [
   ['zh', '甲。乙。', ['甲。', '乙。']],
   ['zh', '甲。Ａ。', ['甲。', 'Ａ。']],
@@ -134,7 +141,7 @@ for (const [name, split] of Object.entries({ Reading: reading, Download: downloa
   describe(name, () => {
     for (const [issue, examples] of [
       ['#240', cjk], ['#245', english], ['#241', ellipses], ['#183', bracketGroups], ['#244', openersOfTheirOwnKind],
-      ['#243', notQuotationMarks], ['#243 quotations', quotations], ['#475', germanQuotations], ['controls', controls],
+      ['#243', notQuotationMarks], ['#243 quotations', quotations], ['#475', germanQuotations], ['#814', email], ['controls', controls],
     ] as const) {
       describe(issue, () => {
         it.each(examples)('%s: %s', (language, text, expected) => expect(split(language, text)).toEqual(expected));
