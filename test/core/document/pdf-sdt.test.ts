@@ -75,6 +75,52 @@ it.each(['Table 3. Lake depth', 'Lake depth'])('skips the caption “%s” and k
   expect(pdfPlan(layout, pdfRanges).chapters[0].texts).toEqual(values.slice(4));
 });
 
+it('keeps a sparse plot above its caption out of Reading and Download and resumes in prose (#768)', () => {
+  const labels: Row[] = ['10', '20', '30', '40', '50', '60'].map((t, i) => [t, 30 + i % 2 * 150, 30 + 30 * i, 12]);
+  const caption: Row = ['Fig. 4. Readings', 25, 208, 180];
+  const prose: Row = ['Figure 4 shows 10, 20 and 30.', 25, 240, 180];
+  const page = sheet([...labels, caption, prose]);
+  const source = { pages: [page], outline: [] };
+  const chart: Node = {
+    type: 'paragraph', anchor: { pageRects: [[0, 30, 410, 192, 570]] },
+    content: labels.map(([value, x, y, w], i) => ({ text: (i ? ' ' : '') + value,
+      anchor: { textMap: JSON.stringify([[0, 0, x, 590 - y, x + w, 600 - y, 6, 6]]) } })),
+  };
+  const title = node('caption', caption[0], 0, 25, 208, 180);
+  const body = node('paragraph', prose[0], 0, 25, 240, 180);
+  const labelsText = labels.map(l => l[0]).join(' ');
+  const before = project(source, [chart, body]);
+  const saved = pdfReadingPlace(pdfNarration(before.blocks, 'en')[0], before.blocks)!;
+  const layout = project(source, [chart, title, body]);
+  const us = pdfNarration(layout.blocks, 'en');
+  expect(us.map(u => u.text)).toEqual([prose[0]]);
+  expect(pdfPlan(layout, pdfRanges).chapters[0].texts).toEqual([prose[0]]);
+  expect(pdfSilentResume(layout, saved, us)).toEqual({ page: 0, utterance: 0 });
+  for (const line of page.lines.slice(0, -1)) {
+    const range = { page: 0, start: line.start, end: line.end };
+    expect(passageFor(layout, [range])?.text).toBe(page.text.slice(line.start, line.end));
+    expect(pdfHit(layout, 0, line.start)).toBeNull();
+  }
+  expect(pdfHit(layout, 0, page.lines.at(-1)!.start)).toEqual({ block: 0, offset: 0 });
+
+  const dense = { ...chart, content: chart.content!.map((c, i) => ({ ...c,
+    anchor: { textMap: JSON.stringify([[0, 0, 30, 560 - 30 * i, 192, 570 - 30 * i, 81, 81]]) } })) };
+  const rows = { ...chart, content: chart.content!.map((c, i) => ({ ...c,
+    anchor: { textMap: JSON.stringify([[0, 0, 30 + i * 15, 550, 42 + i * 15, 560, 6, 6]]) } })) };
+  const mixed = { ...chart, content: [...chart.content!, { text: ' All samples aged.',
+    anchor: { pageRects: [[0, 55, 520, 160, 530]] } }] };
+  expect(project(source, [mixed, title, body]).blocks[0].text).toBe(labelsText + ' All samples aged.');
+  for (const [candidate, next] of [
+    [dense, title], [rows, title], [{ ...chart, content: [{ text: labelsText }] }, title],
+    [{ ...chart, nextPart: [2] }, title], [chart, node('caption', 'Sources', 0, 25, 208, 180)],
+    [chart, node('caption', caption[0], 0, 218, 208, 160)], [chart, node('caption', caption[0], 0, 25, 270, 180)],
+  ]) {
+    expect(project(source, [candidate, next, body]).blocks[0].text).toBe(labelsText);
+  }
+  const other = node('caption', caption[0], 1, 25, 208, 180);
+  expect(project({ ...source, pages: [page, sheet([caption])] }, [chart, other, body]).blocks[0].text).toBe(labelsText);
+});
+
 it('skips panel labels grouped as a chart paragraph and resumes after them in Reading order (#746)', () => {
   const before = 'Figure 7 shows the';
   const after = 'daily totals.';

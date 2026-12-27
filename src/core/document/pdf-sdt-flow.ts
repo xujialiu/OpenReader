@@ -1,4 +1,4 @@
-import { adjacent, validRect, type PdfStructuredText, type SdtNode } from './pdf-sdt-geometry';
+import { adjacent, mappedText, validRect, type PdfStructuredText, type SdtNode } from './pdf-sdt-geometry';
 
 export function plain(node: SdtNode): string {
   return node.text ?? (node.content ?? []).map(plain).join(node.content?.some(child => child.type) ? ' ' : '');
@@ -62,6 +62,39 @@ function isPanelChart(nodes: SdtNode[], rects: number[][][], i: number) {
   return new Set(scales.map(scale => scale.trim())).size < scales.length;
 }
 
+// A vector plot can be a single ordinary paragraph with no image sibling.
+// Require measured labels across a mostly empty area above a numbered caption.
+// Numeric prose on a few baselines or a coarse paragraph box is insufficient.
+function isSparsePlot(nodes: SdtNode[], rects: number[][][], i: number) {
+  const node = nodes[i], caption = nodes[i + 1];
+  if (node.type !== 'paragraph' || node.previousPart || node.nextPart || rects[i].length !== 1 ||
+      caption?.type !== 'caption' || rects[i + 1].length !== 1 ||
+      !/^(?:fig(?:ure)?\.?|图|圖)\s*\d/iu.test(plain(caption).trim())) return false;
+  const [page, left, bottom, right, top] = rects[i][0];
+  const [other, x, y, x2, y2] = rects[i + 1][0];
+  if (page !== other || bottom < y2 || bottom - y2 > 3 * (y2 - y) ||
+      Math.min(right, x2) - Math.max(left, x) < 0.6 * Math.min(right - left, x2 - x)) return false;
+
+  const bands = new Set<number>();
+  let area = 0, labels = 0;
+  for (const child of node.content ?? []) {
+    if (child.text === undefined) return false;
+    if (!child.text.trim()) continue;
+    for (const piece of mappedText(child, [])) {
+      if (piece.rects.length !== 1 || piece.rects[0][0] !== page) return false;
+      const [, x, y, x2, y2] = piece.rects[0];
+      if (x < left - 1 || y < bottom - 1 || x2 > right + 1 || y2 > top + 1 ||
+          /\p{L}{2,}\s+\p{L}.*[.!?。！？]$/u.test(piece.text.trim())) return false;
+      area += (x2 - x) * (y2 - y);
+      if (/^[+−-]?\d+(?:\.\d+)?°?$/u.test(piece.text.trim())) {
+        labels++;
+        bands.add(Math.floor(8 * ((y + y2) / 2 - bottom) / (top - bottom)));
+      }
+    }
+  }
+  return labels >= 6 && bands.size >= 4 && area < (right - left) * (top - bottom) * 0.15;
+}
+
 // SDT sometimes gives only the right column of a figure legend its caption
 // type. Match the bounded left column without extending the ordinary float scan.
 function leftLegendParagraphs(nodes: SdtNode[], rects: number[][][], image: number): SdtNode[] {
@@ -98,7 +131,7 @@ function auxiliaryPolicy(nodes: SdtNode[]) {
   const silent = new Set<SdtNode>(), titles = new Set<SdtNode>(), associated = new Set<SdtNode>();
   const rects = nodes.map(n => n.anchor?.pageRects?.filter(validRect) ?? []);
   const touches = (i: number, j: number) => rects[i].some(a => rects[j].some(b => adjacent(a, b)));
-  const formerFigureParagraphs = new Set(nodes.filter((_, i) => isPanelChart(nodes, rects, i)));
+  const formerFigureParagraphs = new Set(nodes.filter((_, i) => isPanelChart(nodes, rects, i) || isSparsePlot(nodes, rects, i)));
   const objects = nodes.flatMap((node, i) => ['table', 'image'].includes(node.type!) ? [i] : []);
   for (const [i, node] of nodes.entries()) {
     if (node.type !== 'caption') continue;
