@@ -429,17 +429,20 @@ export function useLibrary(): Library {
   const remove = useCallback((id: DocumentId) => {
     const removed = entriesRef.current.find(entry => entry.id === id);
     commit((was) => was.filter((entry) => entry.id !== id), true);
-    // Once the row is gone, no other cleanup failure may leave its page
-    // behind or let a pending render recreate it.
-    try {
-      if (removed?.format === 'pdf') removePdfCover(id);
-    } finally {
-      clearDocumentHighlights(id);
-      if (removed && removed.format !== 'epub') {
-        const formats = needsReadingCopy(removed.format) ? [removed.format, 'epub'] as const : [removed.format];
-        for (const format of formats) removeDocumentFile(id, format);
-      }
+    // Once the row is gone, no later Delete can reach these files. A failure
+    // in one store must not leave another store's copy behind (#739, #787).
+    const failures: unknown[] = [];
+    const cleanup = (remove: () => void) => {
+      try { remove(); } catch (error) { failures.push(error); }
+    };
+    if (removed?.format === 'pdf') cleanup(() => removePdfCover(id));
+    cleanup(() => clearDocumentHighlights(id));
+    if (removed && removed.format !== 'epub') {
+      cleanup(() => removeDocumentFile(id, removed.format));
+      if (needsReadingCopy(removed.format)) cleanup(() => removeDocumentFile(id, 'epub'));
     }
+    if (failures.length === 1) throw failures[0];
+    if (failures.length) throw new Error(failures.map(describe).join(' '));
   }, [commit]);
   return { folders, folderSnapshot, entries, loading, note, dismissNote, beginOperation, add, heard, rename, assertWritable, remove, reached, report, device, current, positionsItems, adopt, adoptedAt };
 }

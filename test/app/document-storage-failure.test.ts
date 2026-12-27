@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { createElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -667,6 +668,44 @@ it.each(['txt', 'md', 'mobi', 'azw', 'azw3'] as const)('keeps the exact %s sourc
   expect(documentFile(id, format).exists).toBe(false);
   expect(documentFile(id, 'epub').exists).toBe(false);
   expect(book.exists).toBe(true);
+});
+
+it.each(['highlights', 'source', 'both', 'catalogue'])('continues independent cleanup after a %s failure (#787)', async fault => {
+  const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
+  disk.identify.mockImplementation(identifyFile);
+  const input = new File('file:///fixture.txt');
+  const bytes = Buffer.from([0xd6, 0xd0, 0xce, 0xc4]).toString('latin1');
+  disk.files.set(input.uri, bytes);
+  const { identity } = await identifyFile(input);
+  const app = await mount();
+  const chooseEncoding = vi.fn(async (choices: { encoding: string }[]) => choices[0].encoding);
+  await act(async () => { await app.library.add(input, { move: false, chooseEncoding }); });
+  expect(chooseEncoding).toHaveBeenCalledOnce();
+  const held = documentFile(identity.id, 'txt');
+  const generated = documentFile(identity.id, 'epub');
+  const highlights = fault === 'highlights' || fault === 'both';
+  const sourceFailure = fault === 'source' || fault === 'both';
+  disk.failLibrary = fault === 'catalogue';
+  if (sourceFailure) disk.refusedCleanup = held.uri;
+  const spy = highlights ? vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementationOnce(() => {
+    throw new Error('Highlights refused');
+  }) : null;
+  try {
+    const message = fault === 'catalogue' ? /Library write refused/ : fault === 'both'
+      ? /Highlights refused.*Cleanup refused/ : highlights ? /Highlights refused/ : /Cleanup refused/;
+    await act(async () => { expect(() => app.library.remove(identity.id)).toThrow(message); });
+  } finally {
+    spy?.mockRestore();
+    disk.refusedCleanup = '';
+    disk.failLibrary = false;
+  }
+  expect(disk.files.get(input.uri)).toBe(bytes);
+  expect(generated.exists).toBe(fault === 'catalogue');
+  expect(held.exists).toBe(sourceFailure || fault === 'catalogue');
+  const again = await mount();
+  expect(!!again.library.current(identity.id)).toBe(fault === 'catalogue');
+  await act(async () => { await again.library.add(input, { move: false, chooseEncoding }); });
+  expect(chooseEncoding).toHaveBeenCalledTimes(fault === 'catalogue' ? 1 : 2);
 });
 
 it('rolls back the original and reading copy together when registration is refused', async () => {
