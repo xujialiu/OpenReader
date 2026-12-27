@@ -88,7 +88,7 @@ async function lookupSheet() {
   const lookup: LookupHandle = {
     selection: word, highlightOnly: true, result: null, error: null, audioError: null, loading: false, pronouncing: false,
     writingNote: null, setWritingNote: vi.fn(),
-    close: vi.fn(), mode: vi.fn(), editHighlight: vi.fn(), retry: vi.fn(), pronounce: vi.fn(), cancelAudio: vi.fn(),
+    close: vi.fn(), mode: vi.fn(), editHighlight: vi.fn(), retry: vi.fn(), pronounce: vi.fn(), cancelAudio: vi.fn(), cancelRequest: vi.fn(),
   };
   const render = () => createElement(LookupDrawer, {
     lookup, service: 'youdao' as const, onService: vi.fn(), onHighlight: vi.fn(), highlightContent: null, onSaveNote: vi.fn(), onScreenChange,
@@ -198,7 +198,7 @@ it.each(['Add note', 'Edit note'] as const)('saves from %s and returns to its de
       view().update(render());
     },
     highlightOnly: true, result: null, error: null, audioError: null, loading: false, pronouncing: false,
-    close: vi.fn(), mode: vi.fn(), editHighlight: vi.fn(), retry: vi.fn(), pronounce: vi.fn(), cancelAudio: vi.fn(),
+    close: vi.fn(), mode: vi.fn(), editHighlight: vi.fn(), retry: vi.fn(), pronounce: vi.fn(), cancelAudio: vi.fn(), cancelRequest: vi.fn(),
   };
   const save = vi.fn(() => true);
   const render = () => createElement(LookupDrawer, {
@@ -514,6 +514,27 @@ it('keeps native sheet detents in compact height only for the ordinary landscape
   expect(modifiers()).not.toContainEqual({ $type: 'openReaderLandscapeDrawer' });
 });
 
+it('retires a pending translation only when the Service actually changes (#815)', async () => {
+  const cancelRequest = vi.fn(), onService = vi.fn();
+  const lookup = {
+    selection: { text: 'tall trees', mode: 'translation', selecting: false, attempt: 0 },
+    result: null, highlightOnly: false, error: null, audioError: null, loading: false, pronouncing: false,
+    writingNote: null, setWritingNote: vi.fn(), cancelRequest,
+    close: vi.fn(), mode: vi.fn(), editHighlight: vi.fn(), retry: vi.fn(), pronounce: vi.fn(), cancelAudio: vi.fn(),
+  } satisfies LookupHandle;
+  await act(async () => {
+    mounted = create(createElement(LookupDrawer, {
+      lookup, service: 'microsoft', onService, onHighlight: vi.fn(), onSaveNote: vi.fn(), highlightContent: null,
+    }));
+  });
+  const menu = view().root.find(node => String(node.type) === 'ChoiceMenu');
+  await act(async () => menu.props.onChoose('microsoft'));
+  expect(cancelRequest).not.toHaveBeenCalled();
+  await act(async () => menu.props.onChoose('google'));
+  expect(cancelRequest).toHaveBeenCalledOnce();
+  expect(onService).toHaveBeenLastCalledWith('google');
+});
+
 describe('short Drawer content (#752)', () => {
   it('keeps Contents explanations readable without crowding out the list at large text sizes', async () => {
     const contents = contentsOf([{ id: '1', label: 'Chapter', href: 'unknown', subitems: [] }], []);
@@ -533,7 +554,7 @@ describe('short Drawer content (#752)', () => {
       result: { source: 'Youdao', text: 'Trees', pronunciations: [] },
       highlightOnly: false, error: null, audioError: null, loading: false, pronouncing: false,
       writingNote: null, setWritingNote: vi.fn(),
-      close: vi.fn(), mode: vi.fn(), editHighlight: vi.fn(), retry: vi.fn(), pronounce: vi.fn(), cancelAudio: vi.fn(),
+      close: vi.fn(), mode: vi.fn(), editHighlight: vi.fn(), retry: vi.fn(), pronounce: vi.fn(), cancelAudio: vi.fn(), cancelRequest: vi.fn(),
     };
     await act(async () => {
       mounted = create(createElement(LookupDrawer, {

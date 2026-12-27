@@ -27,7 +27,7 @@ vi.mock('expo-file-system', () => ({
   },
 }));
 vi.mock('react-native', () => ({ AppState: { addEventListener: () => ({ remove() {} }) } }));
-vi.mock('../../src/keys/store', () => ({ readTranslationKey: async () => ({ outcome: 'absent' }) }));
+vi.mock('../../src/keys/store', () => ({ readTranslationKey: vi.fn(async () => ({ outcome: 'absent' })) }));
 vi.mock('../../src/translation/pronunciation-audio', () => ({ playPronunciation: async () => {} }));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -447,6 +447,47 @@ it('the real lookup hook owns selection cancellation; a new query cannot revive 
   expect(handle.selection?.text).toBe('chapter'); expect(handle.result?.text).toContain('The new query definition.');
   expect(handle.result?.text).not.toContain('The old query definition.'); expect(globalThis.fetch).toBe(original);
 });
+
+it('keeps one pending request for a repeated selection and aborts immediately on close (#815)', async () => {
+  const network = vi.fn<typeof fetch>(() => new Promise(() => {}));
+  globalThis.fetch = network;
+  await mount();
+  await selected('chapter');
+  await selected('chapter');
+  expect(network).toHaveBeenCalledOnce();
+  const signal = network.mock.calls[0][1]?.signal;
+  expect(signal?.aborted).toBe(false);
+  await act(async () => {
+    handle.close();
+    expect(signal?.aborted).toBe(true);
+  });
+  expect(handle.loading).toBe(false);
+});
+
+it.each(['close', 'replace', 'Highlight', 'Dictionary'] as const)(
+  'does not dispatch a pending Microsoft translation after %s in the same turn as the key read (#815)', async action => {
+    const network = vi.fn<typeof fetch>(async () => definition());
+    globalThis.fetch = network;
+    await mount();
+    const { readTranslationKey } = await import('../../src/keys/store');
+    const key = deferred<{ outcome: 'found'; secret: string }>();
+    vi.mocked(readTranslationKey).mockReturnValueOnce(key.promise);
+    settings = { ...settings, service: 'microsoft' };
+    await act(async () => { tree!.update(createElement(Probe, { width: 900 })); });
+    await act(async () => select({ type: 'openreader:selection', text: 'old passage', multipleWords: true, selecting: false }));
+    expect(handle.loading).toBe(true);
+    expect(network).not.toHaveBeenCalled();
+    await act(async () => {
+      if (action === 'close') handle.close();
+      else if (action === 'replace') select({ type: 'openreader:selection', text: 'chapter', multipleWords: false, selecting: false });
+      else if (action === 'Highlight') handle.editHighlight(null);
+      else handle.mode('dictionary');
+      key.resolve({ outcome: 'found', secret: 'synthetic' });
+    });
+    if (action === 'close' || action === 'Highlight') await selected('chapter');
+    expect(network.mock.calls.map(([url]) => url)).toEqual([endpoint(action === 'Dictionary' ? 'old passage' : 'chapter')]);
+    expect(handle.result?.text).toContain('The original response definition.');
+  });
 
 it('real HTTP refusal semantics survive held delivery instead of becoming a fake dictionary success', async () => {
   const response = new Response('{"message":"not found"}', { status: 404 });

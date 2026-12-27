@@ -170,7 +170,12 @@ function LookupResult({ lookup, service, onService }: {
     catch { setCopyError(true); }
   };
   const menu = selection.mode === 'translation' ? <DrawerMenuRow label="Service" choices={TRANSLATION_SERVICES} chosen={service}
-    onChoose={(next) => { setCopied(false); onService(next); }} /> : null;
+    onChoose={(next) => {
+      if (next === service) return;
+      lookup.cancelRequest();
+      setCopied(false);
+      onService(next);
+    }} /> : null;
   return <View testID="lookup-drawer" style={styles.drawer}>
     {!compact && menu}
     <ScrollView style={styles.scroll} keyboardShouldPersistTaps="handled">
