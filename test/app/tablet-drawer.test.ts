@@ -11,6 +11,7 @@ import { LookupDrawer } from '../../src/app/lookup-drawer';
 import { useLookup, type LookupHandle } from '../../src/app/use-lookup';
 import type { SavedHighlight } from '../../src/core/document/saved-highlight';
 import { SavedHighlights } from '../../src/app/saved-highlights';
+import * as store from '../../src/app/saved-highlight-store';
 import { readHighlights, saveHighlight, saveHighlightNote } from '../../src/app/saved-highlight-store';
 import { ContentsSheet } from '../../src/app/contents-sheet';
 import { contentsOf, EMPTY_CONTENTS } from '../../src/core/document/contents';
@@ -336,6 +337,30 @@ it.each([true, false])('preserves the open Note when Undo expires during editing
   expect(publish.mock.calls.length).toBeGreaterThan(reports);
   await report();
   expect(readHighlights(document).map(mark => mark.note)).toEqual(['First note\n\nRevised second']);
+});
+
+it.each([true, false])('edits the complete joined Note despite a failed list refresh (direct=%s) (#800)', async direct => {
+  const document = 'join-refresh-' + direct;
+  const whole = { section: 0, cfi: 'whole', text: 'white cloud', block: 1, offset: 0, endBlock: 1 };
+  const part = { ...whole, cfi: 'part', text: 'cloud', offset: 6 };
+  const inner = saveHighlight(document, part, 'One', 'one');
+  const outer = saveHighlight(document, whole, 'One', 'one');
+  saveHighlightNote(document, inner, 'Keep', 100);
+  saveHighlightNote(document, outer, 'Outer', 200);
+  const { publish, selectMark, press } = await mountHighlights(document);
+  const [members, receive] = publish.mock.lastCall!;
+  const fault = vi.spyOn(store, 'readHighlights').mockImplementationOnce(() => { throw new Error('disk I/O error'); });
+  try {
+    await act(async () => receive!([{ passage: whole, members: [...members] }]));
+  } finally { fault.mockRestore(); }
+  expect(readHighlights(document).map(row => row.note)).toEqual(['Outer\n\nKeep']);
+  await selectMark(outer, direct);
+  if (!direct) await press('Edit note');
+  const field = view().root.findByProps({ accessibilityLabel: 'Note text' });
+  await act(async () => field.props.onChangeText(field.props.defaultValue + '!'));
+  await press('Done');
+  expect(readHighlights(document).map(row => row.note)).toEqual(['Outer\n\nKeep!']);
+  expect(publish.mock.lastCall![0].map(mark => mark.id)).toEqual([outer]);
 });
 
 async function drawer(extra = {}) {

@@ -148,10 +148,16 @@ export function SavedHighlights({ document, pdf, lookup, bridge, contents, ancho
   }, [refresh]);
   const publish = bridge.setSavedHighlights;
   const writing = lookup.selection?.directNote ? lookup.selection.highlight?.id : lookup.writingNote?.id;
+  // A later failed read or another group's failed transaction must never
+  // leave the old Note editable after its row has absorbed other writing.
+  const publishJoin = useCallback((group: HighlightGroup, joined: SavedHighlight) => {
+    const replaced = new Set(group.members.map(member => member.id));
+    replaced.add(joined.id);
+    setMarks(current => orderHighlights([...current.filter(row => !replaced.has(row.id)), joined], pdf));
+  }, [pdf]);
   const deferredJoin = useRef(false);
   const upgrade = useEffectEvent((groups: HighlightGroup[]) => {
     try {
-      let changed = false;
       for (const group of groups) {
         // Keep the original excerpts separate until Undo can put its Note
         // back in order and any open editor has saved its own contribution.
@@ -160,15 +166,14 @@ export function SavedHighlights({ document, pdf, lookup, bridge, contents, ancho
           deferredJoin.current = true;
           continue;
         }
-        const id = joinHighlights(document, group, { kind: 'upgrade' });
-        if (id === null) continue;
-        changed = true;
+        const joined = joinHighlights(document, group, { kind: 'upgrade' });
+        if (!joined) continue;
+        publishJoin(group, joined);
         const editing = lookup.selection?.highlight?.id;
         if (editing && group.members.some(member => member.id === editing)) {
-          lookup.editHighlight(id, group.passage.cfi);
+          lookup.editHighlight(joined.id, joined.cfi);
         }
       }
-      if (changed) refresh();
     } catch (error) { Alert.alert('Could not change highlights', String(error)); }
   });
   const paint = useEffectEvent(() => {
@@ -222,18 +227,18 @@ export function SavedHighlights({ document, pdf, lookup, bridge, contents, ancho
             : { chapter: 'Page ' + (page + 1), chapterKey: 'pdf-page-' + page };
           const action = moving ? { kind: 'move' as const, mark: moving, ...place }
             : { kind: 'save' as const, ...place, colour };
-          const id = joinHighlights(document, group, action, snapshot);
-          if (id === null) throw new Error('The highlights changed. Select the passage again.');
+          const joined = joinHighlights(document, group, action, snapshot);
+          if (!joined) throw new Error('The highlights changed. Select the passage again.');
+          publishJoin(group, joined);
           setRemoved(null);
-          editHighlight(id, group.passage.cfi);
-          refresh();
+          editHighlight(joined.id, joined.cfi);
         } catch (error) { Alert.alert('Could not change highlights', String(error)); }
       };
       if (others.some(row => sharesBlock(row, passage))) {
         pendingWrite.current = measure(passage, others.map(highlightPaintMark), finish);
       } else finish({ passage, members: [] });
     } catch (error) { Alert.alert('Could not change highlights', String(error)); }
-  }, [document, measure, chapter, chapterKey, editHighlight, refresh]);
+  }, [document, measure, chapter, chapterKey, editHighlight, publishJoin]);
   useEffect(() => {
     if (!edited || edit?.expandingTo || selecting || !location || crossesChapter || edited.cfi === location.cfi) return;
     writeSelection(location, edited);

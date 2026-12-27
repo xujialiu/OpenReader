@@ -48,7 +48,7 @@ export function orderHighlights(rows: SavedHighlight[], pdf?: PdfSource): SavedH
 export function saveHighlight(document: string, passage: Passage, chapter: string, chapterKey: string, colour?: HighlightColour): number {
   const exact = db().getFirstSync<SavedHighlight>('SELECT * FROM highlight WHERE document = ? AND cfi = ?', document, passage.cfi);
   if (exact && !colour) return exact.id;
-  return joinHighlights(document, { passage, members: exact ? [exact] : [] }, { kind: 'save', chapter, chapterKey, colour })!;
+  return joinHighlights(document, { passage, members: exact ? [exact] : [] }, { kind: 'save', chapter, chapterKey, colour })!.id;
 }
 
 export function colourHighlight(document: string, id: number, colour: HighlightColour): void {
@@ -75,10 +75,10 @@ type JoinAction =
 
 /** A delayed measurement may refer to a mark already moved or removed. */
 export function joinHighlights(document: string, group: HighlightGroup, action: JoinAction,
-  snapshot?: readonly Pick<SavedHighlight, 'id' | 'cfi'>[]): number | null {
+  snapshot?: readonly Pick<SavedHighlight, 'id' | 'cfi'>[]): SavedHighlight | null {
   const connection = db();
   const { section, cfi, text, rangeText, block, offset, endBlock } = group.passage;
-  let result: number | null = null;
+  let result: SavedHighlight | null = null;
   connection.withTransactionSync(() => {
     const rows = connection.getAllSync<SavedHighlight>(
       'SELECT * FROM highlight WHERE document = ? AND section = ? ORDER BY block, offset, id', document, section);
@@ -125,15 +125,14 @@ export function joinHighlights(document: string, group: HighlightGroup, action: 
       if (row.id !== target?.id) connection.runSync('DELETE FROM highlight WHERE document = ? AND id = ?', document, row.id);
     }
     if (target) {
-      connection.runSync(`UPDATE highlight SET section = ?, cfi = ?, text = ?, rangeText = ?, block = ?, offset = ?,
-        endBlock = ?, chapter = ?, chapterKey = ?, colour = ?, note = ?, noteCreatedAt = ? WHERE document = ? AND id = ?`,
+      result = connection.getFirstSync<SavedHighlight>(`UPDATE highlight SET section = ?, cfi = ?, text = ?, rangeText = ?, block = ?, offset = ?,
+        endBlock = ?, chapter = ?, chapterKey = ?, colour = ?, note = ?, noteCreatedAt = ? WHERE document = ? AND id = ? RETURNING *`,
       section, cfi, text, rangeText ?? null, block, offset, endBlock, chapter, chapterKey, colour, note, created, document, target.id);
-      result = target.id;
     } else {
-      result = connection.getFirstSync<{ id: number }>(`INSERT INTO highlight
+      result = connection.getFirstSync<SavedHighlight>(`INSERT INTO highlight
         (document, section, cfi, text, rangeText, block, offset, endBlock, chapter, chapterKey, colour)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-      document, section, cfi, text, rangeText ?? null, block, offset, endBlock, chapter, chapterKey, colour)!.id;
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+      document, section, cfi, text, rangeText ?? null, block, offset, endBlock, chapter, chapterKey, colour);
     }
     if (action.kind === 'save' && action.colour) connection.runSync('INSERT OR REPLACE INTO pen VALUES (1, ?)', colour);
   });

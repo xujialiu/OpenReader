@@ -126,7 +126,7 @@ it('keeps Notes in physical order through overlap, edits, removal and Undo (#705
   const selection = at(...order.slice(1, 5));
   const marks = readHighlights(id);
   const group = measurePdfHighlight(layout, selection, marks.map(highlightPaintMark))!;
-  const joined = joinHighlights(id, group, { kind: 'save', chapter: 'Page 1', chapterKey: 'pdf-page-0' }, marks)!;
+  const joined = joinHighlights(id, group, { kind: 'save', chapter: 'Page 1', chapterKey: 'pdf-page-0' }, marks)!.id;
   expect(readHighlights(id)).toMatchObject([{ id: joined, note: 'First.\n\nSecond.', text: selection.text }]);
   saveHighlightNote(id, joined, 'Edited.', 300);
   colourHighlight(id, joined, 'pink');
@@ -244,7 +244,7 @@ it('keeps the moving mark and its Note, and rejects an old handle measurement af
   expect(joinHighlights(id, group, action, snapshot)).toBeNull();
   expect(readHighlights(id)).toEqual([snapshot[0]]);
   restoreHighlight(id, snapshot[1]);
-  expect(joinHighlights(id, group, action, snapshot)).toBe(moving);
+  expect(joinHighlights(id, group, action, snapshot)?.id).toBe(moving);
   expect(readHighlights(id)).toMatchObject([{ id: moving, colour: 'purple', text: selection.text,
     note: 'A thought.\n\nThe source.', noteCreatedAt: 100 }]);
 });

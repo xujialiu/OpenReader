@@ -263,3 +263,26 @@ it('restores a legacy PDF mark in page order even before extraction (#615, #705)
   await act(async () => tree.root.findByProps({ children: 'Undo remove' }).parent!.props.onPress());
   expect(publish.mock.lastCall![0].map(mark => mark.text)).toEqual(['Page 1', 'Page 2']);
 });
+
+it('publishes the first joined Note if the next group fails to commit (#800)', async () => {
+  const document = 'partial-join';
+  const groups = [0, 1].map(block => {
+    const passage = { section: 0, block, endBlock: block, offset: 0, cfi: 'outer' + block, text: 'white cloud' + block };
+    const part = { ...passage, cfi: 'inner' + block, text: 'cloud', offset: 6 };
+    const members = [part, passage].map(row => {
+      const id = saveHighlight(document, row, 'One', 'one');
+      saveHighlightNote(document, id, row.cfi, 1);
+      return { id, cfi: row.cfi };
+    });
+    return { passage, members };
+  });
+  const { publish, notes } = await highlightsList(document);
+  const join = store.joinHighlights;
+  const fault = vi.spyOn(store, 'joinHighlights').mockImplementationOnce(join)
+    .mockImplementationOnce(() => { throw new Error('disk I/O error'); });
+  try { await act(async () => publish.mock.lastCall![1]!(groups)); }
+  finally { fault.mockRestore(); }
+  expect(notes()).toEqual(['outer0\n\ninner0', 'outer1', 'inner1']);
+  expect(publish.mock.lastCall![0].map(mark => mark.cfi)).toEqual(['outer0', 'outer1', 'inner1']);
+  expect(alert).toHaveBeenCalledWith('Could not change highlights', expect.stringContaining('disk I/O error'));
+});

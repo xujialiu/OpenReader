@@ -97,7 +97,7 @@ it('joins a legacy group atomically in its newest colour and preserves writing i
   store.saveHighlightNote('legacy overlap', pink, 'cloud note', 200);
   const members = [{ id: green, cfi: right.cfi }, { id: pink, cfi: left.cfi }];
   const group = { passage: at('union', 'white cloud soil', 0), members };
-  expect(store.joinHighlights('legacy overlap', group, { kind: 'upgrade' })).toBe(pink);
+  expect(store.joinHighlights('legacy overlap', group, { kind: 'upgrade' })?.id).toBe(pink);
   expect(store.readHighlights('legacy overlap')).toMatchObject([
     { id: pink, colour: 'pink', text: 'white cloud soil', note: 'cloud note\n\nsoil note' },
   ]);
