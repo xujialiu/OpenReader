@@ -85,12 +85,12 @@ function entry(id: DocumentId, position: ReadingPosition | null): LibraryEntry {
 }
 
 /** The shell as `useShell` hands it out: the Library's entries and when each was last adopted, everything else inert. */
-function library(entries: readonly LibraryEntry[], adoptedAt: Partial<Record<DocumentId, number>>) {
+function library(entries: readonly LibraryEntry[], adoptedAt: Partial<Record<DocumentId, number>>, poke = vi.fn()) {
   shell.current = {
     settings: DEFAULT_SETTINGS,
     setSettings: () => {},
     secretRevisions: {},
-    sync: { poke: () => {}, wait: async () => null, check: async () => ({ ok: true, folderMissing: false }) },
+    sync: { poke, wait: async () => null, check: async () => ({ ok: true, folderMissing: false }) },
     library: {
       entries,
       adoptedAt,
@@ -174,6 +174,38 @@ describe('the place the Reader hands over as adopted (#55)', () => {
     expect(seen.at(-1)).toEqual({ id: B, position: deskB, adopted: null });
     await r.close();
   });
+});
+
+it.each(['paused', 'pending success', 'pending failure', 'playing'])('replaces a %s Reader route for the same Document in one commit (#871)', async initial => {
+  const poke = vi.fn();
+  library([entry(A, null)], {}, poke);
+  const screen = (key: string) => createElement(ReadingHost, null, createElement(ReaderScreen, {
+    key, route: { key, params: { id: A } }, navigation: { setOptions() {} },
+  } as never));
+  let tree!: ReactTestRenderer;
+  try {
+    await act(async () => { tree = create(screen('first')); });
+    const first = opening.get(A)!;
+    if (!initial.startsWith('pending')) await act(async () => first());
+    if (initial === 'playing') await act(async () => tree.root.findByType(ReadingView).props.onState(true, false));
+    await act(async () => tree.update(screen('second')));
+    const second = opening.get(A)!;
+    if (initial === 'playing') {
+      expect(second).toBe(first);
+      expect(tree.root.findByType(ReadingView).props.shown).toBe(true);
+      expect(poke).toHaveBeenCalledExactlyOnceWith('open');
+      return;
+    }
+    expect(second).not.toBe(first);
+    if (initial === 'pending failure') await act(async () => first(new Error('Previous open failed')));
+    if (initial === 'pending success') await act(async () => first());
+    const messages = () => tree.root.findAll(node => String(node.type) === 'Text').map(node => node.props.children);
+    expect(messages()).toContain('Reading Book A…');
+    await act(async () => second());
+    expect(tree.root.findAllByType(ReadingView)).toHaveLength(1);
+    expect(messages()).not.toContain('Reading Book A…');
+    expect(poke.mock.calls).toEqual([['open'], ['open']]);
+  } finally { await act(async () => tree.unmount()); }
 });
 
 it.each([null, 'left', 'right'] as const)('keeps navigation available on a failed reopen after collapse, landscape edge %s (#863)', async landscapeEdge => {

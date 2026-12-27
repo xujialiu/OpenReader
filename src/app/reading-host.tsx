@@ -127,7 +127,9 @@ export function ReadingHost({ children, landscapeEdge = null }: {
   const insets = useSafeAreaInsets();
   // Live reports belong to one Reading, even if the next one opens the same
   // Document. Only parking keeps that Reading's controls and speech (#863).
-  const [held, setHeld] = useState<{ id: DocumentId; shown: boolean; opened: Opened | null; note: string | null; live: Live } | null>(null);
+  const [held, setHeld] = useState<{
+    id: DocumentId; request: symbol; shown: boolean; opened: Opened | null; note: string | null; live: Live;
+  } | null>(null);
   const live = held?.live ?? BEFORE_OPEN;
   const [voiceDocument, showVoice] = useState<DocumentId | null>(null);
   // The landscape controls reserve no strip, even while parked. Keep the
@@ -140,9 +142,12 @@ export function ReadingHost({ children, landscapeEdge = null }: {
   }
   const show = useCallback(
     (id: DocumentId) => {
+      // A paused Reader can leave and reopen the same Document in one
+      // commit. Its Id never changes between renders, but its request does.
+      const request = Symbol('open');
       setHeld((was) => {
         if (was?.id === id) return was.shown ? was : { ...was, shown: true };
-        return { id, shown: true, opened: null, note: null, live: BEFORE_OPEN };
+        return { id, request, shown: true, opened: null, note: null, live: BEFORE_OPEN };
       });
     },
     [],
@@ -161,6 +166,7 @@ export function ReadingHost({ children, landscapeEdge = null }: {
   }, []);
 
   const heldId = held?.id ?? null;
+  const request = held?.request;
   const setVoicesOpen = useCallback((open: boolean) => {
     if (open) showVoice(heldId);
     else showVoice((was) => was === heldId ? null : was);
@@ -201,7 +207,7 @@ export function ReadingHost({ children, landscapeEdge = null }: {
    * #20). It does not move the book up the Library: only hearing it does (#228).
    */
   useEffect(() => {
-    if (!heldId) return;
+    if (!heldId || !request) return;
     // The Reader asks only for a Document the Library has (`reader-screen.tsx`).
     const entry = library.current(heldId);
     if (!entry) return;
@@ -215,12 +221,12 @@ export function ReadingHost({ children, landscapeEdge = null }: {
         debugLog('document', `opened ${shortId(heldId)} in ${Date.now() - started} ms`);
         if (!alive) return;
         const PdfView = document.identity.format === 'pdf' ? loadPdfViewComponent() : null;
-        setHeld((was) => (was?.id === heldId ? { ...was, opened: { document, PdfView, position: entry.position, adoptedAt } } : was));
+        setHeld((was) => (was?.request === request ? { ...was, opened: { document, PdfView, position: entry.position, adoptedAt } } : was));
       })
       .catch((problem: unknown) => {
         const said = problem instanceof Error ? problem.message : String(problem);
         debugLog('document', `${shortId(heldId)} would not open: ${said}`);
-        if (alive) setHeld((was) => (was?.id === heldId ? { ...was, note: said } : was));
+        if (alive) setHeld((was) => (was?.request === request ? { ...was, note: said } : was));
       });
     return () => {
       alive = false;
@@ -229,7 +235,7 @@ export function ReadingHost({ children, landscapeEdge = null }: {
     // Once per Reading: the entry is rebuilt on every Library write, and
     // re-reading a 34 MB book for that would be absurd.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [heldId]);
+  }, [heldId, request]);
 
   const opened = held?.opened ?? null;
   const openedId = opened?.document.identity.id ?? null;

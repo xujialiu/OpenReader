@@ -52,10 +52,10 @@ describe('nothing that pokes depends on the last outcome (defect 2)', () => {
     expect(shell.replace(memo, '')).not.toMatch(/\[[^\]]*\bsyncLast\b[^\]]*\]/);
   });
 
-  it('opens a book once per Document Id, however many runs complete meanwhile', () => {
-    // The shell's Reading opens it since #68, once per Reading.
+  it('opens a Document once per Reading, however many runs complete meanwhile', () => {
+    // Consecutive Readings can have the same Document Id (#871).
     const screen = code('reading-host.tsx');
-    const open = within(screen, "sync.poke('open');", '}, [heldId]);');
+    const open = within(screen, "sync.poke('open');", '}, [heldId, request]);');
     expect(open).not.toContain('[sync');
   });
 });
