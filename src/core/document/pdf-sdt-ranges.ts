@@ -23,6 +23,26 @@ function spelling(raw: string, expansions?: Map<number, string>, base = 0): Spel
   return { text, offsets };
 }
 
+// Within a measured line SDT can keep one private glyph and expand the
+// next. Each native unit has a unique choice at the current SDT offset.
+function mixedSpelling(raw: Spelling, text: string, expansions: Map<number, string>): Spelling | undefined {
+  if (text.length <= raw.text.length || !/[\ue000-\uf8ff]/u.test(text)) return;
+  const offsets: number[] = [];
+  let retained = false;
+  for (let i = 0; i < raw.text.length; i++) {
+    const at = raw.offsets[i];
+    if (raw.text[i] === text[offsets.length]) {
+      if (expansions.has(at)) retained = true;
+      offsets.push(at);
+    } else {
+      const letters = expansions.get(at);
+      if (!letters || !text.startsWith(letters, offsets.length)) return;
+      for (let j = 0; j < letters.length; j++) offsets.push(at);
+    }
+  }
+  if (retained && offsets.length === text.length) return { text, offsets };
+}
+
 interface NativeLine {
   box: Box;
   spelling: Spelling;
@@ -31,12 +51,15 @@ interface NativeLine {
 
 export interface SdtAlignment {
   transform?: number[];
+  /** Native offsets already expanded in the previous mixed SDT spelling. */
+  alreadyExpanded: Set<number>;
   align(pieces: TextPiece[]): PdfRun[];
 }
 
 export function pageAlignment(page: PdfPage, info: SdtPage, pageIndex: number): SdtAlignment {
   const transform = pageTransform(page, info);
   const expansions = new Map(page.expansions?.map(g => [g.at, g.text]));
+  const alreadyExpanded = new Set<number>();
   const lines: NativeLine[] = [];
   for (const l of page.lines) {
     if (l.end > page.text.length || l.start < 0 || l.end <= l.start || !(l.width > 0 && l.height > 0)) continue;
@@ -103,10 +126,15 @@ export function pageAlignment(page: PdfPage, info: SdtPage, pageIndex: number): 
       } else if (hits[at] !== first || (tails.get(at) ?? first) !== last) hits[at] = -2;
     };
     for (const [line, spans] of windows) {
-      const native = line.spelling;
       for (const { start, end } of spans) {
         const sdt = spelling(text.slice(start, end), undefined, start);
         if (!sdt.text) continue;
+        const mixed = line.original && mixedSpelling(line.spelling, sdt.text, expansions);
+        const native = mixed || line.spelling;
+        if (mixed) for (let i = 1; i < mixed.offsets.length; i++) {
+          const at = mixed.offsets[i];
+          if (at === mixed.offsets[i - 1] && expansions.has(at)) alreadyExpanded.add(at);
+        }
         let lineText = native.text;
         if (lineText.endsWith('-') && lineText.length > 1 && !sdt.text.includes(lineText) &&
             sdt.text.includes(lineText.slice(0, -1))) lineText = lineText.slice(0, -1);
@@ -174,7 +202,7 @@ export function pageAlignment(page: PdfPage, info: SdtPage, pageIndex: number): 
     }
     return result;
   }
-  return { transform, align };
+  return { transform, align, alreadyExpanded };
 }
 
 // Align the complete printed line before removing an inline citation. Both

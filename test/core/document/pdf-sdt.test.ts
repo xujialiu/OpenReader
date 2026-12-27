@@ -457,6 +457,34 @@ it('uses each matched private glyph at its own offset in SDT, Reading and Downlo
   });
 });
 
+it.each(['The field to our le\ue01f.', 'The \ue01feld to our left.'])(
+  'matches a mixture of verified glyphs and expanded spellings on one line: %s (#770)', earlier => {
+    const raw = 'The \ue01feld to our le\ue01f.', printed = 'The field to our left.';
+    const page = sheet([[raw, 10, 10, 150]]);
+    const glyphs = [{ at: raw.indexOf('\ue01f'), text: 'fi' }, { at: raw.lastIndexOf('\ue01f'), text: 'ft' }];
+    const content = [node('paragraph', earlier, 0, 10, 10, 150)];
+    const source = { pages: [page], outline: [] };
+    const before = project(source, content);
+    const saved = pdfReadingPlace(pdfNarration(before.blocks, 'en')[0], before.blocks)!;
+    page.expansions = glyphs;
+    const layout = project(source, content);
+    expect(pdfPlan(layout, pdfRanges).chapters[0].texts).toEqual([printed]);
+    expect(pdfRanges(layout, 0, 0, printed.length)).toEqual([{ page: 0, start: 0, end: raw.length }]);
+    for (const { at, text } of glyphs) {
+      const offset = printed.indexOf(text);
+      expect(pdfHit(layout, 0, at)).toEqual({ block: 0, offset });
+      expect(pdfRanges(layout, 0, offset + 1, offset + 2)).toEqual([{ page: 0, start: at, end: at + 1 }]);
+    }
+    const places = pdfPlaces(pdfNarration(layout.blocks, 'en'), layout.blocks);
+    expect([...places.places()][0].match!(saved.anchor)).toMatchObject({ start: 0, end: printed.length, ambiguous: false });
+    const wrong = node('paragraph', earlier.replace(/fi|ft/u, 'fl'), 0, 10, 10, 150);
+    expect(project(source, [wrong]).runs[0]).toEqual([]);
+    const twice = sheet([[raw, 10, 10, 150], [raw, 200, 10, 150]]);
+    twice.expansions = glyphs.concat(glyphs.map(g => ({ ...g, at: twice.lines[1].start + g.at })));
+    expect(project({ pages: [twice], outline: [] }, [node('paragraph', earlier, 0, 10, 10, 340)]).runs[0]).toEqual([]);
+  },
+);
+
 it('still matches the expanded spelling beside an unrelated private symbol (#770)', () => {
   const raw = '\ue001 A \ue01feld.';
   const page = sheet([[raw, 10, 10, 120]]);
