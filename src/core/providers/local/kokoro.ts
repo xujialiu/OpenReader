@@ -38,6 +38,7 @@ function toTimedWords(raw: CaptionedResponse['timestamps']): TimedWord[] {
     if (typeof t?.word !== 'string' || typeof t.start_time !== 'number' || typeof t.end_time !== 'number') {
       continue;
     }
+    if (!Number.isFinite(t.start_time) || !Number.isFinite(t.end_time) || t.end_time < t.start_time) continue;
     words.push({ text: t.word, start: t.start_time, end: t.end_time });
   }
   return words;

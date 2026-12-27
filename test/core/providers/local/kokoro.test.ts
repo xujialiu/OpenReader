@@ -115,6 +115,26 @@ describe('kokoroAdapter', () => {
     expect(result).toMatchObject({ audio: 'pcm', samples: Uint8Array.from([1, 2, 3, 4]), sampleRate: 24_000 });
   });
 
+  it('keeps the audio without a backwards Word Timing (#782)', async () => {
+    const fetch = vi.fn(async () => Response.json({
+      audio: AUDIO_B64, timestamps: [{ word: 'Test', start_time: 0.5, end_time: 0.3 }],
+    }));
+    const clip = await provider(fetch).synthesize('Test', opts);
+    expect(clip).toMatchObject({ audio: 'pcm', samples: Uint8Array.of(1, 2, 3, 4) });
+    expect(clip.timestamps).toBeUndefined();
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it('keeps a valid negative start among unusable Word Timings (#782)', async () => {
+    const fetch = async () => new Response(`{"audio":"${AUDIO_B64}","timestamps":[
+      {"word":"One","start_time":-0.05,"end_time":0.2},
+      {"word":"two","start_time":0.5,"end_time":0.3},
+      {"word":"three","start_time":0.6,"end_time":1e400}
+    ]}`);
+    const clip = await provider(fetch).synthesize('One two three', opts);
+    expect(clip.timestamps).toEqual([{ start: -0.05, end: 0.2, charStart: 0, charEnd: 3 }]);
+  });
+
   it('aligns returned word timings onto source character offsets', async () => {
     const fetchImpl = vi.fn(async () =>
       Response.json({
