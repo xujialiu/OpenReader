@@ -160,6 +160,58 @@ it('matches split panel rows and ranges of keys with scale labels, preserving me
   expect(project({ pages: [page], outline: [] }, [comparison, pair]).blocks[0].text).toBe('AB measures 20μm.');
 });
 
+function diagram(values: string[], x: number, y: number, width = 150): Node {
+  const height = 18 * Math.ceil(values.length / 3);
+  return { type: 'paragraph', anchor: { pageRects: [[0, x, 600 - y - height, x + width, 600 - y]] },
+    content: values.map((word, i) => {
+      const left = x + i % 3 * width / 3, top = 600 - y - 18 * Math.floor(i / 3);
+      const run = [0, 0, left, top - 7, left + 20, top, ...Array(word.replace(/\s/g, '').length).fill(3)];
+      return { text: (i ? ' ' : '') + word, anchor: { textMap: JSON.stringify([run]) } };
+    }) };
+}
+
+it('skips measured diagram labels and nested captions while retaining independent prose (#866)', () => {
+  const body = 'Data for 20, 30, 40, 50, 60, 70 and 80 are in Fig. 8.';
+  const labels = ['Up', 'Down', 'Left', 'Hub', 'Side', 'Wing', 'Base', 'Rear', 'Top'];
+  const chart = diagram(labels, 10, 20);
+  const title = node('caption', 'Figure 8. View / 视图', 0, 10, 90, 145);
+  const explanation = node('paragraph', body, 0, 210, 30, 170);
+  const source = { pages: [sheet([['Up', 10, 20, 20], [body, 210, 30, 170]])], outline: [] };
+  const tag = node('caption', 'A', 0, 45, 40, 12);
+  const label = node('paragraph', 'Axis', 0, 50, 60, 20);
+  const layout = project(source, [chart, tag, label, title, explanation]);
+  expect(pdfPlan(layout, pdfRanges).chapters[0].texts).toEqual([body]);
+  expect(pdfHit(layout, 0, 0)).toBeNull();
+  expect(passageFor(layout, [{ page: 0, start: 0, end: 2 }])?.text).toBe('Up');
+  expect(pdfHit(layout, 0, 3)).toEqual({ block: 0, offset: 0 });
+
+  const numeric = diagram(['Values', '20', '30', '40', '50', '60', '70', '80', 'were recorded.'], 10, 20);
+  const counts = diagram(['In May', '20', '30', '40', '50', '60', '70', '80', 'were low.'], 10, 20);
+  for (const [candidate, caption] of [
+    [chart, node('caption', '图 8. View', 0, 220, 90, 150)],
+    [chart, node('caption', 'Fig. 8. Remote', 0, 10, 400, 150)],
+    [numeric, title], [counts, title], [{ ...chart, nextPart: [2] }, title],
+    [node('paragraph', labels.join(' '), 0, 10, 65, 130), title],
+  ]) expect(project(source, [candidate, caption, explanation]).blocks).toHaveLength(2);
+  const chinese = node('caption', '图 8. 视图 / View', 0, 10, 90, 145);
+  expect(project(source, [chart, chinese, explanation]).blocks.map(b => b.text)).toEqual([body]);
+});
+
+it('links stacked numeric plots through internal legends above a shared caption (#866)', () => {
+  const numbers = Array.from({ length: 30 }, (_, i) => String(i + 10));
+  const upper = diagram(numbers, 10, 10), lower = diagram(numbers, 10, 210);
+  const key = node('caption', 'Measurements', 0, 15, 194, 80);
+  const inset = node('caption', 'Scale', 0, 20, 275, 40);
+  const mark = diagram(['V2', 'μ'], 10, 382);
+  const title = node('caption', 'Fig. 10. The survey', 0, 10, 412, 160);
+  const source = { pages: [sheet([])], outline: [] };
+  const data = [upper, key, lower, inset, mark];
+  expect(project(source, [...data, title]).blocks).toEqual([]);
+  expect(project(source, data).blocks).toHaveLength(3);
+  const other = node('paragraph', 'Readings were taken in winter.', 0, 215, 380, 165);
+  expect(project(source, [upper, key, lower, inset, other, title]).blocks).toHaveLength(3);
+});
+
 it('skips panel labels grouped as a chart paragraph and resumes after them in Reading order (#746)', () => {
   const before = 'Figure 7 shows the';
   const after = 'daily totals.';

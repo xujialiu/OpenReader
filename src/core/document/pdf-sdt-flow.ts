@@ -1,4 +1,5 @@
 import { adjacent, mappedText, validRect, type PdfStructuredText, type SdtNode } from './pdf-sdt-geometry';
+import { diagramParagraphs, NUMBERED_FIGURE } from './pdf-sdt-diagrams';
 
 export function plain(node: SdtNode): string {
   return node.text ?? (node.content ?? []).map(plain).join(node.content?.some(child => child.type) ? ' ' : '');
@@ -61,8 +62,6 @@ function isPanelChart(nodes: SdtNode[], rects: number[][][], i: number) {
   const scales = tokens.match(/(?:^| )[−-]?\d+(?:\.\d+)?(?: [−-]?\d+(?:\.\d+)?){2,}(?= |$)/gu) ?? [];
   return new Set(scales.map(scale => scale.trim())).size < scales.length;
 }
-
-const NUMBERED_FIGURE = /^(?:fig(?:ure)?\.?|图|圖)\s*\d/iu;
 
 // Rows can be a single widely spaced text object. A second row of keys
 // can itself be classified as a caption before the actual caption.
@@ -174,6 +173,7 @@ function auxiliaryPolicy(nodes: SdtNode[]) {
   const objects = nodes.flatMap((node, i) => ['table', 'image'].includes(node.type!) ? [i] : []);
   for (const [i, node] of nodes.entries()) {
     if (node.type !== 'caption') continue;
+    for (const part of diagramParagraphs(nodes, rects, i)) formerFigureParagraphs.add(part);
     const title = plain(node).trim();
     const nearby = objects.filter(j => touches(i, j));
     // A title stays silent but bounds the scan for attached rows and notes.
