@@ -1,6 +1,6 @@
 /**
  * The **Sync Folder** while the app is running (ADR 0003, issue #20): one
- * transport over `core/sync/`, built from the settings and the Keychain, wired
+ * transport per activation over `core/sync/`, built from the settings and the Keychain, wired
  * to the Library, and poked at the moments the design names.
  *
  * Three things are decided here and nowhere else.
@@ -156,23 +156,23 @@ export function useSync(settings: AppSettings, library: Library, deps: SyncDeps 
   // Switching off and back on can point at the very same folder with a new
   // password. A late response from the old activation still belongs to it.
   const activation = useRef<AbortController | null>(null);
+  const transportRef = useRef<PositionsTransport | null>(null);
   useLayoutEffect(() => {
     const controller = new AbortController();
     activation.current = controller;
+    // Neither a stalled request nor its retry history should keep Play from
+    // waiting for the newly enabled folder (#771).
+    transportRef.current = null;
     return () => controller.abort();
   }, [settings.sync.enabled, settings.sync.url, settings.sync.username]);
 
-  /**
-   * One transport for the app's life, made on the first poke rather than in
-   * render: everything it is handed reads a ref at call time, and the first
-   * call comes from an effect or a press, never from a render.
-   */
-  const transportRef = useRef<PositionsTransport | null>(null);
   const transport = useCallback((): PositionsTransport => {
     if (!transportRef.current) {
+      // A queued run on the old transport must see its own cancelled signal.
+      const controller = activation.current;
       transportRef.current = createPositionsTransport({
         enabled: () => settingsRef.current.sync.enabled,
-        signal: () => activation.current?.signal,
+        signal: () => controller?.signal,
         client: async (signal) => {
           const folder = settingsRef.current.sync;
           debugLog('sync', `run against ${cutAddress(folder.url)}`);

@@ -8,7 +8,7 @@ import { createWebDAVClient, WebDAVError } from '../../src/core/sync/webdav';
 import { createDebugLog, setDebugLogWriter } from '../../src/debug/debug-log';
 import { DEFAULT_SETTINGS, type AppSettings } from '../../src/app/settings';
 import type { Library } from '../../src/app/use-library';
-import { pendingLegacyMerge, useSync, type SyncDeps, type SyncHandle } from '../../src/app/use-sync';
+import { pendingLegacyMerge, useSync, WAIT_MS, type SyncDeps, type SyncHandle } from '../../src/app/use-sync';
 
 /**
  * The two defects the simulator found on 2026-09-21, as the real hook mounted
@@ -96,11 +96,58 @@ describe('a Sync Folder disabled while a run is in flight (#485)', () => {
     await act(async () => { current.sync.poke('launch'); });
     return {
       adopt,
+      sync: current.sync,
       last: () => current.last,
       change: (settings: AppSettings) => act(async () => { tree.update(render(settings)); }),
       close: () => act(async () => { tree.unmount(); }),
     };
   }
+
+  it.each(['stalled body', 'network failure'])('gives the new folder its own requests and Play wait after a %s (#771)', async failure => {
+    const old = Promise.withResolvers<string>();
+    const fresh = Promise.withResolvers<void>();
+    const requests: string[] = [];
+    const settings = settingsWith(true);
+    settings.sync.url += '2';
+    const bytes = serializePositionsFile([position]);
+    let now = 0;
+    const phone = await mount({
+      now: () => now,
+      client: ({ url, username }, password, signal) => createWebDAVClient({ url, username, password }, {
+        signal,
+        fetch: async () => {
+          requests.push(url);
+          if (url !== settings.sync.url) {
+            if (failure === 'network failure') throw new Error('offline');
+            return { status: 200, ok: true, text: () => old.promise } as Response;
+          }
+          await fresh.promise;
+          return new Response(bytes);
+        },
+      }),
+    });
+    try {
+      const previous = settingsWith(true).sync.url;
+      if (failure === 'stalled body') phone.sync.poke('foreground');
+      now += WAIT_MS + 1;
+      await phone.change(settingsWith(false));
+      await phone.change(settings);
+      const answered = vi.fn();
+      await act(async () => { void phone.sync.wait('play').then(answered); });
+      expect(requests).toEqual([previous, settings.sync.url]);
+      expect(answered).not.toHaveBeenCalled();
+      await act(async () => { fresh.resolve(); });
+      expect(answered).toHaveBeenCalledWith(expect.objectContaining({ trigger: 'play', result: 'ok' }));
+      await act(async () => { old.resolve(bytes); });
+      expect(requests).toEqual([previous, settings.sync.url, settings.sync.url]);
+      expect(phone.adopt).toHaveBeenCalledTimes(2);
+      expect(phone.last()?.trigger).toBe('play');
+    } finally {
+      await phone.close();
+      old.resolve(bytes);
+      fresh.resolve();
+    }
+  });
 
   it.each(['unchanged', 'off', 're-enabled', 'other folder', 'late failure'])('discards superseded replies — %s', async action => {
     const { promise, resolve, reject } = Promise.withResolvers<string>();
