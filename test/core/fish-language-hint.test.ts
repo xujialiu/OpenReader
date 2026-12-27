@@ -39,6 +39,18 @@ describe('countWords', () => {
     expect(countWords(text)).toBe(words);
   });
 
+  it.each(['๑๒๓', '໑໒໓', '១២៣', '၁၂၃', '〇', '๒,๕๐๐.๕', '๑๒๓ A B C', '๑ ๒ ๓ ๔ ๕'])(
+    'counts numbers in per-letter scripts as numeric runs: %s (#794)', text => {
+      expect(countWords(text)).toBe(icuWords(text));
+      expect(countWords(text, HINT_WORDS)).toBe(Math.min(HINT_WORDS, icuWords(text)));
+    },
+  );
+
+  it('still counts every letter beside a number (#794)', () => {
+    expect(countWords('第１２章')).toBe(3);
+    expect(countWords('ก๑๒ข')).toBe(3);
+  });
+
   it.each(['가나', '한국어', '한글', '가나다라'])('counts the same syllables in both spellings of %s (#614)', text => {
     const decomposed = text.normalize('NFD');
     expect(countWords(decomposed)).toBe(text.length);

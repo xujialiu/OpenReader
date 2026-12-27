@@ -89,7 +89,8 @@ export function countWords(text: string, limit = Number.POSITIVE_INFINITY): numb
   let inWord = false;
   for (let i = 0; i < chars.length; i++) {
     const ch = chars[i];
-    if (PER_LETTER.test(ch)) {
+    // Thai digits and other script-specific numbers still form numeric runs (#794).
+    if (PER_LETTER.test(ch) && !/\p{N}/u.test(ch)) {
       inWord = false;
       if (LETTER.test(ch) && ++words >= limit) return words;
       continue;
