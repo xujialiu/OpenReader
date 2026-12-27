@@ -41,7 +41,7 @@ vi.mock('../../modules/open-reader-offline', () => ({
 let shell: Shell;
 let detail: 'provider' | 'sync' | undefined;
 const writeCredential = vi.hoisted(() => vi.fn(async () => ({ outcome: 'done' })));
-const credentials = vi.hoisted(() => ({ read: async () => ({ outcome: 'found', secret: 'synthetic' }) }));
+const credentials = vi.hoisted(() => ({ read: vi.fn(async () => ({ outcome: 'found', secret: 'synthetic' })) }));
 vi.mock('../../src/app/routes', () => ({
   useShell: () => shell,
   ShellContext: { Provider: ({ value }: { value: Shell }) => {
@@ -116,6 +116,7 @@ async function launch() {
 }
 beforeEach(() => {
   detail = undefined;
+  credentials.read.mockClear();
   writeCredential.mockClear();
   alert.mockClear();
   disk.unreadable = true;
@@ -178,6 +179,39 @@ it.each(['read refused', 'invalid JSON', 'lost read access', 'directory listing 
   if (fault === 'invalid JSON') writeSettings(saved);
   await act(async () => shell.setSettings(edit));
   expect(readSettings()).toEqual({ ...saved, theme: 'light' });
+});
+
+it.each([
+  { version: 2, settings: saved },
+  { version: 2, settings: { ...saved, openai: { model: 'tts-1' } } },
+  { version: 1, settings: null },
+  { version: 1, settings: [] },
+  { version: 1 },
+  [],
+])('keeps an unsupported file untouched before upgrade and on edit, case %# (#619)', async value => {
+  disk.unreadable = false;
+  const original = JSON.stringify(value);
+  disk.text = original;
+  await launch();
+  expect(credentials.read).not.toHaveBeenCalled();
+  expect(writeCredential).not.toHaveBeenCalled();
+  expect(disk.text).toBe(original);
+  const edit = (previous: AppSettings) => ({ ...previous, theme: 'light' as const });
+  await act(async () => shell.setSettings(edit));
+  expect(disk.text).toBe(original);
+  expect(alert).toHaveBeenCalledWith('Settings could not be saved', expect.any(String));
+
+  writeSettings(saved);
+  await act(async () => shell.setSettings(edit));
+  expect(readSettings()).toEqual({ ...saved, theme: 'light' });
+});
+
+it('still reads unversioned preferences with Providers disabled (#619)', async () => {
+  disk.unreadable = false;
+  disk.text = JSON.stringify(saved);
+  await launch();
+  expect(shell.settings).toMatchObject({ theme: 'dark', drawerHeight: 80, enabledProviders: [] });
+  expect(alert).not.toHaveBeenCalled();
 });
 
 it('retries recovery after a refused write without publishing or replaying the failed edit', async () => {

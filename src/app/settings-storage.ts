@@ -11,8 +11,9 @@ import { type AppSettings, DEFAULT_SETTINGS, DRAWER_HEIGHTS, isProviderId, LINE_
 import { OPENAI_ADDRESS } from '../core/providers/recording';
 
 const SETTINGS_FILE = 'settings.json';
-const object = (value: unknown): Record<string, unknown> =>
-  value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+const object = (value: unknown): Record<string, unknown> => isRecord(value) ? value : {};
 const string = (value: unknown, fallback: string) => typeof value === 'string' ? value : fallback;
 
 /**
@@ -144,8 +145,14 @@ export class OpenAIUpgradeRequired extends Error {}
 export function readSettingsRecord() {
   const text = readLocalRecord(new File(Paths.document, SETTINGS_FILE));
   if (text === null) return null;
-  const raw = object(JSON.parse(text));
-  const data = object(raw.settings ?? raw);
+  // Reject unsupported files before inspecting upgrade fields. A migration
+  // can change credentials before the first settings edit (#619).
+  const raw: unknown = JSON.parse(text);
+  if (!isRecord(raw) || (raw.version !== undefined && raw.version !== 1)) {
+    throw new Error('Unsupported settings file');
+  }
+  const data = raw.version === undefined && !('settings' in raw) ? raw : raw.settings;
+  if (!isRecord(data)) throw new Error('Invalid settings record');
   const stage = raw.openaiUpgrade;
   if (stage !== undefined && stage !== 'copy' && stage !== 'clear' && stage !== 'cleanup') throw new Error('Unknown settings upgrade');
   const legacy = 'openai' in data || (Array.isArray(data.enabledProviders) && data.enabledProviders.includes('openai-official'));
