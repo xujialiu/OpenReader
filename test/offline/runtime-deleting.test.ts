@@ -291,13 +291,14 @@ it('adds chapters to an unfinished selection and resumes only its work after rel
   expect((await shown()).downloaded).toEqual(['one', 'two']);
 });
 
-it('picks up a chapter added during the final progress read without resuming paused work (#492)', async () => {
+it.each(['added', 'resumed'])('picks up a chapter %s during the final progress read without resuming other work (#492, #603)', async action => {
   await open([
     { id: 'one', texts: ['First.'] }, { id: 'paused', texts: ['Paused.'] }, { id: 'added', texts: ['Added.'] },
   ], async (_repository, catalog) => {
     mock.hold = true;
+    const paused = action === 'resumed' ? ['paused', 'added'] : ['paused'];
     await catalog.saveTasks([{ id: 'active', document: 'book', voice, state: 'queued',
-      chapters: ['one', 'paused'], paused: ['paused'], failed: [], error: null }]);
+      chapters: ['one', ...paused], paused, failed: [], error: null }]);
   });
   await vi.waitFor(() => expect(mock.held.has('First.')).toBe(true));
   const [task] = runtime.downloadTasks('book');
@@ -317,7 +318,8 @@ it('picks up a chapter added during the final progress read without resuming pau
     mock.hold = false;
     answerAll();
     await finalRead.promise;
-    await runtime.startDownload('book', voice, ['added']);
+    if (action === 'resumed') runtime.toggleChapter(task, 'added');
+    else await runtime.startDownload('book', voice, ['added']);
   } finally {
     read.mockRestore();
     release.resolve();
@@ -325,6 +327,7 @@ it('picks up a chapter added during the final progress read without resuming pau
   await vi.waitFor(() => expect(task.state).toBe('paused'));
   expect(mock.asked).toEqual(['First.', 'Added.']);
   expect(task.paused).toEqual(['paused']);
+  expect((await shown()).downloaded).toEqual(['one', 'added']);
 });
 
 it('adding a chapter to an active download retries only selected failures (#408)', async () => {

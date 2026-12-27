@@ -1465,6 +1465,9 @@ export function toggleChapter(task: DownloadTask, chapter: string): void {
   pausing.tapChapter(task, chapter, completeIn(task));
   logDownload(resumes ? 'resumed' : 'paused', task, `ring ${chapter}`);
   if (resumes) {
+    // As with an addition (#492), the pass may be reading final progress
+    // after its window closed. An active window picks up the resume itself.
+    if (task.state === 'downloading' && !task.writing?.length) task.state = 'queued';
     consent.again();
     continueAway();
   }
