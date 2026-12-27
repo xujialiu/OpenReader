@@ -691,3 +691,56 @@ it.each(['handoff', 'expansion', 'swipe first'])('keeps repeated dismissal repor
   expect(sheets()[1].props.isPresented).toBe(true);
   expect(complete).toHaveBeenCalledTimes(2);
 });
+
+it.each(['Highlights', 'Download'])('keeps the %s actions and title inside a narrow header at large text sizes (#865)', async title => {
+  // Local system font reference widths at 17 and 60 points, before padding.
+  // The sheet can be narrower than the window and the same buttons stay mounted.
+  const select = vi.fn();
+  const cancel = vi.fn();
+  const all = { label: 'Deselect all', onPress: select };
+  const d = await drawer(title === 'Highlights'
+    ? { title, leadingAction: all, action: { label: 'Cancel', onPress: cancel } }
+    : { title, onBack: cancel, action: all });
+  const heading = view().root.find(node => String(node.type) === 'Text' && node.props.accessibilityRole === 'header');
+  const actions = view().root.findAll(node => String(node.type) === 'Pressable');
+  const style = (styles: unknown) => Object.assign({}, ...[styles].flat());
+  try {
+    for (const [width, scale] of [[402, 1], [402, 3.53], [375, 3.53], [580, 3.53], [375, 1]]) {
+      screen.fontScale = scale;
+      await d.update();
+      const interior = width - 2 * style(heading.parent!.parent!.props.style).paddingHorizontal;
+      const ends = [];
+      for (const button of actions) {
+        const text = button.findAll(node => String(node.type) === 'Text')[0];
+        const target = style(button.props.style({ pressed: false }));
+        expect(target.height).toBeGreaterThanOrEqual(44);
+        if (!text) { ends.push(target.width); continue; }
+        const label = text.props.children;
+        const natural = label === 'Cancel' ? (scale === 1 ? 52 : 178) : (scale === 1 ? 88 : 292);
+        const end = view().root.find(node => String(node.type) === 'View' && node.props.onLayout &&
+          !node.props.onAccessibilityEscape && node.findAll(child => child === button).length > 0);
+        const limit = style(end.props.style).maxWidth;
+        const ideal = natural + 2 * target.paddingHorizontal + 2 * target.borderWidth;
+        const actual = limit?.endsWith('%') ? Math.min(ideal, interior * parseFloat(limit) / 100) : ideal;
+        ends.push(actual);
+        await act(async () => end.props.onLayout({ nativeEvent: { layout: { width: actual } } }));
+        if (scale === 1) expect(actual).toBe(ideal);
+        if (actual < ideal || (scale > 1 && target.height < 71)) {
+          expect(text.props.adjustsFontSizeToFit).toBe(true);
+          expect(button.props.accessibilityLabel).toBe(label);
+          expect(target.flexShrink).toBe(1);
+        }
+      }
+      expect(ends[0] + ends[1]).toBeLessThan(interior);
+      const clearance = style(heading.parent!.props.style).marginHorizontal;
+      expect(clearance).toBeGreaterThanOrEqual(Math.max(...ends));
+      expect(interior - 2 * clearance).toBeGreaterThanOrEqual(82);
+      if (scale > 1) expect(heading.props.adjustsFontSizeToFit).toBe(true);
+    }
+    await act(async () => { for (const button of actions) button.props.onPress(); });
+    expect(select).toHaveBeenCalledOnce();
+    expect(cancel).toHaveBeenCalledOnce();
+  } finally {
+    screen.fontScale = 1;
+  }
+});

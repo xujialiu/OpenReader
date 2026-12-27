@@ -398,14 +398,15 @@ function DrawerTitle({ title, heading, onBack, backLabel, leadingAction, action,
     <HeaderAction action={action} />
   </View> : null;
   const left = leadingAction
-    ? <View onLayout={(event) => setLeadingWidth(event.nativeEvent.layout.width)}><HeaderAction action={leadingAction} /></View>
+    ? <View style={styles.headerActions} onLayout={(event) => setLeadingWidth(event.nativeEvent.layout.width)}><HeaderAction action={leadingAction} /></View>
     : onBack && <RoundButton icon="previous" label={backLabel ?? `Back from ${title}`} onPress={onBack} drawn={DRAWER.button.back} />;
   const clear = Math.max(right ? actionWidth : 0, leadingAction ? leadingWidth : 0, DRAWER.button.size);
   return (
     <View style={[styles.header, compact && { marginBottom: 0 }]}>
       {/* The title sets the row height, including wrapped accessibility text. */}
       <View style={[styles.titleCentred, { marginHorizontal: clear }]}>
-        {heading ?? <Text style={[styles.title, styles.titleCentredText]} accessibilityRole="header" numberOfLines={fontScale > 1.5 ? 2 : 1}>{title}</Text>}
+        {heading ?? <Text style={[styles.title, styles.titleCentredText]} accessibilityRole="header"
+          adjustsFontSizeToFit={!!action || !!leadingAction} numberOfLines={fontScale > 1.5 ? 2 : 1}>{title}</Text>}
       </View>
       <View pointerEvents="box-none" style={styles.headerEnds}>
         {left || <View />}
@@ -435,12 +436,12 @@ function CapsuleButton({ label, onPress, disabled, prominent }: { label: string;
   const accent = useAccent();
   const inactive = prominent && disabled;
   return (
-    <Pressable accessibilityRole="button" accessibilityState={{ disabled: !!disabled }} disabled={disabled} onPress={onPress}
+    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: !!disabled }} disabled={disabled} onPress={onPress}
       style={({ pressed }) => [styles.button, styles.capsule,
         inactive ? { backgroundColor: colours.inactive, borderColor: colours.inactive } : { backgroundColor: colours.button, borderColor: colours.rim },
         (pressed || (disabled && !prominent)) && styles.dimmed]}>
       <Text style={[prominent ? styles.capsuleTextProminent : styles.capsuleText,
-        { color: inactive ? colours.inactiveText : accent.onMark }]} numberOfLines={1}>{label}</Text>
+        { color: inactive ? colours.inactiveText : accent.onMark }]} adjustsFontSizeToFit numberOfLines={1}>{label}</Text>
     </Pressable>
   );
 }
@@ -684,7 +685,9 @@ const styles = StyleSheet.create({
     marginBottom: DRAWER.header.gap, marginTop: DRAWER.header.top, minHeight: DRAWER.header.height,
     paddingHorizontal: DRAWER.button.side,
   },
-  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  // The 122 pt Deselect all capsule fits at ordinary size even on a
+  // 375 pt sheet. Leave at least 28% for the centred title as text grows.
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 8, maxWidth: '36%' },
   title: { ...TEXT.headline, color: INK.text },
   headerEnds: { ...StyleSheet.absoluteFill, alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: DRAWER.button.side },
   titleCentred: { flex: 1, justifyContent: 'center' },
@@ -712,7 +715,7 @@ const styles = StyleSheet.create({
   scroll: { flexGrow: 0, flexShrink: 1 },
   // As tall as its rows, and no taller than the drawer leaves it, so what is under a short list sits under its last row.
   list: { flexGrow: 0, flexShrink: 1 },
-  capsule: { paddingHorizontal: 16, width: undefined },
+  capsule: { flexShrink: 1, paddingHorizontal: 16, width: undefined },
   capsuleText: { ...TEXT.body },
   capsuleTextProminent: { ...TEXT.headline },
   pressed: { opacity: 0.65 },
