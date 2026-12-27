@@ -72,6 +72,9 @@ export function LibraryScreen({ navigation, route }: ScreenProps<'Library' | 'Fo
   const [adding, setAdding] = useState(false);
   const [actions, setActions] = useState<LibraryEntry | null>(null);
   const [folderActions, setFolderActions] = useState<FolderId | null>(null);
+  // The Drawer can change subject or close while the inventory is loading.
+  const pendingDelete = useRef<symbol | null>(null);
+  useLayoutEffect(() => () => { pendingDelete.current = null; }, [actions, folderActions, adding]);
   const closeActions = useCallback(() => {
     setAdding(false);
     setActions(null);
@@ -141,14 +144,25 @@ export function LibraryScreen({ navigation, route }: ScreenProps<'Library' | 'Fo
     } else if (!now.active) search.start();
   };
   const remove = (entry: LibraryEntry) => {
-    void requestInventory(entry.id).then(() => Alert.alert('Delete this book?',
-      `Local downloaded audio will also be deleted, freeing ${formatBytes(occupied(entry.id))}. The original file is kept.${highlightDeletionNotice([entry.id])}`, [
-        { text: 'Cancel', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => {
-          setActions(null);
-          const complete = library.beginOperation('delete');
-          void removeDocument(entry.id).then(complete).catch(reportDeletion);
-        } },
-      ])).catch(reportDeletion);
+    const request = Symbol();
+    pendingDelete.current = request;
+    const current = () => pendingDelete.current === request && navigation.isFocused() && library.current(entry.id);
+    void requestInventory(entry.id).then(() => {
+      if (!current()) return;
+      Alert.alert('Delete this book?',
+        `Local downloaded audio will also be deleted, freeing ${formatBytes(occupied(entry.id))}. The original file is kept.${highlightDeletionNotice([entry.id])}`, [
+          { text: 'Cancel', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => {
+            if (!current()) return;
+            pendingDelete.current = null;
+            setActions(null);
+            const complete = library.beginOperation('delete');
+            // A single row can be a search result from any Folder. Hold the
+            // same lock as a selection until its asynchronous removal ends.
+            void library.folders.deleteEntries([{ kind: 'document', id: entry.id }], [entry.id],
+              removeDocument, complete, 'results').catch(reportDeletion);
+          } },
+        ]);
+    }).catch(error => { if (current()) reportDeletion(error); });
   };
   const removeFolder = (id: FolderId) => {
     const snapshot = library.folders.getSnapshot().tree;
@@ -308,7 +322,7 @@ export function LibraryScreen({ navigation, route }: ScreenProps<'Library' | 'Fo
           <View style={styles.messageText}><Note attention>{library.note}</Note></View>
           {library.dismissNote ? <HeaderButton icon="close" label="Dismiss Library message" onPress={library.dismissNote} /> : null}
         </View> : null}
-        {busy && !selection.working ? <Note>Deleting folder…</Note> : null}
+        {busy && !selection.working ? <Note>Deleting…</Note> : null}
       </View> : undefined}
       ListEmptyComponent={library.loading ? undefined : <View style={styles.empty}>
         <Text style={styles.emptyTitle}>{searching ? 'No documents found' : folder !== null ? 'No documents or folders yet' : 'Library is empty'}</Text>

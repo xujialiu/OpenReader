@@ -1,4 +1,6 @@
 import { readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { strFromU8, unzipSync } from 'fflate';
 import { createElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -170,6 +172,40 @@ it.each([true, false])('reuses the saved entry across repacks after relaunch, st
     expect(await current.library.add(new File(source), { move: false })).toMatchObject({ duplicate: false });
   });
   expect(readLibrary().entries).toHaveLength(2);
+});
+
+describe.each([false, true])('EPUB snapshot with move=%s (#769)', (move) => {
+  const packed = (text: string) => Buffer.from(zip([{ name: 'part.xhtml', data: utf8(text) }])).toString('latin1');
+  const original = packed('Original');
+  const replacement = packed('Replacement');
+
+  it.each(['Keep Both', 'duplicate repair'])('keeps the archive identified before %s', async path => {
+    const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
+    const incoming = new File(move ? 'file:///documents/Inbox/Kept Document.epub' : 'file:///Kept Document.epub');
+    disk.files.set(incoming.uri, original);
+    const { identity } = await identifyFile(incoming);
+    const duplicate = path === 'duplicate repair';
+    if (duplicate) disk.files.set('file:///documents/library.json', serializeLibrary([{ ...entry, id: identity.id }]));
+    disk.identify.mockImplementation(async (file: File) => {
+      const identified = await identifyFile(file);
+      if (duplicate) disk.files.set(incoming.uri, replacement);
+      return identified;
+    });
+    const app = await mount();
+    await act(async () => {
+      const result = await app.library.add(incoming, { move, nameTaken: async () => {
+        disk.files.set(incoming.uri, replacement);
+        return true;
+      } });
+      expect(result).toMatchObject({ duplicate, entry: { id: identity.id, title: duplicate ? entry.title : 'Kept Document 2' } });
+    });
+    const kept = documentFile(identity.id, 'epub');
+    expect((await identifyFile(kept)).identity.id).toBe(identity.id);
+    expect(disk.files.get(kept.uri)).toBe(original);
+    expect(disk.files.get(incoming.uri)).toBe(move ? undefined : replacement);
+    expect(readLibrary().entries.find(one => one.id === identity.id)?.position).toEqual(duplicate ? entry.position : null);
+    expectNoStaging();
+  });
 });
 
 describe.each([false, true])('keepDocument with move=%s (#261)', (move) => {
@@ -463,6 +499,7 @@ describe('files after import cancellation or refusal (#265, #309)', () => {
       });
       expect(open).not.toHaveBeenCalled();
       expect(file.exists).toBe(!move);
+      expectNoStaging();
     }
     expect(readLibrary().entries).toEqual([entry]);
     expect(disk.files.get(documentFile(id, 'epub').uri)).toBe('OLD EPUB');
@@ -491,6 +528,70 @@ it('publishes a repaired duplicate without writing or changing its saved positio
   expect(app.library.entries).not.toBe(before);
   expect(app.library.entries).toEqual(before);
   expect(disk.files.get('file:///documents/library.json')).toBe(original);
+});
+
+it.each(['hidden', 'read refused', 'hidden with peer'])('retries migration after an EPUB was %s (#774)', async fault => {
+  const rule = 'file:///documents/library-id-rule';
+  disk.files.delete(rule);
+  const packed = (text: string) => Buffer.from(zip([{ name: 'part.xhtml', data: utf8(text) }])).toString('latin1');
+  const legacy = documentFile(entry.id, 'epub');
+  disk.files.set(legacy.uri, packed('First'));
+  const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
+  const { identity } = await identifyFile(legacy);
+  if (fault === 'hidden with peer') {
+    disk.files.set(documentFile(newId, 'epub').uri, packed('Peer'));
+    disk.files.set('file:///documents/library.json', serializeLibrary([entry, { ...entry, id: newId, title: 'Peer' }]));
+  }
+  const open = vi.spyOn(File.prototype, 'open');
+  if (fault === 'read refused') {
+    const handle = legacy.open();
+    vi.spyOn(handle, 'readBytesSync').mockImplementation(() => { throw new Error('Read refused'); });
+    open.mockReturnValueOnce(handle);
+  } else disk.inaccessible = legacy.uri;
+  const app = await mount();
+  open.mockRestore();
+  expect(app.library.current(entry.id)).toEqual(entry);
+  expect(disk.files.has(rule)).toBe(false);
+  expect(app.library.note).toContain('could not be read');
+  if (fault === 'hidden with peer') expect(app.library.current(newId)).toBeNull();
+
+  disk.inaccessible = '';
+  const retry = await mount();
+  expect(retry.library.current(identity.id)).toEqual({ ...entry, ...identity });
+  expect(retry.library.current(entry.id)).toBeNull();
+  expect(disk.files.get(rule)).toBe(DOCUMENT_ID_RULE);
+  expectNoStaging();
+});
+
+it.each(['missing', 'different', 'different with write refusal'])('protects both entries when a migration target is %s (#772)', async fault => {
+  const rule = 'file:///documents/library-id-rule';
+  disk.files.delete(rule);
+  const packed = (text: string) => Buffer.from(zip([{ name: 'part.xhtml', data: utf8(text) }])).toString('latin1');
+  const legacy = documentFile(entry.id, 'epub');
+  disk.files.set(legacy.uri, packed('First'));
+  const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
+  const { identity } = await identifyFile(legacy);
+  const target = documentFile(identity.id, 'epub');
+  const other = { ...entry, id: identity.id, title: 'Second', stamp: { ...entry.stamp, at: 5 } };
+  disk.files.set('file:///documents/library.json', serializeLibrary([entry, other]));
+  if (fault !== 'missing') disk.files.set(target.uri, packed('Second'));
+  disk.failLibrary = fault === 'different with write refusal';
+  const before = new Map(disk.files);
+  const app = await mount();
+  expect(disk.files).toEqual(before);
+  expect(app.library.entries).toEqual([other, entry]);
+  expect(app.library.note).toContain('could not be updated');
+  expectNoStaging();
+
+  // Once the destination is verifiably the same Document, the newer Stamp wins.
+  disk.failLibrary = false;
+  disk.files.set(target.uri, packed('First'));
+  const retry = await mount();
+  expect(retry.library.entries).toEqual([other]);
+  expect(readLibrary().entries).toEqual([other]);
+  expect(disk.files.get(rule)).toBe(DOCUMENT_ID_RULE);
+  expect(legacy.exists).toBe(false);
+  expect(disk.files.get(target.uri)).toBe(packed('First'));
 });
 
 it.each(['second EPUB', 'catalogue'])('a refused %s keeps every original readable across an import and a retry (#446)', async (fault) => {
@@ -568,6 +669,129 @@ it.each(['txt', 'md', 'mobi', 'azw', 'azw3'] as const)('keeps the exact %s sourc
   expect(documentFile(id, format).exists).toBe(false);
   expect(documentFile(id, 'epub').exists).toBe(false);
   expect(book.exists).toBe(true);
+});
+
+it.each(['highlights', 'source', 'both', 'catalogue'])('continues independent cleanup after a %s failure (#787)', async fault => {
+  const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
+  disk.identify.mockImplementation(identifyFile);
+  const input = new File('file:///fixture.txt');
+  const bytes = Buffer.from([0xd6, 0xd0, 0xce, 0xc4]).toString('latin1');
+  disk.files.set(input.uri, bytes);
+  const { identity } = await identifyFile(input);
+  const app = await mount();
+  const chooseEncoding = vi.fn(async (choices: { encoding: string }[]) => choices[0].encoding);
+  await act(async () => { await app.library.add(input, { move: false, chooseEncoding }); });
+  expect(chooseEncoding).toHaveBeenCalledOnce();
+  const held = documentFile(identity.id, 'txt');
+  const generated = documentFile(identity.id, 'epub');
+  const highlights = fault === 'highlights' || fault === 'both';
+  const sourceFailure = fault === 'source' || fault === 'both';
+  disk.failLibrary = fault === 'catalogue';
+  if (sourceFailure) disk.refusedCleanup = held.uri;
+  const spy = highlights ? vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementationOnce(() => {
+    throw new Error('Highlights refused');
+  }) : null;
+  try {
+    const message = fault === 'catalogue' ? /Library write refused/ : fault === 'both'
+      ? /Highlights refused.*Cleanup refused/ : highlights ? /Highlights refused/ : /Cleanup refused/;
+    await act(async () => { expect(() => app.library.remove(identity.id)).toThrow(message); });
+  } finally {
+    spy?.mockRestore();
+    disk.refusedCleanup = '';
+    disk.failLibrary = false;
+  }
+  expect(disk.files.get(input.uri)).toBe(bytes);
+  expect(generated.exists).toBe(fault === 'catalogue');
+  expect(held.exists).toBe(sourceFailure || fault === 'catalogue');
+  const again = await mount();
+  expect(!!again.library.current(identity.id)).toBe(fault === 'catalogue');
+  await act(async () => { await again.library.add(input, { move: false, chooseEncoding }); });
+  expect(chooseEncoding).toHaveBeenCalledTimes(fault === 'catalogue' ? 1 : 2);
+});
+
+describe('a reading copy left without a Library entry (#792)', () => {
+  async function orphan() {
+    const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
+    disk.identify.mockImplementation(identifyFile);
+    const input = new File('file:///fixture.txt');
+    const bytes = Buffer.from([0xd6, 0xd0, 0xce, 0xc4]).toString('latin1');
+    disk.files.set(input.uri, bytes);
+    const { identity: { id } } = await identifyFile(input);
+    const original = documentFile(id, 'txt');
+    const epub = documentFile(id, 'epub');
+    const chapter = () => strFromU8(unzipSync(Buffer.from(disk.files.get(epub.uri)!, 'latin1'))['EPUB/part-1.xhtml']);
+    const first = await mount();
+    await act(async () => {
+      await first.library.add(input, { move: false, chooseEncoding: async () => 'Big5' });
+      disk.refusedCleanup = epub.uri;
+      expect(() => first.library.remove(id)).toThrow('Cleanup refused');
+      disk.refusedCleanup = '';
+    });
+    expect(original.exists).toBe(false);
+    expect(chapter()).toContain('<p>笢恅</p>');
+    const app = await mount();
+    expect(app.library.current(id)).toBeNull();
+    return { app, input, bytes, id, original, epub, chapter };
+  }
+
+  it('offers encoding again and installs the newly chosen text while preserving the original', async () => {
+    const { app, input, bytes, id, original, chapter } = await orphan();
+    const chooseEncoding = vi.fn(async () => 'GB18030');
+    await act(async () => {
+      expect(await app.library.add(input, { move: false, chooseEncoding })).toMatchObject({ duplicate: false, entry: { id } });
+    });
+    expect(chooseEncoding).toHaveBeenCalledOnce();
+    expect(chapter()).toContain('<p>中文</p>');
+    expect(disk.files.get(original.uri)).toBe(bytes);
+    expect(disk.files.get(input.uri)).toBe(bytes);
+    expectNoStaging();
+  });
+
+  it.each(['cancel', 'Folder', 'Library'])('keeps the unlisted copy through %s and permits retry', async fault => {
+    const { app, input, bytes, id, original, epub, chapter } = await orphan();
+    const previous = disk.files.get(epub.uri);
+    disk.failFolders = fault === 'Folder';
+    disk.failLibrary = fault === 'Library';
+    await act(async () => {
+      const pending = app.library.add(input, { move: true, chooseEncoding: async () => fault === 'cancel' ? null : 'GB18030' });
+      if (fault === 'cancel') expect(await pending).toBeNull();
+      else await expect(pending).rejects.toThrow(`${fault} write refused`);
+    });
+    expect(app.library.current(id)).toBeNull();
+    expect(readLibrary().entries).toEqual([entry]);
+    expect(original.exists).toBe(false);
+    expect(disk.files.get(input.uri)).toBe(bytes);
+    expect(disk.files.get(epub.uri)).toBe(previous);
+    expectNoStaging();
+    disk.failFolders = disk.failLibrary = false;
+    await act(async () => { await app.library.add(input, { move: true, chooseEncoding: async () => 'GB18030' }); });
+    expect(chapter()).toContain('<p>中文</p>');
+    expect(input.exists).toBe(false);
+    expectNoStaging();
+  });
+
+  it('preserves the decoding and Reading Position of a duplicate registered during the prompt', async () => {
+    const { app, input, id, chapter } = await orphan();
+    await act(async () => {
+      const late = await app.library.add(input, { move: false, chooseEncoding: async () => {
+        const first = await app.library.add(input, { move: false, chooseEncoding: async () => 'GB18030' });
+        expect(first?.duplicate).toBe(false);
+        app.library.reached(id, entry.position!);
+        return 'Big5';
+      } });
+      expect(late).toMatchObject({ duplicate: true, entry: { id, position: { anchor: entry.position!.anchor } } });
+    });
+    const saved = app.library.current(id);
+    const reopened = await mount();
+    const chooseEncoding = vi.fn(async () => 'Big5');
+    await act(async () => {
+      expect(await reopened.library.add(input, { move: false, chooseEncoding })).toEqual({ duplicate: true, entry: saved });
+    });
+    expect(chooseEncoding).not.toHaveBeenCalled();
+    expect(chapter()).toContain('<p>中文</p>');
+    expect(readLibrary().entries.filter(one => one.id === id)).toEqual([saved]);
+    expectNoStaging();
+  });
 });
 
 it('rolls back the original and reading copy together when registration is refused', async () => {

@@ -266,7 +266,7 @@ export function createFolderStore(io: { read(): string | null; write(text: strin
   const emit = () => { for (const listener of listeners) listener(); };
   const writable = () => {
     if (snapshot.problem) throw new Error(snapshot.problem);
-    if (snapshot.busy) throw new Error('Wait for the folder deletion to finish.');
+    if (snapshot.busy) throw new Error('Wait for the deletion to finish.');
   };
   const save = (tree: FolderTree) => {
     io.write(JSON.stringify(tree));

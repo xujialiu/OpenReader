@@ -206,10 +206,9 @@ export function keepFile(added: AddedDocument, source: File, options: KeepOption
   if (!added.sourceBytes) throw new Error('The original file is missing. Add the document again.');
   const readingCopy = added.readingCopy;
   keepDocument(id, format, added.sourceBytes, options, () => {
-    if (documentFile(id, 'epub').exists) {
-      register?.();
-      return;
-    }
+    // A concurrent import may have registered its own decoding while this
+    // one was choosing an encoding. Only duplicates keep that live copy.
+    if (!register && documentFile(id, 'epub').exists) return;
     if (!readingCopy) throw new Error('The reading copy was removed during import. Add the document again.');
     keepDocument(id, 'epub', readingCopy, options, register);
   });

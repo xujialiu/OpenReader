@@ -21,6 +21,15 @@ vi.mock('../../modules/open-reader-offline', () => ({ offlineNative: null }));
 beforeEach(() => { disk.files.clear(); });
 
 describe('display names', () => {
+  it.each(['Rename', 'reimport'])('preserves unrelated file fields on %s (#606)', (action) => {
+    const file = { version: 1, names: { a: 'First', b: 'Second' }, extra: { a: ['kept'] } };
+    disk.files.set('display-names.json', JSON.stringify(file));
+    if (action === 'Rename') saveDisplayName('a', 'New title');
+    else forgetDisplayName('a');
+    const names = action === 'Rename' ? { a: 'New title', b: 'Second' } : { b: 'Second' };
+    expect(JSON.parse(disk.files.get('display-names.json')!)).toEqual({ ...file, names });
+  });
+
   it('keeps unreadable rows through unrelated renames and removals until explicitly repaired (#508)', () => {
     const damaged = { a: 42, b: { title: 'Wrong shape' }, c: ['Book'], d: '   ', e: null };
     disk.files.set('display-names.json', JSON.stringify({ version: 1, names: { ...damaged, f: 'Saved' } }));

@@ -46,7 +46,7 @@ import type { PositionsItem } from '../core/sync/positions-file';
 import { prepareReadingCopy, type EncodingChoice } from './text-import';
 import { identifyFile, indexImportContents, keepFile, keepRepackedFile } from './document';
 import { displayNames, forgetDisplayName, saveDisplayName } from './display-names';
-import { migrateDocumentIds, readLibrary, removeDocumentFile, removePdfCover, thisDevice, withPdfSnapshot, writeLibrary, type KeepOptions, type LoadedLibrary } from './library';
+import { documentFile, migrateDocumentIds, readLibrary, removeDocumentFile, removePdfCover, thisDevice, withImportSnapshot, writeLibrary, type KeepOptions, type LoadedLibrary } from './library';
 import { assertLibraryWritable } from './library-protection';
 import { sourceFormat } from './source-format';
 import { itemsOf, planAdoption, samePlace } from './sync-items';
@@ -253,8 +253,13 @@ export function useLibrary(): Library {
   const register = useCallback(
     async (source: File, options: AddOptions, keepOptions: KeepOptions, destination: FolderId | null): Promise<{ entry: LibraryEntry; duplicate: boolean } | null> => {
       const added = await identifyFile(source);
-      if (added.sourceBytes && !await prepareReadingCopy(added, options.chooseEncoding)) return null;
-      await indexImportContents(entriesRef.current, added, importContents.current);
+      if (added.sourceBytes) {
+        // Only a live Document owns its previous decoding. A failed deletion
+        // can leave an unlisted reading copy at exactly the same path (#792).
+        const listed = entriesRef.current.some(entry => entry.id === added.identity.id);
+        const reuse = listed && documentFile(added.identity.id, 'epub').exists;
+        if (!reuse && !await prepareReadingCopy(added, options.chooseEncoding)) return null;
+      } else await indexImportContents(entriesRef.current, added, importContents.current);
       // If its destination disappeared while the source was read, use root.
       const parentOf = (tree: FolderTree) => destination !== null && !tree.folders.some((folder) => folder.id === destination) ? null : destination;
       /**
@@ -339,8 +344,9 @@ export function useLibrary(): Library {
         operation: 'import',
       }),
     };
-    if (sourceFormat(source.name) === 'pdf') {
-      return withPdfSnapshot(source, keepOptions, place);
+    const format = sourceFormat(source.name, source.type);
+    if (format === 'pdf' || format === 'epub') {
+      return withImportSnapshot(source, keepOptions, place);
     }
     return place(source, keepOptions);
   }, [folders, putReport, register]);
@@ -428,17 +434,20 @@ export function useLibrary(): Library {
   const remove = useCallback((id: DocumentId) => {
     const removed = entriesRef.current.find(entry => entry.id === id);
     commit((was) => was.filter((entry) => entry.id !== id), true);
-    // Once the row is gone, no other cleanup failure may leave its page
-    // behind or let a pending render recreate it.
-    try {
-      if (removed?.format === 'pdf') removePdfCover(id);
-    } finally {
-      clearDocumentHighlights(id);
-      if (removed && removed.format !== 'epub') {
-        const formats = needsReadingCopy(removed.format) ? [removed.format, 'epub'] as const : [removed.format];
-        for (const format of formats) removeDocumentFile(id, format);
-      }
+    // Once the row is gone, no later Delete can reach these files. A failure
+    // in one store must not leave another store's copy behind (#739, #787).
+    const failures: unknown[] = [];
+    const cleanup = (remove: () => void) => {
+      try { remove(); } catch (error) { failures.push(error); }
+    };
+    if (removed?.format === 'pdf') cleanup(() => removePdfCover(id));
+    cleanup(() => clearDocumentHighlights(id));
+    if (removed && removed.format !== 'epub') {
+      cleanup(() => removeDocumentFile(id, removed.format));
+      if (needsReadingCopy(removed.format)) cleanup(() => removeDocumentFile(id, 'epub'));
     }
+    if (failures.length === 1) throw failures[0];
+    if (failures.length) throw new Error(failures.map(describe).join(' '));
   }, [commit]);
   return { folders, folderSnapshot, entries, loading, note, dismissNote, beginOperation, add, heard, rename, assertWritable, remove, reached, report, device, current, positionsItems, adopt, adoptedAt };
 }

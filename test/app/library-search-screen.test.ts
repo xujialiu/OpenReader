@@ -17,7 +17,7 @@ import { LibraryScreen } from '../../src/app/library-screen';
 import type { ScreenProps } from '../../src/app/routes';
 import { ReadingHost, useHeldReading, type ReadingHandle } from '../../src/app/reading-host';
 import { asDocumentId, createLocator, readingPositionAt, type LibraryEntry } from '../../src/core/document';
-import type { FolderTree } from '../../src/core/folders';
+import { createFolderStore, type FolderTree } from '../../src/core/folders';
 
 const shell = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
 const playback = vi.hoisted(() => ({ report: null as null | ((playing: boolean, buffering: boolean) => void) }));
@@ -131,7 +131,8 @@ async function open(at: string | null = 'inner', assertWritable = () => {}) {
     navigate: vi.fn(leave), push: vi.fn(leave),
   };
   const props = { navigation, route: at === null ? { key: 'folder', name: 'Library' } : { key: 'folder', name: 'Folder', params: { id: at } } } as unknown as ScreenProps<'Library' | 'Folder'>;
-  const folders = { getSnapshot: () => ({ tree, busy: false }), visit, moveEntries };
+  const store = createFolderStore({ read: () => JSON.stringify(tree), write() {}, id: () => 'new' });
+  const folders = { ...store, getSnapshot: () => ({ ...store.getSnapshot(), tree }), visit, moveEntries };
   const beginOperation = () => vi.fn();
   const report = vi.fn();
   const populate = () => {
@@ -164,7 +165,7 @@ async function open(at: string | null = 'inner', assertWritable = () => {}) {
   const items = (side: 'left' | 'right') => (options[side === 'left' ? 'unstable_headerLeftItems' : 'unstable_headerRightItems'] as
     (() => NativeItem[]) | undefined)?.() ?? [];
   return {
-    navigation, leave, visit, moveEntries, nodes, drawer, row, field, keys, items,
+    navigation, leave, visit, moveEntries, nodes, drawer, row, field, keys, items, store, report,
     back: () => { top = { key: 'folder', name: props.route.name }; },
     reading: () => reading,
     options: () => options,
@@ -588,6 +589,81 @@ it('shows a PDF as present and forgets its layout on deletion without touching E
     await vi.waitFor(() => expect(files.forgetExtraction).toHaveBeenCalledExactlyOnceWith(id));
     expect(files.remove).toHaveBeenCalledWith(id);
     expect(discardEpubPublication).not.toHaveBeenCalled();
+  } finally { await page.close(); }
+});
+
+it.each(['switch', 'close', 'leave'])('drops a delayed Delete prompt after %s (#778)', async action => {
+  tree = { ...tree, documents: {}, current: null };
+  const page = await open(null);
+  try {
+    let finish!: () => void;
+    vi.mocked(requestInventory).mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+    vi.mocked(Alert.alert).mockClear();
+    await act(async () => page.nodes('DocumentRow')[0].props.onActions());
+    await act(async () => page.nodes('ReaderActions')[0].props.onDelete());
+    if (action === 'leave') await act(async () => page.leave('Settings'));
+    else if (action === 'close') await act(async () => page.nodes('ReaderActions')[0].props.onClose());
+    else {
+      await act(async () => page.nodes('DocumentRow')[1].props.onActions());
+      expect(page.nodes('ReaderActions')[0].props.document).toBe(entries[1].id);
+    }
+    await act(async () => finish());
+    expect(Alert.alert).not.toHaveBeenCalled();
+  } finally { await page.close(); }
+});
+
+it('ignores a superseded confirmation and honours the current Delete once (#778)', async () => {
+  const page = await open(null);
+  try {
+    vi.mocked(requestInventory).mockResolvedValue(undefined);
+    vi.mocked(removeDownloads).mockClear();
+    files.remove.mockClear();
+    await act(async () => page.nodes('DocumentRow')[0].props.onActions());
+    const confirm = async () => {
+      await act(async () => page.nodes('ReaderActions')[0].props.onDelete());
+      return vi.mocked(Alert.alert).mock.lastCall![2]!.find(button => button.text === 'Delete')!.onPress!;
+    };
+    const first = await confirm();
+    const latest = await confirm();
+    await act(async () => first());
+    expect(removeDownloads).not.toHaveBeenCalled();
+    await act(async () => latest());
+    expect(files.remove).toHaveBeenCalledExactlyOnceWith(entries[0].id);
+  } finally { await page.close(); }
+});
+
+it.each(['success', 'failure'])('locks a single search result through Delete and unlocks on %s (#781)', async outcome => {
+  const page = await open(null);
+  try {
+    await page.search();
+    await page.type('三体');
+    const { id } = entries[1];
+    vi.mocked(requestInventory).mockResolvedValue(undefined);
+    files.remove.mockClear();
+    const answer = async (choice: string) => {
+      await act(async () => page.nodes('DocumentRow')[0].props.onActions());
+      await act(async () => page.nodes('ReaderActions')[0].props.onDelete());
+      const buttons = vi.mocked(Alert.alert).mock.lastCall![2]!;
+      await act(async () => buttons.find(button => button.text === choice)!.onPress?.());
+    };
+    await answer('Cancel');
+    expect(page.store.getSnapshot().busy).toBe(false);
+    let finish!: () => void;
+    vi.mocked(removeDownloads).mockImplementationOnce(() => new Promise<void>((resolve, reject) => {
+      finish = () => outcome === 'success' ? resolve() : reject(new Error('Cleanup failed'));
+    }));
+    await answer('Delete');
+    expect(() => page.store.place(id, 'outer')).toThrow();
+    expect(page.store.getSnapshot().busy).toBe(true);
+    await act(async () => finish());
+    expect(page.store.getSnapshot().busy).toBe(false);
+    if (outcome === 'failure') {
+      expect(files.remove).not.toHaveBeenCalled();
+      expect(page.report).toHaveBeenCalledWith('Cleanup failed', 'delete');
+      await answer('Delete');
+    }
+    expect(files.remove).toHaveBeenCalledExactlyOnceWith(id);
+    expect(page.store.getSnapshot().busy).toBe(false);
   } finally { await page.close(); }
 });
 
