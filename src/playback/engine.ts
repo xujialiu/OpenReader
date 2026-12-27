@@ -1009,7 +1009,9 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
       // A known end can be answered synchronously by the Reading. Ask before
       // resuming an empty graph: even a same-turn suspend can leave iOS's
       // Now Playing button showing Pause for audio that never existed (#156).
-      outOfText();
+      // While waiting for a Skip, the completed cursor still names the
+      // sentence we are leaving. Only the new destination can end Play.
+      if (!waiting) outOfText();
       if (!playing) return;
       graph?.resume();
       const front = timeline.front();

@@ -258,6 +258,24 @@ describe('Play before the chosen Contents start arrives (#623)', () => {
 });
 
 describe('completed text survives a Reading reload (#788)', () => {
+  it('waits for Previous after a Voice rebuild at the end', async () => {
+    const book = await open(2);
+    try {
+      const here = blocks(1, ['Final.']);
+      await book.report(here, 1);
+      await book.play();
+      await book.hearAll();
+      await book.press(r => r.skip('previous-sentence'));
+      await book.changeVoice();
+      await book.play();
+      expect(book.status).toMatchObject({ playing: true, buffering: true });
+      expect(world.synthesize).toHaveBeenCalledTimes(1);
+      await book.report([...blocks(0, ['Earlier.']), ...here], 0);
+      expect(book.status).toMatchObject({ playing: true, buffering: false, utterance: 0 });
+      expect(world.synthesize.mock.calls[1]?.[0]).toBe('Earlier.');
+    } finally { await book.close(); }
+  });
+
   it('keeps waiting when a section before the completed sentence reports', async () => {
     const book = await open(3);
     try {
