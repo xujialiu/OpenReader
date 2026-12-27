@@ -103,6 +103,8 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- **Check the Drawer viewport after `ax.py scroll-to`.** On a 402 pt iPhone at `accessibility-extra-large`, scrolling Download returned a stable fold control at y 183 while the half-screen Sheet Grabber was at y 445. The helper checks a fixed screen band from 130 to 800 pt. A row outside the Drawer can still pass that check. Expand the sheet by its grabber, use short drags inside the list, then verify the settled screenshot and row frame between the header and footer before touching the control.
+
 - **A missing CDP reply can follow a successful Word Lookup gate install (#877).** The coordinators now try to restore the gate for that run even after an install error. Check the cleanup receipt before another attempt. A later fetch observer must keep its own wrapper, and an expired or restored gate passes new requests through.
 
 - **Follow the numbered Debug Log files (#874).** After a roll, a complete answer can be in a later file while the first file stays unchanged or has disappeared. Use `kit/probe-answers.py capture` before sending the probe and `collect` with the same source. The collector follows subsequent files and rejects a gap, an incomplete line at the deadline, or an incorrect answer count. The `lookup` command reads Word Lookup events from the same starting position.
