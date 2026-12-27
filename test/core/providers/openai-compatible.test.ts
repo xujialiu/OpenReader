@@ -202,7 +202,7 @@ describe('createOpenAICompatibleProvider', () => {
   // The OpenAI SDK documents base_url="http://localhost:8880/v1"; written
   // that way the provider must not request /v1/v1/audio/speech
   it("accepts a base URL written with the SDK's /v1 suffix", async () => {
-    const fetchImpl = vi.fn(async () => samples(1));
+    const fetchImpl = vi.fn(async () => samples(1, 0));
     await provider(fetchImpl, { baseURL: 'http://localhost:8880/v1/' }).synthesize('Hi', opts);
     expect((fetchImpl as any).mock.calls[0][0]).toBe('http://localhost:8880/v1/audio/speech');
   });
@@ -460,7 +460,7 @@ describe('SynthesisError', () => {
 
 describe('checkSynthesis', () => {
   it('posts a tiny request to the speech endpoint with the configured model', async () => {
-    const fetchImpl = vi.fn(async () => samples(1));
+    const fetchImpl = vi.fn(async () => samples(1, 0));
     await provider(fetchImpl).checkSynthesis!('alloy');
     const [url, init] = (fetchImpl as any).mock.calls[0];
     expect(url).toBe('https://api.openai.com/v1/audio/speech');
@@ -508,7 +508,7 @@ describe('extra headers and keyless servers', () => {
     const fetchImpl = vi.fn(async (url: string) =>
       url.endsWith('/v1/audio/voices')
         ? new Response(JSON.stringify({ voices: ['Emily.wav'] }), { status: 200 })
-        : samples(1),
+        : samples(1, 0),
     );
     const headers = { 'CF-Access-Client-Id': 'id', 'CF-Access-Client-Secret': 'secret' };
     const p = provider(fetchImpl, { headers });
@@ -521,7 +521,7 @@ describe('extra headers and keyless servers', () => {
   });
 
   it('lets a server go without a key when none is required, sending no Authorization at all', async () => {
-    const fetchImpl = vi.fn(async () => samples(1));
+    const fetchImpl = vi.fn(async () => samples(1, 0));
     const p = provider(fetchImpl, { apiKey: '', baseURL: 'http://localhost:8004', keyRequired: false });
     await p.synthesize('Hello', opts);
     expect((fetchImpl as any).mock.calls[0][1].headers).not.toHaveProperty('Authorization');

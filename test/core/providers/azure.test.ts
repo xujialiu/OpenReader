@@ -296,6 +296,16 @@ describe('createAzureProvider', () => {
     await expect(pending).resolves.toBe(result);
   });
 
+  it('sends no frames when the socket opens after cancellation (#773)', async () => {
+    const controller = new AbortController();
+    const pending = provider().synthesize('Hello', { ...opts, signal: controller.signal });
+    const socket = FakeSocket.last;
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ message: 'aborted', retriable: false });
+    expect(socket.closed).toBe(true);
+    expect(socket.sent).toEqual([]);
+  });
+
   it('closes the socket and rejects when the signal aborts mid-turn', async () => {
     const controller = new AbortController();
     const pending = provider().synthesize('Hello', { ...opts, signal: controller.signal });
@@ -502,8 +512,38 @@ describe('listVoices', () => {
     });
   });
 
+  it('reports a lost Voice list transfer separately from invalid JSON (#236)', async () => {
+    const fetch = async () => new Response(new ReadableStream({
+      start(controller) { controller.error(new Error('connection lost during body')); },
+    }));
+    await expect(provider({ fetch }).listVoices()).rejects.toMatchObject({
+      kind: 'network', retriable: true, message: expect.stringContaining('connection lost during body'),
+    });
+  });
+
+  it.each(['before dispatch', 'during fetch', 'on late refusal', 'during body'])('honours cancellation %s (#236)', async stage => {
+    const controller = new AbortController();
+    if (stage === 'before dispatch') controller.abort();
+    const fetch = vi.fn(async () => {
+      if (stage === 'during body') return new Response(new ReadableStream());
+      controller.abort();
+      if (stage === 'during fetch') throw new Error('aborted');
+      return new Response(null, { status: 401 });
+    });
+    const listing = provider({ fetch }).listVoices({ signal: controller.signal });
+    if (stage === 'during body') {
+      await Promise.resolve(); // Headers have arrived, the transport never finishes the body.
+      controller.abort();
+    }
+    const outcome = Promise.race([listing, new Promise(resolve => setImmediate(() => resolve('still waiting')))]);
+    await expect(outcome).rejects.toMatchObject({ retriable: false, message: expect.stringContaining('aborted') });
+    expect(fetch).toHaveBeenCalledTimes(stage === 'before dispatch' ? 0 : 1);
+  });
+
   it('rejects a reply that is not a list of voices', async () => {
-    await expect(provider({ fetch: vi.fn(async () => new Response('nope')) as unknown as typeof fetch }).listVoices()).rejects.toMatchObject({ kind: 'unknown' });
+    await expect(provider({ fetch: async () => new Response('nope') }).listVoices()).rejects.toMatchObject({
+      kind: 'unknown', message: expect.stringContaining('not JSON'),
+    });
     await expect(provider({ fetch: vi.fn(async () => Response.json({})) as unknown as typeof fetch }).listVoices()).rejects.toMatchObject({ kind: 'unknown' });
   });
 });

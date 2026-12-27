@@ -50,16 +50,20 @@ export const KEEP_WARM_MS = 20_000;
 /** The longest a request waits for its warm-up. A dead connection's GET took 7.1–7.2 s to be retried and answered. */
 export const WARM_UP_TIMEOUT_MS = 15_000;
 
+type WarmPurpose = 'warm-up' | 'keep-warm';
+
 export interface WarmConnectionsDeps {
   /** The platform's own `fetch`. */
   fetch: typeof fetch;
+  /** Optionally distinguish the two kinds of root GET in request diagnostics. */
+  warmTransport?(purpose: WarmPurpose): typeof fetch;
   /** Wall-clock milliseconds. */
   now(): number;
 }
 
 export interface WarmConnections {
-  /** `fetch`, with a warm-up in front of a request that is not a GET and follows a quiet spell. */
-  fetch: typeof fetch;
+  /** A custom transport measures only the request after any shared warm-up (#206). */
+  fetch(input: RequestInfo | URL, init?: RequestInit, send?: typeof fetch): Promise<Response>;
   /**
    * A warm-up nobody waits for, when the origin has been quiet for
    * `KEEP_WARM_MS`. Takes the origin or any address on it; does nothing for one
@@ -121,14 +125,14 @@ export function createWarmConnections(deps: WarmConnectionsDeps): WarmConnection
     return at !== undefined && deps.now() - at >= ms;
   };
 
-  function warmUp(origin: string): Promise<void> {
+  function warmUp(origin: string, purpose: WarmPurpose): Promise<void> {
     const running = warming.get(origin);
     if (running) return running;
     const controller = new AbortController();
     // Inside an async function, so a `fetch` that throws rather than rejects is
     // still one failure among others and never the caller's.
     const request = (async () =>
-      deps.fetch(`${origin}/`, { method: 'GET', credentials: 'omit', redirect: 'manual', signal: controller.signal }))();
+      (deps.warmTransport?.(purpose) ?? deps.fetch)(`${origin}/`, { method: 'GET', credentials: 'omit', redirect: 'manual', signal: controller.signal }))();
     request.then(
       () => contact(origin),
       () => contact(origin),
@@ -149,11 +153,11 @@ export function createWarmConnections(deps: WarmConnectionsDeps): WarmConnection
     return flight;
   }
 
-  const warmFetch: typeof fetch = async (input, init) => {
+  const warmFetch: WarmConnections['fetch'] = async (input, init, send = deps.fetch) => {
     const origin = originOf(input);
-    if (origin !== null && methodOf(input, init) !== 'GET' && quiet(origin, QUIET_MS)) await warmUp(origin);
+    if (origin !== null && methodOf(input, init) !== 'GET' && quiet(origin, QUIET_MS)) await warmUp(origin, 'warm-up');
     try {
-      return await deps.fetch(input, init);
+      return await send(input, init);
     } finally {
       if (origin !== null) contact(origin);
     }
@@ -163,7 +167,7 @@ export function createWarmConnections(deps: WarmConnectionsDeps): WarmConnection
     fetch: warmFetch,
     keepWarm(address) {
       const origin = originOf(address);
-      if (origin !== null && quiet(origin, KEEP_WARM_MS)) void warmUp(origin);
+      if (origin !== null && quiet(origin, KEEP_WARM_MS)) void warmUp(origin, 'keep-warm');
     },
   };
 }

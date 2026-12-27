@@ -127,9 +127,9 @@ function pcmMono(bytes: Uint8Array<ArrayBuffer>, contentType: string | null | un
   const format = littleEndian ? 'PCM' : 'L16';
   if (!/^0*[12]$/.test(count)) throw new SynthesisError('decode-failed', `Unsupported ${format} channel count.`);
   const channels = Number(count);
-  if (littleEndian && channels === 1) return bytes;
   const frameBytes = channels * 2;
   if (bytes.length % frameBytes) throw new SynthesisError('decode-failed', `Incomplete ${format} audio frame.`);
+  if (littleEndian && channels === 1) return bytes;
   const source = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const mono = new Uint8Array(bytes.length / channels);
   const output = new DataView(mono.buffer);
@@ -176,5 +176,5 @@ export function readClip(bytes: Uint8Array<ArrayBuffer>, contentType?: string | 
   if (essence.startsWith('audio/')) return encodedClip(bytes, essence);
 
   if (looksLikeMp3Frame(bytes)) return encodedClip(bytes, 'audio/mpeg');
-  return { audio: 'pcm', samples: bytes, sampleRate: PCM_SAMPLE_RATE };
+  return { audio: 'pcm', samples: pcmMono(bytes, null, true), sampleRate: PCM_SAMPLE_RATE };
 }
