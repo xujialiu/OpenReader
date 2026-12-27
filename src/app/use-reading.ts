@@ -481,6 +481,9 @@ export function useReading(
   const loadedSectionsRef = useRef<ReadonlySet<number>>(new Set());
   /** The Utterance being read, outside React state, so the callbacks below are never one render behind. */
   const atRef = useRef<number | null>(null);
+  // A Sleep Timer leaves the cursor on a finished sentence. Keep that
+  // distinction through renumbering and engine replacement (#596).
+  const completedRef = useRef(false);
   /** The section the renderer reported last, for the same reason: `play` reads it at the moment it is pressed. */
   const renderedRef = useRef<RenderedSection | null>(null);
   /**
@@ -785,6 +788,7 @@ export function useReading(
         bridgeRef.current?.clock.onClip(cue, !playIntent.current ? { reveal: false } : asked ? { reveal: true } : { reveal: false, recover: true });
         if (!playIntent.current) bridgeRef.current?.hold();
         atRef.current = cue.utterance;
+        completedRef.current = false;
         restateStop();
         // A paused seek, speed change or refusal also cues the page. The engine
         // pauses before cueing a refusal; only a playing cue establishes a place
@@ -907,6 +911,7 @@ export function useReading(
       // would move the page there, under a note saying the reading stopped here.
       engine?.load(next, 0, { quiet: true });
       atRef.current = null;
+      completedRef.current = false;
       setStatus((was) => ({
         ...was,
         playing: false,
@@ -932,7 +937,7 @@ export function useReading(
     // corrections, which arrive only while the node renders
     // (react-native-audio-api 0.13.5 advances its position dispatcher only while
     // `isPlaying()`), and `play()` cues the front before it corrects.
-    engine?.load(next, at ?? 0, { quiet: !playIntent.current });
+    engine?.load(next, at ?? 0, { quiet: !playIntent.current, completed: completedRef.current });
     // The reload retired the queued audio. Prepare the same choice at the new indices.
     if (engine && !pointed) pendingChoice.current?.prepare();
     if (at === null) return;
@@ -1018,6 +1023,7 @@ export function useReading(
     abandonResume();
     const at = Math.min(list.length - 1, Math.max(0, Math.trunc(utterance)));
     atRef.current = at;
+    completedRef.current = false;
     if (reveal) bridgeRef.current?.show(at);
     else bridgeRef.current?.show(at, { reveal: false });
     // The Utterance, but not the Highlight Level: whether the Clip that is about to
@@ -1727,6 +1733,7 @@ export function useReading(
         if (generation !== engineGeneration.current) return;
         debugLog('reading', `the Sleep Timer paused the reading after utterance ${utterance}`);
         stopRef.current = null;
+        completedRef.current = true;
         // A late section can confirm the stop while the queue is empty.
         // No playable Clip will arrive to retire the waiting note (#271).
         const wait = waitingForText.current;
@@ -1754,7 +1761,7 @@ export function useReading(
     // before load starts read-ahead, even if play() will be skipped (#610).
     if (!playIntent.current) engine.pause();
     if (pendingSkipRef.current) engine.silence();
-    engine.load(loadedRef.current, atRef.current ?? 0);
+    engine.load(loadedRef.current, atRef.current ?? 0, { completed: completedRef.current });
     setStatus((was) => ({ ...was, reportsWordTimings: provider.capabilities.wordTimestamps, note: null }));
     return engine;
   }, [settings, hasKey, clock, report, ranOutOfText, document, sectionOf, stopLineAt, cancelPendingSkip]);

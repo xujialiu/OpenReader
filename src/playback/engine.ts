@@ -173,6 +173,8 @@ export interface LoadOptions {
    * reading's own.
    */
   quiet?: boolean;
+  /** A Sleep Timer finished this sentence. Keep its place, but queue only what follows. */
+  completed?: boolean;
 }
 
 export interface PlaybackEngine {
@@ -944,8 +946,14 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
       // Not the end of a `silence`: only a seek names the sentence it waits for.
       restart(from);
       quiet = options.quiet === true && !playing;
+      if (options.completed) {
+        // The next section might not have reported yet. Keep the last heard
+        // cursor for availableThrough, even at the end of the known text.
+        nextToEnqueue = cursor + 1;
+        pausedAtLine = !playing;
+      }
       if (deps.stopLineAt) setStopLine(deps.stopLineAt(cursor));
-      reusePausedCursor();
+      if (!options.completed) reusePausedCursor();
       pump();
     },
 
