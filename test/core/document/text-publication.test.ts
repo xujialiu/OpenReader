@@ -98,6 +98,62 @@ it('keeps CommonMark structure, readable image alternatives and usable links acr
   ]);
 });
 
+it('resolves canonical Markdown fragments without redirecting distinct exact links (#605)', () => {
+  const source = [
+    '[first](#caf%C3%A9) [second](#café-1) [third](#e\u0301) [fourth](#å) [fifth](#a\u030a) [missing](#cafe)',
+    '# Cafe\u0301', '# Cafe\u0301', '### é', '### Å', '### A\u030a',
+  ].join('\n');
+  const { bodies, nav } = readCopy(source, 'md');
+  const links = Array.from(bodies[0].getElementsByTagName('a'));
+  expect(links.map(link => link.getAttribute('href'))).toEqual([
+    'part-2.xhtml#h-1', 'part-3.xhtml#h-2', 'part-3.xhtml#h-3', 'part-3.xhtml#h-4', 'part-3.xhtml#h-5', null,
+  ]);
+  for (const [index, link] of links.slice(0, -1).entries()) {
+    const [part, anchor] = link.getAttribute('href')!.split('#');
+    const section = nav.sections.findIndex(s => s?.href === part);
+    expect(bodies[section].ownerDocument!.getElementById(anchor)?.textContent).toBe(nav.chapters[index + 1].title);
+  }
+});
+
+it('leaves an ambiguous canonical Markdown fragment unresolved (#605)', () => {
+  const { bodies } = readCopy('[go](#ǻ)\n### å\u0301\n### a\u030a\u0301', 'md');
+  expect(bodies[0].getElementsByTagName('a')[0].hasAttribute('href')).toBe(false);
+});
+
+it.each(['![]()', '[![](cover.jpg)](https://example.org)', '![](https://example.org/cover.jpg)\n\n---'])(
+  'keeps leading decoration %s with the first Markdown heading (#608)', decoration => {
+    const { bodies, nav } = readCopy(decoration + '\n\n# Start\n\n[Next](#end)\n\n## End', 'md');
+    expect(nav.chapters.map(c => [c.title, c.section])).toEqual([['Start', 0], ['End', 1]]);
+    expect(bodies.map(body => body.textContent)).toEqual(['StartNext', 'End']);
+    const next = Array.from(bodies[0].getElementsByTagName('a')).find(a => a.textContent === 'Next');
+    expect(next?.getAttribute('href')).toBe('part-2.xhtml#h-2');
+  });
+
+it.each(['![]()', '---', '[![](cover.jpg)](https://example.org)'])(
+  'keeps decoration %s at a Markdown section boundary out of Contents (#608)', decoration => {
+    const prose = 'x'.repeat(48 * 1024);
+    const source = '[Next](#end)' + prose + '\n\n' + decoration;
+    const { nav, bodies } = readCopy(source + '\n\n# End', 'md');
+    expect(nav.chapters.map(c => [c.title, c.section])).toEqual([[title, 0], ['End', 1]]);
+    expect(bodies.map(b => b.textContent)).toEqual(['Next' + prose, 'End']);
+    expect(bodies[0].getElementsByTagName('a')[0].getAttribute('href')).toBe('part-2.xhtml#h-1');
+  });
+
+it('keeps a trailing Markdown rule without creating a blank continuation (#608)', () => {
+  const prose = 'x'.repeat(48 * 1024);
+  const { nav, bodies } = readCopy(prose + '\n\n---', 'md');
+  expect(nav.sections).toHaveLength(1);
+  expect(nav.chapters.map(c => c.title)).toEqual([title]);
+  expect(bodies[0].getElementsByTagName('hr')).toHaveLength(1);
+  expect(readCopy(prose + '\n\n![Map](cover.jpg)', 'md').bodies.map(b => b.textContent)).toEqual([prose, 'Map']);
+});
+
+it('keeps an image alternative as a readable Markdown preface (#608)', () => {
+  const { bodies, nav } = readCopy('![Map](cover.jpg)\n# Start', 'md');
+  expect(nav.chapters.map(c => [c.title, c.section])).toEqual([[title, 0], ['Start', 1]]);
+  expect(bodies[0].textContent).toBe('Map');
+});
+
 it('admits no active markup or resource references from the manuscript or its metadata', () => {
   const source = ['# &amp; &#xFFFF;', '', '<script src="https://cdn.invalid/x"></script>', '',
     '<iframe src="file:///etc/test"></iframe>', '', '![map](file:///local) ![web](https://cdn.invalid/pic)',
