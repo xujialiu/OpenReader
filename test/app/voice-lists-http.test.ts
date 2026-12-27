@@ -3,8 +3,12 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import { createOpenAICompatibleProvider } from '../../src/core/providers/openai-compatible';
 import { COMPATIBLE_DEFAULT_VOICES } from '../../src/core/providers/compatible';
+import { FISH_API } from '../../src/core/providers/fish';
+import { loadOpenRouterModels, openRouterVoiceId } from '../../src/core/providers/openrouter';
+import { API, model, MODELS, PRICES } from '../core/providers/openrouter-fixture';
+import { testProviderConnection } from '../../src/app/provider-connection';
 import { useProviderConnection } from '../../src/app/use-provider-connection';
-import { DEFAULT_SETTINGS, type AppSettings } from '../../src/app/settings';
+import { DEFAULT_SETTINGS, providerDeps, type AppSettings } from '../../src/app/settings';
 import { useVoiceLists, voiceLists, type VoiceLists } from '../../src/app/use-voices';
 
 // Doubled: the disk, the Keychain and the network. Everything else is the app's own.
@@ -17,7 +21,7 @@ vi.mock('expo-file-system', () => ({ Paths: { document: 'test' }, File: class {
   writeSync(value: string) { disk.set(this.name, value); }
 } }));
 const keys = vi.hoisted(() => ({
-  readProviderKey: vi.fn(async () => ({ outcome: 'absent' })),
+  readProviderKey: vi.fn(async (): Promise<{ outcome: string; secret?: string }> => ({ outcome: 'absent' })),
   readGatewayHeaders: vi.fn(async (): Promise<{ outcome: string; secret?: string }> => ({ outcome: 'absent' })),
 }));
 vi.mock('../../src/keys/store', () => keys);
@@ -29,6 +33,33 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const answering = (reply: () => Response): typeof fetch => (async () => reply()) as unknown as typeof fetch;
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+it('sends the OpenRouter key only for validation and lists a manual Fish Voice anonymously (#899)', async () => {
+  const id = 'a'.repeat(32), variant = 'fish-audio/s2-pro:free';
+  const calls: { url: string; method?: string; authorization: string | null }[] = [];
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    calls.push({ url, method: init?.method, authorization: new Headers(init?.headers).get('Authorization') });
+    if (url === API + '/key') return Response.json({ data: {} });
+    if (url === MODELS) return Response.json({ data: [model(variant, [])] });
+    if (url === PRICES) return Response.json({ data: [] });
+    if (url === FISH_API + '/model/' + id) return Response.json({ _id: id, title: 'Manual', languages: ['en'], type: 'tts', state: 'trained' });
+    throw new Error('Unexpected request');
+  };
+  keys.readProviderKey.mockClear().mockResolvedValueOnce({ outcome: 'found', secret: 'fixture' });
+  await expect(testProviderConnection(DEFAULT_SETTINGS, 'openrouter')).resolves.toEqual([]);
+  expect(calls).toEqual([{ url: API + '/key', method: 'GET', authorization: 'Bearer fixture' }]);
+  expect(await loadOpenRouterModels(providerDeps.fetch)).toMatchObject([{ id: variant }]);
+  const selected: AppSettings = { ...DEFAULT_SETTINGS, enabledProviders: ['openrouter'], openrouter: {
+    model: variant, activeModel: '', sources: { [variant]: {
+      includeOfficial: false, includeManual: true, voices: 'https://fish.audio/m/' + id,
+    } },
+  } };
+  expect(await voiceLists.load(selected, 'openrouter')).toEqual([{ id: openRouterVoiceId(variant, id), label: 'Manual', locale: 'en' }]);
+  expect(keys.readProviderKey).toHaveBeenCalledExactlyOnceWith('openrouter');
+  expect(calls.slice(1).map(call => call.url).sort()).toEqual([MODELS, PRICES, FISH_API + '/model/' + id].sort());
+  expect(calls.slice(1).every(call => !call.authorization && call.method !== 'POST')).toBe(true);
+});
 
 describe('the provider: a gateway error is not "this server publishes no voices"', () => {
   const make = (status: number) =>

@@ -25,6 +25,7 @@
  * language and region.
  */
 
+import { fishVoiceIds } from '../core/providers/fish';
 import type { ProviderId, VoiceInfo } from '../core/providers/types';
 import { withTimeout } from '../core/timeout';
 
@@ -40,7 +41,7 @@ export function voiceSourceNote(settings: AppSettings, provider: ProviderId, mod
     ? openRouterSources({ ...settings.openrouter, model }) : null;
   if (!source || source.includeOfficial) return null;
   if (!source.includeManual) return 'Turn on a Voice source in Settings.';
-  return source.voices.trim() ? null : 'Add a Voice ID or link in Settings.';
+  return fishVoiceIds(source.voices).length ? null : 'Add a Voice ID or link in Settings.';
 }
 
 export interface VoiceListDeps {

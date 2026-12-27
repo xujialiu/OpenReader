@@ -143,7 +143,7 @@ it('retries Model and Voice discovery independently without replacing an unavail
 it('uses only the draft Fish Model’s sources and explains an intentionally empty list without fetching', async () => {
   const paid = 'fish-audio/s2-pro', free = paid + ':free';
   const paidSources = { includeOfficial: false, includeManual: false, voices: 'paid' };
-  const freeSources = { includeOfficial: false, includeManual: true, voices: 'free' };
+  const freeSources = { includeOfficial: false, includeManual: true, voices: 'a'.repeat(32) };
   const settings: AppSettings = { ...at(paid), openrouter: {
     model: paid, activeModel: '', sources: { [paid]: paidSources, [free]: freeSources },
   } };
@@ -155,14 +155,14 @@ it('uses only the draft Fish Model’s sources and explains an intentionally emp
   await pick('Model', free);
   expect(list).toHaveBeenCalledExactlyOnceWith({ model: free, apiKey: '', ...freeSources });
   expect(row('Voice').choices).toHaveLength(1);
-  const pasted = 'https://fish.audio/m/abcd';
+  const pasted = 'https://fish.audio/m/' + 'b'.repeat(32);
   await show({ ...settings, openrouter: { ...settings.openrouter, sources: {
     ...settings.openrouter.sources, [free]: { ...freeSources, voices: pasted },
   } } });
   expect(list).toHaveBeenLastCalledWith({ model: free, apiKey: '', ...freeSources, voices: pasted });
   expect(list).toHaveBeenCalledTimes(2);
   await show({ ...settings, openrouter: { ...settings.openrouter, sources: {
-    ...settings.openrouter.sources, [free]: { ...freeSources, voices: '' },
+    ...settings.openrouter.sources, [free]: { ...freeSources, voices: 'partial-id' },
   } } });
   expect(notes()).toEqual(['Add a Voice ID or link in Settings.']);
   expect(rows()).toEqual(['Provider', 'Model']);
