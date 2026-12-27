@@ -122,6 +122,20 @@ it.each([
   expect(doc.getElementById(anchor)?.textContent).toBe(expected);
 });
 
+it.each(['mbp:pagebreak', 'pagebreak'])('keeps a link on a paired %s with the direct text after it (#600)', async tag => {
+  const before = '<p>海 <a filepos="0000000000">N</a></p>';
+  const marker = `<${tag}></${tag}>`;
+  for (const offset of [0, marker.indexOf('</'), marker.length]) {
+    const position = Buffer.byteLength(before) + offset;
+    const source = before.replace('0000000000', String(position).padStart(10, '0')) + marker + 'A<p>B</p>';
+    const files = unzipSync(await generateKindleEpub(plainMobi(source), 'Notes', 'id'));
+    const parse = (path: string) => new DOMParser().parseFromString(strFromU8(files['EPUB/' + path]), 'application/xml');
+    const [part, id] = parse('part-1.xhtml').getElementsByTagName('a')[0].getAttribute('href')!.split('#');
+    expect(part).toBe('part-2.xhtml');
+    expect(parse(part).getElementById(id)?.textContent).toBe('A');
+  }
+});
+
 it.each(['', '<mbp:pagebreak/>'])('keeps a MOBI link to direct body text after %s on the note (#600)', async marker => {
   const before = '<html><body><p>海 <a filepos="0000000000">Read note</a></p>' + marker;
   const html = before.replace('0000000000', String(Buffer.byteLength(before)).padStart(10, '0')) +

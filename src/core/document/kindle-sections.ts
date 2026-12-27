@@ -35,13 +35,20 @@ function fixedLayout() {
 
 function mobiSections(raw: string): KindleSections {
   const starts = [0], ends: number[] = [];
+  const isBreak = (name: string) => name === 'mbp:pagebreak' || name === 'pagebreak';
   // Tokenize the one-character-per-byte view so quoted attributes, comments
   // and script text cannot create page breaks or shift filepos targets.
   const parser = new Parser({
     onopentag(name) {
-      if (name !== 'mbp:pagebreak' && name !== 'pagebreak') return;
+      if (!isBreak(name)) return;
       ends.push(parser.startIndex);
       starts.push(parser.endIndex + 1);
+    },
+    onclosetag(name, implied) {
+      // A paired marker ends after its closing tag. Byte zero of the next
+      // section must address the note itself, including bare text (#600).
+      if (!implied && isBreak(name) && !/[^ \t\r\n]/.test(raw.slice(starts.at(-1), parser.startIndex)))
+        starts[starts.length - 1] = parser.endIndex + 1;
     },
   }, { decodeEntities: false, recognizeSelfClosing: true });
   if (/pagebreak/i.test(raw)) parser.end(raw);
