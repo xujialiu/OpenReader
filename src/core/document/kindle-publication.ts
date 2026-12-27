@@ -146,9 +146,17 @@ function attachTargets(page: ReturnType<typeof sectionDom>, targets: Target[], d
 }
 
 const removed = new Set(['script', 'iframe', 'object', 'embed', 'form', 'base', 'mbp:pagebreak', 'pagebreak', 'guide', 'reference']);
+const omitted = (el: Element) => removed.has(el.name) || el.name.startsWith('mbp:');
+const nonReading = new Set(['head', 'title', 'template', 'noscript', 'style']);
+function hasReadingText(node: Element['children'][number]): boolean {
+  if (node.type === 'text') return /\S/.test(node.data);
+  if (node.type !== 'tag' || omitted(node) || nonReading.has(node.name) || node.attribs.hidden !== undefined) return false;
+  return node.children.some(hasReadingText);
+}
+
 const legacyTags: Record<string, string> = { font: 'span', center: 'div', big: 'span', small: 'small', strike: 's', tt: 'code' };
 async function prepareElement(el: Element, resources: KindleResources, resolve: (key: string) => string | undefined) {
-  if (removed.has(el.name) || el.name.startsWith('mbp:')) { DomUtils.removeElement(el); return; }
+  if (omitted(el)) { DomUtils.removeElement(el); return; }
   if (el.name === 'a') {
     const href = sourceLink(el);
     const resolved = resolve(href);
@@ -181,7 +189,7 @@ export async function generateKindleEpub(bytes: Uint8Array, fallbackTitle: strin
   const source = await kindleSections(book);
   const decode = (binary: string) => book.decode(strToU8(binary, true));
   const pages = source.markup.map(raw => sectionDom(raw, decode));
-  if (!pages.some(page => page.nodes.some(node => DomUtils.textContent(node).trim())))
+  if (!pages.some(page => page.nodes.some(hasReadingText)))
     throw new Error('This Kindle book contains no readable text.');
   if (!book.headers.kf8) resolveMobiFragments(pages);
   const resources = new KindleResources(book, source);

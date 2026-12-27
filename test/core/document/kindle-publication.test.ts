@@ -219,6 +219,23 @@ it('retains an authored MOBI Contents target on an otherwise empty page (#524)',
   expect(nav.chapters).toMatchObject([{ title: 'End', section: 1 }]);
 });
 
+it.each([
+  '<html><body><script>let n=1;</script></body></html>',
+  '<style>p { color: red; }</style>',
+  '<html><head><title>Title</title></head></html>',
+  '<form><p>Submit</p></form>',
+  '<div hidden><p>Hidden</p></div>',
+])('rejects a Kindle Document whose only text is in %s (#817)', async html => {
+  await expect(generateKindleEpub(plainMobi(html), 'Empty', 'id')).rejects.toThrow('no readable text');
+});
+
+it('keeps the whole Kindle spine when only a later section has reading text (#817)', async () => {
+  const source = plainMobi('<script>let n=1;</script><mbp:pagebreak/>Visible.');
+  const bytes = await generateKindleEpub(source, 'Notes', 'id');
+  expect(readDocumentNavigation(bytesAsArchive(bytes)).sections).toHaveLength(2);
+  expect(strFromU8(unzipSync(bytes)['EPUB/part-2.xhtml'])).toContain('<body>Visible.</body>');
+});
+
 it('rejects DRM, fixed layout and unrelated content before producing a reading copy', async () => {
   const bytes = fixture('harbour.azw3');
   const view = new DataView(bytes.buffer);
