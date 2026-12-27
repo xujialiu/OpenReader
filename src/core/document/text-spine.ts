@@ -21,10 +21,10 @@ interface Element {
   ordinal?: number;
 }
 interface Heading { title: string; level: number; href: string; atStart: boolean }
-interface Section { href: string; markup: Markup[]; headings: Heading[] }
+interface Section { href: string; markup: Markup[]; headings: Heading[]; hasReadingText: boolean }
 
 function newSection(number: number): Section {
-  return { href: `part-${number}.xhtml`, markup: [], headings: [] };
+  return { href: `part-${number}.xhtml`, markup: [], headings: [], hasReadingText: false };
 }
 
 // A break after punctuation must also keep any combining marks with it (#495).
@@ -48,7 +48,7 @@ function* chunkEnds(text: string) {
 
 export class TextSpine {
   readonly sections = [newSection(1)];
-  hasReadingText = false;
+  get hasReadingText() { return this.sections.some(section => section.hasReadingText); }
   private section = this.sections[0];
   private stack: Element[] = [];
   private opened = 0;
@@ -69,8 +69,21 @@ export class TextSpine {
     this.size += markup.length;
   }
 
+  private get decorationOnly() {
+    return !this.section.hasReadingText && !this.section.headings.length;
+  }
+
+  // A final rule or empty image after a forced break belongs to the preceding
+  // page. No heading targets or later section paths move when folding this tail.
+  finish() {
+    if (!this.decorationOnly || this.sections.length === 1) return;
+    const tail = this.sections.pop()!;
+    this.section = this.sections.at(-1)!;
+    this.section.markup = this.section.markup.concat(tail.markup);
+  }
+
   private split() {
-    if (!this.size) return;
+    if (!this.size || this.decorationOnly) return;
     while (this.opened) this.section.markup.push(`</${this.stack[--this.opened].tag}>`);
     this.section = newSection(this.sections.length + 1);
     this.sections.push(this.section);
@@ -109,11 +122,12 @@ export class TextSpine {
   }
 
   text(value: string) {
-    if (!this.hasReadingText && /\S/u.test(value)) this.hasReadingText = true;
     let at = 0;
     for (const end of chunkEnds(value)) {
       if (at || this.size >= SECTION_SIZE * 2 || (end < value.length && this.size >= SECTION_SIZE)) this.split();
-      this.append(xml(value.slice(at, end)));
+      const text = value.slice(at, end);
+      this.section.hasReadingText ||= /\S/u.test(text);
+      this.append(xml(text));
       at = end;
     }
   }
@@ -121,8 +135,7 @@ export class TextSpine {
   heading(level: number, label: string, major: boolean) {
     // An empty image alternative or a rule before the first heading is not
     // a preface. Keep the decoration on the heading's page (#608).
-    const leadingDecoration = !this.hasReadingText && !this.section.headings.length;
-    if (major && !leadingDecoration) this.split();
+    if (major) this.split();
     else this.block();
     const base = label.toLowerCase().trim().replace(/[^\p{L}\p{M}\p{N}\s_-]/gu, '').replace(/\s+/g, '-') || 'heading';
     let slug = base;
@@ -133,7 +146,7 @@ export class TextSpine {
     const id = `h-${this.targets.size + 1}`;
     const target = `${this.section.href}#${id}`;
     this.targets.set(slug, target);
-    const atStart = this.size === 0 || leadingDecoration;
+    const atStart = this.decorationOnly;
     this.section.headings.push({ level, title: label || 'Untitled section', atStart, href: atStart ? this.section.href : target });
     this.open(`h${level}`, `<h${level} id="${id}">`, `<h${level}>`);
   }

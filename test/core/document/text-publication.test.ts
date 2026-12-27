@@ -129,6 +129,25 @@ it.each(['![]()', '[![](cover.jpg)](https://example.org)', '![](https://example.
     expect(next?.getAttribute('href')).toBe('part-2.xhtml#h-2');
   });
 
+it.each(['![]()', '---', '[![](cover.jpg)](https://example.org)'])(
+  'keeps decoration %s at a Markdown section boundary out of Contents (#608)', decoration => {
+    const prose = 'x'.repeat(48 * 1024);
+    const source = '[Next](#end)' + prose + '\n\n' + decoration;
+    const { nav, bodies } = readCopy(source + '\n\n# End', 'md');
+    expect(nav.chapters.map(c => [c.title, c.section])).toEqual([[title, 0], ['End', 1]]);
+    expect(bodies.map(b => b.textContent)).toEqual(['Next' + prose, 'End']);
+    expect(bodies[0].getElementsByTagName('a')[0].getAttribute('href')).toBe('part-2.xhtml#h-1');
+  });
+
+it('keeps a trailing Markdown rule without creating a blank continuation (#608)', () => {
+  const prose = 'x'.repeat(48 * 1024);
+  const { nav, bodies } = readCopy(prose + '\n\n---', 'md');
+  expect(nav.sections).toHaveLength(1);
+  expect(nav.chapters.map(c => c.title)).toEqual([title]);
+  expect(bodies[0].getElementsByTagName('hr')).toHaveLength(1);
+  expect(readCopy(prose + '\n\n![Map](cover.jpg)', 'md').bodies.map(b => b.textContent)).toEqual([prose, 'Map']);
+});
+
 it('keeps an image alternative as a readable Markdown preface (#608)', () => {
   const { bodies, nav } = readCopy('![Map](cover.jpg)\n# Start', 'md');
   expect(nav.chapters.map(c => [c.title, c.section])).toEqual([[title, 0], ['Start', 1]]);
