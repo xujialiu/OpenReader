@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { SynthesisError } from '../../../src/core/providers/errors';
 import { createProvider, type ProviderDeps, type ProviderSettings } from '../../../src/core/providers/factory';
+import { PROVIDER_LABELS, PROVIDER_ORDER } from '../../../src/core/providers/labels';
 import type { ActiveProviderId } from '../../../src/core/providers/types';
 
 /**
@@ -16,6 +17,7 @@ import type { ActiveProviderId } from '../../../src/core/providers/types';
  * module rather than a member of this layer.
  */
 const SETTINGS: ProviderSettings = {
+  openrouter: { apiKey: '', model: '', voices: '', includeOfficial: true, includeManual: false },
   compatible: { baseURL: 'http://localhost:8004', apiKey: '', model: 'tts-1', voices: '', headers: '' },
   azure: { apiKey: '', region: 'eastasia' },
   mimo: { apiKey: '' },
@@ -55,6 +57,22 @@ describe('createProvider', () => {
     expect(p.capabilities.wordTimestamps).toBe(true);
   });
 
+  it('lists OpenRouter separately and sends only its key for a connection check', async () => {
+    expect(PROVIDER_ORDER.map(id => PROVIDER_LABELS[id])).toEqual([
+      'Azure', 'Cloudflare Workers AI', 'Fish Audio', 'Kokoro FastAPI', 'OpenAI Compatible', 'OpenRouter', 'Speechify', 'Xiaomi MiMo',
+    ]);
+    const fetch = vi.fn(async () => Response.json({ data: { label: 'fixture' } }));
+    const config = settings({
+      compatible: { ...SETTINGS.compatible, apiKey: 'compatible-key' },
+      fish: { ...SETTINGS.fish, apiKey: 'fish-key' },
+      openrouter: { ...SETTINGS.openrouter, apiKey: 'router-key' },
+    });
+    await createProvider('openrouter', config, { ...deps, fetch }).checkConnection!();
+    expect(fetch).toHaveBeenCalledExactlyOnceWith('https://openrouter.ai/api/v1/key', expect.objectContaining({
+      method: 'GET', headers: { Authorization: 'Bearer router-key' },
+    }));
+  });
+
   it('builds the Speechify provider', () => {
     const p = createProvider('speechify', SETTINGS, deps);
     expect(p.id).toBe('speechify');
@@ -91,6 +109,7 @@ describe('createProvider', () => {
   it('builds every provider there is, and says of each whether it reports word timings', () => {
     const covered: Record<ActiveProviderId, boolean> = {
       compatible: false,
+      openrouter: true,
       azure: true,
       speechify: true,
       fish: true,

@@ -6,6 +6,7 @@ import { createCloudflareProvider } from './cloudflare';
 import { createMimoProvider } from './mimo';
 import { createFishProvider } from './fish';
 import { getLocalEngine } from './local/registry';
+import { createOpenRouterProvider, type OpenRouterConfig } from './openrouter';
 import { createSpeechifyProvider } from './speechify';
 import type { ProviderId, TTSProvider } from './types';
 
@@ -67,6 +68,7 @@ export type ProviderDeps = {
  */
 export type ProviderSettings = {
   compatible: { baseURL: string; apiKey: string; model: string; voices?: string; headers?: string };
+  openrouter: OpenRouterConfig;
   /** `region` as the owner typed it: `azure.ts` makes it a host name, or refuses it (`azureRegion`). */
   azure: { apiKey: string; region: string };
   /** `atOnce`: a download's Sentences at once (#64); absent, one at a time. `download`: the request is a Download's, behind a Reading's (#75). */
@@ -90,6 +92,9 @@ export function createProvider(id: ProviderId, settings: ProviderSettings, deps:
 
     case 'compatible':
       return createCompatibleProvider({ ...settings.compatible, headers: parseHeaderList(settings.compatible.headers) }, { fetch: deps.fetch });
+
+    case 'openrouter':
+      return createOpenRouterProvider(settings.openrouter, { fetch: deps.fetch });
 
     case 'azure':
       return createAzureProvider(settings.azure, deps);

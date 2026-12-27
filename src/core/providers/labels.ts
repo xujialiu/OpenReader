@@ -7,6 +7,7 @@ const ACTIVE_PROVIDER_LABELS: Readonly<Record<ActiveProviderId, string>> = {
   fish: 'Fish Audio',
   local: 'Kokoro FastAPI',
   compatible: COMPATIBLE_LABEL,
+  openrouter: 'OpenRouter',
   speechify: 'Speechify',
   mimo: 'Xiaomi MiMo',
 };
