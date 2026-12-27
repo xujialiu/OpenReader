@@ -118,6 +118,15 @@ describe('ADR 0013: the provider layer imports nothing from React Native', () =>
 });
 
 describe('the rest of src/core is platform-free as well', () => {
+  it.each([
+    [PROVIDER, '../../../modules/open-reader-offline'],
+    ['src/core/document/probe.ts', '../../../modules/open-reader-window/index'],
+    ['src/core/probe.ts', '../../modules/open-reader-debug-log'],
+    [PROVIDER, '../../../modules/open-reader-now-playing'],
+  ])('rejects a local native import from %s to %s (#868)', async (path, specifier) => {
+    expect(await restrictedImports(path, `import * as native from '${specifier}';\nexport default native;\n`)).toHaveLength(1);
+  });
+
   it('holds the segmenter and sync to the same rule', async () => {
     for (const path of ['src/core/segmenter/sentences.ts', 'src/core/sync/webdav.ts', 'src/core/document/id.ts']) {
       const messages = await restrictedImports(path, `import { Platform } from 'react-native';\nexport default Platform;\n`);
@@ -128,6 +137,13 @@ describe('the rest of src/core is platform-free as well', () => {
 });
 
 describe('the rule is scoped, not global', () => {
+  it('lets the app import its local Expo modules', async () => {
+    expect(await restrictedImports(
+      'src/app/library.ts',
+      "import { offlineNative } from '../../modules/open-reader-offline';\nexport default offlineNative;\n",
+    )).toEqual([]);
+  });
+
   it('lets the playback layer import react-native-audio-api, which is its entire job', async () => {
     const messages = await restrictedImports(
       'src/playback/engine.ts',
