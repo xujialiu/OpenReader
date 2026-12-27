@@ -1,5 +1,27 @@
 import { describe, expect, it } from 'vitest';
 import { normalizeBaseURL, providerAddress } from '../../../src/core/providers/base-url';
+import { createCompatibleProvider } from '../../../src/core/providers/compatible';
+import { kokoroAdapter } from '../../../src/core/providers/local/kokoro';
+
+it.each(['compatible', 'local'])('keeps user information out of %s diagnostics and on the wire (#786)', async id => {
+  const target = 'fixture.invalid:8880/proxy@path';
+  const address = `https://fixture:part@tail@${target}`;
+  const baseURL = address + '/v1?scope=test#fragment';
+  const requests: string[] = [];
+  const fetch: typeof globalThis.fetch = async input => {
+    requests.push(String(input));
+    throw new Error('offline');
+  };
+  const provider = id === 'local'
+    ? kokoroAdapter.create(baseURL, { fetch })
+    : createCompatibleProvider({ baseURL, apiKey: '', model: 'fixture' }, { fetch });
+  const expected = id === 'local' ? 'Cannot reach Kokoro at ' : 'Cannot reach ';
+  await expect(provider.listVoices()).rejects.toThrow(expected + 'https://' + target);
+  await expect(provider.synthesize('Go', { signal: new AbortController().signal, voice: 'af_bella' }))
+    .rejects.toThrow(expected + 'https://' + target);
+  const speech = id === 'local' ? '/dev/captioned_speech' : '/v1/audio/speech';
+  expect(requests).toEqual([address + '/v1/audio/voices?scope=test', address + speech + '?scope=test']);
+});
 
 describe('normalizeBaseURL', () => {
   it('leaves a plain origin alone', () => {

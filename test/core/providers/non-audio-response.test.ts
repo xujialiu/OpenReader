@@ -31,6 +31,10 @@ for (const fixture of providers) describe(fixture.name, () => {
     const result = await speak(() => new Response(new Uint8Array([0, 1, 0, 2]), { headers: type ? { 'Content-Type': type } : {} }));
     expect(result).toMatchObject({ audio: 'pcm', sampleRate: 24000, samples: new Uint8Array([0, 1, 0, 2]) });
   });
+  it.each(['audio/pcm', 'application/octet-stream', null])('rejects a trailing half sample under %s (#595)', async type => {
+    const response = () => new Response(Uint8Array.of(0, 64, 1), { headers: type ? { 'Content-Type': type } : {} });
+    await expect(speak(response)).rejects.toMatchObject({ kind: 'decode-failed', retriable: false });
+  });
   it('keeps one second of stereo PCM at one second in the mono Clip (#487)', async () => {
     const stereo = new Uint8Array(16000 * 4);
     stereo.set([0, 64, 0, 0]);

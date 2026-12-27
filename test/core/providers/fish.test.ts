@@ -548,6 +548,19 @@ describe('listVoices', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 
+  it('allows the next listing to recover after an empty official catalogue (#789)', async () => {
+    const cache = new FishVoiceCache();
+    const fetch = vi.fn().mockResolvedValueOnce(publicPage([]))
+      .mockResolvedValueOnce(publicPage([model(ID_A, 'Recovered')]));
+    const list = () => provider(fetch, { includeOwn: false, includeManual: false }, { cache }).listVoices();
+    await expect(list()).resolves.toEqual([]);
+    expect(fetch).toHaveBeenCalledOnce();
+    const voices = [{ id: `en/${ID_A}`, label: 'Recovered', locale: 'en' }];
+    await expect(Promise.all([list(), list()])).resolves.toEqual([voices, voices]);
+    await expect(list()).resolves.toEqual(voices);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
   it('shares one listing between providers built without a cache of their own', async () => {
     // Why Fish needed nothing added to `ProviderDeps`: the session cache lives
     // in the module, the way `speechify.ts` keeps its serial queue there. The
@@ -740,6 +753,18 @@ describe('listVoices', () => {
       expect(await p.listVoices()).toEqual([{ id: `en/${ID_C}`, label: 'Manual', locale: 'en' }]);
       expect(fetchImpl).toHaveBeenCalledTimes(2);
     });
+  });
+
+  it.each([true, false])('keeps Voices next to a null row (official %s, #796)', async includeOfficial => {
+    const p = provider(async () => page([null, model(ID_A, 'Available')]), { includeOfficial, includeOwn: !includeOfficial });
+    await expect(p.listVoices()).resolves.toContainEqual({ id: `en/${ID_A}`, label: 'Available', locale: 'en' });
+  });
+
+  it('can retry a null individual Voice lookup (#796)', async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json(null)).mockResolvedValueOnce(Response.json(model(ID_C, 'Back')));
+    const p = provider(fetch, { includeOfficial: false, includeOwn: false, voices: ID_C });
+    await expect(p.listVoices()).rejects.toMatchObject({ name: 'SynthesisError', retriable: false });
+    await expect(p.listVoices()).resolves.toEqual([{ id: `en/${ID_C}`, label: 'Back', locale: 'en' }]);
   });
 
   it('reports a malformed model-list reply', async () => {
@@ -1126,6 +1151,45 @@ describe('language hint', () => {
     const fetchImpl = vi.fn(async () => stat());
     await provider(fetchImpl, {}, { cache: knowing({ ...DAX_ENTRY, locale: 'qq' }) }).synthesize('100 exp', DAX);
     expect(call(fetchImpl).body.text).toBe('100 exp');
+  });
+
+  it('starts no metadata lookup for an already cancelled synthesis (#780)', async () => {
+    const fetch = vi.fn(async () => refusal(401, 'late refusal'));
+    const abort = new AbortController();
+    abort.abort();
+    await expect(provider(fetch).synthesize('Go', { ...DAX, signal: abort.signal }))
+      .rejects.toMatchObject({ retriable: false, message: expect.stringContaining('aborted') });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('starts no new lookup after cancellation during the startup listing (#780)', async () => {
+    const listing = deferred<Response>();
+    const fetch = vi.fn(async (url: string) => url.includes('author_id=') ? listing.promise : refusal(401, 'late refusal'));
+    const p = provider(fetch, { includeOwn: false });
+    const listed = p.listVoices();
+    const abort = new AbortController();
+    const spoken = p.synthesize('Go', { ...DAX, signal: abort.signal });
+    abort.abort();
+    listing.resolve(publicPage([]));
+    await expect(spoken).rejects.toMatchObject({ retriable: false, message: expect.stringContaining('aborted') });
+    await expect(listed).resolves.toEqual([]);
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it('releases a cancelled caller while another still needs the same lookup (#780)', async () => {
+    const lookup = deferred<Response>();
+    const fetch = vi.fn(async (url: string) => url.endsWith(`/model/${ID_B}`) ? lookup.promise : stat());
+    const p = provider(fetch);
+    const abort = new AbortController();
+    const first = p.synthesize('Go', { ...DAX, signal: abort.signal });
+    const second = p.synthesize('100 exp', DAX);
+    abort.abort();
+    const outcome = await Promise.race([first.catch(error => error), new Promise(resolve => setImmediate(() => resolve('pending')))]);
+    lookup.resolve(Response.json(model(ID_B, 'Dax American')));
+    await second;
+    expect(outcome).toMatchObject({ retriable: false, message: expect.stringContaining('aborted') });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(call(fetch, 1).body.text).toBe('[Speak in American English] 100 exp');
   });
 
   it('asks the model once for a voice the session has not listed, and remembers the answer', async () => {

@@ -13,11 +13,13 @@ export function normalizeBaseURL(url: string): string {
     .replace(/\/+$/, '');
 }
 
-/** Normalize only the path. Keep the raw query on requests, out of diagnostic labels, and leave fragments off the wire. */
+/** Only requests need the user information and raw query. Fragments never go on the wire. */
 export function providerAddress(url: string) {
   const address = url.trim().split('#', 1)[0];
   const index = address.indexOf('?');
-  const base = normalizeBaseURL(index < 0 ? address : address.slice(0, index));
+  const prefix = normalizeBaseURL(index < 0 ? address : address.slice(0, index));
+  // As in originOf, user information ends at the last @ before the path (#315, #786).
+  const base = prefix.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/]*@/i, '$1');
   const query = index < 0 ? '' : address.slice(index);
-  return { base, endpoint: (path: string) => base + path + query };
+  return { base, endpoint: (path: string) => prefix + path + query };
 }

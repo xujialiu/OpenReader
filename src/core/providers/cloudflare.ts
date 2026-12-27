@@ -48,6 +48,7 @@ export function createCloudflareProvider(
   deps: { fetch: typeof fetch; wait?: (ms: number) => Promise<void> },
 ): TTSProvider {
   async function request(path: string, signal?: AbortSignal, body?: object): Promise<Response> {
+    throwIfAborted(signal, 'Cloudflare Workers AI');
     const token = config.apiToken.trim();
     if (!token) throw new SynthesisError('no-key', 'Cloudflare Workers AI needs an API Token.');
     if (!validCloudflareAccount(config.accountId)) throw new SynthesisError('unknown', 'Cloudflare Workers AI needs a 32-character hexadecimal Account ID.');

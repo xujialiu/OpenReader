@@ -549,16 +549,16 @@ export function createFishProvider(cfg: FishConfig, deps: FishDeps): TTSProvider
    * for stand-ins the Zotero chrome handed it; every `AbortSignal` here is the
    * engine's own (measured, notes/NOTES_2026-09-19.md), so the guard is gone.
    */
-  function forCaller<T>(promise: Promise<T>, signal: AbortSignal | undefined, what: string): Promise<T> {
+  function forCaller<T>(promise: Promise<T>, signal: AbortSignal | undefined, cancelled: () => SynthesisError): Promise<T> {
     if (!signal) return promise;
-    if (signal.aborted) return Promise.reject(abortedError(what));
     return new Promise<T>((resolve, reject) => {
       const onAbort = () => {
         cleanup();
-        reject(abortedError(what));
+        reject(cancelled());
       };
       const cleanup = () => signal.removeEventListener('abort', onAbort);
-      signal.addEventListener('abort', onAbort, { once: true });
+      if (signal.aborted) onAbort();
+      else signal.addEventListener('abort', onAbort, { once: true });
       promise.then(
         (value) => {
           cleanup();
@@ -644,7 +644,11 @@ export function createFishProvider(cfg: FishConfig, deps: FishDeps): TTSProvider
       const { response } = await exchange(path(page), { headers: headers({}, key), ...(signal ? { signal } : {}) }, what, deadline);
       const reply = await readJSON<ModelListReply>(response, what, signal);
       if (!Array.isArray(reply?.items)) throw new SynthesisError('unknown', `${what}: the reply was not a model list`);
-      return { reply, voices: mergeVoices(reply.items.map((item) => read(item as FishModel)).filter((voice): voice is VoiceInfo => voice !== null)) };
+      const voices = reply.items.flatMap(item => {
+        const voice = item && typeof item === 'object' ? read(item as FishModel) : null;
+        return voice ? [voice] : [];
+      });
+      return { reply, voices: mergeVoices(voices) };
     };
     const first = await readPage(1);
     const rest = await Promise.all(Array.from({ length: pagesFor(first.reply, MAX_PAGES) - 1 }, (_, index) => readPage(index + 2)));
@@ -665,7 +669,9 @@ export function createFishProvider(cfg: FishConfig, deps: FishDeps): TTSProvider
     const response = await request(`/model/${id}`, { headers: headers({}, key), ...(signal ? { signal } : {}) }, what);
     if (response.status === 404) return { id: `${MULTILINGUAL}/${id}`, label: `${id} (not found)`, locale: MULTILINGUAL };
     if (!response.ok) throw refusal(response, await responseErrorText(response, what, signal), what);
-    return fishVoice(await readJSON<FishModel>(response, what, signal)) ?? { id: `${MULTILINGUAL}/${id}`, label: id, locale: MULTILINGUAL };
+    const model = await readJSON<FishModel | null>(response, what, signal);
+    if (!model || typeof model !== 'object' || Array.isArray(model)) throw new SynthesisError('unknown', `${what}: the reply was not a voice`);
+    return fishVoice(model) ?? { id: `${MULTILINGUAL}/${id}`, label: id, locale: MULTILINGUAL };
   }
 
   /**
@@ -733,27 +739,30 @@ export function createFishProvider(cfg: FishConfig, deps: FishDeps): TTSProvider
    * request remembered for the session. A lookup that fails fails the utterance
    * rather than sending it, and perhaps saving it, without its hint.
    */
-  async function voiceLocale(decoded: { locale: string; id: string }): Promise<string> {
+  async function voiceLocale(decoded: { locale: string; id: string }, signal?: AbortSignal): Promise<string> {
     if (decoded.id === DEFAULT_VOICE) return MULTILINGUAL;
     if (decoded.locale !== 'en' && decoded.locale !== MULTILINGUAL) return decoded.locale;
     const account = apiKey();
     const id = decoded.id.toLowerCase();
     const known = knownVoice(account, id);
     if (known) return known.locale;
+    // One cancelled synthesis can leave the wait without aborting another caller's listing or lookup.
+    const cancelled = () => new SynthesisError('unknown', 'Fish Audio: request aborted');
     const pending = [cache.official.get(account)?.inFlight, cache.own.get(account)?.inFlight].filter((load) => load !== undefined);
     if (pending.length) {
-      await Promise.allSettled(pending);
+      await forCaller(Promise.allSettled(pending), signal, cancelled);
       const listed = knownVoice(account, id);
       if (listed) return listed.locale;
     }
-    return (await sharedPastedRequest(id, Date.now() + listTimeoutMs)).locale;
+    throwIfAborted(signal, 'Fish Audio');
+    return (await forCaller(sharedPastedRequest(id, Date.now() + listTimeoutMs), signal, cancelled)).locale;
   }
 
   /** The hint for this text on this voice, or the empty string: counted first, so a long sentence never waits on a lookup. */
-  async function languageHint(text: string, decoded: { locale: string; id: string }): Promise<string> {
+  async function languageHint(text: string, decoded: { locale: string; id: string }, signal?: AbortSignal): Promise<string> {
     const words = countWords(text, HINT_WORDS);
     if (words === 0 || words >= HINT_WORDS) return '';
-    return fishLanguageHint(text, await voiceLocale(decoded));
+    return fishLanguageHint(text, await voiceLocale(decoded, signal));
   }
 
   async function speak(text: string, voice: string, signal?: AbortSignal, hinted = true): Promise<SynthesisResult> {
@@ -765,7 +774,7 @@ export function createFishProvider(cfg: FishConfig, deps: FishDeps): TTSProvider
     const what = `Fish Audio ${model()}`;
     // No speed, ever. A language hint goes in front of a short text and is sent
     // only: the words the stream reports are still aligned to `text` alone.
-    const hint = hinted ? await languageHint(text, decoded) : '';
+    const hint = hinted ? await languageHint(text, decoded, signal) : '';
     const body = { text: hint + text, format: FISH_FORMAT, mp3_bitrate: MP3_BITRATE, latency: 'normal', ...(decoded.id === DEFAULT_VOICE ? {} : { reference_id: decoded.id }) };
     const init: RequestInit = { method: 'POST', headers: headers({ 'Content-Type': 'application/json', model: model() }), body: JSON.stringify(body), signal };
     const { response, note } = await exchange('/v1/tts/stream/with-timestamp', init, what);
@@ -797,7 +806,7 @@ export function createFishProvider(cfg: FishConfig, deps: FishDeps): TTSProvider
   /** A shared load's result either way: it already carries the listing bound, so only the caller's own signal is added. */
   async function attemptShared<T>(promise: Promise<T>, signal: AbortSignal | undefined, what: string): Promise<Attempt<T>> {
     try {
-      return { value: await forCaller(promise, signal, what) };
+      return { value: await forCaller(promise, signal, () => abortedError(what)) };
     } catch (error) {
       return { error };
     }
@@ -879,7 +888,11 @@ export function createFishProvider(cfg: FishConfig, deps: FishDeps): TTSProvider
       // Default is a local entry in Your voices, including an account with no
       // models of its own. Disabling that source hides it without changing its id.
       const defaults: VoiceInfo[] = includeOwn ? [{ id: `${MULTILINGUAL}/${DEFAULT_VOICE}`, label: DEFAULT_VOICE_LABEL, locale: MULTILINGUAL }] : [];
-      return mergeVoices(officialList, ownList, pastedList, defaults);
+      const voices = mergeVoices(officialList, ownList, pastedList, defaults);
+      // An empty catalogue is retried on the next open (#554). A slower caller
+      // sharing this snapshot must not evict a newer listing for the account.
+      if (!voices.length && cache.official.get(account)?.value === officialList) cache.official.delete(account);
+      return voices;
     },
 
     /** The cheapest authenticated request there is: one entry of the own-voices list. */
