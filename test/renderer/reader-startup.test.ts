@@ -257,7 +257,11 @@ for (const build of BUILDS) describe(`the installed ${build} Reader startup (#21
     expect(book.spine.get(1)?.index).toBe(1);
   });
 
-  it.each(['', '<item id="gap" media-type="application/xhtml+xml"/>'])('can start Download preparation when the first spine slot has no file (#234): %j', async (manifestItem) => {
+  it.each([
+    '', '<item id="gap" media-type="application/xhtml+xml"/>',
+    ...['bad%.xhtml', 'https://example.org/chapter.xhtml', 'part/', 'part/%2e.', 'sub%2Fchapter.xhtml', '#frag', '  ']
+      .map(href => `<item id="gap" href="${href}" media-type="application/xhtml+xml"/>`),
+  ])('can start Download preparation when the first spine slot has no file (#234): %j', async (manifestItem) => {
     const pack = opf('<itemref idref="gap"/><itemref idref="c1"/>').replace('</manifest>', manifestItem + '</manifest>');
     const result = await open(build, archive({
       'META-INF/container.xml': CONTAINER, 'OEBPS/content.opf': pack, 'OEBPS/ch1.xhtml': CHAPTER,
@@ -265,6 +269,8 @@ for (const build of BUILDS) describe(`the installed ${build} Reader startup (#21
     expect(result.failures).toEqual([]);
     expect(result.posted.find(event => event.type === 'onDisplayError')?.reason).toBeUndefined();
     expect(result.posted.some(event => event.type === 'onReady')).toBe(true);
+    expect(result.book.spine.get()?.index).toBe(1);
+    expect(result.book.spine.get('ch1.xhtml')?.index).toBe(1);
   });
   it.each([
     ['guide.xhtml', true], ['Nav/Guides/guide.xhtml', true], ['Nav/Guides/guide.xhtml', false],

@@ -262,7 +262,7 @@ index 86d814d..40c38c3 100644
    const goPrevious = (0, _react.useCallback)(options => {
      webViewInjectFunctions.injectJavaScript(book, `
 diff --git a/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js b/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js
-index 89aee23..74e0555 100644
+index 89aee23..fb3aeb1 100644
 --- a/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js
 +++ b/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js
 @@ -1077,7 +1077,16 @@ var _default = exports.default = `
@@ -328,7 +328,7 @@ index 89aee23..74e0555 100644
                    t.href &&
                      ((t.url = e(t.href, !0)), (t.canonical = i(t.href))),
 -                  s &&
-+                  s && s.href &&
++                  s && this.hasSpineFile(s.href) &&
                      ((t.href = s.href),
                      (t.url = e(t.href, !0)),
                      (t.canonical = i(t.href)),
@@ -339,7 +339,7 @@ index 89aee23..74e0555 100644
                    "yes" === t.linear
                      ? ((t.prev = function () {
                          let e = t.index;
-@@ -9304,18 +9313,20 @@ var _default = exports.default = `
+@@ -9304,18 +9313,32 @@ var _default = exports.default = `
                    ? (e = this.spineById[t.substring(1)])
                    : "string" == typeof t &&
                      ((t = t.split("#")[0]),
@@ -349,6 +349,18 @@ index 89aee23..74e0555 100644
 +                    e === void 0 && (e = this.spineByHref[encodeURI(t)]));
              return this.spineItems[e] || null;
            }
++          // OpenReader (#234): skip a non-file target before opening it or decoding aliases.
++          hasSpineFile(href) {
++            if (!href) return false;
++            const path = href.split(/[?#]/, 1)[0];
++            if (!path || /^[a-z][a-z0-9+.-]*:/i.test(path) || path.startsWith("//") || /%2f/i.test(path)) return false;
++            try {
++              const name = decodeURIComponent(path).split("/").pop();
++              return !!name && name !== "." && name !== "..";
++            } catch {
++              return false;
++            }
++          }
            append(t) {
              var e = this.spineItems.length;
 +            // OpenReader (#529): the first exact manifest href wins over any alias or repeat.
@@ -365,7 +377,7 @@ index 89aee23..74e0555 100644
                (this.spineById[t.idref] = e),
                e
              );
-@@ -9788,7 +9799,7 @@ var _default = exports.default = `
+@@ -9788,7 +9811,7 @@ var _default = exports.default = `
            return (
              Array.prototype.slice.call(i).forEach(function (t) {
                var i = t.getAttribute("id"),
@@ -374,7 +386,7 @@ index 89aee23..74e0555 100644
                  r = t.getAttribute("media-type") || "",
                  s = t.getAttribute("media-overlay") || "",
                  o = t.getAttribute("properties") || "";
-@@ -9835,7 +9846,7 @@ var _default = exports.default = `
+@@ -9835,7 +9858,7 @@ var _default = exports.default = `
          }
          findNavPath(t) {
            var e = Object(s.qsp)(t, "item", { properties: "nav" });
@@ -383,7 +395,7 @@ index 89aee23..74e0555 100644
          }
          findNcxPath(t, e) {
            var i,
-@@ -9845,7 +9856,7 @@ var _default = exports.default = `
+@@ -9845,7 +9868,7 @@ var _default = exports.default = `
            return (
              n ||
                ((i = e.getAttribute("toc")) && (n = t.querySelector("#" + i))),
@@ -392,7 +404,7 @@ index 89aee23..74e0555 100644
            );
          }
          findCoverPath(t) {
-@@ -9906,6 +9917,14 @@ var _default = exports.default = `
+@@ -9906,6 +9929,14 @@ var _default = exports.default = `
              (this.metadata = void 0);
          }
        };
@@ -407,7 +419,7 @@ index 89aee23..74e0555 100644
        var S = class {
            constructor(t, e = "") {
              (this.toc = []),
-@@ -9972,9 +9991,27 @@ var _default = exports.default = `
+@@ -9972,9 +10003,27 @@ var _default = exports.default = `
              var e = Object(s.querySelectorByType)(t, "nav", "toc"),
                i = [];
              if (!e) return i;
@@ -435,7 +447,7 @@ index 89aee23..74e0555 100644
            parseNavList(t, e) {
              const i = [];
              if (!t) return i;
-@@ -9985,16 +10022,33 @@ var _default = exports.default = `
+@@ -9985,16 +10034,33 @@ var _default = exports.default = `
              }
              return i;
            }
@@ -472,7 +484,7 @@ index 89aee23..74e0555 100644
                h = [],
                l = Object(s.filterChildren)(t, "ol", !0);
              return (
-@@ -10028,22 +10082,27 @@ var _default = exports.default = `
+@@ -10028,22 +10094,27 @@ var _default = exports.default = `
              };
            }
            parseNcx(t) {
@@ -512,7 +524,7 @@ index 89aee23..74e0555 100644
                r = Object(s.qs)(t, "navLabel"),
                o = r.textContent ? r.textContent : "",
                a = t.parentNode;
-@@ -10962,6 +11021,8 @@ var _default = exports.default = `
+@@ -10962,6 +11033,8 @@ var _default = exports.default = `
              t &&
                this.open(t, this.settings.openAs).catch((e) => {
                  var i = new Error("Cannot load book at " + t);
@@ -944,7 +956,7 @@ index 1d2825a..735a0b2 100644
    const goPrevious = useCallback(options => {
      webViewInjectFunctions.injectJavaScript(book, `
 diff --git a/node_modules/@epubjs-react-native/core/lib/module/epubjs.js b/node_modules/@epubjs-react-native/core/lib/module/epubjs.js
-index f6b746d..d94e458 100644
+index f6b746d..7e93a58 100644
 --- a/node_modules/@epubjs-react-native/core/lib/module/epubjs.js
 +++ b/node_modules/@epubjs-react-native/core/lib/module/epubjs.js
 @@ -1071,7 +1071,16 @@ export default `
@@ -1010,7 +1022,7 @@ index f6b746d..d94e458 100644
                    t.href &&
                      ((t.url = e(t.href, !0)), (t.canonical = i(t.href))),
 -                  s &&
-+                  s && s.href &&
++                  s && this.hasSpineFile(s.href) &&
                      ((t.href = s.href),
                      (t.url = e(t.href, !0)),
                      (t.canonical = i(t.href)),
@@ -1021,7 +1033,7 @@ index f6b746d..d94e458 100644
                    "yes" === t.linear
                      ? ((t.prev = function () {
                          let e = t.index;
-@@ -9298,18 +9307,20 @@ export default `
+@@ -9298,18 +9307,32 @@ export default `
                    ? (e = this.spineById[t.substring(1)])
                    : "string" == typeof t &&
                      ((t = t.split("#")[0]),
@@ -1031,6 +1043,18 @@ index f6b746d..d94e458 100644
 +                    e === void 0 && (e = this.spineByHref[encodeURI(t)]));
              return this.spineItems[e] || null;
            }
++          // OpenReader (#234): skip a non-file target before opening it or decoding aliases.
++          hasSpineFile(href) {
++            if (!href) return false;
++            const path = href.split(/[?#]/, 1)[0];
++            if (!path || /^[a-z][a-z0-9+.-]*:/i.test(path) || path.startsWith("//") || /%2f/i.test(path)) return false;
++            try {
++              const name = decodeURIComponent(path).split("/").pop();
++              return !!name && name !== "." && name !== "..";
++            } catch {
++              return false;
++            }
++          }
            append(t) {
              var e = this.spineItems.length;
 +            // OpenReader (#529): the first exact manifest href wins over any alias or repeat.
@@ -1047,7 +1071,7 @@ index f6b746d..d94e458 100644
                (this.spineById[t.idref] = e),
                e
              );
-@@ -9782,7 +9793,7 @@ export default `
+@@ -9782,7 +9805,7 @@ export default `
            return (
              Array.prototype.slice.call(i).forEach(function (t) {
                var i = t.getAttribute("id"),
@@ -1056,7 +1080,7 @@ index f6b746d..d94e458 100644
                  r = t.getAttribute("media-type") || "",
                  s = t.getAttribute("media-overlay") || "",
                  o = t.getAttribute("properties") || "";
-@@ -9829,7 +9840,7 @@ export default `
+@@ -9829,7 +9852,7 @@ export default `
          }
          findNavPath(t) {
            var e = Object(s.qsp)(t, "item", { properties: "nav" });
@@ -1065,7 +1089,7 @@ index f6b746d..d94e458 100644
          }
          findNcxPath(t, e) {
            var i,
-@@ -9839,7 +9850,7 @@ export default `
+@@ -9839,7 +9862,7 @@ export default `
            return (
              n ||
                ((i = e.getAttribute("toc")) && (n = t.querySelector("#" + i))),
@@ -1074,7 +1098,7 @@ index f6b746d..d94e458 100644
            );
          }
          findCoverPath(t) {
-@@ -9900,6 +9911,14 @@ export default `
+@@ -9900,6 +9923,14 @@ export default `
              (this.metadata = void 0);
          }
        };
@@ -1089,7 +1113,7 @@ index f6b746d..d94e458 100644
        var S = class {
            constructor(t, e = "") {
              (this.toc = []),
-@@ -9966,9 +9985,27 @@ export default `
+@@ -9966,9 +9997,27 @@ export default `
              var e = Object(s.querySelectorByType)(t, "nav", "toc"),
                i = [];
              if (!e) return i;
@@ -1117,7 +1141,7 @@ index f6b746d..d94e458 100644
            parseNavList(t, e) {
              const i = [];
              if (!t) return i;
-@@ -9979,16 +10016,33 @@ export default `
+@@ -9979,16 +10028,33 @@ export default `
              }
              return i;
            }
@@ -1154,7 +1178,7 @@ index f6b746d..d94e458 100644
                h = [],
                l = Object(s.filterChildren)(t, "ol", !0);
              return (
-@@ -10022,22 +10076,27 @@ export default `
+@@ -10022,22 +10088,27 @@ export default `
              };
            }
            parseNcx(t) {
@@ -1194,7 +1218,7 @@ index f6b746d..d94e458 100644
                r = Object(s.qs)(t, "navLabel"),
                o = r.textContent ? r.textContent : "",
                a = t.parentNode;
-@@ -10956,6 +11015,8 @@ export default `
+@@ -10956,6 +11027,8 @@ export default `
              t &&
                this.open(t, this.settings.openAs).catch((e) => {
                  var i = new Error("Cannot load book at " + t);
