@@ -98,6 +98,28 @@ it('keeps CommonMark structure, readable image alternatives and usable links acr
   ]);
 });
 
+it('resolves canonical Markdown fragments without redirecting distinct exact links (#605)', () => {
+  const source = [
+    '[first](#caf%C3%A9) [second](#café-1) [third](#e\u0301) [fourth](#å) [fifth](#a\u030a) [missing](#cafe)',
+    '# Cafe\u0301', '# Cafe\u0301', '### é', '### Å', '### A\u030a',
+  ].join('\n');
+  const { bodies, nav } = readCopy(source, 'md');
+  const links = Array.from(bodies[0].getElementsByTagName('a'));
+  expect(links.map(link => link.getAttribute('href'))).toEqual([
+    'part-2.xhtml#h-1', 'part-3.xhtml#h-2', 'part-3.xhtml#h-3', 'part-3.xhtml#h-4', 'part-3.xhtml#h-5', null,
+  ]);
+  for (const [index, link] of links.slice(0, -1).entries()) {
+    const [part, anchor] = link.getAttribute('href')!.split('#');
+    const section = nav.sections.findIndex(s => s?.href === part);
+    expect(bodies[section].ownerDocument!.getElementById(anchor)?.textContent).toBe(nav.chapters[index + 1].title);
+  }
+});
+
+it('leaves an ambiguous canonical Markdown fragment unresolved (#605)', () => {
+  const { bodies } = readCopy('[go](#ǻ)\n### å\u0301\n### a\u030a\u0301', 'md');
+  expect(bodies[0].getElementsByTagName('a')[0].hasAttribute('href')).toBe(false);
+});
+
 it('admits no active markup or resource references from the manuscript or its metadata', () => {
   const source = ['# &amp; &#xFFFF;', '', '<script src="https://cdn.invalid/x"></script>', '',
     '<iframe src="file:///etc/test"></iframe>', '', '![map](file:///local) ![web](https://cdn.invalid/pic)',

@@ -50,6 +50,7 @@ export class TextSpine {
   private opened = 0;
   private size = 0;
   private targets = new Map<string, string>();
+  private canonicalTargets?: Map<string, string | undefined>;
   private suffixes = new Map<string, number>();
 
   // Materialize ancestors only when they actually have content on this page. A continued list,
@@ -130,6 +131,21 @@ export class TextSpine {
     this.open(`h${level}`, `<h${level} id="${id}">`, `<h${level}>`);
   }
 
+  private headingTarget(fragment: string) {
+    const exact = this.targets.get(fragment);
+    if (exact) return exact;
+    // Links resolve after layout. Build the fallback once on the first miss,
+    // keeping an ambiguous spelling unresolved when both forms were authored.
+    if (!this.canonicalTargets) {
+      this.canonicalTargets = new Map();
+      for (const [slug, target] of this.targets) {
+        const key = slug.normalize('NFC');
+        this.canonicalTargets.set(key, this.canonicalTargets.has(key) ? undefined : target);
+      }
+    }
+    return this.canonicalTargets.get(fragment.normalize('NFC'));
+  }
+
   link(destination: string, title: string | null) {
     // Forward fragments can refer to headings in files we have yet to lay out. The body
     // resolves these openings only after every heading has a final spine path.
@@ -138,7 +154,7 @@ export class TextSpine {
       if (destination.startsWith('#')) {
         try {
           const fragment = decodeURIComponent(destination.slice(1));
-          href = fragment ? this.targets.get(fragment) : this.sections[0].href;
+          href = fragment ? this.headingTarget(fragment) : this.sections[0].href;
         } catch { /* A malformed fragment still has readable link text. */ }
       } else if (/^(?:https?:\/\/|mailto:)/i.test(destination)) {
         try { href = new URL(destination).href; } catch { /* Keep the label. */ }
