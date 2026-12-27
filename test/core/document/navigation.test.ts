@@ -1,4 +1,6 @@
 import { expect, it } from 'vitest';
+import { downloadedRows } from '../../../src/app/download-rows';
+import { contentsOf } from '../../../src/core/document/contents';
 import { readDocumentNavigation } from '../../../src/core/document/navigation';
 import { navigationPlan, withPreparedSection, fullyPrepared, descendants } from '../../../src/offline/model';
 import { bytesAsArchive, readZipDirectory } from '../../../src/core/document/zip';
@@ -98,6 +100,24 @@ it('reads EPUB2 NCX navigation in its own directory, including a standard extern
   expect(result.chapters[0]).toMatchObject({ id: 'nav.0', title: 'Chapter One', section: 0, fragment: '' });
   expect(navigationPlan(result).chapters.map((c) => c.id)).toEqual(['nav.0', 'section-1']);
 });
+it.each(['one', 'alias'])('matches the first occurrence when the spine repeats %s (#823)', repeat => {
+  const bytes = zip([
+    { name: 'META-INF/container.xml', data: utf8(container) },
+    { name: 'OPS/package.opf', data: utf8(`<package><manifest>
+      <item id="nav" href="nav.xhtml" properties="nav"/><item id="one" href="a.xhtml"/>
+      <item id="two" href="b.xhtml"/><item id="alias" href="%61.xhtml"/></manifest>
+      <spine><itemref idref="one"/><itemref idref="two"/><itemref idref="${repeat}"/></spine></package>`) },
+    { name: 'OPS/nav.xhtml', data: utf8('<html xmlns:epub="http://www.idpf.org/2007/ops"><nav epub:type="toc"><ol><li><a href="a.xhtml">A</a></li></ol></nav></html>') },
+  ]);
+  const navigation = readDocumentNavigation(bytesAsArchive(bytes));
+  const { chapters } = navigationPlan(navigation);
+  const { rows } = contentsOf([{ id: 'a', href: '/a.xhtml', label: 'A' }], navigation.sections.map(s => s!.href));
+  const checked = (id: string) => downloadedRows(rows, chapters, new Map([[id, { id, count: 1, complete: true }]]));
+  expect(checked('nav.0')).toEqual(new Set([0]));
+  expect(checked('section-2')).toEqual(new Set());
+  expect(chapters.map(c => [c.id, c.section])).toEqual([['nav.0', 0], ['section-1', 1], ['section-2', 2]]);
+});
+
 it('offers a thousands-of-chapters catalogue without inspecting its body files', () => {
   const count = 2200;
   const items = Array.from({ length: count }, (_, i) => `<item id="c${i}" href="c${i}.xhtml"/>`).join('');

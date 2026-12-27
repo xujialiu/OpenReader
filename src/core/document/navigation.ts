@@ -89,7 +89,10 @@ export function readDocumentPackage(archive: ArchiveBytes) {
 export function readDocumentNavigation(archive: ArchiveBytes, publication = readDocumentPackage(archive)): DocumentNavigation {
   const { pack, packPath, manifest, sections, read } = publication;
   const byPath = new Map<string, number>();
-  sections.forEach((section, index) => { if (section) byPath.set(section.path, index); });
+  // Contents uses the first occurrence. Later repeats remain separate spine sections (#823).
+  sections.forEach((section, index) => {
+    if (section && !byPath.has(section.path)) byPath.set(section.path, index);
+  });
   if (sections.length && !byPath.size) throw new Error('A document spine entry has no content file.');
   const chapters: ChapterMetadata[] = [];
   /**
