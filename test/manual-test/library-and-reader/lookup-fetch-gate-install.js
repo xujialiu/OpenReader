@@ -1,5 +1,6 @@
 (() => {
   const runtime = globalThis;
+  if (runtime.__duoAcceptanceLookupTraffic) throw new Error('Restore the existing lookup observer first');
   if (runtime.__hopeGate?.installed) throw new Error('Restore the existing lookup gate before another attempt');
   const original = runtime.fetch;
   const pending = [];
@@ -11,15 +12,21 @@
       return released;
     },
     restore() {
+      if (!gate.installed) return false;
+      gate.installed = false;
+      if (gate.timer != null) clearTimeout(gate.timer);
       // Do not leave a response withheld after diagnostic teardown.
       for (const entry of pending) entry.restore();
-      if (runtime.fetch === intercepted) runtime.fetch = original;
-      gate.installed = false;
-      delete runtime.__hopeGate;
+      const current = runtime.fetch === intercepted;
+      if (current) runtime.fetch = original;
+      if (runtime.__hopeGate === gate) delete runtime.__hopeGate;
+      return current;
     },
   };
   const refresh = () => { gate.waiting = gate.requests.some((request) => request.state === 'held'); };
   function intercepted(input, init) {
+    if (gate.installed && gate.expiresAt != null && Date.now() >= gate.expiresAt) gate.restore();
+    if (!gate.installed) return original(input, init);
     const url = typeof input === 'string' ? input : String(input?.url ?? input);
     // Count every request to this service, including an unintended changed
     // word after reflow. A hardcoded hope-only gate misses both that defect

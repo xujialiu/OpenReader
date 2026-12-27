@@ -144,7 +144,7 @@ describe('DuoAcceptanceLookupTraffic passthrough', () => {
 });
 
 describe('duo-pending-lookup coordinator with a host-only fake CDP peer', () => {
-  for (const scenario of ['complete', 'duplicate', 'missing-native-log', 'failed-retry']) {
+  for (const scenario of ['complete', 'duplicate', 'missing-native-log', 'failed-retry', 'lost-install', 'lost-cleanup']) {
     const duplicateAfterNative = scenario === 'duplicate';
     it(`host scenario ${scenario}: requires action provenance and retains visual review as a gate`, async () => {
       const directory = mkdtempSync(join(tmpdir(), 'duo-pending-host-'));
@@ -177,11 +177,15 @@ describe('duo-pending-lookup coordinator with a host-only fake CDP peer', () => 
             value = { width: windowReads++ ? 951 : 466, height: 678 };
           } else if (expression.includes('runtime.__hopeGate = gate')) {
             installed = true; value = 'installed';
+            if (scenario === 'lost-install') {
+              socket.send(JSON.stringify({ id: message.id, error: { message: 'lost install reply' } }));
+              return;
+            }
           } else if (expression.includes('const released = g.release()')) {
             released = true; request.state = 'released'; request.releasedAt = Date.now();
             value = { ...gate(), released: 1 };
           } else if (expression.includes('g.restore()')) {
-            restored = true; installed = false; value = 'restored';
+            restored = true; installed = false; value = scenario === 'lost-cleanup' ? 'gate absent' : 'restored';
           } else value = gate();
           socket.send(JSON.stringify({ id: message.id, result: { result: { type: typeof value, value } } }));
         });
@@ -204,7 +208,19 @@ describe('duo-pending-lookup coordinator with a host-only fake CDP peer', () => 
         } catch (error) { exit = Number((error as { code: number }).code); }
         const report = JSON.parse(readFileSync(join(output, 'report.json'), 'utf8'));
         expect(restored).toBe(true);
+        if (scenario === 'lost-cleanup') {
+          expect(exit).toBe(1);
+          expect(report.status).toBe('CONTROL_INCOMPLETE');
+          expect(report.cleanupError).toContain('restor');
+          return;
+        }
         expect(report.cleanup).toBe('restored');
+        if (scenario === 'lost-install') {
+          expect(exit).toBe(1);
+          expect(report.status).toBe('CONTROL_INCOMPLETE');
+          expect(report.error).toContain('lost install reply');
+          return;
+        }
         expect(readFileSync(join(output, 'native-result.json'), 'utf8')).toContain('definitionExcerpt');
         if (scenario !== 'complete') {
           expect(exit).toBe(1);

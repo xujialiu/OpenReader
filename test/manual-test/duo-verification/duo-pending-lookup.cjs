@@ -17,7 +17,7 @@ if (!deviceName || !metro || !foldScript || !nativeScript || !output) {
   process.exit(2);
 }
 const kit = path.resolve(__dirname, '../kit');
-const lookup = path.resolve(__dirname, '../library-and-reader');
+const gate = require('../library-and-reader/lookup-gate-run.cjs')();
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const report = { status: 'CONTROL_INCOMPLETE', deviceName, events: [], startedAt: Date.now() };
 const env = { ...process.env, OPENREADER_DEVICE: deviceName, OPENREADER_METRO: metro };
@@ -39,7 +39,16 @@ async function evaluate(file) {
   return JSON.parse(result.stdout).value;
 }
 const state = () => evaluate(path.join(__dirname, 'DuoAcceptanceLookupState.js'));
-const gateState = () => evaluate(path.join(lookup, 'lookup-fetch-gate-state.js'));
+const gateFiles = new Map();
+function evaluateGate(action) {
+  if (!gateFiles.has(action)) {
+    const file = path.join(directory, `gate-${action}.js`);
+    fs.writeFileSync(file, gate(action), { flag: 'wx' });
+    gateFiles.set(action, file);
+  }
+  return evaluate(gateFiles.get(action));
+}
+const gateState = () => evaluateGate('state');
 async function action(script, label, timeout, args = []) {
   report.events.push({ action: label + '-start', at: Date.now() });
   const result = await run('bash', [path.resolve(script), ...args], { env, timeout, maxBuffer: 4 * 1024 * 1024 });
@@ -48,13 +57,13 @@ async function action(script, label, timeout, args = []) {
   return result;
 }
 (async () => {
-  let installed = false;
+  let attempted = false;
   try {
     const initial = await state();
     if (initial.selection || initial.gate || initial.traffic) throw new Error('Close the old lookup and restore all fetch observers first');
     report.beforeWindow = await evaluate(dimensionsFile);
-    await evaluate(path.join(lookup, 'lookup-fetch-gate-install.js'));
-    installed = true;
+    attempted = true;
+    await evaluateGate('install');
     fs.writeFileSync(path.join(directory, 'gate.ready'), JSON.stringify({ readyAt: Date.now(), deviceName }));
     const controlDeadline = Date.now() + 120000; // Cold native press setup, not the request deadline.
     while (Date.now() < controlDeadline) {
@@ -81,7 +90,7 @@ async function action(script, label, timeout, args = []) {
     if (report.afterFold.now - startedAt >= 12000 || report.afterFold.aborted || report.afterFold.count !== 1 || !report.afterFold.waiting) {
       throw new Error('Invalid/late held-response control after actual fold');
     }
-    report.release = await evaluate(path.join(lookup, 'lookup-fetch-gate-release.js'));
+    report.release = await evaluateGate('release');
     if (report.release.released !== 1) throw new Error('The actual response was not released');
     for (;;) {
       const snapshot = await state();
@@ -120,9 +129,15 @@ async function action(script, label, timeout, args = []) {
     if (error.stdout || error.stderr) fs.writeFileSync(path.join(directory, 'failed-action.log'), String(error.stdout || '') + String(error.stderr || ''));
     process.exitCode = 1;
   } finally {
-    if (installed) {
-      try { report.cleanup = await evaluate(path.join(lookup, 'lookup-fetch-gate-restore.js')); }
-      catch (error) { report.cleanupError = error.message; process.exitCode = 1; }
+    if (attempted) {
+      try {
+        report.cleanup = await evaluateGate('restore');
+        if (report.cleanup !== 'restored') throw Error('Lookup gate restoration unconfirmed');
+      } catch (error) {
+        report.status = 'CONTROL_INCOMPLETE';
+        report.cleanupError = error.message;
+        process.exitCode = 1;
+      }
     }
     report.endedAt = Date.now();
     fs.writeFileSync(path.join(directory, 'report.json'), JSON.stringify(report, null, 2));
