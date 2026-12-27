@@ -156,7 +156,10 @@ export function LibraryScreen({ navigation, route }: ScreenProps<'Library' | 'Fo
             pendingDelete.current = null;
             setActions(null);
             const complete = library.beginOperation('delete');
-            void removeDocument(entry.id).then(complete).catch(reportDeletion);
+            // A single row can be a search result from any Folder. Hold the
+            // same lock as a selection until its asynchronous removal ends.
+            void library.folders.deleteEntries([{ kind: 'document', id: entry.id }], [entry.id],
+              removeDocument, complete, 'results').catch(reportDeletion);
           } },
         ]);
     }).catch(error => { if (current()) reportDeletion(error); });
@@ -319,7 +322,7 @@ export function LibraryScreen({ navigation, route }: ScreenProps<'Library' | 'Fo
           <View style={styles.messageText}><Note attention>{library.note}</Note></View>
           {library.dismissNote ? <HeaderButton icon="close" label="Dismiss Library message" onPress={library.dismissNote} /> : null}
         </View> : null}
-        {busy && !selection.working ? <Note>Deleting folder…</Note> : null}
+        {busy && !selection.working ? <Note>Deleting…</Note> : null}
       </View> : undefined}
       ListEmptyComponent={library.loading ? undefined : <View style={styles.empty}>
         <Text style={styles.emptyTitle}>{searching ? 'No documents found' : folder !== null ? 'No documents or folders yet' : 'Library is empty'}</Text>
