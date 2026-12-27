@@ -512,6 +512,9 @@ async function playPdf(cover: Promise<Uint8Array>) {
   await act(async () => { vi.advanceTimersByTime(0); });
   await act(async () => {
     tree!.root.find(node => !!node.props.onPdfEvent).props.onPdfEvent({ nativeEvent: { kind: 'ready', page: 0 } });
+    // The layout builder loads on demand. Wait for its import while the
+    // independent Cover lookup is still pending (#776).
+    await vi.dynamicImportSettled();
   });
   await settle();
   expect(world.player!.enabled).toBe(true);
