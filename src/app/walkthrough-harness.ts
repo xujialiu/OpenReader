@@ -108,7 +108,11 @@ export function useHarnessCommands(
     return () => {
       clearInterval(timer);
       harnessPollers -= 1;
-      if (harnessPollers === 0) lookupGate?.restore('unmounted');
+      if (harnessPollers === 0) {
+        lookupGate?.restore('unmounted');
+        if (fetchHook && globalThis.fetch === fetchHook) globalThis.fetch = realFetch;
+        fetchHook = null;
+      }
     };
   }, [target]);
 }
@@ -161,56 +165,77 @@ function runLookupGateCommand(command: HarnessCommand, seq: number): void {
   writeLookupGateStatus();
 }
 
-/**
- * A `fetch` that refuses for one host from the nth request onwards, with the
- * same `TypeError` iOS raises when the network goes. Installed and removed by
- * command, so a failure can be made to happen at a chosen moment.
- */
 const realFetch = globalThis.fetch;
-export function breakFetch(host: string, from: number): void {
+let fetchHook: typeof fetch | null = null;
+
+/** The kit names a host (possibly with a port), or a domain such as youdao.com
+ * for both www and aidemo. Never match a path, query or partial DNS label. */
+function hostMatcher(host: string): ((url: string) => boolean) | null {
+  if (!host || /[\s/?#@\\]|:$/.test(host)) return null;
+  let domain: string;
+  try { domain = new URL(`https://${host}`).hostname.replace(/\.$/, ''); }
+  catch { return null; }
+  if (!domain) return null;
+  const port = /:(\d+)$/.exec(host)?.[1];
+  return address => {
+    try {
+      const url = new URL(address);
+      const name = url.hostname.replace(/\.$/, '');
+      if (name !== domain && !name.endsWith(`.${domain}`)) return false;
+      const effectivePort = url.port || (url.protocol === 'https:' ? '443' : '80');
+      return port === undefined || Number(port) === Number(effectivePort);
+    } catch { return false; }
+  };
+}
+
+function installFetchHook(
+  host: string, receipt: string,
+  observe: (url: string, input: RequestInfo | URL, init?: RequestInit) => Error | void,
+): void {
   if (!DEBUG_MODE) return;
   if (lookupGate?.snapshot().installed) { hlog('fetch hook refused: lookup gate installed'); return; }
-  let seen = 0;
-  globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
-    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : (input as Request).url;
-    if (url.includes(host)) {
-      seen += 1;
-      if (seen >= from) {
-        hlog(`fetch refused (${seen}) ${cutAddress(url)}`);
-        return Promise.reject(
-          new TypeError(
-            'fetch failed: UnexpectedException: The network connection was lost. (at ExpoModulesCore/Promise.swift:56)',
-          ),
-        );
+  const matches = hostMatcher(host);
+  if (!matches) { hlog('fetch hook refused: invalid host'); return; }
+  const hook: typeof fetch = (input, init) => {
+    // A caller can retain the old wrapper after another command or final unmount.
+    if (fetchHook === hook && globalThis.fetch === hook) {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (matches(url)) {
+        const problem = observe(url, input, init);
+        if (problem) return Promise.reject(problem);
       }
     }
-    return realFetch(input as RequestInfo, init);
-  }) as typeof fetch;
-  hlog(`fetch broken for ${host} from request ${from}`);
+    return realFetch(input, init);
+  };
+  fetchHook = hook;
+  globalThis.fetch = hook;
+  hlog(receipt);
 }
+
+/** Refuse from the nth matching request with the Error Expo fetch reports on connection loss. */
+export function breakFetch(host: string, from: number): void {
+  if (!Number.isSafeInteger(from) || from < 1) { hlog('fetch hook refused: invalid request number'); return; }
+  let seen = 0;
+  installFetchHook(host, `fetch broken for ${host} from request ${from}`, url => {
+    if (++seen < from) return;
+    hlog(`fetch refused (${seen}) ${cutAddress(url)}`);
+    return new Error('fetch failed: UnexpectedException: The network connection was lost. (at ExpoModulesCore/Promise.swift:56)');
+  });
+}
+
 export function unbreakFetch(): void {
   if (!DEBUG_MODE) return;
   lookupGate?.restore('unbreakfetch');
+  fetchHook = null;
   globalThis.fetch = realFetch;
   hlog('fetch restored');
 }
 
-/**
- * A `fetch` that logs every request to one host — its method, its URL and a
- * string body — before passing it on, so a run can read what was actually sent
- * without a proxy: the Speech Text and a Language Hint (#23, #25). Headers are
- * never logged, and they are where a key travels. `unbreakfetch` removes it.
- */
+/** Record the Speech Text and Language Hint (#23, #25) without reading headers or consuming a Request body. */
 export function watchFetch(host: string): void {
-  if (!DEBUG_MODE) return;
-  if (lookupGate?.snapshot().installed) { hlog('fetch hook refused: lookup gate installed'); return; }
-  globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
-    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : (input as Request).url;
-    if (url.includes(host)) {
-      const body = typeof init?.body === 'string' ? ` ${withoutCredentials(init.body).slice(0, 400)}` : '';
-      hlog(`fetch ${init?.method ?? 'GET'} ${cutAddress(url)}${body}`);
-    }
-    return realFetch(input as RequestInfo, init);
-  }) as typeof fetch;
-  hlog(`fetch watched for ${host}`);
+  installFetchHook(host, `fetch watched for ${host}`, (url, input, init) => {
+    const method = init?.method ?? (typeof input === 'object' && 'method' in input ? input.method : 'GET');
+    const body = typeof init?.body === 'string' ? ` ${withoutCredentials(init.body).slice(0, 400)}` : '';
+    hlog(`fetch ${method} ${cutAddress(url)}${body}`);
+  });
 }

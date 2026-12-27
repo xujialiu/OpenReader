@@ -702,3 +702,78 @@ it('keeps credentials out of HX console, file and system output for both fetch c
     }
   } finally { setDebugLogWriter(null); }
 });
+
+it('counts matching hosts and subdomains and simulates an Expo connection loss (#844)', async () => {
+  const original = vi.fn<typeof fetch>(async () => definition());
+  globalThis.fetch = original;
+  await mount();
+  harness.breakFetch('YouDao.com', 2);
+  await fetch('https://www.youdao.com/first');
+  const problem = await fetch('https://aidemo.YOUDAO.com/second').catch(error => error);
+  expect(problem).toBeInstanceOf(Error);
+  expect(problem).not.toBeInstanceOf(TypeError);
+  expect(problem.message).toContain('network connection was lost');
+  expect(original).toHaveBeenCalledTimes(1);
+});
+
+it('matches the selected port and host only, never text elsewhere in a URL (#844)', async () => {
+  const original = vi.fn<typeof fetch>(async () => definition());
+  globalThis.fetch = original;
+  await mount();
+  const unrelated = [
+    'https://somewhere.invalid/fixture.invalid:8915', 'https://other.invalid/?server=fixture.invalid:8915',
+    'https://notfixture.invalid:8915/', 'https://fixture.invalid:8916/',
+    'https://fixture.invalid:8915@other.invalid/', 'https://fixture.invalid.evil.invalid:8915/',
+  ];
+  harness.watchFetch('fixture.invalid:8915');
+  for (const url of unrelated) await fetch(url, { method: 'POST', body: 'unrelated' });
+  const request = new Request('https://fixture.invalid:8915/selected', { method: 'POST' });
+  await fetch(request);
+  await fetch(request, { method: 'PUT' });
+  const watched = vi.mocked(console.log).mock.calls.flat().filter(line => /^HX fetch (GET|POST|PUT) /.test(line));
+  expect(watched).toEqual(['HX fetch POST https://fixture.invalid:8915/selected', 'HX fetch PUT https://fixture.invalid:8915/selected']);
+  harness.breakFetch('fixture.invalid:8915', 1);
+  for (const url of unrelated) await fetch(url);
+  await expect(fetch(request)).rejects.toThrow('network connection was lost');
+});
+
+it('reports an unusable fetch command without replacing the active hook (#844)', async () => {
+  globalThis.fetch = vi.fn<typeof fetch>(async () => definition());
+  await mount();
+  harness.breakFetch('server.invalid', 1);
+  const installed = globalThis.fetch;
+  harness.watchFetch('');
+  harness.breakFetch('server.invalid', NaN);
+  expect(globalThis.fetch).toBe(installed);
+  expect(console.log).toHaveBeenCalledWith(expect.stringContaining('fetch hook refused'));
+  await expect(fetch('https://server.invalid')).rejects.toThrow('network connection was lost');
+});
+
+it('retires references captured before replacement and unbreakfetch (#844)', async () => {
+  const original = vi.fn<typeof fetch>(async () => definition());
+  globalThis.fetch = original;
+  await mount();
+  harness.breakFetch('server.invalid', 1);
+  const broken = globalThis.fetch;
+  harness.watchFetch('server.invalid');
+  const watched = globalThis.fetch;
+  await broken('https://server.invalid');
+  harness.unbreakFetch();
+  await watched('https://server.invalid');
+  expect(original).toHaveBeenCalledTimes(2);
+  expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining('HX fetch GET'));
+});
+
+it.each([false, true])('retires the last request hook on unmount with foreign replacement = %s (#844)', async replacement => {
+  const original = vi.fn<typeof fetch>(async () => definition());
+  globalThis.fetch = original;
+  await mount();
+  harness.breakFetch('server.invalid', 1);
+  const captured = globalThis.fetch;
+  const current = replacement ? vi.fn<typeof fetch>(original) : original;
+  if (replacement) globalThis.fetch = current;
+  await act(async () => { tree!.unmount(); }); tree = undefined;
+  expect(globalThis.fetch).toBe(current);
+  await captured('https://server.invalid');
+  expect(original).toHaveBeenCalledTimes(1);
+});
