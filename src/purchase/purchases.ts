@@ -87,7 +87,9 @@ export interface Purchases {
 
 const DEFAULT_PRODUCT_TIMEOUT_MS = 15_000;
 
-function revokedBy(item: StoreEntitlement, source: PurchaseSource | null, refunds: readonly StoreTransaction[]): boolean {
+function revokedBy(item: StoreEntitlement, refunds: readonly StoreTransaction[], snapshotSource: PurchaseSource | null = null): boolean {
+  // A different product can make the whole snapshot live-only without changing this transaction's source (#879).
+  const { source = snapshotSource } = item;
   return refunds.some(refund => refund.productId === item.productId && refund.revoked
     && (sameSource(source, refund.source) || (!source && !refund.source && !!item.transactionId))
     && (item.transactionId ? item.transactionId === refund.transactionId : item.purchaseDate === refund.purchaseDate));
@@ -217,7 +219,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       const refunds = answer.revokedTransactions ?? [];
       checkoutRefunds?.push(...refunds);
       const owned = answer.owned.filter(item => PRODUCTS.some(id => id === item.productId)
-        && Number.isFinite(item.purchaseDate) && !revokedBy(item, nextSource, refunds));
+        && Number.isFinite(item.purchaseDate) && !revokedBy(item, refunds, nextSource));
       // Only a verified source resolves pending events. A failed or unscoped
       // check must leave them available for the next retry (#546).
       const earlier = nextSource
@@ -250,7 +252,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       for (const update of updatesDuringRead?.values() ?? []) {
         // A later refund of this exact transaction also supersedes the approval.
         if (refundsEarlierPurchase(update, owned.find(item => item.productId === update.productId))) continue;
-        if (sameSource(nextSource, update.source) && !revokedBy(update, nextSource, refunds)) {
+        if (sameSource(nextSource, update.source) && !revokedBy(update, refunds)) {
           next = applyTransaction(next, update);
           verified.push(update);
         }
@@ -371,7 +373,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
     if (stopped) return false;
     log(`purchase of ${id}: ${result.outcome}`);
     if (result.outcome !== 'purchased') return false;
-    if (revokedBy(result.transaction, result.transaction.source, refunds)) return canStartSpeech();
+    if (revokedBy(result.transaction, refunds)) return canStartSpeech();
     bought(result.transaction);
     return speaks(access());
   }
