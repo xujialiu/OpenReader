@@ -78,6 +78,25 @@ it('commits audio before metadata and does not delete the target when the move r
   expect(fake.excluded).toHaveBeenCalled();
 });
 
+it.each(['.m4a', '.json'])('retries a Clip deletion when its %s file was inaccessible (#612)', async suffix => {
+  const { catalog, close } = testCatalog();
+  try {
+    await catalog.initialize();
+    const repository = new OfflineRepository(catalog, audioFiles);
+    await repository.saveClip('book', voice, 'Hi', clip, () => true);
+    fake.hidden = [...fake.files.keys()].find(file => file.endsWith(suffix))!;
+    await expect(repository.removeOtherVoices('book', { ...voice, voice: 'B' })).rejects.toThrow('Access refused');
+    expect(fake.files.has(fake.hidden)).toBe(true);
+    expect(await catalog.pendingDeletes()).toHaveLength(1);
+    fake.hidden = '';
+    const reopened = new OfflineRepository(catalog, audioFiles);
+    await reopened.recover();
+    await reopened.cleanup;
+    expect(fake.files.size).toBe(0);
+    expect(await catalog.pendingDeletes()).toEqual([]);
+  } finally { close(); }
+});
+
 it('retries a refused directory removal on recovery before retiring its intent (#585)', async () => {
   const { catalog, close } = testCatalog();
   try {

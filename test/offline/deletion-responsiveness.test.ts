@@ -15,6 +15,7 @@ vi.mock('expo-file-system', () => {
     uri: string;
     constructor(...parts: ({ uri: string } | string)[]) { fake.made++; this.uri = uriOf(parts); }
     get exists() { fake.exists++; return fake.files.has(this.uri); }
+    info() { return { exists: this.exists, size: this.size }; }
     get size() { return fake.files.get(this.uri)?.length ?? 0; }
     writeSync(value: string | Uint8Array) { fake.files.set(this.uri, typeof value === 'string' ? new TextEncoder().encode(value) : value); }
     async text() { return new TextDecoder().decode(fake.files.get(this.uri)); }

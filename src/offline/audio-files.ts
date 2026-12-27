@@ -69,7 +69,8 @@ async function remove(address: AudioAddress) {
     "json.pending",
   ]) {
     const file = audioFile(address, suffix);
-    if (file.exists) file.delete();
+    // A denied read must leave the deletion pending for recovery (#612).
+    if (file.exists || file.info().exists) file.delete();
   }
 }
 
