@@ -3,6 +3,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { ReportedBlock } from '../../../src/renderer/messages';
+import { createLocator, readingPlaceAt } from '../../../src/core/document';
 import { DEFAULT_SETTINGS, type AppSettings } from '../../../src/app/settings';
 import { useReading, type Reading } from '../../../src/app/use-reading';
 
@@ -232,6 +233,26 @@ describe('the refusal shown at a stop (#532)', () => {
 });
 
 describe('Play before the chosen Contents start arrives (#623)', () => {
+  it.each([true, false])('waits for a newer Sync position across a Voice change, old report first=%s (#892)', async oldFirst => {
+    const book = await open(3);
+    try {
+      const first = blocks(0, ['Opening.']);
+      const stale = blocks(1, ['Previous choice.']);
+      const adopted = blocks(2, ['Desktop.']);
+      const place = readingPlaceAt(createLocator('epub', adopted[0].cfi), adopted[0].text, 0, adopted[0].text.length);
+      await book.report(first, 0);
+      await book.press(r => r.goToSection(1));
+      await book.changeVoice();
+      await book.press(r => { r.resumeAt(place); r.play(); });
+      if (oldFirst) await book.report([...first, ...stale], 1);
+      expect(world.synthesize).not.toHaveBeenCalled();
+      await book.report([...first, ...(oldFirst ? stale : []), ...adopted], 2);
+      if (!oldFirst) await book.report([...first, ...stale, ...adopted], 1);
+      expect(world.synthesize.mock.calls.map(([text]) => text)).toEqual(['Desktop.']);
+      expect(book.reading.readingPosition()).toBeNull();
+    } finally { await book.close(); }
+  });
+
   it.each(['already empty', 'reports empty', 'building', 'known next'] as const)('sends only the chosen start when the engine or page is late (%s)', async order => {
     const book = await open(3);
     try {

@@ -31,6 +31,7 @@ const world = vi.hoisted(() => ({
   engines: [] as { deps: { onState?(state: { playing: boolean; buffering: boolean }): void; clock: { onClip(cue: unknown): void } }; calls: string[] }[],
   /** The lock screen's Play and Pause: the same two handlers the Player's buttons call (`reading-view.tsx`, `useNowPlaying`). */
   intent: null as null | ((intent: 'play' | 'pause') => void),
+  contents: null as null | ((section: number) => void),
   shell: null as unknown,
   disk: { entries: [] as unknown[] },
 }));
@@ -91,7 +92,9 @@ vi.mock('../../src/app/body-text-sizes', () => ({ readBodyTextSize: () => null, 
 vi.mock('../../src/app/use-lookup', () => ({ useLookup: () => ({ selection: null, cancelAudio() {} }) }));
 vi.mock('../../src/app/saved-highlights', () => ({ SavedHighlights: ({ renderLookup }: { renderLookup(): unknown }) => renderLookup() }));
 vi.mock('../../src/app/lookup-drawer', () => ({ LookupDrawer: () => null }));
-vi.mock('../../src/app/contents-sheet', () => ({ ContentsSheet: () => null }));
+vi.mock('../../src/app/contents-sheet', () => ({
+  ContentsSheet: ({ onGo }: { onGo: (section: number) => void }) => { world.contents = onGo; return null; },
+}));
 vi.mock('../../src/app/voice-sheet', () => ({ VoiceSheet: () => null }));
 vi.mock('../../src/app/player', () => ({ Player: () => null }));
 vi.mock('../../src/app/document-cover', () => ({ useDocumentCover: () => null }));
@@ -187,7 +190,7 @@ function folder() {
 }
 
 /** The app with one Document in its Library, opened in the Reader. */
-async function open(stored: boolean, deps: SyncDeps, page: readonly ReportedBlock[] = PAGE) {
+async function open(stored: boolean, deps: SyncDeps, page: readonly ReportedBlock[] = PAGE, spine = 1) {
   world.engines.length = 0;
   world.intent = null;
   world.options = null;
@@ -216,7 +219,7 @@ async function open(stored: boolean, deps: SyncDeps, page: readonly ReportedBloc
   await settle();
   await act(async () => { seen.handle!.show(DOCUMENT); });
   await settle();
-  await act(async () => { world.options!.onBlocks!(page, { index: 0, href: 's0.xhtml', spine: 1 }); });
+  await act(async () => { world.options!.onBlocks!(page, { index: 0, href: 's0.xhtml', spine }); });
   await settle();
   return {
     settle,
@@ -274,6 +277,32 @@ async function afternoon(options: { stored: boolean; heard: readonly number[] })
   await m.down();
   return result;
 }
+
+it.each(['pending', 'empty', 'same cursor'])('Play keeps the Sync adoption over an older %s Contents start (#892)', async start => {
+  const sync = folder();
+  sync.state.text = serializePositionsFile([]);
+  const m = await open(false, sync.deps, PAGE, 2);
+  try {
+    const report = async () => {
+      const later = { ...PAGE[0], id: '1.0', section: 's1.xhtml', sectionIndex: 1, cfi: 'epubcfi(/6/4[s1]!/4/2)', text: 'Later chapter.' };
+      await act(async () => { world.options!.onBlocks!(start === 'empty' ? PAGE : [...PAGE, later], { index: 1, href: 's1.xhtml', spine: 2 }); });
+      await m.settle();
+    };
+    if (start === 'empty') await report();
+    if (start === 'same cursor') await act(async () => { world.contents!(0); });
+    await act(async () => { world.contents!(1); });
+    const target = start === 'same cursor' ? 0 : 2;
+    sync.desktopReads(target);
+    await m.press('play');
+    if (start !== 'empty') await report();
+    const load = world.engines[0]?.calls[0];
+    expect.soft(load).toBe(`load:${target}`);
+    if (load) await m.hears(Number(load.slice('load:'.length)));
+    await m.press('pause');
+    const adopted = `${SENTENCES[target]} @${DESKTOP}`;
+    expect([m.holds(), sync.says()]).toEqual([adopted, adopted]);
+  } finally { await m.down(); }
+});
 
 describe('ending a Reading while a newer desktop place is kept (#249)', () => {
   it.each(['pause', 'switch', 'unmount'] as const)('settles the place before %s writes back', async (ending) => {
