@@ -1,16 +1,16 @@
 # Choosing an OpenRouter Voice
 
-[OpenRouter](https://github.com/xujialiu/OpenReader/issues/899) gets its own Provider with a fixed Address. A reader can keep an OpenAI Compatible server set up while using OpenRouter for Reading and Downloads.
+[OpenRouter](https://github.com/xujialiu/OpenReader/issues/899) is a separate Provider with a fixed Address. A reader can keep an OpenAI Compatible server set up while using OpenRouter for Reading and Downloads.
 
 ## Settings prepares the choices
 
-This replaces the earlier plan to switch the Reading from Settings. Settings → OpenRouter has Enabled, Test connection, the API key, Model, Voice sources for Fish Audio Models and Downloads. Language and Voice belong in the Voice drawer of a Document.
+Settings → Providers → OpenRouter has Enabled, Test connection, the API key, Model, Voice sources for Fish Audio Models and Downloads. Language and Voice belong in the Voice drawer of a Document.
 
 As with [Fish Audio](0100-choosing-a-model-in-the-voice-drawer.md), the reader can browse Models and set up Voice sources and manual entries while OpenRouter is disabled. Settings keeps those edits when the reader leaves. Test connection leaves Enabled as it was. Only enabling OpenRouter makes it available in the Voice drawer. The API key stays locked while enabled.
 
 Enable and Test connection check only the OpenRouter key. Neither needs a Model or a list of Voices, and neither asks for speech. If the list of Models or Voices fails to load, the reader can retry that list without testing the key again or turning OpenRouter off and on.
 
-The Model set in Settings determines which Model’s Voices appear first the next time the reader opens Voice for OpenRouter. Enabling OpenRouter or changing its setup never changes the sound, starts speech or pauses a Download. A reader listening to Sarah on one OpenRouter Model can set up another Model without interrupting her.
+The Model set in Settings determines which Model’s Voices appear first the next time the reader opens Voice for OpenRouter. Enabling OpenRouter or changing its setup never changes the sound, starts speech or pauses a Download. A reader listening to Sarah on one OpenRouter Model can set up another Model without interrupting her. If the reader enables OpenRouter while listening to saved audio, the new connection takes effect on the next Play.
 
 ## Which Models appear
 

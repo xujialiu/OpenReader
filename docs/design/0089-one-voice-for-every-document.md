@@ -47,8 +47,9 @@ The voice stays. The app never moves to another provider's voice by itself.
 Audio already saved in that voice still plays, with no connection and no charge.
 The reading stops at the first sentence that is not saved, and the player says
 the provider is turned off and to choose one that is on. In a book with nothing
-saved in that voice, Play opens the voice list. A download in that voice stops
-and says the same.
+saved in that voice, Play opens the voice list. A download in that voice stops.
+While OpenRouter is turned off, the Download page offers only saved audio
+for its Voices.
 
 The alternative was to move to the most recent voice whose provider is still on.
 Play would then just work, but in a different voice the owner did not choose,

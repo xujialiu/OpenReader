@@ -11,8 +11,8 @@ is xujialiu/Zotero-OpenReader#223._
 
 ## What was done
 
-**The Voice row.** `VoicePicker` (`src/app/voice-sheet.tsx`) draws a third
-`DrawerMenuRow`, `Voice`, over the Voices of the Language shown, in place of the
+**The Voice row.** `VoicePicker` (`src/app/voice-sheet.tsx`) draws a
+`DrawerMenuRow` for `Voice` immediately after `Language`, in place of the
 `FlatList` of `DrawerRow`s. `chosen` is the pending Voice while it is pending,
 else the Voice in use when the Provider shown is the one in use; a `chosen`
 that is not among the choices names nothing and checks nothing.
@@ -20,9 +20,10 @@ that is not among the choices names nothing and checks nothing.
 `menu` icon. `ChoiceMenu`'s accessibility label is the row's name alone when
 nothing is chosen (`Voice`), and `Voice, Ava` otherwise.
 
-For [OpenRouter](0105-choosing-an-openrouter-voice.md), the active Voice
-matches only within the active Model. The same Voice ID under another Model
-still needs an explicit selection in the drawer.
+Fish Audio and [OpenRouter](0105-choosing-an-openrouter-voice.md) add a
+`Model` menu between `Provider` and `Language`. OpenRouter encodes the Model
+in each Voice ID, so the same raw ID under another Model still needs an
+explicit selection in the drawer.
 
 **The names.** `voiceLevels` (`src/app/voices.ts`) labels the levels with
 `languageNames` (`src/core/locale-names.ts`), which names a Provider's locales

@@ -25,7 +25,7 @@ voices, that is no order anyone can search by eye.
 
 ## What changes
 
-- **Voice is a third row, opened the same way.** It names the voice in use, and
+- **Voice follows Language and opens the same way.** It names the voice in use, and
   its menu lists every voice of the language shown, with a check on the one in
   use. Choosing one reads with it, as tapping a row did before.
 - **Languages have their full English names**: `English (United States)`,
@@ -61,8 +61,8 @@ voices, that is no order anyone can search by eye.
 
 ## Why
 
-- **One way to choose.** All three levels open the same kind of menu from a row,
-  so choosing a voice works the same way as the two choices above it.
+- **One way to choose.** Each row opens the same kind of menu, so choosing a
+  Voice works the same way as the choices above it.
 - **Names a person reads.** `zh-HK` is a code, and so, nearly, was the first
   name the phone gave it, `Chinese (Hong Kong SAR China)`, with the dialects in
   capitals after a country the plain Chinese already named:

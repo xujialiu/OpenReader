@@ -19,7 +19,7 @@ speed everywhere"), which ADR 0010 departed from.
 
 [ADR 0105](0105-choosing-an-openrouter-voice.md) extends both selection
 paths below for OpenRouter. The Voice drawer and Download → Switch voice
-must carry the exact Model as well as the Voice, including for saved audio
+carry the exact Model as well as the Voice, including for saved audio
 chosen offline. The Model configured in Settings can differ from the active
 Model until an explicit switch succeeds.
 
@@ -59,9 +59,13 @@ Document's remembered Voice did under ADR 0026, now for the one Voice:
   (`readinessSentence`), is the Player's note.
 - Play in a Document with nothing saved in the Voice opens the Voice drawer
   (`reading-view.tsx`'s `onPlay`).
-- A Download started in that Voice while the device is online stops at
-  `Needs attention` with the same sentence (`scheduler.ts`, `no-key` is in
-  `STOPS_ALL`).
+- Where the drawer allows starting a Download with a disabled Provider,
+  an online attempt stops at `Needs attention` with the same sentence
+  (`scheduler.ts`, `no-key` is in `STOPS_ALL`).
+- While OpenRouter is disabled, the Download drawer keeps saved audio
+  available and hides the controls for new OpenRouter Downloads. The runtime
+  requires enablement and a match with `openrouter.activeModel` to start or
+  resume a Download.
 
 The rejected alternative was ADR 0026's rule for a new Document, the most recent
 Voice whose Provider is still enabled, applied to the app. It would change who

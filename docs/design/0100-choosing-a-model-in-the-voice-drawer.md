@@ -26,11 +26,10 @@ In Settings, the Model remains editable while Fish Audio is enabled.
 Turning the Provider off to change the sound would interrupt the Reading.
 The API key stays locked. Sentences at once remains editable.
 
-[Issue 899](https://github.com/xujialiu/OpenReader/issues/899) also lifts the
-editing lock on Voice sources and the manual Voice list. The change is agreed
-and awaits implementation. It adds no controls. Official voices, Your voices
-and Manual voices still serve all the standalone Provider’s Models together.
-Only Official voices starts on. Default still belongs to Your voices.
+Readers can also edit [Voice sources and the manual Voice list](https://github.com/xujialiu/OpenReader/issues/899)
+while Fish Audio is enabled. Official voices, Your voices and Manual voices
+still serve all the standalone Provider’s Models together. Only Official voices
+starts on. Default still belongs to Your voices.
 
 Editing the list immediately changes which Voices the reader can choose.
 Removing a Voice from the list leaves it selected if it was in use. A Reading

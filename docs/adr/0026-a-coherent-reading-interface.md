@@ -139,13 +139,12 @@ Fish configuration explicitly passes `includeOfficial: true`, `includeOwn: false
 and `includeManual: false` by default. The provider layer's own omitted flags
 mean enabled, so leaving them out would fetch all three sources. Manual ids are
 passed as `voices`. Fish voice-list cache scope includes these source settings.
-Existing Providers use `checkConnection` where supplied before listing Voices.
-OpenAI’s static list alone could never prove that a key worked. The app
-also requires a nonempty result. [ADR 0105](0105-choosing-an-openrouter-voice.md)
-exempts OpenRouter from this list requirement. Its key check is independent
-of catalogue availability. Enable and Test connection share the same check
-for a given Provider. Only Enable changes eligibility. Neither requests synthesis.
-List and detail share an in-flight check.
+For Providers other than [OpenRouter](0105-choosing-an-openrouter-voice.md),
+`testProviderConnection` calls `checkConnection` where supplied and requires
+a nonempty Voice list. OpenAI’s static list alone could never prove that a
+key worked. OpenRouter checks only the key. Enable and Test connection
+share one check per Provider across visits to its detail page. Only Enable
+changes eligibility. Neither requests synthesis.
 
 
 The reader's engine identity includes only its own provider configuration and
@@ -170,19 +169,19 @@ entry. The former empty input with a bullet placeholder could not support
 that interaction. Credentials stay out of ordinary settings, logs and commits.
 Autosave and test-before-enable semantics remain unchanged.
 
-[ADR 0078](0078-the-fish-model-is-chosen-in-settings.md) already allows the
-standalone Fish Audio Model to change while enabled. The agreed change in
-[#899](https://github.com/xujialiu/OpenReader/issues/899) also lifts the lock
-on Voice sources and manual IDs for Fish Audio and OpenRouter. The existing
-Fish Audio screen and its tests still lock both. The guidance beside Enabled
-must describe only the API key as locked for these Providers.
+[ADR 0078](0078-the-fish-model-is-chosen-in-settings.md) allows the
+standalone Fish Audio Model to change while enabled. With
+[#899](https://github.com/xujialiu/OpenReader/issues/899), `ProviderScreen`
+also allows edits to Voice sources and manual IDs for Fish Audio and
+OpenRouter. Both pages say “Turn off to edit the API key.” beside Enabled.
 
-At `4b3fbae6`, `engineIdentity` includes the full Fish Audio configuration.
-Changing one source switch would therefore dispose the playback engine even with
-the same Model and Voice. Source switches and manual entries must affect
-the selectable catalogue immediately while staying out of playback and
-recording identity. A previously chosen Voice survives removal from the
-list. Its Downloads keep their original identity and continue undisturbed.
+At `4b3fbae6`, `engineIdentity` included the full Fish Audio configuration.
+Changing one source switch would have disposed the playback engine even
+with the same Model and Voice. `providerConfiguration` now contributes only
+the standalone Fish Audio Model to that identity. OpenRouter carries its
+Model in the Voice ID. Source switches and manual entries affect the Voice
+list cache key for each Provider. Removing a Voice from the list leaves its
+selection, prepared Clips and Downloads intact.
 
 `ProvidersScreen` now reads enabled ids directly and renders a check mark; it
 neither mounts a connection controller nor displays its error state. The detail
@@ -202,8 +201,8 @@ vertical offset. Both enablement and source switches explicitly set
 
 ## Credential visibility is independent of editing
 
-The Enabled label and “Disable to edit.” now share a text group beside the
-switch, rather than separate siblings in the screen's 20-point gap layout.
+The Enabled label and the editing instruction share a text group beside the
+switch. Separate siblings had left a 20-point gap between them.
 API-key fields use a trailing 44-point eye button with Show/Hide accessibility
 labels. Visibility is local state, initially false and reset on navigation blur;
 it only changes secureTextEntry, never editability or credential persistence.
