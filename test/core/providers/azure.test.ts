@@ -217,6 +217,14 @@ describe('createAzureProvider', () => {
     expect(result.sampleRate).toBe(24_000);
   });
 
+  it('rejects a turn ending with half a PCM sample (#777)', async () => {
+    const pending = provider().synthesize('Hello', opts);
+    await opened();
+    FakeSocket.last.respond([], [1, 2], [3]);
+    await expect(pending).rejects.toMatchObject({ kind: 'decode-failed', retriable: false });
+    expect(FakeSocket.sockets).toHaveLength(1);
+  });
+
   it('converts word boundaries into timestamps aligned to the source text', async () => {
     const pending = provider().synthesize('Hello world', opts);
     await opened();
