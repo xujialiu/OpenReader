@@ -985,7 +985,13 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
       preparing.current.delete(index);
       latest.current.onTextError?.(index, 'Preparing the next section timed out. Press Play to try again.');
     }, 15_000));
-    send({ kind: 'prepare', section: index });
+    if (pageReady.current) send({ kind: 'prepare', section: index });
+  }, [send]);
+
+  // A Skip can still be waiting for text the old page was preparing
+  // (#845). Replay once on installation, keeping the original deadline.
+  const resumePreparation = useCallback(() => {
+    for (const section of preparing.current.keys()) send({ kind: 'prepare', section });
   }, [send]);
 
   const browse = useCallback(
@@ -1088,6 +1094,7 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
       if (message.type === DOCUMENT_MESSAGE) {
         firstTap.current = null;
         if (doubleTap.current) send({ kind: 'doubleTap', on: true });
+        if (!pageReady.current) resumePreparation();
         pageReady.current = true;
         spine.current = message.spine;
         if (saved.current.length) send({ kind: 'savedHighlights', marks: saved.current });
@@ -1188,7 +1195,7 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
       // for the next open is the app's business, and nothing it does can cost them.
       if (decided !== null) latest.current.onBodyTextSize?.(decided);
     },
-    [send, paintAgain],
+    [send, paintAgain, resumePreparation],
   );
 
   /**

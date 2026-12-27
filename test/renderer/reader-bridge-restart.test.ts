@@ -3,7 +3,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { segmentDocument } from '../../src/app/segment';
-import { BLOCKS_MESSAGE, DOCUMENT_MESSAGE, FOLLOWING_STATE_MESSAGE, SELECTION_MESSAGE, type ReportedBlock } from '../../src/renderer/messages';
+import { BLOCKS_MESSAGE, DOCUMENT_MESSAGE, FOLLOWING_STATE_MESSAGE, SELECTION_MESSAGE, TEXT_ERROR_MESSAGE, type ReportedBlock } from '../../src/renderer/messages';
 import { useReaderBridge, type ReaderBridge } from '../../src/renderer/reader-bridge';
 import { standInPage } from './stand-in-page';
 
@@ -58,10 +58,10 @@ let bridge: ReaderBridge;
 let renderer: ReactTestRenderer | null = null;
 
 /** The real bridge, mounted in a component that renders nothing; `bridge` is what it returned last. */
-function mount() {
+function mount(onTextError?: (section: number, detail: string) => void) {
   let latest: ReaderBridge | null = null;
   function Probe() {
-    latest = useReaderBridge({});
+    latest = useReaderBridge({ onTextError });
     return null;
   }
   act(() => {
@@ -149,6 +149,67 @@ describe('selection delivery across a close, a hidden Reader or a replacement pa
     deliver(release);
     deliver(settled);
     expect(selected.mock.calls.map(([m]) => m)).toEqual([again, settled]);
+  });
+});
+
+describe('missing text across a page restart (#845)', () => {
+  const document = { type: DOCUMENT_MESSAGE, spine: 3, hrefs: ['s0.xhtml', 's1.xhtml', 's2.xhtml'] };
+  const requests = () => page.sent.filter(m => m.kind === 'prepare').map(m => m.section);
+  afterEach(() => { vi.useRealTimers(); });
+
+  it.each(['before', 'during'])('delivers a request made %s replacement once per new page until the section reports', when => {
+    vi.useFakeTimers();
+    const failed = vi.fn();
+    mount(failed);
+    const deliver = bridge.readerProps.onWebViewMessage;
+    deliver(document);
+    report(SECOND);
+    if (when === 'before') bridge.prepareSection(0);
+    bridge.restart();
+    page.sent.length = 0;
+    bridge.prepareSection(0);
+    expect.soft(requests()).toEqual([]);
+    page.sent.length = 0;
+    deliver(document);
+    deliver(document);
+    bridge.prepareSection(0);
+    expect(requests()).toEqual([0]);
+    bridge.restart();
+    deliver(document);
+    expect(requests()).toEqual([0, 0]);
+    report(FIRST);
+    bridge.restart();
+    deliver(document);
+    expect(requests()).toEqual([0, 0]);
+    expect(page.displayed).toEqual([]);
+    vi.advanceTimersByTime(15_000);
+    expect(failed).not.toHaveBeenCalled();
+  });
+
+  it('keeps the deadline and retires failed, expired or unmounted requests', () => {
+    vi.useFakeTimers();
+    const failed = vi.fn();
+    mount(failed);
+    const deliver = bridge.readerProps.onWebViewMessage;
+    deliver(document);
+    bridge.prepareSection(0);
+    bridge.prepareSection(2);
+    deliver({ type: TEXT_ERROR_MESSAGE, sectionIndex: 2, detail: 'Unavailable' });
+    vi.advanceTimersByTime(14_999);
+    bridge.restart();
+    page.sent.length = 0;
+    deliver(document);
+    expect(requests()).toEqual([0]);
+    bridge.restart();
+    vi.advanceTimersByTime(1);
+    deliver(document);
+    expect(requests()).toEqual([0]);
+    expect(failed.mock.calls.map(([index]) => index)).toEqual([2, 0]);
+    bridge.prepareSection(0);
+    act(() => renderer!.unmount());
+    renderer = null;
+    vi.advanceTimersByTime(15_000);
+    expect(failed).toHaveBeenCalledTimes(2);
   });
 });
 
