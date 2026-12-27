@@ -118,6 +118,6 @@ it('holds a partial PDF only for a Voice losing covered speech and needing a new
   await store.catalog.saveSection('book', 0, next, { sections, replacing: true });
   expect(await store.catalog.recheckHolds('book', 'A')).toEqual(['changed', 'shared']);
   expect(await store.catalog.recheckHolds('book', 'B')).toEqual([]);
-  await store.catalog.allowRechecked('book', 'A', ['changed']);
+  await store.catalog.saveTasks([], { document: 'book', voice: 'A', chapters: ['changed'] });
   expect(await store.catalog.recheckHolds('book', 'A')).toEqual(['shared']);
 });

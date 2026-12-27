@@ -68,7 +68,7 @@ import { createRechecks, RecheckInterrupted, type RecheckSection } from "./reche
 import { fishModelOf, inFishModel, narrationIdentity, withFishModel } from "./narration-voice";
 import { DEFAULT_FISH_MODEL } from "../core/providers/fish-models";
 import { downloadSpeech, speechKeying } from "./speech";
-import type { ChapterProgress, VoiceInventory } from "./catalog";
+import type { ChapterProgress, RecheckGrant, VoiceInventory } from "./catalog";
 import { BLOCK_WALK } from "../renderer/highlighter";
 import { SEGMENTATION } from "../core/segmenter/revision";
 
@@ -80,9 +80,9 @@ let loaded = false;
 // Neither they nor an unrelated successful persist can bypass this check.
 let preparationCurrent = false;
 let fishModelChangedBeforeLoad = false;
-// A disable can happen before the task list loads or before a selection
-// finishes its checks. Re-enabling must not revive either one (#895).
-const lastDisabled = new Map<ProviderId, symbol>();
+// Switching off retires pending work. Switching on also retires work that
+// began while disabled, before it can use a new Address or Model (#895, #897).
+const activationChanges = new Map<ProviderId, symbol>();
 // Delete can arrive before Download selected has a task to retire (#896).
 const pendingSelections = new Set<Pick<DownloadTask, 'document' | 'voice' | 'chapters'>>();
 let online = true;
@@ -208,7 +208,7 @@ function withTaskState<T>(run: () => Promise<T>): Promise<T> {
   taskWrites = job.then(() => {}, () => {});
   return job;
 }
-async function persist() {
+async function persist(permission?: { task: DownloadTask; grant: RecheckGrant }) {
   cancelInactivePreparation();
   if (!loaded) {
     emit();
@@ -217,7 +217,16 @@ async function persist() {
   try {
     await withTaskState(async () => {
       const repository = await offlineRepository();
-      await repository.catalog.saveTasks(tasks);
+      if (!permission) return repository.catalog.saveTasks(tasks);
+      const { task, grant } = permission;
+      // A selection is accepted synchronously in queueSelection. Persist its
+      // grant with the same snapshot, never as a separate earlier write.
+      try {
+        await repository.catalog.saveTasks(tasks, grant);
+      } catch (error) {
+        task.recheckHeld = [...new Set([...(task.recheckHeld ?? []), ...grant.chapters])];
+        throw error;
+      }
     });
     storeError = null;
   } catch (error) {
@@ -1124,8 +1133,8 @@ const resumesAutomatically = (task: DownloadTask) => pausing.GOES_ON.includes(ta
 /** Each permission wait belongs to the Provider activation that asked. */
 function downloadPermission(voice: OfflineVoice) {
   const provider = speechProvider(settings, voice.provider);
-  const activation = provider && lastDisabled.get(provider);
-  return () => !!provider && lastDisabled.get(provider) === activation && canDownload(voice);
+  const activation = provider && activationChanges.get(provider);
+  return () => !!provider && activationChanges.get(provider) === activation && canDownload(voice);
 }
 export function configureDownloads(next: AppSettings): void {
   const rekey = !!settings && speechKeying(settings) !== speechKeying(next);
@@ -1134,16 +1143,18 @@ export function configureDownloads(next: AppSettings): void {
   const changedAtOnce = !!settings && JSON.stringify(settings.sentencesAtOnce) !== JSON.stringify(next.sentencesAtOnce);
   const changedCatalogue = !!settings && settings.compatible.migratedOpenAI !== next.compatible.migratedOpenAI;
   const disabled = settings?.enabledProviders.filter(id => !next.enabledProviders.includes(id)) ?? [];
+  const enabled = settings ? next.enabledProviders.filter(id => !settings.enabledProviders.includes(id)) : [];
   settings = next;
-  if (disabled.length) {
-    for (const provider of disabled) lastDisabled.set(provider, Symbol());
+  if (disabled.length || enabled.length) {
+    const changed = new Set([...disabled, ...enabled]);
+    for (const provider of changed) activationChanges.set(provider, Symbol());
     // A pending key or Consent read checks the task again before dispatch.
     // Adapters can still be waiting on a queue, warm-up, socket or retry.
     // Keep a POST already out, but revoke every subsequent send (#799).
     let paused = false;
     for (const task of tasks) {
       const provider = speechProvider(next, task.voice.provider);
-      if (provider && disabled.includes(provider) && resumesAutomatically(task)) {
+      if (provider && changed.has(provider) && resumesAutomatically(task)) {
         pausing.pauseAll(task);
         paused = true;
       }
@@ -1242,7 +1253,7 @@ export function startDownloads(): () => void {
         // Settings may have changed before async task loading finished.
         const provider = speechProvider(settings, task.voice.provider);
         if (task.state !== 'done' && ((task.voice.provider === 'fish' && fishModelChangedBeforeLoad)
-          || (provider && lastDisabled.has(provider) && resumesAutomatically(task))
+          || (provider && activationChanges.has(provider) && resumesAutomatically(task))
           || !canDownload(task.voice)
           || (task.voice.provider === 'openai-official' && !consent.allows(providerRecipient(settings, 'compatible', false).key)))) {
           pausing.pauseAll(task);
@@ -1463,17 +1474,29 @@ export async function enqueue(
     const current = () => selection.chapters.length > 0 && tasks.includes(task) && permitted();
     pendingSelections.add(selection);
     try {
-      const repository = await offlineRepository();
-      if (!current()) return false;
-      await repository.catalog.allowRechecked(documentKey(document), voiceKey(voice), selection.chapters);
-      if (!current()) return false;
-      await refreshRecheckHolds(document);
-      if (!current()) return false;
-      chapters = selection.chapters;
+      // Everything before acceptance is read-only. An interrupted or refused
+      // selection must never need a second write to put holds back (#895).
+      return await withTaskState(async () => {
+        const { catalog } = await offlineRepository();
+        if (!current()) return false;
+        const doc = documentKey(document), key = voiceKey(voice);
+        const holds = await catalog.recheckHolds(doc, key);
+        if (!current()) return false;
+        const chosen = new Set(selection.chapters);
+        const held = task.recheckHeld?.filter(id => !chosen.has(id));
+        task.recheckHeld = held?.length ? held : undefined;
+        return queueSelection(document, voice, selection.chapters, task, {
+          document: doc, voice: key, chapters: holds.filter(id => chosen.has(id)),
+        });
+      });
     } finally {
       pendingSelections.delete(selection);
     }
   }
+  return queueSelection(document, voice, chapters, task);
+}
+
+function queueSelection(document: string, voice: OfflineVoice, chapters: string[], task?: DownloadTask, grant?: RecheckGrant) {
   if (task) {
     // Adding a selection must not resume a blocked or paused Download
     // (#711), even if a previously complete chapter now needs speech (#530).
@@ -1500,7 +1523,7 @@ export async function enqueue(
   const queued = tasks.find((t) => t.document === document && sameVoice(t.voice, voice))!;
   logDownload(task ? 'added to' : 'started', queued, `Download selected (${chapters.length} chosen)`);
   continueAway();
-  fire(persist().then(kick));
+  fire(persist(grant && { task: queued, grant }).then(kick));
   return true;
 }
 /**

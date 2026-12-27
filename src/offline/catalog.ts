@@ -44,6 +44,11 @@ export interface ChapterProgress {
   count: number;
   complete: boolean;
 }
+export interface RecheckGrant {
+  document: string;
+  voice: string;
+  chapters: string[];
+}
 export interface OfflineSummary {
   chapters: number; downloaded: number; awaiting: number; partial: number;
   unprepared: number; allSaved: number; clips: number; orphans: number;
@@ -466,9 +471,15 @@ export class OfflineCatalog {
     );
     return row ? (JSON.parse(row.value) as DownloadTask[]) : null;
   }
-  async saveTasks(tasks: DownloadTask[]) {
+  async saveTasks(tasks: DownloadTask[], grant?: RecheckGrant) {
     const snapshot = JSON.stringify(tasks);
-    await this.write((tx) => writeTasks(tx, snapshot));
+    await this.write(async (tx) => {
+      // A restart must never see an old task with a withdrawn selection's
+      // permission. Only its accepted Download selected can remove holds (#895).
+      if (grant) await tx.runAsync(`DELETE FROM recheck_holds WHERE document=? AND voice=?
+        AND chapter IN(SELECT value FROM json_each(?))`, grant.document, grant.voice, JSON.stringify(grant.chapters));
+      await writeTasks(tx, snapshot);
+    });
   }
   async saveSection(
     document: string,
@@ -668,11 +679,6 @@ export class OfflineCatalog {
     const rows = await this.db.getAllAsync<{ chapter: string }>(
       'SELECT chapter FROM recheck_holds WHERE document=? AND voice=? ORDER BY chapter', document, voice);
     return rows.map((row) => row.chapter);
-  }
-  /** Only a fresh Download selected grants permission for a Recheck's missing audio. */
-  allowRechecked(document: string, voice: string, chapters: string[]) {
-    return this.write((tx) => tx.runAsync(`DELETE FROM recheck_holds WHERE document=? AND voice=?
-      AND chapter IN(SELECT value FROM json_each(?))`, document, voice, JSON.stringify(chapters)));
   }
   /** Every chapter whose text has been prepared, across documents: what re-keying walks. */
   async preparedChapters(): Promise<{ document: string; id: string }[]> {

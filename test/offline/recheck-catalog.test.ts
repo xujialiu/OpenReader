@@ -51,9 +51,15 @@ it('commits lost completeness and the no-auto-download hold together, scoped to 
   await store.catalog.saveTasks([]); // an unrelated stale task snapshot cannot clear the hold
   await store.catalog.initialize();
   expect(await store.catalog.recheckHolds('book', 'A')).toEqual(['one']);
-  await store.catalog.allowRechecked('book', 'B', ['one']);
+  const grant = { document: 'book', voice: 'A', chapters: ['one'] };
+  await store.catalog.saveTasks([], { ...grant, voice: 'B' });
   expect(await store.catalog.recheckHolds('book', 'A')).toEqual(['one']);
-  await store.catalog.allowRechecked('book', 'A', ['one']);
+  await store.connection.execAsync(`CREATE TEMP TRIGGER refuse_tasks BEFORE UPDATE ON state
+    WHEN NEW.name='tasks' BEGIN SELECT RAISE(ABORT, 'task save refused'); END`);
+  await expect(store.catalog.saveTasks([], grant)).rejects.toThrow('task save refused');
+  expect(await store.catalog.recheckHolds('book', 'A')).toEqual(['one']);
+  await store.connection.execAsync('DROP TRIGGER refuse_tasks');
+  await store.catalog.saveTasks([], grant);
   expect(await store.catalog.recheckHolds('book', 'A')).toEqual([]);
 });
 
