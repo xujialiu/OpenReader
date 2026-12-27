@@ -90,3 +90,34 @@ it('Rechecks a PDF revision 6 heading even with current shared segmentation (#70
   await store.catalog.saveSection('book', 0, [prepared(chapter)], { sections: plan.sections, replacing: true });
   await verifyHeld(chapter.id, saved, 0);
 });
+
+it('holds a partial PDF only for a Voice losing covered speech and needing a new Clip (#783)', async () => {
+  const page = (id: string, ...texts: string[]) => prepared({ id, title: id, depth: 0, parent: null, section: 0, texts });
+  const old = 'A familiar line.', replacement = 'A corrected line.', missing = 'Still pending.';
+  const sections = [{ path: 'document.pdf', href: 'document.pdf', pdfRevision: 6 }];
+  await store.catalog.saveSection('book', 0, [
+    page('changed', old, missing), page('other', old, missing), page('shared', old, old, missing),
+    page('removed', old, missing), page('moved', old, missing),
+  ], { sections, replacing: false });
+  await saveClips([old]);
+  await store.catalog.rememberVoice('book', 'B', { provider: 'speechify', voice: 'B', label: 'Other' });
+  for (const text of [old, replacement]) {
+    const key = audioKey(text);
+    await store.catalog.beginWrite('book', 'B', key);
+    await store.catalog.commitWrite({ document: 'book', voice: 'B', key, path: key, format: 'encoded', size: 1 });
+  }
+  await store.catalog.initialize();
+  const next = [
+    page('changed', replacement, missing), page('other', old, missing), page('shared', old, replacement, missing),
+    page('removed', missing), page('moved', missing, old),
+  ];
+  await store.connection.execAsync("CREATE TRIGGER fail_replace BEFORE DELETE ON chapters BEGIN SELECT RAISE(ABORT, 'refused'); END;");
+  await expect(store.catalog.saveSection('book', 0, next, { sections, replacing: true })).rejects.toThrow('refused');
+  expect(await store.catalog.recheckHolds('book', 'A')).toEqual([]);
+  await store.connection.execAsync('DROP TRIGGER fail_replace');
+  await store.catalog.saveSection('book', 0, next, { sections, replacing: true });
+  expect(await store.catalog.recheckHolds('book', 'A')).toEqual(['changed', 'shared']);
+  expect(await store.catalog.recheckHolds('book', 'B')).toEqual([]);
+  await store.catalog.allowRechecked('book', 'A', ['changed']);
+  expect(await store.catalog.recheckHolds('book', 'A')).toEqual(['shared']);
+});
