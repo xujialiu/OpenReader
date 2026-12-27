@@ -135,7 +135,7 @@ export type SpeechifyVoice = { id?: unknown; display_name?: unknown; gender?: un
  */
 export function speechifyVoices(list: readonly SpeechifyVoice[]): VoiceInfo[] {
   const entries = list.flatMap((voice) => {
-    const id = str(voice.id);
+    const id = str(voice?.id);
     if (!id) return [];
     const gender = str(voice.gender);
     return [{ id, locale: str(voice.locale) || MULTILINGUAL, name: str(voice.display_name) || id, gender: gender === 'male' || gender === 'female' ? gender : '' }];

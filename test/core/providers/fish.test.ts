@@ -755,6 +755,18 @@ describe('listVoices', () => {
     });
   });
 
+  it.each([true, false])('keeps Voices next to a null row (official %s, #796)', async includeOfficial => {
+    const p = provider(async () => page([null, model(ID_A, 'Available')]), { includeOfficial, includeOwn: !includeOfficial });
+    await expect(p.listVoices()).resolves.toContainEqual({ id: `en/${ID_A}`, label: 'Available', locale: 'en' });
+  });
+
+  it('can retry a null individual Voice lookup (#796)', async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json(null)).mockResolvedValueOnce(Response.json(model(ID_C, 'Back')));
+    const p = provider(fetch, { includeOfficial: false, includeOwn: false, voices: ID_C });
+    await expect(p.listVoices()).rejects.toMatchObject({ name: 'SynthesisError', retriable: false });
+    await expect(p.listVoices()).resolves.toEqual([{ id: `en/${ID_C}`, label: 'Back', locale: 'en' }]);
+  });
+
   it('reports a malformed model-list reply', async () => {
     const fetchImpl = vi.fn(async () => Response.json({ items: null }));
     await expect(provider(fetchImpl).listVoices()).rejects.toMatchObject({ kind: 'unknown', message: expect.stringContaining('model list') });

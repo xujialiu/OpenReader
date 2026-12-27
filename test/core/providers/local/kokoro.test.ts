@@ -39,6 +39,10 @@ describe('kokoroAdapter', () => {
     expect(kokoroAdapter.capabilities.wordTimestamps).toBe(true);
   });
 
+  it('handles a null Voice list like a reply without a voices field (#796)', async () => {
+    await expect(provider(async () => Response.json(null)).listVoices()).resolves.toEqual([]);
+  });
+
   it('lists voices from the voices endpoint with derived locales', async () => {
     const fetchImpl = vi.fn(async () => Response.json({ voices: ['af_bella', 'zf_xiaobei'] }));
     const voices = await provider(fetchImpl).listVoices();

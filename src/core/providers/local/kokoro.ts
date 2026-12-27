@@ -192,7 +192,7 @@ function createKokoroProvider(rawBaseURL: string, deps: LocalEngineDeps): TTSPro
       if (!response.ok) {
         throw statusError('Kokoro voices', response.status);
       }
-      let body: { voices?: unknown };
+      let body: { voices?: unknown } | null;
       try {
         body = await responseJSON(response, 'Kokoro voices', options?.signal);
       } catch (e) {
@@ -201,7 +201,7 @@ function createKokoroProvider(rawBaseURL: string, deps: LocalEngineDeps): TTSPro
       }
       // Older servers list plain ids; current Kokoro-FastAPI lists
       // `{ id, name }` objects. Accept both, or the list comes back empty.
-      const entries = Array.isArray(body.voices) ? body.voices : [];
+      const entries = Array.isArray(body?.voices) ? body.voices : [];
       const voices: VoiceInfo[] = [];
       for (const entry of entries) {
         const id = typeof entry === 'string' ? entry : (entry as { id?: unknown })?.id;

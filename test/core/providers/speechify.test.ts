@@ -188,6 +188,11 @@ describe('createSpeechifyProvider', () => {
   });
 
   describe('listVoices', () => {
+    it('keeps Voices next to a null row (#796)', async () => {
+      const p = provider(async () => page([null, voice('george', 'en-US')]));
+      await expect(p.listVoices()).resolves.toEqual([{ id: 'en-US/george', label: 'George (male)', locale: 'en-US' }]);
+    });
+
     it('lists every page with the key, following the cursor until has_more is false', async () => {
       const fetchImpl = vi
         .fn()

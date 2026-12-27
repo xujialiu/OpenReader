@@ -644,7 +644,11 @@ export function createFishProvider(cfg: FishConfig, deps: FishDeps): TTSProvider
       const { response } = await exchange(path(page), { headers: headers({}, key), ...(signal ? { signal } : {}) }, what, deadline);
       const reply = await readJSON<ModelListReply>(response, what, signal);
       if (!Array.isArray(reply?.items)) throw new SynthesisError('unknown', `${what}: the reply was not a model list`);
-      return { reply, voices: mergeVoices(reply.items.map((item) => read(item as FishModel)).filter((voice): voice is VoiceInfo => voice !== null)) };
+      const voices = reply.items.flatMap(item => {
+        const voice = item && typeof item === 'object' ? read(item as FishModel) : null;
+        return voice ? [voice] : [];
+      });
+      return { reply, voices: mergeVoices(voices) };
     };
     const first = await readPage(1);
     const rest = await Promise.all(Array.from({ length: pagesFor(first.reply, MAX_PAGES) - 1 }, (_, index) => readPage(index + 2)));
@@ -665,7 +669,9 @@ export function createFishProvider(cfg: FishConfig, deps: FishDeps): TTSProvider
     const response = await request(`/model/${id}`, { headers: headers({}, key), ...(signal ? { signal } : {}) }, what);
     if (response.status === 404) return { id: `${MULTILINGUAL}/${id}`, label: `${id} (not found)`, locale: MULTILINGUAL };
     if (!response.ok) throw refusal(response, await responseErrorText(response, what, signal), what);
-    return fishVoice(await readJSON<FishModel>(response, what, signal)) ?? { id: `${MULTILINGUAL}/${id}`, label: id, locale: MULTILINGUAL };
+    const model = await readJSON<FishModel | null>(response, what, signal);
+    if (!model || typeof model !== 'object' || Array.isArray(model)) throw new SynthesisError('unknown', `${what}: the reply was not a voice`);
+    return fishVoice(model) ?? { id: `${MULTILINGUAL}/${id}`, label: id, locale: MULTILINGUAL };
   }
 
   /**
