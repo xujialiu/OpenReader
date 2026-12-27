@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PhoneLandscape } from '../../src/app/reader-landscape';
 import { HighlightPage } from '../../src/app/highlight-section';
 import { DEFAULT_APPEARANCE } from '../../src/renderer/highlighter';
-import { Drawer } from '../../src/app/drawer';
+import { Drawer, DrawerRow } from '../../src/app/drawer';
 import { drawerDetentHeight } from '../../src/app/drawer-height';
 import { LookupDrawer } from '../../src/app/lookup-drawer';
 import { useLookup, type LookupHandle } from '../../src/app/use-lookup';
@@ -704,4 +704,134 @@ describe('short Drawer content (#752)', () => {
       expect(current).toBe(palette);
     }
   });
+});
+
+it.each(['handoff', 'expansion', 'swipe first'])('keeps repeated dismissal reports in the original Drawer presentation (%s, #851)', async scenario => {
+  const complete = vi.fn();
+  const sheets = () => view().root.findAll(node => String(node.type) === 'BottomSheet');
+  const render = (contents: boolean, voice: boolean) => {
+    const first = { title: 'Contents', visible: contents, children: null, onDismiss: complete,
+      onClose: () => view().update(render(false, voice)) };
+    const second = { title: 'Voice', visible: voice, children: null, onClose: vi.fn() };
+    return createElement('View', null, createElement(Drawer, first), createElement(Drawer, second));
+  };
+  await act(async () => { mounted = create(render(true, false)); });
+  const first = sheets()[0];
+  if (scenario === 'swipe first') {
+    const { onDismiss, onIsPresentedChange } = first.props;
+    await act(async () => { onDismiss(); onDismiss(); });
+    await act(async () => onIsPresentedChange(false));
+    await act(async () => view().update(render(false, true)));
+    expect(sheets()[1].props.isPresented).toBe(true);
+    expect(complete).toHaveBeenCalledOnce();
+    return;
+  }
+  await act(async () => view().update(render(false, false)));
+  const previous = first.props;
+  await act(async () => view().update(render(true, false)));
+  expect(first.props.isPresented).toBe(false);
+  await act(async () => previous.onDismiss());
+  const reopened = sheets()[0];
+  expect(reopened.props.isPresented).toBe(true);
+  const selection = () => reopened.find(node => String(node.type) === 'Group').props.modifiers
+    .find((modifier: { detents?: unknown }) => modifier.detents).options;
+  await act(async () => selection().onSelectionChange('large'));
+  await act(async () => previous.onDismiss());
+  if (scenario === 'expansion') {
+    expect(selection().selection).toBe('large');
+    await act(async () => previous.onIsPresentedChange(false));
+    expect(reopened.props.isPresented).toBe(true);
+    expect(complete).toHaveBeenCalledOnce();
+    expect(first).not.toBe(reopened);
+    return;
+  }
+  await act(async () => view().update(render(true, true)));
+  expect(reopened.props.isPresented).toBe(false);
+  expect(sheets()[1].props.isPresented).toBe(false);
+  await act(async () => reopened.props.onDismiss());
+  expect(sheets()[1].props.isPresented).toBe(true);
+  expect(complete).toHaveBeenCalledTimes(2);
+});
+
+it.each(['Highlights', 'Download'])('keeps the %s actions and title inside a narrow header at large text sizes (#865)', async title => {
+  // Local system font reference widths at 17 and 60 points, before padding.
+  // The sheet can be narrower than the window and the same buttons stay mounted.
+  const select = vi.fn();
+  const cancel = vi.fn();
+  const all = { label: 'Deselect all', onPress: select };
+  const d = await drawer(title === 'Highlights'
+    ? { title, leadingAction: all, action: { label: 'Cancel', onPress: cancel } }
+    : { title, onBack: cancel, action: all });
+  const heading = view().root.find(node => String(node.type) === 'Text' && node.props.accessibilityRole === 'header');
+  const actions = view().root.findAll(node => String(node.type) === 'Pressable');
+  const style = (styles: unknown) => Object.assign({}, ...[styles].flat());
+  try {
+    for (const [width, scale] of [[402, 1], [402, 3.53], [375, 3.53], [580, 3.53], [375, 1]]) {
+      screen.fontScale = scale;
+      await d.update();
+      const interior = width - 2 * style(heading.parent!.parent!.props.style).paddingHorizontal;
+      const ends = [];
+      for (const button of actions) {
+        const text = button.findAll(node => String(node.type) === 'Text')[0];
+        const target = style(button.props.style({ pressed: false }));
+        expect(target.height).toBeGreaterThanOrEqual(44);
+        if (!text) { ends.push(target.width); continue; }
+        const label = text.props.children;
+        const natural = label === 'Cancel' ? (scale === 1 ? 52 : 178) : (scale === 1 ? 88 : 292);
+        const end = view().root.find(node => String(node.type) === 'View' && node.props.onLayout &&
+          !node.props.onAccessibilityEscape && node.findAll(child => child === button).length > 0);
+        const limit = style(end.props.style).maxWidth;
+        const ideal = natural + 2 * target.paddingHorizontal + 2 * target.borderWidth;
+        const actual = limit?.endsWith('%') ? Math.min(ideal, interior * parseFloat(limit) / 100) : ideal;
+        ends.push(actual);
+        await act(async () => end.props.onLayout({ nativeEvent: { layout: { width: actual } } }));
+        if (scale === 1) expect(actual).toBe(ideal);
+        if (actual < ideal || (scale > 1 && target.height < 71)) {
+          expect(text.props.adjustsFontSizeToFit).toBe(true);
+          expect(button.props.accessibilityLabel).toBe(label);
+          expect(target.flexShrink).toBe(1);
+        }
+      }
+      expect(ends[0] + ends[1]).toBeLessThan(interior);
+      const clearance = style(heading.parent!.props.style).marginHorizontal;
+      expect(clearance).toBeGreaterThanOrEqual(Math.max(...ends));
+      expect(interior - 2 * clearance).toBeGreaterThanOrEqual(82);
+      if (scale > 1) expect(heading.props.adjustsFontSizeToFit).toBe(true);
+    }
+    await act(async () => { for (const button of actions) button.props.onPress(); });
+    expect(select).toHaveBeenCalledOnce();
+    expect(cancel).toHaveBeenCalledOnce();
+  } finally {
+    screen.fontScale = 1;
+  }
+});
+
+it.each([
+  // Column width, nesting level, accessory width, expected room for words.
+  [220, 7, 56, 49.5], [220, 5, 88, 33.5], [375, 24, 0, 163],
+  [220, 1, 56, 83], [580, 7, 56, 347], [375, 0, 0, 326],
+])('keeps chapter words beside their controls at width %i, depth %i, controls %i (#872)', async (width, level, controls, expected) => {
+  const press = vi.fn();
+  const props = { level, onPress: press, accessibilityLabel: 'Chapter',
+    accessory: controls ? createElement('Controls', { style: { width: controls } }) : null,
+    children: createElement('Text', null, 'Chapter') };
+  await drawer({ children: createElement(DrawerRow, props) });
+  const row = view().root.find(node => String(node.type) === 'Pressable' && node.props.accessibilityLabel === 'Chapter');
+  const style = Object.assign({}, ...row.props.style({ pressed: false }));
+  const line = row.find(node => String(node.type) === 'View' && [node.props.style].flat().some(style => style?.flexDirection === 'row' && style.gap));
+  const gap = Object.assign({}, ...line.props.style).gap;
+  const available = width - style.paddingLeft - style.paddingRight - (controls ? controls + gap : 0);
+  const spacer = line.findAll(node => String(node.type) === 'View' && node.props.style?.maxWidth)[0];
+  if (level) {
+    // Yoga resolves a direct flex child's maximum against the full row
+    // during space allocation. Only the inner row knows the words' width.
+    expect(spacer?.parent?.props.style.flexDirection).toBe('row');
+    expect(spacer?.parent?.parent?.props.style.flex).toBe(1);
+  }
+  const indent = spacer?.props.style;
+  const offset = indent ? Math.min(indent.width, available * parseFloat(indent.maxWidth) / 100) : 0;
+  expect(available - offset).toBe(expected);
+  expect(row.find(node => String(node.type) === 'Text').props.children).toBe('Chapter');
+  await act(async () => row.props.onPress());
+  expect(press).toHaveBeenCalledOnce();
 });

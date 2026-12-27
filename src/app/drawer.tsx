@@ -220,30 +220,45 @@ const DRAWER_TURNS = createDrawerTurns();
  */
 export function useDrawerTurn(visible: boolean, close: () => void, { animated = true }: { animated?: boolean } = {}): {
   presented: boolean;
-  dismissed(): void;
+  sheetKey: number;
+  dismissed(): boolean;
+  swipe(): void;
 } {
   const id = useId();
   const closing = useRef(close);
-  const awaitingDismissal = useRef(false);
+  const active = useRef({ number: 0, awaitingDismissal: false });
   const up = useSyncExternalStore(DRAWER_TURNS.subscribe, () => DRAWER_TURNS.isUp(id));
   const presented = visible && up;
-  useEffect(() => { closing.current = close; });
+  // Keep one native anchor until dismissal finishes. A later grant needs
+  // its own event target so a repeat cannot release the next turn (#851).
+  const [{ number, showing }, setSheet] = useState({ number: 0, showing: false });
+  if (showing !== presented) setSheet({ number: presented ? number + 1 : number, showing: presented });
+  useLayoutEffect(() => { closing.current = close; });
   // Two requests can arrive in one commit. Only a sheet actually handed to
   // native can later report a dismissal for the queue to wait for.
-  useLayoutEffect(() => { if (presented) awaitingDismissal.current = true; }, [presented]);
+  useLayoutEffect(() => {
+    if (presented) active.current = { number, awaitingDismissal: true };
+  }, [presented, number]);
   useEffect(() => {
     if (visible) DRAWER_TURNS.ask(id, () => closing.current());
     else {
       DRAWER_TURNS.leave(id);
-      if (!animated || !awaitingDismissal.current) DRAWER_TURNS.gone(id);
+      if (!animated || !active.current.awaitingDismissal) DRAWER_TURNS.gone(id);
     }
   }, [visible, id, animated]);
   useEffect(() => () => { DRAWER_TURNS.leave(id); DRAWER_TURNS.gone(id); }, [id]);
   const dismissed = useCallback(() => {
-    awaitingDismissal.current = false;
+    if (active.current.number !== number || !active.current.awaitingDismissal) return false;
+    active.current.awaitingDismissal = false;
     DRAWER_TURNS.gone(id);
-  }, [id]);
-  return { presented, dismissed };
+    return true;
+  }, [id, number]);
+  const swipe = () => {
+    // The visibility report can follow onDismiss for the same swipe.
+    if (active.current.number === number && DRAWER_TURNS.isUp(id)) closing.current();
+  };
+  // Reuse the initially hidden anchor for the first presentation.
+  return { presented, sheetKey: number || 1, dismissed, swipe };
 }
 
 /**
@@ -316,8 +331,11 @@ export function Drawer({ visible, title, heading, onClose, onDismiss, onScreenCh
   const bottom = selectionFooter ? DRAWER.header.top : insets.bottom + DRAWER.bottom;
   return (
     <Host style={styles.host} colorScheme={colours.scheme}>
-      <BottomSheet isPresented={turn.presented} onDismiss={() => { setExpanded(false); turn.dismissed(); onDismiss?.(); }}
-        onIsPresentedChange={(presented) => { if (!presented) onClose(); }}>
+      <BottomSheet key={turn.sheetKey} isPresented={turn.presented} onDismiss={() => {
+        if (!turn.dismissed()) return;
+        setExpanded(false);
+        onDismiss?.();
+      }} onIsPresentedChange={(presented) => { if (!presented) turn.swipe(); }}>
         <Group modifiers={[
           ...(onScreenChange ? [onAppear(() => onScreenChange(true)), onDisappear(() => onScreenChange(false))] : []),
           ...(tablet ? [frame({
@@ -380,14 +398,15 @@ function DrawerTitle({ title, heading, onBack, backLabel, leadingAction, action,
     <HeaderAction action={action} />
   </View> : null;
   const left = leadingAction
-    ? <View onLayout={(event) => setLeadingWidth(event.nativeEvent.layout.width)}><HeaderAction action={leadingAction} /></View>
+    ? <View style={styles.headerActions} onLayout={(event) => setLeadingWidth(event.nativeEvent.layout.width)}><HeaderAction action={leadingAction} /></View>
     : onBack && <RoundButton icon="previous" label={backLabel ?? `Back from ${title}`} onPress={onBack} drawn={DRAWER.button.back} />;
   const clear = Math.max(right ? actionWidth : 0, leadingAction ? leadingWidth : 0, DRAWER.button.size);
   return (
     <View style={[styles.header, compact && { marginBottom: 0 }]}>
       {/* The title sets the row height, including wrapped accessibility text. */}
       <View style={[styles.titleCentred, { marginHorizontal: clear }]}>
-        {heading ?? <Text style={[styles.title, styles.titleCentredText]} accessibilityRole="header" numberOfLines={fontScale > 1.5 ? 2 : 1}>{title}</Text>}
+        {heading ?? <Text style={[styles.title, styles.titleCentredText]} accessibilityRole="header"
+          adjustsFontSizeToFit={!!action || !!leadingAction} numberOfLines={fontScale > 1.5 ? 2 : 1}>{title}</Text>}
       </View>
       <View pointerEvents="box-none" style={styles.headerEnds}>
         {left || <View />}
@@ -417,12 +436,12 @@ function CapsuleButton({ label, onPress, disabled, prominent }: { label: string;
   const accent = useAccent();
   const inactive = prominent && disabled;
   return (
-    <Pressable accessibilityRole="button" accessibilityState={{ disabled: !!disabled }} disabled={disabled} onPress={onPress}
+    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: !!disabled }} disabled={disabled} onPress={onPress}
       style={({ pressed }) => [styles.button, styles.capsule,
         inactive ? { backgroundColor: colours.inactive, borderColor: colours.inactive } : { backgroundColor: colours.button, borderColor: colours.rim },
         (pressed || (disabled && !prominent)) && styles.dimmed]}>
       <Text style={[prominent ? styles.capsuleTextProminent : styles.capsuleText,
-        { color: inactive ? colours.inactiveText : accent.onMark }]} numberOfLines={1}>{label}</Text>
+        { color: inactive ? colours.inactiveText : accent.onMark }]} adjustsFontSizeToFit numberOfLines={1}>{label}</Text>
     </Pressable>
   );
 }
@@ -478,17 +497,23 @@ export function DrawerRow({ children, onPress, marked, level = 0, disabled, icon
     <>
       <View style={[styles.rowLine, disabled && styles.rowDisabled]}>
         {icon ? <View style={styles.rowIcon}><Icon name={icon} color={iconColour ?? INK.text} size={DRAWER.row.icon} /></View> : null}
-        <View style={styles.rowWords}>{children}</View>
+        <View style={styles.rowWords}>
+          {/* The inner row makes Yoga resolve the indent limit against the
+              space left after the controls, even in a narrow column (#872). */}
+          {level > 0 ? <View style={styles.nestedWords}>
+            <View style={{ width: level * DRAWER.row.indent, maxWidth: '50%' }} />
+            <View style={styles.rowWords}>{children}</View>
+          </View> : children}
+        </View>
         {accessory ? <View style={styles.rowAccessory}>{accessory}</View> : null}
       </View>
       <DrawerSeparator />
     </>
   );
-  const inset = { paddingLeft: DRAWER.row.textInset + level * DRAWER.row.indent };
   if (!onPress) {
     return (
       <View accessibilityRole={accessibilityRole} accessibilityLabel={accessibilityLabel} accessibilityState={accessibilityState}
-        style={[styles.row, inset, marked && { backgroundColor: colours.mark }]}>
+        style={[styles.row, marked && { backgroundColor: colours.mark }]}>
         {line}
       </View>
     );
@@ -500,7 +525,7 @@ export function DrawerRow({ children, onPress, marked, level = 0, disabled, icon
       accessibilityState={{ disabled: !!disabled, ...accessibilityState }}
       onPress={onPress}
       disabled={disabled}
-      style={({ pressed }) => [styles.row, inset, marked && { backgroundColor: colours.mark }, pressed && styles.pressed]}
+      style={({ pressed }) => [styles.row, marked && { backgroundColor: colours.mark }, pressed && styles.pressed]}
     >
       {line}
     </Pressable>
@@ -545,7 +570,7 @@ export function DrawerScroll({ children }: { children: ReactNode }) {
  * The phone undoes that hold while the drawer moves: with Shadow Slave's long
  * Chapter 139 among the rows measured, the row ended 14 to 27 pt too high
  * after a swipe up, or after opening. So until the owner touches the list, or
- * its rows change in number under it, the row is scrolled back to the top
+ * its length or marked chapter changes, the row is scrolled back to the top
  * whenever the list is laid out again.
  *
  * `renderItem` and `keyExtractor` are given each row's index in the whole of
@@ -571,16 +596,21 @@ export function DrawerList<T>({ data, openAt = null, ends = false, listRef, keyE
   const shown = useMemo(() => (from > 0 ? data.slice(from) : data), [data, from]);
   const flat = useRef<FlatList<T> | null>(null);
   const holding = useRef(openAt !== null && openAt > 0);
-  // How many rows there were when the rows above came back; another number means they are other rows.
-  const rows = useRef<number | null>(null);
+  const opening = useRef({ index: openAt, count: data.length });
   const frame = useRef<number | null>(null);
   useEffect(() => () => { if (frame.current !== null) cancelAnimationFrame(frame.current); }, []);
-  useEffect(() => { if (rows.current !== null && rows.current !== data.length) holding.current = false; }, [data.length]);
+  useLayoutEffect(() => {
+    if (opening.current.count !== data.length || opening.current.index !== openAt) holding.current = false;
+  }, [data.length, openAt]);
   const anchor = () => {
     if (!holding.current || from > 0 || openAt === null) return;
     if (frame.current !== null) cancelAnimationFrame(frame.current);
-    // A frame later, once the list has measured what changed.
-    frame.current = requestAnimationFrame(() => flat.current?.scrollToIndex({ index: openAt, animated: false }));
+    // A touch or a switch to Manage can retire the opening row before
+    // this frame. FlatList throws on a stale index before onScrollToIndexFailed.
+    frame.current = requestAnimationFrame(() => {
+      frame.current = null;
+      if (holding.current) flat.current?.scrollToIndex({ index: openAt, animated: false });
+    });
   };
   return (
     <FlatList
@@ -598,7 +628,7 @@ export function DrawerList<T>({ data, openAt = null, ends = false, listRef, keyE
       maintainVisibleContentPosition={openAt !== null && openAt > 0 ? { minIndexForVisible: 0 } : undefined}
       onContentSizeChange={(width, height) => {
         onContentSizeChange?.(width, height);
-        if (from > 0) { rows.current = data.length; setFrom(0); } else anchor();
+        if (from > 0) setFrom(0); else anchor();
       }}
       onLayout={(event) => { onLayout?.(event); anchor(); }}
       onScrollBeginDrag={(event) => { holding.current = false; onScrollBeginDrag?.(event); }}
@@ -661,7 +691,9 @@ const styles = StyleSheet.create({
     marginBottom: DRAWER.header.gap, marginTop: DRAWER.header.top, minHeight: DRAWER.header.height,
     paddingHorizontal: DRAWER.button.side,
   },
-  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  // The 122 pt Deselect all capsule fits at ordinary size even on a
+  // 375 pt sheet. Leave at least 28% for the centred title as text grows.
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 8, maxWidth: '36%' },
   title: { ...TEXT.headline, color: INK.text },
   headerEnds: { ...StyleSheet.absoluteFill, alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: DRAWER.button.side },
   titleCentred: { flex: 1, justifyContent: 'center' },
@@ -673,13 +705,14 @@ const styles = StyleSheet.create({
   },
   dimmed: { opacity: 0.5 },
   row: {
-    justifyContent: 'center', minHeight: DRAWER.row.rowHeight, paddingRight: DRAWER.row.inset,
+    justifyContent: 'center', minHeight: DRAWER.row.rowHeight, paddingLeft: DRAWER.row.textInset, paddingRight: DRAWER.row.inset,
     paddingVertical: DRAWER.row.padding,
   },
   rowLine: { alignItems: 'center', flexDirection: 'row', gap: DRAWER.row.gap },
   // The phone's disabled row: its words in the tertiary label, which is the label at 30 % (Files, notes 2026-10-10 13:42; #151).
   rowDisabled: { opacity: 0.3 },
   rowIcon: { marginVertical: -DRAWER.row.padding },
+  nestedWords: { flexDirection: 'row' },
   rowWords: { flex: 1 },
   // Over the row's padding, up to the row's edges, rather than growing it.
   rowAccessory: { alignItems: 'center', flexDirection: 'row', flexShrink: 1, gap: DRAWER.row.gap / 2, marginVertical: -DRAWER.row.padding },
@@ -689,7 +722,7 @@ const styles = StyleSheet.create({
   scroll: { flexGrow: 0, flexShrink: 1 },
   // As tall as its rows, and no taller than the drawer leaves it, so what is under a short list sits under its last row.
   list: { flexGrow: 0, flexShrink: 1 },
-  capsule: { paddingHorizontal: 16, width: undefined },
+  capsule: { flexShrink: 1, paddingHorizontal: 16, width: undefined },
   capsuleText: { ...TEXT.body },
   capsuleTextProminent: { ...TEXT.headline },
   pressed: { opacity: 0.65 },
