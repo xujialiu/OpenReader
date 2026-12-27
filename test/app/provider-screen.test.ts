@@ -21,7 +21,7 @@ vi.mock('../../src/app/routes', () => ({ useShell: () => ({
 }) }));
 vi.mock('../../src/app/controls', async () => {
   const { createElement } = await import('react');
-  return Object.fromEntries(['ActionRow', 'FieldRow', 'Footnote', 'HeaderButton', 'SettingsGroup', 'SettingsPage', 'SwitchRow', 'TextRow', 'ValueRow']
+  return Object.fromEntries(['ActionRow', 'DetailRow', 'FieldRow', 'Footnote', 'HeaderButton', 'SettingsGroup', 'SettingsPage', 'SwitchRow', 'TextRow', 'ValueRow']
     .map((name) => [name, ({ children, footer, ...props }: Record<string, unknown> & { children?: ReactNode; footer?: ReactNode }) =>
       createElement(name, props, children, footer)]));
 });
@@ -225,10 +225,17 @@ it('sets up OpenRouter while disabled, then edits sources per Fish Model without
   await show('openrouter');
   expect(row('API key').props.editable).toBe(false);
   expect(row('Voices').props.editable).toBe(true);
+  mock.busy = true;
+  await show('openrouter');
+  expect(row('Enabled').props.disabled).toBe(true);
+  expect(row('Manual voices').props.disabled).toBe(false);
+  expect(modelRow().props.disabled).toBe(false);
+  expect(row('Voices').props.editable).toBe(true);
   await act(async () => {
     row('Official voices').props.onChange(false);
     row('Manual voices').props.onChange(false);
   });
+  mock.busy = false;
   await choose(paid);
   await act(async () => stale('wrong model'));
   expect(row('Official voices').props.value).toBe(true);
@@ -263,7 +270,8 @@ it('retries discovery without a connection check and ignores stale and missing M
   expect(errors()).toEqual(['OpenRouter Models could not be loaded.']);
   expect(row('Test connection').props.disabled).toBe(false);
   await act(async () => old.resolve(catalogue));
-  expect(choices()).toEqual([]);
+  expect(row('Model').props.value).toBe(free);
+  expect(row('Model').props.onChoose).toBeUndefined();
   await act(async () => row('Retry').props.onPress());
   expect(errors()).toEqual([`${free} is no longer listed.`]);
   expect(modelRow().props.chosen).toBe(free);

@@ -15,7 +15,7 @@ import type { ProviderId } from '../core/providers/types';
 import { useFishModels } from './use-fish-models';
 import { useOpenRouterModels } from './use-openrouter-models';
 import { useHeldReading } from './reading-host';
-import { ActionRow, FieldRow, Footnote, HeaderButton, SettingsGroup, SettingsPage, SwitchRow, TextRow, ValueRow, type Choice } from './controls';
+import { ActionRow, DetailRow, FieldRow, Footnote, HeaderButton, SettingsGroup, SettingsPage, SwitchRow, TextRow, ValueRow, type Choice } from './controls';
 import type { ScreenProps } from './routes';
 import { useShell } from './routes';
 import { hasProviderAddress, headersAreOffered, isOpenRouterFishModel, keyIsOffered, openRouterSources,
@@ -162,9 +162,10 @@ export function ProviderScreen({ route, navigation }: ScreenProps<'Provider'>) {
         placeholder="Not set" onEdit={connection.clearNote} onError={reportSecretError} /> : null}
       {id === 'fish' ? <ValueRow label="Model" choices={models.choices} chosen={pendingModel ?? settings.fish.model}
         disabled={checkingUnavailable} onChoose={chooseModel} /> : null}
-      {id === 'openrouter' ? <ValueRow label="Model" choices={router.choices} chosen={settings.openrouter.model}
-        disabled={!!retrySettingsRead || !router.choices.length}
-        onChoose={(model) => setSettings((previous) => ({ ...previous, openrouter: { ...previous.openrouter, model } }))} /> : null}
+      {id === 'openrouter' && (router.choices.length
+        ? <ValueRow label="Model" choices={router.choices} chosen={settings.openrouter.model} disabled={!!retrySettingsRead}
+            onChoose={(model) => setSettings((previous) => ({ ...previous, openrouter: { ...previous.openrouter, model } }))} />
+        : <DetailRow label="Model" value={settings.openrouter.model} />)}
       {router.note ? <ActionRow label="Retry" onPress={router.retry} /> : null}
       {id === 'azure' ? <FieldRow label="Region" value={settings.azure.region} editable={!locked} placeholder="eastasia"
         onChangeText={(region) => editConfiguration((previous) => ({ ...previous, azure: { region } }))} /> : null}
@@ -176,7 +177,7 @@ export function ProviderScreen({ route, navigation }: ScreenProps<'Provider'>) {
     </SettingsGroup>
     {id === 'fish' || (id === 'openrouter' && isOpenRouterFishModel(settings.openrouter.model))
       ? <VoiceSources key={id === 'fish' ? id : settings.openrouter.model} id={id}
-          disabled={checkingUnavailable} enabled={connection.enabled} /> : null}
+          disabled={id === 'fish' ? checkingUnavailable : !!retrySettingsRead} enabled={connection.enabled} /> : null}
     {/* Last on every page, Fish Audio's included: it is how the provider is
         used rather than how it is reached. Never frozen: it changes how fast a
         download goes and nothing about the connection the switch checked. */}

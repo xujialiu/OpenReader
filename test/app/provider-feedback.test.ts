@@ -32,7 +32,7 @@ vi.mock('../../src/app/use-provider-secrets', () => {
 });
 vi.mock('../../src/app/controls', async () => {
   const { createElement } = await import('react');
-  const controls = ['ActionRow', 'FieldRow', 'Footnote', 'HeaderButton', 'SettingsGroup', 'SettingsPage', 'SwitchRow', 'TextRow', 'ValueRow'];
+  const controls = ['ActionRow', 'DetailRow', 'FieldRow', 'Footnote', 'HeaderButton', 'SettingsGroup', 'SettingsPage', 'SwitchRow', 'TextRow', 'ValueRow'];
   return Object.fromEntries(controls.map((name) => [
     name, ({ children, footer, ...props }: Record<string, unknown> & { children?: ReactNode; footer?: ReactNode }) =>
       createElement(name, props, children, footer),

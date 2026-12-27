@@ -350,7 +350,9 @@ describe('gateway headers', () => {
     // apart without this failing.
     const built = providerSettings(DEFAULT_SETTINGS, { key: '', headers: TOKEN });
     for (const provider of PROVIDER_ORDER) {
-      expect(Object.keys(built[provider]).includes('headers'), provider).toBe(headersAreOffered(provider));
+      const section = built[provider];
+      if (!section) throw new Error(`Missing settings for ${provider}`);
+      expect(Object.keys(section).includes('headers'), provider).toBe(headersAreOffered(provider));
     }
   });
 
