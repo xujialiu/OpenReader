@@ -21,7 +21,7 @@ import { DEFAULT_LOOKUP, type LookupSettings } from '../translation/settings';
 
 import { speechProvider } from '../core/providers/recording';
 import { SynthesisError } from '../core/providers/errors';
-import { COMPATIBLE_LABEL } from '../core/providers/compatible';
+import { PROVIDER_LABELS, PROVIDER_ORDER } from '../core/providers/labels';
 import { DEFAULT_BRACKET_PAIRS } from '../core/speech-text';
 // The renderer's, because it is the renderer that paints it — and imported from
 // the file rather than from the directory's index, which would drag the bridge
@@ -128,25 +128,7 @@ export function keepWarm(origin: string | null): void {
   if (origin !== null) connections.keepWarm(origin);
 }
 
-const ACTIVE_PROVIDER_LABELS: Readonly<Record<ActiveProviderId, string>> = {
-  azure: 'Azure',
-  cloudflare: 'Cloudflare Workers AI',
-  fish: 'Fish Audio',
-  local: 'Kokoro FastAPI',
-  compatible: COMPATIBLE_LABEL,
-  speechify: 'Speechify',
-  mimo: 'Xiaomi MiMo',
-};
-
-/** Saved recordings also need the name of the retired Provider. */
-export const PROVIDER_LABELS: Readonly<Record<ProviderId, string>> = {
-  ...ACTIVE_PROVIDER_LABELS,
-  'openai-official': 'OpenAI',
-};
-
-/** Settings and the Voice drawer use the displayed names, independent of enablement order. */
-export const PROVIDER_ORDER: readonly ActiveProviderId[] = (Object.keys(ACTIVE_PROVIDER_LABELS) as ActiveProviderId[])
-  .sort((a, b) => ACTIVE_PROVIDER_LABELS[a].localeCompare(ACTIVE_PROVIDER_LABELS[b], 'en'));
+export { PROVIDER_LABELS, PROVIDER_ORDER };
 
 /**
  * Whether this section has an API key at all.

@@ -187,7 +187,7 @@ describe('a download started from the drawer', () => {
  * paused. A Don't Allow afterwards sent nothing, but the note stayed. The clip
  * fetcher's clock (`clips.ts`) had counted the owner's answer as the Provider's
  * silence: unfixed, the fetch below is rejected at 60 s with
- * `SynthesisError('network', 'speechify: no audio within 60s')`. Here the
+ * `SynthesisError('network', 'Speechify: no audio within 60s')`. Here the
  * fetcher is the real one, with its own default clock, over the runtime's
  * Provider, as `use-reading.ts` gives it to the engine. The engine stops
  * quietly where a refusal leaves it (ADR 0027, `isDeclined` in
@@ -244,7 +244,7 @@ describe('a Reading whose question is left open longer than the engine\'s clock 
       expect(clip.state).toBe('pending');
       await vi.advanceTimersByTimeAsync(2_000);
       expect(clip.state).toBe('rejected');
-      expect(clip.value).toMatchObject({ kind: 'network', message: 'speechify: no audio within 60s' });
+      expect(clip.value).toMatchObject({ kind: 'network', message: 'Speechify: no audio within 60s' });
     } finally {
       vi.useRealTimers();
     }

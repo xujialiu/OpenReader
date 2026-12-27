@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { createMemoryCache } from '../../src/core/memory-cache';
+import { PROVIDER_LABELS, PROVIDER_ORDER } from '../../src/app/settings';
 import { SynthesisError } from '../../src/core/providers/errors';
 import type { SynthesisResult, TTSProvider } from '../../src/core/providers/types';
 import { clipCacheKey, toStored, type StoredClip } from '../../src/playback/clip-cache';
@@ -36,6 +37,19 @@ function fakeProvider(synthesize: (text: string) => Promise<SynthesisResult>) {
 }
 
 const cache = () => createMemoryCache<StoredClip>({ maxBytes: 1_000_000 });
+
+it.each(PROVIDER_ORDER)('names %s as in Settings after a minute without audio (#293)', async id => {
+  vi.useFakeTimers();
+  try {
+    const { provider } = fakeProvider(() => new Promise(() => {}));
+    const fetcher = createClipFetcher({ provider: { ...provider, id }, voice: 'test', cache: cache() });
+    const result = fetcher.fetch(0, 'Example.', true).catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(await result).toMatchObject({ kind: 'network', message: `${PROVIDER_LABELS[id]}: no audio within 60s` });
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 describe('prepareClip', () => {
   it('turns pcm into samples at the rate the Provider reported', () => {
@@ -321,7 +335,7 @@ describe('createClipFetcher, when the Provider has to hear from the owner first 
     const clip = fetcher.fetch(0, 'Hello.', true);
     await longer();
     g.answer(true);
-    await expect(clip).rejects.toMatchObject({ kind: 'network', message: 'speechify: no audio within 0s' });
+    await expect(clip).rejects.toMatchObject({ kind: 'network', message: 'Speechify: no audio within 0s' });
     expect(g.sent).toEqual(['Hello.']);
   });
 
