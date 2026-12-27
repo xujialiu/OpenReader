@@ -37,6 +37,20 @@ describe('artifact identity and purchase footprint (#324)', () => {
     expect(() => inspectArtifact(source, 'free', { ...free, nativeBinaryCount: 0 })).toThrow(/Mach-O/);
   });
 
+  it.each(['"openreader-variant:free-old"', '/* openreader-variant:free */'])(
+    'rejects an artifact without a complete free role literal (#878) %s', marker => {
+      const free = evidence('free');
+      const bundle = Buffer.from(free.bundle.toString().replace('"openreader-variant:free"', marker));
+      expect(() => inspectArtifact(source, 'free', { ...free, bundle })).toThrow(/JavaScript identity/);
+    },
+  );
+
+  it('rejects a second JavaScript role hidden by a string escape (#878)', () => {
+    const free = evidence('free');
+    const bundle = Buffer.concat([free.bundle, Buffer.from('\n"openreader-variant:\\x64ebug";')]);
+    expect(() => inspectArtifact(source, 'free', { ...free, bundle })).toThrow(/JavaScript identity/);
+  });
+
   it('rejects wrong native metadata even when the bundle role is correct', () => {
     const free = evidence('free');
     for (const [field, value] of Object.entries({ CFBundleIdentifier: 'demo', CFBundleShortVersionString: '1.0.1', CFBundleVersion: '13', OpenReaderBuildVariant: 'formal' })) {
