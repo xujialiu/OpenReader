@@ -882,7 +882,11 @@ export function createFishProvider(cfg: FishConfig, deps: FishDeps): TTSProvider
       // Default is a local entry in Your voices, including an account with no
       // models of its own. Disabling that source hides it without changing its id.
       const defaults: VoiceInfo[] = includeOwn ? [{ id: `${MULTILINGUAL}/${DEFAULT_VOICE}`, label: DEFAULT_VOICE_LABEL, locale: MULTILINGUAL }] : [];
-      return mergeVoices(officialList, ownList, pastedList, defaults);
+      const voices = mergeVoices(officialList, ownList, pastedList, defaults);
+      // An empty catalogue is retried on the next open (#554). A slower caller
+      // sharing this snapshot must not evict a newer listing for the account.
+      if (!voices.length && cache.official.get(account)?.value === officialList) cache.official.delete(account);
+      return voices;
     },
 
     /** The cheapest authenticated request there is: one entry of the own-voices list. */
