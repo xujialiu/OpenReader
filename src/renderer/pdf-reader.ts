@@ -26,6 +26,12 @@ export type PdfEvent =
 
 export interface PdfViewHandle { command(json: string): Promise<void> }
 export interface PdfInsets { readonly top: number; readonly bottom: number; readonly openBottom?: number }
+interface PdfTap {
+  event: Extract<PdfEvent, { kind: 'tap' }>;
+  time: number;
+  sequence: number;
+  locked: boolean;
+}
 
 /** Keep only lines intersecting the visible part of the original page.
  * Their PDF offsets need not follow Reading order, especially in columns. */
@@ -88,7 +94,8 @@ export class PdfReader {
   private continuous = false;
   private sequence = 0;
   private doubleTap = false;
-  private pendingTaps: { event: Extract<PdfEvent, { kind: 'tap' }>; time: number }[] = [];
+  private tapLock = false;
+  private pendingTaps: PdfTap[] = [];
   private pendingBrowse?: string;
   private session = 1;
   private generation = 0;
@@ -155,7 +162,7 @@ export class PdfReader {
     if (!restore || target) this.follow(false);
     if (target) this.goToLocation(target);
     if (!sourceOnly) {
-      for (const { event, time } of this.pendingTaps) this.event(event, time);
+      for (const tap of this.pendingTaps) this.tap(tap);
       this.pendingTaps = [];
     }
     if (this.contentsRequest !== undefined) this.command({ kind: 'place', request: this.contentsRequest });
@@ -456,6 +463,10 @@ export class PdfReader {
         this.follow(false);
         break;
       case 'doubleTap': this.doubleTap = m.on; break;
+      case 'tapLock':
+        if (this.tapLock !== m.on) this.sequence++;
+        this.tapLock = m.on;
+        break;
       case 'return': this.follow(true); this.paint(); break;
       case 'followOnly': this.command({ kind: 'lock', locked: m.on, linksAsText: m.linksAsText }); break;
       case 'following':
@@ -523,18 +534,42 @@ export class PdfReader {
     });
   }
 
-  event(event: PdfEvent, time = performance.now()) {
-    if (!this.layout) {
-      if (event.kind === 'browse' || event.kind === 'tap' || event.kind === 'selection') this.pendingBrowse = undefined;
-      // Keep only the latest choice. Preserve the original time so two
-      // taps separated by a long extraction cannot become a double tap.
-      if (event.kind === 'tap') {
-        this.pendingTaps.push({ event, time });
-        this.pendingTaps = this.pendingTaps.slice(this.doubleTap ? -2 : -1);
-      } else if (event.kind === 'browse' || event.kind === 'selection' || event.kind === 'page') this.pendingTaps = [];
+  private tap(tap: PdfTap) {
+    const { event, time, sequence, locked } = tap;
+    const mark = this.marks.find(m => m.ranges.some(r => r.page === event.page &&
+      r.start <= event.offset && event.offset < r.end));
+    if (mark) {
+      this.pendingTaps = [];
+      this.session++;
+      this.select(mark.ranges, event.y, event.y, mark);
+      this.command({ kind: 'select', ranges: mark.ranges });
       return;
     }
-    if (this.sourceOnly && (event.kind === 'browse' || event.kind === 'page' || event.kind === 'selection')) this.pendingTaps = [];
+    if (!this.layout || this.sourceOnly) {
+      // Preserve the lock and time of the touch. Even a locked tap can
+      // turn out to be on a Saved Highlight when the original arrives.
+      this.pendingTaps.push(tap);
+      this.pendingTaps = this.pendingTaps.slice(this.doubleTap ? -2 : -1);
+      return;
+    }
+    if (locked) return;
+    const hit = pdfHit(this.layout, event.page, event.offset);
+    if (hit) this.receive?.({ type: TAP_MESSAGE, block: this.layout.blocks[hit.block].id, offset: hit.offset,
+      touch: { sequence, time } });
+  }
+
+  event(event: PdfEvent, time = performance.now()) {
+    if (event.kind === 'tap') {
+      this.pendingBrowse = undefined;
+      this.tap({ event, time, sequence: ++this.sequence, locked: this.tapLock });
+      return;
+    }
+    if (event.kind === 'browse' || event.kind === 'selection') {
+      this.sequence++;
+      this.pendingBrowse = undefined;
+      this.pendingTaps = [];
+    } else if (event.kind === 'page') this.pendingTaps = [];
+    if (!this.layout) return;
     switch (event.kind) {
       case 'recover':
         if (!this.following && event.request === this.recovery) {
@@ -563,26 +598,6 @@ export class PdfReader {
         }
         this.follow(false);
         break;
-      case 'tap': {
-        const mark = this.marks.find(m => m.ranges.some(r => r.page === event.page &&
-          r.start <= event.offset && event.offset < r.end));
-        if (mark) {
-          this.pendingTaps = [];
-          this.session++;
-          this.select(mark.ranges, event.y, event.y, mark);
-          this.command({ kind: 'select', ranges: mark.ranges });
-          break;
-        }
-        if (this.sourceOnly) {
-          this.pendingTaps.push({ event, time });
-          this.pendingTaps = this.pendingTaps.slice(this.doubleTap ? -2 : -1);
-          break;
-        }
-        const hit = pdfHit(this.layout, event.page, event.offset);
-        if (hit) this.receive?.({ type: TAP_MESSAGE, block: this.layout.blocks[hit.block].id, offset: hit.offset,
-          touch: { sequence: ++this.sequence, time } });
-        break;
-      }
       case 'selection':
         // Reusing an edit session moves its Saved Highlight automatically.
         if (!event.ranges.length) break;

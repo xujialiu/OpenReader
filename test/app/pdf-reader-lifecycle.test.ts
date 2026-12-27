@@ -234,6 +234,78 @@ describe('PDF Reader and Reading', () => {
     expect(p.pointed).not.toHaveBeenCalled();
   });
 
+  it.each([false, true])('keeps Tap Lock on the queued PDF tap with original attached=%s (#888)', async attached => {
+    const p = await mount();
+    await p.event({ kind: 'ready', page: 0 });
+    if (attached) await p.original();
+    const tap = { kind: 'tap', page: 0, offset: 2, x: 60, y: 84 } as const;
+    await p.press(r => r.bridge.setTapLock(true));
+    await p.event(tap);
+    await p.press(r => r.bridge.setTapLock(false));
+    await p.load();
+    expect(p.pointed).not.toHaveBeenCalled();
+    expect(p.status.utterance).toBeNull();
+    await p.event(tap);
+    expect(p.status.utterance).toBe(0);
+  });
+
+  it('opens a Saved Highlight under Tap Lock when the PDF layout arrives (#888)', async () => {
+    const p = await mount();
+    await p.event({ kind: 'ready', page: 0 });
+    const selected = vi.fn();
+    await p.press(r => {
+      r.bridge.setLookupEnabled(true);
+      r.bridge.onSelection(selected);
+      r.bridge.setTapLock(true);
+      r.bridge.setSavedHighlights([{ id: 7, cfi: 'pdf-selection:1:0.0.5', section: 0,
+        text: 'First', colour: 'yellow', hasNote: true }]);
+    });
+    await p.event({ kind: 'tap', page: 0, offset: 2, x: 60, y: 84 });
+    await p.load();
+    expect(selected).toHaveBeenCalledWith(expect.objectContaining({ tappedMark: 'note', text: 'First' }));
+    expect(p.pointed).not.toHaveBeenCalled();
+  });
+
+  it('starts a new pair when Tap Lock changes between queued taps (#888)', async () => {
+    const p = await mount(0, null, true);
+    await p.event({ kind: 'ready', page: 0 });
+    const tap = { kind: 'tap', page: 0, offset: 2, x: 60, y: 84 } as const;
+    const now = vi.spyOn(performance, 'now').mockReturnValue(100);
+    try {
+      await p.event(tap);
+      await p.press(r => { r.bridge.setTapLock(true); r.bridge.setTapLock(false); });
+      now.mockReturnValue(300);
+      await p.event(tap);
+      await p.load();
+      expect(p.pointed).not.toHaveBeenCalled();
+      now.mockReturnValue(490);
+      await p.event(tap);
+      expect(p.status.utterance).toBe(0);
+    } finally { now.mockRestore(); }
+  });
+
+  it.each(['drag', 'silent text'])('breaks the PDF double tap after %s (#888)', async action => {
+    const p = await mount(0, null, true);
+    await p.event({ kind: 'ready', page: 0 });
+    const pages = [...layout.source.pages];
+    pages[0] = { ...pages[0], text: 'First sentence.\nNote', lines: [...pages[0].lines,
+      { start: 16, end: 20, x: 50, y: 100, width: 30, height: 12 }] };
+    await p.load({ ...layout, source: { ...layout.source, pages } });
+    const tap = { kind: 'tap', page: 0, offset: 2, x: 60, y: 84 } as const;
+    const now = vi.spyOn(performance, 'now').mockReturnValue(100);
+    try {
+      await p.event(tap);
+      await p.event(action === 'drag' ? { kind: 'browse' } : { ...tap, offset: 18, y: 105 });
+      now.mockReturnValue(300);
+      await p.event(tap);
+      expect(p.pointed).not.toHaveBeenCalled();
+      expect(p.status.utterance).toBeNull();
+      now.mockReturnValue(490);
+      await p.event(tap);
+      expect(p.status.utterance).toBe(0);
+    } finally { now.mockRestore(); }
+  });
+
   it('observes Double-tap timing even when taps wait for the same layout', async () => {
     const p = await mount(0, null, true);
     const now = vi.spyOn(performance, 'now');
