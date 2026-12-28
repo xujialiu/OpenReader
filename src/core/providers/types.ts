@@ -105,6 +105,8 @@ export type VoiceInfo = {
 export type SynthesisOptions = {
   voice: string;
   signal: AbortSignal;
+  /** A Fish Audio Download can wait longer while audio events keep arriving. */
+  onAudioProgress?: () => void;
 };
 
 /**

@@ -16,7 +16,7 @@ import type {
   ProviderId,
   SynthesisResult,
 } from "../core/providers/types";
-import { withTimeout } from "../core/timeout";
+import { requestSpeech } from "./synthesis";
 import { readGatewayHeaders, readProviderKey } from "../keys/store";
 import {
   toStored,
@@ -652,19 +652,16 @@ async function synthesize(
       if (!download) debugLog("provider", `synthesis ${asked}, voice ${voice.voice}, ${text.length} chars `, { documentText: text });
       let result: SynthesisResult;
       try {
-        result = await withTimeout(
-          provider.synthesize(text, {
-            voice: voice.voice,
-            signal: controller.signal,
-          }),
-          60_000,
-          () =>
-            new SynthesisError(
-              "network",
-              "The speech service did not respond within 60 seconds.",
-            ),
-          () => controller.abort(),
-        );
+        const plan = planOf(document);
+        result = await requestSpeech(text, {
+          pdf: pdfDocuments.has(document) || (!!plan && isPdfPlan(plan)),
+          fishDownload: !!download && configured.provider === 'fish',
+          controller,
+        }, (text, onAudioProgress) => provider.synthesize(text, {
+          voice: voice.voice,
+          signal: controller.signal,
+          ...(onAudioProgress && { onAudioProgress }),
+        }));
       } catch (problem) {
         if (request.withdrawn) throw new SupersededClip();
         debugLog("provider", `synthesis ${asked} failed after ${Date.now() - started} ms: ${describeProblem(problem)}`);

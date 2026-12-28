@@ -27,3 +27,17 @@ for (const name of ['text', 'arrayBuffer']) describe(`Expo ${name}`, () => {
     expect(() => guarded(reader(name).replace(', .errorReceived', ''))).toThrow();
   });
 });
+
+it('rejects the first stream read if the response already failed before startStreaming (#900)', () => {
+  const start = 'AsyncFunction("startStreaming")';
+  pin(source, start, 'ExpoFetchModule');
+  const body = source.slice(source.indexOf(start), source.indexOf('}.runOnQueue(fetchRequestQueue)', source.indexOf(start)));
+  const guard = (text: string) => {
+    pin(text, 'return response.startStreaming()', 'stream reader');
+    const before = text.slice(0, text.indexOf('return response.startStreaming()'));
+    pin(before, 'if response.state == .errorReceived {', 'stream reader');
+    pin(before, 'throw response.error ?? FetchUnknownException()', 'stream reader');
+  };
+  guard(body);
+  expect(() => guard(body.replace('.errorReceived', '.bodyCompleted'))).toThrow();
+});

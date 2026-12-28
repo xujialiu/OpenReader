@@ -40,6 +40,29 @@ existing deadline remains necessary for a response that never completes and
 never reports an error. No new synthesis retry is added: a lost paid POST may
 already have been charged (ADR 0040).
 
+## Audio progress during a Fish Audio Download (#900)
+
+With 68 PDF leader dots in one short title, Fish Audio returned HTTP 200
+after 49.5 and 43.6 seconds. Complete transfers took 88.6 and 84.1 seconds.
+The same title and page number separated by a space finished in 49.9
+seconds. The previous 60-second deadline discarded both slow replies.
+
+A Fish Audio Download now reads complete event lines across network chunks.
+Each event carrying audio restarts a 60-second idle timer. Headers, comments
+and alignment alone earn no extra time. A single attempt has a hard limit
+of 120 seconds. A clean stream end is still required before merging and
+saving the Clip. Reading, other Providers and the existing retry limits keep
+their previous deadlines and counts. Only saved work advances the progress
+reported to iOS. The expiry and pause policy in ADR 0053 still applies.
+
+Expo 58.0.23 on iOS emits a stream failure only after streaming starts. If
+the transfer failed between fetch resolution and the first read, native
+`startStreaming` returned nil and the JavaScript reader waited for an event
+that could never arrive. The `patch-package` guard rejects that first read
+with the recorded error on the fetch queue. Retest this race before removing
+the patch during an Expo upgrade. The completed-body and live-stream paths
+still use Expo's own implementation.
+
 ## The Provider reports what failed
 
 `core/providers/response.ts` consumes text or bytes and converts transfer errors

@@ -221,3 +221,36 @@ it('rolls back a failed initial save and retries without exposing a partial plan
   await open();
   expect(runtime.planOf(id)?.preparedSections).toEqual([0]);
 });
+
+it('resumes only missing PDF entries, keeping old Clip keys and page-number timings on cold launch (#900)', async () => {
+  const dots = '\uE020'.repeat(68);
+  const earlier = 'Opening ' + dots + ' 18';
+  const missing = 'Classification' + dots + '430';
+  const prepared = plan();
+  prepared.chapters[0].texts = [earlier, missing];
+  mock.read.mockResolvedValue(prepared);
+  await open();
+  const repository = mock.repository!;
+  await repository.saveClip(id, voice, earlier, clip, () => true);
+  // A previous spelling of the title cannot count for the corrected one.
+  await repository.saveClip(id, voice, missing.replace('fi', '\uE01E'), clip, () => true);
+  await store.catalog.saveTasks([{
+    id: 'paper', document: id, voice, chapters: ['pdf:p0'], state: 'paused', paused: ['pdf:p0'], failed: [], error: null,
+  }]);
+  write.mockClear();
+  const page = { charStart: 15, charEnd: 18, start: 1, end: 2 };
+  mock.send.mockResolvedValue({ ...clip, timestamps: [page] });
+  await launch();
+  expect(mock.send).not.toHaveBeenCalled();
+  runtime.toggleChapter(runtime.downloadTasks(id)[0], 'pdf:p0');
+  await done();
+  expect(mock.send.mock.calls.map(([text]) => text)).toEqual(['Classification 430']);
+  expect(write).toHaveBeenCalledOnce();
+  expect(write.mock.calls[0][2]).toBe(missing);
+  expect(write.mock.calls[0][3].timestamps).toEqual([{ ...page, charStart: missing.length - 3, charEnd: missing.length }]);
+  expect(page.charStart).toBe(15);
+  await launch();
+  await open();
+  expect(progress(0)).toMatchObject({ count: 2, complete: true });
+  expect(mock.send).toHaveBeenCalledOnce();
+});

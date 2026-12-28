@@ -103,6 +103,10 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- **Expo's response tag is `[object Response]` (#900).** The first stream control received all 3,000 bytes but failed its identity check because Expo sets `Symbol.toStringTag` to `Response`. In the Debug app, verify `constructor.name === 'FetchResponse'` and the presence of `startStreaming` before testing failures.
+
+- **Check the Settings Version before filtering accessibility output (#900).** Filtering for `Version 1.3` discarded the standalone build string and the installer check exited 1. Match the expected string against the full snapshot or verify the visible Settings screenshot with OCR. Check the digits and role suffix even if OCR inserts spaces around the Build Number.
+
 - **Wait for the destination title and check focus (#899).** The first screenshot after tapping Providers caught the row still pressed. On OpenRouter, a tap at y 597 pt missed the Manual voices field just above it. Tap inside the field (y 575 pt here), check the caret, then use `axe type` and verify the full ID in that Model's settings.
 
 - **Check the OpenRouter fixture in Hermes (#899).** The TTY truncated a long expression and Hermes lacked `global`. Use `cdp.cjs --eval` with a file and `globalThis`. The read-only `voiceCatalogSnapshot` export ignored replacement. Wrap `catalogVoices` for OpenRouter, verify the three fixture Voices and restore the original afterwards. This checks UI selection only.

@@ -300,3 +300,103 @@ it('a 5xx that does not pass is asked three times in all, by a Reading and by a 
   expect(saveClip).not.toHaveBeenCalled();
   expect(runtime.downloadTasks('book')[0]).toMatchObject({ failed: ['a'], error: 'OpenAI Compatible speech: HTTP 503' });
 });
+
+it('removes only a PDF leader for Reading and restores Word Timings before caching (#900)', async () => {
+  const { runtime, settings, voice } = await fixture(true);
+  const dots = '\uE020'.repeat(68);
+  const line = 'Café ' + dots + ' 430';
+  const sent: string[] = [];
+  vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+    sent.push(JSON.parse(String(init.body)).text);
+    return new Response(fishEvent(), { headers: { 'Content-Type': 'text/event-stream' } });
+  });
+  runtime.nameDocuments([{ id: 'book', title: 'PDF', format: 'pdf' }, { id: 'other', title: 'EPUB' }]);
+  const options = { voice: voice.voice, signal: new AbortController().signal };
+  const reader = runtime.offlineProvider('book', settings);
+  const result = await reader.synthesize(line, options);
+  expect(sent[0]).toMatch(/Café 430$/);
+  expect(result.timestamps?.map(t => [t.charStart, t.charEnd])).toEqual([[0, 4], [line.length - 3, line.length]]);
+  expect((await reader.synthesize(line, options)).timestamps).toEqual(result.timestamps);
+  const unchanged = ['Café\uE020430', 'Café' + dots + ' in prose', 'Café\uE021\uE021\uE021\uE021 430',
+    'Café' + dots + ' 430 more', '123' + dots + '456', 'A\uE020B' + dots + ' 7'];
+  for (const text of unchanged) await reader.synthesize(text, options);
+  await runtime.offlineProvider('other', settings).synthesize(line, options);
+  expect(sent.slice(1).map(text => text.replace(/^\[Speak in [^\]]+\] /, ''))).toEqual([...unchanged, line]);
+});
+
+function fishEvent(audio = '//uQAQ==') {
+  return 'data: ' + JSON.stringify({
+    audio_base64: audio, content: 'Café 430', chunk_seq: 0, chunk_audio_offset_sec: 0,
+    alignment: { audio_duration: 2, segments: [{ text: 'Café', start: 0, end: 1 }, { text: '430', start: 1, end: 2 }] },
+  }) + '\r\n\r\n';
+}
+
+async function fishDownload() {
+  const { runtime, voice, saveClip } = await fixture(true);
+  const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
+  const signals: AbortSignal[] = [];
+  vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+    signals.push(init.signal!);
+    return new Response(new ReadableStream<Uint8Array>({ start(c) { streams.push(c); } }),
+      { headers: { 'Content-Type': 'text/event-stream' } });
+  });
+  await runtime.startDownload('book', voice, ['a']);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(signals).toHaveLength(1);
+  return { streams, signals, saveClip, send: (text: string) => streams[0].enqueue(new TextEncoder().encode(text)) };
+}
+
+it('finishes a slow Fish Audio Download after audio arrives before the initial deadline (#900)', async () => {
+  const { streams, signals, saveClip } = await fishDownload();
+  await vi.advanceTimersByTimeAsync(49_504);
+  const bytes = new TextEncoder().encode(fishEvent());
+  const split = bytes.indexOf(0xc3) + 1;
+  streams[0].enqueue(bytes.slice(0, split));
+  streams[0].enqueue(bytes.slice(split));
+  await vi.advanceTimersByTimeAsync(39_108);
+  expect(signals).toHaveLength(1);
+  expect(signals[0].aborted).toBe(false);
+  expect(saveClip).not.toHaveBeenCalled();
+  streams[0].close();
+  await vi.advanceTimersByTimeAsync(10);
+  expect(saveClip).toHaveBeenCalledOnce();
+});
+
+it('keeps a silent Fish Audio Download at 60s despite headers, comments and metadata (#900)', async () => {
+  const { signals, saveClip, send } = await fishDownload();
+  await vi.advanceTimersByTimeAsync(49_000);
+  send(': heartbeat\n\ndata: {}\n\n' + fishEvent(''));
+  await vi.advanceTimersByTimeAsync(10_999);
+  expect(signals[0].aborted).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(signals[0].aborted).toBe(true);
+  expect(saveClip).not.toHaveBeenCalled();
+});
+
+it.each([false, true])('bounds a slow Fish Audio Download by idle time and total time, ongoing=%s (#900)', async ongoing => {
+  const { signals, saveClip, send } = await fishDownload();
+  await vi.advanceTimersByTimeAsync(40_000);
+  send(fishEvent());
+  await vi.advanceTimersByTimeAsync(40_000);
+  if (ongoing) send(fishEvent());
+  await vi.advanceTimersByTimeAsync(ongoing ? 39_999 : 19_999);
+  expect(signals).toHaveLength(1);
+  expect(signals[0].aborted).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(signals[0].aborted).toBe(true);
+  expect(saveClip).not.toHaveBeenCalled();
+});
+
+it('retries a lost Fish Audio stream immediately under the existing retry policy and never saves partial audio (#900)', async () => {
+  const { streams, signals, saveClip, send } = await fishDownload();
+  send(fishEvent());
+  await vi.advanceTimersByTimeAsync(5);
+  streams[0].error(new Error('lost body'));
+  await vi.advanceTimersByTimeAsync(1001);
+  expect(signals).toHaveLength(2);
+  expect(saveClip).not.toHaveBeenCalled();
+  streams[1].enqueue(new TextEncoder().encode(fishEvent()));
+  streams[1].close();
+  await vi.advanceTimersByTimeAsync(10);
+  expect(saveClip).toHaveBeenCalledOnce();
+});

@@ -122,6 +122,36 @@ const value = async (expression, timeoutMs) => {
     stages.readerDoneAt = Date.now() - stages.start;
     return typeof v === 'string' ? v.slice(0, 40) : (v.byteLength + ' bytes');`;
 
+  // Fish Audio Downloads consume the live stream (#900). A stream that
+  // already failed must reject its first read without a second native event.
+  const streamCase = (url, delayMs) => `
+    var r = await fetch(${JSON.stringify(url)});
+    stages.fetchResolvedAt = Date.now() - stages.start;
+    stages.tag = Object.prototype.toString.call(r); stages.responseType = r.constructor.name; stages.streaming = typeof r.startStreaming;
+    if (${delayMs}) await new Promise(function (res) { setTimeout(res, ${delayMs}); });
+    var reader = r.body.getReader();
+    stages.readerCalledAt = Date.now() - stages.start;
+    stages.bytes = 0;
+    try {
+      for (;;) {
+        var chunk = await reader.read();
+        if (chunk.done) return stages.bytes;
+        stages.bytes += chunk.value.byteLength;
+      }
+    } finally {
+      reader.releaseLock();
+    }`;
+  const completeStream = (r) => r.ended === 'resolved' && r.bytes === 3000 && r.responseType === 'FetchResponse' && r.streaming === 'function';
+  await armAndGet('ok-stream', streamCase(base + '/ok/bytes', 0), 15_000);
+  if (!completeStream(results.get('ok-stream'))) throw new Error('Expo stream control failed');
+  expect('ok-stream', completeStream);
+  expect('p8k-stream-immediate', (r) => r.ended === 'rejected' && r.bytes === 8192 &&
+    r.readerCalledAt < cutAt && r.ms < cutAt + 3000);
+  await armAndGet('p8k-stream-immediate', streamCase(cutUrl('/cut/bytes', 8192), 0), 10_000);
+  expect('p8k-stream-delayed', (r) => r.ended === 'rejected' && r.bytes === 0 && r.fetchResolvedAt < cutAt &&
+    r.readerCalledAt >= cutAt + 500 && (r.ms - r.readerCalledAt) < 1500);
+  await armAndGet('p8k-stream-delayed', streamCase(cutUrl('/cut/bytes', 8192), cutAt + 1500), 10_000);
+
   // --- Control 2: 8192-byte prefix, cut at +1000 ms ---
   expect('p8k-text-immediate', (r) => r.ended === 'rejected' && r.fetchResolvedAt < cutAt && r.readerCalledAt < cutAt && r.ms < cutAt + 3000);
   await armAndGet('p8k-text-immediate', cutCase('/cut/text', 8192, 'text', 0), 30_000);
@@ -182,4 +212,4 @@ const value = async (expression, timeoutMs) => {
   process.exitCode = failed.length ? 1 : 0;
   socket.close();
   await sleep(100);
-})().catch((error) => { console.error(error.message); process.exitCode = 1; });
+})().catch((error) => { socket?.close(); console.error(error.message); process.exitCode = 1; });

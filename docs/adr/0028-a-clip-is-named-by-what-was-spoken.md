@@ -104,3 +104,24 @@ absent from the word timings, and the clip was 0.34 s shorter than the sentence
 without brackets, in which "Fireball" alone took 0.64 s. Angle brackets inside a
 sentence were kept in the text Fish returned and not voiced, in a comparison or
 not.
+
+## PDF Contents leader dots (#900)
+
+One PDF's Contents used U+E020 for every dot between a title and its page
+number. On four verified rows the runs had 51, 68, 59 and 65 dots. The same
+pages use other private glyphs for letters. A blanket private-use filter
+would damage words.
+
+Reading and Download adapt the request at the same point after Consent and
+an exact Clip miss. The Library format or the saved PDF plan identifies a
+PDF. The rule requires one line, a title containing a letter, a single run
+of at least two U+E020 characters and a final one-to-five-digit page number.
+The gap becomes a space. The response's Word Timings map back through that
+gap before the Clip is cached. Reading then restores any removed brackets
+for the individual Utterance.
+
+The PDF, its source ranges, the plan, the Speech Text key and saved Clips
+stay unchanged. In the affected chapter, rewriting keys would have reduced
+276 matches to one. A title with a corrected ligature still needs its own
+Clip. The download reuses only the exact original key, without relabelling
+old recordings.

@@ -61,6 +61,14 @@ text/bytes/JSON consumption both immediately and after the cut, cancellation of
 a stalled body, and complete-body controls. Preserve failed attempts. The probe
 prints one result per case and exits nonzero if an expectation fails.
 
+The stream checks for #900 require a fresh native build with the Expo
+`startStreaming` patch. The complete control reads 3,000 bytes through
+`FetchResponse.body.getReader()`. The immediate read receives the 8,192-byte
+prefix before rejecting. For the delayed read, fetch must resolve before the
+cut and the first read must reject after the cut without delivering any bytes.
+This tests the native response boundary. The Fish Audio event parser, Download
+deadlines and saved Clips have separate host tests.
+
 ## Voice-list recovery (real native touch)
 
 Configure the enabled OpenAI Compatible Provider to the local server. Cold

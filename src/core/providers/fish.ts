@@ -3,7 +3,7 @@ import { countWords, fishLanguageHint, HINT_WORDS } from '../fish-language-hint'
 import { withTimeout } from '../timeout';
 import { PCM_SAMPLE_RATE, base64ToBytes, concatBytes, readClip } from './audio';
 import { SynthesisError } from './errors';
-import { responseErrorText, responseJSON, responseText, throwIfAborted } from './response';
+import { consume, responseErrorText, responseJSON, responseText, throwIfAborted } from './response';
 import { mayRetryServerError, serverErrorNote, serverErrorPause } from './server-error';
 import { isSpeakable } from './speechify';
 import { MULTILINGUAL, type ListVoicesOptions, type SynthesisOptions, type SynthesisResult, type TTSProvider, type VoiceInfo } from './types';
@@ -354,6 +354,45 @@ export function parseEventStream(body: string): FishEvent[] {
     }
   }
   return events;
+}
+
+/** Only a complete audio event earns more time. Headers, keep-alives and
+ * alignment updates alone cannot extend a Download. Wait for clean EOF
+ * before returning any events to mergeEvents, even after the last audio. */
+async function readEvents(response: Response, what: string, signal?: AbortSignal, progress?: () => void) {
+  if (!progress || !response.body?.getReader) return parseEventStream(await responseText(response, what, signal));
+  const body = response.body;
+  return consume(async () => {
+    const reader = body.getReader();
+    const cancel = () => { void reader.cancel().catch(() => {}); };
+    signal?.addEventListener('abort', cancel);
+    const events: FishEvent[] = [];
+    const decoder = new TextDecoder();
+    // Split at LF before decoding. A network read may end halfway through
+    // a UTF-8 character, or partway through a large base64 field.
+    const pending: Uint8Array<ArrayBuffer>[] = [];
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        throwIfAborted(signal, what);
+        if (done) return events.concat(parseEventStream(decoder.decode(concatBytes(pending))));
+        const end = value.lastIndexOf(10) + 1;
+        if (!end) {
+          if (value.length) pending.push(value);
+          continue;
+        }
+        pending.push(value.subarray(0, end));
+        const batch = parseEventStream(decoder.decode(pending.length === 1 ? pending[0] : concatBytes(pending)));
+        pending.length = 0;
+        if (end < value.length) pending.push(value.subarray(end));
+        for (const event of batch) events.push(event);
+        if (batch.some(e => typeof e.audio_base64 === 'string' && e.audio_base64.trim())) progress();
+      }
+    } finally {
+      signal?.removeEventListener('abort', cancel);
+      reader.releaseLock();
+    }
+  }, what, signal);
 }
 
 export type MergedStream = {
@@ -789,7 +828,7 @@ function fishClient(cfg: FishConfig, deps: FishDeps, anonymous: boolean): TTSPro
     return fishLanguageHint(text, await voiceLocale(decoded, signal));
   }
 
-  async function speak(text: string, voice: string, signal?: AbortSignal, hinted = true): Promise<SynthesisResult> {
+  async function speak(text: string, voice: string, signal?: AbortSignal, hinted = true, progress?: () => void): Promise<SynthesisResult> {
     requireKey();
     const decoded = decodeFishVoice(voice);
     if (!decoded) throw new SynthesisError('unknown', `Unknown Fish Audio voice: ${voice}`);
@@ -802,7 +841,7 @@ function fishClient(cfg: FishConfig, deps: FishDeps, anonymous: boolean): TTSPro
     const body = { text: hint + text, format: FISH_FORMAT, mp3_bitrate: MP3_BITRATE, latency: 'normal', ...(decoded.id === DEFAULT_VOICE ? {} : { reference_id: decoded.id }) };
     const init: RequestInit = { method: 'POST', headers: headers({ 'Content-Type': 'application/json', model: model() }), body: JSON.stringify(body), signal };
     const { response, note } = await exchange('/v1/tts/stream/with-timestamp', init, what);
-    const events = parseEventStream(await responseText(response, what, signal));
+    const events = await readEvents(response, what, signal, progress);
     let merged: MergedStream;
     try {
       merged = mergeEvents(events);
@@ -940,7 +979,7 @@ function fishClient(cfg: FishConfig, deps: FishDeps, anonymous: boolean): TTSPro
     },
 
     synthesize(text: string, o: SynthesisOptions): Promise<SynthesisResult> {
-      return speak(text, o.voice, o.signal);
+      return speak(text, o.voice, o.signal, true, o.onAudioProgress);
     },
   };
   return provider;

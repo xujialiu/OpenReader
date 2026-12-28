@@ -1,0 +1,13 @@
+diff --git a/node_modules/expo/ios/Expo/Fetch/ExpoFetchModule.swift b/node_modules/expo/ios/Expo/Fetch/ExpoFetchModule.swift
+index 7b4013e..c46a05c 100644
+--- a/node_modules/expo/ios/Expo/Fetch/ExpoFetchModule.swift
++++ b/node_modules/expo/ios/Expo/Fetch/ExpoFetchModule.swift
+@@ -46,3 +46,7 @@
+-      AsyncFunction("startStreaming") { (response: NativeResponse) -> Data? in
++      AsyncFunction("startStreaming") { (response: NativeResponse) throws -> Data? in
++        // Before streaming starts there is no didFailWithError event to wake the reader (#900).
++        if response.state == .errorReceived {
++          throw response.error ?? FetchUnknownException()
++        }
+         return response.startStreaming()
+       }.runOnQueue(fetchRequestQueue)

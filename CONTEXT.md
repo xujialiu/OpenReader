@@ -111,12 +111,10 @@ a key does, and is never sent to another.
 _Avoid_: auth headers, token, proxy headers, custom headers, access token
 
 **Speech Text**:
-The form of an utterance's text that is actually sent to a provider to be
-spoken. It differs from the utterance's own text only where the owner has asked
-for enclosing brackets to be removed; a language hint may travel in front of it
-but is not part of it. A provider's word timings are reported in its
-coordinates and are turned back into the utterance's before anything is
-highlighted.
+The form of an Utterance used to request speech and identify its Clip, after
+any selected bracket removal. A Provider request can replace PDF Contents
+leader dots with a space or add a Language Hint. Word Timings refer back to
+the Speech Text and then to the Utterance for highlighting.
 _Avoid_: stripped text, cleaned text, normalized text, TTS text
 
 **Language Hint**:
