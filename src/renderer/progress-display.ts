@@ -5,7 +5,7 @@ import { calculate, compare } from 'specificity';
 
 type HtmlNode = ReturnType<typeof parseDocument>['children'][number];
 type HtmlElement = ReturnType<typeof DomUtils.getElementsByTagName>[number];
-type Display = { hidden: boolean | undefined; important: boolean };
+type Display = { value: string | undefined; important: boolean };
 type Rule = Display & { matches: (node: HtmlElement) => boolean; specificity: ReturnType<typeof calculate> };
 type Sheet = { path: string; css: string };
 type ReadSheet = (from: string, href: string) => Sheet | undefined;
@@ -18,7 +18,7 @@ function displayDeclaration(nodes: List<CssNode>): Display | undefined {
     const value = ident.decode(generate(node.value)).trim().toLowerCase();
     // Invalid declarations cannot undo a valid display rule. Revert restores the HTML default.
     if (value !== 'none' && lexer.matchProperty('display', value).error) return;
-    winner = { hidden: value === 'revert' ? undefined : value === 'none', important: !!node.important };
+    winner = { value: value === 'revert' ? undefined : value, important: !!node.important };
   });
   return winner;
 }
@@ -121,13 +121,13 @@ export function progressDisplay(read: ReadSheet) {
     const inline = new Map<string, Display | undefined>();
     return (offset: number, css?: string) => {
       const sheet = byOffset.get(offset);
-      if (!css || !/display|\\/i.test(css)) return sheet?.hidden;
+      if (!css || !/display|\\/i.test(css)) return sheet?.value;
       if (!inline.has(css)) {
         const ast = parse(css, { context: 'declarationList' });
         inline.set(css, ast.type === 'DeclarationList' ? displayDeclaration(ast.children) : undefined);
       }
       const declaration = inline.get(css);
-      return declaration && (declaration.important || !sheet?.important) ? declaration.hidden : sheet?.hidden;
+      return declaration && (declaration.important || !sheet?.important) ? declaration.value : sheet?.value;
     };
   };
 }

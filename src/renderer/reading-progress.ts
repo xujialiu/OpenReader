@@ -1,6 +1,6 @@
 import { Parser } from 'htmlparser2';
 import { decodeEpubMemberName, decodeEpubText } from '../core/document/epub-text';
-import { matchAnchor, readLocator, type ReadingPlace } from '../core/document';
+import { findAnchor, readLocator, type ReadingPlace, type TextAnchor } from '../core/document';
 import { readArchiveMember, resolveArchivePath } from '../core/document/cover';
 import { readDocumentPackage } from '../core/document/navigation';
 import { readZipDirectory, type ArchiveBytes, type LocatedZipMember } from '../core/document/zip';
@@ -9,6 +9,27 @@ import { progressDisplay, parseSection } from './progress-display';
 import { matchImageAnchor } from './image-anchor';
 
 const excluded = new Set(['head', 'script', 'style', 'noscript', 'template', 'rt', 'rp', 'title']);
+const blockElements = new Set([
+  'address', 'article', 'aside', 'blockquote', 'caption', 'dd', 'details', 'div', 'dl', 'dt', 'fieldset',
+  'figcaption', 'figure', 'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hgroup', 'hr',
+  'li', 'main', 'menu', 'nav', 'ol', 'p', 'pre', 'section', 'summary', 'table', 'tbody', 'td', 'tfoot',
+  'th', 'thead', 'tr', 'ul',
+]);
+
+function separates(name: string, display?: string) {
+  if (!display || display === 'inherit') return blockElements.has(name);
+  return !/^(?:inline|ruby|contents|initial|unset)/.test(display);
+}
+
+// Match the page walker's desktop quotation, including #337's filename exclusion.
+function imageDescription(attributes: Record<string, string>) {
+  const label = attributes['aria-label']?.trim();
+  if (label) return label;
+  const alt = attributes.alt?.trim();
+  if (!alt || /\s/.test(alt)) return alt;
+  return /^(?:https?|file|data):|[\\/]|[.](?:png|jpe?g|gif|svg|webp|bmp|tiff?|avif)$/i.test(alt) ? '' : alt;
+}
+
 const weight = (text: string) => text.replace(/\s/gu, '').length;
 export type SectionLength = { path: string; length: number };
 
@@ -27,33 +48,42 @@ function stylesIn(archive: ArchiveBytes, members: Map<string, LocatedZipMember>)
 }
 
 /** Count body text without retaining a DOM. For a saved CFI retain only its element's text. */
-async function measure(source: string, steps: number[], hidden: (at: number, css?: string) => boolean | undefined, yieldIfBusy: () => Promise<void>) {
-  const stack: { name: string; implied: boolean; children: number; visible: boolean; onPath: boolean }[] = [];
+async function measure(source: string, steps: number[], displayAt: (at: number, css?: string) => string | undefined, yieldIfBusy: () => Promise<void>) {
+  const stack: { name: string; implied: boolean; children: number; visible: boolean; onPath: boolean; collect: boolean }[] = [];
   let length = 0;
-  let start: number | null = null;
-  let inside = false;
-  const parts: string[] = [];
-  let textOffset = 0;
+  type Run = { start: number; parts: string[]; size: number; images: { at: number; text: string }[] };
+  const runs: Run[] = [];
+  let current: Run | undefined;
+  function run() {
+    if (!current) {
+      current = { start: length, parts: [], size: 0, images: [] };
+      runs.push(current);
+    }
+    return current;
+  }
   let markdown = false;
   function append(text: string) {
+    if (stack.at(-1)?.collect) {
+      const here = run();
+      here.parts.push(text);
+      here.size += text.length;
+    }
     length += weight(text);
-    if (inside) { parts.push(text); textOffset += text.length; }
   }
-  const images: { at: number; text: string }[] = [];
-  function enter(name: string, visible: boolean, implied = false) {
+  function enter(name: string, visible: boolean, implied = false, display?: string) {
     const parent = stack.at(-1);
     const step = parent ? 2 * ++parent.children : 0;
     // epub.js paths start at the document element's children.
     const onPath = parent ? parent.onPath && step === steps[stack.length - 1] : name === 'html';
-    stack.push({ name, implied, children: 0, visible, onPath });
-    if (visible && onPath && stack.length === steps.length + 1) {
-      start = length;
-      inside = true;
-    }
+    // A nested Block counts toward the percentage but has its own CFI.
+    // The parent can continue in another run at a later weight (#1099).
+    const split = visible && parent?.collect && separates(name, display);
+    if (split) current = undefined;
+    const collect = visible && ((onPath && stack.length === steps.length) || (!!parent?.collect && !split));
+    stack.push({ name, implied, children: 0, visible, onPath, collect });
   }
   function leave() {
     stack.pop();
-    if (stack.length <= steps.length) inside = false;
   }
   const parser = new Parser({
     onopentag(name, attributes) {
@@ -72,8 +102,9 @@ async function measure(source: string, steps: number[], hidden: (at: number, css
       if (parent?.name === 'table' && (name === 'tr' || name === 'col')) {
         enter(name === 'tr' ? 'tbody' : 'colgroup', parent.visible, true);
       }
-      const visible = (name === 'body' || !!parent?.visible) && !excluded.has(name)
-        && !(hidden(parser.startIndex, attributes.style) ?? (attributes.hidden !== undefined));
+      const eligible = (name === 'body' || !!parent?.visible) && !excluded.has(name);
+      const display = eligible ? displayAt(parser.startIndex, attributes.style) : undefined;
+      const visible = eligible && (display === undefined ? attributes.hidden === undefined : display !== 'none');
       // Keep the same text as the live Block, including the offsets of
       // sentences following a formula. Still count the real CFI steps.
       const speech = markdown && name === 'span' ? attributes['data-or-speech'] : undefined;
@@ -82,12 +113,15 @@ async function measure(source: string, steps: number[], hidden: (at: number, css
         enter(name, false);
         return;
       }
-      enter(name, visible);
-      if (!visible || !inside) return;
-      if (name === 'br') { parts.push('\n'); textOffset++; }
+      enter(name, visible, false, display);
+      if (!stack.at(-1)?.collect) return;
+      if (name === 'br') append('\n');
       if (name === 'img') {
-        const description = attributes['aria-label'] || attributes.alt;
-        if (description) images.push({ at: textOffset, text: description });
+        const description = imageDescription(attributes);
+        if (description) {
+          const here = run();
+          here.images.push({ at: here.size, text: description });
+        }
       }
     },
     ontext(text) {
@@ -99,7 +133,7 @@ async function measure(source: string, steps: number[], hidden: (at: number, css
     },
   }, { recognizeSelfClosing: true });
   await parseSection(parser, source, yieldIfBusy);
-  return { length, start, text: parts.join(''), images };
+  return { length, runs };
 }
 
 export async function indexReadingText(archive: ArchiveBytes, yieldIfBusy: () => Promise<void>): Promise<SectionLength[]> {
@@ -130,12 +164,17 @@ export async function readingPercentage(archive: ArchiveBytes, sections: Section
   const members = new Map(readZipDirectory(archive).map(item => [decodeEpubMemberName(item.name), item]));
   const sectionPath = sections[section].path;
   const source = markup(archive, members.get(sectionPath));
-  const hidden = await stylesIn(archive, members)(sectionPath, source, yieldIfBusy);
+  const display = await stylesIn(archive, members)(sectionPath, source, yieldIfBusy);
   const steps = path[1].slice(1).split('/').map(Number);
-  const { length, start, text, images } = await measure(source, steps, hidden, yieldIfBusy);
-  if (start === null || length !== sections[section].length) return null;
-  const match = images.length ? matchImageAnchor(place.anchor, text, images) : matchAnchor(place.anchor, text);
-  if (!match || match === 'uncertain' || match.ambiguous) return null;
+  const { length, runs } = await measure(source, steps, display, yieldIfBusy);
+  if (length !== sections[section].length) return null;
+  const found = findAnchor(place.anchor, runs.map(({ start, parts, images }) => {
+    const text = parts.join('');
+    const match = images.length ? (anchor: TextAnchor) => matchImageAnchor(anchor, text, images) : undefined;
+    return { locator: place.locator, start, text, match };
+  }));
+  if (!found || found.ambiguous) return null;
+  const { start, text } = found.place;
   const before = sections.slice(0, section).reduce((sum, item) => sum + item.length, 0);
-  return Math.round(100 * (before + start + weight(text.slice(0, match.start))) / total);
+  return Math.round(100 * (before + start + weight(text.slice(0, found.match.start))) / total);
 }
