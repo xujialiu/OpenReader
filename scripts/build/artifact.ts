@@ -4,7 +4,7 @@ import path from 'node:path';
 
 import { buildIdentity, type BuildVariant } from '../../src/build/build-variant';
 import { embeddedIdentity } from './bundle-version';
-import { isPurchaseSource } from './metro-resolution';
+import { isFreePurchaseSource, isPurchaseSource } from './metro-resolution';
 
 interface ArtifactEvidence {
   readonly plist: Record<string, unknown>;
@@ -42,7 +42,9 @@ export function inspectBundle(versionLine: string, variant: BuildVariant, bundle
   }
   const paidSources = (sources ?? []).filter(source => {
     const relative = source.startsWith(`${root}${path.sep}`) ? path.relative(root, source) : source.replace(/^\/+/, '');
-    return isPurchaseSource(relative.split(path.sep).join('/'));
+    const file = relative.split(path.sep).join('/');
+    require(!identity.purchases || !isFreePurchaseSource(file), `Source map purchase graph includes a free implementation in formal: ${file}.`);
+    return isPurchaseSource(file);
   });
   if (sources !== undefined) {
     require(sources.length > 0, 'The source map contains no modules.');

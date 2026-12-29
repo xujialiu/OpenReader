@@ -25,6 +25,18 @@ describe('the shipped purchase graph (#324)', () => {
     }
   });
 
+  it.each(['purchase-free.ts', 'purchase-setup-free.ts', 'purchase-ui-free.tsx'])(
+    'excludes the free implementation %s from formal (#998)', file => {
+      const replacement = source('src/app/' + file);
+      expect(() => resolveVariantFile(root, 'formal', replacement)).toThrow(/formal/);
+      for (const variant of ['free', 'debug'] as const) {
+        expect(resolveVariantFile(root, variant, replacement)).toBe(replacement);
+      }
+      const dependency = source('node_modules/other/' + file);
+      expect(resolveVariantFile(root, 'formal', dependency)).toBe(dependency);
+    },
+  );
+
   it('retains the real formal path and ignores unrelated files/assets', () => {
     for (const file of ['src/app/purchase.ts', 'src/app/purchase-ui.tsx', 'src/purchase/storekit.ts', 'modules/open-reader-store/index.ts']) {
       const resolution = source(file);

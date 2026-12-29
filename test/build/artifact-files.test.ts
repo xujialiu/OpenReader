@@ -55,6 +55,16 @@ it.each([
   expect(inspectBundle(APP_VERSION, 'free', bundle, allowed).paidSources).toEqual([]);
 });
 
+it.each(['/src/app/purchase-free.ts', 'src/app/purchase-setup-free.ts', path.join(root, 'src/app/purchase-ui-free.tsx')])(
+  'rejects a formal inventory containing %s even alongside paid modules (#998)', replacement => {
+    const bundle = Buffer.from(`"${APP_VERSION}"; "openreader-variant:formal"; "OpenReaderStore";
+      "top.xujialiu.openreader.trial"; "top.xujialiu.openreader.unlock";`);
+    const sources = ['/src/purchase/products.ts', '/src/app/purchase.ts', '/src/app/purchase-setup.ts', '/src/app/purchase-ui.tsx'];
+    expect(inspectBundle(APP_VERSION, 'formal', bundle, sources).paidSources).toEqual(sources);
+    expect(() => inspectBundle(APP_VERSION, 'formal', bundle, [...sources, replacement])).toThrow(/purchase graph/);
+  },
+);
+
 // Each CLI case starts two fresh Node processes with the TypeScript loader (#599).
 const cliOptions = { timeout: 15_000 };
 it.each(['flat', 'indexed'])('executes the bundle-check CLI with a %s map through a symlink and fails closed', cliOptions, (format) => {
