@@ -278,10 +278,11 @@ export function createScheduler(deps: SchedulerDeps) {
     /** Still a chapter of this download that may be written: the task runs, and the chapter is in it and not paused. */
     const selected = (id: string) => task.chapters.includes(id) && !task.paused?.includes(id) && !task.recheckHeld?.includes(id);
     const here = (id: string) => active(task) && selected(id);
-    // Connectivity can change the state before an outstanding refusal or
-    // storage failure arrives, or while the rest of the window drains (#617).
+    // Connectivity and background expiration can change the state before a
+    // refusal arrives or while the rest of the window drains (#617, #1044).
     const canRecord = (id: string, error: unknown) => selected(id) && (active(task) ||
-      (blocks(error) && (task.state === 'waiting' || task.state === 'queued') && deps.tasks().includes(task)));
+      (blocks(error) && (task.state === 'waiting' || task.state === 'queued' || task.state === 'interrupted') &&
+        deps.tasks().includes(task)));
     const going = () => active(task) && deps.allowed() && !stops.length && !unreadable;
     const width = () => Math.max(1, Math.floor(deps.concurrency?.(task) ?? 1) || 1);
     /** Every chapter being written, for the drawer and the Live Activity; replaced, never changed in place. */

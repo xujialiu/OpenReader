@@ -9,11 +9,23 @@ import { SEGMENTATION } from '../../src/core/segmenter/revision';
 const h = vi.hoisted(() => ({
   open: vi.fn<() => Promise<unknown>>(),
   connectivity: (_event: { connected: boolean }) => {},
+  expired: () => {},
+  states: new Set<(value: string) => void>(),
 }));
-vi.mock('react-native', () => ({ AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) }, Platform: { OS: 'ios' } }));
+vi.mock('react-native', () => ({
+  AppState: {
+    currentState: 'active',
+    addEventListener: (_event: string, listener: (value: string) => void) => {
+      h.states.add(listener);
+      return { remove: () => h.states.delete(listener) };
+    },
+  },
+  Platform: { OS: 'ios' },
+}));
 vi.mock('expo-file-system', () => ({ FileMode: { ReadOnly: 'r' } }));
 vi.mock('../../modules/open-reader-offline', () => ({ offlineNative: {
-  addListener(event: string, listener: typeof h.connectivity) {
+  addListener(event: string, listener: typeof h.connectivity & typeof h.expired) {
+    if (event === 'expired') h.expired = listener;
     if (event === 'connectivity') h.connectivity = listener;
     return { remove() {} };
   },
@@ -163,6 +175,37 @@ it.each([false, true])('recovers a dropped request when connectivity returns bef
   expect(fetch.mock.calls.map(([, options]) => JSON.parse(String(options?.body)).input)).toEqual([sentence, 'Added.', sentence]);
   expect(saveClip.mock.calls.map(([, , text]) => text)).toEqual(['Added.', sentence]);
   expect(task).toMatchObject({ state: 'done', failed: [], error: null });
+});
+
+it.each(['credentials', 'write', 'success'])('preserves a late %s result across background expiration (#1044)', async result => {
+  const { runtime, voice, saveClip } = await fixture();
+  const reply = Promise.withResolvers<Response>();
+  const fetch = vi.fn<typeof globalThis.fetch>().mockReturnValueOnce(reply.promise).mockImplementation(async () => pcm());
+  vi.stubGlobal('fetch', fetch);
+  if (result === 'write') saveClip.mockRejectedValueOnce(new Error('Storage unavailable'));
+  await runtime.startDownload('book', voice, ['a']);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(fetch).toHaveBeenCalledOnce();
+  const [task] = runtime.downloadTasks('book');
+  h.states.forEach(listener => listener('background'));
+  await vi.advanceTimersByTimeAsync(1);
+  h.expired();
+  expect(task.state).toBe('interrupted');
+  reply.resolve(result === 'credentials' ? new Response('Refused', { status: 401 }) : pcm());
+  await vi.advanceTimersByTimeAsync(1);
+  expect(task.writing).toEqual([]);
+  h.states.forEach(listener => listener('active'));
+  await vi.advanceTimersByTimeAsync(1);
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(saveClip).toHaveBeenCalledTimes(result === 'credentials' ? 0 : 1);
+  if (result !== 'success') {
+    expect(task.state).toBe('blocked');
+    runtime.toggleTask(task);
+    await vi.advanceTimersByTimeAsync(1);
+  }
+  expect(task.state).toBe('done');
+  expect(fetch).toHaveBeenCalledTimes(result === 'credentials' ? 2 : 1);
+  expect(saveClip).toHaveBeenCalledTimes(result === 'write' ? 2 : 1);
 });
 
 it('a Download retries a failed body under the existing retry policy and saves only the completed Clip', async () => {
