@@ -353,9 +353,11 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
     settleVerification(turn);
   }
 
-  /** The products, loaded once and kept; asked for again only after a failure. */
-  function loadProducts(): Promise<StoreProduct[] | null> {
-    if (products) return Promise.resolve(products);
+  const hasTrial = (loaded: StoreProduct[] | null) => loaded?.some(product => product.id === TRIAL_PRODUCT);
+
+  /** An Unlock is usable on its own. Retry a missing Trial when it is needed (#970). */
+  function loadProducts(needTrial = false): Promise<StoreProduct[] | null> {
+    if (products && (!needTrial || hasTrial(products))) return Promise.resolve(products);
     if (loading) return loading;
     const timeout = deps.productTimeoutMs ?? DEFAULT_PRODUCT_TIMEOUT_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -363,10 +365,10 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       store.products(PRODUCTS),
       new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`no answer in ${timeout} ms`)), timeout); }),
     ]).then((loaded) => {
-      if (!loaded.some((product) => product.id === UNLOCK_PRODUCT) || !loaded.some((product) => product.id === TRIAL_PRODUCT))
+      if (!loaded.some((product) => product.id === UNLOCK_PRODUCT))
         throw new Error(`the App Store has ${loaded.length ? loaded.map((product) => product.id).join(', ') : 'none of the products'}`);
       products = loaded;
-      failedProducts = false;
+      failedProducts = !hasTrial(loaded);
       log(`products: ${loaded.map((product) => `${product.id} ${product.displayPrice}`).join(', ')}`);
       return loaded;
     }).catch((problem: unknown) => {
@@ -443,7 +445,8 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       return false;
     }
     if (speaks(access())) return true;
-    const price = unlockPrice(await loadProducts());
+    const loaded = await loadProducts(access().kind === 'not-started');
+    const price = unlockPrice(loaded);
     await waitForVerification();
     if (stopped) return false;
     const now = access();
@@ -453,7 +456,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       await ask.unavailable('verification');
       return false;
     }
-    if (!price) {
+    if (!price || (now.kind === 'not-started' && !hasTrial(loaded))) {
       await ask.unavailable();
       return false;
     }

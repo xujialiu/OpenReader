@@ -184,6 +184,38 @@ describe('the gate in front of a press of Play or a download', () => {
     expect(asked).toEqual(['unavailable']);
   });
 
+  it.each(['Settings', 'ended alert'])('allows an available Unlock from %s when the Trial product is missing (#970)', async from => {
+    const store = createFakeStore({ ...NOT_STARTED, trialStartedAt: START - TRIAL_MS }, { now: () => START });
+    const { purchases, asked } = setup({
+      store: { ...store, products: () => store.products([UNLOCK_PRODUCT]) },
+      answers: { ended: 'unlock' },
+    });
+    await purchases.ready();
+    const allowed = from === 'Settings' ? await purchases.unlock() : await purchases.askForSpeech();
+    expect(allowed).toBe(true);
+    expect(purchases.price()).toBe('$4.99');
+    expect(asked).toEqual(from === 'Settings' ? [] : ['ended $4.99']);
+    expect(store.calls.purchase).toBe(1);
+  });
+
+  it.each([UNLOCK_PRODUCT, TRIAL_PRODUCT])('requires both products to start a Trial and retries after receiving only %s (#970)', async id => {
+    const store = createFakeStore(NOT_STARTED, { now: () => START });
+    let complete = false;
+    const { purchases, asked } = setup({
+      store: { ...store, products: ids => store.products(complete ? ids : [id]) },
+      answers: { trial: 'start' },
+    });
+    expect(await purchases.startTrial()).toBe(false);
+    expect(store.calls.purchase).toBe(0);
+    expect(asked).toEqual(['unavailable']);
+    expect(purchases.price()).toBe(id === UNLOCK_PRODUCT ? '$4.99' : null);
+
+    complete = true;
+    expect(await purchases.startTrial()).toBe(true);
+    expect(asked).toEqual(['unavailable', 'trial $4.99']);
+    expect(store.calls.purchase).toBe(1);
+  });
+
   it('gives up waiting for products that never come', async () => {
     const store = createFakeStore(NOT_STARTED, { now: () => START });
     const { purchases, asked } = setup({ store: { ...store, products: () => new Promise(() => {}) } });
