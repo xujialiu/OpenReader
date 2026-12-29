@@ -330,24 +330,57 @@ function splitTimedNumbers(source: Token[], text: string, server: { key: string 
       next++;
       continue;
     }
-    const whole = text.slice(token.start, token.end);
-    if (!NUMBER.test(whole)) return source;
-    // A timed part may itself be grouped (1,000 and 50 for 1,000.50).
-    // Count groups, since a source digit can take two UTF-16 units.
-    const groups = [...whole.matchAll(/\p{Nd}+/gu)];
-    for (let i = 0; i < groups.length;) {
-      const key = server[next++]?.key;
-      if (!key || !NUMBER.test(key)) return source;
-      const start = groups[i].index;
-      i += key.split(/[.,]/).length;
-      if (i > groups.length) return source;
-      const last = groups[i - 1];
-      const end = last.index + last[0].length;
-      if (keyOf(whole.slice(start, end)) !== key) return source;
-      split.push({ key, start: token.start + start, end: token.start + end });
-    }
+    const parts = timedNumber(text.slice(token.start, token.end), token.start, server, next);
+    if (!parts) return source;
+    split.push(...parts);
+    next += parts.length;
   }
   return server.slice(next).some(t => NUMBER.test(t.key ?? '')) ? source : split;
+}
+
+function timedNumber(whole: string, offset: number, server: { key: string | null }[], next: number): Token[] | null {
+  if (!NUMBER.test(whole)) return null;
+  const split: Token[] = [];
+  // A timed part may itself be grouped (1,000 and 50 for 1,000.50).
+  // Count groups, since a source digit can take two UTF-16 units.
+  const groups = [...whole.matchAll(/\p{Nd}+/gu)];
+  for (let i = 0; i < groups.length;) {
+    const key = server[next++]?.key;
+    if (!key || !NUMBER.test(key)) return null;
+    const start = groups[i].index;
+    i += key.split(/[.,]/).length;
+    if (i > groups.length) return null;
+    const last = groups[i - 1];
+    const end = last.index + last[0].length;
+    if (keyOf(whole.slice(start, end)) !== key) return null;
+    split.push({ key, start: offset + start, end: offset + end });
+  }
+  return split;
+}
+
+// The number in 3.14kg can itself have several timings. Match ordinary
+// numbers here too: the extra digits of a quantity can prevent the
+// numbers-only pass from accounting for the full sequence (#1006).
+function timedQuantity(whole: string, start: number, server: { word: number; key: string | null }[], next: number): Token[] | null {
+  const parts = /^(\p{L}[\p{L}\p{M}]*)?(\p{Nd}+(?:[.,]\p{Nd}+)*)(\p{L}[\p{L}\p{M}]*)?$/u.exec(whole);
+  if (!parts) return null;
+  const [, prefix, digits, suffix] = parts;
+  if (prefix && suffix) return null;
+  const offset = start + (prefix?.length ?? 0);
+  const number = timedNumber(digits, offset, server, next + (prefix ? 1 : 0));
+  if (!number) return null;
+  const letters = prefix ?? suffix;
+  if (!letters) return number;
+  const boundary = prefix ? prefix.length : digits.length;
+  if (![...graphemeSegments(whole)].some(g => g.index === boundary)) return null;
+  const at = next + (prefix ? 0 : number.length);
+  const key = keyOf(letters);
+  if (server[at]?.key !== key) return null;
+  const left = prefix ? at : at - 1;
+  if (server[left + 1].word !== server[left].word + 1) return null;
+  return prefix
+    ? [{ key, start, end: offset }, ...number]
+    : [...number, { key, start: offset + digits.length, end: start + whole.length }];
 }
 
 // A Provider can time "do" and "n't", or "3" and "kg", separately.
@@ -368,27 +401,25 @@ function splitTimedPairs(
       continue;
     }
 
+    const whole = text.slice(token.start, token.end);
+    if (!APOSTROPHE.test(whole)) {
+      const parts = timedQuantity(whole, token.start, server, split.length);
+      if (!parts) return source;
+      split.push(...parts);
+      continue;
+    }
+
     const second = server[split.length + 1];
     if (!second || second.word !== first.word + 1) return source;
-    const whole = text.slice(token.start, token.end);
-    let boundary: number;
-    if (APOSTROPHE.test(whole)) {
-      // A timed piece can carry the opening quote or final comma. Keep
-      // apostrophes inside the token, including a closing single quote.
-      const left = words[first.word].text.trim().replace(/^\p{P}+/u, '');
-      const right = words[second.word].text.trim();
-      const length = whole.length - left.length;
-      if (length <= 0 || length > right.length) return source;
-      if (length < right.length && !/^\p{P}+$/u.test(right.slice(length))) return source;
-      if (spelling(left + right.slice(0, length)) !== spelling(whole)) return source;
-      boundary = left.length;
-    } else {
-      // Take the cut from the source: a normalized digit can be shorter.
-      const parts = /^(\p{Nd}+(?:[.,]\p{Nd}+)*)\p{L}[\p{L}\p{M}]*$/u.exec(whole)
-        ?? /^(\p{L}[\p{L}\p{M}]*)\p{Nd}+(?:[.,]\p{Nd}+)*$/u.exec(whole);
-      if (!parts) return source;
-      boundary = parts[1].length;
-    }
+    // A timed piece can carry the opening quote or final comma. Keep
+    // apostrophes inside the token, including a closing single quote.
+    const left = words[first.word].text.trim().replace(/^\p{P}+/u, '');
+    const right = words[second.word].text.trim();
+    const length = whole.length - left.length;
+    if (length <= 0 || length > right.length) return source;
+    if (length < right.length && !/^\p{P}+$/u.test(right.slice(length))) return source;
+    if (spelling(left + right.slice(0, length)) !== spelling(whole)) return source;
+    const boundary = left.length;
     if (keyOf(whole.slice(0, boundary)) !== first.key || keyOf(whole.slice(boundary)) !== second.key) return source;
     if (![...graphemeSegments(whole)].some(g => g.index === boundary)) return source;
     const cut = token.start + boundary;

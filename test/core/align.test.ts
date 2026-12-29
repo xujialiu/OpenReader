@@ -436,6 +436,24 @@ describe('alignWords on a server that rewrites the text before speaking it (issu
     expect(result.timestamps.map(t => t.start)).toEqual(words.map(w => w.start));
   });
 
+  it('keeps a split decimal and unit ahead of the next measurement (#1006)', () => {
+    const result = alignWords(spoken(['3', '14', 'kg', '3', 'kg']), '3.14kg 3 kg');
+    expect(result.timestamps.map(t => [t.start, t.charStart, t.charEnd])).toEqual([
+      [0, 0, 1], [0.1, 2, 4], [0.2, 4, 6], [0.3, 7, 8], [0.4, 9, 11],
+    ]);
+  });
+
+  it.each([
+    ['𝟙,𝟘𝟘𝟘.𝟝kg', ['1,000', '5', 'kg'], ['𝟙,𝟘𝟘𝟘', '𝟝', 'kg']],
+    ['A1.5', ['A', '1', '.', '5'], ['A', '1', '5']],
+    ['1.2 and 3.4kg', ['1', '2', 'and', '3', '4', 'kg'], ['1', '2', 'and', '3', '4', 'kg']],
+    ['3.14kg', ['3', '15', 'kg'], []],
+    ['3.14kg', ['3', '14'], []],
+    ['3.14kg and more', ['3', '14', 'kg'], []],
+  ] as const)('requires all the timed groups and letters in %s (#1006)', (text, words, expected) => {
+    expect(slices(text, alignWordsToText(spoken([...words]), text))).toEqual(expected);
+  });
+
   it('preserves whole quantity timings and rejects incomplete splits (#1006)', () => {
     expect(tokenize('3kg').map(t => t.key)).toEqual(['3kg']);
     expect(slices('3kg', alignWordsToText(spoken(['3kg']), '3kg'))).toEqual(['3kg']);
