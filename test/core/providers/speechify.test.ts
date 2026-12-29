@@ -454,6 +454,22 @@ describe('createSpeechifyProvider', () => {
     });
 
     // The Free plan allows one request at a time and one per second; a 429 says how long to wait (measured 2026-09-09)
+    it.each(['Monthly character allowance used up', 'Insufficient credits'])('stops after a 429 naming %s without a code (#921)', async message => {
+      const fetch = vi.fn(async () => Response.json({ error: { message } }, { status: 429 }));
+      await expect(provider(fetch).synthesize('Hi', GEORGE)).rejects.toMatchObject({ kind: 'quota', retriable: false });
+      expect(fetch).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+      [undefined, 'Rate limit reached'], [undefined, 'Your plan allows 1 request per second'],
+      ['rate_limited', 'Check your monthly character allowance'],
+    ])('preserves a temporary 429 with code %s and message %s (#921)', async (code, message) => {
+      const fetch = vi.fn().mockResolvedValueOnce(Response.json({ error: { code, message } }, { status: 429 }))
+        .mockResolvedValueOnce(reply([]));
+      await expect(provider(fetch).synthesize('Hi', GEORGE)).resolves.toMatchObject({ audio: 'pcm' });
+      expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
     it('waits what Retry-After says on a 429 and asks again, and the note counts the waits', async () => {
       waits = [];
       const fetchImpl = vi

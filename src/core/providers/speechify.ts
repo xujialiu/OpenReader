@@ -269,7 +269,11 @@ function isQuota(status: number, reason: { code: string; message: string }): boo
   // A 400 quoting a limit is the request's — "must not exceed 2000 characters" — never the plan's
   if (status !== 403 && status !== 429) return false;
   if (RATE_CODES.has(reason.code)) return false;
-  if (status === 429 && !reason.code) return false;
+  if (status === 429 && !reason.code) {
+    // A bare "limit reached" can mean requests per second. Require explicit
+    // evidence of an exhausted allowance before stopping the whole Download.
+    return /\binsufficient (?:credits?|balance)\b|\bcharacter (?:allowance|quota) (?:used up|exhausted|exceeded)\b/i.test(reason.message);
+  }
   return QUOTA.test(`${reason.code} ${reason.message}`);
 }
 
