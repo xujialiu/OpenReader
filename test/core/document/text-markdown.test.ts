@@ -1,10 +1,11 @@
 import { DOMParser } from '@xmldom/xmldom';
 import { strFromU8, strToU8, unzipSync } from 'fflate';
 import { expect, it } from 'vitest';
+import { markdownReferences, type MarkdownImages } from '../../../src/core/document/text-markdown';
 import { generateTextEpub } from '../../../src/core/document/text-publication';
 
-function convert(source: string, format: 'md' | 'txt' = 'md') {
-  const bytes = generateTextEpub(strToU8(source), format, 'utf-8', 'Synthetic', 'urn:test:markdown');
+function convert(source: string, format: 'md' | 'txt' = 'md', images?: MarkdownImages) {
+  const bytes = generateTextEpub(strToU8(source), format, 'utf-8', 'Synthetic', 'urn:test:markdown', images);
   const files = unzipSync(bytes);
   const read = (path: string) => strFromU8(files['EPUB/' + path]);
   const parse = (path: string) => new DOMParser({ onError: (_, message) => { throw Error(message); } })
@@ -63,4 +64,55 @@ it('linkifies complete web and email addresses, leaving interrupted DOIs, code a
     'https://doi.org/10.1234/abc', null,
   ]);
   expect(body.textContent).toContain('https://doi.org/10.1234/ def.');
+});
+
+it('returns exact parsed references, including fragments, and emits inert manuscript links (#903)', () => {
+  const source = [
+    '![A][fig] [*next*][chapter] [back](./Start.MD#top) [query](a.md?x=1&y=2#last)',
+    '![online](https://example.org/img.jpg) [web](https://example.org/file.md) [same](#local.md)',
+    '[absolute](/root.md) [other](//example.org/file.md) [book](book.epub#other.md)',
+    '`![c](code.png)` \\![escaped](escaped.png) <img src="raw.png"/>',
+    '', '~~~', '[no](code.md) ![no](code.png)', '~~~', '',
+    '[fig]: <img/a b.png>', '[chapter]: ../part.markdown#第一节', '[unused]: unused.md',
+  ].join('\n');
+  const references = markdownReferences(source);
+  expect(references).toEqual({
+    images: ['img/a%20b.png', 'https://example.org/img.jpg'],
+    links: ['../part.markdown#%E7%AC%AC%E4%B8%80%E8%8A%82', './Start.MD#top', 'a.md?x=1&y=2#last'],
+  });
+  const { bodies: [body] } = convert(source);
+  const spans = Array.from(body.getElementsByTagName('span'));
+  expect(spans.map(s => s.getAttribute('data-or-link'))).toEqual(references.links);
+  expect(spans[0].getElementsByTagName('em')[0].textContent).toBe('next');
+  expect(Array.from(body.getElementsByTagName('a')).map(a => a.getAttribute('href')).filter(Boolean))
+    .toEqual(['https://example.org/file.md']);
+});
+
+it('packs only referenced local pictures once per destination, in manuscript order (#903)', () => {
+  const source = [
+    '![A *figure* & "label"](<../img/a b.png> "Title & caption") ![again](../img/a%20b.png)',
+    '![B](other.jpg) ![missing](missing.png) ![remote](https://example.org/photo.png) ![unsafe](raw.svg)',
+  ].join('\n');
+  const png = { type: 'image/png', bytes: Uint8Array.of(137, 80, 78, 71) };
+  const jpg = { type: 'image/jpeg', bytes: Uint8Array.of(255, 216, 255) };
+  const images = new Map([
+    ['other.jpg', jpg], ['../img/a%20b.png', png], ['unused.jpg', jpg],
+    ['https://example.org/photo.png', png], ['raw.svg', { type: 'image/svg+xml', bytes: strToU8('<svg/>') }],
+  ]);
+  const { files, pack, bodies: [body], bytes, read } = convert(source, 'md', images);
+  const included = Array.from(body.getElementsByTagName('img'));
+  expect(included.map(t => t.getAttribute('src'))).toEqual(['images/1.png', 'images/1.png', 'images/2.jpg']);
+  expect(included[0].getAttribute('alt')).toBe('A figure & "label"');
+  expect(included[0].getAttribute('title')).toBe('Title & caption');
+  expect(body.textContent).toContain('missing remote unsafe');
+  expect(read('part-1.xhtml')).not.toMatch(/\.\.\/img|example\.org|raw\.svg/);
+  expect(files['EPUB/images/1.png']).toEqual(png.bytes);
+  expect(files['EPUB/images/2.jpg']).toEqual(jpg.bytes);
+  expect(Array.from(pack.getElementsByTagName('item')).filter(i => i.getAttribute('media-type')?.startsWith('image/'))
+    .map(i => [i.getAttribute('href'), i.getAttribute('media-type')])).toEqual([
+    ['images/1.png', 'image/png'], ['images/2.jpg', 'image/jpeg'],
+  ]);
+  expect(convert(source, 'md', new Map([...images].reverse())).bytes).toEqual(bytes);
+  expect(convert(source).bodies[0].textContent).toBe('A figure & "label" again\nB missing remote unsafe');
+  expect(convert('![](other.jpg)', 'md', images).bodies[0].getElementsByTagName('img')).toHaveLength(1);
 });

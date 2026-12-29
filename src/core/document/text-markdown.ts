@@ -1,7 +1,9 @@
 import MarkdownIt, { type Token } from 'markdown-it';
-import type { TextSpine } from './text-spine';
+import type { ReadingResource } from './reading-copy';
+import { xml, type TextSpine } from './text-spine';
 
 export const markdownHead = `<style>
+img { max-width: 100%; height: auto; }
 .or-table-scroll { max-width: 100%; overflow-x: auto; margin: 1em 0; }
 .or-table-scroll table { width: max-content; max-width: none; border-collapse: collapse; }
 .or-table-scroll th, .or-table-scroll td { max-width: 28em; padding: .35em .6em; border: 1px solid currentColor; vertical-align: top; }
@@ -49,7 +51,36 @@ function automaticLink(destination: string, label: string) {
   return true;
 }
 
-function inline(tokens: Token[], spine: TextSpine) {
+function relative(destination: string) {
+  return !!destination && !/^(?:[a-z][a-z\d+.-]*:|[\\/#?])/i.test(destination);
+}
+
+function manuscript(destination: string) {
+  return relative(destination) && /\.(?:md|markdown)$/i.test(destination.split(/[?#]/, 1)[0]);
+}
+
+/** Walk the same tokens as conversion. Image descriptions are text, so links
+ * or images nested inside them do not add another resource or destination. */
+export function markdownReferences(text: string): { images: string[]; links: string[] } {
+  const images: string[] = [], links: string[] = [];
+  for (const block of parser.parse(text, {})) {
+    for (const token of block.children ?? []) {
+      if (token.type === 'image') images.push(String(token.attrGet('src') ?? ''));
+      if (token.type === 'link_open') {
+        const href = String(token.attrGet('href') ?? '');
+        if (manuscript(href)) links.push(href);
+      }
+    }
+  }
+  return { images, links };
+}
+
+export type MarkdownImages = ReadonlyMap<string, { bytes: Uint8Array; type: string }>;
+const extensions = new Map([
+  ['image/jpeg', 'jpg'], ['image/png', 'png'], ['image/gif', 'gif'], ['image/webp', 'webp'], ['image/avif', 'avif'],
+]);
+
+function inline(tokens: Token[], spine: TextSpine, image: (destination: string) => string | undefined) {
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i];
     switch (token.type) {
@@ -64,12 +95,18 @@ function inline(tokens: Token[], spine: TextSpine) {
         spine.text(token.content);
         spine.close();
         break;
-      case 'image':
-        spine.text(inlineText(token.children ?? []));
+      case 'image': {
+        const href = image(String(token.attrGet('src') ?? ''));
+        const alt = inlineText(token.children ?? []);
+        if (href) spine.image(href, alt, String(token.attrGet('title') ?? ''));
+        else spine.text(alt);
         break;
+      }
       case 'link_open': {
         const href = String(token.attrGet('href') ?? '');
-        if (token.markup === 'linkify' && !automaticLink(href, tokens[i + 1].content)) {
+        if (manuscript(href)) {
+          spine.open('span', `<span data-or-link="${xml(href)}">`);
+        } else if (token.markup === 'linkify' && !automaticLink(href, tokens[i + 1].content)) {
           spine.text(tokens[i + 1].content);
           i += 2; // automatic links always have one text token followed by link_close
         } else spine.link(href, String(token.attrGet('title') ?? ''));
@@ -83,7 +120,22 @@ function inline(tokens: Token[], spine: TextSpine) {
   }
 }
 
-export function markdownSpine(text: string, spine: TextSpine) {
+export function markdownSpine(text: string, spine: TextSpine, images?: MarkdownImages): ReadingResource[] {
+  // Assign paths in order of appearance. Neither archive paths nor unused
+  // resources supplied by an importer can become part of the EPUB.
+  const resources = new Map<string, ReadingResource>();
+  function image(destination: string) {
+    const source = images?.get(destination);
+    if (!source || !relative(destination)) return;
+    const ext = extensions.get(source.type);
+    if (!ext) return;
+    const existing = resources.get(destination);
+    if (existing) return existing.href;
+    const href = `images/${resources.size + 1}.${ext}`;
+    resources.set(destination, { href, type: source.type, bytes: source.bytes });
+    return href;
+  }
+
   const tokens = parser.parse(text, {});
   for (const [i, token] of tokens.entries()) {
     if (token.hidden) continue; // paragraphs in tight list items
@@ -100,7 +152,7 @@ export function markdownSpine(text: string, spine: TextSpine) {
           spine.text(token.meta.task ? '☑ ' : '☐ ');
           spine.close();
         }
-        inline(token.children ?? [], spine);
+        inline(token.children ?? [], spine, image);
         break;
       case 'paragraph_open':
       case 'blockquote_open':
@@ -159,4 +211,5 @@ export function markdownSpine(text: string, spine: TextSpine) {
     }
   }
   spine.finish();
+  return [...resources.values()];
 }

@@ -121,6 +121,11 @@ export class TextSpine {
     this.append(`<${tag}/>`);
   }
 
+  image(href: string, alt: string, title: string) {
+    const label = title ? ` title="${xml(title)}"` : '';
+    this.append(`<img src="${xml(href)}" alt="${xml(alt)}"${label}/>`);
+  }
+
   text(value: string) {
     let at = 0;
     for (const end of chunkEnds(value)) {
