@@ -199,9 +199,8 @@ async function extractPackage(directory: Directory, archive: ArchiveBytes, yield
   }
 }
 
-async function unpack(id: DocumentId, file: File): Promise<string> {
+async function unpack(id: DocumentId, file: File, root = prepareRoot(id)): Promise<string> {
   const started = Date.now();
-  const root = prepareRoot(id);
   const mode = offlineNative?.processEpubMembers ? 'native' : 'JS';
   function ready(path: string, action: 'reused' | 'extracted') {
     debugLog('document', `package ${shortId(id)} ${action} (${mode}) in ${Date.now() - started} ms`);
@@ -245,7 +244,7 @@ async function unpack(id: DocumentId, file: File): Promise<string> {
   } finally { source.close(); }
 }
 
-type Operation = { kind: 'prepare'; done: Promise<string> } | { kind: 'discard'; done: Promise<void> };
+type Operation = { kind: 'prepare'; done: Promise<string> } | { kind: 'discard' | 'replace'; done: Promise<void> };
 const pending = new Map<DocumentId, Operation>();
 
 // A later open may follow a deletion queued behind an earlier open. Only the last operation
@@ -266,6 +265,64 @@ export function prepareEpubPublication(id: DocumentId, archive: File): Promise<s
   }
   const done = enqueue(id, () => unpack(id, archive));
   pending.set(id, { kind: 'prepare', done });
+  return done;
+}
+
+/** Extract privately, then switch both readers and the archive together. A
+ * same-size XHTML change would otherwise pass the ordinary package reuse test.
+ * The caller checks the saved records and commits Recheck around publish(). */
+export function replaceEpubPublication(id: DocumentId, archive: File, bytes: Uint8Array,
+  commit: (publish: () => void) => Promise<void>): Promise<void> {
+  const done = enqueue(id, async () => {
+    const native = offlineNative;
+    if (!native?.replaceFile) throw new Error('Atomic document storage is unavailable.');
+    const root = publicationRoot(id);
+    const parent = publicationDirectory();
+    parent.create({ intermediates: true, idempotent: true });
+    offlineNative?.excludeFromBackup(parent.uri);
+    const staging = new Directory(parent, '.upgrade-' + Date.now() + '-' + Math.random().toString(36).slice(2));
+    const candidate = new File(staging, 'next.epub');
+    const previous = new File(staging, 'previous.epub');
+    const extracted = new Directory(staging, 'next');
+    const restore: (() => void)[] = [];
+    let cleanup = true;
+    function park(directory: Directory, name: string) {
+      if (!directory.exists) return;
+      // Expo moves the handle as well as the directory. Save the old URI first.
+      const uri = directory.uri;
+      const backup = new Directory(staging, name);
+      directory.moveSync(backup);
+      restore.push(() => backup.moveSync(new Directory(uri)));
+    }
+    staging.create();
+    try {
+      candidate.writeSync(bytes);
+      await unpack(id, candidate, extracted.uri.replace(/\/$/, ''));
+      archive.copySync(previous);
+      await commit(() => {
+        if (pending.get(id)?.done !== done) throw new Error('The Document is in use. Try the update again.');
+        park(new Directory(root), 'previous');
+        park(legacyDirectory(id), 'legacy');
+        native.replaceFile(candidate.uri, archive.uri);
+        restore.push(() => native.replaceFile(previous.uri, archive.uri));
+        extracted.moveSync(new Directory(root));
+        restore.push(() => new Directory(root).moveSync(new Directory(staging, 'next')));
+      });
+    } catch (error) {
+      // A late SQLite COMMIT failure must also put the old files back.
+      for (const undo of restore.reverse()) {
+        try { undo(); } catch { cleanup = false; }
+      }
+      if (!cleanup) throw new Error('The earlier reading copy could not be fully restored. Its backup was retained.');
+      throw error;
+    } finally {
+      if (cleanup) {
+        try { staging.delete(); }
+        catch { debugLog('document', 'Could not remove temporary EPUB update files for ' + shortId(id)); }
+      }
+    }
+  });
+  pending.set(id, { kind: 'replace', done });
   return done;
 }
 
