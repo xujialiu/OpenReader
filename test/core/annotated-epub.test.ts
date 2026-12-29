@@ -353,3 +353,26 @@ it('leaves whitespace between EPUB 2 body paragraphs outside the mark (#1048)', 
   expect(Array.from(body.childNodes, node => node.nodeName)).toEqual(['p', '#text', 'p']);
   expect(Array.from(body.getElementsByTagName('span'), span => span.textContent)).toEqual(['A', 'B']);
 });
+
+it.each([
+  ['<ol><li>hope</li><li>\n <p id="next">Two</p></li></ol>', '/4/2/2', 'li'],
+  ['<table><tr><td>hope</td><td>\n <div>\t<p id="next">Two</p></div></td></tr></table>', '/4/2/2/2/2', 'td'],
+  ['<p>hope</p><section>\n <h2 id="next">Two</h2></section>', '/4/2', 'body'],
+])('keeps the Note with the passage when the next Contents target is indented in %s (#1050)', async (body, path, tag) => {
+  for (const source of [body, body.replace(/>\s+</g, '><')]) {
+    const doc = await sharedChapter(source, { note: writing, cfi: 'epubcfi(/6/2[c]!' + path + ',/1:0,/1:4)' });
+    const ref = doc.getElementById('openreader-ref-1')!;
+    const note = doc.getElementById(ref.getAttribute('href')!.slice(1))!;
+    expect(note.parentElement === doc.getElementsByTagName(tag)[0]).toBe(true);
+    expect(note.getElementsByTagName('a')[0].getAttribute('href')).toBe('#openreader-ref-1');
+    expect(doc.getElementById('next')?.textContent).toBe('Two');
+  }
+});
+
+it('keeps the Note after real prose preceding an indented Contents target (#1050)', async () => {
+  const body = '<ol><li>hope</li><li>Earlier.\n <p id="next">Two</p></li></ol>';
+  const doc = await sharedChapter(body, { note: writing, cfi: 'epubcfi(/6/2[c]!/4/2/2,/1:0,/1:4)' });
+  const note = doc.getElementById('openreader-note-1')!;
+  expect(note.previousSibling?.textContent).toBe('Earlier.\n ');
+  expect(note.nextSibling?.textContent).toBe('Two');
+});

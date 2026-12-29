@@ -105,8 +105,12 @@ function notePosition(body: Element, boundary: Element | undefined, last: number
   let before = boundary && (navigationList(boundary) ?? boundary);
   while (before?.parentElement && before !== body) {
     const parent = before.parentElement;
-    // An empty anchor at the start of the next heading belongs with that heading.
-    if (parent !== body && order.get(parent) === order.get(before)) {
+    // A target at the start of the next item belongs with it, even if
+    // indentation or comments precede the heading in the source (#1050).
+    let previous: Node | null = before.previousSibling;
+    while (previous && (previous.nodeType === 8 ||
+        (previous.nodeType === 3 && !/[^ \t\r\n]/.test(previous.nodeValue ?? '')))) previous = previous.previousSibling;
+    if (parent !== body && (!previous || order.get(parent) === order.get(before))) {
       before = parent;
       continue;
     }
@@ -116,7 +120,6 @@ function notePosition(body: Element, boundary: Element | undefined, last: number
       return { parent, before: order.get(before)! > last ? before : before.nextSibling };
     }
     // A boundary between items, cells or rows ends the preceding item's content.
-    let previous: Node | null = before.previousSibling;
     while (previous) {
       if (previous.nodeType !== 1) previous = previous.previousSibling;
       else if (['tr', 'thead', 'tbody', 'tfoot'].includes(previous.localName ?? '')) previous = previous.lastChild;
