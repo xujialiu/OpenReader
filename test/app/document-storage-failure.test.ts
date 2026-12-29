@@ -715,6 +715,57 @@ it.each(['highlights', 'source', 'both', 'catalogue'])('continues independent cl
   expect(chooseEncoding).toHaveBeenCalledTimes(fault === 'catalogue' ? 1 : 2);
 });
 
+describe('repair of a live reading copy (#913)', () => {
+  it.each(['hidden', 'listing refused', 'concurrent', 'missing'])('protects a saved decoding when %s', async fault => {
+    const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
+    disk.identify.mockImplementation(identifyFile);
+    const input = new File('file:///fixture.txt');
+    const bytes = Buffer.from([0xd6, 0xd0, 0xce, 0xc4]).toString('latin1');
+    disk.files.set(input.uri, bytes);
+    const { identity: { id } } = await identifyFile(input);
+    const epub = documentFile(id, 'epub');
+    const app = await mount();
+    const position = readingPositionAt(createLocator('txt', 'epubcfi(/6/2!/4/2)'), '笢恅', 0, 2, entry.stamp);
+    let previous: string;
+    const save = async () => {
+      await app.library.add(input, { move: false, chooseEncoding: async () => 'Big5' });
+      app.library.reached(id, position);
+      previous = disk.files.get(epub.uri)!;
+      if (fault === 'missing') disk.files.delete(epub.uri);
+      else disk.inaccessible = epub.uri;
+    };
+    if (fault !== 'concurrent') await act(save);
+    const chooseEncoding = vi.fn(async () => {
+      if (fault === 'concurrent') await save();
+      return 'GB18030';
+    });
+    let refused: unknown;
+    const listing = vi.spyOn(File.prototype, 'parentDirectory', 'get');
+    if (fault === 'listing refused') listing.mockImplementationOnce(() => { throw new Error('Listing refused'); });
+    try {
+      await act(async () => {
+        const adding = app.library.add(input, { move: false, chooseEncoding });
+        if (fault === 'missing') expect(await adding).toMatchObject({ duplicate: true });
+        else await adding.catch(error => { refused = error; });
+      });
+    } finally {
+      listing.mockRestore();
+      disk.inaccessible = '';
+    }
+    const saved = disk.files.get(epub.uri)!;
+    const chapter = unzipSync(Buffer.from(saved, 'latin1'))['EPUB/part-1.xhtml'];
+    expect(strFromU8(chapter)).toContain(fault === 'missing' ? '<p>中文</p>' : '<p>笢恅</p>');
+    expect(disk.files.get(documentFile(id, 'txt').uri)).toBe(bytes);
+    if (fault !== 'missing') {
+      expect(saved).toBe(previous!);
+      expect(String(refused)).toMatch(/reading copy|Listing refused/);
+    }
+    expect(chooseEncoding).toHaveBeenCalledTimes(fault === 'missing' || fault === 'concurrent' ? 1 : 0);
+    expect((await mount()).library.current(id)?.position?.anchor).toEqual(position.anchor);
+    expectNoStaging();
+  });
+});
+
 describe('a reading copy left without a Library entry (#792)', () => {
   async function orphan() {
     const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');

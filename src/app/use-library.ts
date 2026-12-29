@@ -44,9 +44,9 @@ import { needsReadingCopy } from '../core/document/identity';
 import type { PositionsItem } from '../core/sync/positions-file';
 
 import { prepareReadingCopy, type EncodingChoice } from './text-import';
-import { identifyFile, identifyManuscript, indexImportContents, keepFile, keepRepackedFile, type MarkdownManuscript } from './document';
+import { hasReadingCopy, identifyFile, identifyManuscript, indexImportContents, keepFile, keepRepackedFile, type MarkdownManuscript } from './document';
 import { displayNames, forgetDisplayName, saveDisplayName } from './display-names';
-import { documentFile, migrateDocumentIds, readLibrary, removeDocumentFile, removePdfCover, thisDevice, withImportSnapshot, writeLibrary, type KeepOptions, type LoadedLibrary } from './library';
+import { migrateDocumentIds, readLibrary, removeDocumentFile, removePdfCover, thisDevice, withImportSnapshot, writeLibrary, type KeepOptions, type LoadedLibrary } from './library';
 import { assertLibraryWritable } from './library-protection';
 import { sourceFormat } from './source-format';
 import { itemsOf, planAdoption, samePlace } from './sync-items';
@@ -260,7 +260,7 @@ export function useLibrary(): Library {
         // Only a live Document owns its previous decoding. A failed deletion
         // can leave an unlisted reading copy at exactly the same path (#792).
         const listed = entriesRef.current.some(entry => entry.id === added.identity.id);
-        const reuse = listed && documentFile(added.identity.id, 'epub').exists;
+        const reuse = listed && hasReadingCopy(added.identity.id);
         if (!reuse && !await prepareReadingCopy(added, options.chooseEncoding)) return null;
       } else await indexImportContents(entriesRef.current, added, importContents.current);
       // If its destination disappeared while the source was read, use root.

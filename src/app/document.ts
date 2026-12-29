@@ -35,6 +35,7 @@ import type { DocumentId, DocumentIdentity } from '../core/document';
 
 import { importIdsOf, needsReadingCopy, sourceDocumentId } from '../core/document/identity';
 import { prepareEpubPublication } from './epub-publication';
+import { listedInParent } from './local-record';
 import { documentFile, keepDocument, removeImportCopy, type KeepOptions } from './library';
 
 import { DOCUMENT_MEDIA_TYPES, sourceFormat } from './source-format';
@@ -211,6 +212,15 @@ export function keepRepackedFile(existing: DocumentIdentity, source: File, optio
   else if (options.move && source.uri !== kept.uri) removeImportCopy(source, options);
 }
 
+/** Only a genuinely missing reading copy may be regenerated for a live
+ * Document. A hidden copy still owns the decoding and saved text (#913). */
+export function hasReadingCopy(id: DocumentId): boolean {
+  const file = documentFile(id, 'epub');
+  if (file.exists) return true;
+  if (listedInParent(file)) throw new Error('The saved reading copy is inaccessible. Try again later.');
+  return false;
+}
+
 /**
  * Keep the file `identifyFile` read, under its Document Id, moved or copied as
  * `options` says. Read `source.name` before this, never after (`identifyFile`).
@@ -227,7 +237,7 @@ export function keepFile(added: AddedDocument, source: File, options: KeepOption
     const installReadingCopy = () => {
       // A concurrent import may have registered its own decoding while this
       // one was choosing an encoding. Only duplicates keep that live copy.
-      if (!register && documentFile(id, 'epub').exists) return;
+      if (!register && hasReadingCopy(id)) return;
       if (!readingCopy) throw new Error('The reading copy was removed during import. Add the document again.');
       keepDocument(id, 'epub', readingCopy, options, register);
     };

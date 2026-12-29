@@ -5,10 +5,12 @@ import type { File } from 'expo-file-system';
  * successful listing can authorize initializing a new record. Let a refused
  * listing or read reach the store's existing write protection.
  */
+export function listedInParent(file: File): boolean {
+  const name = file.name;
+  return file.parentDirectory.list().some(entry => entry.name === name);
+}
+
 export function readLocalRecord(file: File): string | null {
-  if (!file.exists) {
-    const name = file.name;
-    if (!file.parentDirectory.list().some(entry => entry.name === name)) return null;
-  }
+  if (!file.exists && !listedInParent(file)) return null;
   return file.textSync();
 }
