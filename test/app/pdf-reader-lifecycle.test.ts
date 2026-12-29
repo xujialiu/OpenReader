@@ -10,6 +10,7 @@ import { pdfNarration } from '../../src/core/document/pdf-narration';
 import { pdfReadingPlace } from '../../src/core/document/pdf-position';
 import { buildSdtPdfLayout } from '../../src/core/document/pdf-sdt';
 import { sdtFixture } from './pdf-sdt-fixture';
+import { nativePdfTaps } from './pdf-native-taps';
 import { buildPdfLayout } from '../../src/core/document/pdf-layout';
 import { PdfReader, type PdfEvent } from '../../src/renderer/pdf-reader';
 
@@ -388,6 +389,46 @@ describe('PDF Reader and Reading', () => {
       expect(p.status.utterance).toBe(0);
     } finally { now.mockRestore(); }
   });
+
+  it.runIf(process.platform === 'darwin').each([
+    { action: 'blank', touches: [1100, 1200] },
+    { action: 'page gap', touches: [1300, 1350] },
+    { action: 'late', touches: [1351] },
+    { action: 'queued', touches: [1351] },
+    { action: 'boundary', touches: [1350] },
+  ])('uses consecutive native PDF taps and their original interval ($action) (#888)', async ({ action, touches }) => {
+    const events = nativePdfTaps();
+    const p = await mount(0, null, true);
+    await p.event({ kind: 'ready', page: 0 });
+    if (action !== 'queued') await p.load();
+    const now = vi.spyOn(performance, 'now').mockReturnValue(2000);
+    try {
+      await p.event(events[1000][0]);
+      // A delayed second callback can also stretch a valid pair beyond 350 ms.
+      if (action === 'boundary') now.mockReturnValue(3000);
+      for (const time of touches) for (const event of events[time]) await p.event(event);
+      if (action === 'queued') await p.load();
+      if (action !== 'boundary') {
+        expect(p.pointed).not.toHaveBeenCalled();
+        expect(p.status.utterance).toBeNull();
+        await p.event(events[1500][0]);
+      }
+      expect(p.status.utterance).toBe(0);
+      expect(p.pointed).toHaveBeenCalledOnce();
+    } finally { now.mockRestore(); }
+  });
+
+  it.runIf(process.platform === 'darwin').each([false, true])(
+    'keeps a completed PDF choice when a blank tap follows during loading (double=%s) (#888)', async double => {
+      const events = nativePdfTaps();
+      const p = await mount(0, null, double);
+      await p.event({ kind: 'ready', page: 0 });
+      await p.event(events[1000][0]);
+      if (double) await p.event(events[1200][0]);
+      for (const miss of events[1300]) await p.event(miss);
+      await p.load();
+      expect(p.status.utterance).toBe(0);
+    });
 
   it('observes Double-tap timing even when taps wait for the same layout', async () => {
     const p = await mount(0, null, true);

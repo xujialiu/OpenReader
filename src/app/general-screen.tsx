@@ -92,7 +92,8 @@ function bracketProblem(value: string): string | null {
 export function GeneralScreen() {
   const { settings, setSettings } = useShell();
   const accent = useAccent();
-  const [problem, setProblem] = useState<string | null>(null);
+  const [triedToEnable, setTriedToEnable] = useState(false);
+  const problem = triedToEnable && !settings.stripBrackets ? bracketProblem(settings.bracketPairs) : null;
 
   /**
    * Switching it **on** is what checks the list, which is the whole of the
@@ -103,10 +104,9 @@ export function GeneralScreen() {
    * edit in the middle of being made.
    */
   const strip = (on: boolean) => {
-    if (!on) { setProblem(null); setSettings((was) => ({ ...was, stripBrackets: false })); return; }
-    const refused = bracketProblem(settings.bracketPairs);
-    setProblem(refused);
-    if (!refused) setSettings((was) => ({ ...was, stripBrackets: true }));
+    setTriedToEnable(on);
+    // The last text event and the switch can arrive before the next render (#958).
+    setSettings((was) => on && bracketProblem(was.bracketPairs) ? was : { ...was, stripBrackets: on });
   };
 
   return (
@@ -172,7 +172,7 @@ export function GeneralScreen() {
         footer={<>
           {problem ? <Footnote attention>{problem}</Footnote> : null}
           {problem ? <Pressable accessibilityRole="button" onPress={() => {
-            setProblem(null);
+            setTriedToEnable(false);
             setSettings((was) => ({ ...was, bracketPairs: DEFAULT_BRACKET_PAIRS, stripBrackets: true }));
           }}><Text style={[styles.link, { color: accent.reading }]}>Use {DEFAULT_BRACKET_PAIRS} instead</Text></Pressable> : null}
           <Footnote>Downloaded sentences this changes are read online until their chapters are downloaded again; switching back plays their saved audio again.</Footnote>
@@ -186,7 +186,10 @@ export function GeneralScreen() {
           label="Bracket pairs"
           value={settings.bracketPairs}
           editable={!settings.stripBrackets}
-          onChangeText={(bracketPairs) => { setProblem(null); setSettings((was) => ({ ...was, bracketPairs })); }}
+          onChangeText={(bracketPairs) => {
+            setTriedToEnable(false);
+            setSettings((was) => was.stripBrackets ? was : { ...was, bracketPairs });
+          }}
           placeholder={DEFAULT_BRACKET_PAIRS}
         />
       </SettingsGroup>

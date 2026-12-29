@@ -1568,6 +1568,9 @@ ${constants}
   function walk(contents) {
     var win = contents.window;
     var markdown = markdownPage(contents.document);
+    // Several silent passages can share a Block. Keep their width in selection
+    // coordinates only, including before the first spoken text (#981).
+    var silentLengths = [];
     var found = [];
     var open = null;
     /* The items of this section, numbered as the walk enters them. */
@@ -1617,7 +1620,9 @@ ${constants}
       }
       // Text nodes keep their verbatim offsets. An element represents a
       // whole formula, even when its spoken form has a different length.
-      open.parts.push({ node: node, at: open.text.length, len: text.length });
+      var part = { node: node, at: open.text.length, len: text.length };
+      if (markdown && silentLengths[found.length]) part.silentBefore = silentLengths[found.length];
+      open.parts.push(part);
       open.text += text;
     }
 
@@ -1655,7 +1660,9 @@ ${constants}
         if (!inline) close();
         var previous = open || found[found.length - 1];
         var ordinal = open ? found.length : Math.max(0, found.length - 1);
-        silentPlaces.set(node, { block: contents.sectionIndex + '.' + ordinal, offset: previous ? previous.text.length : 0 });
+        var skipped = silentLengths[ordinal] || 0;
+        silentPlaces.set(node, { block: contents.sectionIndex + '.' + ordinal, offset: skipped + (previous ? previous.text.length : 0) });
+        silentLengths[ordinal] = skipped + node.textContent.length;
         return;
       }
       if (markdown && tag === 'SPAN' && node.hasAttribute('data-or-speech')) {
@@ -2060,7 +2067,7 @@ ${PARAGRAPH_SPACING_SOURCE}
      \`parts\` already holds the very nodes the Block's text was built from, a
      reverse map would be a second structure keyed by nodes in a document epub.js
      will replace, and this runs once per tap rather than once per frame. */
-  function blockOffsetOf(doc, node, within) {
+  function blockOffsetOf(doc, node, within, selection) {
     var map = maps.get(doc);
     if (!map) return null;
     var answer = null;
@@ -2069,7 +2076,7 @@ ${PARAGRAPH_SPACING_SOURCE}
       for (var i = 0; i < found.parts.length; i++) {
         var part = found.parts[i];
         if (part.node.nodeType === 1 && part.node.contains(node)) {
-          answer = { block: id, offset: part.at, element: found.element };
+          answer = { block: id, offset: part.at + (selection ? part.silentBefore || 0 : 0), element: found.element };
           return;
         }
         if (found.parts[i].node !== node) continue;
@@ -2077,6 +2084,7 @@ ${PARAGRAPH_SPACING_SOURCE}
            reports its length as the offset, which is one past the last character
            and belongs to the next part if there is one. */
         var at = within < found.parts[i].len ? within : found.parts[i].len;
+        if (selection) at += part.silentBefore || 0;
         answer = { block: id, offset: found.parts[i].at + at, element: found.element };
         return;
       }
@@ -2093,7 +2101,7 @@ ${PARAGRAPH_SPACING_SOURCE}
       before.setEnd(node, within);
       return { block: place.block, offset: place.offset + before.toString().length };
     }
-    return blockOffsetOf(doc, node, within);
+    return blockOffsetOf(doc, node, within, true);
   }
 
   /* Whether the tap actually landed **on** the Block it resolved to.
@@ -2284,12 +2292,14 @@ ${PARAGRAPH_SPACING_SOURCE}
       var images = picture.querySelectorAll('image');
       if (images.length === 1 && !picture.querySelector('path, text, rect, circle, ellipse, polygon, polyline, line, use')) {
         var raster = images[0].href.baseVal;
-        // The wrapper can rotate a single image or change its colours, even
-        // through a stylesheet. Keep those effects with embedded rasters (#562, #620).
+        // Keep rotation, colour and transparency with the embedded raster
+        // even when the SVG draws no other shape (#562, #620, #979).
         var keepWrapper = raster.toLowerCase().startsWith('data:image/') &&
           (picture.hasAttribute('transform') || picture.hasAttribute('filter') ||
-           /transform|filter/i.test(picture.getAttribute('style') || '') ||
-           picture.querySelector('style, [transform], [filter], [style*="transform" i], [style*="filter" i]'));
+           picture.hasAttribute('opacity') || picture.hasAttribute('clip-path') ||
+           /transform|filter|opacity|clip-path/i.test(picture.getAttribute('style') || '') ||
+           picture.querySelector('style, [transform], [filter], [opacity], [clip-path], ' +
+             '[style*="transform" i], [style*="filter" i], [style*="opacity" i], [style*="clip-path" i]'));
         if (!keepWrapper) src = new URL(raster, picture.baseURI).href;
       }
       if (!src) {
@@ -2599,7 +2609,9 @@ ${PARAGRAPH_SPACING_SOURCE}
         cfi = '';
       }
       /* The durable half: text, CFI, section. No node, no element, no Contents. */
-      blocks.set(id, { text: found[i].text, cfi: cfi, section: index });
+      // A return to a trimmed section uses this CFI for display (#974).
+      // The Block reported to the Reading keeps the original assertions.
+      blocks.set(id, { text: found[i].text, cfi: selectionPath(cfi), section: index });
       /* The perishable half, under this document's own key. */
       map.set(id, found[i]);
       ids.push(id);
@@ -3656,7 +3668,7 @@ ${PARAGRAPH_SPACING_SOURCE}
       return;
     }
     var record = blocks.get(state.utteranceRanges[0].block);
-    if (!record || !record.cfi) return;
+    if (!record) return;
     /* attach() places this section on the frame after it arrives rather than
        at once, because this display is not finished when it arrives: see there.
        Not on the display's promise, which says nothing about arriving: it is
@@ -3671,7 +3683,10 @@ ${PARAGRAPH_SPACING_SOURCE}
          which is why it is the second case and not the first: it is what to do
          when there is no other way to reach the text, and nothing to do when the
          text is already on the page. */
-      rendition.display(record.cfi);
+      // A malformed spine ID can prevent epub.js from creating a CFI.
+      // The returning section still has the sentence's Block ID (#985).
+      if (record.cfi) rendition.display(record.cfi);
+      else rendition.display(record.section);
     } catch (error) {
       report('could not bring the Block into view: ' + error);
     }

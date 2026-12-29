@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { segmentDocument } from '../../src/app/segment';
 import type { SynthesisResult } from '../../src/core/providers/types';
 import type { ClipProvider } from '../../src/playback/clips';
+import { SupersededClip } from '../../src/playback/synthesis-demand';
 import { createPlaybackEngine, type PlaybackEngine } from '../../src/playback/engine';
 
 const engines: PlaybackEngine[] = [];
@@ -149,6 +150,7 @@ const settle = async () => { for (let i = 0; i < 12; i++) await new Promise((res
 /** What a Provider sends for one sentence. */
 type Reply =
   | 'pcm' // 0.5 s of PCM
+  | 'timed' // Three words in the first sentence of THREE
   | 'short' // 0.1 s of PCM
   | 'mp3' // an MP3 that decodes
   | 'broken' // an MP3 that does not decode
@@ -162,7 +164,7 @@ function scripted(lines: readonly string[], id: 'compatible' | 'fish', replies: 
   const asked: number[] = [];
   const held = new Map<number, () => void>();
   const provider: ClipProvider = {
-    id, capabilities: { wordTimestamps: false }, listVoices: async () => [],
+    id, capabilities: { wordTimestamps: replies[0] === 'timed' }, listVoices: async () => [],
     async synthesize(text) {
       const index = lines.indexOf(text);
       asked.push(index);
@@ -170,6 +172,11 @@ function scripted(lines: readonly string[], id: 'compatible' | 'fish', replies: 
       const reply = replies[index] ?? 'pcm';
       if (reply === 'refuse') throw new Error('refused by the server');
       if (reply === 'empty') return { audio: 'pcm', samples: new Uint8Array(0), sampleRate: 24_000 };
+      if (reply === 'timed') return { ...pcm(), timestamps: [
+        { start: 0, end: 0.1, charStart: 0, charEnd: 5 },
+        { start: 0.12, end: 0.25, charStart: 6, charEnd: 9 },
+        { start: 0.26, end: 0.5, charStart: 10, charEnd: 14 },
+      ] };
       if (reply === 'short') return pcm(0.1);
       if (reply === 'pcm') return pcm();
       return { audio: 'encoded', mediaType: 'audio/mpeg', bytes: new Uint8Array([reply === 'broken' ? 0xff : 0x01, 2, 3, 4]) };
@@ -182,6 +189,8 @@ interface Options {
   replies?: Record<number, Reply>;
   slow?: number[];
   from?: number;
+  stopLineAt?(from: number): number | null;
+  onStopLine?(at: number): void;
 }
 
 /** A Reading of `lines` from `from`, already playing. */
@@ -206,6 +215,7 @@ function reading(lines: readonly string[], options: Options = {}) {
       wasPlaying = state.playing;
     },
     onOutOfText: () => notes.push('out of text'),
+    stopLineAt: options.stopLineAt, onStopLine: options.onStopLine,
   });
   engines.push(engine);
   engine.load(utterances, options.from ?? 0);
@@ -224,6 +234,33 @@ function reading(lines: readonly string[], options: Options = {}) {
 
 const ONE = ['Only one sentence here.'];
 const THREE = ['First one here.', 'Second one here.', 'Third one here.'];
+
+it('finishes the resumed sentence when a section reports after the Sleep Timer expires (#978)', async () => {
+  const stopped: number[] = [];
+  let expired = false;
+  const r = reading(THREE.slice(0, 2), {
+    slow: [1], stopLineAt: from => expired ? from : null, onStopLine: at => stopped.push(at),
+  });
+  await r.run(0.7);
+  expect(r.engine.snapshot().queued).toBe(0);
+  r.engine.pause();
+  r.old.release(1);
+  await settle();
+  expect(r.engine.snapshot()).toMatchObject({ playing: false, utterance: 0, queued: 1 });
+
+  r.engine.play();
+  await r.run(0.1);
+  expect(r.cues.at(-1)).toBe(1);
+  expired = true;
+  r.engine.stopAfter(1);
+  r.engine.extend(segmentDocument(THREE.map(text => ({ text, role: 'paragraph' as const })), 'en'));
+  expect(stopped).toEqual([]);
+  expect(r.engine.snapshot()).toMatchObject({ playing: true, utterance: 1, queued: 1 });
+  await r.run(1);
+  expect(stopped).toEqual([1]);
+  expect(r.engine.snapshot()).toMatchObject({ playing: false, utterance: 1, queued: 0 });
+  expect(r.old.asked).toEqual([0, 1]);
+});
 
 describe('a Clip that cannot be played stops the Reading at it, whatever else is out at the Provider (#276)', () => {
   it.each(['refuse', 'broken'] as const)('reports the failure at the blocked sentence (%s) after queued audio despite a later failure (#532)', async (failure) => {
@@ -380,6 +417,128 @@ describe('a speakable sentence answered with no audio stops the Reading at it (#
     expect(r.old.asked, r.told()).toEqual([0, 2]);
     expect(r.notes, r.told()).toEqual(['out of text']);
   });
+});
+
+describe('a Voice change requests only reachable speech (#953)', () => {
+  it.each(['untimed source', 'untimed target', 'last word'] as const)('starts at the next sentence with %s', async scenario => {
+    const r = reading(THREE, { replies: { 0: scenario === 'untimed source' ? 'pcm' : 'timed' } });
+    await r.run(scenario === 'last word' ? 0.18 : 0.05);
+    const next = scripted(THREE, 'fish', { 0: 'refuse' });
+    next.provider.capabilities.wordTimestamps = scenario !== 'untimed target';
+    const selected = vi.fn(), failed = vi.fn();
+    r.engine.switchVoice(next.provider, 'nova', selected, failed);
+    await settle();
+    expect(next.asked).toEqual([1]);
+    expect(selected).not.toHaveBeenCalled();
+    await r.run(0.6);
+    expect(failed).not.toHaveBeenCalled();
+    expect(selected).toHaveBeenCalledOnce();
+    expect(r.cues).toEqual([0, 1]);
+  });
+
+  it('sends nothing during an untimed final sentence', async () => {
+    const r = reading(ONE);
+    await r.run(0.05);
+    const next = scripted(ONE, 'fish');
+    r.engine.switchVoice(next.provider, 'nova', vi.fn(), vi.fn());
+    await r.run(1);
+    expect(next.asked).toEqual([]);
+    expect(r.notes).toEqual(['out of text']);
+  });
+
+  it('still hands over inside the current sentence at a shared word boundary', async () => {
+    const r = reading(THREE, { replies: { 0: 'timed' } });
+    await r.run(0.05);
+    const next = scripted(THREE, 'fish', { 0: 'timed' });
+    const selected = vi.fn();
+    r.engine.switchVoice(next.provider, 'nova', selected, vi.fn());
+    await settle();
+    expect(next.asked).toEqual([0, 1]);
+    expect(selected).not.toHaveBeenCalled();
+    await r.run(0.25);
+    expect(selected).toHaveBeenCalledOnce();
+    expect(r.cues).toEqual([0, 0]);
+  });
+});
+
+it.each(['Consent', 'reply'])('refills a Voice change after the Reading outruns a pending %s (#959)', async wait => {
+  const lines = [...THREE, 'Fourth sentence.'];
+  const r = reading(lines, { slow: [3] });
+  const allow = Promise.withResolvers<void>();
+  const next = scripted(lines, 'fish', {}, wait === 'reply' ? [1, 2] : []);
+  if (wait === 'Consent') next.provider.ensureConsent = () => allow.promise;
+  const selected = vi.fn(), failed = vi.fn();
+  try {
+    await r.run(0.1);
+    r.engine.switchVoice(next.provider, 'nova', selected, failed);
+    await r.run(2);
+    expect(r.cues).toEqual([0, 1, 2]);
+    expect(r.engine.snapshot()).toMatchObject({ playing: true, queued: 0 });
+    expect(next.asked).toEqual(wait === 'Consent' ? [] : [1, 2]);
+
+    // No more old buffers can end. One freed request slot must suffice.
+    allow.resolve();
+    next.release(1);
+    await settle();
+    expect(next.asked).toEqual(wait === 'Consent' ? [3] : [1, 2, 3]);
+    expect(r.engine.snapshot().queued).toBe(1);
+    await r.run(1);
+    expect(selected).toHaveBeenCalledOnce();
+    expect(failed).not.toHaveBeenCalled();
+    expect(r.cues).toEqual([0, 1, 2, 3]);
+    expect(r.notes).toEqual(['out of text']);
+  } finally {
+    allow.resolve();
+    next.release(1);
+    next.release(2);
+    r.old.release(3);
+    await settle();
+  }
+});
+
+it.each([
+  ['Consent', false], ['Consent', true], ['dispatch', false], ['dispatch', true],
+] as const)('holds the previous Voice after a queued switch, waiting for %s, cancel=%s (#962)', async (wait, cancel) => {
+  const lines = THREE.slice(0, 2);
+  const text = segmentDocument(lines.map(text => ({ text, role: 'paragraph' as const })), 'en');
+  const old = scripted(lines, 'compatible');
+  const next = scripted(lines, 'fish');
+  const gate = Promise.withResolvers<void>();
+  const send = old.provider.synthesize;
+  if (wait === 'Consent') old.provider.ensureConsent = async sentence => {
+    if (sentence === lines[1]) await gate.promise;
+  };
+  else old.provider.synthesize = async (sentence, options) => {
+    if (sentence === lines[1]) await gate.promise;
+    if (!options.wanted?.()) throw new SupersededClip();
+    return send(sentence, options);
+  };
+  const selected = vi.fn(), onError = vi.fn();
+  const engine = createPlaybackEngine({
+    provider: old.provider, voice: 'alloy', clock: { onClip() {}, onPosition() {} }, onError,
+  });
+  engines.push(engine);
+  engine.load(text);
+  engine.play();
+  await settle();
+  expect(old.asked).toEqual([0]);
+  engine.switchVoice(next.provider, 'nova', selected, onError);
+  await settle();
+  expect(next.asked).toEqual([1]);
+  expect(engine.snapshot().queued).toBe(2);
+  gate.resolve();
+  await settle();
+  expect(old.asked).toEqual([0]);
+  expect(selected).not.toHaveBeenCalled();
+  if (cancel) engine.cancelVoiceSwitch();
+  await settle();
+  const source = audio.world.source!;
+  source.onBufferEnded?.({ bufferId: source.queue.shift()!.id, isLastBufferInQueue: false });
+  await settle();
+  expect(engine.snapshot()).toMatchObject({ playing: true, utterance: 1, queued: 1 });
+  expect(old.asked).toEqual(cancel ? [0, 1] : [0]);
+  expect(selected).toHaveBeenCalledTimes(cancel ? 0 : 1);
+  expect(onError).not.toHaveBeenCalled();
 });
 
 /**

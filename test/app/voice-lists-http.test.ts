@@ -1,4 +1,4 @@
-import { createElement } from 'react';
+import { createElement, type ReactNode } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import { createOpenAICompatibleProvider } from '../../src/core/providers/openai-compatible';
@@ -9,9 +9,15 @@ import { API, model, MODELS, PRICES } from '../core/providers/openrouter-fixture
 import { testProviderConnection } from '../../src/app/provider-connection';
 import { useProviderConnection } from '../../src/app/use-provider-connection';
 import { DEFAULT_SETTINGS, providerDeps, type AppSettings } from '../../src/app/settings';
+import { VoiceSheet } from '../../src/app/voice-sheet';
 import { useVoiceLists, voiceLists, type VoiceLists } from '../../src/app/use-voices';
 
 // Doubled: the disk, the Keychain and the network. Everything else is the app's own.
+vi.mock('../../src/app/drawer', () => ({
+  Drawer: ({ children }: { children: ReactNode }) => children,
+  DrawerScroll: 'ScrollView', DrawerFooter: 'DrawerFooter', DrawerMenuRow: 'DrawerMenuRow',
+  DrawerRow: 'DrawerRow', DrawerRowText: 'DrawerRowText',
+}));
 const disk = vi.hoisted(() => new Map<string, string>());
 vi.mock('../../modules/open-reader-offline', () => ({ offlineNative: null }));
 vi.mock('expo-file-system', () => ({ Paths: { document: 'test' }, File: class {
@@ -33,6 +39,42 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const answering = (reply: () => Response): typeof fetch => (async () => reply()) as unknown as typeof fetch;
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+it('offers the speakers from the refreshed OpenRouter Model after startup prefetch (#954)', async () => {
+  const id = 'elevenlabs/refreshed';
+  const settings: AppSettings = { ...DEFAULT_SETTINGS, enabledProviders: ['openrouter'], provider: 'openrouter',
+    voice: openRouterVoiceId(id, 'previous'), openrouter: { model: id, activeModel: id, sources: {} } };
+  const choose = vi.fn();
+  function Host() {
+    const lists = useVoiceLists(settings);
+    return createElement(VoiceSheet, { visible: true, onClose() {}, settings, lists, onChoose: choose });
+  }
+  const previous = globalThis.fetch;
+  const calls: string[] = [];
+  keys.readProviderKey.mockClear();
+  let speaker = 'previous';
+  globalThis.fetch = async input => {
+    calls.push(String(input));
+    if (String(input) === MODELS) return Response.json({ data: [model(id, [speaker])] });
+    if (String(input) === PRICES) return Response.json({ data: [] });
+    throw new Error('Unexpected request');
+  };
+  let tree!: ReactTestRenderer;
+  try {
+    voiceLists.prefetch(settings);
+    expect(await voiceLists.load(settings, 'openrouter')).toMatchObject([{ label: 'previous' }]);
+    speaker = 'current';
+    await act(async () => { tree = create(createElement(Host)); });
+    expect(calls).toEqual([MODELS, MODELS, PRICES]);
+    const row = tree.root.find(n => String(n.type) === 'DrawerMenuRow' && n.props.label === 'Voice');
+    expect(row.props.choices).toEqual([{ value: openRouterVoiceId(id, 'current'), label: 'current' }]);
+    expect(choose).not.toHaveBeenCalled();
+    expect(keys.readProviderKey).not.toHaveBeenCalled();
+  } finally {
+    globalThis.fetch = previous;
+    await act(async () => tree?.unmount());
+  }
+});
 
 it('sends the OpenRouter key only for validation and lists a manual Fish Voice anonymously (#899)', async () => {
   const id = 'a'.repeat(32), variant = 'fish-audio/s2-pro:free';

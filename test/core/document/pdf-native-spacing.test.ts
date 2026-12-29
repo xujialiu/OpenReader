@@ -3,6 +3,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { sdtFixture } from '../../app/pdf-sdt-fixture';
+import { buildSdtPdfLayout } from '../../../src/core/document/pdf-sdt';
 import { pdfNavigation } from '../../../src/app/pdf-navigation';
 import { alignWordsToText } from '../../../src/core/align';
 import type { PdfSource } from '../../../src/core/document/pdf';
@@ -80,6 +82,36 @@ if CommandLine.arguments.count > 2 {
   function edits(text: string) {
     return JSON.parse(execFileSync(join(tmp, 'read'), [join(tmp, 'test.pdf'), text], { encoding: 'utf8' }));
   }
+
+  it.each([
+    { second: '/FitH 65', y: 135 }, { second: '/FitBH 65', y: 135 },
+    { second: '/FitR 20 40 200 65', y: 135 }, { second: '/XYZ 20 65 null', y: 135 },
+    { second: '/FitH 160', y: 40 }, { second: '/Fit', y: undefined },
+  ])('keeps explicit coordinates for repeated nested headings at $second (#680)', ({ second, y }) => {
+    writePdf([
+      '<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Resources << ' + fonts + ' >> /Contents 5 0 R >>',
+      face, stream('BT /F 15 Tf 20 150 Td (Overview) Tj /F 10 Tf 0 -25 Td (First example.) Tj ' +
+        '/F 15 Tf 0 -70 Td (Overview) Tj /F 10 Tf 0 -25 Td (Second example.) Tj ET'),
+      '<< /Type /Outlines /Count 3 /First 7 0 R /Last 7 0 R >>',
+      '<< /Title (Sections) /Parent 6 0 R /First 8 0 R /Last 9 0 R /Count 2 >>',
+      '<< /Title (Overview) /Parent 7 0 R /Next 9 0 R /Dest [3 0 R /FitH 160] >>',
+      '<< /Title (Overview) /Parent 7 0 R /Prev 8 0 R /A << /S /GoTo /D [3 0 R ' + second + '] >> >>',
+    ]);
+    const source = extract();
+    expect.soft(source.outline.map(entry => [entry.title, entry.depth, entry.y])).toEqual([
+      ['Overview', 1, 40], ['Overview', 1, y],
+    ]);
+    const structure = JSON.parse(sdtFixture(source));
+    for (const i of [0, 2]) Object.assign(structure.content[i], { type: 'heading', level: 1 });
+    const layout = buildSdtPdfLayout(source, structure);
+    expect(layout.anchors.get('h0')).toBe(0);
+    expect(layout.anchors.get('h1')).toBe(y === 135 ? 2 : 0);
+    if (y === 135) expect(pdfPlan(layout, pdfRanges).chapters.map(c => c.texts)).toEqual([
+      ['Overview', 'First example.'], ['Overview', 'Second example.'],
+    ]);
+  });
 
   it('joins the prose across tagged figures and tables while leaving their text selectable (#743)', () => {
     const sheet = (contents: number) => '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 350 520] ' +

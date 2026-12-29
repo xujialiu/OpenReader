@@ -2,21 +2,24 @@ import { createElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import { columnFrame } from './safe-width';
-import { FieldRow, SettingsGroup, SettingsPage, ValueRow } from '../../src/app/controls';
+import { FieldRow, SchemeContext, SettingsGroup, SettingsPage, ValueRow } from '../../src/app/controls';
+import { DrawerMenuRow } from '../../src/app/drawer';
 
 const dimensions = vi.hoisted(() => ({ fontScale: 1 }));
 const insets = vi.hoisted(() => ({ top: 0, bottom: 34, left: 0, right: 0 }));
 vi.mock('react-native', () => ({
   Platform: { OS: 'ios' }, DynamicColorIOS: (colours: { light: string }) => colours.light,
   StyleSheet: { create: <T,>(styles: T) => styles }, ScrollView: 'ScrollView',
-  Text: 'Text', TextInput: 'TextInput', View: 'View', useWindowDimensions: () => dimensions,
+  Text: 'Text', TextInput: 'TextInput', View: 'View', ActivityIndicator: 'ActivityIndicator', useWindowDimensions: () => dimensions,
 }));
 vi.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'SafeAreaView', useSafeAreaInsets: () => insets }));
 vi.mock('@expo/ui/swift-ui', () => ({ Host: 'Host', Menu: 'Menu', Toggle: 'Toggle', RNHostView: 'RNHostView' }));
 vi.mock('@expo/ui/swift-ui/modifiers', () => ({
   disabled: Boolean, menuOrder: String, accessibilityElement: String, accessibilityLabel: String,
   accessibilityAddTraits: (traits: string[]) => traits,
+  accessibilityValue: (value: string) => ({ value }),
 }));
+vi.mock('../../src/app/routes', () => ({ useShell: vi.fn() }));
 vi.mock('../../src/app/icon', () => ({ Icon: 'Icon' }));
 vi.mock('../../src/app/name-text', () => ({ NameText: 'NameText' }));
 vi.mock('../../src/app/folder-artwork', () => ({ FolderArtwork: 'FolderArtwork' }));
@@ -73,6 +76,24 @@ it('leaves menu-row geometry to the scroll container at ordinary and wrapped hei
       expect(hosts().map(node => node.props.ignoreSafeArea)).toEqual(['all', 'all']);
     }
     expect(onChoose).not.toHaveBeenCalled();
+  } finally { await act(async () => view.unmount()); }
+});
+
+it.each([['Voice', 'Ava'], ['Model', 'S2']])('exposes the pending choice on the accessible %s menu (#1002)', async (label, choice) => {
+  const row = (busy: boolean) => createElement(SchemeContext, { value: 'light' },
+    createElement(DrawerMenuRow<string>, {
+      label, choices: [{ value: 'target', label: choice }], chosen: 'target', onChoose: vi.fn(), busy,
+    }));
+  let view!: ReactTestRenderer;
+  await act(async () => { view = create(row(true)); });
+  try {
+    const modifiers = () => view.root.findByType('Menu' as never).props.modifiers;
+    const identity = [`${label}, ${choice}`, ['isButton']];
+    expect(modifiers()).toEqual(expect.arrayContaining([...identity, { value: 'Pending' }]));
+    await act(async () => view.update(row(false)));
+    expect(modifiers()).toEqual(expect.arrayContaining(identity));
+    expect(modifiers()).not.toContainEqual({ value: 'Pending' });
+    expect(view.root.findByType('Toggle' as never).props.isOn).toBe(true);
   } finally { await act(async () => view.unmount()); }
 });
 

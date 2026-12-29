@@ -591,10 +591,14 @@ function Speed({ open, rate, onRate }: { open: boolean; rate: number; onRate(nex
     rateRef.current = rate;
   }, [rate]);
 
+  const held = useRef<1 | -1 | null>(null);
   const delay = useRef<ReturnType<typeof setTimeout> | null>(null);
   const repeat = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  const release = useCallback(() => {
+  const release = useCallback((direction?: 1 | -1) => {
+    // A short tap's delayed press-out can arrive during the opposite hold (#1008).
+    if (direction !== undefined && direction !== held.current) return;
+    held.current = null;
     if (delay.current) clearTimeout(delay.current);
     if (repeat.current) clearInterval(repeat.current);
     delay.current = null;
@@ -611,6 +615,7 @@ function Speed({ open, rate, onRate }: { open: boolean; rate: number; onRate(nex
     (direction: 1 | -1) => {
       if (!open) return;
       release();
+      held.current = direction;
       onRate(stepRate(rateRef.current, direction));
       delay.current = setTimeout(() => {
         delay.current = null;
@@ -635,7 +640,7 @@ function Speed({ open, rate, onRate }: { open: boolean; rate: number; onRate(nex
         accessibilityRole="button"
         accessibilityLabel="Slower"
         onPressIn={() => hold(-1)}
-        onPressOut={release}
+        onPressOut={() => release(-1)}
         disabled={shown <= MIN_STEPPER_RATE}
         hitSlop={4}
         style={({ pressed }) => [styles.step, pressed && styles.pressed, shown <= MIN_STEPPER_RATE && styles.disabled]}
@@ -649,7 +654,7 @@ function Speed({ open, rate, onRate }: { open: boolean; rate: number; onRate(nex
         accessibilityRole="button"
         accessibilityLabel="Faster"
         onPressIn={() => hold(1)}
-        onPressOut={release}
+        onPressOut={() => release(1)}
         disabled={shown >= MAX_STEPPER_RATE}
         hitSlop={4}
         style={({ pressed }) => [styles.step, pressed && styles.pressed, shown >= MAX_STEPPER_RATE && styles.disabled]}

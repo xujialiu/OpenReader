@@ -40,7 +40,7 @@ function statusLine(last: SyncOutcome | null, refused: string | null, folderMiss
   if (last.result === 'ok') {
     const moved = last.adopted.length;
     const migration = last.completedLegacyMerge ? ' Future progress from devices still writing only to xujialiu-positions.json will no longer appear here.' : '';
-    return `Synced at ${when}${moved ? `, ${moved} place${moved === 1 ? '' : 's'} taken from other devices` : ''}.${detail}${migration}`;
+    return `Synced at ${when}${moved ? `, ${moved} place${moved === 1 ? '' : 's'} updated` : ''}.${detail}${migration}`;
   }
   return `Sync at ${when} failed: ${last.error}${detail}`;
 }

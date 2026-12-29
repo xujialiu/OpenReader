@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { createNativeAudioContext } from '../../src/playback/audio-graph';
+import { createAudioGraph, createNativeAudioContext } from '../../src/playback/audio-graph';
 import { createPronunciationController } from '../../src/translation/pronunciation';
 import { playPronunciation } from '../../src/translation/pronunciation-audio';
 
 const fake = vi.hoisted(() => {
   const source = { onEnded: null as (() => void) | null, connect: vi.fn(), stop: vi.fn(), buffer: null,
     start: vi.fn(() => { source.onEnded?.(); }) };
-  const context = { destination: {}, createBufferSource: () => source, decodeAudioData: vi.fn(async () => ({})),
+  const context = { sampleRate: 24000, destination: {},
+    createBufferQueueSource: () => ({ connect() {}, disconnect() {}, stop() {} }), createBufferSource: () => source, decodeAudioData: vi.fn(async () => ({})),
     resume: vi.fn(async () => {}), close: vi.fn(async () => {}) };
   const construct = vi.fn(function () { return context; });
   return { context, source, construct };
@@ -15,7 +16,7 @@ vi.mock('react-native-audio-api', () => ({
   AudioContext: fake.construct,
   AudioManager: {
     addSystemEventListener: () => ({ remove() {} }), observeAudioInterruptions() {},
-    setAudioSessionOptions() {}, setAudioSessionActivity: async () => {},
+    getDevicePreferredSampleRate: () => 24000, setAudioSessionOptions() {}, setAudioSessionActivity: async () => {},
   },
 }));
 beforeEach(() => vi.clearAllMocks());
@@ -27,6 +28,27 @@ it('opts out explicitly for both explicit-rate narration and device-rate context
   expect(fake.construct.mock.calls).toEqual([
     [{ sampleRate: 24000, enableWorklets: false }], [{ sampleRate: undefined, enableWorklets: false }],
   ]);
+});
+
+it.each([1, 2])('keeps speech from every decoded channel in the mono Clip (%i channels, #946)', async count => {
+  const clip = { utterance: 0, audio: 'encoded' as const, mediaType: 'audio/wav', bytes: Uint8Array.of(1), words: null };
+  const channels = [Float32Array.of(0, 1, -0.5, 1), Float32Array.of(0.5, 0, 0.5, 1)].slice(0, count);
+  fake.context.decodeAudioData.mockResolvedValueOnce({
+    numberOfChannels: count, getChannelData: (index: number) => channels[index],
+  });
+  const graph = await createAudioGraph(clip, {
+    onPosition() {}, onBufferEnded() {}, onOutputLost() {}, onInterrupted() {}, onInterruptionEnded() {},
+    onError(error) { throw error; },
+  });
+  try {
+    const { samples, duration } = await graph.prepare(clip);
+    expect([...samples]).toEqual(count === 1 ? [0, 1, -0.5, 1] : [0.25, 0.5, 0, 1]);
+    expect(duration).toBe(4 / 24000);
+    expect(samples.buffer).not.toBe(channels[0].buffer);
+    expect([...channels[0]]).toEqual([0, 1, -0.5, 1]);
+  } finally {
+    await graph.dispose();
+  }
 });
 
 it('pronunciation really constructs a native-only graph and closes it after the source ends', async () => {

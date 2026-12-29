@@ -1,7 +1,7 @@
 /** Highlight's page (#122): a pinned sample, presets and target above the system palette. */
 import { Host, Picker, Text as SwiftText } from '@expo/ui/swift-ui';
 import { pickerStyle, tag } from '@expo/ui/swift-ui/modifiers';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 
 import { NativePalette } from '../../modules/open-reader-palette';
@@ -69,11 +69,18 @@ function PaletteEditor({ level, scheme, height, onChange }: {
   level: HighlightColour; scheme: 'light' | 'dark'; height: number; onChange(next: HighlightColour): void;
 }) {
   const [eventCount, acknowledge] = useState(0);
+  // A drag can leave and return to the rendered colour before React commits.
+  // Compare consecutive edits within a batch, then follow the saved value (#1013).
+  const latest = useRef(level);
+  useLayoutEffect(() => { latest.current = level; });
   return <NativePalette style={{ height, alignSelf: 'stretch' }} scheme={scheme}
     selection={{ color: toPicker(level), eventCount }} onSelectionChange={({ nativeEvent }) => {
       acknowledge(nativeEvent.eventCount);
       const next = fromPicker(nativeEvent.color);
-      if (next && (next.color !== level.color || next.opacity !== level.opacity)) onChange(next);
+      if (next && (next.color !== latest.current.color || next.opacity !== latest.current.opacity)) {
+        latest.current = next;
+        onChange(next);
+      }
     }} />;
 }
 

@@ -3,7 +3,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Recipient } from '../../src/app/consent';
 import { DEFAULT_SETTINGS, type AppSettings } from '../../src/app/settings';
 import { SynthesisError } from '../../src/core/providers/errors';
+import { OPENAI_ADDRESS } from '../../src/core/providers/recording';
 import type { SynthesisResult } from '../../src/core/providers/types';
+import { keychainRefusal } from '../../src/keys/refusal';
+import * as keys from '../../src/keys/store';
 import type { NarrationPlan } from '../../src/offline/model';
 import { speechKeying } from '../../src/offline/speech';
 import { BLOCK_WALK } from '../../src/renderer/highlighter';
@@ -64,7 +67,7 @@ vi.mock('../../src/core/providers/factory', () => ({
 vi.mock('../../src/offline/database', () => ({ offlineRepository: () => mock.open() }));
 
 const { configureDownloads, downloadTasks, downloadsReady, offlineProvider, startDownload, startDownloads } = await import('../../src/offline/runtime');
-const { configureConsent, consent } = await import('../../src/app/consent');
+const { configureConsent, consent, consentQuestion } = await import('../../src/app/consent');
 const { createClipFetcher, DEFAULT_SYNTHESIS_TIMEOUT_MS } = await import('../../src/playback/clips');
 
 const settings: AppSettings = { ...DEFAULT_SETTINGS, provider: 'speechify', enabledProviders: ['speechify'], voice: 'en-US/george' };
@@ -160,6 +163,84 @@ describe('a Reading', () => {
 });
 
 describe('a download started from the drawer', () => {
+  const compatible: AppSettings = { ...settings, provider: 'compatible', voice: 'alloy', enabledProviders: ['compatible'],
+    compatible: { baseURL: 'https://fixture.example', model: 'speech' } };
+  const migrated: AppSettings = { ...compatible, compatible: { baseURL: OPENAI_ADDRESS, model: 'tts-1', migratedOpenAI: true } };
+  const cloudflare: AppSettings = { ...settings, provider: 'cloudflare', voice: '@cf/deepgram/aura-2-en/ava',
+    enabledProviders: ['cloudflare'], cloudflare: { accountId: 'a'.repeat(32) } };
+  const refused = { outcome: 'refused', refusal: keychainRefusal(new Error('Locked')) } as const;
+  const absent = { outcome: 'absent' } as const;
+
+  it.each([
+    ['refused required key', settings, 'speechify', refused, 'auth'],
+    ['missing required key', settings, 'speechify', absent, 'no-key'],
+    ['refused optional key', compatible, 'compatible', refused, 'auth'],
+    ['missing migrated key', migrated, 'openai-official', absent, 'no-key'],
+    ['missing API Token', cloudflare, 'cloudflare', absent, 'no-key'],
+  ] as const)('preserves first-use Consent on a %s and names the key on retry (#969)', async (document, at, provider, result, kind) => {
+    const selected = { provider, voice: at.voice, label: 'Fixture' };
+    configureDownloads(at);
+    const key = vi.spyOn(keys, 'readProviderKey').mockResolvedValueOnce(result);
+    try {
+      const attempt = watch(startDownload(document, selected, ['a']));
+      await vi.waitFor(() => expect(attempt.state !== 'pending' || mock.asked.length > 0).toBe(true));
+      expect(mock.asked).toEqual([]);
+      expect(attempt).toMatchObject({ state: 'rejected', value: { kind } });
+      expect(mock.kept.size).toBe(0);
+      expect(mock.sent).toEqual([]);
+      expect(downloadTasks(document)).toEqual([]);
+
+      const retry = startDownload(document, selected, ['a']);
+      await vi.waitFor(() => expect(mock.asked).toHaveLength(1));
+      const { recipient, answer } = mock.asked.shift()!;
+      expect(consentQuestion(recipient).message).toContain(provider === 'cloudflare' ? 'with your API Token' : 'with your API key');
+      expect(downloadTasks(document)).toEqual([]);
+      answer(true);
+      expect(await retry).toBe(true);
+      expect(mock.kept).toEqual(new Set([recipient.key]));
+      expect(downloadTasks(document)).toHaveLength(1);
+    } finally {
+      key.mockRestore();
+      configureDownloads(settings);
+    }
+  });
+
+  it.each(['compatible', 'local'] as const)('allows %s without an API key when none is needed (#969)', async provider => {
+    const selected = { provider, voice: provider === 'local' ? 'af_bella' : 'alloy', label: 'Fixture' };
+    configureDownloads({ ...compatible, provider, voice: selected.voice, enabledProviders: [provider] });
+    const key = vi.spyOn(keys, 'readProviderKey').mockResolvedValue(absent);
+    try {
+      const start = startDownload(provider, selected, ['a']);
+      await vi.waitFor(() => expect(mock.asked).toHaveLength(1));
+      const { recipient, answer } = mock.asked.shift()!;
+      expect(consentQuestion(recipient).message).not.toContain('API key');
+      expect(key).toHaveBeenCalledTimes(provider === 'local' ? 0 : 1);
+      answer(true);
+      expect(await start).toBe(true);
+      expect(mock.kept).toEqual(new Set([recipient.key]));
+    } finally {
+      key.mockRestore();
+      configureDownloads(settings);
+    }
+  });
+
+  it('ignores a refused read delivered after Disable (#969)', async () => {
+    const pending = Promise.withResolvers<keys.SecretLookup>();
+    const key = vi.spyOn(keys, 'readProviderKey').mockReturnValueOnce(pending.promise);
+    try {
+      const start = startDownload('cancelled', voice, ['a']);
+      expect(key).toHaveBeenCalledWith('speechify');
+      configureDownloads({ ...settings, enabledProviders: [] });
+      pending.resolve(refused);
+      expect(await start).toBe(false);
+      expect(mock.asked).toEqual([]);
+      expect(downloadTasks('cancelled')).toEqual([]);
+    } finally {
+      key.mockRestore();
+      configureDownloads(settings);
+    }
+  });
+
   it('asks before its task exists: a no leaves nothing, and the next press asks again', async () => {
     const refused = startDownload('book', voice, ['a']);
     await answer(false);
@@ -273,6 +354,20 @@ describe('the step before the clock', () => {
     await ask('Nine: in memory.');
     expect(mock.asked).toHaveLength(0);
     expect(mock.sent).toEqual(['Nine: in memory.']);
+  });
+
+  it('keeps both Reading checks from asking on a refused key read (#969)', async () => {
+    const key = vi.spyOn(keys, 'readProviderKey').mockResolvedValue({ outcome: 'refused', refusal: keychainRefusal(new Error('Locked')) });
+    try {
+      const text = 'The key is temporarily unavailable.';
+      await ask(text);
+      await expect(speak(text)).rejects.toMatchObject({ kind: 'auth' });
+      expect(mock.asked).toEqual([]);
+      expect(mock.kept.size).toBe(0);
+      expect(mock.sent).toEqual([]);
+    } finally {
+      key.mockRestore();
+    }
   });
 
   it('asks nothing for a sentence that could not be sent anyway, and synthesize says why without asking either', async () => {

@@ -22,6 +22,9 @@ it('resumes the later sentence with both composed and decomposed accents (#389)'
 describe('a heading is not a substring of a longer word or number (#282)', () => {
   it.each([
     ['Chapter 1', 'Chapter 1.2'], ['Chapter 1.', 'Chapter 1.2'], ['7', '7,000'], ['7', '9.7'],
+    ['Chapter 1', 'Chapter 1．2'], ['７', '７，０００'], ['7', '9﹒7'], ['7', '7﹐000'],
+    ['٧', '٩٫٧'], ['٧', '٧٬٠٠٠'], ['It', 'It＇s'],
+    ['enter', 're\u00adenter'], ['In', 'In\u00adside'], ['In', 'In\u2060side'],
     ['It', 'It’s'], ['We', "We'll"], ['s', "It's"],
   ])('does not verify %s at punctuation inside %s', (heading, other) => {
     const stored = readingPlaceAt(locator, heading, 0, heading.length);
@@ -40,6 +43,9 @@ describe('a heading is not a substring of a longer word or number (#282)', () =>
   it('allows sentence punctuation, a closing quote and an attested decimal edge', () => {
     expect(matchAnchor(createTextAnchor('7', 0, 1), '7. Next')).toMatchObject({ start: 0, agreement: 'exact' });
     expect(matchAnchor(createTextAnchor('It', 0, 2), '‘It’')).toMatchObject({ start: 1, agreement: 'exact' });
+    expect(matchAnchor(createTextAnchor('7', 0, 1), '7． Next')).toMatchObject({ start: 0, agreement: 'exact' });
+    expect(matchAnchor(createTextAnchor('9．7', 2, 3), '9．7')).toMatchObject({ start: 2, agreement: 'exact' });
+    expect(matchAnchor(createTextAnchor('re\u00adenter', 3, 8), 're\u00adenter')).toMatchObject({ start: 3, agreement: 'exact' });
     expect(matchAnchor(createTextAnchor('9.7', 2, 3), '9.7')).toMatchObject({ start: 2, agreement: 'exact' });
   });
 
@@ -86,6 +92,13 @@ describe('the outer context cut can split a token (#775)', () => {
     ['Yes. You should type in the number 11. Yes. You should type in the number 1.', 0, null],
     ['11 is the number you were given? Yes. 12 is the number you were given? Yes.', 3, 3],
     ['Yes. You should type in the number 11. Yes. You should type in the number 21.', 0, 0],
+    ['Yes. You should type in the number e\u0301. Yes. You should type in the number e.', 0, null],
+    ['Yes. You should type in the number e\u0301. Yes. You should type in the number i.', 0, 0],
+    ['Yes. You should type in the number e. Yes. You should type in the number é.', 0, 0],
+    ['Cafe is the number you were given? Yes. Cafe\u0301 is the number you were given? Yes.', 3, 3],
+    ['1 is the number you had given? Yes. 𝟙1 is the number you had given? Yes.', 3, null],
+    ['1 is the number you had given? Yes. 11 is the number you had given? Yes.', 1, 1],
+    ['Yes. You should type in my number 1𝟙. Yes. You should type in my number 1.', 0, null],
     ['11 is the cafe\u0301 number you used? Yes. 12 is the cafe\u0301 number you used? Yes.', 3, 3],
   ] as const)('uses only the retained context in %s', (text, saved, expected) => {
     const block: ReportedBlock = { id: '0.0', text, role: 'paragraph', section: 's.xhtml', sectionIndex: 0, cfi: 'epubcfi(/6/2!/4/2)' };

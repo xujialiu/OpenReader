@@ -84,7 +84,7 @@ export interface Adoption {
  */
 export function planAdoption(entries: readonly LibraryEntry[], items: readonly PositionsItem[]): Adoption {
   const byId = new Map(items.map((item) => [item.id, item]));
-  const adopted: DocumentId[] = [];
+  const adopted = new Set<DocumentId>();
   const next = entries.map((entry) => {
     const item = byId.get(entry.id);
     if (!item) return entry;
@@ -97,10 +97,10 @@ export function planAdoption(entries: readonly LibraryEntry[], items: readonly P
       anchor: { exact: item.anchor.exact, prefix: item.anchor.prefix, suffix: item.anchor.suffix },
       stamp: { at: item.stamp.at, device: item.stamp.device },
     };
-    adopted.push(entry.id);
+    adopted.add(entry.id);
     const stamp = item.stamp.at > entry.stamp.at ? { at: item.stamp.at, device: item.stamp.device } : entry.stamp;
     return { ...entry, position, stamp };
   });
-  return { entries: adopted.length ? next : entries, adopted };
+  return { entries: adopted.size ? next : entries, adopted: [...adopted] };
 }
 

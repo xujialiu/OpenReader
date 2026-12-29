@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { HIGHLIGHT_PALETTE, highlightPaintMark } from '../../src/core/document/saved-highlight';
 import { moveHighlight, readHighlights, saveHighlight } from '../../src/app/saved-highlight-store';
 import { createDrawerTurns } from '../../src/app/drawer-turns';
-import { FOLLOWING_STATE_MESSAGE, HIGHLIGHT_GROUPS_MESSAGE, PROBLEM_MESSAGE, SELECTION_MESSAGE, readWebViewMessage } from '../../src/renderer/messages';
+import { FOLLOWING_STATE_MESSAGE, HIGHLIGHT_GROUPS_MESSAGE, PROBLEM_MESSAGE, SELECTION_MESSAGE, TAP_MESSAGE, readWebViewMessage } from '../../src/renderer/messages';
 import { type Section, standInPage } from './stand-in-page';
 
 /** The complete page program and installed epub.js CFI codec, manager.resize,
@@ -14,7 +14,7 @@ import { type Section, standInPage } from './stand-in-page';
  * keyboard/first-responder ownership or native handle interaction. */
 const require = createRequire(import.meta.url);
 const module = { exports: {} as {
-  Contents: { prototype: { cfiFromRange(range: any): string; range(cfi: string): any } };
+  Contents: { prototype: { cfiFromNode(node: any): string; cfiFromRange(range: any): string; range(cfi: string): any } };
   Rendition: { prototype: { requireManager(name: string): { prototype: any }; onResized: (...args: any[]) => void } };
 } };
 const global: Record<string, unknown> = {
@@ -672,6 +672,40 @@ it('can save and recover the repeated value in the second cell of a silent table
   expect(f.problems()).toEqual([]);
 });
 
+it('orders Saved Highlights from successive silent tables before the first spoken paragraph (#981)', () => {
+  const table = (value: string) => '<div class="or-table-scroll"><table data-or-silent="true">' +
+    '<tbody><tr><td>Column</td><td>' + value + '</td></tr></tbody></table></div>';
+  const f = fixture(false, true, table('First') + table('Second') + '<p>Later.</p>', true);
+  const { doc, section, selection } = f.first;
+  const cells = doc.getElementsByTagName('td');
+  const name = 'leading tables #981';
+  // Save in reverse so neither creation time nor a shared offset can stand in for order.
+  for (const node of [doc.getElementsByTagName('p')[0], cells[3], cells[1]]) {
+    const text = node.firstChild;
+    selection.setBaseAndExtent(text, 0, text, text.length);
+    f.flush();
+    saveHighlight(name, f.messages().at(-1).location, 'Chapter', 'one');
+  }
+  expect(readHighlights(name).map(row => row.text)).toEqual(['First', 'Second', 'Later.']);
+  expect(f.page.blocks(section).map(block => block.text)).toEqual(['Later.']);
+});
+
+it('keeps a silent reference before following prose without moving speech or tap offsets (#981)', () => {
+  const f = fixture(false, true, '<p>Lee<sup data-or-silent="true">12</sup><b> reported.</b></p>', true);
+  const { doc, section, selection } = f.first;
+  const after = doc.getElementsByTagName('b')[0];
+  f.page.click(section, after);
+  const name = 'inline reference #981';
+  for (const text of [after.firstChild, doc.getElementsByTagName('sup')[0].firstChild]) {
+    selection.setBaseAndExtent(text, 1, text, text.length);
+    f.flush();
+    saveHighlight(name, f.messages().at(-1).location, 'Chapter', 'one');
+  }
+  expect(readHighlights(name).map(row => row.text)).toEqual(['2', 'reported.']);
+  expect(f.page.blocks(section)[0].text).toBe('Lee reported.');
+  expect(f.page.posted).toContainEqual({ type: TAP_MESSAGE, block: '6.0', offset: 4 });
+});
+
 it('moves and clips the Saved Highlight and Note fold with a sliding table (#902)', () => {
   const f = fixture(false, true, '<p>Grid</p><div class="or-table-scroll" data-or-silent="true">' +
     '<table><tbody><tr><td>1234567890</td></tr></tbody></table></div>', true);
@@ -850,6 +884,56 @@ it('keeps a Saved Highlight out of sentence choices when a single click follows 
   page.click(first.section, text);
   expect(f.messages().map(readWebViewMessage)).toEqual([expect.objectContaining({ tappedMark: 'highlight', text: 'repeat' })]);
   expect(page.posted.some(m => m.type === 'openreader:tap')).toBe(false);
+});
+
+it('returns to a trimmed chapter by section when the spine ID prevents CFI generation (#985)', () => {
+  const page = standInPage();
+  function chapter() {
+    const section = page.addSection(6, '<p>First.</p><p>Second.</p>');
+    rangeDocument(section.document, false);
+    section.document.selectionRect = { top: 100, bottom: 118, left: 20, right: 60, width: 40, height: 18 };
+    Object.assign(page.rendition.getContents()[0], { cfiBase: '/6/14[text/ch1]', cfiFromNode: codec.cfiFromNode });
+    page.sweep();
+    return section;
+  }
+  const section = chapter();
+  const block = page.blocks(section)[1];
+  expect(block.cfi).toBe('');
+  page.send({ kind: 'speak', utterance: 1, durationMs: 0, words: null, reveal: true,
+    utteranceRanges: [{ block: block.id, start: 0, end: block.text.length, text: block.text }] });
+  page.send({ kind: 'browse' });
+  page.destroy(section);
+  expect(page.displays).toEqual([]);
+  page.send({ kind: 'return' });
+  expect(page.displays).toEqual([6]);
+  const restored = chapter();
+  const ranges = restored.document.defaultView.CSS.highlights.get('openreader-utterance');
+  expect([...ranges].map(String)).toEqual(['Second.']);
+  expect(page.posted.filter(message => message.type === PROBLEM_MESSAGE)).toEqual([]);
+});
+
+it.each(['plain', 'part:1', 'part!1', 'p,1', 'part/one'])('returns to the spoken paragraph after trimming its section under ID %s (#974)', id => {
+  const page = standInPage();
+  function chapter() {
+    const section = page.addSection(6, '<div id="' + id + '"><p>Same words.</p><p>Same words.</p></div>');
+    rangeDocument(section.document, false);
+    section.document.selectionRect = { top: 100, bottom: 118, left: 20, right: 60, width: 40, height: 18 };
+    const contents = page.rendition.getContents()[0];
+    Object.assign(contents, { cfiBase: '/6/14', cfiFromNode: codec.cfiFromNode, range: codec.range });
+    page.sweep();
+    return { section, contents };
+  }
+  const { section } = chapter();
+  const block = page.blocks(section)[1];
+  expect(block.cfi).toBe('epubcfi(/6/14!/4/2[' + id + ']/4)');
+  page.send({ kind: 'speak', utterance: 1, durationMs: 0, words: null, reveal: true,
+    utteranceRanges: [{ block: block.id, start: 0, end: block.text.length, text: block.text }] });
+  page.send({ kind: 'browse' });
+  page.destroy(section);
+  page.send({ kind: 'return' });
+  const target = page.displays.at(-1);
+  const { contents } = chapter();
+  expect(contents.range(target).startContainer === contents.document.getElementsByTagName('p')[1]).toBe(true);
 });
 
 it.each(['p,1', 'part/1', 'a[1]'])('recovers the second occurrence under ID %s across paint, measurement and resize (#607)', id => {

@@ -83,6 +83,26 @@ describe('Margins taps and held buttons (#344)', () => {
       expect(p.values).toEqual([6]);
     } finally { await p.unmount(); }
   });
+  it('keeps repeating when the opposite button finishes a quick tap late (#982)', async () => {
+    const p = await panel();
+    try {
+      // Pressability can delay each button's onPressOut to 130 ms after press-in.
+      await p.event('onPressIn');
+      await p.wait(50);
+      await p.event('onPress');
+      expect(p.text()).toContain('6%');
+      await p.wait(50);
+      await p.event('onPressIn', 'Decrease margins');
+      await p.wait(30);
+      await p.event('onPressOut');
+      await p.wait(600);
+      expect(p.values).toEqual([6, 5, 4]);
+      await p.event('onPressOut', 'Decrease margins');
+      await p.event('onPress', 'Decrease margins');
+      await p.wait(500);
+      expect(p.values).toEqual([6, 5, 4]);
+    } finally { await p.unmount(); }
+  });
   it('accelerates repeat frequency while keeping every step at one and stops without a release step', async () => {
     const p = await panel(0);
     try {

@@ -44,6 +44,11 @@ import {
 /** A failed sync is retried at most once per window, and reported once per window. */
 export const SYNC_RETRY_MS = 60_000;
 
+/** A clock correction must not extend the wait until the old wall time returns. */
+export function inSyncRetryWindow(since: number, now: number): boolean {
+  return now >= since && now - since < SYNC_RETRY_MS;
+}
+
 /** The slice of the WebDAV client a sync drives. */
 export interface SyncClient {
   download(name: string): Promise<string>;
@@ -153,7 +158,7 @@ export function createPositionsTransport(deps: PositionsTransportDeps): Position
 
   function reportGated(problem: string): void {
     const at = deps.now();
-    if (at - lastReportAt < SYNC_RETRY_MS) return;
+    if (inSyncRetryWindow(lastReportAt, at)) return;
     lastReportAt = at;
     try {
       deps.report(problem);
@@ -177,7 +182,7 @@ export function createPositionsTransport(deps: PositionsTransportDeps): Position
     if (!deps.enabled()) return null;
     const signal = deps.signal?.();
     if (signal?.aborted) return null;
-    if (!force && deps.now() - lastFailureAt < SYNC_RETRY_MS) return null;
+    if (!force && inSyncRetryWindow(lastFailureAt, deps.now())) return null;
     const at = deps.now();
     const startGeneration = wakeGeneration;
     const progress: Pick<SyncOutcome, 'remote' | 'adopted' | 'uploaded'> = { remote: 0, adopted: [], uploaded: false };

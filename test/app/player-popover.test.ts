@@ -134,6 +134,32 @@ describe('a held playback speed control (#841)', () => {
     }
   });
 
+  it.each([
+    ['Faster', 'Slower', 1.55, 1.45],
+    ['Slower', 'Faster', 1.45, 1.55],
+  ] as const)('keeps a hold after a delayed %s release from the opposite tap (#1008)', async (tap, hold, first, next) => {
+    vi.useFakeTimers();
+    const onRate = vi.fn();
+    const p = await player({ settings: { ...DEFAULT_SETTINGS, rate: 1.5 }, onRate });
+    const button = (label: string) => p.root().findByProps({ accessibilityLabel: label }).props;
+    try {
+      await p.toggle();
+      await act(async () => button(tap).onPressIn());
+      await p.update({}, { settings: { ...DEFAULT_SETTINGS, rate: first } });
+      await act(async () => { vi.advanceTimersByTime(100); button(hold).onPressIn(); });
+      await p.update({}, { settings: { ...DEFAULT_SETTINGS, rate: 1.5 } });
+      // Pressability delays a short tap's release until 130 ms after press-in.
+      await act(async () => { vi.advanceTimersByTime(30); button(tap).onPressOut(); });
+      await act(async () => { vi.advanceTimersByTime(440); });
+      expect(onRate.mock.calls).toEqual([[first], [1.5], [next]]);
+      await act(async () => { button(hold).onPressOut(); vi.advanceTimersByTime(1000); });
+      expect(onRate).toHaveBeenCalledTimes(3);
+    } finally {
+      await p.unmount();
+      vi.useRealTimers();
+    }
+  });
+
   it('repeats while held, then stops on release or dismissal during repeat', async () => {
     vi.useFakeTimers();
     const onRate = vi.fn();
