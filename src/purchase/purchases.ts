@@ -120,6 +120,13 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
   let record: PurchaseRecord = EMPTY_RECORD;
   let source: PurchaseSource | null = null;
   const livePurchases = new Map<string, StoreEntitlement>();
+  // A listener can deliver a transaction after a snapshot has already seen
+  // its refund (#949). Keep only identified conflicts, never in the backup.
+  let observedRefunds: StoreTransaction[] = [];
+  function noteRefund(transaction: StoreTransaction): void {
+    if (transaction.revoked && transaction.source && transaction.transactionId && !revokedBy(transaction, observedRefunds))
+      observedRefunds.push(transaction);
+  }
   let verificationFailure: 'unknown' | 'trial-only' | null = null;
   let revision = 0;
   let stopped = false;
@@ -176,6 +183,10 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
     if (nextSource) for (const item of verified) livePurchases.set(item.productId, item);
     if (!next.unlocked) livePurchases.delete(UNLOCK_PRODUCT);
     if (next.trialStartedAt === null) livePurchases.delete(TRIAL_PRODUCT);
+    observedRefunds = observedRefunds.filter(refund => {
+      const current = livePurchases.get(refund.productId);
+      return !current?.transactionId || !revokedBy(current, [refund], nextSource);
+    });
     record = next;
     source = nextSource;
     verificationFailure = null;
@@ -220,6 +231,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       checkoutRefunds?.push(...refunds);
       const owned = answer.owned.filter(item => PRODUCTS.some(id => id === item.productId)
         && Number.isFinite(item.purchaseDate) && !revokedBy(item, refunds, nextSource));
+      refunds.forEach(noteRefund);
       // Only a verified source resolves pending events. A failed or unscoped
       // check must leave them available for the next retry (#546).
       const earlier = nextSource
@@ -468,7 +480,15 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       stopListening = store.listen((transaction) => {
         if (stopped || !PRODUCTS.some((id) => id === transaction.productId)) return;
         log(`transaction: ${transaction.productId} ${transaction.revoked ? 'revoked' : 'owned'}`);
-        if (transaction.revoked) checkoutRefunds?.push(transaction);
+        if (transaction.revoked) {
+          checkoutRefunds?.push(transaction);
+          noteRefund(transaction);
+        } else if (transaction.transactionId && revokedBy(transaction, observedRefunds)) {
+          // An older approval cannot undo a refund. A current entitlement
+          // can confirm that the store has reinstated this transaction.
+          void refresh();
+          return;
+        }
         const incoming = parseSource(transaction.source);
         const selected = sameSource(source, incoming);
         if (selected && refundsEarlierPurchase(transaction, livePurchases.get(transaction.productId))) {

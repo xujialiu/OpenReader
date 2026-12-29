@@ -561,6 +561,49 @@ it.each([true, false])('a check finishing after approval can revoke only that sa
   expect(saved()?.record.unlocked).toBe(!same);
 });
 
+it.each([UNLOCK_PRODUCT, TRIAL_PRODUCT])('a late %s approval cannot undo its completed refund check (#949)', async productId => {
+  const transaction = { productId, purchaseDate: NOW, transactionId: 'original', source: SOURCE, revoked: false };
+  let answer: StoreSnapshot = { ...EMPTY, revoked: [productId], revokedTransactions: [{ ...transaction, revoked: true }] };
+  const { controller, event, saved } = setup({ snapshot: async () => answer });
+  await controller.ready();
+  expect(controller.canStartSpeech()).toBe(false);
+
+  answer = EMPTY;
+  event(transaction);
+  expect(controller.allowsSpeech()).toBe(false);
+  await controller.ready();
+  await controller.refresh();
+  expect(controller.canStartSpeech()).toBe(false);
+  expect(saved()?.record).toEqual(EMPTY_RECORD);
+
+  event({ ...transaction, transactionId: 'repurchase' });
+  expect(controller.canStartSpeech()).toBe(true);
+});
+
+it('confirms a previously refunded transaction when the store reports it as current again (#949)', async () => {
+  const transaction = { productId: UNLOCK_PRODUCT, purchaseDate: NOW, transactionId: 'original', source: SOURCE, revoked: false };
+  let answer = EMPTY;
+  const { controller, event, saved } = setup({ snapshot: async () => answer });
+  await controller.ready();
+  event({ ...transaction, revoked: true });
+  answer = { ...EMPTY, owned: [transaction] };
+  event(transaction);
+  expect(controller.canStartSpeech()).toBe(false);
+  await controller.ready();
+  expect(controller.canStartSpeech()).toBe(true);
+  expect(saved()?.record.unlocked).toBe(true);
+});
+
+it('keeps approval independent of an identified refund in another source (#949)', async () => {
+  const transaction = { productId: UNLOCK_PRODUCT, purchaseDate: NOW, transactionId: 'original', source: SOURCE, revoked: false };
+  const { controller, event } = setup();
+  await controller.ready();
+  event({ ...transaction, source: FAKE_SOURCE, revoked: true });
+  await controller.ready();
+  event(transaction);
+  expect(controller.canStartSpeech()).toBe(true);
+});
+
 it.each(['during', 'after'])('an earlier purchase refund arriving %s a repurchase check leaves the new Unlock intact (#818)', async order => {
   const check = Promise.withResolvers<StoreSnapshot>();
   let answer = Promise.resolve(EMPTY);
