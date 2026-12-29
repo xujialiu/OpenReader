@@ -1,6 +1,5 @@
 import { Parser } from 'htmlparser2';
-import { strFromU8 } from 'fflate';
-import { decodeEpubText } from '../core/document/epub-text';
+import { decodeEpubMemberName, decodeEpubText } from '../core/document/epub-text';
 import { matchAnchor, readLocator, type ReadingPlace } from '../core/document';
 import { readArchiveMember, resolveArchivePath } from '../core/document/cover';
 import { readDocumentPackage } from '../core/document/navigation';
@@ -128,7 +127,7 @@ export async function readingPercentage(archive: ArchiveBytes, sections: Section
   if (section === null || !sections[section]?.path || !path) return null;
   const total = sections.reduce((sum, item) => sum + item.length, 0);
   if (!total) return null;
-  const members = new Map(readZipDirectory(archive).map(item => [strFromU8(item.name), item]));
+  const members = new Map(readZipDirectory(archive).map(item => [decodeEpubMemberName(item.name), item]));
   const sectionPath = sections[section].path;
   const source = markup(archive, members.get(sectionPath));
   const hidden = await stylesIn(archive, members)(sectionPath, source, yieldIfBusy);

@@ -15,6 +15,24 @@ const saved = (step: string, text: string, start = 0) =>
   readingPlaceAt(createLocator('epub', `epubcfi(/6/4[b]!/4/${step})`), text, start, text.length);
 
 describe('Reading Progress', () => {
+  it.each([false, true])('preserves U+FEFF in a saved section path, prefixed member first: %s (#987)', async first => {
+    const chapters = [
+      { name: 'a.xhtml', data: utf8('<html><head/><body><p>First</p></body></html>') },
+      { name: '\uFEFFa.xhtml', data: utf8('<html><head/><body><p>Other</p></body></html>') },
+    ];
+    const book = bytesAsArchive(zip([
+      { name: 'META-INF/container.xml', data: utf8('<container><rootfile full-path="book.opf"/></container>') },
+      { name: 'book.opf', data: utf8('<package><manifest><item id="a" href="a.xhtml"/><item id="b" href="%EF%BB%BFa.xhtml"/>' +
+        '</manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>') },
+      ...(first ? chapters.reverse() : chapters),
+    ]));
+    const lengths = JSON.parse(JSON.stringify(await indexReadingText(book, yieldNow)));
+    expect(lengths).toEqual([{ path: 'a.xhtml', length: 5 }, { path: '\uFEFFa.xhtml', length: 5 }]);
+    const plain = readingPlaceAt(createLocator('epub', 'epubcfi(/6/2[a]!/4/2)'), 'First', 2, 5);
+    expect(await readingPercentage(book, lengths, plain, yieldNow)).toBe(20);
+    expect(await readingPercentage(book, lengths, saved('2', 'Other', 2), yieldNow)).toBe(70);
+  });
+
   it('matches the spoken text of a Markdown paragraph after a silent table (#902)', async () => {
     const book = bytesAsArchive(zip([
       { name: 'META-INF/container.xml', data: utf8('<container><rootfile full-path="book.opf"/></container>') },
