@@ -193,6 +193,24 @@ describe('a paragraph ending inside a quotation or bracket group (#550)', () => 
   });
 });
 
+describe('empty pieces from trailing spaces (#1085)', () => {
+  it.each([
+    ['hi', 'वह ३.१४ है। ', ['वह ३.१४ है।']],
+    ['zh', '我有３．１４元。５人。   ', ['我有３．１４元。', '５人。']],
+    ['en', '  ‘Dr.  Bell came.  Then 𝟛.𝟙𝟜. ', ['‘Dr.  Bell came.', 'Then 𝟛.𝟙𝟜.']],
+    ['en', '‘Dr.\nBell came.   ', ['‘Dr.\nBell came.']],
+    ['en', '‘Dr.\n\nBell came.  ', ['‘Dr.', 'Bell came.']],
+  ] as const)('keeps %s cuts and original spans in %j', (language, text, expected) => {
+    const utterances = segmentDocument([{ text }], language);
+    expect(utterances.map(u => u.text)).toEqual(expected);
+    expect(download(language, text)).toEqual(expected);
+    expect(splitWithSentencex(language, text).map(s => s.trim()).filter(Boolean)).toEqual(expected);
+    for (const [i, { spans: [span] }] of utterances.entries()) {
+      expect(text.slice(span.start, span.end)).toBe(expected[i]);
+    }
+  });
+});
+
 describe('decimal points between Unicode digits (#797)', () => {
   it.each([
     ['hi', 'वह ३.१४ है। वह 3.14 है।', ['वह ३.१४ है।', 'वह 3.14 है।']],

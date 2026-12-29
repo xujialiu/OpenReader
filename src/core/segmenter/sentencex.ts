@@ -80,7 +80,9 @@ import { locate, type SplitSentences } from './sentences';
  */
 export const splitWithSentencex: SplitSentences = (language, text) => {
   const rule = sentencexLanguage(language);
-  const pieces = rule === 'el' && text.includes('\u037e') ? greekQuestions(text) : segment(rule, text);
+  // sentencex can return an empty piece after a final space. Keep one
+  // piece per located span so earlier repairs still apply (#1085).
+  const pieces = rule === 'el' && text.includes('\u037e') ? greekQuestions(text) : segment(rule, text).filter(Boolean);
   const title = (piece: string) => rule === 'en' && PREFIXED_TITLE.test(piece);
   if (pieces.length < 2 || !pieces.some(piece => title(piece) || DECIMAL_POINT.test(piece))) return pieces;
 
