@@ -611,9 +611,11 @@ it.each(['dragging', 'released', 'service'])('keeps an old Retry off a new Micro
   expect(handle.error).toContain('503');
   const retry = handle.retry;
   if (stage === 'service') {
-    handle.cancelRequest();
-    settings = { ...settings, service: 'microsoft' };
-    await act(async () => { tree!.update(createElement(Probe, { width: 900 })); });
+    await act(async () => {
+      handle.cancelRequest();
+      settings = { ...settings, service: 'microsoft' };
+      tree!.update(createElement(Probe, { width: 900 }));
+    });
   }
   if (stage === 'dragging') {
     await act(async () => { passage('give up', true); retry(); });
@@ -974,4 +976,37 @@ it.each([false, true])('retires the last request hook on unmount with foreign re
   expect(globalThis.fetch).toBe(current);
   await captured('https://server.invalid');
   expect(original).toHaveBeenCalledTimes(1);
+});
+
+it.each(['pending', 'failed'])('keeps Retry available when a Service edit is refused during a %s translation (#1121)', async stage => {
+  const first = deferred<Response>();
+  const network = vi.fn<typeof fetch>(async () => Response.json([{ translations: [{ text: 'complete' }] }]))
+    .mockReturnValueOnce(first.promise);
+  globalThis.fetch = network;
+  await mount();
+  const { readTranslationKey } = await import('../../src/keys/store');
+  const read = vi.mocked(readTranslationKey).mockResolvedValue({ outcome: 'found', secret: 'synthetic' });
+  onTestFinished(() => { read.mockReset(); });
+  settings = { ...settings, service: 'microsoft', preferredMode: 'translation' };
+  await act(async () => { tree!.update(createElement(Probe, { width: 900 })); });
+  await selected('hope');
+  if (stage === 'failed') {
+    await act(async () => first.resolve(new Response('', { status: 503 })));
+    expect(handle.error).toContain('503');
+  }
+
+  // The Drawer cancels before the shell attempts the edit. A refusal
+  // publishes no new settings, leaving the same Service on screen.
+  await act(async () => handle.cancelRequest());
+  await act(async () => { await vi.advanceTimersByTimeAsync(16000); });
+  if (stage === 'pending') expect(network.mock.calls[0][1]?.signal?.aborted).toBe(true);
+  expect(network).toHaveBeenCalledOnce();
+  expect(handle.loading).toBe(false);
+  expect(handle.error).toBeTruthy();
+  const retry = handle.retry;
+  await act(async () => retry());
+  expect(network).toHaveBeenCalledTimes(2);
+  expect(handle.result?.text).toBe('complete');
+  await act(async () => retry());
+  expect(network).toHaveBeenCalledTimes(2);
 });
