@@ -369,6 +369,44 @@ it('places historical sentences by the fragment even when the current splitter j
   }
 });
 
+it('reopens Download without a stale plan after removal during an EPUB navigation check (#1056)', async () => {
+  vi.resetModules();
+  const store = testCatalog();
+  const gate = Promise.withResolvers<void>();
+  const checked = Promise.withResolvers<void>();
+  try {
+    await store.catalog.initialize();
+    mock.epub = splitEpub();
+    const repo = new OfflineRepository(store.catalog, hostFiles(''));
+    mock.repository = repo;
+    const first = await import('../../src/offline/runtime');
+    first.requestPlan(document, 'Book');
+    await vi.waitFor(() => expect(first.indexingState(document)).toBeUndefined(), { interval: 1 });
+    vi.resetModules();
+    const rt = await import('../../src/offline/runtime');
+    const read = store.catalog.navigationChecked.bind(store.catalog);
+    vi.spyOn(store.catalog, 'navigationChecked').mockImplementationOnce(async key => {
+      const answer = await read(key);
+      checked.resolve();
+      await gate.promise;
+      return answer;
+    });
+    rt.requestPlan(document, 'Book');
+    await checked.promise;
+    await rt.removeDownloads(document);
+    gate.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    expect(await repo.plan(document)).toBeNull();
+    rt.requestPlan(document, 'Book');
+    await vi.waitFor(() => expect(rt.indexingState(document)).toBeUndefined(), { interval: 1 });
+    expect(rt.planOf(document)?.chapters[0].title).toBe('Volume');
+    expect(await repo.plan(document)).toEqual(rt.planOf(document));
+  } finally {
+    gate.resolve();
+    store.close();
+  }
+});
+
 it('retries an interrupted split on the next open without restarting the runtime', async () => {
   const store = testCatalog();
   try {

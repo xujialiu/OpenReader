@@ -589,6 +589,37 @@ it('takes the check from a deleted chapter whose every sentence another download
   expect(await shown()).toEqual({ counts: { one: 5, box: 0 }, downloaded: ['one'], manage: ['one'], files: 5 });
 });
 
+it.each([true, false])('keeps an outstanding EPUB reply across restart only for a retained owner, shared=%s (#1034)', async shared => {
+  await open([
+    { id: 'one', texts: ['Opening.', SHARED] },
+    { id: 'two', texts: shared ? [SHARED, 'Only two.'] : ['Only two.'] },
+  ]);
+  runtime.configureDownloads({ ...settings, sentencesAtOnce: { ...settings.sentencesAtOnce, speechify: 1 } });
+  mock.hold = true;
+  await runtime.startDownload('book', voice, ['one', 'two']);
+  await vi.waitFor(() => expect(mock.held.has('Opening.')).toBe(true));
+  mock.held.get('Opening.')!();
+  mock.held.delete('Opening.');
+  await vi.waitFor(() => expect(mock.held.has(SHARED)).toBe(true));
+  const [task] = runtime.downloadTasks('book');
+  runtime.toggleTask(task);
+  await runtime.deleteDownloaded('book', voice, ['one']);
+  mock.hold = false;
+  answerAll();
+  await vi.waitFor(() => expect(task.writing).toEqual([]));
+  expect(task.state).toBe('paused');
+
+  await launch(settings);
+  const [restored] = runtime.downloadTasks('book');
+  expect(restored.chapters).toEqual(['two']);
+  runtime.toggleTask(restored);
+  await vi.waitFor(() => expect(restored.state).toBe('done'));
+  expect(mock.asked).toEqual(['Opening.', SHARED, 'Only two.']);
+  expect(await shown()).toMatchObject({ downloaded: ['two'], manage: ['two'], files: shared ? 2 : 1 });
+  await runtime.deleteDownloaded('book', voice, ['two']);
+  expect(disk.size).toBe(0);
+});
+
 it('deletes a shared line only once every chapter that uses it has been deleted', async () => {
   await open([
     { id: 'one', texts: [SHARED, ...lines('One', 4)] },

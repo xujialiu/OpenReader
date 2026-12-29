@@ -395,8 +395,12 @@ export class OfflineCatalog {
     return rows.map((row) => row.document);
   }
   async pendingDeletes(document?: string, limit = -1, after?: AudioAddress): Promise<StoredAudio[]> {
+    // A replacement can publish its files before the ready commit fails.
+    // Its intent owns the path until recovery or a later cancellation (#1053).
     const rows = await this.db.getAllAsync<{ metadata: string }>(
       `SELECT metadata FROM clips WHERE state='deleting'
+       AND NOT EXISTS (SELECT 1 FROM writes w WHERE w.document=clips.document
+         AND w.voice=clips.voice AND w.key=clips.key AND w.cancelled=0)
        ${document === undefined ? "" : "AND document=?"}
        ${after ? "AND (document,voice,key) > (?,?,?)" : ""}
        ORDER BY document,voice,key LIMIT ?`,

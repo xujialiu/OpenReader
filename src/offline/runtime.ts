@@ -89,6 +89,9 @@ let fishModelChangedBeforeLoad = false;
 const activationChanges = new Map<ProviderId, symbol>();
 // Delete can arrive before Download selected has a task to retire (#896).
 const pendingSelections = new Set<Pick<DownloadTask, 'document' | 'voice' | 'chapters'>>();
+// An active scheduler window can pick up a new selection before its task
+// save settles. Only the chapters releasing a Recheck hold wait here.
+const pendingGrants = new Set<{ task: DownloadTask; chapters: readonly string[]; saved: Promise<void> }>();
 let online = true;
 let foreground = AppState.currentState === "active";
 let expired = false;
@@ -785,13 +788,18 @@ const scheduler = createScheduler({
       chapter,
     ]);
     const epoch = deletionEpochs.get(key) ?? 0;
-    const speech = downloadSpeech(text, settings);
     const wanted = () => tasks.includes(task) && task.chapters.includes(chapter) &&
       !task.recheckHeld?.includes(chapter) && (deletionEpochs.get(key) ?? 0) === epoch;
     // A pause withdraws demand up to dispatch. Keep replies already out,
     // including a shared request another caller still needs (#594).
     const canSend = () => wanted() && (task.state === 'downloading' || task.state === 'preparing') &&
       !pausing.isPaused(task, chapter);
+    for (const pending of pendingGrants) {
+      if (pending.task !== task || !pending.chapters.includes(chapter)) continue;
+      await pending.saved;
+      if (!canSend()) throw new SupersededClip();
+    }
+    const speech = downloadSpeech(text, settings);
     const started = DEBUG_MODE ? Date.now() : 0;
     const clip = await synthesize(task.document, task.voice, speech, settings, { atOnce: atOnce(task.voice) }, canSend)
       .catch((problem: unknown) => {
@@ -801,12 +809,11 @@ const scheduler = createScheduler({
       });
     const repository = await offlineRepository();
     if (!wanted() || !(await repository.saveClip(task.document, task.voice, speech, clip, wanted))) {
-      // A PDF sentence can span several selected pages. If its first page
-      // went away during synthesis or the file write, another page can
-      // still own the paid reply. Even a Recheck hold forbids only new
+      // A sentence can recur in another chapter or span PDF pages. If its
+      // first owner went away during synthesis or the file write, another
+      // can still own the paid reply. A Recheck hold forbids only new
       // requests. Only a cancellation needs this lookup.
-      const plan = planOf(task.document);
-      if (!plan || !isPdfPlan(plan) || !tasks.includes(task)) return;
+      if (!planOf(task.document) || !tasks.includes(task)) return;
       const owners = await repository.catalog.chaptersForClip(documentKey(task.document), audioKey(speech));
       const retained = () => tasks.includes(task) && owners.some(id =>
         id !== chapter && ownedChapters(task).includes(id));
@@ -1289,11 +1296,7 @@ function ensurePreparedText(): Promise<void> {
         debugLog('offline', `revision change: ${pending.length} sections in ${new Set(pending.map((s) => s.document)).size} Documents with saved Clips await Recheck`);
       }
       debugLog('offline', `preparation revisions walk ${walk}→${BLOCK_WALK}, segmentation ${segmentation}→${SEGMENTATION}; pending Recheck, checks retained; ${tasks.filter((t) => pausing.GOES_ON.includes(t.state)).length} Downloads continue`);
-      for (const document of [...plans.keys()]) {
-        const plan = await repository.plan(document);
-        if (plan) plans.set(document, plan);
-        else plans.delete(document);
-      }
+      for (const document of [...plans.keys()]) await refreshPlan(document, repository);
       for (const item of progressVoices.values())
         requestProgress(item.document, item.voice);
       emit();
@@ -1596,7 +1599,14 @@ function queueSelection(document: string, voice: OfflineVoice, chapters: string[
   const queued = tasks.find((t) => t.document === document && sameVoice(t.voice, voice))!;
   logDownload(task ? 'added to' : 'started', queued, `Download selected (${chapters.length} chosen)`);
   continueAway();
-  fire(persist(grant && { task: queued, grant }).then(kick));
+  const saved = persist(grant && { task: queued, grant });
+  if (grant?.chapters.length) {
+    const pending = { task: queued, chapters: grant.chapters, saved };
+    pendingGrants.add(pending);
+    const settled = () => pendingGrants.delete(pending);
+    void saved.then(settled, settled);
+  }
+  fire(saved.then(kick));
   return true;
 }
 /**
@@ -1761,13 +1771,27 @@ function releaseOwnership(matches: (task: DownloadTask) => boolean, selected?: S
 /** Retire the work immediately, but keep its saved chapters visible until
  * SQLite accepts the removal (#486). Replacing the task also detaches late
  * replies, even if the same chapter is selected again during removal. */
-async function retireDownloads(document: string, keep?: OfflineVoice) {
+async function retireDownloads(document: string, keep?: OfflineVoice): Promise<CommitRemoval> {
   for (const pending of pendingSelections) {
     if (pending.document === document && (!keep || !sameVoice(pending.voice, keep))) pending.chapters = [];
   }
+  // Library deletion can arrive before startup has restored the tasks.
+  // Wait only for that snapshot, before capturing the identities to retire.
+  if (!loaded) await taskWrites;
+  const matches = (task: DownloadTask) => task.document === document && (!keep || !sameVoice(task.voice, keep));
+  if (!loaded) {
+    // A failed launch can leave no live tasks to retire. Filter the saved
+    // list when marking removal, without publishing a partial launch.
+    return (mark) => withTaskState(async () => {
+      const saved = loaded ? tasks : await (await offlineRepository()).tasks();
+      await mark(saved.filter(task => !matches(task)));
+      tasks = tasks.filter(task => !matches(task));
+      emit();
+    });
+  }
   const retired = new Set<DownloadTask>();
   tasks = tasks.map((task) => {
-    if (task.document !== document || (keep && sameVoice(task.voice, keep))) return task;
+    if (!matches(task)) return task;
     const stopped: DownloadTask = { ...task, ownedChapters: ownedChapters(task), chapters: [], writing: [] };
     finishSelection(stopped);
     retired.add(stopped);
@@ -1797,6 +1821,8 @@ export async function removeDownloads(document: string): Promise<void> {
     detachPlanJobs(document);
     inventories.delete(document);
     savedVoiceSnapshots.delete(document);
+    // A read already in progress may hold the old bytes and Voice list.
+    if (inventoryJobs.has(document)) inventoryDirty.add(document);
     retainedFallback.delete(document);
     emit();
   }, commit);
@@ -1938,6 +1964,17 @@ async function restoreFallbackPlans() {
   }
 }
 
+/** A refresh can outlive the plan it read. A removal leaves no plan to
+ * update, and a fresh opening owns its own lookup (#1056). */
+async function refreshPlan(document: string, repository: OfflineRepository) {
+  const previous = plans.get(document);
+  if (!previous) return;
+  const plan = await repository.plan(document);
+  if (plans.get(document) !== previous) return;
+  if (plan) plans.set(document, plan);
+  else plans.delete(document);
+}
+
 async function loadPlan(
   document: string,
   title?: string,
@@ -1970,6 +2007,7 @@ async function loadPlan(
         } catch (error) {
           // The previous plan remains usable, including its normal Recheck if
           // an old walk produced different text. Reopen or relaunch to retry.
+          if (!currentJob()) return null;
           retainedFallback.add(document);
           debugLog('offline', `Retained Download navigation for ${shortId(document)}: ${describeProblem(error)}`);
           plan = await repository.plan(document);
@@ -1979,6 +2017,8 @@ async function loadPlan(
         await repository.savePlan(document, plan, true);
         plan = await repository.plan(document);
       }
+      // A navigation check or a plan save can outlast Document removal.
+      if (!currentJob()) return null;
       if (plan) plans.set(document, plan);
       return plan;
     })();
@@ -2063,8 +2103,7 @@ export function finishPreparation(token: number, chapters: Chapter[]): void {
       // Publish holds before the scheduler can observe new text. This is also
       // done for a late save completed after backgrounding/preemption.
       await refreshRecheckHolds(request.document);
-      const plan = await repository.plan(request.document);
-      if (plan) plans.set(request.document, plan);
+      await refreshPlan(request.document, repository);
       for (const item of progressVoices.values()) if (item.document === request.document)
         requestProgress(item.document, item.voice);
       if (preparation !== request) return;

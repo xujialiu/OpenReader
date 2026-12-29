@@ -485,3 +485,23 @@ it('submits nothing for the simulated lock\'s flicker back to active on its way 
     stop();
   }
 });
+
+it('keeps a new Download queued when the older task expires during its final report (#1060)', async () => {
+  const { runtime, stop } = await start();
+  const report = Promise.withResolvers<void>();
+  try {
+    await runtime.enqueue('book', voice, ['a']);
+    await vi.waitFor(() => expect(mock.submitContinued).toHaveBeenCalledOnce());
+    const finishing = Promise.withResolvers<void>();
+    mock.updateContinued.mockImplementationOnce(() => { finishing.resolve(); return report.promise; });
+    runtime.toggleTask(runtime.downloadTasks('book')[0]);
+    await finishing.promise;
+    await runtime.enqueue('other', voice, ['b']);
+    mock.continuedExpired!();
+    expect(runtime.downloadTasks('other')[0].state).toBe('queued');
+    report.resolve();
+    await vi.waitFor(() => expect(mock.submitContinued).toHaveBeenCalledTimes(2));
+    mock.continuedExpired!();
+    expect(runtime.downloadTasks('other')[0].state).toBe('paused');
+  } finally { report.resolve(); stop(); }
+});

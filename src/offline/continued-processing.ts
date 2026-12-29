@@ -149,7 +149,7 @@ export interface ContinuedDeps {
  * between a finishing task's last report and its finish.
  */
 export function createContinuedProcessing(deps: ContinuedDeps) {
-  let state: 'idle' | 'submitting' | 'running' = 'idle';
+  let state: 'idle' | 'preparing' | 'submitting' | 'running' = 'idle';
   /** A report is waiting its turn; it reads the downloads when it runs, so one is enough. */
   let queued = false;
   /** Something changed while the task was being submitted. */
@@ -184,7 +184,7 @@ export function createContinuedProcessing(deps: ContinuedDeps) {
 
   function follow(): void {
     const native = deps.native;
-    if (state === 'submitting') changed = true;
+    if (state === 'preparing' || state === 'submitting') changed = true;
     if (state !== 'idle') cover();
     if (state !== 'running' || !native || queued) return;
     queued = true;
@@ -213,21 +213,22 @@ export function createContinuedProcessing(deps: ContinuedDeps) {
       return state === 'running' ? Promise.resolve(true) : submission;
     }
     if (!deps.tasks().some(goesOn)) return Promise.resolve(false);
-    state = 'submitting';
+    state = 'preparing';
     changed = false;
     covering = new Set();
     cover();
     let active = batch();
-    submission = turn(async () => {
+    const attempt: Promise<boolean> = turn(async () => {
       // A catalogue read can outlast the Download itself (#534). Count
       // only work still active at submission. Additions and ordinary
       // progress updates are picked up by follow() afterwards.
       while (active.length) {
         const shown = await deps.shown(active);
-        if (!deps.foreground() || state !== 'submitting') return false;
+        if (!deps.foreground() || state !== 'preparing') return false;
         const current = new Set(deps.tasks().filter(goesOn));
         if (active.every((task) => current.has(task))) {
           covering = current;
+          state = 'submitting';
           return native.submitContinued(shown);
         }
         active = [...current];
@@ -236,12 +237,14 @@ export function createContinuedProcessing(deps: ContinuedDeps) {
     })
       .catch(() => false)
       .then((running) => {
-        if (state !== 'submitting') return running;
+        // Expiration can precede the native answer, even across a new start.
+        if (submission !== attempt || state === 'idle') return false;
         state = running ? 'running' : 'idle';
         if (!running) covering = new Set();
         if (running && changed) follow();
         return running;
       });
+    submission = attempt;
     return submission;
   }
 
@@ -249,6 +252,9 @@ export function createContinuedProcessing(deps: ContinuedDeps) {
     start,
     follow,
     expired(): DownloadTask[] {
+      // When the next batch is waiting behind the last report, only the
+      // earlier native task could have expired (#1060).
+      if (state === 'preparing') return [];
       const covered = batch().filter(goesOn);
       state = 'idle';
       covering = new Set();

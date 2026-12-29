@@ -461,6 +461,17 @@ export class OfflineRepository {
     await this.verifyAudio(key, selected);
     return this.catalog.progress(key, selected);
   }
+  /** SQLite has committed the mark. A failed inventory refresh must not
+   * strand the files. Any refused cleanup stays pending for recovery. */
+  private async finishDeletion(key: string, hidden?: () => Promise<void> | void) {
+    try {
+      await hidden?.();
+    } catch (error) {
+      await this.cleanDeletions(key).catch(() => {}); // Report the first failure.
+      throw error;
+    }
+    await this.cleanDeletions(key);
+  }
   /**
    * The selected chapters' audio stops being offered in the marking transaction.
    * `hidden` runs then, before the files and rows go, so a screen can show the
@@ -476,8 +487,7 @@ export class OfflineRepository {
   ) {
     const key = documentKey(document);
     await commit((tasks) => this.catalog.beginDelete(key, voiceKey(voice), selected, keep, tasks));
-    await hidden?.();
-    await this.cleanDeletions(key);
+    await this.finishDeletion(key, hidden);
   }
   /** Preserve the plan and the exact Voice and Model displayed in Manage. */
   async removeOtherVoices(
@@ -488,13 +498,11 @@ export class OfflineRepository {
   ) {
     const key = documentKey(document);
     await commit((tasks) => this.catalog.beginOtherVoicesRemoval(key, voiceKey(keep), tasks));
-    await hidden?.();
-    await this.cleanDeletions(key);
+    await this.finishDeletion(key, hidden);
   }
   async removeDocument(document: string, hidden?: () => Promise<void> | void, commit: CommitRemoval = markOnly) {
     const key = documentKey(document);
     await commit((tasks) => this.catalog.removeDocument(key, tasks));
-    await hidden?.();
-    await this.cleanDeletions(key);
+    await this.finishDeletion(key, hidden);
   }
 }

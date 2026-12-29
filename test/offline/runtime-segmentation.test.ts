@@ -326,6 +326,38 @@ it('a Download preempts an idle Recheck, ignores its old reply, then Recheck res
   expect((await repository.chapter('book', 'section-0'))?.texts).toEqual([text, unchanged]);
 });
 
+it.each(['launch', 'Recheck'])('does not restore the removed plan from a late %s refresh (#1056)', async phase => {
+  const revision = Promise.withResolvers<number>();
+  if (phase === 'launch') vi.spyOn(store.catalog, 'preparedWalk').mockReturnValueOnce(revision.promise);
+  await launch();
+  if (phase === 'launch') {
+    runtime.requestPlan('book', 'Document');
+    await vi.waitFor(() => expect(runtime.planOf('book')).not.toBeNull(), { interval: 1 });
+  } else {
+    await ready();
+    await vi.waitFor(() => expect(runtime.preparationRequest()).not.toBeNull(), { interval: 1 });
+  }
+  const read = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const plan = repository.plan.bind(repository);
+  vi.spyOn(repository, 'plan').mockImplementationOnce(async document => {
+    const snapshot = await plan(document);
+    read.resolve();
+    await release.promise;
+    return snapshot;
+  });
+  if (phase === 'launch') revision.resolve(BLOCK_WALK);
+  else runtime.finishPreparation(runtime.preparationRequest()!.token, [chapter('section-0', [text, unchanged])]);
+  await read.promise;
+  await runtime.removeDownloads('book');
+  release.resolve();
+  await ready();
+  await flush();
+  expect(await repository.plan('book')).toBeNull();
+  expect(runtime.planOf('book')).toBeNull();
+  expect(mock.asked).toEqual([]);
+});
+
 it('a section save failing after rendering leaves the old check and never schedules synthesis', async () => {
   await launch(); await ready();
   vi.spyOn(repository, 'saveSection').mockRejectedValueOnce(new Error('disk full'));

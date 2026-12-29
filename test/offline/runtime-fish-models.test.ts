@@ -152,6 +152,90 @@ it.each(['other Model', 'away and back'])('persists a launch-time OpenRouter pau
   expect(mock.synthesize).not.toHaveBeenCalled();
 });
 
+it.each(['pending', 'refused'])('removes earlier Downloads with a %s launch read (#1039)', async phase => {
+  const { runtime, catalog, repository } = await fixture();
+  const paused = { chapters: ['a'], state: 'paused' as const, paused: ['a'], voice, failed: [], error: null };
+  const other = { ...paused, id: 'kept', document: 'other' };
+  await catalog.saveTasks([{ ...paused, id: 'removed', document: 'book', state: 'queued', paused: [] }, other]);
+  await repository.saveClip('book', voice, 'One.', clip(FREE), () => true);
+  const gate = Promise.withResolvers<void>();
+  const load = vi.spyOn(repository, 'tasks').mockImplementationOnce(async () => {
+    const saved = await catalog.readTasks();
+    if (phase === 'refused') throw new Error('Read refused');
+    await gate.promise;
+    return saved!;
+  });
+  stop = runtime.startDownloads();
+  await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
+  if (phase === 'refused') await vi.waitFor(() => expect(runtime.downloadError()).toContain('Read refused'));
+  await runtime.requestInventory('book');
+  const removing = runtime.removeDownloads('book');
+  gate.resolve();
+  await removing;
+  expect(await repository.plan('book')).toBeNull();
+  expect(await repository.inventory('book')).toEqual([]);
+  expect((await catalog.readTasks())?.map(t => t.id)).toEqual(['kept']);
+  expect(runtime.downloadTasks('book')).toEqual([]);
+  stop();
+  vi.resetModules();
+  const reopened = await import('../../src/offline/runtime');
+  reopened.configureDownloads(settings());
+  await start(reopened);
+  expect(reopened.downloadTasks('book')).toEqual([]);
+  expect(reopened.downloadTasks('other')).toMatchObject([other]);
+  expect(mock.synthesize).not.toHaveBeenCalled();
+});
+
+it.each(['pending', 'unreadable', 'cancelled'])('respects a replacement write during an older cleanup, state=%s (#1053)', async phase => {
+  const { runtime, catalog, repository, files, audio } = await fixture(settings(paid.model));
+  for (const text of ['One.', 'Two.']) await repository.saveClip('book', paid, text, clip('old'), () => true);
+  const document = audioAddress('book', paid, 'One.').document;
+  await catalog.beginDelete(document, voiceKey(paid), ['a'], []);
+  const gate = Promise.withResolvers<void>();
+  const sweep = catalog.deletionDocuments.bind(catalog);
+  vi.spyOn(catalog, 'deletionDocuments').mockImplementationOnce(async () => {
+    await gate.promise;
+    return sweep();
+  });
+  await repository.recover();
+  try {
+    await start(runtime);
+    vi.spyOn(catalog, 'commitWrite').mockRejectedValueOnce(new Error('Commit refused'));
+    await runtime.startDownload('book', paid, ['a']);
+    await vi.waitFor(() => expect(runtime.downloadTasks('book')[0]).toMatchObject({ state: 'blocked', error: 'Commit refused' }));
+    expect(mock.synthesize.mock.calls).toEqual([[paid.model, 'One.']]);
+    expect(await catalog.pendingWrites()).toMatchObject([{ cancelled: 0 }]);
+    if (phase === 'cancelled') await catalog.beginDelete(document, voiceKey(paid), ['a'], []);
+  } finally {
+    gate.resolve();
+    await repository.cleanup;
+  }
+  stop();
+  expect(audio.size).toBe(phase === 'cancelled' ? 0 : 1);
+  const reopened = new OfflineRepository(catalog, files);
+  if (phase === 'unreadable') vi.spyOn(files, 'lookup').mockRejectedValueOnce(new Error('Read refused'));
+  await reopened.recover();
+  await reopened.cleanup;
+  if (phase === 'cancelled') {
+    expect(audio.size).toBe(0);
+    expect(await reopened.hasClip('book', paid, 'One.')).toBe(false);
+    return;
+  }
+  vi.resetModules();
+  mock.repository = reopened;
+  const restarted = await import('../../src/offline/runtime');
+  (await import('../../src/app/consent')).configureConsent({ kept: () => true, keep: () => {}, ask: async () => true });
+  restarted.configureDownloads(settings(paid.model));
+  await start(restarted);
+  const [task] = restarted.downloadTasks('book');
+  restarted.toggleTask(task);
+  await vi.waitFor(() => expect(task.state).toBe('done'));
+  expect(mock.synthesize.mock.calls).toEqual([[paid.model, 'One.'], [paid.model, 'Two.']]);
+  expect((await reopened.readClip('book', paid, 'One.')).clip?.note).toBe(paid.model);
+  expect(await catalog.pendingWrites()).toEqual([]);
+  expect(await catalog.pendingDeletes()).toEqual([]);
+});
+
 it('continues an active Fish Audio Download when every Voice source is turned off (#899)', async () => {
   const { runtime } = await fixture();
   const reply = Promise.withResolvers<SynthesisResult>();
@@ -321,6 +405,31 @@ it('keeps old free addresses through a real SQLite upgrade, scopes chapter delet
   expect(await repository.inventory('book')).toEqual([]);
 });
 
+it('does not publish a pre-deletion inventory after a delayed Voice lookup (#1056)', async () => {
+  const { runtime, repository, catalog } = await fixture();
+  await start(runtime);
+  await repository.saveClip('book', voice, 'One.', clip(FREE), () => true);
+  const gate = Promise.withResolvers<void>();
+  const read = Promise.withResolvers<void>();
+  const voices = catalog.savedVoices.bind(catalog);
+  vi.spyOn(catalog, 'savedVoices').mockImplementationOnce(async key => {
+    const result = await voices(key);
+    read.resolve();
+    await gate.promise;
+    return result;
+  });
+  const pending = runtime.requestInventory('book');
+  await read.promise;
+  await runtime.removeDownloads('book');
+  gate.resolve();
+  await pending;
+  await runtime.requestInventory('book');
+  expect(await repository.inventory('book')).toEqual([]);
+  expect(runtime.occupied('book')).toBe(0);
+  expect(runtime.savedVoices('book')).toEqual([]);
+  expect(runtime.hasSavedVoice('book', voice.provider, voice.voice)).toBe(false);
+});
+
 it('makes a new Model selectable while the old Model is still checking its files (#584)', async () => {
   const { runtime, repository, files } = await fixture();
   const current = { ...voice, model: 's3-pro-free' };
@@ -482,8 +591,8 @@ it('preserves a separate progress error when an inventory retry succeeds (#464)'
   expect(runtime.downloadError()).toBe(failure.message);
 });
 
-it('retries inventory after a saved Voice lookup fails while refreshing a previously loaded document (#464)', async () => {
-  const { runtime, catalog, repository } = await fixture();
+it('retries inventory and cleans deleted files after a saved Voice lookup fails (#464, #1047)', async () => {
+  const { runtime, catalog, repository, audio } = await fixture();
   await repository.saveClip('book', voice, 'One.', clip(FREE), () => true);
   await repository.saveClip('book', paid, 'One.', clip(paid.model), () => true);
   await runtime.requestInventory('book');
@@ -495,14 +604,15 @@ it('retries inventory after a saved Voice lookup fails while refreshing a previo
   await vi.waitFor(() => expect(lookup).toHaveBeenCalledOnce());
   const inventory = runtime.requestInventory('book');
   read.reject(failure);
-  await expect(removal).rejects.toBe(failure);
-  await expect(inventory).rejects.toBe(failure);
+  await Promise.all([expect(removal).rejects.toBe(failure), expect(inventory).rejects.toBe(failure)]);
   expect(runtime.inventoryReady('book')).toBe(false);
   await runtime.requestInventory('book');
   expect(runtime.inventoryReady('book')).toBe(true);
   expect(runtime.savedVoices('book')).toEqual([voice]);
   expect(runtime.occupied('book')).toBe(3);
   expect(runtime.inventoryError('book')).toBeNull();
+  expect(audio.size).toBe(1);
+  expect(await catalog.pendingDeletes()).toEqual([]);
 });
 
 it('pauses all Fish Downloads, files late replies under the old Model, keeps other Providers running and requires explicit resume', async () => {

@@ -159,6 +159,62 @@ it.each(['credential refusal', 'write failure', 'credential refusal before Reche
   },
 );
 
+it.each(['commit', 'refuse', 'pause'])('waits for a Recheck grant before filling an extra slot, %s (#1067)', async result => {
+  const earlier = current();
+  earlier.sections![0]!.pdfRevision = 6;
+  const saved = 'The earlier wording.';
+  earlier.chapters[0].texts = [saved, missing];
+  host.plan.mockResolvedValueOnce(earlier);
+  await open();
+  await host.repo!.saveClip(id, voice, saved, clip, () => true);
+  await store.catalog.saveTasks([{
+    id: 'work', document: id, voice, state: 'paused', chapters: [first], paused: [first], failed: [], error: null,
+  }]);
+  await open();
+  expect(task().recheckHeld).toEqual([first]);
+  const response = Promise.withResolvers<SynthesisResult>();
+  host.send.mockReturnValue(response.promise);
+  await runtime.startDownload(id, voice, [second]);
+  await until(() => expect(sent()).toEqual(['We left.']));
+  const writing = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const save = store.catalog.saveTasks.bind(store.catalog);
+  if (result === 'refuse') await store.connection.execAsync(`CREATE TEMP TRIGGER refuse_grant BEFORE UPDATE ON state
+    WHEN NEW.name='tasks' AND NOT EXISTS(SELECT 1 FROM recheck_holds)
+    BEGIN SELECT RAISE(ABORT, 'Refused grant'); END`);
+  vi.spyOn(store.catalog, 'saveTasks').mockImplementationOnce(async (...args) => {
+    writing.resolve();
+    await release.promise;
+    return save(...args);
+  });
+  await runtime.startDownload(id, voice, [first]);
+  await writing.promise;
+  runtime.configureDownloads({
+    ...DEFAULT_SETTINGS, provider: voice.provider, enabledProviders: [voice.provider], voice: voice.voice,
+    sentencesAtOnce: { ...DEFAULT_SETTINGS.sentencesAtOnce, speechify: 2 },
+  });
+  await until(() => expect(task().writing).toContain(first));
+  const beforeCommit = sent();
+  if (result === 'pause') runtime.toggleTask(task());
+  release.resolve();
+  if (result === 'refuse') await until(() => expect(runtime.downloadError()).toContain('Refused grant'));
+  response.resolve(clip);
+  await until(() => expect(task().writing).toEqual([]));
+  await until(() => expect(['done', 'blocked', 'paused']).toContain(task().state));
+  const beforeRestart = sent();
+  await open();
+  if (result === 'refuse') {
+    expect(task().recheckHeld).toEqual([first]);
+    await runtime.startDownload(id, voice, [first]);
+  } else if (result === 'pause') runtime.toggleTask(task());
+  await until(() => expect(task().state).toBe('done'));
+  expect(sent()).toEqual(['We left.', 'It was calm.', missing]);
+  expect(beforeCommit).toEqual(['We left.']);
+  if (result !== 'commit') expect(beforeRestart).toEqual(['We left.']);
+  expect(await host.repo!.hasClip(id, voice, saved)).toBe(true);
+  expect(await host.repo!.progress(id, voice)).toMatchObject([{ complete: true }, { complete: true }, { complete: false }]);
+});
+
 it('continues an interrupted page without requiring a new selection (#711)', async () => {
   await open();
   await store.catalog.saveTasks([{
