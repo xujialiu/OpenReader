@@ -1,4 +1,4 @@
-import { cloneElement, createContext, createElement, useEffect, type ReactElement } from 'react';
+import { cloneElement, createContext, createElement, useEffect, useState, type ReactElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -706,6 +706,47 @@ describe('short Drawer content (#752)', () => {
       expect(current).toBe(palette);
     }
   });
+});
+
+it.each([
+  ['sentence', true], ['sentence', false], ['word', true], ['word', false],
+] as const)('keeps the last %s palette edit when returning to the starting opacity (batched %s, #1013)', async (target, batched) => {
+  let saved = DEFAULT_APPEARANCE;
+  const edits: number[] = [];
+  function Screen() {
+    const [appearance, show] = useState(saved);
+    return createElement(HighlightPage, { appearance, onChange: edit => {
+      saved = edit(saved);
+      edits.push(saved.highlight[target].opacity);
+      show(saved);
+    } });
+  }
+  await drawer({ children: createElement(Screen) });
+  const page = view().root.findByProps({ testID: 'highlight-page' });
+  await act(async () => page.props.onLayout({ nativeEvent: { layout: { width: 402, height: 325 } } }));
+  if (target === 'word') await act(async () => page.findByType('Picker' as never).props.onSelectionChange('word'));
+  const palette = () => page.findByType('Palette' as never).props;
+  const initial = palette().selection.color;
+  const send = (eventCount: number, color: string) => palette().onSelectionChange({ nativeEvent: { color, eventCount } });
+  const change = () => send(1, saved.highlight[target].color + '40'); // 25%
+  if (batched) await act(async () => { change(); send(2, initial); });
+  else {
+    await act(async () => change());
+    await act(async () => send(2, initial));
+  }
+  expect(palette().selection).toEqual({ eventCount: 2, color: initial });
+  expect(saved).toEqual(DEFAULT_APPEARANCE);
+  // One more alpha byte rounds to the same stored percentage on both Blue marks.
+  await act(async () => send(3, saved.highlight[target].color + (target === 'sentence' ? '39' : '62')));
+  expect(palette().selection).toEqual({ eventCount: 3, color: initial });
+  expect(edits).toEqual([25, DEFAULT_APPEARANCE.highlight[target].opacity]);
+
+  // A preset changes both levels without sending a native picker event.
+  await act(async () => page.findByProps({ accessibilityLabel: 'Amber' }).props.onPress());
+  const preset = saved.highlight;
+  expect(palette().selection.color).not.toBe(initial);
+  await act(async () => send(4, initial));
+  expect(saved.highlight).toEqual({ ...preset, [target]: DEFAULT_APPEARANCE.highlight[target] });
 });
 
 it('finishes a waiting Markdown choice superseded before presentation (#988)', async () => {
