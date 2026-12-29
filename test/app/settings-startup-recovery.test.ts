@@ -1,4 +1,4 @@
-import { createElement } from 'react';
+import { createElement, type ReactNode, useState } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -14,10 +14,13 @@ import { OpenReader } from '../../src/app/shell';
 // Exercise the settings exposed to screens by the real shell, through to the saved bytes.
 const disk = vi.hoisted(() => ({ text: null as string | null, unreadable: false, hidden: false, refuseListing: false, failWrite: false }));
 vi.mock('expo-file-system', () => ({
-  Paths: { document: 'file:///documents' },
+  Paths: { document: { uri: 'file:///documents' } },
   File: class {
-    uri = 'file:///documents/settings.json';
-    name = 'settings.json';
+    uri: string;
+    constructor(base: string | { uri: string }, name?: string) {
+      this.uri = typeof base === 'string' ? base : `${base.uri}/${name}`;
+    }
+    get name() { return this.uri.split('/').pop(); }
     get exists() { return !disk.hidden && disk.text !== null; }
     get parentDirectory() {
       return { list() {
@@ -40,25 +43,38 @@ vi.mock('../../modules/open-reader-offline', () => ({
 }));
 
 let shell: Shell;
-let detail: 'provider' | 'sync' | undefined;
+let detail: 'provider' | 'sync' | 'handoff' | undefined;
 const writeCredential = vi.hoisted(() => vi.fn(async () => ({ outcome: 'done' })));
 const credentials = vi.hoisted(() => ({ read: vi.fn(async (): Promise<SecretLookup> => ({ outcome: 'found', secret: 'synthetic' })) }));
 vi.mock('../../src/app/routes', () => ({
   useShell: () => shell,
-  ShellContext: { Provider: ({ value }: { value: Shell }) => {
+  ShellContext: { Provider: ({ value, children }: { value: Shell; children: ReactNode }) => {
     shell = value;
+    if (detail === 'handoff') return children;
     if (detail === 'sync') return createElement(SyncScreen);
     if (detail === 'provider') return createElement(ProviderScreen, {
       route: { params: { id: 'compatible' } }, navigation: { setOptions: vi.fn() },
     } as unknown as ScreenProps<'Provider'>);
     return null;
   } },
-  navigationRef: {},
+  navigationRef: { current: null, getRootState: () => null },
 }));
 const audioRoute = vi.hoisted(() => ({ subscribe: vi.fn() }));
 vi.mock('react-native-audio-api', () => ({ AudioManager: { addSystemEventListener: audioRoute.subscribe } }));
 const alert = vi.hoisted(() => vi.fn());
+const handoffs = vi.hoisted(() => ({
+  initial: vi.fn<() => Promise<string | null>>(async () => null),
+  listeners: new Set<(event: { url: string }) => void>(),
+  importFile: vi.fn(async (_library: Shell['library'], _file: { uri: string }, _options: { move: boolean }) => {}),
+}));
 vi.mock('react-native', () => ({
+  Linking: {
+    getInitialURL: handoffs.initial,
+    addEventListener: (_name: string, listen: (event: { url: string }) => void) => {
+      handoffs.listeners.add(listen);
+      return { remove: () => handoffs.listeners.delete(listen) };
+    },
+  },
   Alert: { alert }, Appearance: { setColorScheme() {} }, AppState: { addEventListener: () => ({ remove() {} }) },
   useColorScheme: () => 'light', useWindowDimensions: () => ({ fontScale: 1 }),
 }));
@@ -75,14 +91,14 @@ vi.mock('../../src/app/controls', () => ({
   PALETTE: { dark: {}, light: {} }, SETTINGS_SURFACE: { dark: {}, light: {} },
 }));
 vi.mock('../../src/app/text-styles', () => ({ barTitle: () => ({}) }));
-vi.mock('../../src/app/use-library', () => ({ useLibrary: () => ({
-  loading: true, entries: [], folderSnapshot: { tree: {} }, folders: { getSnapshot: () => ({ tree: { current: null } }) },
-}) }));
-vi.mock('../../src/app/use-sync', () => ({ useSync: () => ({ sync: {} }) }));
+vi.mock('../../src/app/use-library', () => ({ useLibrary() {
+  const [folders] = useState(() => ({ getSnapshot: () => ({ tree: { current: null } }) }));
+  return { loading: detail !== 'handoff', entries: [], folderSnapshot: { tree: {} }, folders };
+} }));
+vi.mock('../../src/app/use-sync', () => ({ useSync: () => ({ sync: { poke: vi.fn() } }) }));
 vi.mock('../../src/app/use-voices', () => ({ voiceLists: { prefetch() {} } }));
 vi.mock('../../src/app/consent-alert', () => ({ askWithAlert: vi.fn() }));
-vi.mock('../../src/app/opened-document', () => ({ useHandedOverDocuments() {} }));
-vi.mock('../../src/app/import-document', () => ({ importDocument: vi.fn() }));
+vi.mock('../../src/app/import-document', () => ({ importDocument: handoffs.importFile }));
 vi.mock('../../src/app/markdown-selection', () => ({ MarkdownSelection: () => null }));
 vi.mock('../../src/app/walkthrough-harness', () => ({ useHarnessCommands() {} }));
 vi.mock('../../src/app/walkthrough-download', () => ({ walkthroughDownload() {} }));
@@ -121,6 +137,8 @@ async function launch() {
 }
 beforeEach(() => {
   detail = undefined;
+  handoffs.initial.mockReset();
+  handoffs.importFile.mockReset();
   credentials.read.mockClear();
   writeCredential.mockClear();
   alert.mockClear();
@@ -340,6 +358,49 @@ it.each(['paste', 'reopen'])('keeps the migrated Address locked through a pendin
     await act(async () => { save.resolve(); await flushProviderEdits('compatible'); });
     credentials.read.mockReset();
     writeCredential.mockReset();
+  }
+});
+
+it.each(['launch', 'retry'] as const)('delivers Files handoffs once across a Provider upgrade at %s (#1083)', async when => {
+  const first = 'file:///documents/Inbox/first.epub';
+  const second = 'file:///other/second.pdf';
+  const third = 'file:///documents/Inbox/third.md';
+  const arrive = (url: string) => act(async () => { for (const listen of handoffs.listeners) listen({ url }); });
+  const ready = () => act(async () => tree!.root.find(node => String(node.type) === 'Navigation').props.onReady());
+  const imported = () => handoffs.importFile.mock.calls.map(([, file, options]) => [file.uri, options.move]);
+  const upgrading = Promise.withResolvers<void>();
+  const importing = Promise.withResolvers<void>();
+  detail = 'handoff';
+  disk.text = JSON.stringify({ version: 1, settings: { ...saved, enabledProviders: ['compatible'], openai: { model: 'tts-1' } } });
+  disk.unreadable = when === 'retry';
+  handoffs.initial.mockResolvedValue(first);
+  handoffs.importFile.mockImplementationOnce(() => importing.promise);
+  credentials.read.mockImplementationOnce(async () => { await upgrading.promise; return { outcome: 'absent' }; });
+  try {
+    await launch();
+    if (when === 'retry') {
+      await ready();
+      await arrive(second);
+      expect(imported()).toEqual([[first, true]]);
+      disk.unreadable = false;
+      await act(async () => shell.retrySettingsRead!());
+    } else {
+      await arrive(second);
+    }
+    await arrive(third);
+    await act(async () => upgrading.resolve());
+    expect(imported()).toHaveLength(when === 'retry' ? 1 : 0);
+    await ready();
+    expect.soft(imported()).toEqual([[first, true]]);
+    await act(async () => importing.resolve());
+    expect(imported()).toEqual([[first, true], [second, false], [third, true]]);
+    expect(handoffs.initial).toHaveBeenCalledOnce();
+    for (const [library] of handoffs.importFile.mock.calls) expect(library.folders).toBe(shell.library.folders);
+    await arrive(second);
+    expect(imported().at(-1)).toEqual([second, false]);
+    expect(imported()).toHaveLength(4);
+  } finally {
+    await act(async () => { upgrading.resolve(); importing.resolve(); });
   }
 });
 
