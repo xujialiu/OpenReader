@@ -6,6 +6,8 @@ import { PhoneLandscape } from '../../src/app/reader-landscape';
 import { HighlightPage } from '../../src/app/highlight-section';
 import { DEFAULT_APPEARANCE } from '../../src/renderer/highlighter';
 import { Drawer, DrawerRow } from '../../src/app/drawer';
+import { chooseManuscripts, currentChoice } from '../../src/app/markdown-choice';
+import { MarkdownSelection } from '../../src/app/markdown-selection';
 import { drawerDetentHeight } from '../../src/app/drawer-height';
 import { LookupDrawer } from '../../src/app/lookup-drawer';
 import { useLookup, type LookupHandle } from '../../src/app/use-lookup';
@@ -29,8 +31,8 @@ vi.mock('react-native', () => ({
   Alert: { alert: app.alert },
   Platform: platform,
   StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1 },
-  FlatList: ({ data, renderItem }: { data: SavedHighlight[]; renderItem(row: { item: SavedHighlight; index: number }): ReactElement }) =>
-    data.map((item, index) => cloneElement(renderItem({ item, index }), { key: item.id })),
+  FlatList: ({ data, renderItem }: { data: (SavedHighlight | string)[]; renderItem(row: { item: SavedHighlight | string; index: number }): ReactElement }) =>
+    data.map((item, index) => cloneElement(renderItem({ item, index }), { key: typeof item === 'string' ? item : item.id })),
   Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', TextInput: 'TextInput', View: 'View',
   useWindowDimensions: () => screen,
 }));
@@ -704,6 +706,38 @@ describe('short Drawer content (#752)', () => {
       expect(current).toBe(palette);
     }
   });
+});
+
+it('finishes a waiting Markdown choice superseded before presentation (#988)', async () => {
+  const sheets = () => view().root.findAll(node => String(node.type) === 'BottomSheet');
+  const render = (contents: boolean, voice: boolean) => {
+    const first = { title: 'Contents', visible: contents, children: null, onClose: () => view().update(render(false, voice)) };
+    const second = { title: 'Voice', visible: voice, children: null, onClose: () => view().update(render(contents, false)) };
+    return createElement('View', null, createElement(Drawer, first), createElement(Drawer, second), createElement(MarkdownSelection));
+  };
+  await act(async () => { mounted = create(render(true, false)); });
+  const contents = sheets()[0];
+  expect(contents.props.isPresented).toBe(true);
+  const cancelled = vi.fn();
+  await act(async () => { void chooseManuscripts(['a.md', 'b.md']).then(cancelled); });
+  expect(contents.props.isPresented).toBe(false);
+  expect(sheets()[2].props.isPresented).toBe(false);
+  await act(async () => view().update(render(false, true)));
+  expect(sheets()[1].props.isPresented).toBe(false);
+  await act(async () => contents.props.onDismiss());
+  expect(sheets()[1].props.isPresented).toBe(true);
+  expect(cancelled).toHaveBeenCalledExactlyOnceWith([]);
+  expect(currentChoice()).toBeUndefined();
+
+  const next = vi.fn();
+  await act(async () => { void chooseManuscripts(['c.md', 'd.md']).then(next); });
+  await act(async () => sheets()[1].props.onDismiss());
+  const selection = sheets()[2];
+  expect(selection.props.isPresented).toBe(true);
+  await act(async () => selection.props.onIsPresentedChange(false));
+  expect(next).not.toHaveBeenCalled();
+  await act(async () => selection.props.onDismiss());
+  expect(next).toHaveBeenCalledExactlyOnceWith([]);
 });
 
 it.each(['handoff', 'expansion', 'swipe first'])('keeps repeated dismissal reports in the original Drawer presentation (%s, #851)', async scenario => {

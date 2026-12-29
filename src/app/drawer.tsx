@@ -84,7 +84,7 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import {
   createContext, type ReactElement, type ReactNode,
-  useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
+  useCallback, useContext, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
 } from 'react';
 import {
   type AccessibilityRole, type AccessibilityState, type ColorValue, FlatList, type FlatListProps,
@@ -218,7 +218,8 @@ const DRAWER_TURNS = createDrawerTurns();
  * this `gone` brings it back up; holding it back here for being wanted again
  * left it never presented and its button dead (#213).
  */
-export function useDrawerTurn(visible: boolean, close: () => void, { animated = true }: { animated?: boolean } = {}): {
+export function useDrawerTurn(visible: boolean, close: () => void,
+  { animated = true, onWithdraw }: { animated?: boolean; onWithdraw?(): void } = {}): {
   presented: boolean;
   sheetKey: number;
   dismissed(): boolean;
@@ -226,7 +227,8 @@ export function useDrawerTurn(visible: boolean, close: () => void, { animated = 
 } {
   const id = useId();
   const closing = useRef(close);
-  const active = useRef({ number: 0, awaitingDismissal: false });
+  const withdrawn = useEffectEvent(() => onWithdraw?.());
+  const active = useRef<{ number: number; phase: 'idle' | 'waiting' | 'presented' }>({ number: 0, phase: 'idle' });
   const up = useSyncExternalStore(DRAWER_TURNS.subscribe, () => DRAWER_TURNS.isUp(id));
   const presented = visible && up;
   // Keep one native anchor until dismissal finishes. A later grant needs
@@ -237,19 +239,27 @@ export function useDrawerTurn(visible: boolean, close: () => void, { animated = 
   // Two requests can arrive in one commit. Only a sheet actually handed to
   // native can later report a dismissal for the queue to wait for.
   useLayoutEffect(() => {
-    if (presented) active.current = { number, awaitingDismissal: true };
+    if (presented) active.current = { number, phase: 'presented' };
   }, [presented, number]);
   useEffect(() => {
-    if (visible) DRAWER_TURNS.ask(id, () => closing.current());
-    else {
+    if (visible) {
+      if (active.current.phase === 'idle') active.current.phase = 'waiting';
+      DRAWER_TURNS.ask(id, () => closing.current());
+    } else {
       DRAWER_TURNS.leave(id);
-      if (!animated || !active.current.awaitingDismissal) DRAWER_TURNS.gone(id);
+      if (!animated || active.current.phase !== 'presented') DRAWER_TURNS.gone(id);
+      // A superseded choice still needs an answer. No native dismissal
+      // can follow a request that never received a presentation (#988).
+      if (active.current.phase === 'waiting') {
+        active.current.phase = 'idle';
+        withdrawn();
+      }
     }
   }, [visible, id, animated]);
   useEffect(() => () => { DRAWER_TURNS.leave(id); DRAWER_TURNS.gone(id); }, [id]);
   const dismissed = useCallback(() => {
-    if (active.current.number !== number || !active.current.awaitingDismissal) return false;
-    active.current.awaitingDismissal = false;
+    if (active.current.number !== number || active.current.phase !== 'presented') return false;
+    active.current.phase = 'idle';
     DRAWER_TURNS.gone(id);
     return true;
   }, [id, number]);
@@ -301,7 +311,7 @@ export function Drawer({ visible, title, heading, onClose, onDismiss, onScreenCh
   heading?: ReactNode;
   /** Swipe/accessibility escape, or a dismissal requested by the caller. */
   onClose(): void;
-  /** Native dismissal finished: a system picker can now be presented without racing this sheet. */
+  /** This sheet finished dismissing, or its request was withdrawn before presentation. */
   onDismiss?(): void;
   /** The sheet's content appeared or disappeared. A grant alone cannot establish either. */
   onScreenChange?(shown: boolean): void;
@@ -319,7 +329,7 @@ export function Drawer({ visible, title, heading, onClose, onDismiss, onScreenCh
   const opening: PresentationDetent = tablet
     ? { height: window.height * settings.drawerHeight / 100 }
     : { height: drawerDetentHeight(settings.drawerHeight, { width: window.width, height: window.height, bottomInset: insets.bottom }) };
-  const turn = useDrawerTurn(visible, onClose);
+  const turn = useDrawerTurn(visible, onClose, { onWithdraw: onDismiss });
   const [expanded, setExpanded] = useState(false);
   // Two menu rows, a selection action and the header need more than the
   // entire opening height on a sideways phone. Measure the actual sheet so
