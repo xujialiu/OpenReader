@@ -32,7 +32,7 @@ vi.mock('expo-file-system', () => ({
 }));
 vi.mock('react-native', () => ({ AppState: { addEventListener: () => ({ remove() {} }) } }));
 vi.mock('../../src/keys/store', () => ({ readTranslationKey: vi.fn(async () => ({ outcome: 'absent' })) }));
-vi.mock('../../src/translation/pronunciation-audio', () => ({ playPronunciation: async () => {} }));
+vi.mock('../../src/translation/pronunciation-audio', () => ({ playPronunciation: vi.fn(async () => {}) }));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const nativeFetch = globalThis.fetch;
@@ -625,6 +625,32 @@ it.each(['dragging', 'released', 'service'])('keeps an old Retry off a new Micro
   expect(network.mock.calls.slice(1).map(([, init]) => JSON.parse(String(init?.body))))
     .toEqual([[{ Text: 'give up hope' }]]);
   expect(handle.result?.text).toBe('complete');
+});
+
+it.each(['close', 'replace', 'Highlight'] as const)('rejects a queued Pronunciation after %s (#1096)', async action => {
+  const audio = 'https://example.invalid/word.mp3';
+  globalThis.fetch = vi.fn<typeof fetch>(async () => Response.json([{
+    phonetics: [{ audio }], meanings: [{ definitions: [{ definition: 'a word' }] }],
+  }]));
+  await mount();
+  const { playPronunciation } = await import('../../src/translation/pronunciation-audio');
+  vi.mocked(playPronunciation).mockClear();
+  await selected('word');
+  const play = handle.pronounce;
+  const url = handle.result!.pronunciations[0].url;
+  await act(async () => {
+    if (action === 'close') handle.close();
+    else if (action === 'Highlight') handle.editHighlight(null);
+    else select({ type: 'openreader:selection', text: 'new', multipleWords: false, selecting: false });
+    play(url);
+  });
+  expect(playPronunciation).not.toHaveBeenCalled();
+  await selected('another');
+  await act(async () => play(url));
+  expect(playPronunciation).not.toHaveBeenCalled();
+  await act(async () => handle.pronounce(handle.result!.pronunciations[0].url));
+  expect(playPronunciation).toHaveBeenCalledOnce();
+  expect(vi.mocked(playPronunciation).mock.calls[0][0]).toBe(audio);
 });
 
 it.each(['highlight', 'note'] as const)('keeps a newly tapped %s offline when a previous Translate arrives (#1075)', async tappedMark => {
