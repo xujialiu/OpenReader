@@ -814,10 +814,18 @@ ${constants}
     observer.observe(doc.body);
     doc.fonts.addEventListener('loadingdone', reflow);
     doc.addEventListener('load', reflow, true);
+    // The overlay is outside the table's scroll container. Scroll events
+    // on an element do not bubble, so track its movement in capture.
+    var tables = markdownPage(doc) && attribute === 'data-or-saved';
+    function tableScrolled(event) {
+      if (tableOf(event.target)) reflow();
+    }
+    if (tables) doc.addEventListener('scroll', tableScrolled, true);
     var layer = { svg: svg, frame: 0, dispose: function () {
       observer.disconnect();
       doc.fonts.removeEventListener('loadingdone', reflow);
       doc.removeEventListener('load', reflow, true);
+      if (tables) doc.removeEventListener('scroll', tableScrolled, true);
       if (layer.frame) window.cancelAnimationFrame(layer.frame);
       svg.parentNode.removeChild(svg);
     } };
@@ -1014,17 +1022,25 @@ ${constants}
       while (one.lines.firstChild) one.lines.removeChild(one.lines.firstChild);
       var range = doc.createRange();
       var colour = 'color-mix(in srgb,' + palette[one.mark.colour] + ' 40%,' + (THEME ? '${DARK_PAGE}' : '#fff') + ')';
-      var lastBox;
+      var lastBox, visibleWidth;
       pieces.forEach(function (piece) {
         range.setStart(piece[0], piece[1]);
         range.setEnd(piece[0], piece[2]);
+        var table = tableOf(piece[0]);
+        var clip = table && table.getBoundingClientRect();
         Array.from(range.getClientRects()).forEach(function (box) {
           if (!box.width || !box.height) return;
-          lastBox = box;
+          var left = clip ? Math.max(box.left, clip.left) : box.left;
+          var right = clip ? Math.min(box.right, clip.right) : box.left + box.width;
+          // The Note fold belongs to the end of the selection, never to
+          // the edge where a column disappeared from view.
+          lastBox = clip && (right < box.right || right <= left) ? null : box;
+          visibleWidth = clip ? right - left : Infinity;
+          if (right <= left) return;
           var rect = doc.createElementNS(svgNamespace, 'rect');
-          rect.setAttribute('x', String(box.left - origin.left));
+          rect.setAttribute('x', String(left - origin.left));
           rect.setAttribute('y', String((piece[3] ? box.bottom - 1 : box.top) - origin.top));
-          rect.setAttribute('width', String(box.width));
+          rect.setAttribute('width', String(clip ? visibleWidth : box.width));
           rect.setAttribute('height', String(piece[3] ? 1 : box.height));
           rect.setAttribute('style', 'pointer-events:none!important;stroke:none!important;fill:' +
             (piece[3] ? palette[one.mark.colour] : colour) + '!important');
@@ -1034,7 +1050,7 @@ ${constants}
       if (one.mark.hasNote && lastBox) {
         var right = lastBox.left + lastBox.width - origin.left;
         var top = lastBox.top - origin.top;
-        var flap = Math.min(${NOTE_FOLD.maxSize}, lastBox.height * ${NOTE_FOLD.lineHeightFraction});
+        var flap = Math.min(visibleWidth, ${NOTE_FOLD.maxSize}, lastBox.height * ${NOTE_FOLD.lineHeightFraction});
         var cutout = doc.createElementNS(svgNamespace, 'path');
         cutout.setAttribute('d', 'M' + (right - flap) + ' ' + top + 'h' + flap + 'v' + flap + 'Z');
         cutout.setAttribute('style', 'pointer-events:none!important;stroke:none!important;fill:' + (THEME ? '${DARK_PAGE}' : '#fff') + '!important');
@@ -1137,6 +1153,9 @@ ${constants}
     contactSequence++;
     directInput = event.type === 'touchstart';
     var point = directInput && event.touches && event.touches.length === 1 && event.touches[0];
+    var table = point && tableOf(event.target);
+    tableGesture = table && table.scrollWidth > table.clientWidth
+      ? { x: point.screenX, y: point.screenY, horizontal: false } : null;
     sentenceTouch = doubleTap && point && event.isTrusted !== false
       ? { time: event.timeStamp, id: point.identifier, x: point.screenX, y: point.screenY }
       : null;
@@ -1529,8 +1548,16 @@ ${constants}
   }
 
   function markdownPage(doc) {
-    return doc.body?.getAttribute('data-or-markdown') === '2' ||
-      doc.documentElement?.getAttribute('data-or-markdown') === '2';
+    return doc.body?.getAttribute?.('data-or-markdown') === '2' ||
+      doc.documentElement?.getAttribute?.('data-or-markdown') === '2';
+  }
+
+  function tableOf(node) {
+    if (!node || !node.ownerDocument || !markdownPage(node.ownerDocument)) return null;
+    for (var at = node; at; at = at.parentNode) {
+      if (at.nodeType === 1 && /(^|\\s)or-table-scroll(\\s|$)/.test(at.getAttribute('class') || '')) return at;
+    }
+    return null;
   }
 
   // A silent passage still has a CFI. Retain its place among the spoken
@@ -1977,7 +2004,9 @@ ${PARAGRAPH_SPACING_SOURCE}
        the size. No highlight rule is in THEME any more (#118): the owner's
        colours are the same under either theme. */
     var wanted = CSS_TEXT + THEME + APPEARANCE;
-    if (markdownPage(doc)) wanted += 'span[data-or-link][role="link"] { cursor: pointer; text-decoration: underline; }';
+    if (markdownPage(doc)) wanted +=
+      'span[data-or-link][role="link"] { cursor: pointer; text-decoration: underline; }' +
+      '.or-table-scroll { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }';
     if (style.textContent !== wanted) {
       style.textContent = wanted;
       preserveBookLeading(doc, style.sheet);
@@ -2290,6 +2319,8 @@ ${PARAGRAPH_SPACING_SOURCE}
     return marks.slice().reverse().find(function (one) {
       return one.parts.some(function (part) {
         if (part.node !== caret.node || caret.offset < part.start || caret.offset > part.end) return false;
+        var table = tableOf(part.node);
+        if (table && !inside(table, event.clientX, event.clientY)) return false;
         hitBox.setStart(part.node, part.start);
         hitBox.setEnd(part.node, part.end);
         return Array.from(hitBox.getClientRects()).some(function (box) {
@@ -2344,6 +2375,40 @@ ${PARAGRAPH_SPACING_SOURCE}
     post({ type: DOCUMENT_LINK, href: href, origin: linkOrigin(link) });
   }
 
+  // The native Reader's horizontal fling injects rendition.prev()/next()
+  // even when WebKit has taken the gesture for a nested scroll. Keep that
+  // contact in the wide table, including a delayed injection after release.
+  // The next contact clears the gate, even in another section or the margins.
+  var tableGesture = null;
+  function keepTableSwipes() {
+    ['prev', 'next'].forEach(function (name) {
+      var turn = rendition[name];
+      if (!turn) return;
+      rendition[name] = function () {
+        if (tableGesture) return Promise.resolve();
+        return turn.apply(this, arguments);
+      };
+    });
+  }
+
+  function slidingTable(event) {
+    var point = event.touches && event.touches[0];
+    if (!point || event.touches.length !== 1) return false;
+    var dx = Math.abs(point.screenX - tableGesture.x);
+    var dy = Math.abs(point.screenY - tableGesture.y);
+    if (dx > dy && dx > DRAG_PX) {
+      tableGesture.horizontal = true;
+      sentenceTouch = null;
+    }
+    return tableGesture.horizontal || dx > dy;
+  }
+
+  function suppressTableClick(event) {
+    if (!tableGesture || !tableGesture.horizontal || !tableOf(event.target)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
   /* A finger dragging the page is Browsing too (#52): the page goes where the
      owner takes it, and the reading stays. Passive, so the scroll is the
      platform's own and nothing here can slow it down.
@@ -2368,6 +2433,7 @@ ${PARAGRAPH_SPACING_SOURCE}
      perfectly still, under which the rest of one glide — at most 250 ms — still
      plays out. */
   function dragged(event) {
+    if (tableGesture && slidingTable(event)) return;
     if (lookupHeld) return;
     /* A page that only follows (the player collapsed, #71) cannot be taken by a
        finger at all, so a finger moving on it neither stops a glide nor browses:
@@ -2487,6 +2553,7 @@ ${PARAGRAPH_SPACING_SOURCE}
        act on, and this function is already the one place that runs once per
        document. A document epub.js destroys takes its listener with it. */
     contents.document.addEventListener('click', tapped, false);
+    if (markdownPage(contents.document)) contents.document.addEventListener('click', suppressTableClick, true);
     contents.document.addEventListener('click', openIllustration, true);
     contents.document.addEventListener('click', openTappedHighlight, true);
     contents.document.addEventListener('click', linkHeld, true);
@@ -4380,6 +4447,7 @@ ${EPUB_GUARDS_SOURCE}
      manager whose trims and prepends wait for it to stop (#58). */
   if (stage) stage.addEventListener('scroll', noteScroll, { passive: true });
   holdStill(rendition.manager);
+  keepTableSwipes();
   keepNearbySections(rendition.manager);
   keepFingerOnText(rendition.manager);
   landBelowBar(rendition.manager);

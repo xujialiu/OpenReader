@@ -672,6 +672,41 @@ it('can save and recover the repeated value in the second cell of a silent table
   expect(f.problems()).toEqual([]);
 });
 
+it('moves and clips the Saved Highlight and Note fold with a sliding table (#902)', () => {
+  const f = fixture(false, true, '<p>Grid</p><div class="or-table-scroll" data-or-silent="true">' +
+    '<table><tbody><tr><td>1234567890</td></tr></tbody></table></div>', true);
+  const { doc, section, selection } = f.first;
+  const cell = doc.getElementsByTagName('td')[0].firstChild;
+  const table = doc.getElementsByTagName('div')[0];
+  table.getBoundingClientRect = () => ({ left: 20, right: 30, top: 100, bottom: 118 });
+  selection.setBaseAndExtent(cell, 0, cell, 10);
+  f.flush();
+  const location = f.messages().at(-1)?.location;
+  f.page.send({ kind: 'lookup', close: true });
+  f.page.send({ kind: 'savedHighlights', marks: [{ ...location, id: 1, colour: 'green', hasNote: true }] });
+  const rects = () => Array.from(doc.getElementsByTagName('rect') as ArrayLike<Element>, rect =>
+    [rect.getAttribute('x'), rect.getAttribute('width')]);
+  const scrollTo = (left: number) => {
+    doc.selectionRect.left = 20 - left;
+    for (const listener of section.listeners.get('scroll') ?? []) {
+      if (listener.capture) listener.fn({ target: table, currentTarget: doc });
+    }
+    f.page.frame();
+  };
+  expect(rects()).toEqual([['24', '6']]);
+  expect(doc.getElementsByTagName('path')).toHaveLength(0);
+  scrollTo(4);
+  expect(rects()).toEqual([['20', '10']]);
+  expect(doc.getElementsByTagName('path')).toHaveLength(2);
+  scrollTo(11);
+  expect(rects()).toEqual([['20', '3']]);
+  expect(doc.getElementsByTagName('path')[1].getAttribute('d')).toBe('M20 100l3 3h-3Z');
+  scrollTo(40);
+  expect(rects()).toEqual([]);
+  expect(doc.getElementsByTagName('path')).toHaveLength(0);
+  expect(f.problems()).toEqual([]);
+});
+
 it('captures the range of the second occurrence and repaints it when its chapter is recreated', () => {
   const f = fixture(false, true);
   f.choose();

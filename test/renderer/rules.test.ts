@@ -1911,7 +1911,7 @@ describe('browsing leaves the page where the owner put it (#52)', () => {
         [
           'var stage = { scrollTop: 0 };',
           'function scroller() { return stage; }',
-          'var lookupHeld = false; var followOnly = false;',
+          'var lookupHeld = false; var followOnly = false; var tableGesture = null;',
           'var touchId = null; var touchY = null; var touchTop = null; var pinched = false; var DRAG_PX = 10;',
           'var halted = 0; function halt() { halted += 1; }',
           'var browsing = []; function setBrowsing(value) { browsing.push(value); }',

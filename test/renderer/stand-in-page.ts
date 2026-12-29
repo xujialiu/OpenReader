@@ -119,6 +119,7 @@ export function standInPage(options: {
   const displays: unknown[] = [];
   /** The links epub.js followed, as its handler hands them on. */
   const followed: string[] = [];
+  const turns: string[] = [];
   const timers: (() => void)[] = [];
   const hooks: (() => void)[] = [];
   const frames: (() => void)[] = [];
@@ -153,6 +154,8 @@ export function standInPage(options: {
     on(event: string, fn: (...args: any[]) => void) { events.set(event, [...(events.get(event) ?? []), fn]); },
     emit(event: string, ...args: any[]) { for (const fn of events.get(event) ?? []) fn(...args); },
     display(target: unknown) { displays.push(target); return Promise.resolve(); },
+    prev() { turns.push('prev'); return Promise.resolve(); },
+    next() { turns.push('next'); return Promise.resolve(); },
     hooks: { content: { register(fn: () => void) { hooks.push(fn); } } },
     // epub.js lists the sections it has on the page: a destroyed view is not among them.
     getContents: () => contents.filter((one) => one.document.defaultView),
@@ -232,7 +235,7 @@ export function standInPage(options: {
   }
 
   return {
-    posted, displays, followed, manager, stage, addSection, rendition, document: top, window,
+    posted, displays, followed, turns, manager, stage, addSection, rendition, document: top, window,
     flushTimers() { for (const timer of timers.splice(0)) timer(); },
     frame() { for (const frame of frames.splice(0)) frame(); },
     send(message: object) { window.__openReaderHighlighter(message); },
