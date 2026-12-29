@@ -627,6 +627,33 @@ it.each(['dragging', 'released', 'service'])('keeps an old Retry off a new Micro
   expect(handle.result?.text).toBe('complete');
 });
 
+it.each(['highlight', 'note'] as const)('keeps a newly tapped %s offline when a previous Translate arrives (#1075)', async tappedMark => {
+  const network = vi.fn<typeof fetch>(async (_url, init) => init?.method === 'POST'
+    ? Response.json([{ translations: [{ text: 'complete' }] }]) : definition());
+  globalThis.fetch = network;
+  await mount();
+  const { readTranslationKey } = await import('../../src/keys/store');
+  const read = vi.mocked(readTranslationKey).mockResolvedValue({ outcome: 'found', secret: 'synthetic' });
+  onTestFinished(() => { read.mockReset(); });
+  settings = { ...settings, service: 'microsoft' };
+  await act(async () => { tree!.update(createElement(Probe, { width: 900 })); });
+  await act(async () => select({ type: 'openreader:selection', session: 1, text: 'word', multipleWords: false, selecting: false }));
+  const previous = handle.mode;
+  const text = 'a saved passage';
+  await act(async () => {
+    select({ type: 'openreader:selection', session: 2, text, multipleWords: true, selecting: false, tappedMark,
+      location: { text, cfi: 'saved', section: 0, block: 0, endBlock: 0, offset: 0, inside: 4, top: 0, bottom: 15 } });
+    previous('translation');
+  });
+  expect.soft(network.mock.calls.map(([, init]) => init?.body)).toEqual([undefined]);
+  expect(handle.selection?.highlight).toEqual({ id: 4 });
+  if (tappedMark === 'highlight') {
+    await act(async () => handle.mode('translation'));
+    expect(network).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(String(network.mock.calls[1][1]?.body))).toEqual([{ Text: text }]);
+  }
+});
+
 it.each(['extend', 'close', 'Dictionary'] as const)(
   'waits for the actual release after a mode change during selection, then %s (#832)', async action => {
     const network = vi.fn<typeof fetch>(async (_url, init) => init?.method === 'POST'

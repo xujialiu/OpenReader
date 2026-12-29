@@ -30,7 +30,9 @@ export function useLookup(settings: LookupSettings, reading: {
   const [audioError, setAudioError] = useState<string | null>(null);
   const [pronouncing, setPronouncing] = useState(false);
   const [loading, setLoading] = useState(false);
-  const opened = useRef(false);
+  // Renderer sessions span handle adjustments. Publish the active session at
+  // event time, before a queued tab choice can act on the next tap (#1075).
+  const activeSession = useRef<number | null | undefined>(null);
   // A key or Consent can arrive before React cleans up the old effect (#815).
   const pending = useRef<{ selection: LookupSelection; controller: AbortController } | null>(null);
   const cancelRequest = useCallback(() => pending.current?.controller.abort(), []);
@@ -70,7 +72,7 @@ export function useLookup(settings: LookupSettings, reading: {
     cancelRequest();
     const resume = takeResume();
     pronunciation.stop(resumeAudio && !resume);
-    opened.current = false;
+    activeSession.current = null;
     editingSession.current = undefined;
     setWritingNote(null);
     setSelection(null); setResult(null); setRequestError(null); setAudioError(null);
@@ -94,8 +96,9 @@ export function useLookup(settings: LookupSettings, reading: {
       if (message.tappedMark) editingSession.current = message.session;
       const editing = message.session !== undefined && message.session === editingSession.current;
       if (!editing) editingSession.current = undefined;
-      if (!opened.current) {
-        opened.current = true;
+      const opening = activeSession.current === null;
+      activeSession.current = message.session;
+      if (opening) {
         if (latest.current.settings.pauseReading) {
           const resume = latest.current.pause(() => latest.current.reading.carryOn());
           if (resume) interrupted.current = { resume, unwatch: watchAudioLoss(cancelAudio) };
@@ -185,7 +188,7 @@ export function useLookup(settings: LookupSettings, reading: {
   }, [focused, settings.enabled, selection, requestSettings, pronunciation, close]);
 
   const mode = (next: LookupMode) => {
-    if (!selection) return;
+    if (!selection || activeSession.current !== selection.session) return;
     cancelRequest();
     // Also update the event-time preference before React publishes settings.
     preferred.current = next;
@@ -197,7 +200,7 @@ export function useLookup(settings: LookupSettings, reading: {
   const from = selection?.location?.cfi;
   const session = selection?.session;
   const editHighlight = useCallback((id: number | null, cfi?: string) => {
-    if (!opened.current) return;
+    if (activeSession.current !== session) return;
     cancelRequest();
     const expandingTo = from && cfi !== from ? cfi : undefined;
     editingSession.current = session;
