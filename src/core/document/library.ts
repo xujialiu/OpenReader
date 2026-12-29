@@ -213,7 +213,16 @@ function parseEntry(raw: unknown, at: number, problems: LibraryProblem[], ignore
     problems.push({ at, id: null, dropped: 'entry', why: 'not-an-object' });
     return null;
   }
-  collectUnknown(raw, [...ENTRY_KEYS, ...RETIRED_ENTRY_KEYS], `entries[${at}].`, ignored);
+  // A malformed sibling can prevent parsing a record, but cannot give the
+  // writer permission to discard an unknown field in it (#943).
+  const path = `entries[${at}].`;
+  collectUnknown(raw, [...ENTRY_KEYS, ...RETIRED_ENTRY_KEYS], path, ignored);
+  if (isRecord(raw.position)) {
+    collectUnknown(raw.position, POSITION_KEYS, path + 'position.', ignored);
+    collectUnknown(raw.position.anchor, ANCHOR_KEYS, path + 'position.anchor.', ignored);
+    collectUnknown(raw.position.stamp, STAMP_KEYS, path + 'position.stamp.', ignored);
+  }
+  collectUnknown(raw.stamp, STAMP_KEYS, path + 'stamp.', ignored);
 
   const id = asDocumentId(raw.id);
   if (!id) {
@@ -240,8 +249,8 @@ function parseEntry(raw: unknown, at: number, problems: LibraryProblem[], ignore
     publicationId: typeof raw.publicationId === 'string' && raw.publicationId ? raw.publicationId : null,
     publicationIdSource: SOURCES.includes(raw.publicationIdSource as PublicationIdSource) ? (raw.publicationIdSource as PublicationIdSource) : 'none',
     title,
-    position: parsePosition(raw.position, format, at, id, problems, ignored),
-    stamp: parseStamp(raw.stamp, at, id, problems, ignored),
+    position: parsePosition(raw.position, format, at, id, problems),
+    stamp: parseStamp(raw.stamp, at, id, problems),
   };
 }
 
@@ -260,20 +269,17 @@ function parsePosition(
   at: number,
   id: DocumentId,
   problems: LibraryProblem[],
-  ignored: string[],
 ): ReadingPosition | null {
   if (raw === null || raw === undefined) return null;
   if (!isRecord(raw)) {
     problems.push({ at, id, dropped: 'position', why: 'malformed' });
     return null;
   }
-  collectUnknown(raw, POSITION_KEYS, `entries[${at}].position.`, ignored);
   const anchorRaw = raw.anchor;
   if (typeof raw.locator !== 'string' || !raw.locator || !isRecord(anchorRaw)) {
     problems.push({ at, id, dropped: 'position', why: 'malformed' });
     return null;
   }
-  collectUnknown(anchorRaw, ANCHOR_KEYS, `entries[${at}].position.anchor.`, ignored);
   // A position with no quotation is a bare locator, and ADR 0008 exists because
   // a bare locator resolves silently to the wrong node. It is refused rather
   // than resolved unverified.
@@ -286,7 +292,7 @@ function parsePosition(
     prefix: typeof anchorRaw.prefix === 'string' ? anchorRaw.prefix : '',
     suffix: typeof anchorRaw.suffix === 'string' ? anchorRaw.suffix : '',
   };
-  return { locator: createLocator(format, raw.locator), anchor, stamp: parsePositionStamp(raw.stamp, at, id, problems, ignored) };
+  return { locator: createLocator(format, raw.locator), anchor, stamp: parsePositionStamp(raw.stamp, at, id, problems) };
 }
 
 /**
@@ -297,10 +303,9 @@ function parsePosition(
  * the entry's Stamp, for the same reason: a Stamp that could not be read must
  * lose a merge rather than win it.
  */
-function parsePositionStamp(raw: unknown, at: number, id: DocumentId, problems: LibraryProblem[], ignored: string[]): Stamp {
+function parsePositionStamp(raw: unknown, at: number, id: DocumentId, problems: LibraryProblem[]): Stamp {
   if (raw === undefined) return OLDEST_STAMP;
   if (isRecord(raw)) {
-    collectUnknown(raw, STAMP_KEYS, `entries[${at}].position.stamp.`, ignored);
     if (typeof raw.at === 'number' && Number.isFinite(raw.at) && typeof raw.device === 'string') {
       return { at: raw.at, device: raw.device };
     }
@@ -316,9 +321,8 @@ function parsePositionStamp(raw: unknown, at: number, id: DocumentId, problems: 
  * wins, and an entry whose own Stamp could not be read must lose that comparison
  * rather than win it by accident of when it was parsed.
  */
-function parseStamp(raw: unknown, at: number, id: DocumentId, problems: LibraryProblem[], ignored: string[]): Stamp {
+function parseStamp(raw: unknown, at: number, id: DocumentId, problems: LibraryProblem[]): Stamp {
   if (isRecord(raw)) {
-    collectUnknown(raw, STAMP_KEYS, `entries[${at}].stamp.`, ignored);
     if (typeof raw.at === 'number' && Number.isFinite(raw.at) && typeof raw.device === 'string') {
       return { at: raw.at, device: raw.device };
     }
@@ -329,6 +333,7 @@ function parseStamp(raw: unknown, at: number, id: DocumentId, problems: LibraryP
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
-function collectUnknown(value: Record<string, unknown>, known: readonly string[], path: string, into: string[]): void {
+function collectUnknown(value: unknown, known: readonly string[], path: string, into: string[]): void {
+  if (!isRecord(value)) return;
   for (const key of Object.keys(value)) if (!known.includes(key)) into.push(`${path}${key}`);
 }

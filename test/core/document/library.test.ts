@@ -226,6 +226,24 @@ describe('parseLibrary, keys this build does not know', () => {
     ]);
   });
 
+  it.each(['entry', 'locator', 'quotation'])('reports nested keys despite a malformed %s (#943)', fault => {
+    const file = JSON.parse(serializeLibrary([entry()]));
+    const row = file.entries[0];
+    row.position.anchor.language = 'en';
+    row.position.stamp.precision = 'ms';
+    row.stamp.timezone = 'UTC';
+    if (fault === 'entry') row.id = null;
+    if (fault === 'locator') delete row.position.locator;
+    if (fault === 'quotation') delete row.position.anchor.exact;
+    const parsed = parseLibrary(JSON.stringify(file));
+    expect(parsed.ok && parsed.ignored).toEqual([
+      'entries[0].position.anchor.language',
+      'entries[0].position.stamp.precision',
+      'entries[0].stamp.timezone',
+    ]);
+    expect(parsed.ok && parsed.problems).toMatchObject([{ dropped: fault === 'entry' ? 'entry' : 'position' }]);
+  });
+
   it('still reads everything it does know from such a file', () => {
     const file = JSON.parse(serializeLibrary([entry()]));
     file.entries[0].readingSpeed = 2;

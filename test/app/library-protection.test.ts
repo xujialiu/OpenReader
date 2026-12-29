@@ -160,6 +160,20 @@ describe('an unreadable Library is kept, not reinitialized (#233)', () => {
     expect(disk.folderWrite).toHaveBeenCalled();
   });
 
+  it('preserves a nested field on a damaged position when a different Document is heard (#943)', async () => {
+    const damaged = { ...entry, id: asDocumentId('sha256:' + 'b'.repeat(64))!, title: 'Other' };
+    const catalogue = JSON.parse(serializeLibrary([entry, damaged]));
+    catalogue.entries[1].position = { anchor: { exact: 'Kept.', language: 'en' } };
+    const original = JSON.stringify(catalogue);
+    disk.files.set(uri, original);
+    const app = await mount();
+    expect(app.library.entries).toHaveLength(2);
+    await act(async () => { app.library.heard(entry.id); });
+    expect(disk.files.get(uri)).toBe(original);
+    expect(app.library.note).toContain('entries[1].position.anchor.language');
+    expect(app.library.current(entry.id)?.stamp).toEqual(entry.stamp);
+  });
+
   it('an unknown-key Library cannot be renamed in a side file or changed in memory', async () => {
     const original = serializeLibrary([entry]).replace('"version": 2,', '"version": 2, "future": true,');
     disk.files.set(uri, original);
