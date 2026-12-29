@@ -91,9 +91,10 @@ function excerpt(source: PdfSource, ranges: readonly PdfRange[], mode: 'original
       for (const { at, text: extra } of sheet.insertions ?? []) {
         if (at <= start) continue;
         if (at > end) break;
-        // A recovered double letter and the following word break can
-        // share one offset. Only the letter belongs to the first word.
-        const addition = at < end ? extra : extra.endsWith(' ') ? extra.trimEnd() : '';
+        // The next word break may be recovered at the same offset or
+        // already present in PDFKit. Only the letter belongs to this word.
+        const boundary = extra.endsWith(' ') || at === text.length || /[\s.,;:!?…)\]}”’]/u.test(text[at]);
+        const addition = at < end ? extra : boundary ? extra.trimEnd() : '';
         if (!addition) continue;
         parts.push({ text: slice(cursor, at) }, { text: addition, inserted: true });
         cursor = at;
