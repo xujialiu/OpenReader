@@ -728,7 +728,7 @@ index df6d66e..f75c2b6 100644
    return {
      injectWebViewVariables
 diff --git a/node_modules/@epubjs-react-native/core/lib/commonjs/template.js b/node_modules/@epubjs-react-native/core/lib/commonjs/template.js
-index e5431d2..d4f0245 100644
+index e5431d23..4f153ae9 100644
 --- a/node_modules/@epubjs-react-native/core/lib/commonjs/template.js
 +++ b/node_modules/@epubjs-react-native/core/lib/commonjs/template.js
 @@ -12,7 +12,9 @@ var _default = exports.default = `
@@ -759,7 +759,7 @@ index e5431d2..d4f0245 100644
          book = ePub(file);
        } else if (type === 'base64') {
          book = ePub(file, { encoding: "base64" });
-@@ -88,6 +92,23 @@ var _default = exports.default = `
+@@ -88,32 +92,52 @@ var _default = exports.default = `
       const reactNativeWebview = window.ReactNativeWebView !== undefined && window.ReactNativeWebView!== null ? window.ReactNativeWebView: window;
        reactNativeWebview.postMessage(JSON.stringify({ type: "onStarted" }));
  
@@ -783,7 +783,55 @@ index e5431d2..d4f0245 100644
        function flatten(chapters) {
          return [].concat.apply([], chapters.map((chapter) => [].concat.apply([chapter], flatten(chapter.subitems))));
        }
-@@ -183,18 +204,22 @@ var _default = exports.default = `
+
+-      function getCfiFromHref(book, href) {
+-        const [_, id] = href.split('#')
+-        let section = book.spine.get(href.split('/')[1]) || book.spine.get(href) || book.spine.get(href.split('/').slice(1).join('/'))
+-
+-        const el = (id ? section.document.getElementById(id) : section.document.body)
+-        return section.cfiFromElement(el)
++      // A namesake can be in a section that has never been loaded (#1114).
++      // Only inspect the document being reported, so other relocated listeners run.
++      function chapterPath(path) {
++        if (!path || path.includes('?') || /%2f/i.test(path)) return null;
++        try { return decodeURIComponent(book.canonical(path)); }
++        catch { return null; }
+       }
+
+       function getChapter(location) {
+-          const locationHref = location.start.href
+-
+-          let match = flatten(book.navigation.toc)
+-              .filter((chapter) => {
+-                  return book.canonical(chapter.href).includes(locationHref)
+-              }, null)
+-              .reduce((result, chapter) => {
+-                  const locationAfterChapter = ePub.CFI.prototype.compare(location.start.cfi, getCfiFromHref(book, chapter.href)) > 0
+-                  return locationAfterChapter ? chapter : result
+-              }, null);
+-
+-          return match;
+-      };
++        const start = location.start;
++        const section = book.spine.get(start.index ?? start.href);
++        if (!section?.document) return null;
++        const current = chapterPath(section.href);
++        if (!current) return null;
++        return flatten(book.navigation.toc).reduce((result, chapter) => {
++          const href = chapter.href || '';
++          const hash = href.indexOf('#');
++          if (chapterPath(hash < 0 ? href : href.slice(0, hash)) !== current) return result;
++          let id = hash < 0 ? '' : href.slice(hash + 1);
++          try { id = decodeURIComponent(id); } catch { /* Literal percent sign. */ }
++          const el = id ? section.document.getElementById(id) : section.document.body;
++          if (!el) return result;
++          return ePub.CFI.prototype.compare(start.cfi, section.cfiFromElement(el)) > 0 ? chapter : result;
++        }, null);
++      }
+
+       const makeRangeCfi = (a, b) => {
+         const CFI = new ePub.CFI()
+@@ -183,18 +207,22 @@ var _default = exports.default = `
            });
          })
          .then(function () {
@@ -810,7 +858,7 @@ index e5431d2..d4f0245 100644
  
            book
            .coverUrl()
-@@ -242,13 +267,9 @@ var _default = exports.default = `
+@@ -242,13 +270,9 @@ var _default = exports.default = `
                landmarks: item.landmarks
              }));
            });
@@ -1597,7 +1645,7 @@ index 743ff8c..bc1a600 100644
    return {
      injectWebViewVariables
 diff --git a/node_modules/@epubjs-react-native/core/lib/module/template.js b/node_modules/@epubjs-react-native/core/lib/module/template.js
-index fbb87aa..ca344d1 100644
+index fbb87aa3..aa2dd173 100644
 --- a/node_modules/@epubjs-react-native/core/lib/module/template.js
 +++ b/node_modules/@epubjs-react-native/core/lib/module/template.js
 @@ -4,7 +4,9 @@ export default `
@@ -1628,7 +1676,7 @@ index fbb87aa..ca344d1 100644
          book = ePub(file);
        } else if (type === 'base64') {
          book = ePub(file, { encoding: "base64" });
-@@ -80,6 +84,23 @@ export default `
+@@ -80,32 +84,52 @@ export default `
       const reactNativeWebview = window.ReactNativeWebView !== undefined && window.ReactNativeWebView!== null ? window.ReactNativeWebView: window;
        reactNativeWebview.postMessage(JSON.stringify({ type: "onStarted" }));
  
@@ -1652,7 +1700,55 @@ index fbb87aa..ca344d1 100644
        function flatten(chapters) {
          return [].concat.apply([], chapters.map((chapter) => [].concat.apply([chapter], flatten(chapter.subitems))));
        }
-@@ -175,18 +196,22 @@ export default `
+
+-      function getCfiFromHref(book, href) {
+-        const [_, id] = href.split('#')
+-        let section = book.spine.get(href.split('/')[1]) || book.spine.get(href) || book.spine.get(href.split('/').slice(1).join('/'))
+-
+-        const el = (id ? section.document.getElementById(id) : section.document.body)
+-        return section.cfiFromElement(el)
++      // A namesake can be in a section that has never been loaded (#1114).
++      // Only inspect the document being reported, so other relocated listeners run.
++      function chapterPath(path) {
++        if (!path || path.includes('?') || /%2f/i.test(path)) return null;
++        try { return decodeURIComponent(book.canonical(path)); }
++        catch { return null; }
+       }
+
+       function getChapter(location) {
+-          const locationHref = location.start.href
+-
+-          let match = flatten(book.navigation.toc)
+-              .filter((chapter) => {
+-                  return book.canonical(chapter.href).includes(locationHref)
+-              }, null)
+-              .reduce((result, chapter) => {
+-                  const locationAfterChapter = ePub.CFI.prototype.compare(location.start.cfi, getCfiFromHref(book, chapter.href)) > 0
+-                  return locationAfterChapter ? chapter : result
+-              }, null);
+-
+-          return match;
+-      };
++        const start = location.start;
++        const section = book.spine.get(start.index ?? start.href);
++        if (!section?.document) return null;
++        const current = chapterPath(section.href);
++        if (!current) return null;
++        return flatten(book.navigation.toc).reduce((result, chapter) => {
++          const href = chapter.href || '';
++          const hash = href.indexOf('#');
++          if (chapterPath(hash < 0 ? href : href.slice(0, hash)) !== current) return result;
++          let id = hash < 0 ? '' : href.slice(hash + 1);
++          try { id = decodeURIComponent(id); } catch { /* Literal percent sign. */ }
++          const el = id ? section.document.getElementById(id) : section.document.body;
++          if (!el) return result;
++          return ePub.CFI.prototype.compare(start.cfi, section.cfiFromElement(el)) > 0 ? chapter : result;
++        }, null);
++      }
+
+       const makeRangeCfi = (a, b) => {
+         const CFI = new ePub.CFI()
+@@ -175,18 +199,22 @@ export default `
            });
          })
          .then(function () {
@@ -1679,7 +1775,7 @@ index fbb87aa..ca344d1 100644
  
            book
            .coverUrl()
-@@ -234,13 +259,9 @@ export default `
+@@ -234,13 +262,9 @@ export default `
                landmarks: item.landmarks
              }));
            });

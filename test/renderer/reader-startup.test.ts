@@ -14,7 +14,7 @@ const require = createRequire(import.meta.url);
 const LIB = dirname(require.resolve('@epubjs-react-native/core/package.json'));
 const BUILDS = ['commonjs', 'module'] as const;
 type Build = (typeof BUILDS)[number];
-type Posted = { type: string; reason?: string; toc?: NavigationEntry[] };
+type Posted = { type: string; reason?: string; toc?: NavigationEntry[]; currentSection?: NavigationEntry | null };
 type Listener = (error?: unknown) => void;
 
 /** Both shipped template formats, evaluated without editing their program. */
@@ -88,9 +88,10 @@ async function open(build: Build, file: string, packagePath?: string) {
     load: (url: string) => Promise<unknown>;
     spine: {
       spineItems: { href: string }[];
-      get(target?: string | number): { index: number; load(request: unknown): Promise<XmlElement> } | null;
+      get(target?: string | number): { index: number; cfiFromElement(el: XmlElement): string; load(request: unknown): Promise<XmlElement> } | null;
     };
   };
+  const events = signals();
   let book!: ReturnType<typeof make>;
   let finished!: () => void;
   const done = new Promise<void>((resolve) => { finished = resolve; });
@@ -102,7 +103,6 @@ async function open(build: Build, file: string, packagePath?: string) {
   const ePub = Object.assign((input: string, options: unknown) => {
     book = make(input, packagePath ? { ...options as object, requestMethod } : options);
     book.on('openFailed', () => { failures.push('openFailed'); finished(); });
-    const events = signals();
     book.renderTo = () => ({
       ...events,
       themes: { default() {}, register() {}, select() {} },
@@ -124,7 +124,7 @@ async function open(build: Build, file: string, packagePath?: string) {
       },
     });
     return book;
-  }, { CFI: function CFI() {} });
+  }, { CFI: (window.ePub as { CFI: unknown }).CFI });
   const template = literal(build, 'template.js');
   const script = template.slice(template.indexOf('<div id="viewer">')).match(/<script[^>]*>([\s\S]*?)<\/script>/)![1];
   Object.assign(window, {
@@ -172,7 +172,7 @@ async function open(build: Build, file: string, packagePath?: string) {
       anchor.onclick();
       return landing;
     }
-    return { posted, failures, unhandled, book, followLink };
+    return { posted, failures, unhandled, book, followLink, events };
   } finally { process.off('unhandledRejection', onUnhandled); }
 }
 
@@ -301,6 +301,34 @@ for (const build of BUILDS) describe(`the installed ${build} Reader startup (#21
     const section = book.spine.get(sections[2]!.href + '#ok')!;
     const chapter = await section.load(book.load.bind(book));
     expect(chapter.ownerDocument!.getElementById('ok')?.textContent).toBe('Sub');
+  });
+
+  it.each([
+    ['Text/ch1.xhtml', 'other/Text/ch1.xhtml#ok'],
+    ['Text/ch1.xhtml', '/OEBPS/other/Text/ch1.xhtml#ok'],
+    ['Text/ch1.xhtml', 'Text/ch1.xhtml?q#ok'],
+    ['ch1.xhtml', 'ch1.xhtml#later'],
+    ['Text/ch1.xhtml', 'Text/ch1.xhtml#missing'],
+  ])('continues reporting the location in %s with a Contents link to %s (#1114)', async (current, link) => {
+    const pack = opf('<itemref idref="c1"/><itemref idref="c2"/>').replace('version="2.0"', 'version="3.0"')
+      .replace('ch1.xhtml', current).replace('</manifest>', '<item id="c2" href="other/Text/ch1.xhtml" media-type="application/xhtml+xml"/>' +
+        '<item id="nav" href="toc.xhtml" properties="nav" media-type="application/xhtml+xml"/></manifest>');
+    const nav = '<html xmlns:epub="http://www.idpf.org/2007/ops"><nav epub:type="toc"><ol>' +
+      `<li><a href="${current}#%6fk">Here</a></li><li><a href="${link}">Other</a></li></ol></nav></html>`;
+    const file = archive({
+      'META-INF/container.xml': CONTAINER, 'OEBPS/content.opf': pack, 'OEBPS/toc.xhtml': nav,
+      ['OEBPS/' + current]: CHAPTER.replace('<p>Hello.</p>', '<p id="ok">First</p><p id="now">Here</p><p id="later">Later</p>'),
+      'OEBPS/other/Text/ch1.xhtml': CHAPTER,
+    });
+    const { book, posted, events } = await open(build, file, 'OEBPS/content.opf');
+    const section = book.spine.get(0)!;
+    const chapter = await section.load(book.load.bind(book));
+    const cfi = section.cfiFromElement(chapter.ownerDocument!.getElementById('now')!);
+    let sweeps = 0;
+    events.on('relocated', () => { sweeps++; });
+    events.emit('relocated', { start: { index: 0, href: current, cfi } });
+    expect(sweeps).toBe(1);
+    expect(posted.find(event => event.type === 'onLocationChange')?.currentSection?.label).toBe('Here');
   });
 
   it.each(['../OPS/a.xhtml', '../OPS/%61.xhtml', './../OPS/a.xhtml'])(
