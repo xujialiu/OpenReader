@@ -88,6 +88,38 @@ it.each([['   First body sentence.', 1], ['——', 2]] as const)('resumes beyon
 });
 
 it.each([
+  ['A proﬁle is printed.', 'A profile is printed.'],
+  ['An oﬃce.', 'An office.'],
+  ['The ﬂowers opened.', 'The flowers opened.'],
+])('verifies earlier spellings at the original silent PDF row “%s” (#937)', (aligned, spoken) => {
+  const after = 'The tide fell.';
+  const page = sheet([[aligned, 10, 40, 200]]);
+  const raw = aligned.replace(/[ﬁﬃﬂ]/u, ' ');
+  page.originalText = raw + '\n';
+  const source = { pages: [sheet([[spoken, 10, 40, 200]]), page, sheet([[after, 10, 40, 200]])], outline: [] };
+  const read = (type: string) => project(source, [
+    node('paragraph', spoken, 0, 10, 40, 200), node(type, spoken, 1, 10, 40, 200),
+    node('paragraph', after, 2, 10, 40, 200),
+  ]);
+  const old = read('paragraph'), layout = read('table');
+  const saved = pdfReadingPlace(pdfNarration(old.blocks, 'en')[1], old.blocks)!;
+  const current = pdfNarration(layout.blocks, 'en');
+  const progress = pdfReadingPercentage(layout, pdfReadingPlace(current[1], layout.blocks)!);
+  expect(progress).toBeGreaterThan(0);
+  for (const exact of [aligned, spoken, raw]) {
+    const place = { ...saved, anchor: { ...saved.anchor, exact } };
+    expect.soft(pdfReadingPercentage(layout, place)).toBe(progress);
+    expect.soft(pdfSilentResume(layout, place, current)).toEqual({ page: 1, utterance: 1 });
+    expect(pdfSilentResume(layout, { ...place, anchor: { ...place.anchor, prefix: 'Other.' } }, current)).toBeNull();
+  }
+  for (const text of [raw, aligned.replace(/[ﬁﬃﬂ]/u, 'ﬀ'), aligned.replace('e', 'ｅ')]) {
+    const changed = { ...layout, source: { ...source, pages: [...source.pages] } };
+    changed.source.pages[1] = sheet([[text, 10, 40, 200]]);
+    expect(pdfSilentResume(changed, saved, current)).toBeNull();
+  }
+});
+
+it.each([
   ['A smalbag.', 'A small bag.', 6, 'l '],
   ['A smallbag.', 'A small bag.', 7, ' '],
   ['A \ue01feld.', 'A field.', 2, 'fi'],
