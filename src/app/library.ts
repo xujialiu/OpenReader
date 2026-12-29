@@ -468,7 +468,8 @@ export function migrateDocumentIds(
   if (loaded.frozen || loaded.ignored.length > 0) return unchanged;
 
   let plan: ReturnType<typeof planIdMigration>;
-  const newFiles: File[] = [];
+  let backups: Directory | undefined;
+  const installed = new Map<File, File | null>();
   let protectedBooks = 0;
   try {
     plan = planIdMigration(loaded.entries, entry => {
@@ -485,18 +486,39 @@ export function migrateDocumentIds(
     for (const rename of plan.renames) {
       if (!rename.superseded) {
         const target = documentFile(rename.to, rename.format);
-        if (!target.exists) {
-          if (listedInParent(target)) throw new Error('The destination book file is inaccessible.');
-          newFiles.push(target);
-        }
-        keepDocument(rename.to, rename.format, documentFile(rename.from, rename.format), { move: false });
+        // A retained file or the losing repack of a live entry can occupy
+        // this path. Keep its bytes until all books and stores commit (#1112).
+        let previous: File | null = null;
+        if (target.exists) {
+          backups ??= stagingDirectory(booksDirectory());
+          previous = new File(backups, target.name);
+          target.copySync(previous);
+        } else if (listedInParent(target)) throw new Error('The destination book file is inaccessible.');
+        let cleanupError: unknown;
+        keepDocument(rename.to, rename.format, documentFile(rename.from, rename.format), {
+          move: false, onCleanupError: error => { cleanupError = error; },
+        });
+        installed.set(target, previous);
+        if (cleanupError) throw cleanupError;
       }
     }
     if (plan.entries !== loaded.entries) commit(plan.renames, () => writeLibrary(plan.entries, loaded));
   } catch (problem) {
     let note = `The book files could not be updated: ${describe(problem)}. OpenReader will try again at the next launch.`;
-    for (const file of newFiles) {
-      try { if (file.exists || listedInParent(file)) file.delete(); }
+    let restored = true;
+    for (const [file, previous] of installed) {
+      try {
+        if (previous) offlineNative!.replaceFile(previous.uri, file.uri);
+        else if (file.exists || listedInParent(file)) file.delete();
+      } catch (cleanup) {
+        if (previous) {
+          restored = false;
+          note += ` A book could not be restored. Its backup was retained: ${describe(cleanup)}.`;
+        } else note += ` A temporary copy could not be removed: ${describe(cleanup)}.`;
+      }
+    }
+    if (restored && backups) {
+      try { backups.delete(); }
       catch (cleanup) { note += ` A temporary copy could not be removed: ${describe(cleanup)}.`; }
     }
     return { entries: loaded.entries, note };
@@ -505,6 +527,7 @@ export function migrateDocumentIds(
   // are durable. A cleanup failure can only leave an extra copy on disk.
   const retained = new Set(plan.entries.map((entry) => entry.id));
   try {
+    backups?.delete();
     for (const rename of plan.renames) {
       if (!retained.has(rename.from)) documentFile(rename.from, rename.format).delete();
     }

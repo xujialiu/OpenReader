@@ -9,7 +9,7 @@ import { zip, utf8 } from '../core/document/zip-fixture';
 
 import { DOCUMENT_ID_RULE, asDocumentId, createLocator, readingPositionAt, serializeLibrary, type LibraryEntry } from '../../src/core/document';
 import { createFolderStore } from '../../src/core/folders';
-import { documentFile, keepDocument, readLibrary } from '../../src/app/library';
+import { documentFile, keepDocument, migrateDocumentIds, readLibrary } from '../../src/app/library';
 import { currentChoice } from '../../src/app/markdown-choice';
 import { useDocumentCover } from '../../src/app/document-cover';
 import { useReadingPercentage } from '../../src/app/document-progress';
@@ -1055,6 +1055,71 @@ it.each(['existing', 'new'])('protects a hidden %s migration destination on cata
   expect(app.library.note).toContain('could not be updated');
   expect(disk.files).toEqual(before);
   expectNoStaging();
+});
+
+it.each(['retained file', 'Folder', 'display name', 'catalogue', 'later copy', 'backup'])(
+  'restores an occupied migration destination after refusal, %s (#1112)', async fault => {
+    const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
+    const rule = 'file:///documents/library-id-rule';
+    disk.files.delete(rule);
+    const legacy = documentFile(entry.id, 'epub');
+    const chapters = [{ name: 'book.xhtml', data: utf8(sentence) }];
+    legacy.writeSync(zip(chapters));
+    const { identity } = await identifyFile(legacy);
+    const target = documentFile(identity.id, 'epub');
+    target.writeSync(zip(chapters, { level: 6 }));
+    expect(disk.files.get(target.uri)).not.toBe(disk.files.get(legacy.uri));
+    const rows = [entry];
+    if (fault !== 'retained file') rows.push({ ...entry, ...identity, stamp: { at: 0, device: 'phone' }, position: null });
+    if (fault === 'later copy') {
+      rows.push({ ...entry, id: newId, title: 'Peer' });
+      const peer = documentFile(newId, 'epub');
+      peer.writeSync(zip([{ name: 'other.xhtml', data: utf8('Other') }]));
+      disk.refusedSource = peer.uri;
+    }
+    disk.folders = JSON.stringify({ version: 1, current: null, folders: [{ id: 'books', name: 'Books', parent: null }],
+      documents: { [entry.id]: 'books' } });
+    disk.files.set('file:///documents/display-names.json', JSON.stringify({ version: 1, names: { [identity.id]: 'Previous' } }));
+    disk.files.set('file:///documents/library.json', serializeLibrary(rows));
+    disk.failFolders = fault === 'Folder';
+    disk.failNames = fault === 'display name';
+    disk.failLibrary = fault === 'catalogue' || fault === 'retained file';
+    if (fault === 'backup') disk.refusedSource = target.uri;
+    const files = new Map(disk.files);
+    const folders = JSON.parse(disk.folders);
+    const first = await mount();
+    expect(first.library.note).toContain('could not be updated');
+    expect(disk.files).toEqual(files);
+    expect(JSON.parse(disk.folders)).toEqual(folders);
+    expectNoStaging();
+
+    disk.failFolders = disk.failNames = disk.failLibrary = false;
+    disk.refusedSource = '';
+    const retry = await mount();
+    expect(retry.library.current(identity.id)).toEqual({ ...entry, ...identity });
+    expect(retry.library.folderSnapshot.tree.documents[identity.id]).toBe('books');
+    expect(disk.files.get(target.uri)).toBe(files.get(legacy.uri));
+    expect(legacy.exists).toBe(false);
+    expect(disk.files.get(rule)).toBe(DOCUMENT_ID_RULE);
+    expectNoStaging();
+  });
+
+it('reports a failed migration rollback and keeps the only backup (#1112)', async () => {
+  const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
+  disk.files.delete('file:///documents/library-id-rule');
+  const legacy = documentFile(entry.id, 'epub');
+  legacy.writeSync(zip([{ name: 'book.xhtml', data: utf8(sentence) }]));
+  const { identity } = await identifyFile(legacy);
+  const target = documentFile(identity.id, 'epub');
+  target.writeSync('Earlier copy');
+  const result = migrateDocumentIds(readLibrary(), () => false, () => {
+    disk.failure = 'replace';
+    throw new Error('Catalogue refused');
+  });
+  expect(result.note).toMatch(/Catalogue refused.*backup was retained.*Replacement refused/);
+  expect(result.entries).toEqual([entry]);
+  expect(legacy.exists).toBe(true);
+  expect([...disk.files.values()]).toContain('Earlier copy');
 });
 
 it.each(['second EPUB', 'catalogue'])('a refused %s keeps every original readable across an import and a retry (#446)', async (fault) => {
