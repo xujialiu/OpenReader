@@ -443,6 +443,29 @@ it.each([
   expect(singleLeft.blocks.map(b => b.text)).toEqual(expected.filter(text => text !== continuation));
 });
 
+it.each([
+  ['• The rate was 15%', 'of the total.', ' '],
+  ['• At noon,', 'we saw birds.', ' '],
+  ['• See Mr.', 'Brown tomorrow.', ' '],
+  ['• We left early', '(before sunrise).', ' '],
+  ['• The gulls (white)', 'flew away.', ' '],
+  ['• The rate was 15', '% of the total.', ''],
+  ['• At noon, ', 'we saw birds.', ''],
+  ['• The value was 3.', '14 metres.', ''],
+])('preserves the word boundary in a linked SDT list item after “%s” (#942)', (first, second, gap) => {
+  const source = { outline: [], pages: [sheet([[first, 10, 540, 250]]), sheet([[second, 10, 40, 250]])] };
+  const layout = project(source, [
+    { type: 'list', content: [node('listitem', first, 0, 10, 540, 250, { nextPart: [1, 0] })] },
+    { type: 'list', content: [node('listitem', second, 1, 10, 40, 250, { previousPart: [0, 0] })] },
+  ]);
+  const joined = first + gap + second;
+  expect(pdfNarration(layout.blocks, 'en').map(u => u.text)).toEqual([joined]);
+  expect(pdfPlan(layout, pdfRanges).chapters.map(c => c.texts)).toEqual([[joined], [joined]]);
+  const hit = pdfHit(layout, 1, 0)!;
+  expect(layout.blocks[hit.block].text.slice(hit.offset)).toBe(second);
+  if (gap) expect(pdfRanges(layout, 0, first.length, first.length + 1)).toEqual([]);
+});
+
 it('retains nested listitem boundaries and follows reciprocal full paths independently of the initial letter', () => {
   const rows: Row[] = [['The ship entered', 5, 10, 150], ['a separate item', 5, 35, 150], ['New York.', 5, 60, 150]];
   const list = (content: Node[]) => ({ type: 'list', content });

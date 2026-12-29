@@ -159,6 +159,14 @@ function alignParts(source: PdfSource, structure: PdfStructuredText, parts: Phys
   return { fragments, byPage, alreadyExpanded: alignments.map(a => a.alreadyExpanded) };
 }
 
+// A linked list item can break after punctuation or before a parenthesis.
+// Require a cased word rather than inserting spaces in decimals or units.
+function listWordBreak(left: string, right: string) {
+  if (/(?:https?:\/\/|www\.)\S+$/iu.test(left)) return false;
+  return (/[.,;:!?%)\]”]$/u.test(left) && /^[\p{Ll}\p{Lu}]/u.test(right)) ||
+    (/[\p{Ll}\p{Lu}]{2}$/u.test(left) && /^\([\p{Ll}\p{Lu}]/u.test(right));
+}
+
 function appendBlocks(layout: PdfLayout, chains: PhysicalPart[][], { fragments }: FragmentIndex) {
   let spellings: Set<string> | undefined;
   for (const [item, chain] of chains.entries()) {
@@ -179,13 +187,14 @@ function appendBlocks(layout: PdfLayout, chains: PhysicalPart[][], { fragments }
         // compound. Only collect spellings for documents with such a break.
         const hyphen = linked && !soft && last.text.endsWith('-') && /^[a-z]/.test(f.text)
           ? hyphenBreak(last.text, f.text, spellings ??= documentSpellings(layout.source)) : undefined;
-        const gap = hyphen === 'space' || (linked && !soft &&
+        const punctuation = linked && !soft && part.node.type === 'listitem' && listWordBreak(last.text, f.text);
+        const gap = hyphen === 'space' || punctuation || (linked && !soft &&
           /[\p{L}\p{N}]$/u.test(last.text) && /^[\p{L}\p{N}]/u.test(f.text)) ? ' ' : '';
         const automaticGap = /\s$/u.test(last.text) || /^\s/u.test(f.text) ? '' : ' ';
         // Preserve separate physical Blocks wherever the shared segmenter
         // reproduces SDT's join exactly. For a split word, initial capital,
         // or punctuation the explicit link has to win over its EPUB heuristic.
-        if (hyphen || automaticGap !== gap || role !== 'paragraph' || last.role !== 'paragraph' ||
+        if (hyphen || punctuation || automaticGap !== gap || role !== 'paragraph' || last.role !== 'paragraph' ||
             !endsMidSentence(last.text) || !continuesSentence(f.text) || !/\p{L}/u.test(last.text)) {
           block = current - 1;
           if (hyphen === 'remove') {
