@@ -5,6 +5,7 @@ import { asDocumentId, type DocumentFormat } from "../core/document";
 import {
   readDocumentNavigation,
   type ChapterMetadata,
+  type DocumentNavigation,
 } from "../core/document/navigation";
 import { documentFile } from "../app/library";
 import { offlineNative, type ContinuedEnded } from "../../modules/open-reader-offline";
@@ -871,6 +872,49 @@ let recheckCurrent: RecheckSection | null = null;
 export function prioritizeRecheck(document: string | null, section = 0): void {
   recheckCurrent = document ? { document, section } : null;
   rechecks.wake();
+}
+
+/** ReadingHost reports the held Document even when the Reader is parked behind
+ * the Library. The hidden Download renderer must have released it too. */
+export function assertMarkdownIdle(document: string) {
+  if (recheckCurrent?.document === document) {
+    throw new Error('Pause Reading and leave the Reader before updating this Document.');
+  }
+  if (!downloadsReady() || storeError) throw new Error('Downloads are unavailable. Try again when Downloads are ready.');
+  if (planJobs.has(document) || indexDocument() === document ||
+      [...pendingSelections].some(s => s.document === document) ||
+      downloadTasks(document).some(t => pausing.GOES_ON.includes(t.state) || t.writing?.length)) {
+    throw new Error('Wait for Recheck or pause the Download for this Document and try again.');
+  }
+}
+
+/** No scheduler kick or Provider request. A fresh plan is read on the next
+ * Download visit or by foreground Recheck, including for a previously cached plan. */
+export async function recheckMarkdownCopy(document: string, navigation: DocumentNavigation, publish: () => void) {
+  await keying;
+  await chapterDeletion;
+  await withTaskState(async () => {
+    const { catalog } = await offlineRepository();
+    assertMarkdownIdle(document);
+    const key = documentKey(document);
+    const held = downloadTasks(document);
+    const holds = held.map(task => ({
+      document: key, voice: voiceKey(task.voice),
+      chapters: task.state === 'done' ? task.failed : task.chapters,
+    }));
+    await catalog.replaceMarkdownCopy(key, navigationPlan(navigation), holds, () => {
+      assertMarkdownIdle(document);
+      publish();
+    });
+    held.forEach((task, i) => {
+      if (holds[i].chapters.length) task.recheckHeld = [...new Set([...(task.recheckHeld ?? []), ...holds[i].chapters])];
+    });
+    plans.delete(document);
+    retainedFallback.delete(document);
+    recheckMeasures.delete(document);
+    rechecks.retry();
+    emit();
+  });
 }
 const recheckMeasures = new Map<string, { started: number; sections: number; lost: number }>();
 const rechecks = createRechecks({

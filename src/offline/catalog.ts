@@ -1,4 +1,4 @@
-import { replaceFallback, retirePdfChapters } from './plan-upgrade';
+import { replaceFallback, retirePdfChapters, sameSpine } from './plan-upgrade';
 import { PDF_REVISION } from './pdf-plan';
 /** Offline metadata queries. Audio files and platform APIs stay outside this module. */
 import type {
@@ -666,6 +666,44 @@ export class OfflineCatalog {
       );
       await recordWalk(tx, walk);
       await recordSegmentation(tx, segmentation);
+    });
+  }
+  /** Publish only after every catalogue write succeeds. Keep the old memberships
+   * for Recheck's coverage comparison and never infer a new chapter selection. */
+  async replaceMarkdownCopy(document: string, next: NarrationPlan, holds: RecheckGrant[], publish: () => void) {
+    return this.write(async tx => {
+      const [plan] = await tx.getAllAsync<{ sections: string }>('SELECT sections FROM plans WHERE document=?', document);
+      if (plan) {
+        const chapters = await tx.getAllAsync<Pick<Chapter, 'id' | 'section' | 'fragment' | 'parent'>>(
+          'SELECT id,section,fragment,parent FROM chapters WHERE document=? ORDER BY ordinal', document);
+        const compatible = sameSpine(JSON.parse(plan.sections), next.sections) &&
+          chapters.length === next.chapters.length && chapters.every((chapter, i) => {
+            const target = next.chapters[i];
+            return chapter.id === target.id && chapter.section === target.section &&
+              chapter.fragment === target.fragment && chapter.parent === target.parent;
+          });
+        if (!compatible) {
+          // Opening Download can leave a plan even if nothing was ever selected.
+          // It can be rebuilt on the next visit only when nobody owns its IDs.
+          if (holds.length || (await tx.getAllAsync('SELECT 1 FROM clips WHERE document=? LIMIT 1', document)).length) {
+            throw new Error('The new Contents could not be matched to the saved Download chapters.');
+          }
+          for (const table of ['memberships', 'chapters', 'plans']) {
+            await tx.runAsync('DELETE FROM ' + table + ' WHERE document=?', document);
+          }
+        } else {
+          await tx.runAsync('UPDATE chapters SET recheck=1 WHERE document=? AND prepared=1 AND section IS NOT NULL', document);
+          await tx.runAsync("UPDATE chapters SET title=j.value->>'title' FROM json_each(?) j " +
+            "WHERE document=? AND chapters.id=j.value->>'id'", JSON.stringify(next.chapters), document);
+          // A paused or failed partial selection must not grant Resume all
+          // permission to synthesize replacements, even across a restart.
+          for (const grant of holds) {
+            await tx.runAsync('INSERT OR IGNORE INTO recheck_holds SELECT ?,?,value FROM json_each(?)',
+              document, grant.voice, JSON.stringify(grant.chapters));
+          }
+        }
+      }
+      publish();
     });
   }
   /** Metadata only; one entry per section that has any saved audio, including partial chapters. */

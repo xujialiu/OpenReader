@@ -31,13 +31,21 @@ export function createRechecks(deps: RecheckDeps) {
   let running = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let pending: RecheckSection[] | null = null;
+  let revision = 0;
   const failed = new Set<string>();
   const key = (s: RecheckSection) => JSON.stringify([s.document, s.section]);
   async function run() {
     if (stopped || running || !deps.allowed()) return;
     running = true;
     try {
-      pending ??= await deps.sections();
+      // A reading-copy replacement can invalidate a catalogue query while
+      // it is in flight. Do not publish the older list over that retry.
+      if (!pending) {
+        const requested = revision;
+        const sections = await deps.sections();
+        if (requested !== revision) return;
+        pending = sections;
+      }
       if (stopped || !deps.allowed()) return;
       const next = orderedRechecks(pending.filter((s) => !failed.has(key(s))), deps.order(), deps.current())[0];
       if (!next) return;
@@ -71,7 +79,7 @@ export function createRechecks(deps: RecheckDeps) {
   }
   return {
     wake,
-    retry() { failed.clear(); pending = null; wake(); },
+    retry() { revision++; failed.clear(); pending = null; wake(); },
     start() { stopped = false; wake(); },
     stop() { stopped = true; if (timer) clearTimeout(timer); timer = null; },
     pendingDocument: () => pending ? orderedRechecks(pending.filter((s) => !failed.has(key(s))), deps.order(), deps.current())[0]?.document ?? null : null,
