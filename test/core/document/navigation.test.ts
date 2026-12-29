@@ -259,3 +259,27 @@ it('continues to refuse entity declarations in navigation metadata', () => {
   const nav = '<!DOCTYPE html [<!ENTITY title "test">]><html/>';
   expect(() => readDocumentNavigation(bytesAsArchive(fixture(nav)))).toThrow('entity declaration');
 });
+
+it.each([
+  ['', 'sub//../a.xhtml', 1],
+  ['', 'sub//%2E./a.xhtml', 1],
+  ['', 'sub///../../a.xhtml', 1],
+  ['sub//', '../a.xhtml', 1],
+  ['', 'sub//a.xhtml', null],
+  ['', 'sub/../a.xhtml', 0],
+])('matches Contents for empty URL segments in base %j and link %j (#990)', (base, href, section) => {
+  const files = ['a.xhtml', 'sub/a.xhtml'];
+  const bytes = zip([
+    { name: 'META-INF/container.xml', data: utf8(container) },
+    { name: 'OPS/package.opf', data: utf8(`<package><manifest><item id="nav" href="nav.xhtml" properties="nav"/>
+      <item id="one" href="a.xhtml"/><item id="two" href="sub/a.xhtml"/>
+      </manifest><spine><itemref idref="one"/><itemref idref="two"/></spine></package>`) },
+    { name: 'OPS/nav.xhtml', data: utf8(`<html xmlns:epub="http://www.idpf.org/2007/ops"><head><base href="${base}"/></head>
+      <body><nav epub:type="toc"><ol><li><a href="${href}#start">Chapter</a></li></ol></nav></body></html>`) },
+  ]);
+  const { rows } = contentsOf([{ id: 'c', label: 'Chapter', href: `/${base}${href}#start` }], files);
+  expect(rows[0].target).toBe(section);
+  const plan = navigationPlan(readDocumentNavigation(bytesAsArchive(bytes)));
+  expect(plan.chapters.find(c => c.id === 'nav.0')).toMatchObject({ section, fragment: 'start' });
+  expect(plan.chapters.filter(c => c.id.startsWith('section-')).map(c => c.section)).toEqual([0, 1]);
+});

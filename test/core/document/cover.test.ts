@@ -51,6 +51,10 @@ describe('local EPUB covers', () => {
     expect(readDocumentCover(bytesAsArchive(pack('images/cover.png')))?.extension).toBe('png');
     expect(() => readDocumentCover(bytesAsArchive(pack('images%2Fcover.png')))).toThrow();
   });
+  it('resolves a parent step over an empty segment in a Cover URL (#990)', () => {
+    const bytes = epub('<package><manifest><item properties="cover-image" href="images//../cover.png" media-type="image/png"/></manifest></package>');
+    expect(readDocumentCover(bytesAsArchive(bytes))?.bytes).toEqual(new Uint8Array([137, 80, 78, 71]));
+  });
   it('returns no cover for documents without one', () => {
     expect(readDocumentCover(bytesAsArchive(epub('<package><manifest/></package>')))).toBeNull();
   });

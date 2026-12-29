@@ -39,14 +39,16 @@ export function resolveArchivePath(base: string, reference: string): string {
   // An escaped slash belongs to one URL component. No ZIP filename can contain it (#831).
   if (/%2f/i.test(encoded)) throw new Error('A document path contains an escaped separator.');
   const path = decodeURIComponent(encoded);
-  const parts: string[] = path.startsWith('/') ? [] : base.split('/').slice(0, -1);
-  for (const part of path.split('/')) {
-    if (!part || part === '.') continue;
+  const rooted = path.startsWith('/');
+  const parts: string[] = rooted ? [] : base.split('/').slice(0, -1);
+  // The parent step in sub//../a consumes the empty segment, leaving sub/a (#990).
+  for (const part of (rooted ? path.slice(1) : path).split('/')) {
+    if (part === '.') continue;
     if (part === '..') { if (!parts.length) throw new Error('A path in the document leaves its archive.'); parts.pop(); }
     else parts.push(part);
   }
   // Keep a directory base usable and distinct from a file of the same name.
-  if (parts.length && /(?:^|\/)\.{0,2}$/.test(path)) parts.push('');
+  if (parts.length && /(?:^|\/)\.{1,2}$/.test(path)) parts.push('');
   return parts.join('/');
 }
 
