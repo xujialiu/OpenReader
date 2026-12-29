@@ -33,7 +33,7 @@ const world = vi.hoisted(() => ({
   nextBuffer: 0,
   routeChange: null as null | ((event: { reason: string }) => void),
   prepareSection: vi.fn<(section: number) => void>(),
-  synthesize: vi.fn(async (_text: string) => ({ audio: 'pcm', samples: new Uint8Array(4800), sampleRate: 24000 })),
+  synthesize: vi.fn(async (_text: string, _options: { voice: string }) => ({ audio: 'pcm', samples: new Uint8Array(4800), sampleRate: 24000 })),
   onTextError: null as null | ((section: number, detail: string) => void),
   onBlocks: null as null | ((blocks: readonly unknown[], section: { index: number; href: string; spine: number }) => void),
   /** The audio thread finishing every queued buffer, front first. */
@@ -531,6 +531,43 @@ describe('the last spine item holds no text', () => {
     expect(book.status.note).toContain(ENDED);
     await book.close();
   });
+});
+
+it.each(['arrives', 'Pause', 'failure', 'Browse', 'new selection'])('a Voice chosen during Previous survives its resolution: %s (#1051)', async action => {
+  const book = await open(2);
+  const selected = vi.fn();
+  const sent = () => world.synthesize.mock.calls.filter(([, options]) => options.voice === 'replacement').map(([text]) => text);
+  try {
+    const here = blocks(1, ['Current. Following.']);
+    await book.report(here, 1);
+    await book.play();
+    await book.press(r => r.skip('previous-paragraph'));
+    expect(book.status).toMatchObject({ playing: true, buffering: true });
+    await book.press(r => r.chooseVoice('local', 'replacement', selected));
+    expect(book.reading.status.pendingVoice?.voice).toBe('replacement');
+    expect(sent()).toEqual([]);
+    if (action === 'arrives') await book.report([...blocks(0, ['Earlier. Adjacent.']), ...here], 0);
+    if (action === 'Browse') await book.press(r => r.goToSection(1));
+    if (action === 'new selection') await book.press(r => r.seekTo(0));
+    if (action === 'failure') await book.press(() => world.onTextError!(0, 'timeout'));
+    if (action === 'Pause') await book.pause();
+    if (action === 'Pause' || action === 'failure') {
+      expect(sent()).toEqual([]);
+      await book.play();
+    }
+    expect(selected).not.toHaveBeenCalled();
+    expect(book.status).toMatchObject({ playing: true, utterance: 0, buffering: false });
+    const node = world.nodes.at(-1)!;
+    await book.press(() => node.onBufferEnded!({ bufferId: node.queue.shift()!, isLastBufferInQueue: !node.queue.length }));
+    if (action === 'new selection') {
+      expect(selected).not.toHaveBeenCalled();
+      expect(sent()).toEqual([]);
+    } else {
+      expect(selected).toHaveBeenCalledOnce();
+      expect(sent()).toContain(action === 'arrives' ? 'Adjacent.' : 'Following.');
+    }
+    expect(book.reading.status.pendingVoice).toBeNull();
+  } finally { await book.close(); }
 });
 
 describe('a Voice change while a chosen section is still being prepared (#618)', () => {

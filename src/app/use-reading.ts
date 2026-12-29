@@ -743,6 +743,8 @@ export function useReading(
     engine.seek(at);
     if (completed) engine.load(loadedRef.current, at, { completed: true, quiet: true });
     if (resume) engine.play();
+    // A Voice chosen during the silence survives the seek back to its origin.
+    pendingChoice.current?.prepare();
   }, []);
 
   /**
@@ -1034,15 +1036,18 @@ export function useReading(
    * `resume()` in it, so a paused reading stays paused with its highlight moved,
    * which is what Zotero does and what ADR 0020 requires.
    */
-  const seekTo = useCallback((utterance: number, reveal = true) => {
+  const seekTo = useCallback((utterance: number, reveal = true, skipTarget?: SkipTarget) => {
     const list = loadedRef.current;
     // Nothing loaded is not a position to clamp into: `navigation.ts` throws on it
     // rather than fabricate one, and there is nothing here to seek either.
     if (list.length === 0) return;
     if (reveal) browsingLink.current = false;
+    // A Skip cancels the previous choice when it starts. A choice made
+    // during its wait is newer than the move its report completes (#1051).
+    const finishingSkip = skipTarget && pendingSkipRef.current?.target === skipTarget;
     pendingSkipRef.current = null;
     afterSilentRegion.current = null;
-    cancelVoiceChoice();
+    if (!finishingSkip) cancelVoiceChoice();
     // A word tapped, a skip, a contents row: the owner has pointed somewhere, so
     // the bookmark is done asking. The resume's own call clears the ref first, so
     // this is a no-op on that path.
@@ -1060,6 +1065,7 @@ export function useReading(
     // without having pressed Play, `atRef` holds it, and the engine that gets
     // built will be loaded there.
     engineRef.current?.seek(at);
+    if (finishingSkip) pendingChoice.current?.prepare();
   }, [placeOf, abandonResume, cancelVoiceChoice]);
 
   /**
@@ -1071,7 +1077,7 @@ export function useReading(
    * sentence, and a stored place landing, use `seekTo` alone.
    */
   const pointAt = useCallback(
-    (utterance: number, saveChoice = true) => {
+    (utterance: number, skipTarget?: SkipTarget) => {
       if (endedRef.current || loadedRef.current.length === 0) return;
       // Capture before seekTo gives up a pending resume or an engine publishes
       // a cue: a pending/playing request is not a paused choice (#367).
@@ -1082,7 +1088,8 @@ export function useReading(
       // pointed somewhere since, and the chapter reporting later must not take the
       // reading away from it.
       pendingSectionRef.current = null;
-      seekTo(utterance);
+      const saveChoice = !skipTarget || utterance !== (atRef.current ?? 0);
+      seekTo(utterance, true, skipTarget);
       if (!paused || !saveChoice || !settings.savePositionWhilePaused || atRef.current === null) return;
       const place = placeAt(atRef.current);
       // A kept remote place is already the Library's baseline. An explicit
@@ -1152,7 +1159,7 @@ export function useReading(
       }
       // Keep the existing seek behaviour, but an inert boundary Skip must not
       // save a cursor chosen before the option was enabled (#367).
-      pointAt(to, to !== from);
+      pointAt(to, target);
     },
     [pointAt, abandonResume, cancelVoiceChoice, sectionOf],
   );
