@@ -191,6 +191,25 @@ for (const build of BUILDS) describe(`the installed ${build} Reader startup (#21
     expect(rows[0]).toMatchObject({ target, label: chapters[0].title, fragment: chapters[0].fragment });
   });
 
+  it.each([
+    ['epub', 'toc'], ['epub', ' toc '], ['epub', 'toc frontmatter'], ['ops', 'frontmatter&#x9;toc'],
+  ])('recognizes toc in %s:type="%s" without matching a longer token (#1015)', async (prefix, type) => {
+    const pack = opf('<itemref idref="c1"/>').replace('version="2.0"', 'version="3.0"')
+      .replace('</manifest>', '<item id="nav" href="toc.xhtml" properties="nav" media-type="application/xhtml+xml"/></manifest>');
+    const nav = `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:${prefix}="http://www.idpf.org/2007/ops"><body>
+      <nav ${prefix}:type="other:toc"><ol><li><a href="ch1.xhtml">Other</a></li></ol></nav>
+      <nav ${prefix}:type="${type}"><ol><li><a href="ch1.xhtml#ok">Here</a></li></ol></nav></body></html>`;
+    const file = archive({
+      'META-INF/container.xml': CONTAINER, 'OEBPS/content.opf': pack, 'OEBPS/toc.xhtml': nav, 'OEBPS/ch1.xhtml': CHAPTER,
+    });
+    const { book, posted } = await open(build, file);
+    const toc = posted.find(event => event.type === 'onNavigationLoaded')!.toc!;
+    const { rows } = contentsOf(toc, Array.from(book.spine.spineItems, item => item.href));
+    const { chapters } = readDocumentNavigation(bytesAsArchive(Buffer.from(file, 'base64')));
+    expect(chapters.map(c => [c.title, c.section, c.fragment])).toEqual([['Here', 0, 'ok']]);
+    expect(rows.map(r => [r.label, r.target, r.fragment])).toEqual([['Here', 0, 'ok']]);
+  });
+
   it('loads padded manifest and navigation paths while keeping encoded spaces (#842)', async () => {
     const pack = opf('<itemref idref="c1"/>').replace('version="2.0"', 'version="3.0"')
       .replace('href="ch1.xhtml"', 'href=" Ch%201.xhtml "')
