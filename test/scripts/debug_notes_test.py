@@ -1,10 +1,15 @@
 """The kit's Debug Note scripts (#305) against a copied Debug Log written in the app's format.
 Never contacts a device."""
+from contextlib import redirect_stderr, redirect_stdout
+import importlib.util
+import io
+import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 NOTES = ROOT / 'test/manual-test/kit/debug-notes.py'
@@ -26,6 +31,77 @@ NEWER = '\n'.join([
 
 def run(*args):
     return subprocess.run([sys.executable, *map(str, args)], capture_output=True, text=True, timeout=20)
+
+
+class DebugLogCopy(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.out = Path(temp.name)
+        self.log = self.out / 'debug-log'
+        spec = importlib.util.spec_from_file_location('pull', NOTES.with_name('debug-log.py'))
+        self.pull = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.pull)
+        self.files = {'debug-log-000011.txt': OLDER, 'debug-log-000012.txt': NEWER, 'version.txt': 'fixture'}
+        self.failures = set()
+        self.short = None
+
+    def device(self, action, _, *args):
+        if action == 'info':
+            name = 'listing'
+            files = [{'name': key, 'size': len(text.encode())} for key, text in self.files.items()]
+            Path(args[args.index('-j') + 1]).write_text(json.dumps({'result': {'files': files}}))
+        else:
+            name = Path(args[args.index('--source') + 1]).name
+            target = Path(args[args.index('--destination') + 1])
+            if name == 'debug-log':
+                target.mkdir(exist_ok=True)
+                for key, text in self.files.items():
+                    (target / key).write_text(text)
+                    if name in self.failures:
+                        break  # A failed directory copy can leave a stamped file.
+            elif name not in self.failures:
+                text = self.files[name]
+                target.write_text(text[:100] if name == self.short else text)
+        return subprocess.CompletedProcess([], int(name in self.failures), '', '')
+
+    def copy(self, *failures):
+        self.failures = set(failures)
+        with patch.object(self.pull, 'devicectl', self.device), patch.object(sys, 'argv', ['pull', 'fixture', str(self.out)]):
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                return self.pull.main()
+
+    def test_failed_folder_and_listing_do_not_produce_a_span(self):
+        self.assertEqual(self.copy('debug-log', 'listing'), 2)
+        self.assertFalse((self.out / 'span.txt').exists())
+
+    def test_empty_listing_is_distinct_from_a_failed_transfer(self):
+        self.files.clear()
+        self.assertEqual(self.copy(), 1)
+        self.assertFalse((self.out / 'span.txt').exists())
+
+    def test_missing_listed_version_marker_invalidates_fallback(self):
+        self.assertEqual(self.copy('debug-log', 'version.txt'), 2)
+        self.assertFalse(self.log.exists())
+
+    def test_missing_file_invalidates_fallback(self):
+        self.assertEqual(self.copy('debug-log', 'debug-log-000012.txt'), 2)
+        self.assertFalse((self.out / 'span.txt').exists())
+
+    def test_successful_exit_with_a_short_file_invalidates_fallback(self):
+        self.short = 'debug-log-000012.txt'
+        self.assertEqual(self.copy('debug-log'), 2)
+        self.assertFalse((self.out / 'span.txt').exists())
+
+    def test_fallback_after_partial_transfer_includes_version_and_every_file(self):
+        self.assertEqual(self.copy('debug-log'), 0)
+        self.assertEqual({file.name: file.read_text() for file in self.log.iterdir()}, self.files)
+        self.assertIn('14:09:00.000', (self.out / 'span.txt').read_text())
+
+    def test_complete_folder_needs_no_listing_and_is_never_reused_as_a_new_copy(self):
+        self.assertEqual(self.copy('listing'), 0)
+        self.assertEqual(self.copy('debug-log', 'listing'), 2)
+        self.assertEqual((self.log / 'debug-log-000012.txt').read_text(), NEWER)
 
 
 class DebugNoteScripts(unittest.TestCase):
