@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState, type ComponentProps } from 'react';
+import { useLayoutEffect, useState, type ComponentProps } from 'react';
 import { View, type FlatList, type FlatListProps, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { Gesture } from 'react-native-gesture-handler';
 import type { Chapter } from '../offline/model';
@@ -42,6 +42,7 @@ class SweepController<T> {
   private rows: SelectableRows = { ids: [], values: [], selected: new Set() };
   private select: (next: Set<string>) => void = () => {};
   private flatList: Pick<FlatList<T>, 'scrollToOffset'> & Partial<Pick<FlatList<T>, 'getNativeScrollRef'>> | null = null;
+  private readonly attached = new WeakSet<object>();
   private readonly extents = new Map<string, Extent>();
   private scrolled = 0;
   private viewport = 0;
@@ -65,7 +66,16 @@ class SweepController<T> {
   private readonly Cell = recordingCell<T>(this.extents, () => this.touch());
 
   readonly list = {
-    ref: (list: Pick<FlatList<T>, 'scrollToOffset'> & Partial<Pick<FlatList<T>, 'getNativeScrollRef'>> | null) => { this.flatList = list; },
+    ref: (list: Pick<FlatList<T>, 'scrollToOffset'> & Partial<Pick<FlatList<T>, 'getNativeScrollRef'>> | null) => {
+      // Inline refs reconnect the same instance on a redraw. A keyed replacement
+      // starts at zero and may never send an initial scroll event (#1093).
+      if (list && !this.attached.has(list)) {
+        this.attached.add(list);
+        this.end();
+        this.scrolled = this.viewport = this.content = 0;
+      }
+      this.flatList = list;
+    },
     CellRendererComponent: this.Cell,
     scrollEventThrottle: 16,
     onScroll: (event: NativeSyntheticEvent<NativeScrollEvent>) => { this.scrolled = event.nativeEvent.contentOffset.y; },
@@ -187,7 +197,8 @@ class SweepController<T> {
  */
 function recordingCell<T>(extents: Map<string, Extent>, touched: () => void) {
   return function RecordingCell({ item: _item, onLayout, cellKey, index: _index, ...cell }: ComponentProps<NonNullable<FlatListProps<T>['CellRendererComponent']>>) {
-    useEffect(() => () => { extents.delete(cellKey); }, [cellKey]);
+    // Retire the old geometry before a replacement cell reports the same key.
+    useLayoutEffect(() => () => { extents.delete(cellKey); }, [cellKey]);
     return <View {...cell} onTouchStart={touched} onLayout={(event: LayoutChangeEvent) => {
       extents.set(cellKey, { top: event.nativeEvent.layout.y, height: event.nativeEvent.layout.height });
       onLayout?.(event);

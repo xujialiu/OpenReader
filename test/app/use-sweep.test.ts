@@ -118,6 +118,41 @@ it('ends an active sweep when disabled or when the row order changes', async () 
   expect(vi.getTimerCount()).toBe(0);
   await h.close();
 });
+it.each([true, false])('tracks the attached list across a ref change, replacement=%s (#1093)', async replacement => {
+  vi.useFakeTimers();
+  const h = await mount();
+  const first = { scrollToOffset: vi.fn() };
+  const next = replacement ? { scrollToOffset: vi.fn() } : first;
+  const { list } = h.sweep;
+  try {
+    list.ref(first);
+    h.measure();
+    list.onLayout(layout(0, 120));
+    list.onContentSizeChange(300, 240);
+    list.onScroll({ nativeEvent: { contentOffset: { y: 120 } } } as Parameters<typeof list.onScroll>[0]);
+    handlers.start({ y: 10 });
+    expect([...h.select.mock.lastCall![0]]).toEqual([ids[2]]);
+    h.select.mockClear();
+
+    // A late page measurement replaces the Download list. A normal update
+    // also detaches the inline ref, then attaches the same list again.
+    list.ref(null);
+    list.ref(next);
+    if (replacement) {
+      list.onLayout(layout(0, 120));
+      list.onContentSizeChange(300, 240);
+      h.measure();
+    }
+    vi.advanceTimersByTime(32);
+    handlers.update({ y: 110 });
+    expect.soft(next.scrollToOffset.mock.calls.length > 0).toBe(!replacement);
+    expect.soft(h.select.mock.calls.length > 0).toBe(!replacement);
+    handlers.end();
+    handlers.start({ y: 45 });
+    expect([...h.select.mock.lastCall![0]]).toEqual([ids[replacement ? 0 : 2]]);
+  } finally { await h.close(); }
+});
+
 it('starts edge scrolling above floating actions and releases its timer on unmount', async () => {
   vi.useFakeTimers();
   const h = await mount({ bottomInset: 80 });
