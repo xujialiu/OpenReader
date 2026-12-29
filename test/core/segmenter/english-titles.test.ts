@@ -15,6 +15,28 @@ describe('English personal titles after punctuation (#662)', () => {
     expect(sectionChapters(0, blocks, [], language).flatMap(c => c.texts)).toEqual(expected);
   });
 
+  it.each([
+    '‘Dr.\n   Smith arrived.',
+    'I knew—Mr.\r\nVale had arrived.',
+    'I knew—Dr.\u202fVale was right.',
+    'I knew—Mr. D’Arcy had arrived.',
+    "I knew—Dr. O'Neill was right.",
+    'I knew—Mr. A\u0301lvarez would come.',
+    '‘Dr. J. K. Bell arrived.',
+  ])('keeps the original spelling and spacing of %j (#662)', first => {
+    const text = first + ' We left.';
+    const blocks = [{ text }];
+    const reading = segmentNarration(blocks, 'en');
+    expect(reading.map(u => u.text)).toEqual([first, 'We left.']);
+    expect(reading[0].spans).toEqual([{ block: 0, start: 0, end: first.length, textOffset: 0 }]);
+    expect(sectionChapters(0, blocks, [], 'en').flatMap(c => c.texts)).toEqual([first, 'We left.']);
+  });
+
+  it.each(['\n\n', '\r\n \r\n', '\u2029'])('stops at a paragraph break %j (#662)', gap => {
+    const text = '‘Dr.' + gap + 'Smith arrived.';
+    expect(segmentNarration([{ text }], 'en').map(u => u.text)).toEqual(['‘Dr.', 'Smith arrived.']);
+  });
+
   it('maps repeated titles with different original whitespace to the right offsets', () => {
     const text = '‘Mr.  Vale walked. ‘Mr.\tVale walked. So did I.';
     const utterances = segmentNarration([{ text }], 'en');

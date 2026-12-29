@@ -93,7 +93,7 @@ export const splitWithSentencex: SplitSentences = (language, text) => {
     if (i) {
       const previous = pieces[i - 1];
       const following = text.slice(spans[i].start, spans[i].end);
-      if ((title(previous) && /^[ \t\u00a0]+\p{Lu}\p{Ll}/u.test(following)) ||
+      if ((title(previous) && nameAfterTitle(following)) ||
           (DECIMAL_POINT.test(previous) && /^\p{Nd}/u.test(following))) {
         result[result.length - 1] += following;
         continue;
@@ -113,6 +113,15 @@ function greekQuestions(text: string): string[] {
   const spans = locate(sample, pieces);
   if (!spans) return segment('el', text);
   return spans.map(({ end }, i) => text.slice(end - pieces[i].length, end));
+}
+
+// Keep one source line wrap inside the name, but never cross a blank
+// line. Include initials and names such as D’Arcy and A + acute + lvarez.
+function nameAfterTitle(following: string): boolean {
+  const name = following.trimStart();
+  const gap = following.slice(0, following.length - name.length);
+  return gap.length > 0 && /^[\t\p{Zs}]*(?:(?:\r\n?|\n)[\t\p{Zs}]*)?$/u.test(gap) &&
+    /^(?:\p{Lu}\.[\t\p{Zs}]+)*(?:\p{Lu}['’])?\p{Lu}\p{M}*\p{Ll}/u.test(name);
 }
 
 const DECIMAL_POINT = /\p{Nd}[.．﹒]$/u;

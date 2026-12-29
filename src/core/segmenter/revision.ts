@@ -20,5 +20,6 @@
  * 13: keep decimal points between Unicode digits inside the number (#797).
  * 14: resume the length guard after an oversized grapheme (#803).
  * 15: recognize both spellings of the Greek question mark (#994).
+ * 16: keep wrapped and initialed English names with their titles (#662).
  */
-export const SEGMENTATION = 15;
+export const SEGMENTATION = 16;
