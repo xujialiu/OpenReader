@@ -206,9 +206,11 @@ async function open(stored: boolean, deps: SyncDeps, page: readonly ReportedBloc
     seen.handle = useHeldReading();
     return null;
   }
+  let syncing!: ReturnType<typeof useSync>;
   function Shell() {
     const library = useLibrary();
-    const { sync } = useSync(SETTINGS, library, deps);
+    syncing = useSync(SETTINGS, library, deps);
+    const { sync } = syncing;
     seen.library = library;
     world.shell = { settings: SETTINGS, setSettings() {}, library, secretRevisions: {}, sync };
     return createElement(ReadingHost, null, createElement(Opener));
@@ -224,6 +226,7 @@ async function open(stored: boolean, deps: SyncDeps, page: readonly ReportedBloc
   await settle();
   return {
     settle,
+    syncing: () => syncing,
     /** What the Library holds for the Document. */
     holds: () => {
       const place = seen.library!.current(DOCUMENT)!.position;
@@ -278,6 +281,40 @@ async function afternoon(options: { stored: boolean; heard: readonly number[] })
   await m.down();
   return result;
 }
+
+it.each([
+  { stored: true, renderBetween: false },
+  { stored: false, renderBetween: false },
+  { stored: true, renderBetween: true },
+])('starts at the opening Sync adoption when Play is queued behind it $stored / $renderBetween (#1090)', async ({ stored, renderBetween }) => {
+  const sync = folder();
+  sync.state.text = serializePositionsFile([]);
+  sync.desktopReads(2);
+  sync.state.slow = true;
+  const m = await open(stored, sync.deps);
+  try {
+    expect(sync.state.held).toHaveLength(1);
+    await m.press('play');
+    expect(world.engines).toHaveLength(0);
+    if (renderBetween) {
+      sync.state.held.shift()!();
+      await m.settle();
+      expect(m.syncing().last).toMatchObject({ trigger: 'open', adopted: [DOCUMENT] });
+      expect(sync.state.held).toHaveLength(1);
+    }
+    sync.answer();
+    await m.settle();
+    expect(m.holds()).toBe(`${SENTENCES[2]} @${DESKTOP}`);
+    expect(m.syncing().last).toMatchObject({ trigger: 'play', adopted: [] });
+    expect(world.engines[0]?.calls).toEqual(['load:2', 'play']);
+
+    await m.hears(2);
+    await m.hears(3);
+    await m.press('pause');
+    expect(sync.says()).toBe(`${SENTENCES[3]} @${PHONE}`);
+    await act(async () => { expect(await m.syncing().sync.wait('play')).toMatchObject({ adopted: [] }); });
+  } finally { await m.down(); }
+});
 
 it.each(['pending', 'empty', 'same cursor'])('Play keeps the Sync adoption over an older %s Contents start (#892)', async start => {
   const sync = folder();

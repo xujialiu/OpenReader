@@ -235,11 +235,15 @@ it('gives Play its usual wait if the clock moved behind the last failure (#951)'
 });
 
 it.each([
-  { changes: [true], waits: true },
-  { changes: [false, true], waits: true },
-  { changes: [false], waits: false },
-  { changes: [], waits: false },
-])('decides whether Play waits after path updates $changes following a network failure (#945)', async ({ changes, waits }) => {
+  { changes: [true], waits: true, beforeFailure: false },
+  { changes: [true], waits: true, beforeFailure: true },
+  { changes: [false, true], waits: true, beforeFailure: true },
+  { changes: [false], waits: false, beforeFailure: true },
+  { changes: [false, true], waits: true, beforeFailure: false },
+  { changes: [false], waits: false, beforeFailure: false },
+  { changes: [], waits: false, beforeFailure: false },
+])('decides whether Play waits after path updates $changes around a network failure (early $beforeFailure, #945, #1074)', async ({ changes, waits, beforeFailure }) => {
+  const old = Promise.withResolvers<Response>();
   const reply = Promise.withResolvers<Response>();
   let pathChanged!: (connected: boolean) => void;
   let requests = 0;
@@ -249,7 +253,7 @@ it.each([
     client: ({ url, username }, password, signal) => createWebDAVClient({ url, username, password }, {
       signal,
       fetch: async () => {
-        if (++requests === 1) throw new Error('offline');
+        if (++requests === 1) return old.promise;
         return reply.promise;
       },
     }),
@@ -260,8 +264,15 @@ it.each([
   await act(async () => { tree = create(createElement(Probe)); });
   try {
     pathChanged(true);
-    await act(async () => { expect(await sync.wait('launch')).toMatchObject({ result: 'error' }); });
-    for (const connected of changes) pathChanged(connected);
+    let launching!: ReturnType<SyncHandle['wait']>;
+    await act(async () => { launching = sync.wait('launch'); });
+    expect(requests).toBe(1);
+    if (beforeFailure) for (const connected of changes) pathChanged(connected);
+    await act(async () => {
+      old.reject(new Error('offline'));
+      expect(await launching).toMatchObject({ result: 'error' });
+    });
+    if (!beforeFailure) for (const connected of changes) pathChanged(connected);
     const answered = vi.fn();
     await act(async () => { void sync.wait('play').then(answered); });
     expect(requests).toBe(2);

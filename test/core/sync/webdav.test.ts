@@ -229,6 +229,33 @@ describe('download', () => {
   });
 });
 
+describe('file redirects (#1079)', () => {
+  function redirected(body: string, name: string, type: string, code = 200) {
+    const reply = new Response(body, { status: code, headers: { 'Content-Type': type } });
+    return Object.defineProperties(reply, {
+      redirected: { value: true }, url: { value: 'https://dav.example.com/storage/' + name },
+    });
+  }
+
+  it('keeps complete file responses available for parsing and repair', async () => {
+    const html = '<html>Damaged file</html>';
+    const dav = client(vi.fn()
+      .mockResolvedValueOnce(new Response(html, { headers: { 'Content-Type': 'text/html' } }))
+      .mockResolvedValueOnce(redirected(html, 'f.json', 'text/html'))
+      .mockResolvedValueOnce(redirected('{}', 'alias', 'application/json'))
+      .mockResolvedValueOnce(redirected('{}', 'alias', 'text/html')));
+    for (const expected of [html, html, '{}', '{}']) await expect(dav.download('f.json')).resolves.toBe(expected);
+  });
+
+  it('accepts normal write acknowledgements, including an HTML Created response', async () => {
+    const dav = client(vi.fn()
+      .mockResolvedValueOnce(redirected('Created', 'alias', 'text/html', 201))
+      .mockResolvedValueOnce(redirected('OK', 'f.json', 'text/html'))
+      .mockResolvedValueOnce(redirected('{}', 'alias', 'application/json')));
+    for (let i = 0; i < 3; i++) await expect(dav.upload('f.json', '{}')).resolves.toBeUndefined();
+  });
+});
+
 describe('createWebDAVClient', () => {
   it('rejects a bad URL up front, before any request', () => {
     const fetchImpl = vi.fn();
