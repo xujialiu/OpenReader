@@ -561,6 +561,81 @@ it.each([true, false])('a check finishing after approval can revoke only that sa
   expect(saved()?.record.unlocked).toBe(!same);
 });
 
+it.each([
+  { order: 'before', active: false, expected: 'ended' },
+  { order: 'during', active: false, expected: 'ended' },
+  { order: 'during', active: true, expected: 'trial' },
+])('applies an exact refund to an approval $order a live-only check with Trial $expected (#965)', async ({
+  order, active, expected,
+}) => {
+  const grant = { productId: UNLOCK_PRODUCT, transactionId: 'current', source: SOURCE, purchaseDate: NOW, revoked: false };
+  const check = Promise.withResolvers<StoreSnapshot>();
+  let answer = Promise.resolve(EMPTY);
+  const { controller, event, saved } = setup({ snapshot: () => answer });
+  await controller.ready();
+  if (order === 'before') event(grant);
+  answer = check.promise;
+  const refresh = controller.refresh();
+  if (order === 'during') event(grant);
+  const locks: string[] = [];
+  controller.subscribe(() => {
+    if (controller.settled() && !controller.allowsSpeech()) locks.push(controller.access().kind);
+  });
+  check.resolve({
+    source: null, owned: [{ productId: TRIAL_PRODUCT, source: null, purchaseDate: active ? NOW : NOW - TRIAL_MS }],
+    revoked: [UNLOCK_PRODUCT], revokedTransactions: [{ ...grant, revoked: true }],
+  });
+  await refresh;
+  // A verified Unlock can release refresh() before the outstanding Trial read.
+  await new Promise(resolve => setImmediate(resolve));
+  expect(controller.access().kind).toBe(expected);
+  expect(controller.canStartSpeech()).toBe(active);
+  expect(locks).not.toContain('not-started');
+  expect(saved()?.record).toEqual(EMPTY_RECORD);
+  answer = Promise.resolve(EMPTY);
+  await controller.refresh();
+  expect(controller.canStartSpeech()).toBe(false);
+});
+
+it('keeps a Download authorized while reconciling a Trial refund and live-only Unlock (#965)', async () => {
+  const trial = { productId: TRIAL_PRODUCT, transactionId: 'trial', source: SOURCE, purchaseDate: NOW, revoked: false };
+  let answer: StoreSnapshot = { ...EMPTY, owned: [trial] };
+  const { controller, saved } = setup({ snapshot: async () => answer });
+  await controller.ready();
+  const locks: string[] = [];
+  controller.subscribe(() => {
+    if (controller.settled() && !controller.allowsSpeech()) locks.push(controller.access().kind);
+  });
+  answer = {
+    source: null, owned: [{ productId: UNLOCK_PRODUCT, source: null, purchaseDate: NOW }],
+    revoked: [TRIAL_PRODUCT], revokedTransactions: [{ ...trial, revoked: true }],
+  };
+  await controller.refresh();
+  expect(locks).toEqual([]);
+  expect(controller.access().kind).toBe('unlocked');
+  expect(saved()?.record).toEqual(EMPTY_RECORD);
+});
+
+it.each(['repurchase', 'other source'])('a live-only refund leaves a different approval intact (%s, #965)', async kind => {
+  const grant = { productId: UNLOCK_PRODUCT, transactionId: 'current', source: SOURCE, purchaseDate: NOW, revoked: false };
+  let answer = EMPTY;
+  const { controller, event, saved } = setup({ snapshot: async () => answer });
+  await controller.ready();
+  answer = {
+    source: null, owned: [{ productId: TRIAL_PRODUCT, source: null, purchaseDate: NOW - TRIAL_MS }],
+    revoked: [UNLOCK_PRODUCT], revokedTransactions: [{ ...grant, revoked: true,
+      transactionId: kind === 'repurchase' ? 'previous' : 'current',
+      source: kind === 'other source' ? FAKE_SOURCE : SOURCE,
+    }],
+  };
+  const refresh = controller.refresh();
+  event(grant);
+  await refresh;
+  await new Promise(resolve => setImmediate(resolve));
+  expect(controller.access().kind).toBe('unlocked');
+  expect(saved()?.record.unlocked).toBe(true);
+});
+
 it.each([UNLOCK_PRODUCT, TRIAL_PRODUCT])('a late %s approval cannot undo its completed refund check (#949)', async productId => {
   const transaction = { productId, purchaseDate: NOW, transactionId: 'original', source: SOURCE, revoked: false };
   let answer: StoreSnapshot = { ...EMPTY, revoked: [productId], revokedTransactions: [{ ...transaction, revoked: true }] };

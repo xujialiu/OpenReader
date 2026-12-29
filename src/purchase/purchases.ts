@@ -224,14 +224,32 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
         () => new Error('Purchase verification did not respond.'));
       if (stopped || turn !== revision) return;
       const nextSource = parseSource(answer.source);
+      const refunds = answer.revokedTransactions ?? [];
+      checkoutRefunds?.push(...refunds);
+      refunds.forEach(noteRefund);
+      // A live-only reply cannot supply a fallback, but its identified
+      // refund can still revoke an exact transaction we already hold (#965).
+      if (!nextSource && source) {
+        let remaining = record;
+        for (const refund of refunds) {
+          const current = livePurchases.get(refund.productId);
+          if (current?.transactionId && revokedBy(current, [refund], source)) {
+            remaining = applyTransaction(remaining, refund);
+            updatesDuringRead?.delete(refund.productId);
+          }
+        }
+        if (!sameRecord(remaining, record)) {
+          // The other live product may still allow a Download to continue.
+          beginChecking();
+          read = false;
+          keep(remaining, source);
+        }
+      }
       // A newer Unlock decision already identified the source. Only the
       // independent Trial from that same source can still add information.
       if (updatesDuringRead?.has(UNLOCK_PRODUCT) && !sameSource(source, nextSource)) return;
-      const refunds = answer.revokedTransactions ?? [];
-      checkoutRefunds?.push(...refunds);
       const owned = answer.owned.filter(item => PRODUCTS.some(id => id === item.productId)
         && Number.isFinite(item.purchaseDate) && !revokedBy(item, refunds, nextSource));
-      refunds.forEach(noteRefund);
       // Only a verified source resolves pending events. A failed or unscoped
       // check must leave them available for the next retry (#546).
       const earlier = nextSource
