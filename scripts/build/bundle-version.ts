@@ -36,8 +36,6 @@ function scanHermes(bundle: Buffer, literal: (value: string) => void): void {
     const bytes = length * (utf16 ? 2 : 1);
     if (offset + bytes > storageSize) throw invalid();
     const start = storage + offset;
-    // Candidates start with a digit (version) or the 'o' of openreader-variant.
-    if (length === 0 || ((bundle[start] < 48 || bundle[start] > 57) && bundle[start] !== 0x6f)) continue;
     literal(bundle.toString(utf16 ? 'utf16le' : 'latin1', start, start + bytes));
   }
 }
@@ -52,15 +50,18 @@ function scanJavascript(bundle: Buffer, literal: (value: string) => void): void 
   visit(source);
 }
 
-export function embeddedIdentity(bundle: Buffer) {
+export function embeddedIdentity(bundle: Buffer, tokens: readonly string[]) {
   const hermes = bundle.subarray(0, HERMES_MAGIC.length).equals(HERMES_MAGIC);
   const versions = new Set<string>();
   const markers = new Set<string>();
+  const requested = new Set(tokens);
+  const matches = new Set<string>();
   const scan = hermes ? scanHermes : scanJavascript;
   scan(bundle, value => {
+    if (requested.has(value)) matches.add(value);
     if (APP_VERSION_PATTERN.test(value)) versions.add(value);
     if (value.startsWith('openreader-variant:')) markers.add(value);
   });
   if (versions.size !== 1) throw new Error('The bundle must contain exactly one distinct APP_VERSION literal.');
-  return { version: [...versions][0], markers };
+  return { version: [...versions][0], markers, matches };
 }

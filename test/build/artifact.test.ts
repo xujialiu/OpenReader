@@ -6,6 +6,7 @@ import { inspectArtifact } from '../../scripts/build/artifact';
 const source = '1.0.2 (13)-beta13';
 const localOpf = 'book = ePub(file, { openAs: "opf" });';
 const legacyReader = "if (type === 'epub' || type === 'opf' || type === 'binary')";
+const store = ['OpenReaderStore', 'top.xujialiu.openreader.trial', 'top.xujialiu.openreader.unlock'];
 function evidence(variant: BuildVariant, readerTemplate = localOpf) {
   const identity = buildIdentity(source, variant);
   return {
@@ -13,7 +14,7 @@ function evidence(variant: BuildVariant, readerTemplate = localOpf) {
       CFBundleVersion: identity.buildNumber, OpenReaderBuildVariant: variant,
       ITSAppUsesNonExemptEncryption: false, UIDeviceFamily: [1, 2], UIRequiresFullScreen: false,
       NSMicrophoneUsageDescription: 'OpenReader does not record audio.', UIBackgroundModes: ['audio'] },
-    bundle: Buffer.from(`"${source}"; "openreader-variant:${variant}";\n${readerTemplate}\n// ${identity.purchases ? 'OpenReaderStore top.xujialiu.openreader.trial top.xujialiu.openreader.unlock' : ''}`),
+    bundle: Buffer.from(`"${source}"; "openreader-variant:${variant}";\n${readerTemplate}\n${identity.purchases ? JSON.stringify(store) : ''}`),
     nativeBinaryCount: 1,
     nativeStoreModules: identity.purchases ? ['OpenReader'] : [],
   };
@@ -63,6 +64,23 @@ describe('artifact identity and purchase footprint (#324)', () => {
     expect(() => inspectArtifact(source, variant, { ...clean, nativeStoreModules: ['OpenReader.debug.dylib'] })).toThrow(/Native purchase/);
     for (const token of ['OpenReaderStore', 'top.xujialiu.openreader.trial', 'top.xujialiu.openreader.unlock', 'purchase.json', 'purchase-debug.json', 'Restore Purchase', 'Start Free Trial']) {
       expect(() => inspectArtifact(source, variant, { ...clean, bundle: Buffer.concat([clean.bundle, Buffer.from(token)]) }), token).toThrow(/Purchase/);
+    }
+  });
+
+  it('rejects formal purchase evidence found only in a comment or longer strings (#993)', () => {
+    const formal = evidence('formal');
+    for (const invalid of ['// ' + store.join(' '), JSON.stringify(store.map(value => value + '-old'))]) {
+      const bundle = Buffer.from(formal.bundle.toString().replace(JSON.stringify(store), invalid));
+      expect(() => inspectArtifact(source, 'formal', { ...formal, bundle }), invalid).toThrow(/Purchase JavaScript/);
+    }
+  });
+
+  it.each(['free', 'debug'] as const)('rejects escaped purchase literals in %s (#993)', variant => {
+    const clean = evidence(variant);
+    for (const token of [...store, 'purchase.json', 'purchase-debug.json', 'Restore Purchase', 'Start Free Trial']) {
+      const escaped = '\\x' + token.charCodeAt(0).toString(16) + token.slice(1);
+      const bundle = Buffer.from(clean.bundle.toString() + '"' + escaped + '";');
+      expect(() => inspectArtifact(source, variant, { ...clean, bundle }), token).toThrow(/Purchase/);
     }
   });
 

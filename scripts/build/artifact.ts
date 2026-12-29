@@ -14,12 +14,13 @@ interface ArtifactEvidence {
 }
 
 const STORE_STRINGS = ['OpenReaderStore', 'top.xujialiu.openreader.trial', 'top.xujialiu.openreader.unlock'];
+const PURCHASE_UI = ['purchase.json', 'purchase-debug.json', 'Restore Purchase', 'Start Free Trial'];
 
 /** Production bytecode and its source map must agree on one purchase policy. */
 export function inspectBundle(versionLine: string, variant: BuildVariant, bundle: Buffer, sources?: readonly string[], root = process.cwd()) {
   const identity = buildIdentity(versionLine, variant);
   const require = (condition: boolean, message: string) => { if (!condition) throw new Error(message); };
-  const { version, markers } = embeddedIdentity(bundle);
+  const { version, markers, matches } = embeddedIdentity(bundle, [...STORE_STRINGS, ...PURCHASE_UI]);
   require(version === versionLine, `Embedded APP_VERSION '${version}' differs from '${versionLine}'.`);
   for (const role of ['formal', 'free', 'debug'] as const) {
     const marker = `openreader-variant:${role}`;
@@ -29,11 +30,14 @@ export function inspectBundle(versionLine: string, variant: BuildVariant, bundle
     require(valid, `Embedded JavaScript identity is not exclusively ${variant}.`);
   }
   for (const token of STORE_STRINGS) {
-    require(bundle.includes(token) === identity.purchases, `Purchase JavaScript '${token}' must be ${identity.purchases ? 'present' : 'absent'} in ${variant}.`);
+    // Raw substrings can come from stale identifiers or comments. Keep
+    // checking raw bytes for exclusions, alongside decoded string literals.
+    const valid = identity.purchases ? matches.has(token) : !matches.has(token) && !bundle.includes(token);
+    require(valid, `Purchase JavaScript '${token}' must be ${identity.purchases ? 'present' : 'absent'} in ${variant}.`);
   }
   if (!identity.purchases) {
-    for (const token of ['purchase.json', 'purchase-debug.json', 'Restore Purchase', 'Start Free Trial']) {
-      require(!bundle.includes(token), `Purchase UI/cache '${token}' leaked into ${variant}.`);
+    for (const token of PURCHASE_UI) {
+      require(!matches.has(token) && !bundle.includes(token), `Purchase UI/cache '${token}' leaked into ${variant}.`);
     }
   }
   const paidSources = (sources ?? []).filter(source => {

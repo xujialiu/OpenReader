@@ -136,3 +136,12 @@ it('reads the complete Hermes version literal when one Beta starts with the name
     expect(() => inspectBundle(stale, 'free', bundle)).toThrow(/APP_VERSION/);
   }
 });
+
+it('requires complete Hermes store and product identifiers in formal (#993)', () => {
+  const bundle = (unlock: string) => compileFixture(
+    `print("${APP_VERSION}", "openreader-variant:formal", "OpenReaderStore", "top.xujialiu.openreader.trial", "${unlock}");`,
+  );
+  const id = 'top.xujialiu.openreader.unlock';
+  expect(() => inspectBundle(APP_VERSION, 'formal', bundle(id + '-old'))).toThrow(/Purchase JavaScript/);
+  expect(inspectBundle(APP_VERSION, 'formal', bundle(id)).variant).toBe('formal');
+});
