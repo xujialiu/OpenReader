@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createLocator, readingPlaceAt, resolveReadingPosition, type Place } from '../../../src/core/document';
 import { createTextAnchor, matchAnchor } from '../../../src/core/document/anchor';
 import { segmentDocument } from '../../../src/app/segment';
-import { resolveResume } from '../../../src/renderer/cursor';
+import { canonicalCfi, resolveResume } from '../../../src/renderer/cursor';
 import type { ReportedBlock } from '../../../src/renderer/messages';
 
 const locator = createLocator('epub', 'epubcfi(/6/2!/4/2)');
@@ -154,10 +154,11 @@ describe('every occurrence can be the stored one (#283)', () => {
   });
 });
 
-it.each(['x]', 'x[1]', 'x]a', 'x^]a'])('resolves a peer locator at a repeated paragraph with element ID %s (#531)', id => {
+it.each(['x]', 'x[1]', 'x]a', 'x^]a', 'x[1]:title', 'x[1]!a', 'x[1],b', 'x[1]/ref', 'x[1]/2'])('resolves a peer locator at a repeated paragraph with element ID %s (#531)', id => {
   const blocks = ['epubcfi(/6/2[c0]!/4/2)', `epubcfi(/6/2[c0]!/4/4[${id}])`].map((cfi, index): ReportedBlock =>
     ({ cfi, text: 'A repeated word.', id: '0.' + index, role: 'paragraph', section: 's.xhtml', sectionIndex: 0 }));
   const saved = readingPlaceAt(createLocator('epub', 'epubcfi(/6/2!/4/4)'), blocks[1].text, 0, blocks[1].text.length);
+  expect.soft(canonicalCfi(blocks[1].cfi)).toBe('epubcfi(/6/2!/4/4)');
   expect(resolveResume(saved, segmentDocument(blocks, 'en'), blocks, { spine: 1, reported: new Set([0]) }))
     .toMatchObject({ outcome: 'resumed', utterance: 1, agreement: 'exact' });
 });
