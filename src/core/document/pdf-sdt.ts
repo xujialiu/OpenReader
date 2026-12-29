@@ -1,6 +1,7 @@
 import { continuesSentence, endsMidSentence } from '../segmenter/rejoin';
 import type { PdfLayout, PdfRange, PdfRun, PdfSource } from './pdf';
 import { expandPdfGlyphs } from './pdf-glyphs';
+import { documentSpellings, hyphenBreak } from './pdf-hyphens';
 import { isCitation, physicalParts, plain, type PhysicalPart } from './pdf-sdt-flow';
 import { displayRect, mappedText, type Box, type PdfStructuredText, type SdtNode, type TextPiece } from './pdf-sdt-geometry';
 import { pageAlignment, spokenFragment } from './pdf-sdt-ranges';
@@ -156,6 +157,7 @@ function alignParts(source: PdfSource, structure: PdfStructuredText, parts: Phys
 }
 
 function appendBlocks(layout: PdfLayout, chains: PhysicalPart[][], { fragments }: FragmentIndex) {
+  let spellings: Set<string> | undefined;
   for (const [item, chain] of chains.entries()) {
     let previous: Fragment | undefined;
     for (const part of chain) for (const f of fragments.get(part)!) {
@@ -169,17 +171,21 @@ function appendBlocks(layout: PdfLayout, chains: PhysicalPart[][], { fragments }
       if (previous) {
         const last = layout.blocks[current - 1];
         const linked = part !== previous.part;
-        const drop = linked && last.text.endsWith('-') && /^[a-z]/.test(f.text);
-        const gap = linked && !drop && !endsInSoftHyphen(previous.part.node) &&
-          /[\p{L}\p{N}]$/u.test(last.text) && /^[\p{L}\p{N}]/u.test(f.text) ? ' ' : '';
+        const soft = linked && endsInSoftHyphen(previous.part.node);
+        // A retained hard hyphen may belong to the word or to a suspended
+        // compound. Only collect spellings for documents with such a break.
+        const hyphen = linked && !soft && last.text.endsWith('-') && /^[a-z]/.test(f.text)
+          ? hyphenBreak(last.text, f.text, spellings ??= documentSpellings(layout.source)) : undefined;
+        const gap = hyphen === 'space' || (linked && !soft &&
+          /[\p{L}\p{N}]$/u.test(last.text) && /^[\p{L}\p{N}]/u.test(f.text)) ? ' ' : '';
         const automaticGap = /\s$/u.test(last.text) || /^\s/u.test(f.text) ? '' : ' ';
         // Preserve separate physical Blocks wherever the shared segmenter
         // reproduces SDT's join exactly. For a split word, initial capital,
         // or punctuation the explicit link has to win over its EPUB heuristic.
-        if (drop || automaticGap !== gap || role !== 'paragraph' || last.role !== 'paragraph' ||
+        if (hyphen || automaticGap !== gap || role !== 'paragraph' || last.role !== 'paragraph' ||
             !endsMidSentence(last.text) || !continuesSentence(f.text) || !/\p{L}/u.test(last.text)) {
           block = current - 1;
-          if (drop) {
+          if (hyphen === 'remove') {
             last.text = last.text.slice(0, -1);
             const runs = layout.runs[block], r = runs.at(-1);
             if (r && r.offset + (r.expandedLength ?? r.end - r.start) > last.text.length) {

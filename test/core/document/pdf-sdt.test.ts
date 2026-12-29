@@ -422,6 +422,26 @@ it('retains nested listitem boundaries and follows reciprocal full paths indepen
   expect(pdfHit(layout, 0, layout.source.pages[0].text.indexOf('New York'))).toEqual({ block: 0, offset: 17 });
 });
 
+it.each([
+  ['We offer two-', 'or three-day walks.', ' '],
+  ['The first forty-', 'seven birds flew.', ''],
+  ['They visited a well-', 'lit hut beside a well-lit tent.', ''],
+])('retains the compound hyphen in linked SDT parts beginning “%s” (#653)', (first, second, gap) => {
+  const source = { outline: [], pages: [sheet([[first, 10, 540, 250]]), sheet([[second, 10, 40, 250]])] };
+  const layout = project(source, [
+    node('paragraph', first, 0, 10, 540, 250, { nextPart: [1] }),
+    node('paragraph', second, 1, 10, 40, 250, { previousPart: [0] }),
+  ]);
+  const joined = first + gap + second;
+  expect(pdfNarration(layout.blocks, 'en').map(u => u.text)).toEqual([joined]);
+  expect(pdfPlan(layout, pdfRanges).chapters.map(c => c.texts)).toEqual([[joined], [joined]]);
+  expect(pdfHit(layout, 0, first.length - 1)).toEqual({ block: 0, offset: first.length - 1 });
+  expect(pdfHit(layout, 1, 0)).toEqual({ block: 0, offset: first.length + gap.length });
+  expect(pdfRanges(layout, 0, 0, joined.length)).toEqual([
+    { page: 0, start: 0, end: first.length }, { page: 1, start: 0, end: second.length },
+  ]);
+});
+
 it('preserves precise page membership even across a split word with an unmapped continuation', () => {
   const first = 'We saw sea-';
   const layout = project({ outline: [], pages: [sheet([[first, 10, 10, 100]]), sheet([])] }, [
