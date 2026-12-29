@@ -11,7 +11,7 @@ import { playPronunciation, watchAudioLoss } from '../translation/pronunciation-
 import type { LookupMode, LookupSettings } from '../translation/settings';
 import { consent, lookupRecipient } from './consent';
 
-import type { SavedHighlight, SelectionLocation } from '../core/document/saved-highlight';
+import type { Passage, SavedHighlight, SelectionLocation } from '../core/document/saved-highlight';
 
 export interface LookupSelection {
   directNote?: boolean;
@@ -199,13 +199,21 @@ export function useLookup(settings: LookupSettings, reading: {
   };
   const from = selection?.location?.cfi;
   const session = selection?.session;
-  const editHighlight = useCallback((id: number | null, cfi?: string) => {
+  const editHighlight = useCallback((id: number | null, passage?: Passage) => {
     if (activeSession.current !== session) return;
     cancelRequest();
-    const expandingTo = from && cfi !== from ? cfi : undefined;
+    const expandingTo = from && passage?.cfi !== from ? passage?.cfi : undefined;
     editingSession.current = session;
     setSelection((was) => was ? { ...was, highlight: { id, expandingTo } } : null);
-    if (from && expandingTo) reading.bridge.expandSelection(from, expandingTo);
+    if (from && expandingTo && passage) reading.bridge.expandSelection(from, expandingTo, () => {
+      // Without handles, the committed range still owns Copy, colour and Note.
+      const { section, cfi, text, rangeText, block, endBlock, offset } = passage;
+      setSelection(was => {
+        if (was?.session !== session || !was?.location || was.highlight?.expandingTo !== cfi || was.highlight.id !== id) return was;
+        return { ...was, text, adjusted: false, highlight: { id },
+          location: { ...was.location, section, cfi, text, rangeText, block, endBlock, offset, inside: id } };
+      });
+    });
   }, [from, session, reading.bridge, cancelRequest]);
   const retry = () => {
     // A queued press belongs to the failed request, even across a Service

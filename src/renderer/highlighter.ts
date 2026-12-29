@@ -111,7 +111,7 @@ import { DEFAULT_HIGHLIGHT_COLOURS, type HighlightColours, readHighlightColours,
 import { PARAGRAPH_SPACING_SOURCE, REMOVE_BOOK_INDENTS_CSS } from './book-indents';
 import { DEFAULT_MARGIN, type MarginSetting, marginCssValue } from './margins';
 import type { HighlightMessage } from './messages';
-import { BLOCKS_MESSAGE, DOCUMENT_LINK_MESSAGE, DOCUMENT_MESSAGE, DOUBLE_TAP_MS, EXTERNAL_DOCUMENT_LINK, FOLLOWING_STATE_MESSAGE, PROBLEM_MESSAGE, RENDERER_MESSAGE, SELECTION_MESSAGE, TAP_MESSAGE } from './messages';
+import { BLOCKS_MESSAGE, DOCUMENT_LINK_MESSAGE, DOCUMENT_MESSAGE, DOUBLE_TAP_MS, EXPANSION_FAILED_MESSAGE, EXTERNAL_DOCUMENT_LINK, FOLLOWING_STATE_MESSAGE, PROBLEM_MESSAGE, RENDERER_MESSAGE, SELECTION_MESSAGE, TAP_MESSAGE } from './messages';
 import { RENDERER_LOG_SOURCE } from './renderer-log';
 
 export { MARGINS, type Margin, stepMargins } from './margins';
@@ -601,6 +601,7 @@ export function highlighterSource(
     'var DOCUMENT = ' + JSON.stringify(DOCUMENT_MESSAGE) + ';\n' +
     'var DOCUMENT_LINK = ' + JSON.stringify(DOCUMENT_LINK_MESSAGE) + ';\n' +
     'var TAP = ' + JSON.stringify(TAP_MESSAGE) + ';\n' +
+    'var EXPANSION_FAILED = ' + JSON.stringify(EXPANSION_FAILED_MESSAGE) + ';\n' +
     'var SELECTION = ' + JSON.stringify(SELECTION_MESSAGE) + ';\n' +
     'var FOLLOWING = ' + JSON.stringify(FOLLOWING_STATE_MESSAGE) + ';\n' +
     'var PROBLEM = ' + JSON.stringify(PROBLEM_MESSAGE) + ';\n' +
@@ -1354,10 +1355,13 @@ ${constants}
       report('could not restore the lookup selection: ' + error);
     }
   }
-  function expandLookupSelection(from, to) {
-    if (!lookupHeld || !lookupSelection || lookupSelection.cfi !== from) return;
-    var contents = rendition.getContents().find(function (item) { return item.document === selectionDoc; });
+  function expandLookupSelection(from, to, request) {
+    if (!lookupHeld || !lookupSelection || lookupSelection.cfi !== from) {
+      post({ type: EXPANSION_FAILED, request: request });
+      return;
+    }
     try {
+      var contents = rendition.getContents().find(function (item) { return item.document === selectionDoc; });
       if (!contents) throw new Error('the selected chapter is no longer visible');
       var range = selectionRange(contents, to);
       var selection = selectionDoc.getSelection();
@@ -1372,11 +1376,13 @@ ${constants}
       var multiple = multipleLookupWords(text);
       rememberLookupSelection(selectionDoc, text, multiple, true);
       postSelection(text, multiple, false);
-    } catch (error) {
-      report('could not select the saved passage: ' + error);
-      // An expired range must not leave a swatch acting on some other mark.
+    } catch {
+      // The chapter can be gone. Retire these handles without announcing
+      // the word again as a fresh lookup or another automatic expansion.
+      clearTimeout(selectionTimer);
+      selectionPending = false;
       selectionSession++;
-      finishSelection();
+      post({ type: EXPANSION_FAILED, request: request });
     }
   }
   function selectionChanged(event) {
@@ -4631,7 +4637,7 @@ ${EPUB_GUARDS_SOURCE}
         if (message.enabled && message.generation > lookupGeneration) closeLookup(false);
         lookupGeneration = message.generation;
       }
-      if (message.expand && lookupEnabled) expandLookupSelection(message.expand.from, message.expand.to);
+      if (message.expand && lookupEnabled) expandLookupSelection(message.expand.from, message.expand.to, message.expand.request);
       /* UIKit's selection handles can consume the DOM touchend. The enclosing
          native reader observes the release even when the iframe does not. */
       if (message.selectionReleased) releaseSelection();

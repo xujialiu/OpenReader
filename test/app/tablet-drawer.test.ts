@@ -425,7 +425,7 @@ it.each([
   if (tappedMark === 'note') {
     expect(view().root.findByProps({ accessibilityLabel: 'Note text' }).props.defaultValue).toBe('First\n\nSecond');
   } else {
-    expect(bridge.expandSelection).toHaveBeenCalledWith(painted.cfi, whole.cfi);
+    expect(bridge.expandSelection).toHaveBeenCalledWith(painted.cfi, whole.cfi, expect.any(Function));
     await act(async () => deliver({ type: SELECTION_MESSAGE, session: 1, text: whole.text, multipleWords: true,
       selecting: false, location: { ...whole, inside: right, top: 0, bottom: 20 } }));
     expect(view().root.findByProps({ accessibilityLabel: 'Add note' }).props.disabled).toBe(false);

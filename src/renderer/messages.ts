@@ -314,6 +314,7 @@ export type WebViewMessage =
   | TextErrorMessage
   | TapMessage
   | { type: typeof ILLUSTRATION_MESSAGE; src: string; background: string }
+  | { type: typeof EXPANSION_FAILED_MESSAGE; request: number }
   | SelectionMessage
   | RendererMessage
   | ProbeMessage;
@@ -714,6 +715,7 @@ export type HighlightMessage =
   | HighlightColoursMessage;
 
 
+export const EXPANSION_FAILED_MESSAGE = 'openreader:expansion-failed';
 export const SELECTION_MESSAGE = 'openreader:selection';
 /** A native selection, never a Reading Position. Selecting invalidates an in-flight result. */
 export interface SelectionMessage {
@@ -733,7 +735,7 @@ export interface LookupControlMessage {
   kind: 'lookup';
   /** Set on close and when enabling the page, independent of selection handles. */
   generation?: number;
-  expand?: { from: string; to: string };
+  expand?: { from: string; to: string; request: number };
   enabled?: boolean;
   close?: boolean;
   resumeFollow?: boolean;
@@ -800,6 +802,8 @@ export function readWebViewMessage(event: unknown): WebViewMessage | null {
         typeof touch.time === 'number' && Number.isFinite(touch.time) && touch.time >= 0)) return null;
       return typeof event.block === 'string' && isIndex(event.offset) ? (event as unknown as TapMessage) : null;
     }
+    case EXPANSION_FAILED_MESSAGE:
+      return isIndex(event.request) ? { type: EXPANSION_FAILED_MESSAGE, request: event.request } : null;
     case SELECTION_MESSAGE: {
       if (event.generation !== undefined && !isIndex(event.generation)) return null;
       if (event.session !== undefined && !isIndex(event.session)) return null;
