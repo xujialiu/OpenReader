@@ -286,6 +286,16 @@ export function createFolderStore(io: { read(): string | null; write(text: strin
     io.write(JSON.stringify(tree));
     publish(tree);
   };
+  const registerWithTree = (tree: FolderTree, register: () => void) => {
+    const before = snapshot.tree;
+    io.write(JSON.stringify(tree));
+    try { register(); }
+    catch (problem) {
+      io.write(JSON.stringify(before));
+      throw problem;
+    }
+    publish(tree);
+  };
   return {
     getSnapshot: () => snapshot,
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
@@ -334,15 +344,27 @@ export function createFolderStore(io: { read(): string | null; write(text: strin
       return { tree, parent, commit(document: string, register: () => void) {
         writable();
         if (snapshot !== before) throw new Error('The folder changed during import. Try again.');
-        const next = placeDocument(tree, document, parent);
-        io.write(JSON.stringify(next));
-        try { register(); }
-        catch (problem) {
-          io.write(JSON.stringify(before.tree));
-          throw problem;
-        }
-        publish(next);
+        registerWithTree(placeDocument(tree, document, parent), register);
       } };
+    },
+    /** Copy the winning locations before changing catalogue keys (#1061).
+     * Old memberships are harmless until reassigned, as after a Delete.
+     * Keeping them here also protects a launch interrupted before register. */
+    migrateDocuments(changes: readonly { from: string; to: string }[], register: () => void) {
+      if (!changes.length) return register();
+      writable();
+      const tree = currentTree();
+      const documents = { ...tree.documents };
+      let changed = false;
+      for (const { from, to } of changes) {
+        const parent = tree.documents[from];
+        if (parent === documents[to]) continue;
+        if (parent === undefined) delete documents[to];
+        else documents[to] = parent;
+        changed = true;
+      }
+      if (!changed) return register();
+      registerWithTree({ ...tree, documents }, register);
     },
     moveEntries(targets: readonly LibraryTarget[], documents: readonly string[], parent: FolderId | null, titles?: Readonly<Record<string, string>>, scope: SelectionScope = 'folder') {
       writable();

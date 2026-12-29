@@ -25,7 +25,7 @@ import { useLibrary, type Library } from '../../src/app/use-library';
 
 const disk = vi.hoisted(() => ({
   files: new Map<string, string>(), directories: new Set<string>(),
-  nextFolder: 0, inspectPdf: vi.fn(), pick: vi.fn(), initialURL: vi.fn(), listen: vi.fn(), inaccessible: '',
+  folders: null as string | null, failNames: false, nextFolder: 0, inspectPdf: vi.fn(), pick: vi.fn(), initialURL: vi.fn(), listen: vi.fn(), inaccessible: '',
   refusedSource: '', refusedCleanup: '', failure: null as 'copy' | 'replace' | null, nativeAvailable: true, identify: vi.fn(), alert: vi.fn(), failFolders: false, failLibrary: false,
 }));
 vi.mock('react-native', () => ({
@@ -95,7 +95,9 @@ vi.mock('../../modules/open-reader-offline', () => ({
   get offlineNative() {
     return disk.nativeAvailable ? {
       writeJson: (uri: string, text: string) => {
-        if (disk.failLibrary) throw new Error('Library write refused');
+        if (uri.endsWith('/display-names.json')) {
+          if (disk.failNames) throw new Error('Name write refused');
+        } else if (disk.failLibrary) throw new Error('Library write refused');
         disk.files.set(uri, text);
       },
       replaceFile: (source: string, destination: string) => {
@@ -120,9 +122,11 @@ vi.mock('../../src/app/document', async () => ({
   ...(await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document')),
   identifyFile: disk.identify,
 }));
-vi.mock('../../src/app/display-names', () => ({ displayNames: () => ({}), forgetDisplayName() {}, saveDisplayName() {} }));
 vi.mock('../../src/app/folder-storage', () => ({ openFolderStore: () => createFolderStore({
-  read: () => null, write: () => { if (disk.failFolders) throw new Error('Folder write refused'); }, id: () => 'folder-' + disk.nextFolder++,
+  read: () => disk.folders, write: text => {
+    if (disk.failFolders) throw new Error('Folder write refused');
+    disk.folders = text;
+  }, id: () => 'folder-' + disk.nextFolder++,
 }) }));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -149,7 +153,7 @@ beforeEach(() => {
   disk.inaccessible = '';
   disk.listen.mockReset();
   disk.refusedSource = ''; disk.refusedCleanup = '';
-  disk.alert.mockReset(); disk.failFolders = false; disk.failLibrary = false;
+  disk.alert.mockReset(); disk.folders = null; disk.failNames = false; disk.failFolders = false; disk.failLibrary = false;
   disk.files.clear(); disk.directories.clear(); disk.failure = null; disk.nativeAvailable = true;
   disk.files.set('file:///documents/this-device', 'iPhone-test0001');
   disk.files.set('file:///documents/library-id-rule', DOCUMENT_ID_RULE);
@@ -810,6 +814,64 @@ it.each(['hidden', 'read refused', 'hidden with peer'])('retries migration after
   expect(disk.files.get(rule)).toBe(DOCUMENT_ID_RULE);
   expectNoStaging();
 });
+
+it.each(['ordinary', 'stale target', 'root', 'merge', 'Folder refusal', 'name refusal', 'catalogue refusal'])(
+  'keeps the winning Folder and explicit name on migration and relaunch, %s (#1061)', async mode => {
+    const rule = 'file:///documents/library-id-rule';
+    disk.files.delete(rule);
+    const legacy = documentFile(entry.id, 'epub');
+    legacy.writeSync(zip([{ name: 'chapter.xhtml', data: utf8(sentence) }]));
+    const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
+    const { identity } = await identifyFile(legacy);
+    const target = documentFile(identity.id, 'epub');
+    if (mode === 'merge') {
+      legacy.copySync(target);
+      disk.files.set('file:///documents/library.json', serializeLibrary([
+        entry, { ...entry, id: identity.id, position: null, title: 'Other', stamp: { at: 0, device: 'phone' } },
+      ]));
+    }
+    disk.inaccessible = legacy.uri;
+    const first = await mount();
+    let folder: string | null = null;
+    await act(async () => {
+      const store = first.library.folders;
+      const parent = store.create('Books', null);
+      if (mode !== 'root') {
+        folder = store.create('Reading', parent);
+        store.place(entry.id, folder);
+      }
+      if (mode !== 'ordinary') store.place(identity.id, parent);
+    });
+    // A rename can reach the independent display-name record before a
+    // refused catalogue write. A deleted entry may still name the target.
+    const names: Record<string, string> = { [entry.id]: 'My book' };
+    if (mode !== 'ordinary') names[identity.id] = 'Old title';
+    disk.files.set('file:///documents/display-names.json', JSON.stringify({ version: 1, names }));
+    disk.inaccessible = '';
+    if (mode.endsWith('refusal')) {
+      const before = disk.folders;
+      disk.failNames = mode === 'name refusal';
+      disk.failFolders = mode === 'Folder refusal';
+      disk.failLibrary = mode === 'catalogue refusal';
+      const refused = await mount();
+      expect(refused.library.current(entry.id)?.title).toBe('My book');
+      expect(legacy.exists).toBe(true);
+      expect(target.exists).toBe(false);
+      expect(disk.folders).toBe(before);
+      expect(JSON.parse(disk.files.get('file:///documents/display-names.json')!).names).toEqual(names);
+      expect(disk.files.has(rule)).toBe(false);
+      expect(refused.library.note).toContain(disk.failLibrary ? 'Library write refused' : disk.failNames ? 'Name write refused' : 'Folder write refused');
+      disk.failNames = disk.failLibrary = disk.failFolders = false;
+    }
+    for (let launch = 0; launch < 2; launch++) {
+      const app = await mount();
+      expect(app.library.folderSnapshot.tree.documents[identity.id] ?? null).toBe(folder);
+      expect(app.library.entries).toEqual([{ ...entry, ...identity, title: 'My book' }]);
+      expect(readLibrary().entries).toEqual(app.library.entries);
+      expect(disk.files.get(rule)).toBe(DOCUMENT_ID_RULE);
+    }
+    expectNoStaging();
+  });
 
 it.each(['no position', 'an older position'])('keeps the latest Reading Position across migration and relaunch when the newer entry has %s (#971)', async held => {
   const rule = 'file:///documents/library-id-rule';

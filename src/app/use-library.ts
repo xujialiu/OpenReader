@@ -219,9 +219,27 @@ export function useLibrary(): Library {
        * It reads nothing on any launch after the first: `library-id-rule` records
        * which rule the files are named under, and a match returns at once.
        */
-      const migration = migrateDocumentIds(loaded);
       const names = displayNames();
-      entriesRef.current = migration.entries.map((entry) => names[entry.id] ? { ...entry, title: names[entry.id] } : entry).sort(byNewestFirst);
+      const entries = loaded.entries.map(entry => names[entry.id] ? { ...entry, title: names[entry.id] } : entry);
+      const migration = migrateDocumentIds({ ...loaded, entries }, (renames, save) => {
+        const winners = renames.filter(rename => !rename.superseded);
+        folders.migrateDocuments(winners, () => {
+          // The catalogue now carries the winning display name. A previous
+          // name for its destination must not override it on relaunch (#1061).
+          const cleared: DocumentId[] = [];
+          try {
+            for (const { to } of winners) if (names[to] !== undefined) {
+              forgetDisplayName(to);
+              cleared.push(to);
+            }
+            save();
+          } catch (error) {
+            for (const id of cleared) saveDisplayName(id, names[id]);
+            throw error;
+          }
+        });
+      });
+      entriesRef.current = [...migration.entries].sort(byNewestFirst);
       // Keep the write guard frozen until these entries are the ones a mutation will use.
       loadedRef.current = loaded;
       setEntries(entriesRef.current);
@@ -234,7 +252,7 @@ export function useLibrary(): Library {
       readyRef.current = true;
       setLoading(false);
     }
-  }, []);
+  }, [folders]);
 
   /** Change the entries and write the file, in that order and never one without the other. */
   const commit = useCallback((change: (was: readonly LibraryEntry[]) => readonly LibraryEntry[], durable = false) => {

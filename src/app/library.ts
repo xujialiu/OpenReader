@@ -76,7 +76,7 @@ import {
 } from '../core/document';
 
 import { importIdsOf } from '../core/document/identity';
-import { migrationSentence, planIdMigration } from './document-ids';
+import { migrationSentence, planIdMigration, type IdRename } from './document-ids';
 import { assertLibraryWritable } from './library-protection';
 import { listedInParent, readLocalRecord } from './local-record';
 import { restorePdfPercentages } from './pdf-progress-cache';
@@ -440,7 +440,10 @@ export interface IdMigration {
  * nothing, which is the worst outcome available here; and the rule file is left
  * unwritten, so an updated build finds the work still to do.
  */
-export function migrateDocumentIds(loaded: LoadedLibrary): IdMigration {
+export function migrateDocumentIds(
+  loaded: LoadedLibrary,
+  commit: (renames: readonly IdRename[], save: () => void) => void = (_renames, save) => save(),
+): IdMigration {
   const unchanged: IdMigration = { entries: loaded.entries, note: null };
   const rule = new File(Paths.document, ID_RULE_FILE);
   let recorded: string | null = null;
@@ -469,7 +472,7 @@ export function migrateDocumentIds(loaded: LoadedLibrary): IdMigration {
         keepDocument(rename.to, rename.format, documentFile(rename.from, rename.format), { move: false });
       }
     }
-    if (plan.entries !== loaded.entries) writeLibrary(plan.entries, loaded);
+    if (plan.entries !== loaded.entries) commit(plan.renames, () => writeLibrary(plan.entries, loaded));
   } catch (problem) {
     let note = `The book files could not be updated: ${describe(problem)}. OpenReader will try again at the next launch.`;
     for (const file of newFiles) {
