@@ -138,6 +138,14 @@ describe('OpenRouter speech', () => {
       timestamps: [{ charStart: 0, charEnd: 4, start: 0, end: 0.1 }] });
   });
 
+  it('requires a complete rate for unexpected PCM and falls back to the HeyGen rate on its PCM route (#941)', async () => {
+    const id = 'heygen/heygen-voice-1';
+    const { provider } = fixture([model(), model(id, ['sarah'], ['pcm'])], () =>
+      new Response(Uint8Array.of(0, 1), { headers: { 'Content-Type': 'audio/pcm;rate=44.1kHz' } }));
+    await expect(provider().synthesize('Read', options())).rejects.toMatchObject({ kind: 'decode-failed' });
+    await expect(provider().synthesize('Read', options(id))).resolves.toMatchObject({ audio: 'pcm', sampleRate: 44_100 });
+  });
+
   it('accepts raw audio in place of timing JSON, honours signatures and keeps an undeclared MP3 encoded', async () => {
     const { provider, posts } = fixture([model(MODEL, ['sarah'], ['mp3'], true)], () =>
       new Response(new Uint8Array([1, 2, 3]), { headers: { 'Content-Type': 'application/octet-stream' } }));

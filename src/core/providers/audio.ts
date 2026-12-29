@@ -62,9 +62,9 @@ const PCM_TYPES = new Set(['audio/pcm', 'audio/x-pcm', 'audio/raw']);
 
 /** Sample frames per second, independent of the channel count. */
 export function declaredRate(contentType: string | null | undefined): number | null {
-  const rate = /;\s*rate\s*=\s*"?(\d+)/i.exec(contentType ?? '');
-  const hz = rate ? Number(rate[1]) : NaN;
-  return Number.isFinite(hz) && hz > 0 ? hz : null;
+  const rate = /;\s*rate\s*=\s*("?)(\d+)(?:\.0+)?\1\s*(?:;|$)/i.exec(contentType ?? '');
+  const hz = rate ? Number(rate[2]) : NaN;
+  return Number.isSafeInteger(hz) && hz > 0 ? hz : null;
 }
 
 const ascii = (bytes: Uint8Array, at: number, text: string): boolean => {
