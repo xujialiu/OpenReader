@@ -325,6 +325,67 @@ it.each(['complete', 'pending', 'write refused'])('keeps a verified repack witho
   expectNoStaging();
 });
 
+it.each(['missing', 'truncated', 'misplaced', 'placement refused'])(
+  'restores a verified repack after relaunch with its previous archive %s (#1111)', async fault => {
+    const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
+    disk.identify.mockImplementation(identifyFile);
+    const incoming = new File(source);
+    disk.files.set('file:///documents/library.json', serializeLibrary([]));
+    const chapter = { name: 'EPUB/ch1.xhtml', data: utf8(sentence + fault) };
+    incoming.writeSync(zip([{ name: 'EPUB/', data: new Uint8Array() }, chapter]));
+    const { identity } = await identifyFile(incoming);
+    const first = await mount();
+    let folder!: string;
+    await act(async () => {
+      folder = first.library.folders.create('Books', null);
+      await first.library.add(incoming, { move: false, folder });
+      first.library.rename(identity.id, 'Saved title');
+      first.library.reached(identity.id, entry.position!);
+    });
+    const row = first.library.current(identity.id)!;
+    const mark = saveHighlight(row.id, {
+      section: 0, cfi: 'epubcfi(/6/2!/4/4,/1:0,/1:4)', text: 'Keep', block: 0, offset: 0, endBlock: 0,
+    }, 'Chapter', '1');
+    const saved = saveHighlightNote(row.id, mark, 'My Note', 12);
+    const kept = documentFile(row.id, 'epub');
+    kept.delete();
+    incoming.writeSync(zip([chapter]));
+    await act(async () => {
+      if (fault === 'placement refused') {
+        disk.failure = 'replace';
+        await expect(first.library.add(incoming, { move: false })).rejects.toThrow('Replacement refused');
+        disk.failure = null;
+      } else {
+        expect(await first.library.add(incoming, { move: false })).toEqual({ duplicate: true, entry: row });
+        if (fault === 'missing') kept.delete();
+        if (fault === 'truncated') kept.writeSync('short');
+        if (fault === 'misplaced') kept.writeSync(zip([{ ...chapter, data: utf8('Other.') }]));
+      }
+    });
+    disk.files.delete('file:///documents/library-id-rule');
+    const retry = await mount();
+    await act(async () => {
+      const result = await retry.library.add(incoming, { move: false });
+      expect(result).toEqual({ duplicate: true, entry: row });
+      expect(readHighlights(result!.entry.id)).toEqual([saved]);
+    });
+    expect(disk.files.get(kept.uri)).toBe(disk.files.get(source));
+    const [item] = first.library.positionsItems();
+    const remote = { ...item, stamp: { at: item.stamp.at + 1, device: 'tablet' }, locator: 'epubcfi(/6/2!/4/6)' };
+    const transport = createPositionsTransport({
+      enabled: () => true, client: async () => ({ download: async () => serializePositionsFile([remote]), upload: vi.fn() }),
+      local: retry.library.positionsItems, adopt: retry.library.adopt, now: () => 100, report: vi.fn(),
+    });
+    await act(async () => { expect(await transport.flush('open')).toMatchObject({ result: 'ok', adopted: [row.id] }); });
+    const reopened = await mount();
+    expect(reopened.library.folderSnapshot.tree.documents[row.id]).toBe(folder);
+    expect(reopened.library.current(row.id)?.title).toBe(row.title);
+    expect(reopened.library.positionsItems()).toEqual([remote]);
+    expect(reopened.library.entries).toHaveLength(1);
+    expect(disk.files.get('file:///documents/library-id-rule')).toBe(DOCUMENT_ID_RULE);
+    expectNoStaging();
+  });
+
 it.each(['saved', 'read refused'])('does not orphan a Note during migration of a misplaced archive, %s (#1066)', async mode => {
   const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
   disk.identify.mockImplementation(identifyFile);
@@ -706,7 +767,7 @@ describe('files after import cancellation or refusal (#265, #309)', () => {
     disk.failLibrary = true;
     if (fault !== 'visible') disk.inaccessible = target.uri;
     const listing = vi.spyOn(File.prototype, 'parentDirectory', 'get');
-    if (fault === 'listing refused') listing.mockImplementationOnce(() => { throw new Error('Listing refused'); });
+    if (fault === 'listing refused') listing.mockImplementation(() => { throw new Error('Listing refused'); });
     try {
       await act(async () => {
         await expect(app.library.add(new File(source), { move: false })).rejects.toThrow(

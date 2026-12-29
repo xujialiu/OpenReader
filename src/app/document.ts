@@ -36,7 +36,7 @@ import type { DocumentId, DocumentIdentity } from '../core/document';
 import { importIdsOf, needsReadingCopy, sourceDocumentId } from '../core/document/identity';
 import { prepareEpubPublication, retireChangedPublication } from './epub-publication';
 import { listedInParent } from './local-record';
-import { documentFile, keepDocument, rememberRepack, removeImportCopy, storedEpubId, type KeepOptions } from './library';
+import { documentFile, keepDocument, recordedRepack, rememberRepack, removeImportCopy, type KeepOptions } from './library';
 
 import { DOCUMENT_MEDIA_TYPES, sourceFormat } from './source-format';
 export { EPUB_MEDIA_TYPE } from './source-format';
@@ -201,14 +201,17 @@ export async function indexImportContents(entries: readonly DocumentIdentity[], 
   for (const entry of entries) {
     if (entry.format !== 'epub' || known.has(entry.id)) continue;
     const file = documentFile(entry.id, entry.format);
-    if (!file.exists) continue;
+    // A previous repair's verified association survives a missing or
+    // damaged archive (#1111). A misplaced book cannot supply it (#917).
+    let stored;
+    try { if (file.exists) stored = epubIds(file); }
+    catch { /* The saved association may still identify an incoming repack. */ }
     try {
-      const stored = await identifyFile(file);
-      // An older Keep Both race could leave a different book at this path
-      // (#769). Only associate contents that support the recorded Id.
-      if (storedEpubId(entry.id, stored.identity.id, stored.filesId) === entry.id) {
-        known.set(entry.id, stored.filesId);
-        if (stored.filesId === added.filesId) return;
+      const filesId = stored && (stored.id === entry.id || stored.filesId === entry.id)
+        ? stored.filesId : recordedRepack(entry.id);
+      if (filesId) {
+        known.set(entry.id, filesId);
+        if (filesId === added.filesId) return;
       }
     } catch {
       // An unreadable book can still be restored through its exact Document Id.

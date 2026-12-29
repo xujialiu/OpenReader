@@ -75,7 +75,7 @@ import {
   type LibraryProblem,
 } from '../core/document';
 
-import { importIdsOf } from '../core/document/identity';
+import { asDocumentId, importIdsOf } from '../core/document/identity';
 import { migrationSentence, planIdMigration, type IdRename } from './document-ids';
 import { assertLibraryWritable } from './library-protection';
 import { listedInParent, readLocalRecord } from './local-record';
@@ -146,11 +146,19 @@ export function rememberRepack(id: DocumentId, filesId: DocumentId): void {
   offlineNative.writeJson(documentFile(id, 'epub-files-id.json').uri, JSON.stringify(filesId));
 }
 
-export function storedEpubId(recorded: DocumentId, id: DocumentId, filesId: DocumentId): DocumentId | null {
+export function recordedRepack(id: DocumentId): DocumentId | null {
+  const proof = readLocalRecord(documentFile(id, 'epub-files-id.json'));
+  if (proof === null) return null;
+  const filesId = asDocumentId(JSON.parse(proof));
+  if (!filesId) throw new Error('Invalid saved EPUB files Id.');
+  return filesId;
+}
+
+function storedEpubId(recorded: DocumentId, id: DocumentId, filesId: DocumentId): DocumentId | null {
   if (recorded === id || recorded === filesId) return recorded;
-  const proof = readLocalRecord(documentFile(recorded, 'epub-files-id.json'));
+  const proof = recordedRepack(recorded);
   if (proof === null) return id; // A legacy archive can still need migration.
-  return JSON.parse(proof) === filesId ? recorded : null;
+  return proof === filesId ? recorded : null;
 }
 
 export { removePdfCover } from './pdf-cover';
