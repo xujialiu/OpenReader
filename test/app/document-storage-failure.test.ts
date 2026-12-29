@@ -815,8 +815,9 @@ it('keeps the registered Document without navigating when removal of the picker 
 });
 
 it.each(['truncated', 'misplaced', 'no previous Cover', 'no restored Cover', 'cleanup refused', 'refused',
-  'fresh import', 'fresh import without old Cover', 'same metadata'])(
-  'refreshes Cover and Reading Progress after EPUB repair, %s (#938, #1029, #1046)', async fault => {
+  'fresh import', 'fresh import without old Cover', 'same metadata', 'hidden Cover', 'fresh import with hidden Cover',
+  'hidden Cover and no restored Cover', 'hidden index'])(
+  'refreshes Cover and Reading Progress after EPUB repair, %s (#938, #1029, #1046, #1113)', async fault => {
     const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
     disk.identify.mockImplementation(identifyFile);
     const fresh = fault.startsWith('fresh import');
@@ -829,7 +830,7 @@ it.each(['truncated', 'misplaced', 'no previous Cover', 'no restored Cover', 'cl
       ...(picture ? [{ name: 'p.jpg', data: picture }] : []),
       { name: 'a.xhtml', data: utf8('<html><head/><body><p>' + text + '</p><p>Read.</p></body></html>') },
     ]);
-    const restored = fault === 'no restored Cover' ? undefined : reportCover.bytes;
+    const restored = fault.endsWith('no restored Cover') ? undefined : reportCover.bytes;
     const initial = fault === 'no previous Cover' || fault === 'fresh import without old Cover' ? undefined : scanCover.bytes;
     new File(source).writeSync(archive(restored));
     const { identity } = await identifyFile(new File(source));
@@ -839,7 +840,8 @@ it.each(['truncated', 'misplaced', 'no previous Cover', 'no restored Cover', 'cl
     if (fault === 'misplaced') new File(source).writeSync(archive(restored, true));
     const kept = documentFile(identity.id, 'epub');
     // Spaces keep the byte count equal but change the index's non-space length.
-    kept.writeSync(fault === 'truncated' ? 'TRUNCATED' : archive(initial, false, fault === 'same metadata' ? 'A    ' : 'Text.'));
+    const sameSize = fault === 'same metadata' || fault === 'hidden index';
+    kept.writeSync(fault === 'truncated' ? 'TRUNCATED' : archive(initial, false, sameSize ? 'A    ' : 'Text.'));
     let app!: Library;
     let result!: { cover?: string | null; percent: number | null };
     function Row({ book }: { book: LibraryEntry }) {
@@ -858,10 +860,13 @@ it.each(['truncated', 'misplaced', 'no previous Cover', 'no restored Cover', 'cl
       const picture = () => result.cover ? disk.files.get(result.cover) : result.cover;
       if (fault === 'truncated') expect(result).toEqual({ cover: null, percent: null });
       else expect(picture()).toBe(initial ? scanCover.stored : null);
-      if (fault === 'same metadata') {
+      if (sameSize) {
         expect(kept.size).toBe(new File(source).size);
         expect(result.percent).toBe(17);
       }
+      if (fault.includes('hidden Cover')) disk.inaccessible = result.cover!;
+      if (fault === 'hidden index') disk.inaccessible = [...disk.files.keys()].find(uri => uri.endsWith(identity.id + '.json'))!;
+      if (fault.includes('hidden')) expect(disk.files.has(disk.inaccessible)).toBe(true);
       if (fresh) await act(async () => app.remove(identity.id));
       if (fault === 'refused') disk.failure = 'replace';
       if (fault === 'cleanup refused') disk.refusedCleanup = result.cover!;
@@ -871,6 +876,9 @@ it.each(['truncated', 'misplaced', 'no previous Cover', 'no restored Cover', 'cl
         else expect((await adding)?.duplicate).toBe(!fresh);
         if (fresh) app.reached(identity.id, position);
       });
+      // Relaunch could happen before the next row measurement.
+      if (disk.inaccessible) expect(disk.files.has(disk.inaccessible)).toBe(false);
+      disk.inaccessible = '';
       await settle();
       expect(result.percent).toBe(50);
       expect(picture()).toBe(disk.failure ? scanCover.stored : restored ? reportCover.stored : null);
