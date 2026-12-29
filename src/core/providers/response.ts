@@ -36,12 +36,12 @@ export const responseText = (response: Response, what: string, signal?: AbortSig
 
 /** Once HTTP has refused a request, a lost error body must not turn a known
  * auth/quota refusal into a retriable network failure. Cancellation still wins. */
-export async function responseErrorText(response: Response, what: string, signal?: AbortSignal): Promise<string> {
+export async function responseErrorText(response: Response, what: string, signal?: AbortSignal, finalRefusal = false): Promise<string> {
   // A stalled diagnostic must not reach the synthesis deadline and become a
   // retryable network timeout after the service has refused the account (#947).
   let reader: ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>> | undefined;
   try {
-    if (![401, 402, 403].includes(response.status)) return await responseText(response, what, signal);
+    if (!finalRefusal && ![401, 402, 403].includes(response.status)) return await responseText(response, what, signal);
     const detail = consume(async () => {
       reader = response.body?.getReader?.();
       if (!reader) return response.text();

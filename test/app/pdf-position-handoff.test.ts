@@ -20,6 +20,7 @@ const host = vi.hoisted(() => ({
   },
   shown: vi.fn(), entries: [] as readonly LibraryEntry[], refuse: false,
 }));
+vi.mock('expo-file-system', () => ({}));
 vi.mock('react-native', () => ({
   AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) },
   StyleSheet: { create: (styles: unknown) => styles }, View: 'View', Text: 'Text', useColorScheme: () => 'light',

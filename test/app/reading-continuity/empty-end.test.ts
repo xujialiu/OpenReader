@@ -342,6 +342,30 @@ it.each(['browse', 'failure', 'pause', 'browse during Play'] as const)('preserve
   } finally { await book.close(); }
 });
 
+it.each(['same Voice', 'new Voice', 'Document end'])('keeps completion when Sync cancels Previous at its origin, %s (#932)', async scenario => {
+  const book = await open(2);
+  try {
+    const end = scenario === 'Document end';
+    const here = blocks(1, end ? ['Here.'] : ['Here.', 'Next.']);
+    await book.report(here, 1);
+    if (!end) await book.press(r => r.stopAt({ kind: 'sentence' }));
+    await book.play();
+    await book.hearAll();
+    expect(book.status).toMatchObject({ playing: false, utterance: 0 });
+    const adopted = book.reading.readingPosition()!;
+    await book.press(r => r.skip('previous-sentence'));
+    expect(world.prepareSection).toHaveBeenCalledWith(0);
+    if (scenario === 'new Voice') await book.changeVoice();
+    world.synthesize.mockClear();
+    await book.press(r => r.resumeAt(adopted));
+    expect(book.reading.readingPosition()).toBeNull();
+    await book.play();
+    expect(book.status).toMatchObject({ playing: !end, utterance: end ? 0 : 1 });
+    expect(world.nodes.at(-1)?.queue).toHaveLength(end ? 0 : 1);
+    expect(world.synthesize.mock.calls.map(([text]) => text)).toEqual(end ? [] : ['Next.']);
+  } finally { await book.close(); }
+});
+
 it('keeps the Document end after Previous fails (#932)', async () => {
   const book = await open(2);
   try {

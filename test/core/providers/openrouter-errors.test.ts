@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest';
+import { requestSpeech } from '../../../src/offline/synthesis';
 import { fixture, model, MODELS, mp3, options, SPEECH } from './openrouter-fixture';
 
 it.each([
@@ -38,6 +39,27 @@ it.each(['false', 'true', undefined])('honors X-Should-Retry %s on an OpenRouter
     retriable: retry !== 'false', message: expect.stringContaining('429'),
   });
   expect(posts()).toHaveLength(1);
+});
+
+it.each(['discovery', 'speech'])('keeps a no-retry 429 when the %s error body stalls (#927)', async phase => {
+  vi.useFakeTimers();
+  try {
+    const cancel = vi.fn();
+    const stalled = () => new Response(new ReadableStream({ cancel }), {
+      status: 429, headers: { 'X-Should-Retry': 'false' },
+    });
+    const { provider, fetch, posts } = fixture([model()], stalled);
+    if (phase === 'discovery') fetch.mockResolvedValueOnce(stalled());
+    const controller = new AbortController();
+    const outcome = requestSpeech('Read', { pdf: false, fishDownload: false, controller },
+      text => provider().synthesize(text, { ...options(), signal: controller.signal })).catch(error => error);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(await outcome).toMatchObject({ retriable: false, message: expect.stringContaining('429') });
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(posts()).toHaveLength(phase === 'discovery' ? 0 : 1);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('recovers a cold OpenRouter route before sending speech once (#911)', async () => {

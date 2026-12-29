@@ -346,6 +346,25 @@ async function fishDownload() {
   return { streams, signals, saveClip, send: (text: string) => streams[0].enqueue(new TextEncoder().encode(text)) };
 }
 
+it.each([429, 503])('a Fish Audio balance refusal on HTTP %i blocks new Download work even if details stall (#924)', async status => {
+  const { runtime, voice, settings, saveClip } = await fixture(true);
+  runtime.configureDownloads({ ...settings, sentencesAtOnce: { ...settings.sentencesAtOnce, fish: 1 } });
+  const cancel = vi.fn();
+  const post = vi.fn(async () => new Response(new ReadableStream({ cancel }), {
+    status, headers: { 'x-fish-error-code': 'insufficient_balance' },
+  }));
+  vi.stubGlobal('fetch', (_url: string, init: RequestInit) => init.method === 'POST' ? post() : Promise.resolve(new Response()));
+  await runtime.startDownload('book', voice, ['a']);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(post).toHaveBeenCalledOnce();
+  await runtime.startDownload('book', voice, ['b']);
+  await vi.advanceTimersByTimeAsync(65_000);
+  expect(post).toHaveBeenCalledOnce();
+  expect(runtime.downloadTasks('book')[0]).toMatchObject({ state: 'blocked', failed: [] });
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(saveClip).not.toHaveBeenCalled();
+});
+
 it('moves past a full window of Fish Audio timeouts and retries only the gaps (#901)', async () => {
   const { runtime, voice, settings, saveClip, chapter } = await fixture(true);
   const lines = ['Already saved.', 'Still missing.', 'Also missing.', 'Next sentence.'];

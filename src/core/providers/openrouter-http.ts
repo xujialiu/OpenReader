@@ -41,8 +41,9 @@ export async function openRouterRequest(fetcher: typeof fetch, request: Request,
   if (reply.ok) return reply;
 
   // Upstream error messages can echo credentials or document text into the log.
-  const body = await responseErrorText(reply, 'OpenRouter', signal);
   const status = reply.status;
+  const noRetry = status === 429 && reply.headers.get('X-Should-Retry')?.trim().toLowerCase() === 'false';
+  const body = await responseErrorText(reply, 'OpenRouter', signal, noRetry);
   const message = 'OpenRouter returned HTTP ' + status + '.';
   if (status >= 500) throw new ServerError(status, message);
   if ((status === 401 || status === 403) && 'key' in request) {
@@ -52,8 +53,7 @@ export async function openRouterRequest(fetcher: typeof fetch, request: Request,
     throw new SynthesisError('auth', `OpenRouter rejected the API key (HTTP ${status}).`);
   }
   if (status === 402) throw new SynthesisError('quota', 'OpenRouter reported insufficient credits (HTTP 402).');
-  const temporaryLimit = status === 429 && reply.headers.get('X-Should-Retry')?.trim().toLowerCase() !== 'false';
-  throw new SynthesisError(temporaryLimit ? 'rate-limit' : 'unknown', message);
+  throw new SynthesisError(status === 429 && !noRetry ? 'rate-limit' : 'unknown', message);
 }
 
 export async function openRouterJSON<T>(reply: Response, signal?: AbortSignal): Promise<T> {
