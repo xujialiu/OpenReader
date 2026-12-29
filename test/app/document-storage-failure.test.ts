@@ -180,6 +180,36 @@ it.each([true, false])('reuses the saved entry across repacks after relaunch, st
   expect(readLibrary().entries).toHaveLength(2);
 });
 
+it.each([false, true])('keeps a misplaced EPUB separate from the recorded Document, repaired = %s (#917)', async repaired => {
+  const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
+  disk.identify.mockImplementation(identifyFile);
+  const incoming = async (name: string) => {
+    const file = new File(`file:///${name}.epub`);
+    const bytes = Buffer.from(zip([{ name: 'part.xhtml', data: utf8(name) }])).toString('latin1');
+    disk.files.set(file.uri, bytes);
+    return { file, bytes, id: (await identifyFile(file)).identity.id };
+  };
+  const a = await incoming('First');
+  const b = await incoming('Second');
+  const kept = documentFile(a.id, 'epub');
+  // A Library saved by the earlier Keep Both race (#769).
+  disk.files.set(kept.uri, b.bytes);
+  disk.files.set('file:///documents/library.json', serializeLibrary([{ ...entry, id: a.id }]));
+  const app = await mount();
+  await act(async () => {
+    if (repaired) {
+      await app.library.add((await incoming('Third')).file, { move: false });
+      expect((await app.library.add(a.file, { move: false }))?.duplicate).toBe(true);
+    }
+    const result = await app.library.add(b.file, { move: false });
+    expect(result).toMatchObject({ duplicate: false, entry: { id: b.id, title: 'Second', position: null } });
+  });
+  expect(disk.files.get(kept.uri)).toBe(repaired ? a.bytes : b.bytes);
+  expect(disk.files.get(documentFile(b.id, 'epub').uri)).toBe(b.bytes);
+  expect(readLibrary().entries.find(row => row.id === a.id)?.position).toEqual(entry.position);
+  expectNoStaging();
+});
+
 describe.each([false, true])('EPUB snapshot with move=%s (#769)', (move) => {
   const packed = (text: string) => Buffer.from(zip([{ name: 'part.xhtml', data: utf8(text) }])).toString('latin1');
   const original = packed('Original');

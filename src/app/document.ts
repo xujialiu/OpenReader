@@ -192,8 +192,12 @@ export async function indexImportContents(entries: readonly DocumentIdentity[], 
     if (!file.exists) continue;
     try {
       const stored = await identifyFile(file);
-      known.set(entry.id, stored.filesId);
-      if (stored.filesId === added.filesId) return;
+      // An older Keep Both race could leave a different book at this path
+      // (#769). Only associate contents that support the recorded Id.
+      if (stored.identity.id === entry.id || stored.filesId === entry.id) {
+        known.set(entry.id, stored.filesId);
+        if (stored.filesId === added.filesId) return;
+      }
     } catch {
       // An unreadable book can still be restored through its exact Document Id.
     }

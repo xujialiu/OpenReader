@@ -281,8 +281,10 @@ export function useLibrary(): Library {
           ? entries.find(one => one.format === 'epub' && (one.id === added.filesId || importContents.current.get(one.id) === added.filesId))
           : null);
         if (!kept) return null;
-        if (exact) keepFile({ ...added, identity: exact }, source, keepOptions);
-        else keepRepackedFile(kept, source, keepOptions);
+        if (exact) {
+          keepFile({ ...added, identity: exact }, source, keepOptions);
+          if (exact.format === 'epub') importContents.current.set(exact.id, added.filesId);
+        } else keepRepackedFile(kept, source, keepOptions);
         // A duplicate may have repaired a missing file. Refresh file presence
         // without rewriting the Library or changing its Reading Position.
         setEntries([...entries]);
