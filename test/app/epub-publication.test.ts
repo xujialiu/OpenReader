@@ -15,7 +15,7 @@ import { opf, utf8, zip, type ZipEntry } from '../core/document/zip-fixture';
 
 const io = vi.hoisted(() => ({
   exclude: vi.fn(), native: undefined as undefined | ((source: string, directory: string, json: string, extract: boolean) => Promise<boolean>),
-  cache: '', reads: [] as number[], writes: [] as number[], handles: 0,
+  cache: '', inaccessible: '', refusedListing: '', reads: [] as number[], writes: [] as number[], handles: 0,
   writing: vi.fn<(uri: string) => void>(), promoting: vi.fn<() => void>(),
 }));
 vi.mock('../../src/app/library', () => ({
@@ -42,6 +42,12 @@ vi.mock('expo-file-system', async () => {
     get parentDirectory() { return { list: () => fs.readdirSync(dirname(this.path)).map(name => ({ name })) }; }
   }
   class Directory extends Path {
+    get exists() { return super.exists && !(io.inaccessible && this.path.startsWith(io.inaccessible)); }
+    get parentDirectory(): Directory { return new Directory(pathToFileURL(dirname(this.path)).href); }
+    list() {
+      if (this.path === io.refusedListing) throw new Error('Listing refused');
+      return fs.readdirSync(this.path).map(name => ({ name }));
+    }
     get uri() { return super.uri + '/'; } // Expo's iOS Directory URI has a trailing slash.
     create(options?: { intermediates?: boolean; idempotent?: boolean }) {
       if (options?.idempotent && this.exists) return;
@@ -112,6 +118,7 @@ let documentRoot: string;
 beforeEach(() => {
   io.cache = fs.mkdtempSync(join(process.cwd(), '.publication-test-'));
   archive = new File(pathToFileURL(join(io.cache, 'source.epub')).href);
+  io.inaccessible = io.refusedListing = '';
   io.native = undefined;
   io.exclude.mockReset();
   documentRoot = join(io.cache, 'Library', 'Application Support', 'openreader-publications', id.slice(7));
@@ -191,9 +198,9 @@ it('shares one extraction, reuses a complete publication, and repairs an evicted
   for (const page of ['visible', 'offline']) expect(fs.readFileSync(join(documentRoot, page, 'index.html'), 'utf8')).toBe(page);
 });
 
-it.each(['TXT', 'legacy', 'EPUB', 'repack', 'unchanged'])(
-  'opens the saved chapter after same-size %s reimport (#933)', async mode => {
-    const text = mode === 'TXT' || mode === 'legacy';
+it.each(['TXT', 'legacy', 'inaccessible TXT', 'inaccessible legacy', 'hidden root TXT', 'hidden root legacy', 'EPUB', 'repack', 'unchanged'])(
+  'opens the saved chapter after same-size %s reimport (#933, #1070)', async mode => {
+    const text = mode.endsWith('TXT') || mode.endsWith('legacy');
     const bytes = Uint8Array.of(0xd6, 0xd0, 0xce, 0xc4);
     const original = generateTextEpub(bytes, 'txt', 'Big5', 'Test', id);
     const repaired = generateTextEpub(bytes, 'txt', 'GB18030', 'Test', id);
@@ -209,18 +216,23 @@ it.each(['TXT', 'legacy', 'EPUB', 'repack', 'unchanged'])(
     if (mode !== 'unchanged') expect(fs.readFileSync(chapter, 'utf8')).toContain('笢恅');
     fs.mkdirSync(join(root, 'visible'));
     fs.writeFileSync(join(root, 'visible/index.html'), 'Reader');
-    if (mode === 'legacy') {
+    let location = root;
+    if (mode.endsWith('legacy')) {
       const old = join(io.cache, 'Library', 'Caches', 'openreader-publications', identity.id.slice(7));
       fs.mkdirSync(dirname(old), { recursive: true });
       fs.renameSync(root, old);
+      location = old;
     }
     if (text) fs.unlinkSync(file);
     const incoming = new File(pathToFileURL(join(io.cache, 'incoming.epub')).href);
     const bytesToKeep = mode === 'repack' ? zipSync({ ...unzipSync(repaired), 'EPUB/': new Uint8Array() }) : repaired;
     fs.writeFileSync(fileURLToPath(incoming.uri), bytesToKeep);
     io.writes.length = 0;
+    if (mode.startsWith('inaccessible')) io.inaccessible = join(location, 'publication');
+    if (mode.startsWith('hidden root')) io.inaccessible = location;
     if (mode === 'repack') keepRepackedFile(identity, ids.filesId, incoming, { move: false });
     else keepFile({ identity, title: 'Test', filesId: ids.filesId, sourceBytes: bytes, readingCopy: repaired }, incoming, { move: false });
+    io.inaccessible = '';
     await openDocument(identity, 'Test');
     expect(fs.statSync(chapter).size).toBe(size);
     expect(fs.readFileSync(chapter, 'utf8')).toContain('中文');
@@ -447,3 +459,30 @@ it.runIf(process.platform === 'darwin')('passes bounded batches to the actual Sw
   await expect(prepareEpubPublication(id, archive)).rejects.toThrow(/share a filesystem path/);
   expect(fs.readdirSync(documentRoot)).toEqual([]);
 }, 30000);
+
+it.each(['persistent', 'legacy'])('deletes a listed %s package after a negative directory lookup (#1070)', async mode => {
+  fs.writeFileSync(fileURLToPath(archive.uri), book());
+  await prepareEpubPublication(id, archive);
+  let root = documentRoot;
+  if (mode === 'legacy') {
+    root = join(io.cache, 'Library', 'Caches', 'openreader-publications', id.slice(7));
+    fs.mkdirSync(dirname(root), { recursive: true });
+    fs.renameSync(documentRoot, root);
+  }
+  io.inaccessible = root;
+  await discardEpubPublication(id);
+  expect(fs.existsSync(root)).toBe(false);
+  await discardEpubPublication(id);
+});
+
+it('reports a refused listing before retiring a possibly hidden package and permits retry (#1070)', async () => {
+  fs.writeFileSync(fileURLToPath(archive.uri), book());
+  await prepareEpubPublication(id, archive);
+  io.inaccessible = documentRoot;
+  io.refusedListing = dirname(documentRoot);
+  await expect(discardEpubPublication(id)).rejects.toThrow('Listing refused');
+  expect(fs.existsSync(documentRoot)).toBe(true);
+  io.refusedListing = '';
+  await discardEpubPublication(id);
+  expect(fs.existsSync(documentRoot)).toBe(false);
+});

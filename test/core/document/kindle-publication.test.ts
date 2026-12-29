@@ -384,3 +384,67 @@ it.each(['filepos', 'mixed', 'named'])('preserves named chapter links in a %s MO
   expect(chapters.map(ch => new DOMParser().parseFromString(strFromU8(files[sections[ch.section!]!.path]), 'application/xml')
     .getElementById(ch.fragment)?.textContent)).toEqual(['海📚', 'End.']);
 });
+
+it.each(['#toc', '  #toc\n'])('follows padded MOBI links from guide %j and back (#1031)', async guide => {
+  const html = '<html><head><guide><reference type="toc" href="' + guide + '"/></guide></head><body>' +
+    '<p id="toc"><a href=" #note ">Note</a><a href="\t#note%20 ">Other</a></p><mbp:pagebreak/>' +
+    '<p id="note">First</p><a name="note ">Second</a><a href=" #toc\n">Back</a></body></html>';
+  const bytes = await generateKindleEpub(plainMobi(html), 'Notes', 'id');
+  const files = unzipSync(bytes);
+  const parse = (part: string) => new DOMParser().parseFromString(strFromU8(files['EPUB/' + part]), 'application/xml');
+  const first = parse('part-1.xhtml'), second = parse('part-2.xhtml');
+  const links = Array.from(first.getElementsByTagName('a'), a => a.getAttribute('href'));
+  expect(links).toEqual(['part-2.xhtml#note', 'part-2.xhtml#note%20']);
+  expect(second.getElementsByTagName('a')[1].getAttribute('href')).toBe('part-1.xhtml#toc');
+  const { chapters } = readDocumentNavigation(bytesAsArchive(bytes));
+  expect(chapters.map(c => [c.title, c.section, second.getElementById(c.fragment)?.textContent]))
+    .toEqual([['Note', 1, 'First'], ['Other', 1, 'Second']]);
+});
+
+it('keeps non-reading links and label text out of MOBI guide Contents (#1036)', async () => {
+  const html = '<html><head><guide><reference type="toc" href="#toc"/></guide></head><body>' +
+    '<div id="toc"><a href="#chapter">Chap<span hidden>secret</span>ter<br/>One</a>' +
+    '<div hidden><p><a href="#chapter">Hidden</a></p></div><a hidden href="#chapter">Other</a>' +
+    '<form><a href="#chapter">Removed</a></form></div><mbp:pagebreak/><p id="chapter">First</p></body></html>';
+  const bytes = await generateKindleEpub(plainMobi(html), 'Guide', 'id');
+  const { chapters } = readDocumentNavigation(bytesAsArchive(bytes));
+  expect(chapters.map(c => [c.title, c.section, c.fragment])).toEqual([['Chapter One', 1, 'chapter']]);
+});
+
+it('names the Kindle section and synthesized Contents after its first visible heading (#1036)', async () => {
+  const html = '<div><h1 hidden>Hidden</h1><form><h1>Removed</h1></form><div hidden><h1>Other</h1></div>' +
+    '<h2>Visible<span hidden> words</span></h2></div>';
+  const bytes = await generateKindleEpub(plainMobi(html), 'Fallback', 'id');
+  expect(readDocumentNavigation(bytesAsArchive(bytes)).chapters[0].title).toBe('Visible');
+  expect(strFromU8(unzipSync(bytes)['EPUB/part-1.xhtml'])).toContain('<title>Visible</title>');
+});
+
+it.each([
+  ['class="extra"', '', '.extra .del {display:none}'],
+  ['style="display:none"', '', ''],
+  ['', 'class="extra"', 'body.extra .del {display:none}'],
+  ['', 'style="display:none"', ''],
+])('retains MOBI formatting across separators with div %j and body %j (#1038)', async (div, body, css) => {
+  const before = '<html><head><style>' + css + '</style></head><body ' + body + '><p>海</p>' +
+    '<div id="wrap" ' + div + '><section><p class="del">Note</p><mbp:pagebreak/>' +
+    '<p class="del">Note</p><mbp:pagebreak></mbp:pagebreak><p class="del">Note</p></section></div>' +
+    '<a href="#wrap">B</a><a filepos="0000000000">C</a>';
+  const html = before.replace('0000000000', String(Buffer.byteLength(before)).padStart(10, '0')) +
+    '<p>Note body.</p><p>After.</p></body></html>';
+  const bytes = await generateKindleEpub(plainMobi(html), 'Test', 'id');
+  const counts = (await indexReadingText(bytesAsArchive(bytes), async () => {})).map(section => section.length);
+  expect(counts).toEqual(body.startsWith('style') ? [0, 0, 0] : [1, 0, 17]);
+  const files = unzipSync(bytes);
+  const doc = new DOMParser().parseFromString(strFromU8(files['EPUB/part-3.xhtml']), 'application/xml');
+  const links = doc.getElementsByTagName('a');
+  expect(links[0].getAttribute('href')).toBe('part-1.xhtml#wrap');
+  const [part, anchor] = links[1].getAttribute('href')!.split('#');
+  expect(part).toBe('part-3.xhtml');
+  expect(doc.getElementById(anchor)?.textContent).toBe('Note body.');
+  expect(doc.getElementsByTagName('section')[0].parentNode?.nodeName).toBe('div');
+});
+
+it('refuses a MOBI with a hidden body (#1038)', async () => {
+  const html = '<html><body hidden><p>A</p><mbp:pagebreak/><p>B</p></body></html>';
+  await expect(generateKindleEpub(plainMobi(html), 'Test', 'id')).rejects.toThrow('no readable text');
+});

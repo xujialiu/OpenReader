@@ -85,31 +85,23 @@ export function connectManuscripts(imported: readonly ImportedManuscript[], pres
   const byPath = new Map(imported.filter(item => present(item.id)).map(item => [item.path, item.id]));
   const index = new Map<DocumentId, Map<string, string>>();
   const warnings: string[] = [];
-  const pending = new Map<DocumentId, Map<string, Target | null>>();
+  // Compare the selected Documents first. A missing heading in one
+  // edition cannot make the other edition a unique destination (#1059).
+  type Candidate = { id: DocumentId; fragment: string };
+  const pending = new Map<DocumentId, Map<string, Candidate | null>>();
   for (const { path, links, id } of imported) {
     if (!present(id)) continue;
     for (const source of new Set(links)) {
-      try {
-        const target = markdownTarget(path, source);
-        const to = target && byPath.get(target.path);
-        if (!target || !to) continue;
-        let href: string | undefined = 'part-1.xhtml';
-        if (target.fragment) {
-          let headings = index.get(to);
-          if (!headings) index.set(to, headings = readHeadings(to));
-          href = heading(headings, target.fragment);
-          if (!href) continue;
-        }
-        let found = pending.get(id);
-        if (!found) pending.set(id, found = new Map());
-        const prior = found.get(source);
-        if (prior === undefined) found.set(source, { id: to, href });
-        else if (prior && (prior.id !== to || prior.href !== href)) {
-          found.set(source, null);
-          warnings.push(`“${path}” has more than one destination for “${source}”.`);
-        }
-      } catch {
-        warnings.push(`Could not resolve “${source}” in “${path}”.`);
+      const target = markdownTarget(path, source);
+      const to = target && byPath.get(target.path);
+      if (!target || !to) continue;
+      let found = pending.get(id);
+      if (!found) pending.set(id, found = new Map());
+      const prior = found.get(source);
+      if (prior === undefined) found.set(source, { id: to, fragment: target.fragment });
+      else if (prior && prior.id !== to) {
+        found.set(source, null);
+        warnings.push(`“${path}” has more than one destination for “${source}”.`);
       }
     }
   }
@@ -122,10 +114,25 @@ export function connectManuscripts(imported: readonly ImportedManuscript[], pres
       for (const [source, target] of candidates) {
         if (!target) continue;
         const stored = links.get(source);
-        if (!stored) links.set(source, target);
-        else if (stored.id !== target.id || stored.href !== target.href) {
-          warnings.push(`“${path}” kept its earlier link to “${source}”.`);
+        const conflict = `“${path}” kept its earlier link to “${source}”.`;
+        if (stored && stored.id !== target.id) {
+          warnings.push(conflict);
+          continue;
         }
+        let href: string | undefined = 'part-1.xhtml';
+        if (target.fragment) {
+          try {
+            let headings = index.get(target.id);
+            if (!headings) index.set(target.id, headings = readHeadings(target.id));
+            href = heading(headings, target.fragment);
+          } catch {
+            warnings.push(`Could not resolve “${source}” in “${path}”.`);
+            continue;
+          }
+          if (!href) continue;
+        }
+        if (!stored) links.set(source, { id: target.id, href });
+        else if (stored.href !== href) warnings.push(conflict);
       }
       if (links.size !== count) {
         if (!offlineNative) throw new Error('Atomic link storage is unavailable.');

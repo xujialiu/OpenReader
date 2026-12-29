@@ -7,6 +7,8 @@ interface Fragment extends Destination { length: number }
 export interface KindleSections {
   // A one-byte-per-character view keeps Kindle offsets intact until links are resolved.
   markup: string[];
+  /** Bytes of reopened MOBI markup before the original text of each section. */
+  prefixBytes?: number[];
   destination: (href: string) => Destination | undefined;
   flow: (index: number) => Uint8Array;
 }
@@ -43,23 +45,30 @@ export function skipKindleText(name: string, attributes: Record<string, string>)
 
 function mobiSections(raw: string): KindleSections {
   const starts = [0], ends: number[] = [];
+  const wrappers: string[] = [], prefixes = [''];
   const isBreak = (name: string) => name === 'mbp:pagebreak' || name === 'pagebreak';
   // Tokenize the one-character-per-byte view so quoted attributes, comments
   // and script text cannot create page breaks or shift filepos targets.
   let skipped = 0;
   const parser = new Parser({
-    onopentag(name, attributes) {
+    onopentag(name, attributes, implied) {
       // Splitting here would turn the rest of a hidden subtree into body text.
       if (skipped) { skipped++; return; }
       if (!isBreak(name)) {
         if (skipKindleText(name, attributes)) skipped = 1;
+        else if (name !== 'html' && name !== 'body')
+          wrappers.push(implied ? '' : raw.slice(parser.startIndex, parser.endIndex + 1));
         return;
       }
+      // The next page is parsed independently. Reopen its original containers
+      // so inherited formatting survives even when the break is inside a div.
+      prefixes.push(wrappers.join(''));
       ends.push(parser.startIndex);
       starts.push(parser.endIndex + 1);
     },
     onclosetag(name, implied) {
       if (skipped) { skipped--; return; }
+      if (!isBreak(name) && name !== 'html' && name !== 'body') wrappers.pop();
       // A paired marker ends after its closing tag. Byte zero of the next
       // section must address the note itself, including bare text (#600).
       if (!implied && isBreak(name) && !/[^ \t\r\n]/.test(raw.slice(starts.at(-1), parser.startIndex)))
@@ -69,7 +78,8 @@ function mobiSections(raw: string): KindleSections {
   if (/pagebreak/i.test(raw)) parser.end(raw);
   ends.push(raw.length);
   return {
-    markup: starts.map((start, i) => raw.slice(start, ends[i])),
+    markup: starts.map((start, i) => prefixes[i] + raw.slice(start, ends[i])),
+    prefixBytes: prefixes.map(prefix => prefix.length),
     destination(href) {
       const pos = /^filepos:(\d+)$/i.exec(href);
       if (!pos) return;
@@ -83,8 +93,8 @@ function mobiSections(raw: string): KindleSections {
       }
       // A filepos can address the page break itself. Its target belongs on
       // the next page, since the separator has no element in the EPUB (#507).
-      if (offset >= ends[lo]) return { section: lo + 1, offset: 0 };
-      return { section: lo, offset: offset - starts[lo] };
+      if (offset >= ends[lo]) return { section: lo + 1, offset: prefixes[lo + 1].length };
+      return { section: lo, offset: prefixes[lo].length + offset - starts[lo] };
     },
     flow() { throw invalid(); },
   };
