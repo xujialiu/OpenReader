@@ -735,14 +735,14 @@ export function useReading(
     const engine = engineRef.current;
     if (!engine) return;
     const at = atRef.current ?? 0;
-    if (!completedRef.current) return engine.seek(at);
+    const completed = completedRef.current;
     // Only seek releases silence, but it also reopens the finished Clip.
     // Restore completion before restarting playback or read-ahead (#932).
-    const playing = engine.snapshot().playing;
-    if (playing) engine.pause();
+    const resume = completed && engine.snapshot().playing;
+    if (resume) engine.pause();
     engine.seek(at);
-    engine.load(loadedRef.current, at, { completed: true, quiet: true });
-    if (playing) engine.play();
+    if (completed) engine.load(loadedRef.current, at, { completed: true, quiet: true });
+    if (resume) engine.play();
   }, []);
 
   /**
