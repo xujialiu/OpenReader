@@ -110,7 +110,7 @@ import { DEFAULT_HIGHLIGHT_COLOURS, type HighlightColours, readHighlightColours,
 import { PARAGRAPH_SPACING_SOURCE, REMOVE_BOOK_INDENTS_CSS } from './book-indents';
 import { DEFAULT_MARGIN, type MarginSetting, marginCssValue } from './margins';
 import type { HighlightMessage } from './messages';
-import { BLOCKS_MESSAGE, DOCUMENT_MESSAGE, DOUBLE_TAP_MS, FOLLOWING_STATE_MESSAGE, PROBLEM_MESSAGE, RENDERER_MESSAGE, SELECTION_MESSAGE, TAP_MESSAGE } from './messages';
+import { BLOCKS_MESSAGE, DOCUMENT_LINK_MESSAGE, DOCUMENT_MESSAGE, DOUBLE_TAP_MS, EXTERNAL_DOCUMENT_LINK, FOLLOWING_STATE_MESSAGE, PROBLEM_MESSAGE, RENDERER_MESSAGE, SELECTION_MESSAGE, TAP_MESSAGE } from './messages';
 import { RENDERER_LOG_SOURCE } from './renderer-log';
 
 export { MARGINS, type Margin, stepMargins } from './margins';
@@ -142,8 +142,9 @@ export const CFI_DELIMITER = /[!,:/]/;
  * 6 omits hidden line breaks from the text (#473).
  * 7 reports the end of a floated paragraph initial (#484).
  * 8 preserves text that shares the Reader stylesheet ID (#870).
+ * 9 reads the speech alternatives in converted Markdown and skips its silent content (#902).
  */
-export const BLOCK_WALK = 8;
+export const BLOCK_WALK = 9;
 
 /**
  * The fonts **Appearance** offers, as the owner reads them and as CSS names
@@ -597,6 +598,7 @@ export function highlighterSource(
     'var UTTERANCE = ' + JSON.stringify(UTTERANCE_HIGHLIGHT) + ';\n' +
     'var BLOCKS = ' + JSON.stringify(BLOCKS_MESSAGE) + ';\n' +
     'var DOCUMENT = ' + JSON.stringify(DOCUMENT_MESSAGE) + ';\n' +
+    'var DOCUMENT_LINK = ' + JSON.stringify(DOCUMENT_LINK_MESSAGE) + ';\n' +
     'var TAP = ' + JSON.stringify(TAP_MESSAGE) + ';\n' +
     'var SELECTION = ' + JSON.stringify(SELECTION_MESSAGE) + ';\n' +
     'var FOLLOWING = ' + JSON.stringify(FOLLOWING_STATE_MESSAGE) + ';\n' +
@@ -812,10 +814,18 @@ ${constants}
     observer.observe(doc.body);
     doc.fonts.addEventListener('loadingdone', reflow);
     doc.addEventListener('load', reflow, true);
+    // The overlay is outside the table's scroll container. Scroll events
+    // on an element do not bubble, so track its movement in capture.
+    var tables = markdownPage(doc) && attribute === 'data-or-saved';
+    function tableScrolled(event) {
+      if (tableOf(event.target)) reflow();
+    }
+    if (tables) doc.addEventListener('scroll', tableScrolled, true);
     var layer = { svg: svg, frame: 0, dispose: function () {
       observer.disconnect();
       doc.fonts.removeEventListener('loadingdone', reflow);
       doc.removeEventListener('load', reflow, true);
+      if (tables) doc.removeEventListener('scroll', tableScrolled, true);
       if (layer.frame) window.cancelAnimationFrame(layer.frame);
       svg.parentNode.removeChild(svg);
     } };
@@ -871,8 +881,8 @@ ${constants}
 
   function measuredGroup(contents, group) {
     var r = group.range, doc = contents.document;
-    var first = blockOffsetOf(doc, r.startContainer, r.startOffset);
-    var last = blockOffsetOf(doc, r.endContainer, r.endOffset);
+    var first = selectionOffsetOf(doc, r.startContainer, r.startOffset);
+    var last = selectionOffsetOf(doc, r.endContainer, r.endOffset);
     if (!first || !last) throw new Error('highlight endpoints are unavailable');
     var raw = r.toString().trim(), text = renderedExcerpt(contents, r);
     var cfi = contents.cfiFromRange(r);
@@ -1012,17 +1022,25 @@ ${constants}
       while (one.lines.firstChild) one.lines.removeChild(one.lines.firstChild);
       var range = doc.createRange();
       var colour = 'color-mix(in srgb,' + palette[one.mark.colour] + ' 40%,' + (THEME ? '${DARK_PAGE}' : '#fff') + ')';
-      var lastBox;
+      var lastBox, visibleWidth;
       pieces.forEach(function (piece) {
         range.setStart(piece[0], piece[1]);
         range.setEnd(piece[0], piece[2]);
+        var table = tableOf(piece[0]);
+        var clip = table && table.getBoundingClientRect();
         Array.from(range.getClientRects()).forEach(function (box) {
           if (!box.width || !box.height) return;
-          lastBox = box;
+          var left = clip ? Math.max(box.left, clip.left) : box.left;
+          var right = clip ? Math.min(box.right, clip.right) : box.left + box.width;
+          // The Note fold belongs to the end of the selection, never to
+          // the edge where a column disappeared from view.
+          lastBox = clip && (right < box.right || right <= left) ? null : box;
+          visibleWidth = clip ? right - left : Infinity;
+          if (right <= left) return;
           var rect = doc.createElementNS(svgNamespace, 'rect');
-          rect.setAttribute('x', String(box.left - origin.left));
+          rect.setAttribute('x', String(left - origin.left));
           rect.setAttribute('y', String((piece[3] ? box.bottom - 1 : box.top) - origin.top));
-          rect.setAttribute('width', String(box.width));
+          rect.setAttribute('width', String(clip ? visibleWidth : box.width));
           rect.setAttribute('height', String(piece[3] ? 1 : box.height));
           rect.setAttribute('style', 'pointer-events:none!important;stroke:none!important;fill:' +
             (piece[3] ? palette[one.mark.colour] : colour) + '!important');
@@ -1032,7 +1050,7 @@ ${constants}
       if (one.mark.hasNote && lastBox) {
         var right = lastBox.left + lastBox.width - origin.left;
         var top = lastBox.top - origin.top;
-        var flap = Math.min(${NOTE_FOLD.maxSize}, lastBox.height * ${NOTE_FOLD.lineHeightFraction});
+        var flap = Math.min(visibleWidth, ${NOTE_FOLD.maxSize}, lastBox.height * ${NOTE_FOLD.lineHeightFraction});
         var cutout = doc.createElementNS(svgNamespace, 'path');
         cutout.setAttribute('d', 'M' + (right - flap) + ' ' + top + 'h' + flap + 'v' + flap + 'Z');
         cutout.setAttribute('style', 'pointer-events:none!important;stroke:none!important;fill:' + (THEME ? '${DARK_PAGE}' : '#fff') + '!important');
@@ -1135,7 +1153,10 @@ ${constants}
     contactSequence++;
     directInput = event.type === 'touchstart';
     var point = directInput && event.touches && event.touches.length === 1 && event.touches[0];
-    sentenceTouch = doubleTap && point
+    var table = point && tableOf(event.target);
+    tableGesture = table && table.scrollWidth > table.clientWidth
+      ? { x: point.screenX, y: point.screenY, horizontal: false } : null;
+    sentenceTouch = doubleTap && point && event.isTrusted !== false
       ? { time: event.timeStamp, id: point.identifier, x: point.screenX, y: point.screenY }
       : null;
   }
@@ -1171,8 +1192,8 @@ ${constants}
         text: text, multipleWords: multipleWords,
         backward: selection.anchorNode === range.endContainer && selection.anchorOffset === range.endOffset
       };
-      var first = blockOffsetOf(doc, range.startContainer, range.startOffset);
-      var last = blockOffsetOf(doc, range.endContainer, range.endOffset);
+      var first = selectionOffsetOf(doc, range.startContainer, range.startOffset);
+      var last = selectionOffsetOf(doc, range.endContainer, range.endOffset);
       if (first && last) {
         var inside = null;
         (savedRanges.get(doc) || []).forEach(function (one) {
@@ -1526,8 +1547,26 @@ ${constants}
     return 'other';
   }
 
+  function markdownPage(doc) {
+    return doc.body?.getAttribute?.('data-or-markdown') === '2' ||
+      doc.documentElement?.getAttribute?.('data-or-markdown') === '2';
+  }
+
+  function tableOf(node) {
+    if (!node || !node.ownerDocument || !markdownPage(node.ownerDocument)) return null;
+    for (var at = node; at; at = at.parentNode) {
+      if (at.nodeType === 1 && /(^|\\s)or-table-scroll(\\s|$)/.test(at.getAttribute('class') || '')) return at;
+    }
+    return null;
+  }
+
+  // A silent passage still has a CFI. Retain its place among the spoken
+  // Blocks for Saved Highlight ordering and chapter membership only.
+  var silentPlaces = new WeakMap();
+
   function walk(contents) {
     var win = contents.window;
+    var markdown = markdownPage(contents.document);
     var found = [];
     var open = null;
     /* The items of this section, numbered as the walk enters them. */
@@ -1566,28 +1605,25 @@ ${constants}
       open = null;
     }
 
+    function appendText(node, text, owner, item) {
+      if (!text.length) return;
+      if (!open) open = { element: owner, text: '', parts: [], item: item, broken: false };
+      // Keep words on either side of a <br> apart (#192). No text node
+      // holds the newline and trimmed ranges never start or end on it.
+      if (open.broken) {
+        open.broken = false;
+        if (/\\S$/.test(open.text) && /^\\S/.test(text)) open.text += '\\n';
+      }
+      // Text nodes keep their verbatim offsets. An element represents a
+      // whole formula, even when its spoken form has a different length.
+      open.parts.push({ node: node, at: open.text.length, len: text.length });
+      open.text += text;
+    }
+
     /* \`item\` is the number of the list item or cell the node is in, or null. */
     function visit(node, owner, item, line) {
       if (node.nodeType === 3) {
-        if (!node.data.length) return;
-        if (!open) open = { element: owner, text: '', parts: [], item: item, broken: false };
-        /* A line the Document breaks with a <br> and no white space on either
-           side (#192): "Chapter 1:<br/>Nightmare Begins", or two lines of verse.
-           One newline goes into the text, held by no node, so the words either
-           side stay two words for the Provider, the sentence splitter and the
-           word matching. Sentences and words are trimmed of white space, so no
-           range starts or ends on it, and line measurements pass over it. Where the
-           Document wrote white space beside the break, nothing is added. */
-        if (open.broken) {
-          open.broken = false;
-          if (/\\S$/.test(open.text) && /^\\S/.test(node.data)) open.text += '\\n';
-        }
-        open.parts.push({ node: node, at: open.text.length, len: node.data.length });
-        /* Verbatim, but for that newline. Collapsing the source file's whitespace
-           would break the one mapping that must not drift: an offset into this
-           text is walked back into these very nodes. A Provider speaks the
-           newlines without noticing. */
-        open.text += node.data;
+        appendText(node, node.data, owner, item);
         return;
       }
       if (node.nodeType !== 1) return;
@@ -1614,6 +1650,17 @@ ${constants}
          a pause in the wrong place. */
       var positioned = !!style && outOfFlow(style);
       var inline = inlineDisplay(display) || (positioned && hasRunningText(line));
+      if (markdown && node.getAttribute('data-or-silent') === 'true') {
+        if (!inline) close();
+        var previous = open || found[found.length - 1];
+        var ordinal = open ? found.length : Math.max(0, found.length - 1);
+        silentPlaces.set(node, { block: contents.sectionIndex + '.' + ordinal, offset: previous ? previous.text.length : 0 });
+        return;
+      }
+      if (markdown && tag === 'SPAN' && node.hasAttribute('data-or-speech')) {
+        appendText(node, node.getAttribute('data-or-speech'), owner, item);
+        return;
+      }
       var children = node.childNodes;
       var i;
       if (inline) {
@@ -1695,7 +1742,8 @@ ${constants}
      file puts before a heading's anchor is not where the heading starts. */
   function firstText(block) {
     for (var i = 0; i < block.parts.length; i++) {
-      if (/\\S/.test(block.parts[i].node.data)) return block.parts[i].node;
+      var node = block.parts[i].node;
+      if (node.nodeType === 1 || /\\S/.test(node.data)) return node;
     }
     return block.parts.length ? block.parts[0].node : null;
   }
@@ -1815,6 +1863,7 @@ ${constants}
     for (var i = 0; i < found.length && counted < COUNT_LIMIT; i++) {
       var parts = found[i].parts;
       for (var j = 0; j < parts.length && counted < COUNT_LIMIT; j++) {
+        if (parts[j].node.nodeType !== 3) continue;
         var element = parts[j].node.parentElement;
         if (!element) continue;
         var characters = parts[j].node.data.replace(/\\s+/g, '').length;
@@ -1955,6 +2004,9 @@ ${PARAGRAPH_SPACING_SOURCE}
        the size. No highlight rule is in THEME any more (#118): the owner's
        colours are the same under either theme. */
     var wanted = CSS_TEXT + THEME + APPEARANCE;
+    if (markdownPage(doc)) wanted +=
+      'span[data-or-link][role="link"] { cursor: pointer; text-decoration: underline; }' +
+      '.or-table-scroll { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }';
     if (style.textContent !== wanted) {
       style.textContent = wanted;
       preserveBookLeading(doc, style.sheet);
@@ -2013,6 +2065,11 @@ ${PARAGRAPH_SPACING_SOURCE}
     map.forEach(function (found, id) {
       if (answer) return;
       for (var i = 0; i < found.parts.length; i++) {
+        var part = found.parts[i];
+        if (part.node.nodeType === 1 && part.node.contains(node)) {
+          answer = { block: id, offset: part.at, element: found.element };
+          return;
+        }
         if (found.parts[i].node !== node) continue;
         /* Clamped to the part's own length: a caret at the very end of a text node
            reports its length as the offset, which is one past the last character
@@ -2023,6 +2080,18 @@ ${PARAGRAPH_SPACING_SOURCE}
       }
     });
     return answer;
+  }
+
+  function selectionOffsetOf(doc, node, within) {
+    for (var at = node; at; at = at.parentNode) {
+      var place = silentPlaces.get(at);
+      if (!place) continue;
+      var before = doc.createRange();
+      before.setStart(at, 0);
+      before.setEnd(node, within);
+      return { block: place.block, offset: place.offset + before.toString().length };
+    }
+    return blockOffsetOf(doc, node, within);
   }
 
   /* Whether the tap actually landed **on** the Block it resolved to.
@@ -2052,7 +2121,7 @@ ${PARAGRAPH_SPACING_SOURCE}
   function finishSentenceTouch(event) {
     var start = sentenceTouch;
     sentenceTouch = null;
-    if (event.type !== 'touchend' || event.touches.length || event.timeStamp - start.time > ${DOUBLE_TAP_MS}) return;
+    if (event.isTrusted === false || event.type !== 'touchend' || event.touches.length || event.timeStamp - start.time > ${DOUBLE_TAP_MS}) return;
     var point = event.changedTouches && event.changedTouches[0];
     if (!point || point.identifier !== start.id ||
         Math.hypot(point.screenX - start.x, point.screenY - start.y) > DRAG_PX) return;
@@ -2100,21 +2169,41 @@ ${PARAGRAPH_SPACING_SOURCE}
     post({ type: TAP, block: place.block, offset: place.offset, touch: touch });
   }
 
-  /* The link at or above a clicked node that epub.js follows, or null.
+  // Keep unbound labels as plain text. Destinations never enter CSS.
+  var markdownLinks = new Set();
+  var sectionHrefs = new WeakMap();
+  function bindMarkdownLinks(doc) {
+    if (!markdownPage(doc)) return;
+    var spans = doc.body.getElementsByTagName('span');
+    for (var i = 0; i < spans.length; i++) {
+      var span = spans[i];
+      var href = span.getAttribute('data-or-link');
+      if (!href) continue;
+      if (markdownLinks.has(href)) span.setAttribute('role', 'link');
+      else span.removeAttribute('role');
+    }
+  }
 
-     epub.js gives every \`a[href]\` of a section an \`onclick\` that hands the
-     link to \`rendition.display\` and returns false, unless the href starts
-     with \`mailto:\` or holds \`://\` (its Contents' linksHandler, read out of
-     the bundled epub.js). The same rule here, so that this program and
-     epub.js agree on which clicks are links. */
   function linkOf(node) {
     for (var at = node; at && at.nodeType === 1; at = at.parentNode) {
       var name = String(at.localName || at.tagName || '').toLowerCase();
-      if (name !== 'a' || !at.hasAttribute || !at.hasAttribute('href')) continue;
-      var href = at.getAttribute('href') || '';
-      return href.indexOf('mailto:') === 0 || href.indexOf('://') > -1 ? null : at;
+      if (name === 'a' && at.hasAttribute('href')) return at;
+      if (name === 'span' && markdownLinks.has(at.getAttribute('data-or-link')) && markdownPage(at.ownerDocument)) return at;
     }
     return null;
+  }
+
+  // An element's ordinal distinguishes repeated links on a rebuilt page.
+  // Adding a new ID would change CFIs used to export Saved Highlights.
+  function linkOrigin(link) {
+    var doc = link.ownerDocument;
+    var id = link.getAttribute('id');
+    if (!id || doc.getElementById(id) !== link) {
+      var index = Array.prototype.indexOf.call(doc.body.getElementsByTagName('*'), link);
+      id = 'or-source-' + index;
+      while (doc.getElementById(id)) id += '-';
+    }
+    return sectionHrefs.get(doc) + '#' + encodeURIComponent(id);
   }
 
   /* A tap on a link in the Document moves the page and nothing else (#191).
@@ -2149,12 +2238,6 @@ ${PARAGRAPH_SPACING_SOURCE}
     return true;
   }
 
-  /* With the Player collapsed and Tap Lock off, a tap chooses the link's
-     sentence even when a paused reader can browse by swiping (#191, #590). Heard as the click
-     goes down, on the document, which is before epub.js's \`onclick\` on the
-     link: stopping it there keeps that handler from running, and cancelling
-     it keeps the link's own navigation from the section's frame. Stopped, it
-     no longer reaches tapped() as it bubbles back, so it is handed there. */
   // Composite only solid colours, never an image or a CSS resource from the
   // chapter. The reader's own page shows through transparent sections (ADR 0043).
   function illustrationBackground(picture) {
@@ -2236,6 +2319,8 @@ ${PARAGRAPH_SPACING_SOURCE}
     return marks.slice().reverse().find(function (one) {
       return one.parts.some(function (part) {
         if (part.node !== caret.node || caret.offset < part.start || caret.offset > part.end) return false;
+        var table = tableOf(part.node);
+        if (table && !inside(table, event.clientX, event.clientY)) return false;
         hitBox.setStart(part.node, part.start);
         hitBox.setEnd(part.node, part.end);
         return Array.from(hitBox.getClientRects()).some(function (box) {
@@ -2251,7 +2336,7 @@ ${PARAGRAPH_SPACING_SOURCE}
     var hit = tappedHighlight(doc, event);
     if (!hit) return;
     event.preventDefault();
-    event.stopPropagation();
+    event.stopImmediatePropagation();
     clearTimeout(selectionTimer);
     var range = hit.range;
     selectionDoc = doc;
@@ -2267,11 +2352,61 @@ ${PARAGRAPH_SPACING_SOURCE}
     lookupSelection.location.inside = hit.mark.id;
     postSelection(text, multiple, false, hit.mark.hasNote ? 'note' : 'highlight');
   }
+  // Capture before epub.js's onclick or WebKit's default action, including
+  // target=_blank. Only an internal link with its own handler goes through.
   function linkHeld(event) {
-    if (!linksAsText || !linkOf(event.target)) return;
+    var link = linkOf(event.target);
+    if (!link || event.defaultPrevented) return;
+    var anchor = link.hasAttribute('href');
+    var href = anchor ? link.getAttribute('href').trim() : link.getAttribute('data-or-link');
+    var userTap = event.isTrusted && event.type === 'click';
+    var internal = anchor && !/^(?:[a-z][a-z0-9+.-]*:|[\\/\\\\]{2})/i.test(href) &&
+      !/[\\x00-\\x1f]/.test(href) && href.indexOf('://') < 0 && typeof link.onclick === 'function';
+    if (userTap && !linksAsText && internal) return;
     event.preventDefault();
     event.stopPropagation();
-    tapped(event);
+    if (!userTap) return;
+    if (linksAsText) {
+      tapped(event);
+      return;
+    }
+    if (anchor && !${EXTERNAL_DOCUMENT_LINK}.test(href)) return;
+    if (lookupHeld || Date.now() < suppressTapUntil) return;
+    post({ type: DOCUMENT_LINK, href: href, origin: linkOrigin(link) });
+  }
+
+  // The native Reader's horizontal fling injects rendition.prev()/next()
+  // even when WebKit has taken the gesture for a nested scroll. Keep that
+  // contact in the wide table, including a delayed injection after release.
+  // The next contact clears the gate, even in another section or the margins.
+  var tableGesture = null;
+  function keepTableSwipes() {
+    ['prev', 'next'].forEach(function (name) {
+      var turn = rendition[name];
+      if (!turn) return;
+      rendition[name] = function () {
+        if (tableGesture) return Promise.resolve();
+        return turn.apply(this, arguments);
+      };
+    });
+  }
+
+  function slidingTable(event) {
+    var point = event.touches && event.touches[0];
+    if (!point || event.touches.length !== 1) return false;
+    var dx = Math.abs(point.screenX - tableGesture.x);
+    var dy = Math.abs(point.screenY - tableGesture.y);
+    if (dx > dy && dx > DRAG_PX) {
+      tableGesture.horizontal = true;
+      sentenceTouch = null;
+    }
+    return tableGesture.horizontal || dx > dy;
+  }
+
+  function suppressTableClick(event) {
+    if (!tableGesture || !tableGesture.horizontal || !tableOf(event.target)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
   }
 
   /* A finger dragging the page is Browsing too (#52): the page goes where the
@@ -2298,6 +2433,7 @@ ${PARAGRAPH_SPACING_SOURCE}
      perfectly still, under which the rest of one glide — at most 250 ms — still
      plays out. */
   function dragged(event) {
+    if (tableGesture && slidingTable(event)) return;
     if (lookupHeld) return;
     /* A page that only follows (the player collapsed, #71) cannot be taken by a
        finger at all, so a finger moving on it neither stops a glide nor browses:
@@ -2417,9 +2553,11 @@ ${PARAGRAPH_SPACING_SOURCE}
        act on, and this function is already the one place that runs once per
        document. A document epub.js destroys takes its listener with it. */
     contents.document.addEventListener('click', tapped, false);
+    if (markdownPage(contents.document)) contents.document.addEventListener('click', suppressTableClick, true);
     contents.document.addEventListener('click', openIllustration, true);
     contents.document.addEventListener('click', openTappedHighlight, true);
     contents.document.addEventListener('click', linkHeld, true);
+    contents.document.addEventListener('auxclick', linkHeld, true);
     contents.document.addEventListener('selectionchange', selectionChanged);
     listenForPageInput(contents.document);
     contents.document.addEventListener('touchstart', selectionStarted, { passive: true });
@@ -2435,6 +2573,8 @@ ${PARAGRAPH_SPACING_SOURCE}
     contents.document.addEventListener('keydown', forgetResizeAnchor);
 
     var href = section && section.href ? section.href : String(index);
+    sectionHrefs.set(contents.document, href);
+    bindMarkdownLinks(contents.document);
 
     var previous = bySection.get(index);
     var i;
@@ -2694,8 +2834,8 @@ ${PARAGRAPH_SPACING_SOURCE}
     var to = partAt(live, range.end, true);
     if (!from || !to) return null;
     var dom = live.document.createRange();
-    dom.setStart(from.node, range.start - from.at);
-    dom.setEnd(to.node, range.end - to.at);
+    dom.setStart(from.node, from.node.nodeType === 1 ? 0 : range.start - from.at);
+    dom.setEnd(to.node, to.node.nodeType === 1 ? to.node.childNodes.length : range.end - to.at);
     owners.set(dom, live.element);
     if (mixedOwners.has(live.element)) {
       // WebKit leaves direct text in anonymous line boxes beside block children
@@ -2705,7 +2845,7 @@ ${PARAGRAPH_SPACING_SOURCE}
         var part = live.parts[i];
         var start = Math.max(0, range.start - part.at);
         var end = Math.min(part.len, range.end - part.at);
-        if (end <= start || part.node.parentNode !== live.element) continue;
+        if (end <= start || part.node.nodeType !== 3 || part.node.parentNode !== live.element) continue;
         var piece = live.document.createRange();
         piece.setStart(part.node, start);
         piece.setEnd(part.node, end);
@@ -2998,8 +3138,14 @@ ${PARAGRAPH_SPACING_SOURCE}
     // return both an element's box and the boxes of the text inside it.
     function measure(part, start, end, read) {
       if (end <= start) return;
-      dom.setStart(part.node, start - part.at);
-      dom.setEnd(part.node, end - part.at);
+      if (part.node.nodeType === 1) {
+        // Count the formula's width once if a word starts inside it.
+        if (read && end !== part.at + part.len) return;
+        dom.selectNode(part.node);
+      } else {
+        dom.setStart(part.node, start - part.at);
+        dom.setEnd(part.node, end - part.at);
+      }
       var rects = dom.getClientRects();
       for (var j = 0; j < rects.length; j++) {
         var rect = rects[j];
@@ -4058,6 +4204,15 @@ ${EPUB_GUARDS_SOURCE}
       } catch (error) {
         report('could not fit a view to its document before placing a fragment: ' + error);
       }
+      var source = typeof arguments[0] === 'string' && /#(or-source-(\\d+)-*)$/.exec(arguments[0]);
+      var doc = source && this.contents && this.contents.document;
+      if (doc && doc.body && !doc.getElementById(source[1])) {
+        var link = doc.body.getElementsByTagName('*')[Number(source[2])];
+        if (link && (link.hasAttribute('href') || link.hasAttribute('data-or-link'))) {
+          var box = link.getBoundingClientRect();
+          return { top: box.top, left: box.left };
+        }
+      }
       return locationOf.apply(this, arguments);
     };
     View.prototype.openreaderLocatesWhole = true;
@@ -4292,6 +4447,7 @@ ${EPUB_GUARDS_SOURCE}
      manager whose trims and prepends wait for it to stop (#58). */
   if (stage) stage.addEventListener('scroll', noteScroll, { passive: true });
   holdStill(rendition.manager);
+  keepTableSwipes();
   keepNearbySections(rendition.manager);
   keepFingerOnText(rendition.manager);
   landBelowBar(rendition.manager);
@@ -4382,7 +4538,7 @@ ${EPUB_GUARDS_SOURCE}
         var parts = map.get(ids[ordinal]).parts;
         range.setStart(parts[0].node, 0);
         var last = parts[parts.length - 1].node;
-        range.setEnd(last, last.length);
+        range.setEnd(last, last.nodeType === 1 ? last.childNodes.length : last.length);
         return range.getBoundingClientRect().bottom <= edge;
       };
       // A previous frame's bottom margin can overlap the next chapter landing.
@@ -4404,6 +4560,11 @@ ${EPUB_GUARDS_SOURCE}
   }
 
   function dispatch(message) {
+    if (message.kind === 'markdownLinks') {
+      markdownLinks = new Set(message.hrefs);
+      rendition.getContents().forEach(function (item) { bindMarkdownLinks(item.document); });
+      return;
+    }
     if (message.kind === 'contentsPlace') {
       post({ type: 'openreader:contents-place', request: message.request, place: contentsPlace() });
       return;

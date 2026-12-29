@@ -3,7 +3,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { segmentDocument } from '../../src/app/segment';
-import { BLOCKS_MESSAGE, DOCUMENT_MESSAGE, FOLLOWING_STATE_MESSAGE, SELECTION_MESSAGE, TEXT_ERROR_MESSAGE, type ReportedBlock } from '../../src/renderer/messages';
+import { BLOCKS_MESSAGE, DOCUMENT_LINK_MESSAGE, DOCUMENT_MESSAGE, FOLLOWING_STATE_MESSAGE, SELECTION_MESSAGE, TEXT_ERROR_MESSAGE, type ReportedBlock } from '../../src/renderer/messages';
 import { useReaderBridge, type ReaderBridge } from '../../src/renderer/reader-bridge';
 import { standInPage } from './stand-in-page';
 
@@ -104,6 +104,43 @@ afterEach(() => {
   renderer = null;
   page.sent.length = 0;
   page.displayed.length = 0;
+});
+
+it('refreshes Markdown links on binding changes and restart, rejecting stale or malformed messages (#902, #903)', () => {
+  const onDocumentLink = vi.fn();
+  const origin = 's0.xhtml#or-source-4';
+  const href = '../other.md#head';
+  function Probe({ links }: { links: string[] }) {
+    bridge = useReaderBridge({ markdownLinks: links, onDocumentLink });
+    return null;
+  }
+  act(() => { renderer = create(createElement(Probe, { links: [href] })); });
+  const receive = bridge.readerProps.onWebViewMessage;
+  const installed = () => receive({ type: DOCUMENT_MESSAGE, spine: 1, hrefs: ['s0.xhtml'] });
+  const bindingMessages = () => page.sent.filter(message => message.kind === 'markdownLinks');
+  installed();
+  const link = { type: DOCUMENT_LINK_MESSAGE, href, origin };
+  for (const invalid of [{ href: 42 }, { href: '' }, { href: 'javascript:void(0)' }, { href: '../other.md' },
+    { origin: undefined }, { origin: {} }, { origin: '' }]) receive({ ...link, ...invalid });
+  expect(onDocumentLink).not.toHaveBeenCalled();
+  receive(link);
+  receive({ ...link, href: 'https://example.org/doc' });
+  receive({ ...link, href: 'mailto:paper@example.org' });
+  expect(onDocumentLink.mock.calls).toEqual([[href, origin], ['https://example.org/doc', origin], ['mailto:paper@example.org', origin]]);
+  bridge.restart();
+  installed();
+  act(() => { renderer!.update(createElement(Probe, { links: [] })); });
+  receive(link);
+  expect(onDocumentLink).toHaveBeenCalledTimes(3);
+  expect(bindingMessages()).toEqual([[href], [href], []].map(hrefs => ({ kind: 'markdownLinks', hrefs })));
+  expect(page.displayed).toEqual([]);
+});
+
+it('leaves web links unopened without a callback', () => {
+  mount();
+  bridge.readerProps.onWebViewMessage({ type: DOCUMENT_LINK_MESSAGE, href: 'https://example.org/', origin: 's0.xhtml#place' });
+  expect(page.displayed).toEqual([]);
+  expect(page.sent).toEqual([]);
 });
 
 describe('selection delivery across a close, a hidden Reader or a replacement page (#578)', () => {

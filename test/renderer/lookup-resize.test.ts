@@ -93,7 +93,7 @@ function rangeDocument(doc: any, measureText: boolean) {
 }
 
 const body = '<p>hope then hope <b>again</b> today.</p>';
-function fixture(deferred = false, measureText = false, html = body) {
+function fixture(deferred = false, measureText = false, html = body, markdown = false) {
   const nativeEvents: (() => void)[] = [];
   const trace: string[] = [];
   const page = standInPage({ resize(width, height, target) {
@@ -128,6 +128,7 @@ function fixture(deferred = false, measureText = false, html = body) {
   function add(index = 6) {
     const section = page.addSection(index, html);
     const doc = section.document;
+    if (markdown) doc.body.setAttribute('data-or-markdown', '2');
     const offset = rangeDocument(doc, measureText);
     const createSvg = doc.createElementNS.bind(doc);
     doc.createElementNS = (namespace: string, tag: string) => Object.assign(createSvg(namespace, tag), {
@@ -652,6 +653,60 @@ it.each([
   expect(rects()).toHaveLength(0);
 });
 
+it('can save and recover the repeated value in the second cell of a silent table (#902)', () => {
+  const f = fixture(false, true, '<p>Values.</p><div class="or-table-scroll" data-or-silent="true">' +
+    '<table><tbody><tr><td>37</td><td>37</td></tr></tbody></table></div><p>End.</p>', true);
+  const cell = f.first.doc.getElementsByTagName('td')[1].firstChild;
+  f.first.selection.setBaseAndExtent(cell, 0, cell, 2);
+  f.flush();
+  const location = f.messages().at(-1)?.location;
+  expect(location).toMatchObject({ text: '37', block: 0, endBlock: 0, offset: 9 });
+  expect(f.page.blocks(f.first.section).map(b => b.text)).toEqual(['Values.', 'End.']);
+  f.page.send({ kind: 'lookup', close: true });
+  f.page.send({ kind: 'savedHighlights', marks: [{ ...location, id: 1, colour: 'green' }] });
+  f.resize();
+  const next = f.complete();
+  const rects = next.doc.getElementsByTagName('rect');
+  expect(rects).toHaveLength(1);
+  expect(rects[0].getAttribute('x')).toBe('29');
+  expect(f.problems()).toEqual([]);
+});
+
+it('moves and clips the Saved Highlight and Note fold with a sliding table (#902)', () => {
+  const f = fixture(false, true, '<p>Grid</p><div class="or-table-scroll" data-or-silent="true">' +
+    '<table><tbody><tr><td>1234567890</td></tr></tbody></table></div>', true);
+  const { doc, section, selection } = f.first;
+  const cell = doc.getElementsByTagName('td')[0].firstChild;
+  const table = doc.getElementsByTagName('div')[0];
+  table.getBoundingClientRect = () => ({ left: 20, right: 30, top: 100, bottom: 118 });
+  selection.setBaseAndExtent(cell, 0, cell, 10);
+  f.flush();
+  const location = f.messages().at(-1)?.location;
+  f.page.send({ kind: 'lookup', close: true });
+  f.page.send({ kind: 'savedHighlights', marks: [{ ...location, id: 1, colour: 'green', hasNote: true }] });
+  const rects = () => Array.from(doc.getElementsByTagName('rect') as ArrayLike<Element>, rect =>
+    [rect.getAttribute('x'), rect.getAttribute('width')]);
+  const scrollTo = (left: number) => {
+    doc.selectionRect.left = 20 - left;
+    for (const listener of section.listeners.get('scroll') ?? []) {
+      if (listener.capture) listener.fn({ target: table, currentTarget: doc });
+    }
+    f.page.frame();
+  };
+  expect(rects()).toEqual([['24', '6']]);
+  expect(doc.getElementsByTagName('path')).toHaveLength(0);
+  scrollTo(4);
+  expect(rects()).toEqual([['20', '10']]);
+  expect(doc.getElementsByTagName('path')).toHaveLength(2);
+  scrollTo(11);
+  expect(rects()).toEqual([['20', '3']]);
+  expect(doc.getElementsByTagName('path')[1].getAttribute('d')).toBe('M20 100l3 3h-3Z');
+  scrollTo(40);
+  expect(rects()).toEqual([]);
+  expect(doc.getElementsByTagName('path')).toHaveLength(0);
+  expect(f.problems()).toEqual([]);
+});
+
 it('captures the range of the second occurrence and repaints it when its chapter is recreated', () => {
   const f = fixture(false, true);
   f.choose();
@@ -751,9 +806,15 @@ it('measures the full connected group, excluding a mark that only touches its ed
   });
 });
 
-it.each([[false, false], [false, true], [true, false], [true, true]])('a single tap on a marked link opens its full passage (Note=%s, Tap Lock=%s)', (hasNote, locked) => {
-  const f = fixture(false, true, '<p><a id="place" href="other.xhtml">repeat twice</a></p>');
+it.each([
+  [false, false, 'other.xhtml'], [false, true, 'other.xhtml'], [true, false, 'other.xhtml'], [true, true, 'other.xhtml'],
+  [true, false, 'https://example.org'], [false, true, 'mailto:paper@example.org'], [false, false, 'other.md'],
+] as const)('a single tap on a marked link opens its full passage (Note=%s, Tap Lock=%s, %s)', (hasNote, locked, href) => {
+  const markdown = href === 'other.md';
+  const html = markdown ? '<span id="place" data-or-link="other.md">repeat twice</span>' : '<a id="place" href="' + href + '">repeat twice</a>';
+  const f = fixture(false, true, '<p>' + html + '</p>', markdown);
   const { page, first } = f;
+  if (markdown) page.send({ kind: 'markdownLinks', hrefs: [href] });
   const link = first.doc.getElementById('place');
   const range = first.doc.createRange();
   range.setStart(link.firstChild, 0);
@@ -769,6 +830,7 @@ it.each([[false, false], [false, true], [true, false], [true, true]])('a single 
     tappedMark: hasNote ? 'note' : 'highlight', text: 'repeat', location: expect.objectContaining({ cfi, inside: 4 }),
   })]);
   expect(page.followed).toEqual([]);
+  expect(page.posted.some(m => m.type === 'openreader:document-link')).toBe(false);
   expect(page.posted.some(m => m.type === 'openreader:tap')).toBe(false);
 });
 

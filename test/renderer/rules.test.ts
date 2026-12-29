@@ -384,7 +384,11 @@ describe('never highlight by mutating the DOM, and never check whether you can (
     expect(leading.indexOf('text-size-adjust: 100% !important')).toBeLessThan(leading.indexOf('var heights ='));
     expect(leading).toContain('sheet.deleteRule(neutralSize)');
     expect(leading).not.toMatch(/appendChild|setAttribute|textContent =|innerHTML|createElement/);
-    const program = source.replace(leading, '').replace(preparation, '').replace(surface, '').replace(styling, '').replace(layer, '').replace(saved, '').replace(paint, '').replace(mixed, '');
+    // Bound Markdown labels change role only. No generated IDs enter CFIs.
+    const links = fn(source, 'bindMarkdownLinks');
+    expect(links.match(/(?:set|remove)Attribute\(.+\)/g)).toEqual(["setAttribute('role', 'link')", "removeAttribute('role')"]);
+    expect(links).not.toMatch(/\.id\s*=|innerHTML|textContent\s*=|appendChild/);
+    const program = source.replace(links, '').replace(leading, '').replace(preparation, '').replace(surface, '').replace(styling, '').replace(layer, '').replace(saved, '').replace(paint, '').replace(mixed, '');
     // Two stylesheets, and the second is not in a Document at all: it is the
     // page epub.js lays the sections out on, and it holds the room kept for
     // the navigation bar and the Player (#67, #371, `reserve`). Nothing of
@@ -1313,11 +1317,11 @@ describe('tapping a word reads from there, and it is a tap (ADR 0020)', () => {
     pin(tapped, 'if (linkFollowed(event)) return;', 'highlighter.ts, function tapped');
     expect(tapped.indexOf('if (linkFollowed(event)) return;')).toBeLessThan(tapped.indexOf('lookupHeld || Date.now() < suppressTapUntil'));
     pin(fn(program, 'linkFollowed'), 'setBrowsing(true);', 'highlighter.ts, function linkFollowed');
-    // epub.js's own rule for which hrefs it follows.
-    pin(fn(program, 'linkOf'), "return href.indexOf('mailto:') === 0 || href.indexOf('://') > -1 ? null : at;", 'highlighter.ts, function linkOf');
+    // Internal links are the only clicks that reach epub.js's own handler.
+    pin(fn(program, 'linkHeld'), "typeof link.onclick === 'function'", 'highlighter.ts, function linkHeld');
     // Heard as the click goes down, so that it runs before epub.js's onclick on the link.
     pin(fn(program, 'adopt'), "contents.document.addEventListener('click', linkHeld, true);", 'highlighter.ts, function adopt');
-    pin(fn(program, 'linkHeld'), 'if (!linksAsText || !linkOf(event.target)) return;', 'highlighter.ts, function linkHeld');
+    pin(fn(program, 'linkHeld'), 'if (userTap && !linksAsText && internal) return;', 'highlighter.ts, function linkHeld');
     pin(fn(program, 'linkHeld'), 'tapped(event);', 'highlighter.ts, function linkHeld');
     // The lock is asked once the tap has found its Block, so a locked tap on
     // blank space is not said to have been kept from anything (#336), and
@@ -1345,7 +1349,7 @@ describe('the spine’s hrefs cross once, unmodified (ADR 0020)', () => {
     // a list that opens before most of 2,077 sections have.
     const program = code('highlighter.ts');
     pin(program, 'post({ type: DOCUMENT, spine: book.spine.length, hrefs: spineHrefs(), language: declaredLanguage });', 'Document report before the first sweep');
-    expect(program.match(/type: DOCUMENT/g)).toHaveLength(1);
+    expect(program.match(/type: DOCUMENT\b/g)).toHaveLength(1);
   });
 
   it('reports each href exactly as the spine spells it', () => {
@@ -1441,7 +1445,7 @@ describe('what was read out of @epubjs-react-native/core rather than its documen
     // asserts it — so a whole-program search is answered by the wrong one, and the
     // installation sweep going takes the first rendered section's Blocks with it.
     const program = highlighterSource();
-    const install = program.slice(program.indexOf('post({ type: DOCUMENT'), program.indexOf('function dispatch('));
+    const install = program.slice(program.indexOf('post({ type: DOCUMENT,'), program.indexOf('function dispatch('));
     pin(install, 'sweep();', 'the highlighter program, between the document message and dispatch()');
   });
 
@@ -1907,7 +1911,7 @@ describe('browsing leaves the page where the owner put it (#52)', () => {
         [
           'var stage = { scrollTop: 0 };',
           'function scroller() { return stage; }',
-          'var lookupHeld = false; var followOnly = false;',
+          'var lookupHeld = false; var followOnly = false; var tableGesture = null;',
           'var touchId = null; var touchY = null; var touchTop = null; var pinched = false; var DRAG_PX = 10;',
           'var halted = 0; function halt() { halted += 1; }',
           'var browsing = []; function setBrowsing(value) { browsing.push(value); }',

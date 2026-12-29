@@ -56,8 +56,10 @@ import {
   CONTENTS_PLACE_MESSAGE,
   HIGHLIGHT_GROUPS_MESSAGE,
   type VisiblePlace,
+  DOCUMENT_LINK_MESSAGE,
   DOCUMENT_MESSAGE,
   DOUBLE_TAP_MS,
+  EXTERNAL_DOCUMENT_LINK,
   FOLLOWING_STATE_MESSAGE,
   PROBLEM_MESSAGE,
   TEXT_ERROR_MESSAGE,
@@ -171,6 +173,10 @@ export interface ReaderBridgeOptions {
   /** Only a pair of direct taps on the same sentence can choose it (#555). */
   doubleTapToChooseSentence?: boolean;
   onIllustration?(src: string, background: string): void;
+  /** A user-activated link and the EPUB href of the source element for Browsing back. */
+  onDocumentLink?(href: string, origin: string): void;
+  /** Only exact destinations bound to a Document in the Library are active. */
+  markdownLinks?: readonly string[];
   /** A highlight the WebView could not draw. Rare, and never a guess: see `ProblemMessage`. */
   onProblem?(problem: ProblemMessage): void;
   /** Text preparation failed; unlike a highlight failure this can stop speech. */
@@ -676,6 +682,14 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
     lookupEnabled.current = enabled;
     send({ kind: 'lookup', enabled, generation: lookupGeneration.current });
   }, [send]);
+  const markdownLinks = useRef<readonly string[]>(options.markdownLinks ?? []);
+  useEffect(() => {
+    if (pdf) return;
+    const hrefs = options.markdownLinks ?? [];
+    if (hrefs.length === markdownLinks.current.length && hrefs.every((href, i) => href === markdownLinks.current[i])) return;
+    markdownLinks.current = hrefs;
+    send({ kind: 'markdownLinks', hrefs });
+  }, [options.markdownLinks, pdf, send]);
   const doubleTap = useRef(false);
   useEffect(() => {
     const on = options.doubleTapToChooseSentence === true;
@@ -1059,6 +1073,13 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
     (event: unknown) => {
       const message = asMessage(event);
       if (!message) return;
+      if (message.type === DOCUMENT_LINK_MESSAGE) {
+        firstTap.current = null;
+        if (EXTERNAL_DOCUMENT_LINK.test(message.href) || markdownLinks.current.includes(message.href)) {
+          latest.current.onDocumentLink?.(message.href, message.origin);
+        }
+        return;
+      }
       if (message.type === ILLUSTRATION_MESSAGE) {
         firstTap.current = null;
         latest.current.onIllustration?.(message.src, message.background);
@@ -1106,6 +1127,7 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
       }
       if (message.type === DOCUMENT_MESSAGE) {
         firstTap.current = null;
+        if (!pdf && markdownLinks.current.length) send({ kind: 'markdownLinks', hrefs: markdownLinks.current });
         if (doubleTap.current) send({ kind: 'doubleTap', on: true });
         const start = !pageReady.current && pendingStart.current;
         if (!pageReady.current) resumePreparation();
@@ -1218,7 +1240,7 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
       // for the next open is the app's business, and nothing it does can cost them.
       if (decided !== null) latest.current.onBodyTextSize?.(decided);
     },
-    [send, paintAgain, resumePreparation, goToSection],
+    [send, paintAgain, resumePreparation, goToSection, pdf],
   );
 
   /**
