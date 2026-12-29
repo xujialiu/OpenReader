@@ -450,3 +450,12 @@ it('passes a plain-speech rate limit to Download for bounded retry (#438)', asyn
   await expect(provider(fetchImpl).synthesize('Hi', opts)).rejects.toMatchObject({ kind: 'rate-limit', retriable: true });
   expect(fetchImpl).toHaveBeenCalledTimes(2);
 });
+
+it.each([[402, 1], [404, 2]])('stops at the first payment refusal with captioned status %i (#1035)', async (status, requests) => {
+  const fetch = vi.fn().mockResolvedValueOnce(new Response('', { status }))
+    .mockResolvedValueOnce(new Response('', { status: 402 }));
+  await expect(provider(fetch).synthesize('Hi', opts)).rejects.toMatchObject({
+    kind: 'quota', retriable: false, message: expect.stringContaining('402'),
+  });
+  expect(fetch).toHaveBeenCalledTimes(requests);
+});

@@ -78,6 +78,7 @@ function createKokoroProvider(rawBaseURL: string, deps: LocalEngineDeps): TTSPro
   // A 5xx is the server's passing failure, which a synthesis asks again (#237, ADR 0084).
   function statusError(what: string, status: number): SynthesisError {
     if (status === 401 || status === 403) return new SynthesisError('auth', `${what}: the server rejected the credentials (${status})`);
+    if (status === 402) return new SynthesisError('quota', `${what} returned 402`);
     if (status === 429) return new SynthesisError('rate-limit', `${what}: rate limited (429)`);
     if (status >= 500) return new ServerError(status, `${what} returned ${status}`);
     return new SynthesisError('unknown', `${what} returned ${status}`);
@@ -131,8 +132,8 @@ function createKokoroProvider(rawBaseURL: string, deps: LocalEngineDeps): TTSPro
     };
 
     const captioned = await call('/dev/captioned_speech', init);
-    if (captioned.status === 401 || captioned.status === 403) {
-      // The plain endpoint sits behind the same gateway; no point trying it
+    if ([401, 402, 403].includes(captioned.status)) {
+      // The same gateway checks credentials and payment on the plain route.
       throw statusError('Kokoro speech', captioned.status);
     }
 
