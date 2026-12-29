@@ -32,7 +32,7 @@
  * names it: the owner knows a book by the file they chose.
  */
 
-import { clearDocumentHighlights } from './saved-highlight-store';
+import { clearDocumentHighlights, readHighlights } from './saved-highlight-store';
 import type { File } from 'expo-file-system';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { browsedTree, documentNameProblem, freeDocumentName, type FolderId, type FolderSnapshot, type FolderStore, type FolderTree } from '../core/folders';
@@ -221,7 +221,7 @@ export function useLibrary(): Library {
        */
       const names = displayNames();
       const entries = loaded.entries.map(entry => names[entry.id] ? { ...entry, title: names[entry.id] } : entry);
-      const migration = migrateDocumentIds({ ...loaded, entries }, (renames, save) => {
+      const migration = migrateDocumentIds({ ...loaded, entries }, id => readHighlights(id).length > 0, (renames, save) => {
         const winners = renames.filter(rename => !rename.superseded);
         folders.migrateDocuments(winners, () => {
           // The catalogue now carries the winning display name. A previous

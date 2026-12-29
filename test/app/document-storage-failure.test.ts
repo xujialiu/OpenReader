@@ -325,6 +325,53 @@ it.each(['complete', 'pending', 'write refused'])('keeps a verified repack witho
   expectNoStaging();
 });
 
+it.each(['saved', 'read refused'])('does not orphan a Note during migration of a misplaced archive, %s (#1066)', async mode => {
+  const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
+  disk.identify.mockImplementation(identifyFile);
+  const book = (text: string) => zip([{ name: 'chapter.xhtml', data: utf8(text) }]);
+  const incoming = new File(source);
+  incoming.writeSync(book(sentence + mode));
+  const { identity } = await identifyFile(incoming);
+  const original = { ...entry, ...identity };
+  const kept = documentFile(original.id, 'epub');
+  kept.writeSync(book('Different publication'));
+  const misplaced = await identifyFile(kept);
+  const peer = documentFile(entry.id, 'epub');
+  peer.writeSync(book('Unrelated legacy entry'));
+  const peerId = (await identifyFile(peer)).identity.id;
+  disk.files.set('file:///documents/library.json', serializeLibrary([original, { ...entry, title: 'Peer' }]));
+  const rule = 'file:///documents/library-id-rule';
+  disk.files.delete(rule);
+  const mark = saveHighlight(original.id, {
+    section: 0, cfi: 'epubcfi(/6/2!/4/4,/1:0,/1:4)', text: 'Keep', block: 0, offset: 0, endBlock: 0,
+  }, 'Chapter', '1');
+  const note = saveHighlightNote(original.id, mark, 'Keep this Note', 12);
+  const refused = mode === 'read refused' ? vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementationOnce(() => {
+    throw new Error('Highlights unavailable');
+  }) : null;
+  const first = await mount().finally(() => refused?.mockRestore());
+  const visible = first.library.current(original.id);
+  const recorded = disk.files.has(rule);
+  const item = first.library.positionsItems().find(item => item.id === original.id);
+  let duplicate;
+  await act(async () => {
+    duplicate = (await first.library.add(incoming, { move: false }))?.duplicate;
+  });
+  const reopened = await mount();
+  expect(readHighlights(original.id)).toEqual([note]);
+  expect(visible).toEqual(original);
+  expect(first.library.note).toMatch(/highlights/i);
+  expect(first.library.current(peerId)?.title).toBe('Peer');
+  expect(first.library.current(misplaced.identity.id)).toBeNull();
+  expect(recorded).toBe(false);
+  expect(duplicate).toBe(true);
+  expect(reopened.library.current(original.id)).toEqual(original);
+  expect(reopened.library.positionsItems()).toContainEqual(item);
+  expect(disk.files.get(kept.uri)).toBe(disk.files.get(source));
+  expect(disk.files.get(rule)).toBe(DOCUMENT_ID_RULE);
+  expectNoStaging();
+});
+
 it.each([false, true])('keeps a misplaced EPUB separate from the recorded Document, repaired = %s (#917)', async repaired => {
   const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
   disk.identify.mockImplementation(identifyFile);

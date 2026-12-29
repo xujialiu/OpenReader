@@ -442,7 +442,8 @@ export interface IdMigration {
  */
 export function migrateDocumentIds(
   loaded: LoadedLibrary,
-  commit: (renames: readonly IdRename[], save: () => void) => void = (_renames, save) => save(),
+  hasHighlights: (id: DocumentId) => boolean,
+  commit: (renames: readonly IdRename[], save: () => void) => void,
 ): IdMigration {
   const unchanged: IdMigration = { entries: loaded.entries, note: null };
   const rule = new File(Paths.document, ID_RULE_FILE);
@@ -460,8 +461,19 @@ export function migrateDocumentIds(
 
   let plan: ReturnType<typeof planIdMigration>;
   const newFiles: File[] = [];
+  let protectedBooks = 0;
   try {
-    plan = planIdMigration(loaded.entries, identifyStored);
+    plan = planIdMigration(loaded.entries, entry => {
+      const id = identifyStored(entry);
+      if (!id || id === entry.id) return id;
+      // The bytes may be another book (#769). Detaching an annotated
+      // key would let fresh registration erase its Notes (#1066).
+      try {
+        if (!hasHighlights(entry.id)) return id;
+      } catch { /* A failed lookup cannot establish that there are no Notes. */ }
+      protectedBooks++;
+      return null;
+    });
     for (const rename of plan.renames) {
       if (!rename.superseded) {
         const target = documentFile(rename.to, rename.format);
@@ -494,7 +506,9 @@ export function migrateDocumentIds(
   // A missing file or a short read can be temporary. Keep the next launch
   // eligible to finish migration even if the other entries were updated.
   if (!plan.unreadable) writeIdRule(rule);
-  return { entries: plan.entries, note: migrationSentence(plan) };
+  const summary = migrationSentence({ ...plan, unreadable: plan.unreadable - protectedBooks });
+  const protection = protectedBooks ? 'Some book files could not be matched to their saved highlights. Their entries were kept.' : null;
+  return { entries: plan.entries, note: [summary, protection].filter(Boolean).join(' ') || null };
 }
 
 /** Last, and only after the Library has been written: this file is what says the work does not have to be done again. */
