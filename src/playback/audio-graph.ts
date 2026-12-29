@@ -31,6 +31,26 @@ import { DEBUG_MODE } from '../debug/mode';
 
 let nextGraphId = 0;
 
+// Closing one Reading can overlap the next Play. The native session is
+// shared, and an already submitted deactivation must finish before the next
+// activation. Each context still closes independently (#967).
+let sessionChanges = Promise.resolve();
+let sessionUsers = 0;
+function changeReadingSession(active: boolean): Promise<void> {
+  const change = sessionChanges.then(async () => {
+    if (active) {
+      await AudioManager.setAudioSessionActivity(true);
+      sessionUsers++;
+    } else {
+      sessionUsers--;
+      if (sessionUsers === 0) await AudioManager.setAudioSessionActivity(false);
+    }
+  });
+  // The caller receives the rejection. Later changes can still run.
+  sessionChanges = change.catch(() => {});
+  return change;
+}
+
 /** Narration and pronunciation use native nodes, never JS audio worklets.
  * Keep the platform boundary here and avoid an unused worker per graph (#333).
  */
@@ -146,29 +166,38 @@ export async function createAudioGraph(first: PreparedClip, handlers: AudioGraph
    * fails. The node's own `start()` would activate the session too, but it
    * returns nothing and swallows the failure.
    */
-  await AudioManager.setAudioSessionActivity(true);
+  await changeReadingSession(true);
+  let context: AudioContext | undefined;
+  try {
+    /**
+     * Interruptions are observed here, and the Reading decides what follows them
+     * (#303). Unobserved, `SystemNotificationManager.handleInterruption` tells
+     * JavaScript nothing and calls the engine's own `onInterruptionEnd`, which
+     * restarts the native engine only when iOS sends `shouldResume`. iOS often
+     * does not: on the owner's iPhone one interruption ended with options 0
+     * (`interruption.end.hold`) and another never ended while the other app kept
+     * the audio. Both times the native engine stayed stopped, the Reading went on
+     * publishing `playing: true`, and the Player's first press was a Pause.
+     *
+     * Observed, the library still stops the native engine at `began`, and at
+     * `ended` it only tells JavaScript: the engine pauses at `began` and plays
+     * again at `ended` only with `shouldResume` (`engine.ts`). Footgun 3's
+     * prohibition is on pausing because a queue drained; this pause is the
+     * system's stop made visible, like output loss.
+     */
+    AudioManager.observeAudioInterruptions(true);
 
-  /**
-   * Interruptions are observed here, and the Reading decides what follows them
-   * (#303). Unobserved, `SystemNotificationManager.handleInterruption` tells
-   * JavaScript nothing and calls the engine's own `onInterruptionEnd`, which
-   * restarts the native engine only when iOS sends `shouldResume`. iOS often
-   * does not: on the owner's iPhone one interruption ended with options 0
-   * (`interruption.end.hold`) and another never ended while the other app kept
-   * the audio. Both times the native engine stayed stopped, the Reading went on
-   * publishing `playing: true`, and the Player's first press was a Pause.
-   *
-   * Observed, the library still stops the native engine at `began`, and at
-   * `ended` it only tells JavaScript: the engine pauses at `began` and plays
-   * again at `ended` only with `shouldResume` (`engine.ts`). Footgun 3's
-   * prohibition is on pausing because a queue drained; this pause is the
-   * system's stop made visible, like output loss.
-   */
-  AudioManager.observeAudioInterruptions(true);
+    const sampleRate = first.audio === 'samples' ? Math.min(first.sampleRate, 96_000) : AudioManager.getDevicePreferredSampleRate();
+    context = createNativeAudioContext(sampleRate);
+    return connectGraph(context, handlers);
+  } catch (error) {
+    await context?.close().catch(handlers.onError);
+    await changeReadingSession(false).catch(handlers.onError);
+    throw error;
+  }
+}
 
-  const sampleRate = first.audio === 'samples' ? Math.min(first.sampleRate, 96_000) : AudioManager.getDevicePreferredSampleRate();
-  const context = createNativeAudioContext(sampleRate);
-
+function connectGraph(context: AudioContext, handlers: AudioGraphHandlers): AudioGraph {
   /**
    * Footgun 6, and the loudest one. `pitchCorrection` is opt-in **per node**:
    * `AudioBufferBaseSourceNode` stores `pitchCorrection_(options.pitchCorrection)`
@@ -428,6 +457,7 @@ export async function createAudioGraph(first: PreparedClip, handlers: AudioGraph
     },
 
     async dispose() {
+      if (closed) return;
       sourceGeneration++;
       closed = true;
       trace('dispose');
@@ -449,7 +479,7 @@ export async function createAudioGraph(first: PreparedClip, handlers: AudioGraph
       // session back, which is a different thing: it happens when the owner has
       // stopped reading.
       try {
-        await AudioManager.setAudioSessionActivity(false);
+        await changeReadingSession(false);
       } catch (error) {
         handlers.onError(error);
       }
