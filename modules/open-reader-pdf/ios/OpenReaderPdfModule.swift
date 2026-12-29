@@ -12,6 +12,10 @@ public final class OpenReaderPdfModule: Module {
   public func definition() -> ModuleDefinition {
     Name("OpenReaderPdf")
 
+    Function("multipleLookupWords") { (text: String) -> Bool in
+      PdfLookup.multipleWords(text)
+    }
+
     AsyncFunction("inspect") { (uri: String) -> String in
       try ReaderPdfSource.inspect(uri)
     }.runOnQueue(ReaderPdfSource.queue)

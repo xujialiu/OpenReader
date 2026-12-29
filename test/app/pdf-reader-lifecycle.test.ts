@@ -1,4 +1,5 @@
 import { createElement } from 'react';
+import { Segmenter as GraphemeSegmenter } from 'unicode-segmenter/intl-adapter';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_SETTINGS, type AppSettings } from '../../src/app/settings';
@@ -17,10 +18,11 @@ import { PdfReader, type PdfEvent } from '../../src/renderer/pdf-reader';
 const probe = vi.hoisted(() => ({
   load: vi.fn<(id: DocumentId, options: { original(source: PdfLayout['source']): void }) => Promise<PdfLayout>>(),
   read: vi.fn(() => 0),
+  native: vi.fn(),
   starts: [] as number[],
   cue: (_: number) => {},
 }));
-vi.mock('expo', () => ({ requireNativeView: () => 'NativePage' }));
+vi.mock('expo', () => ({ requireNativeView: () => 'NativePage', requireNativeModule: probe.native }));
 vi.mock('react-native', () => ({ Button: 'Button', View: 'View', useColorScheme: () => 'light' }));
 vi.mock('@epubjs-react-native/core', () => ({ useReader: () => ({ injectJavascript() {}, goToLocation() {}, changeTheme() {} }) }));
 vi.mock('../../src/app/pdf', () => ({
@@ -193,6 +195,40 @@ describe('PDF Reader and Reading', () => {
   });
 
   const early = { kind: 'selection' as const, ranges: [{ page: 0, start: 0, end: 5 }], top: 12, bottom: 28 };
+
+  it.each(['absent', 'grapheme-only'] as const)('asks the PDF module for word boundaries with %s JS segmentation (#1011)', async capability => {
+    const text = '学习语言，知识';
+    const p = await mount();
+    const selected = vi.fn();
+    await p.press(r => { r.bridge.setLookupEnabled(true); r.bridge.onSelection(selected); });
+    await p.load(buildPdfLayout({ outline: [], pages: [{ text, label: '', width: 500, height: 600,
+      lines: [{ start: 0, end: text.length, x: 50, y: 80, width: 140, height: 12 }] }] }));
+    await p.event({ kind: 'ready', page: 0 });
+    const multipleLookupWords = vi.fn((passage: string) => passage === '学习语言');
+    probe.native.mockReturnValue({ multipleLookupWords });
+    const choose = (end: number, adjusted = true) => p.event({ ...early, ranges: [{ page: 0, start: 0, end }], adjusted });
+    vi.stubGlobal('Intl', Object.create(Intl, { Segmenter: { value: capability === 'absent' ? undefined : GraphemeSegmenter } }));
+    try {
+      await choose(4, false);
+      await choose(2);
+      expect(selected.mock.calls.map(([s]) => [s.text, s.multipleWords])).toEqual([['学习语言', true], ['学习', false]]);
+      expect(probe.native).toHaveBeenCalledWith('OpenReaderPdf');
+      expect(multipleLookupWords.mock.calls).toEqual([['学习语言'], ['学习']]);
+      expect(selected.mock.calls[1][0].session).toBe(selected.mock.calls[0][0].session);
+
+      // A missing export in an earlier binary or a failed native call must
+      // still deliver the complete passage with its punctuation boundaries.
+      probe.native.mockReturnValueOnce({}).mockReturnValueOnce({
+        multipleLookupWords() { throw new Error('Native call unavailable'); },
+      });
+      await choose(text.length);
+      await choose(2);
+      expect(selected.mock.calls.slice(2).map(([s]) => [s.text, s.multipleWords])).toEqual([[text, true], ['学习', false]]);
+    } finally {
+      vi.unstubAllGlobals();
+      probe.native.mockReset();
+    }
+  });
 
   it.each([false, true])('delivers only the latest verified press with original first=%s (#894)', async original => {
     const block = layout.blocks[1];

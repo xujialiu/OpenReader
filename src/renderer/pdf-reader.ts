@@ -16,7 +16,7 @@ import {
 // apostrophe or hyphen joins a compound, unlike a dash or a spaced hyphen.
 const compound = /^[-'’‐‑]$/u;
 const hanOrKana = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
-function multipleLookupWords(text: string): boolean {
+function multipleLookupWords(text: string, view?: PdfViewHandle): boolean {
   let segmenter: Intl.Segmenter | undefined;
   try {
     if (typeof Intl.Segmenter === 'function') segmenter = new Intl.Segmenter(undefined, { granularity: 'word' });
@@ -31,8 +31,15 @@ function multipleLookupWords(text: string): boolean {
     return false;
   }
 
-  // Hermes has no word segmenter. Count word-like runs, skipping surrounding
-  // punctuation. Preserve decimal/group separators and internal letter stops.
+  // Hermes needs Apple dictionary boundaries for unspaced phrases (#1011).
+  // Decide synchronously, before the Drawer can send text to either service.
+  try {
+    const multiple = view?.multipleLookupWords?.(text);
+    if (typeof multiple === 'boolean') return multiple;
+  } catch { /* Keep selection usable if the native call fails. */ }
+
+  // Older native modules can still count word-like runs across punctuation.
+  // Preserve decimal/group separators and internal letter stops.
   for (const part of text.matchAll(/[\p{L}\p{N}][\p{L}\p{M}\p{N}\p{Pc}\u00ad\u200c\u200d]*/gu)) {
     // A run can span scripts (NHKニュース). Han and kana can themselves
     // form a single word together. Never count those characters separately.
@@ -61,7 +68,10 @@ export type PdfEvent =
   | { kind: 'selection'; ranges: PdfRange[]; top: number; bottom: number; adjusted?: boolean }
   | { kind: 'browse' };
 
-export interface PdfViewHandle { command(json: string): Promise<void> }
+export interface PdfViewHandle {
+  command(json: string): Promise<void>;
+  multipleLookupWords?(text: string): boolean | undefined;
+}
 export interface PdfInsets { readonly top: number; readonly bottom: number; readonly openBottom?: number }
 interface PdfTap {
   event: Extract<PdfEvent, { kind: 'tap' }>;
@@ -625,7 +635,7 @@ export class PdfReader {
     this.receive?.({
       type: SELECTION_MESSAGE, text: passage.text, generation: this.generation, session: this.session,
       location: { ...passage, top, bottom, inside: mark?.id ?? null },
-      multipleWords: multipleLookupWords(passage.text), selecting: false,
+      multipleWords: multipleLookupWords(passage.text, this.view), selecting: false,
       tappedMark: tapped ? tapped.hasNote ? 'note' : 'highlight' : undefined,
     });
   }

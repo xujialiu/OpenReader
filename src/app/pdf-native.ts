@@ -1,6 +1,7 @@
 import { requireNativeModule } from 'expo';
 
 interface PdfFiles {
+  multipleLookupWords?(text: string): boolean;
   inspect(uri: string): Promise<string>;
   cover(uri: string): Promise<Uint8Array>;
   extract(uri: string): Promise<string>;
