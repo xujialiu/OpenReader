@@ -53,6 +53,19 @@ class OfflineCatalogueTest(unittest.TestCase):
             row = kit.summarize(db)['voices'][0]
             self.assertEqual((row['downloaded'], row['awaiting'], row['partial']), (1, 1, 0))
 
+    def test_voice_inventory_includes_earlier_selections_but_task_counts_only_the_latest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / 'catalog.sqlite'
+            self.make(db, modern=True)
+            with sqlite3.connect(db) as connection:
+                task, = json.loads(connection.execute("SELECT value FROM state WHERE name='tasks'").fetchone()[0])
+                task.update(chapters=['unowned'], ownedChapters=['a', 'unowned'])
+                connection.execute("UPDATE state SET value=? WHERE name='tasks'", (json.dumps([task]),))
+            report = kit.summarize(db)
+            self.assertEqual(report['tasks'][0]['chapters'], 1)
+            row = report['voices'][0]
+            self.assertEqual((row['chapters'], row['downloaded'], row['allSaved'], row['awaiting']), (2, 2, 2, 2))
+
     def test_models_keep_the_apps_exact_key_order(self):
         value = {'provider': 'fish', 'voice': 'en/dax', 'model': 's2-pro'}
         expected = hashlib.sha256(b'["fish","s2-pro","en/dax"]').hexdigest()

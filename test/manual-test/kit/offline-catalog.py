@@ -81,7 +81,8 @@ def summarize(path, library=None):
             owned = set()
             for task in tasks:
                 if digest(task['document']) == document and voice_key(task['voice']) == key:
-                    owned.update(task['chapters'])
+                    # A completed Download can retain earlier selections outside the current task (#402).
+                    owned.update(task.get('ownedChapters', task['chapters']))
             progress = db.execute(f'''SELECT ch.id,ch.prepared,{recheck} AS recheck,ch.text_count AS total,COUNT(c.key) AS saved
                 FROM chapters ch LEFT JOIN memberships m ON m.document=ch.document AND m.chapter=ch.id
                 LEFT JOIN clips c ON c.document=m.document AND c.voice=? AND c.key=m.clip_key AND c.state='ready'
