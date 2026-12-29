@@ -196,6 +196,40 @@ it("retries an interrupted cleanup and keeps Clips that were not selected (#313)
   } finally { vi.restoreAllMocks(); close(); }
 });
 
+it.each(["directory", "Clip"])("finishes other deletions after a refused %s during recovery (#930)", async fault => {
+  const { catalog, close, repository, files, disk } = setup();
+  try {
+    await catalog.initialize();
+    const keep = { ...voice, voice: "B" };
+    await repository.saveClip("book", keep, "Keep.", clip, () => true);
+    for (let n = 0; n < 70; n++) await repository.saveClip("book", voice, String(n), clip, () => true);
+    await catalog.beginOtherVoicesRemoval(documentKey("book"), voiceKey(keep));
+    await repository.saveClip("other", voice, "Other.", clip, () => true);
+    if (fault === "directory") {
+      await catalog.removeDocument(documentKey("other"));
+      vi.spyOn(files, "removeDocumentFiles").mockRejectedValueOnce(new Error("Access refused"));
+    } else {
+      await catalog.beginOtherVoicesRemoval(documentKey("other"), voiceKey(keep));
+      vi.spyOn(files, "remove").mockRejectedValueOnce(new Error("Access refused"));
+    }
+    const reopened = new OfflineRepository(catalog, files);
+    await reopened.recover();
+    await expect(reopened.cleanup).rejects.toThrow("Access refused");
+    const pending = await catalog.pendingDeletes();
+    expect(pending).toHaveLength(1);
+    expect(await catalog.removals()).toEqual(fault === "directory" ? [documentKey("other")] : []);
+    expect(disk.has(at(pending[0]))).toBe(true);
+    expect(disk.size).toBe(2);
+
+    const recovered = new OfflineRepository(catalog, files);
+    await recovered.recover();
+    await recovered.cleanup;
+    expect(await catalog.pendingDeletes()).toEqual([]);
+    expect(await catalog.removals()).toEqual([]);
+    expect([...disk.keys()]).toEqual([at(audioAddress("book", keep, "Keep."))]);
+  } finally { close(); }
+});
+
 it("two concurrent cleanup sweeps do not reuse each other's stale batches (#313)", async () => {
   const { catalog, close, repository, files, disk } = setup();
   const held = latch(), removing = latch();

@@ -150,18 +150,35 @@ export class OfflineRepository {
    * already gone; the next cleanup removes nothing and drops them.
    */
   private async cleanDeletions(only?: string) {
+    let failure: { error: unknown } | undefined;
+    const refused = new Set<string>();
     for (const document of await this.catalog.removals()) {
       if (only && document !== only) continue;
-      await this.serialize(document, () => this.finishDocumentRemoval(document));
+      try {
+        await this.serialize(document, () => this.finishDocumentRemoval(document));
+      } catch (error) {
+        failure ??= { error };
+        refused.add(document); // Keep the directory and its rows for a single retry.
+      }
     }
     // This list chooses queues, never files. Each queue reads its own current
     // batch AFTER admission, so an older sweep cannot delete a new save (#313).
     for (const document of only ? [only] : await this.catalog.deletionDocuments()) {
+      if (refused.has(document)) continue;
+      // Advance past refused files once per sweep. Their rows remain pending
+      // while independent removals can still release space (#930).
+      let after: AudioAddress | undefined;
       while (await this.serialize(document, async () => {
-        const batch = await this.catalog.pendingDeletes(document, FILE_BATCH);
+        const batch = await this.catalog.pendingDeletes(document, FILE_BATCH, after);
+        after = batch.at(-1);
         const voices = new Map<string, string[]>();
         await visitFiles(batch, async (audio) => {
-          await this.files.remove(audio);
+          try {
+            await this.files.remove(audio);
+          } catch (error) {
+            failure ??= { error };
+            return;
+          }
           let keys = voices.get(audio.voice);
           if (!keys) {
             keys = [];
@@ -178,6 +195,7 @@ export class OfflineRepository {
         await nextTurn();
       }
     }
+    if (failure) throw failure.error;
   }
   /** Called only inside the file queue, including before a save reuses a directory. */
   private async finishDocumentRemoval(document: string) {
