@@ -63,14 +63,15 @@ if (mode === 'install') {
     M.timer = setInterval(() => {
       const now = Date.now();
       const t = rt.downloadTasks(D)[0];
-      const what = t ? t.state + ' ' + t.current : 'none';
-      if (what !== lastTask) { M.events.push({ t: now, name: 'task', v: t && t.state, current: t && t.current, error: t && t.error }); lastTask = what; }
+      const id = t && (t.writing ? t.writing[0] : t.current);
+      const what = t ? t.state + ' ' + id : 'none';
+      if (what !== lastTask) { M.events.push({ t: now, name: 'task', v: t && t.state, current: id, error: t && t.error }); lastTask = what; }
       const r = rt.preparationRequest();
       if (!r || byToken.has(r.token)) return;
       const plan = rt.planOf(r.document);
-      const current = t && t.current && plan ? plan.chapters.find((c) => c.id === t.current) : null;
+      const current = id && plan ? plan.chapters.find((c) => c.id === id) : null;
       const open = M.requests.filter((q) => q.end === undefined).length;
-      const q = { token: r.token, section: r.section, document: r.document, seen: now, state: t && t.state, current: t && t.current,
+      const q = { token: r.token, section: r.section, document: r.document, seen: now, state: t && t.state, current: id,
         role: t && t.state === 'preparing' && current && current.section === r.section ? 'writer' : 'ahead', overlap: open,
         chapters: plan ? plan.chapters.filter((c) => c.section === r.section).map((c) => c.id) : [] };
       byToken.set(r.token, q); M.requests.push(q);

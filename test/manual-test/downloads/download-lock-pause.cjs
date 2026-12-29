@@ -85,7 +85,8 @@ function persisted() {
       let value; try { value = JSON.parse(row); } catch { continue; }
       if (!Array.isArray(value)) continue;
       const t = value.find((x) => x && x.document === documentId && x.voice?.provider === provider && x.voice?.voice === voice);
-      if (t) return `${t.state}${t.current ? ` ${t.current}` : ''}`;
+      const current = t && (t.writing ? t.writing[0] : t.current);
+      if (t) return `${t.state}${current ? ` ${current}` : ''}`;
     }
     return '(no task)';
   } catch (e) { return `(unread: ${e.message.split('\n')[0].slice(0, 60)})`; } finally { rmSync(copy, { recursive: true, force: true }); }
@@ -95,7 +96,7 @@ const harness = (command) => writeFileSync(join(container, 'Documents', 'harness
 const playing = () => evaluate(`${player}.playing`, 4000).catch(() => null);
 const state = async () => {
   try {
-    return await evaluate(`(() => { const a = ${a}; const t = ${task}; return t ? t.state + (t.current ? ' ' + t.current : '') : 'none'; })()`, 4000);
+    return await evaluate(`(() => { const a = ${a}; const t = ${task}; const current = t && (t.writing ? t.writing[0] : t.current); return t ? t.state + (current ? ' ' + current : '') : 'none'; })()`, 4000);
   } catch { return '(no answer)'; }
 };
 const before = new Set(births());

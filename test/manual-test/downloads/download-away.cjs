@@ -86,7 +86,7 @@ const harness = (command) => writeFileSync(join(container, 'Documents', 'harness
 const playing = () => evaluate(`${player}.playing`).catch(() => null);
 const state = async () => {
   try {
-    return await evaluate(`(() => { const a = ${a}; const t = ${task}; return JSON.stringify(t && { state: t.state, current: t.current, error: t.error, failed: t.failed }); })()`);
+    return await evaluate(`(() => { const a = ${a}; const t = ${task}; return JSON.stringify(t && { state: t.state, current: t.writing ? t.writing[0] : t.current, error: t.error, failed: t.failed }); })()`);
   } catch (e) { return `(no answer: ${e.message.split('\n')[0].slice(0, 80)})`; }
 };
 const before = new Set(births());
