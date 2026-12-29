@@ -36,7 +36,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ProviderId } from '../core/providers/types';
 
 import { Drawer, DrawerFooter, DrawerMenuRow, DrawerRow, DrawerRowText, DrawerScroll } from './drawer';
-import { PROVIDER_LABELS, type AppSettings } from './settings';
+import { isOpenRouterFishModel, PROVIDER_LABELS, type AppSettings } from './settings';
 import { useFishModels } from './use-fish-models';
 import { useOpenRouterModels } from './use-openrouter-models';
 import type { VoiceLists } from './use-voices';
@@ -135,7 +135,12 @@ function VoicePicker({ settings, lists, onChoose, pending, error }: Omit<VoiceSh
     askRef.current = lists;
   }, [lists]);
   useEffect(() => {
-    if (canList && !askRef.current.voicesOf(looking, routerModel)?.length) askRef.current.ask(looking, routerModel);
+    // OpenRouter's refreshed Model catalogue already contains its speakers.
+    // Only Fish Audio needs a separate request to list them (#954).
+    const published = routerModel && !isOpenRouterFishModel(routerModel);
+    if (canList && (published || !askRef.current.voicesOf(looking, routerModel)?.length)) {
+      askRef.current.ask(looking, routerModel);
+    }
     // On opening and when the Provider, Model or Voice sources change. Through a
     // ref because `lists` is a fresh object every render and depending on it
     // would ask again on every one of them.
