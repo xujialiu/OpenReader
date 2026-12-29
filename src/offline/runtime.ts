@@ -61,7 +61,7 @@ import { purchases } from "../app/purchase";
 import { debugLog, describeProblem, formatLogMessage, shortId, type LogField } from "../debug/debug-log";
 import { DEBUG_MODE } from "../debug/mode";
 import { onDebugNote } from '../debug/debug-note';
-import { downloadActionLine, offlineSummaryLine, voiceFacts } from './diagnostics';
+import { downloadActionLine, downloadFailureLine, offlineSummaryLine, voiceFacts } from './diagnostics';
 import { offlineRepository } from "./database";
 import { audioKey, voiceKey, documentKey } from "./catalog-keys";
 import { createRechecks, RecheckInterrupted, type RecheckSection } from "./rechecks";
@@ -773,7 +773,7 @@ const scheduler = createScheduler({
     if (!task.chapters.includes(chapter.id)) return chapter;
     return planOf(task.document)!.chapters.find((c) => c.id === chapter.id)!;
   },
-  fetch: async (task, text, chapter) => {
+  fetch: async (task, text, chapter, sentence) => {
     if (task.recheckHeld?.includes(chapter)) return;
     const key = JSON.stringify([
       task.document,
@@ -788,10 +788,11 @@ const scheduler = createScheduler({
     // including a shared request another caller still needs (#594).
     const canSend = () => wanted() && (task.state === 'downloading' || task.state === 'preparing') &&
       !pausing.isPaused(task, chapter);
+    const started = DEBUG_MODE ? Date.now() : 0;
     const clip = await synthesize(task.document, task.voice, speech, settings, { atOnce: atOnce(task.voice) }, canSend)
       .catch((problem: unknown) => {
-        if (!(problem instanceof SupersededClip))
-          debugLog("download", `${shortId(task.document)} chapter ${chapter}: a sentence was not synthesized, ${describeProblem(problem)}`);
+        if (DEBUG_MODE && !(problem instanceof SupersededClip))
+          debugLog("download", ...downloadFailureLine(task, chapter, sentence, speech, Date.now() - started, problem));
         throw problem;
       });
     const repository = await offlineRepository();

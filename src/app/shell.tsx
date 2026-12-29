@@ -32,6 +32,7 @@ import { AcknowledgementScreen, AcknowledgementsScreen } from './acknowledgement
 // WALKTHROUGH-HARNESS
 import { File as HxFile, Paths as HxPaths } from 'expo-file-system';
 import { hlog, useHarnessCommands, breakFetch, unbreakFetch, watchFetch, type HarnessCommand } from './walkthrough-harness';
+import { walkthroughDownload } from './walkthrough-download';
 import { asDocumentId } from '../core/document';
 import { readProviderKey, saveProviderKey } from '../keys/store';
 
@@ -224,6 +225,7 @@ function ReaderShell({ initial, upgrade }: { initial: AppSettings | null; upgrad
   // WALKTHROUGH-HARNESS
   useHarnessCommands((command: HarnessCommand) => {
     const what = String(command.do);
+    if (what === 'downloadstatus' || what === 'resumedownload') return void walkthroughDownload(command);
     if (what === 'add') {
       void library.add(new HxFile(HxPaths.document, 'Inbox', String(command.file)), { move: false }).then(
         // Without `nameTaken` a name taken in the Folder is refused, never cancelled (#227).

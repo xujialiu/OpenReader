@@ -247,7 +247,11 @@ open reader writes the status line every 5 s, about a tenth of that.
   every saved clip), its finish, its expiry with the payload ADR 0053 added,
   and the bounded background time's expiry. A download's successful requests
   are not written, since a long one asks for tens of thousands of sentences;
-  its failures are.
+  its failures are. Each synthesis failure includes the original chapter
+  position, the scheduler attempt, elapsed milliseconds, Voice, Model,
+  title and a bounded Speech Text quotation (#901). Titles and quotations
+  use separate document fields for redaction before shortening. A withdrawn
+  request produces no sentence error.
 - **Sync** (`use-sync.ts`): each run's start with `cutAddress` of the server,
   its outcome (trigger, result, error, the file's item count, places taken,
   whether it uploaded) and each connection check.

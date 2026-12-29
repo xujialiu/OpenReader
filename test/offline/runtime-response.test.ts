@@ -57,7 +57,7 @@ async function fixture(fish = false) {
   // Drain startup before controlling the request and retry clocks.
   await new Promise(resolve => setTimeout(resolve, 0));
   vi.useFakeTimers();
-  return { runtime, voice, settings, saveClip };
+  return { runtime, voice, settings, saveClip, chapter };
 }
 
 it.each(['key', 'storage', 'consent'] as const)('rechecks demand after a delayed %s before sending speech (#576)', async wait => {
@@ -345,6 +345,37 @@ async function fishDownload() {
   expect(signals).toHaveLength(1);
   return { streams, signals, saveClip, send: (text: string) => streams[0].enqueue(new TextEncoder().encode(text)) };
 }
+
+it('moves past a full window of Fish Audio timeouts and retries only the gaps (#901)', async () => {
+  const { runtime, voice, settings, saveClip, chapter } = await fixture(true);
+  const lines = ['Already saved.', 'Still missing.', 'Also missing.', 'Next sentence.'];
+  chapter.texts = [lines[0], lines[0], ...lines.slice(1)];
+  chapter.textCount = chapter.texts.length;
+  await saveClip('book', voice, lines[0]);
+  saveClip.mockClear();
+  runtime.configureDownloads({ ...settings, sentencesAtOnce: { ...settings.sentencesAtOnce, fish: 2 } });
+  let stalled = true;
+  const sent: string[] = [];
+  vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+    const text = JSON.parse(String(init.body)).text.replace(/^\[Speak in [^\]]+\] /, '');
+    sent.push(text);
+    return new Response(stalled && text !== lines[3] ? new ReadableStream() : fishEvent(),
+      { headers: { 'Content-Type': 'text/event-stream' } });
+  });
+  await runtime.startDownload('book', voice, ['a']);
+  await vi.advanceTimersByTimeAsync(60_010);
+  expect(sent).toEqual(lines.slice(1));
+  expect(saveClip.mock.calls.map(([, , text]) => text)).toEqual([lines[3]]);
+  await vi.advanceTimersByTimeAsync(125_000);
+  expect(sent).toHaveLength(7);
+  const task = runtime.downloadTasks('book')[0];
+  expect(task).toMatchObject({ state: 'done', failed: ['a'] });
+  stalled = false;
+  runtime.toggleTask(task);
+  await vi.advanceTimersByTimeAsync(100);
+  expect(sent.slice(7).sort()).toEqual(lines.slice(1, 3).sort());
+  expect(task).toMatchObject({ state: 'done', failed: [], error: null });
+});
 
 it('finishes a slow Fish Audio Download after audio arrives before the initial deadline (#900)', async () => {
   const { streams, signals, saveClip } = await fishDownload();

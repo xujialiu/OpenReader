@@ -119,6 +119,42 @@ and the reading ran out of text 11 minutes later.
 Done when you can name the first line where the state went wrong, and the app's
 state at that line.
 
+### Locate a failed Download sentence
+
+```sh
+python3 test/manual-test/kit/debug-log-timeline.py LOG --skip sync,provider --width 1000 | grep -F '[download]'
+```
+
+On a synthesis failure, `sentence=62/221` identifies the first occurrence
+of the requested text in that chapter, counting from one before duplicate
+or saved texts are skipped. `attempt` is the scheduler attempt. A Provider
+can also retry HTTP internally. Look for the elapsed time in milliseconds,
+Speech Text length, short redacted quotation, chapter title, Voice, Model
+and error. A later success can fill that gap. A row at `77 / 221` counts
+saved positions, which may be anywhere in the chapter.
+
+To check one existing task while the app is running, use the full Document
+Id and the task's own id from the `tasks` value in the catalogue's `state`
+table. Match the Voice and Model before selecting the task.
+
+```sh
+node test/manual-test/kit/phone-hx.cjs IPHONE_UDID '{"do":"downloadstatus","document":"DOCUMENT_ID","taskId":"TASK_ID"}'
+```
+
+Match the returned `probe seq` to the command. The counts use the saved
+plan and owned chapters for that Voice. Empty entries have no denominator
+share. Check `pending` and `held` before interpreting completeness.
+
+Only with explicit authorization to resume this Download, use the
+single-use value in `resume` within 60 seconds, in the same running app.
+The action invokes Resume all or Retry failed and can send speech requests.
+A changed selection, an active Download or a stale token refuses the action.
+Check a fresh status afterwards. A queued action does not prove progress.
+
+```sh
+node test/manual-test/kit/phone-hx.cjs IPHONE_UDID '{"do":"resumedownload","document":"DOCUMENT_ID","taskId":"TASK_ID","token":"TOKEN"}'
+```
+
 ### When Downloaded disagrees with the saved sentence count
 
 Read `[offline] launch` first. `Downloaded` is last-known completeness;

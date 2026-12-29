@@ -133,6 +133,29 @@ it('commits a shared Clip once while pages overlap, and retains it until its las
   expect(disk.size).toBe(0);
 });
 
+it('persists the rest of a PDF chapter after a refusal and fills just the gap after relaunch (#901)', async () => {
+  const { SynthesisError } = await import('../../src/core/providers/errors');
+  const sentences = ['Missing.', 'Second.', 'Third.', 'Fourth.', 'Fifth.', 'Sixth.'];
+  mock.read.mockResolvedValue(plan([sentences.join(' '), 'Next page.', '...']));
+  await open();
+  mock.send.mockRejectedValueOnce(new SynthesisError('unknown', 'Refused.'));
+  await runtime.enqueue(id, voice, ['pdf:p0', 'pdf:p1']);
+  await done();
+  expect(mock.send.mock.calls.map(([text]) => text)).toEqual([...sentences, 'Next page.']);
+  await launch();
+  await open();
+  expect(progress(0)).toMatchObject({ count: 5, complete: false });
+  expect(progress(1)).toMatchObject({ count: 1, complete: true });
+  const [task] = runtime.downloadTasks(id);
+  expect(task.failed).toEqual(['pdf:p0']);
+  mock.send.mockClear();
+  runtime.toggleTask(task);
+  await done();
+  expect(mock.send.mock.calls.map(([text]) => text)).toEqual(['Missing.']);
+  await until(() => expect(progress(0)).toMatchObject({ count: 6, complete: true }));
+  expect(task.failed).toEqual([]);
+});
+
 it('resumes a page-only selection from the saved PDF plan before Library metadata arrives', async () => {
   await open();
   await store.catalog.saveTasks([{

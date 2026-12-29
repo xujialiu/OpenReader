@@ -3,6 +3,14 @@ import { SupersededClip } from '../playback/synthesis-demand';
 import type { Chapter, DownloadTask, NarrationPlan } from './model';
 import { finishSelection, selectionComplete } from './completion';
 
+/** Original chapter coordinates survive deduplication, saved Clips and retries. */
+export interface DownloadSentence {
+  ordinal: number;
+  total: number;
+  attempt: number;
+  title: string;
+}
+
 export interface SchedulerDeps {
   tasks(): DownloadTask[];
   plan(document: string): NarrationPlan | null | Promise<NarrationPlan | null>;
@@ -10,7 +18,7 @@ export interface SchedulerDeps {
   connected(): boolean;
   allowed(): boolean;
   exists(task: DownloadTask, text: string): boolean | Promise<boolean>;
-  fetch(task: DownloadTask, text: string, chapter: string): Promise<void>;
+  fetch(task: DownloadTask, text: string, chapter: string, sentence: DownloadSentence): Promise<void>;
   load?(task: DownloadTask, chapter: Chapter): Promise<Chapter>;
   /** One chapter's text, from the hidden rendering, which answers one request at a time; the scheduler never has two out. */
   prepare?(task: DownloadTask, chapter: Chapter): Promise<Chapter>;
@@ -202,15 +210,16 @@ export function createScheduler(deps: SchedulerDeps) {
     }
     await deps.changed();
   }
+  type Request = DownloadSentence & { text: string; retryAt?: number };
   /** A chapter being written in a pass. */
   interface Begun {
     id: string;
-    /** Its texts, each once (a text it holds twice is asked for once); null until its text is prepared and loaded. */
-    texts: string[] | null;
+    /** One entry per distinct text, then any deferred network retries. */
+    texts: Request[] | null;
     /** How many of `texts` have been taken, and how many of those are out. */
     taken: number;
     out: number;
-    /** Takes no more: paused or removed while it was written, failed, or never loaded. */
+    /** Takes no more after withdrawal, a task-wide stop or a failed load. */
     stopped: boolean;
     /** The writer is preparing its text: the chapter whose ring spins. */
     preparing: boolean;
@@ -232,10 +241,9 @@ export function createScheduler(deps: SchedulerDeps) {
    * still in the task and not paused, the scheduler is allowed, the device is
    * online. A chapter paused or removed takes no more and keeps what its
    * requests out bring, and its places go to the chapters after it. A
-   * provider's failure of one text, once its retries are spent, stops its own
-   * chapter, which is recorded as failed once its other requests have settled;
-   * the others go on. A failure that is not one chapter's (a key, quota,
-   * refusal, the store, a chapter's preparation, the network) stops the whole
+   * sentence failure leaves the rest of the chapter eligible. Record the
+   * chapter as failed when all its texts have settled. A key, quota,
+   * refusal, the store, a chapter's preparation or loss of connectivity stops the whole
    * window, and is recorded once nothing is out. A failure met after its
    * chapter was paused or removed is not that chapter's to record.
    *
@@ -280,6 +288,10 @@ export function createScheduler(deps: SchedulerDeps) {
     const publish = () => { task.writing = begun.map((b) => b.id); };
 
     function fail(b: Begun, error: unknown) {
+      if (error instanceof SynthesisError && !blocks(error) && here(b.id) && deps.connected()) {
+        b.error ??= error;
+        return;
+      }
       b.stopped = true;
       // Paused or removed while its request was out: that failure is no longer this chapter's to record (#56).
       if (error instanceof SupersededClip || !canRecord(b.id, error)) return;
@@ -291,10 +303,10 @@ export function createScheduler(deps: SchedulerDeps) {
         task.state = 'waiting';
         return;
       }
-      if (!online || blocks(error)) stops.push({ chapter: b.id, error });
-      else b.error ??= error;
+      stops.push({ chapter: b.id, error });
     }
-    function launch(b: Begun, text: string) {
+    function launch(b: Begun, request: Request) {
+      const { text } = request;
       out++; b.out++;
       // Both pages can need the same cross-page sentence while the first
       // write is still pending. Wait through its commit, then check storage:
@@ -303,15 +315,29 @@ export function createScheduler(deps: SchedulerDeps) {
       const flight = (async () => {
         try {
           if (previous) await previous;
+          if (request.retryAt !== undefined) {
+            const remaining = request.retryAt - Date.now();
+            if (remaining > 0) await deps.wait(remaining);
+          }
           if (await deps.exists(task, text)) return;
           // A text not sent leaves its chapter unfinished in this pass.
           if (!here(b.id) || !going() || b.stopped) { b.stopped = true; return; }
-          for (let attempt = 0; ; attempt++) {
-            try { await deps.fetch(task, text, b.id); break; }
+          if (!deps.connected()) { b.stopped = true; task.state = 'waiting'; return; }
+          for (;;) {
+            try { await deps.fetch(task, text, b.id, request); break; }
             catch (error) {
-              if (!active(task) || !deps.connected() || !(error instanceof SynthesisError) || !error.retriable || attempt >= 2) throw error;
-              await deps.wait(1000 * (attempt + 1));
+              if (!here(b.id) || !deps.connected() || !(error instanceof SynthesisError) || !error.retriable || request.attempt >= 3) throw error;
+              const delay = 1000 * request.attempt;
+              // A whole window can time out together (#901). Let fresh texts
+              // through first. Keep rate limits and local server backoff inline.
+              if (error.kind === 'network' && b.texts && b.taken < b.texts.length) {
+                b.texts.push({ ...request, attempt: request.attempt + 1, retryAt: Date.now() + delay });
+                return;
+              }
+              await deps.wait(delay);
               if (!here(b.id) || !going() || b.stopped) { b.stopped = true; return; }
+              if (!deps.connected()) throw error;
+              request = { ...request, attempt: request.attempt + 1 };
             }
           }
           await deps.changed();
@@ -326,12 +352,12 @@ export function createScheduler(deps: SchedulerDeps) {
       });
     }
     /** The next text to send, from the chapters begun in the order they were begun. */
-    function take(): { b: Begun; text: string } | null {
+    function take(): { b: Begun; request: Request } | null {
       for (const b of begun) {
         // A chapter with every text out is left to finish: paused then, it is finished once they are back.
         if (b.stopped || b.texts === null || b.taken >= b.texts.length) continue;
         if (!here(b.id)) { b.stopped = true; continue; }
-        return { b, text: b.texts[b.taken++] };
+        return { b, request: b.texts[b.taken++] };
       }
       return null;
     }
@@ -363,7 +389,13 @@ export function createScheduler(deps: SchedulerDeps) {
         }
         if (deps.load) chapter = await deps.load(task, chapter);
         if (!here(b.id)) return;
-        b.texts = [...new Set(chapter.texts)];
+        const seen = new Set<string>();
+        b.texts = [];
+        for (const [index, text] of chapter.texts.entries()) {
+          if (seen.has(text)) continue;
+          seen.add(text);
+          b.texts.push({ text, ordinal: index + 1, total: chapter.texts.length, title: chapter.title, attempt: 1 });
+        }
         if (!begun.includes(b)) { begun.push(b); publish(); }
         prepareAhead();
       } catch (error) {
@@ -386,7 +418,7 @@ export function createScheduler(deps: SchedulerDeps) {
         if (!b.stopped && b.texts !== null && b.taken < b.texts.length) continue;
         if (b.texts === null && !b.stopped) continue;
         begun.splice(begun.indexOf(b), 1);
-        if (b.stopped) ended = false;
+        if (b.stopped || b.error !== undefined) ended = false;
         else finished.add(b.id);
         if (b.error !== undefined && active(task) && here(b.id)) await record(task, b.id, b.error);
       }
@@ -411,7 +443,7 @@ export function createScheduler(deps: SchedulerDeps) {
           while (out < width()) {
             if (!deps.connected()) { task.state = 'waiting'; break; }
             const next = take();
-            if (next) { launch(next.b, next.text); continue; }
+            if (next) { launch(next.b, next.request); continue; }
             if (!ended && !away) beginning = begin().finally(() => { beginning = null; poke(); });
             break;
           }

@@ -53,13 +53,21 @@ describe('durable download scheduling', () => {
     expect(f.tasks[0].error).toBeNull();
     expect(f.tasks[0].failed).toEqual([]);
   });
-  it('bounds transient retries then continues later chapters without false whole completion', async () => {
+  it('keeps downloading after one refused sentence in the only selected chapter (#901)', async () => {
+    const f = fixture();
+    f.tasks[0].chapters = ['a'];
+    f.fetch.mockRejectedValueOnce(new SynthesisError('decode-failed'));
+    await f.scheduler.run();
+    expect([...f.stored]).toEqual(['Two.']);
+    expect(f.tasks[0]).toMatchObject({ state: 'done', failed: ['a'], error: 'decode-failed' });
+  });
+  it('gives the next sentence priority over network retries and still writes the next chapter (#901)', async () => {
     const f = fixture();
     f.fetch.mockImplementation(async (_, text) => { if (text === 'One.') throw new SynthesisError('network'); f.stored.add(text); });
     await f.scheduler.run();
-    expect(f.fetch.mock.calls.map((c) => c[1])).toEqual(['One.', 'One.', 'One.', 'Three.']);
+    expect(f.fetch.mock.calls.map((c) => c[1])).toEqual(['One.', 'Two.', 'One.', 'One.', 'Three.']);
     expect(f.tasks[0].failed).toEqual(['a']);
-    expect(f.stored.has('Two.')).toBe(false);
+    expect(f.stored.has('Two.')).toBe(true);
   });
   it.each(['auth', 'quota', 'no-key', 'declined'] as const)('pauses all remaining requests on %s', async (kind) => {
     const f = fixture(); f.fetch.mockRejectedValue(new SynthesisError(kind));
@@ -316,11 +324,12 @@ describe('several sentences at once (#64), carried past the end of a chapter (#3
     expect(f.task.state).toBe('blocked');
     expect(f.task.error).toBe('Refused.');
   });
-  it('fails the chapter once its retries are spent and starts no more of it, while the next chapter goes on (#311)', async () => {
+  it('keeps the rest of a failed chapter and lets the next chapter go on (#311, #901)', async () => {
     const r = requests((text) => (text === 'A3' ? 4 : 1), (_, text) => { if (text === 'A1') throw new SynthesisError('network'); });
     const f = book(4, 3, r.request);
     await f.scheduler.run();
     expect(r.starts().filter((e) => e === 'start A1')).toHaveLength(3);
+    expect(f.saved).toEqual(new Set(['A2', 'A3', 'A4', 'B1']));
     expect(f.task.failed).toEqual(['a']);
     // The chapter after it does not wait for the failed chapter's other request.
     expect(r.events.indexOf('start B1')).toBeLessThan(r.events.indexOf('end A3'));
