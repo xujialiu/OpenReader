@@ -79,14 +79,17 @@ export function pageAlignment(page: PdfPage, info: SdtPage, pageIndex: number): 
     const raw = page.text.slice(l.start, l.end);
     const s = spelling(raw, expansions, l.start);
     if (s.text) lines.push({ box, spelling: s });
-    if (repaired && s.offsets.some(at => repeats.has(at))) {
-      lines.push({ box, spelling: spelling(raw, repaired, l.start), wholeLine: true });
-    }
+    const repeat = repaired && s.offsets.some(at => repeats.has(at));
+    if (repeat) lines.push({ box, spelling: spelling(raw, repaired, l.start), wholeLine: true });
     // The processor can retain the same private code as PDFKit. Only its
     // original location can say which of several fonts supplied that code.
     if (expansions.size && /[\ue000-\uf8ff]/u.test(raw)) {
       const original = spelling(raw, undefined, l.start);
-      if (original.text !== s.text) lines.push({ box, spelling: original, original: true });
+      if (original.text === s.text) continue;
+      lines.push({ box, spelling: original, original: true });
+      // SDT may restore the repeated letter but retain some or all private
+      // codes. Verify the same complete line before expanding those codes.
+      if (repeat) lines.push({ box, spelling: spelling(raw, repeats, l.start), original: true, wholeLine: true });
     }
   }
 

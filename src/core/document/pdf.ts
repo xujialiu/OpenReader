@@ -2,7 +2,7 @@ import type { Block, BlockRole } from '../segmenter';
 
 /** Raise when PDF reading order, selection, exclusions or coverage change. Shared
  * sentence rules have their own SEGMENTATION revision. */
-export const PDF_REVISION = 28;
+export const PDF_REVISION = 29;
 
 export interface PdfSpelling {
   /** Earlier PDFKit or SDT spelling, used only when checking a saved position. */

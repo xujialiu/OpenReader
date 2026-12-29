@@ -648,6 +648,34 @@ it('maps a second dropped letter at a recovered word boundary in the same SDT li
   expect(pdfPlan(layout, pdfRanges).chapters[0].texts).toEqual([printed]);
 });
 
+it.each([
+  ['Al the \ue01felds.', 'All the \ue01felds.', 'All the fields.'],
+  ['Al the \ue01felds to our le\ue01f.', 'All the fields to our le\ue01f.', 'All the fields to our left.'],
+  ['Al the \ue01felds to our le\ue01f.', 'All the \ue01felds to our left.', 'All the fields to our left.'],
+])('maps a verified repeated letter with private glyphs in “%s” (#1030)', (raw, earlier, printed) => {
+  const page = sheet([[raw, 10, 10, 160], [raw, 210, 10, 160]]);
+  const source = { pages: [page], outline: [] };
+  const read = (text = earlier, width = 160) => project(source, [node('paragraph', text, 0, 10, 10, width)]);
+  page.expansions = [...page.text.matchAll(/\ue01f/gu)].map(m => ({
+    at: m.index, text: page.text[m.index + 1] === '.' ? 'ft' : 'fi',
+  }));
+  const old = read();
+  const place = pdfReadingPlace(pdfNarration(old.blocks, 'en')[0], old.blocks)!;
+  expect(old.runs[0]).toEqual([]);
+  page.insertions = page.lines.map(line => ({ at: line.start + 2, text: 'l' }));
+  const layout = read();
+  expect(pdfPlan(layout, pdfRanges).chapters[0].texts).toEqual([printed]);
+  expect(pdfRanges(layout, 0, 0, printed.length)).toEqual([{ page: 0, start: 0, end: raw.length }]);
+  expect(pdfHit(layout, 0, 0)).toEqual({ block: 0, offset: 0 });
+  expect(pdfHit(layout, 0, 7)).toEqual({ block: 0, offset: 8 });
+  expect(pdfRanges(layout, 0, 2, 3)).toEqual([{ page: 0, start: 1, end: 2 }]);
+  expect(passageFor(layout, [{ page: 0, start: 0, end: raw.length }])?.text).toBe(printed);
+  expect(layout.blocks[0].pdfOriginalText).toBe(earlier);
+  expect(pdfReadingPercentage(layout, place)).toBe(0);
+  expect(read(earlier, 360).runs[0]).toEqual([]);
+  expect(read(earlier.replace('All', 'Alt')).runs[0]).toEqual([]);
+});
+
 it('maps both units of a decomposed SDT accent without changing the spoken spelling (#807)', () => {
   const raw = 'Café noir', spoken = 'Cafe\u0301 noir';
   const page = sheet([[raw, 20, 10, 90], [spoken, 170, 10, 90]]);
