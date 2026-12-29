@@ -96,10 +96,15 @@ function rebaseSettingsEdit<T>(shown: T, edited: T, saved: T): T {
   return edited;
 }
 
+// The saved switches may be off. A shared copy and a changed Reading
+// Position can outlive this temporary fallback (#1104).
+const UNAVAILABLE_SETTINGS: AppSettings = { ...DEFAULT_SETTINGS, shareHighlights: false, savePositionWhilePaused: false };
+const UNAVAILABLE_NOTICE = 'Until settings load, Share won’t add OpenReader highlights or notes. Choosing a sentence while paused won’t save your place.';
+
 function loadSettings(): AppSettings | null | 'upgrade' {
   try { return readSettings(); } catch (error) {
     if (error instanceof OpenAIUpgradeRequired) return 'upgrade';
-    Alert.alert('Settings could not be loaded', 'The settings file could not be read. Check device storage before editing settings.');
+    Alert.alert('Settings could not be loaded', `${UNAVAILABLE_NOTICE} Check device storage before editing settings.`);
     return null;
   }
 }
@@ -146,7 +151,7 @@ export function OpenReader() {
       if (active) setInitial(loadSettings());
     }, () => {
       if (!active) return;
-      Alert.alert('Provider settings could not be updated', 'Unlock the device, check storage and reopen the app to try again.');
+      Alert.alert('Provider settings could not be updated', `${UNAVAILABLE_NOTICE} Unlock the device, check storage and reopen the app to try again.`);
       setInitial(null);
     });
     return () => { active = false; };
@@ -160,7 +165,7 @@ function ReaderShell({ initial, upgrade, library, imports }: {
 }) {
   const [landscapeEdge, setLandscapeEdge] = useState<PhoneLandscapeEdge | null>(null);
   const [loaded, updateSettings] = useState(initial);
-  const settings = loaded ?? DEFAULT_SETTINGS;
+  const settings = loaded ?? UNAVAILABLE_SETTINGS;
   const settingsRef = useRef(loaded);
   // A Keychain edit does not go through setSettings. Recover the real lock
   // first, without writing back any of the defaults displayed at startup.

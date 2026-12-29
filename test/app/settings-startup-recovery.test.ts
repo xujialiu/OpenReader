@@ -163,9 +163,36 @@ it('forwards audio route changes before playback starts and releases the listene
   expect(remove).toHaveBeenCalledOnce();
 });
 
+it.each([
+  { enabled: false, recovery: 'retry' },
+  { enabled: true, recovery: 'retry' },
+  { enabled: true, recovery: 'edit' },
+  { enabled: false, recovery: 'upgrade' },
+])('keeps sharing marks and saving paused choices off until $recovery restores $enabled (#1104)', async ({ enabled, recovery }) => {
+  const choices = { shareHighlights: enabled, savePositionWhilePaused: enabled };
+  const setup: AppSettings = { ...saved, ...choices, enabledProviders: ['compatible'] };
+  writeSettings(setup);
+  if (recovery === 'upgrade') {
+    disk.unreadable = false;
+    disk.text = JSON.stringify({ version: 1, settings: { ...setup, openai: { model: 'tts-1' } } });
+    credentials.read.mockRejectedValueOnce(new Error('Unavailable'));
+  }
+  const before = disk.text;
+  await launch();
+  expect(shell.settings).toMatchObject({ shareHighlights: false, savePositionWhilePaused: false });
+  expect(disk.text).toBe(before);
+  expect(alert).toHaveBeenCalledWith(expect.any(String), expect.stringMatching(/Share.*notes.*paused/i));
+  disk.unreadable = false;
+  if (recovery === 'edit') await act(async () => shell.setSettings(was => ({ ...was, theme: 'light' })));
+  else await act(async () => shell.retrySettingsRead!());
+  expect(shell.settings).toMatchObject(choices);
+  expect(readSettings()).toEqual(shell.settings);
+  if (recovery === 'retry') expect(disk.text).toBe(before);
+});
+
 it('applies the drawer edit to the recovered settings, including when choosing the displayed default', async () => {
   await launch();
-  expect(shell.settings).toEqual(DEFAULT_SETTINGS);
+  expect(shell.settings).toEqual({ ...DEFAULT_SETTINGS, shareHighlights: false, savePositionWhilePaused: false });
   expect(alert).toHaveBeenCalledWith('Settings could not be loaded', expect.any(String));
   disk.unreadable = false;
   expect(readSettings()).toEqual(saved);
@@ -257,7 +284,7 @@ it('retries recovery after a refused write without publishing or replaying the f
   disk.failWrite = true;
   await act(async () => shell.setSettings((previous) => ({ ...previous, drawerHeight: 40 })));
   expect(disk.text).toBe(before);
-  expect(shell.settings).toEqual(DEFAULT_SETTINGS);
+  expect(shell.settings).toEqual({ ...DEFAULT_SETTINGS, shareHighlights: false, savePositionWhilePaused: false });
   disk.failWrite = false;
   await act(async () => shell.setSettings((previous) => ({ ...previous, theme: 'light' })));
   expect(readSettings()).toEqual({ ...saved, theme: 'light' });
@@ -267,6 +294,7 @@ it('retries recovery after a refused write without publishing or replaying the f
 it('allows the first settings change when the file is absent', async () => {
   disk.text = null;
   await launch();
+  expect(shell.settings).toMatchObject({ shareHighlights: true, savePositionWhilePaused: true });
   expect(alert).not.toHaveBeenCalled();
   disk.unreadable = false;
   await act(async () => shell.setSettings({ ...shell.settings, theme: 'light' }));
