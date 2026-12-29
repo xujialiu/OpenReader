@@ -27,7 +27,11 @@ with (root/'calls').open('a') as log: log.write(json.dumps([Path(sys.argv[0]).na
 if Path(sys.argv[0]).name == 'node':
  print(json.dumps({{'type':'string','value':'wrong' if mode=='bad-cdp' else 'openreader-ios-ready'}}))
 elif args[:3]==['simctl','list','devices']:
- print(json.dumps({{'devices':{{'runtime':[{{'udid':'owned-device','name':'Owned Fixture','state':'Shutdown' if mode=='off' else 'Booted','isAvailable':True}}]}}}}))
+ selected={{'udid':'owned-device','name':'' if mode=='empty' else 'Owned Fixture','state':'Shutdown' if mode=='off' else 'Booted','isAvailable':True}}
+ devices={{'runtime':[selected]}}
+ if mode in ('duplicate','shutdown-name'):
+  devices['other']=[dict(selected,udid='other-device',state='Shutdown' if mode=='shutdown-name' else 'Booted')]
+ print(json.dumps({{'devices':devices}}))
 elif args[:2]==['simctl','bootstatus']:
  pass
 elif args[:3]==['simctl','io','owned-device']:
@@ -58,6 +62,20 @@ else:
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(any(call[0] == 'node' for call in self.calls()))
         self.assertEqual(json.loads((self.output / 'readiness.json').read_text())['outcome'], 'ready')
+
+    def test_ambiguous_or_absent_name_blocks_metro_before_contact(self):
+        for mode in ('duplicate', 'empty'):
+            with self.subTest(mode=mode):
+                (self.path / 'mode').write_text(mode)
+                result = self.run_ready('--metro', 'http://127.0.0.1:8081')
+                self.assertEqual(result.returncode, 69, result.stderr)
+                self.assertFalse(any(call[0] == 'node' for call in self.calls()))
+
+    def test_native_checks_use_udid_and_shutdown_namesakes_do_not_conflict(self):
+        (self.path / 'mode').write_text('duplicate')
+        self.assertEqual(self.run_ready().returncode, 0)
+        (self.path / 'mode').write_text('shutdown-name')
+        self.assertEqual(self.run_ready('--metro', 'http://127.0.0.1:8081').returncode, 0)
 
     def test_unbooted_device_is_blocked_not_booted_implicitly(self):
         (self.path / 'mode').write_text('off')

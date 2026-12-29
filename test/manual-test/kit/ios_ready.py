@@ -36,10 +36,16 @@ def check(device, directory, timeout, metro):
 
     try:
         listing = json.loads(command('device', ['xcrun', 'simctl', 'list', 'devices', '--json']))
-        devices = [entry for group in listing['devices'].values() for entry in group if entry['udid'] == device]
+        entries = [entry for group in listing['devices'].values() for entry in group]
+        devices = [entry for entry in entries if entry['udid'] == device]
         if len(devices) != 1 or devices[0]['state'] != 'Booted' or not devices[0].get('isAvailable', True):
             raise HealthFailure('the selected device is not booted and available; no boot was attempted')
-        name = devices[0]['name']
+        name = devices[0].get('name')
+        # Metro can identify a simulator only by name. Its sole connection
+        # could belong to another booted simulator with the same name.
+        if metro and (not isinstance(name, str) or not name.strip() or
+                      sum(d['state'] == 'Booted' and d.get('name') == name for d in entries) != 1):
+            raise HealthFailure('Metro requires a uniquely named booted simulator')
     except (ValueError, KeyError, TypeError) as error:
         raise HealthFailure('device listing was not usable JSON') from error
     command('bootstatus', ['xcrun', 'simctl', 'bootstatus', device])
