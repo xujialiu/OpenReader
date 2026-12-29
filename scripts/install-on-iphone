@@ -97,10 +97,13 @@ def install(output):
              or info.get('OpenReaderBuildVariant') != 'debug'
              or info.get('CFBundleVersion') != identity['buildNumber']
              or info.get('CFBundleShortVersionString') != identity['version'])
-    if stale:
-        print('Preparing the Debug native project…', flush=True)
-        run('npx', '--no-install', 'expo', 'prebuild', '--platform', 'ios', '--no-clean', '--no-install')
     if stale or repaired or not Path('node_modules/expo-sqlite/ios/sqlite3.h').is_file():
+        # Both commands mutate ios/ in place. An interrupted refresh must
+        # invalidate the previous stamp even if the checkout changes back.
+        stamp.unlink(missing_ok=True)
+        if stale:
+            print('Preparing the Debug native project…', flush=True)
+            run('npx', '--no-install', 'expo', 'prebuild', '--platform', 'ios', '--no-clean', '--no-install')
         run('pod', 'install', cwd=ROOT / 'ios')
         stamp.write_text(signature)
 

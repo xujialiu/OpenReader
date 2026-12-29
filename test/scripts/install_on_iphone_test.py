@@ -4,6 +4,7 @@ from io import StringIO
 import json
 import os
 from pathlib import Path
+import plistlib
 import runpy
 import subprocess
 import tempfile
@@ -33,6 +34,9 @@ class InstallTests(unittest.TestCase):
         self.output = StringIO()
         self.commands = []
         self.repair = False
+        self.fail_phase = None
+        self.input = self.root / 'app.config.ts'
+        self.header = self.root / 'node_modules/expo-sqlite/ios/sqlite3.h'
 
     def device(self, args):
         name = args[args.index('--json-output') + 1].stem
@@ -55,6 +59,13 @@ class InstallTests(unittest.TestCase):
 
     def fake_run(self, args, **kwargs):
         self.commands.append(args[:2])
+        if args[:2] == ('npx', '--no-install') and 'prebuild' in args:
+            (self.root / 'ios/generated').write_text(self.input.read_text() if self.input.exists() else '')
+            if self.fail_phase == 'prebuild':
+                return types.SimpleNamespace(returncode=1)
+        if args[:2] == ('pod', 'install') and self.fail_phase == 'pod':
+            self.header.touch()
+            return types.SimpleNamespace(returncode=1)
         if args[:2] == ('git', 'apply'):
             self.assertIn('--check', args)
             return subprocess.run(args, **kwargs)
@@ -78,9 +89,65 @@ class InstallTests(unittest.TestCase):
     def attempt(self):
         identity = {'version': '1.0.0', 'buildNumber': '3', 'shownVersion': '1.0.0 (3)-debug'}
         commands = Mock(run=self.fake_run, STDOUT=subprocess.STDOUT,
-                        check_output=Mock(side_effect=['Apple Development: fixture', b'', json.dumps(identity)]))
-        with patch.dict(INSTALL.__globals__, ROOT=self.root, subprocess=commands, os=Mock(environ={}, fsencode=os.fsencode)), redirect_stdout(self.output):
-            INSTALL(self.root)
+                        check_output=Mock(side_effect=['Apple Development: fixture', b'app.config.ts\0', json.dumps(identity)]))
+        previous = Path.cwd()
+        try:
+            with patch.dict(INSTALL.__globals__, ROOT=self.root, subprocess=commands), \
+                 patch.dict(os.environ, {}, clear=True), redirect_stdout(self.output):
+                INSTALL(self.root)
+        finally:
+            os.chdir(previous)
+
+    def prepared_project(self):
+        (self.root / 'ios/OpenReader.xcworkspace').mkdir()
+        plist = self.root / 'ios/OpenReader/Info.plist'
+        plist.parent.mkdir()
+        plist.write_bytes(plistlib.dumps({'OpenReaderBuildVariant': 'debug', 'CFBundleVersion': '3',
+                                          'CFBundleShortVersionString': '1.0.0'}))
+        self.header.parent.mkdir(parents=True)
+        self.header.touch()
+        self.input.write_text('original')
+        self.installed = False
+        self.attempt()
+        self.commands.clear()
+
+    def test_successful_unchanged_project_stays_incremental(self):
+        self.prepared_project()
+        self.attempt()
+        self.assertNotIn(('pod', 'install'), self.commands)
+        self.assertIn(('xcodebuild', '-workspace'), self.commands)
+
+    def test_retry_after_failed_prebuild_restores_the_original_inputs(self):
+        self.assert_retry_after_failure('prebuild')
+
+    def test_retry_after_failed_pods_restores_the_original_inputs(self):
+        self.assert_retry_after_failure('pod')
+
+    def assert_retry_after_failure(self, phase):
+        self.prepared_project()
+        self.input.write_text('intervening')
+        self.fail_phase = phase
+        with self.assertRaisesRegex(RuntimeError, 'failed'):
+            self.attempt()
+        self.assertNotIn(('xcodebuild', '-workspace'), self.commands)
+        self.commands.clear()
+        self.input.write_text('original')
+        self.fail_phase = None
+        self.attempt()
+        self.assertEqual((self.root / 'ios/generated').read_text(), 'original')
+        self.assertLess(self.commands.index(('pod', 'install')), self.commands.index(('xcodebuild', '-workspace')))
+
+    def test_failed_pod_refresh_must_retry_even_if_it_created_the_header(self):
+        self.prepared_project()
+        self.header.unlink()
+        self.fail_phase = 'pod'
+        with self.assertRaisesRegex(RuntimeError, 'pod failed'):
+            self.attempt()
+        self.assertTrue(self.header.exists())
+        self.commands.clear()
+        self.fail_phase = None
+        self.attempt()
+        self.assertIn(('pod', 'install'), self.commands)
 
     def dependency_patch(self, installed):
         self.dependency = self.root / 'node_modules/fixture/source.swift'
