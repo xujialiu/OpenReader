@@ -1,5 +1,6 @@
 import type { File } from 'expo-file-system';
 import { strToU8, zipSync } from 'fflate';
+import { Alert } from 'react-native';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { importMarkdownArchive } from '../../src/app/markdown-import';
 import { readMarkdownLinks } from '../../src/app/markdown-links';
@@ -83,4 +84,42 @@ it('reports a conflicting self-reference on a single reimport without redirectin
   expect(result?.duplicate).toBe(true);
   expect(readMarkdownLinks(id).get('./A.md#end')).toEqual(earlier);
   expect(disk.report).toHaveBeenCalledWith(expect.stringContaining('kept its earlier link'), 'import');
+});
+
+const linked = strToU8('[Link](B.md#end)');
+const original = strToU8('# One\n\n## End');
+const changed = strToU8('# Different');
+async function importBatch(files: Record<string, Uint8Array>) {
+  const bytes = zipSync(files);
+  const source = { name: 'Test.zip', size: bytes.length, bytes: async () => bytes } as File;
+  disk.choose.mockResolvedValue(Object.keys(files));
+  const alert = vi.mocked(Alert.alert);
+  alert.mockClear();
+  alert.mockImplementationOnce((_title, _message, buttons) => buttons?.[0].onPress?.());
+  await importMarkdownArchive(library, source, { move: false, folder: null }, vi.fn(), vi.fn());
+  return alert.mock.calls[0]?.[1] ?? '';
+}
+
+it('reports a changed target Document even when its requested heading has disappeared (#1059)', async () => {
+  expect(await importBatch({ 'A.md': linked, 'B.md': original })).toBe('');
+  const id = await sourceDocumentId(linked, 'md');
+  const target = { id: await sourceDocumentId(original, 'md'), href: 'part-2.xhtml#h-2' };
+  expect(readMarkdownLinks(id).get('B.md#end')).toEqual(target);
+  const notices = await importBatch({ 'A.md': linked, 'B.md': changed });
+  expect(readMarkdownLinks(id).get('B.md#end')).toEqual(target);
+  expect(notices).toContain('kept its earlier link');
+});
+
+it.each([true, false])('leaves a conflicting target unbound with the matching heading first = %s (#1059)', async first => {
+  const notices = await importBatch({
+    'one/A.md': linked, 'one/B.md': first ? original : changed,
+    'two/A.md': linked, 'two/B.md': first ? changed : original,
+  });
+  expect(readMarkdownLinks(await sourceDocumentId(linked, 'md')).size).toBe(0);
+  expect(notices).toContain('more than one destination');
+});
+
+it('leaves a unique missing heading unbound without a conflict notice (#1059)', async () => {
+  expect(await importBatch({ 'A.md': linked, 'B.md': changed })).toBe('');
+  expect(readMarkdownLinks(await sourceDocumentId(linked, 'md')).size).toBe(0);
 });
