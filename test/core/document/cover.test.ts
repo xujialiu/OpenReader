@@ -24,6 +24,22 @@ describe('local EPUB covers', () => {
     const bytes = epub('<package>' + manifest + '</package>');
     expect(readDocumentCover(bytesAsArchive(bytes))).toEqual({ extension: 'png', bytes: new Uint8Array([137, 80, 78, 71]) });
   });
+  it.each([
+    ['image/png; name=art.png', true],
+    [' IMAGE/PNG ; name=other.png', false],
+    [' image/png ', true],
+    ['image/png\t', false],
+  ] as const)('recognises a padded or parameterized Cover type %j (#997)', (type, epub3) => {
+    const declaration = epub3 ? '' : '<metadata><meta name="cover" content="art"/></metadata>';
+    const property = epub3 ? 'properties="cover-image"' : '';
+    const bytes = epub(`<package>${declaration}<manifest><item id="art" ${property} href="art" media-type="${type}"/></manifest></package>`,
+      { imageName: 'OPS/art' });
+    expect(readDocumentCover(bytesAsArchive(bytes))).toEqual({ extension: 'png', bytes: new Uint8Array([137, 80, 78, 71]) });
+  });
+  it.each(['image/pngx; name=art.png', 'application/octet-stream; type=image/png'])('keeps unsupported Cover type %j unavailable (#997)', type => {
+    const bytes = epub(`<package><manifest><item properties="cover-image" href="images/cover.png" media-type="${type}"/></manifest></package>`);
+    expect(readDocumentCover(bytesAsArchive(bytes))).toBeNull();
+  });
   it('resolves an EPUB 2 metadata reference and escaped relative paths', () => {
     const bytes = epub('<package><metadata><meta name="cover" content="art"/></metadata><manifest><item id="art" href="../Pictures/my%20cover.png" media-type="image/png"/></manifest></package>', { imageName: 'Pictures/my cover.png' });
     expect(readDocumentCover(bytesAsArchive(bytes))?.extension).toBe('png');
