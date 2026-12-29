@@ -224,6 +224,58 @@ export function pageAlignment(page: PdfPage, info: SdtPage, pageIndex: number): 
   return { transform, align, alreadyExpanded };
 }
 
+// SDT can put text from outside a Form XObject's clip back in a paragraph.
+// Compare a complete omitted line, including any adjacent style runs. A
+// missing visible alignment by itself is never evidence of clipping.
+export function visiblePieces(page: PdfPage, transform: number[] | undefined, pieces: TextPiece[]) {
+  if (!transform || !page.clippedLines?.length) return pieces;
+  const boxes = pieces.map(p => p.rects.length === 1 ? displayRect(p.rects[0], transform) : undefined);
+  const omit = new Set<number>();
+  const key = (text: string) => text.normalize('NFC').replace(/\s+/gu, '');
+  for (const line of page.clippedLines) {
+    // SDT and PDFKit use slightly different font ascents. Check all four
+    // edges so a smaller clipped copy over a printed line stays distinct.
+    const tolerance = Math.min(line.width, line.height) * 0.2;
+    const right = line.x + line.width, bottom = line.y + line.height;
+    const near = (a: number, b: number) => Math.abs(a - b) <= tolerance;
+    let text: string | undefined;
+    for (let i = 0; i < pieces.length; i++) {
+      const first = boxes[i];
+      if (!first || first.left < line.x - tolerance || first.top < line.y - tolerance ||
+          first.right > right + tolerance || first.bottom > bottom + tolerance) continue;
+      if (text === undefined) {
+        if (page.lines.some(v => near(v.x, line.x) && near(v.y, line.y) &&
+            near(v.x + v.width, right) && near(v.y + v.height, bottom))) break;
+        text = key(page.text.slice(line.start, line.end));
+        if (!text) break;
+      }
+      let { left, top, right: end, bottom: base } = first;
+      let value = '';
+      for (let j = i; j < pieces.length; j++) {
+        const box = boxes[j];
+        if (!box && pieces[j].text.trim()) break;
+        if (box) {
+          left = Math.min(left, box.left);
+          top = Math.min(top, box.top);
+          end = Math.max(end, box.right);
+          base = Math.max(base, box.bottom);
+        }
+        value += key(pieces[j].text);
+        if (!text.startsWith(value)) break;
+        if (value !== text) continue;
+        if (near(left, line.x) && near(top, line.y) && near(end, right) && near(base, bottom)) {
+          for (let k = i; k <= j; k++) omit.add(k);
+        }
+        break;
+      }
+    }
+  }
+  if (!omit.size) return pieces;
+  const kept = pieces.filter((_, i) => !omit.has(i));
+  if (kept.length && omit.has(0)) kept[0] = { ...kept[0], text: kept[0].text.trimStart() };
+  return kept;
+}
+
 // Align the complete printed line before removing an inline citation. Both
 // sides of the marker can then retain their verified offsets on that line.
 export function spokenFragment(pieces: TextPiece[], alignment: SdtAlignment) {

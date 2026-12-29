@@ -434,6 +434,24 @@ if CommandLine.arguments.count > 2 {
     const visible = page.lines.filter(l => page.text.slice(l.start, l.end) === 'The ship returned.');
     expect(visible).toHaveLength(2);
     expect(visible.every(l => Math.abs(l.x - 35) < 0.1)).toBe(true);
+
+    // The bundled worker returns the two clipped runs as ordinary paragraphs.
+    // One repeats the printed sentence only 3 pt below it at a different size.
+    const structure = JSON.parse(sdtFixture(source));
+    for (const [text, rect] of [
+      ['Hidden introduction.', [0, 48, 683, 128, 693]],
+      ['The ship returned.', [0, 48, 575, 121, 585]],
+    ] as const) {
+      structure.content.push({ type: 'paragraph', anchor: { pageRects: [rect] }, content: [{ text }] });
+    }
+    const projected = buildSdtPdfLayout(source, structure);
+    expect(pdfPlan(projected, pdfRanges).chapters[0].texts).toEqual([
+      'The ship returned.', 'The ship returned.', 'Shown in the figure.',
+    ]);
+    for (const [block, line] of visible.entries()) {
+      expect(pdfHit(projected, 0, line.start)).toEqual({ block, offset: 0 });
+    }
+    expect(pdfHit(projected, 0, page.text.indexOf('The ship returned.', visible[0].end))).toBeNull();
   });
 
   it('preserves the visible prefix of a line that ends inside a clipped form (#665)', () => {
@@ -604,6 +622,14 @@ if CommandLine.arguments.count > 2 {
     expect(pdfPlan(layout, pdfRanges).chapters.map(c => c.texts)).toEqual([[], ['Visible example.']]);
     expect(clipped).toMatchObject({ allTextClipped: true });
     expect(buildPdfLayout(source).blocks).toEqual([]);
+    const structure = JSON.parse(sdtFixture(mixed));
+    structure.content = ['Hidden example.', 'Also hidden.', unmeasured.text].map((text, i) => ({
+      type: 'paragraph', content: [{ text }], anchor: { pageRects: [
+        [[0, 35, 577.5, 125, 591], [0, 35, 547.5, 101, 561], [1, 40, 300, 140, 312]][i],
+      ] },
+    }));
+    expect(pdfPlan(buildSdtPdfLayout(mixed, structure), pdfRanges).chapters.map(c => c.texts))
+      .toEqual([[], ['Visible example.']]);
   });
 
   it('aligns a proven ligature to its single original blank for Reading and Download (#696)', () => {

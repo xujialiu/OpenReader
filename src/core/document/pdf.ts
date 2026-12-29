@@ -59,6 +59,8 @@ export interface PdfPage {
   lines: PdfLine[];
   /** Every non-whitespace source unit was measured outside its form clip. */
   allTextClipped?: boolean;
+  /** Measured original intervals confirmed outside their own form clip. */
+  clippedLines?: PdfLine[];
   /** Text recovered from printed spacing, inserted before this original offset. */
   insertions?: { at: number; text: string }[];
   /** Each spelling replaces one private glyph at an original UTF-16 offset. */

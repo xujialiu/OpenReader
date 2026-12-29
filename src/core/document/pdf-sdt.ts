@@ -5,7 +5,7 @@ import { documentSpellings, hyphenBreak } from './pdf-hyphens';
 import { numberedHeadingKey } from './pdf-layout-order';
 import { citationNodes, physicalParts, plain, type PhysicalPart } from './pdf-sdt-flow';
 import { displayRect, mappedText, type Box, type PdfStructuredText, type SdtNode, type TextPiece } from './pdf-sdt-geometry';
-import { pageAlignment, spokenFragment } from './pdf-sdt-ranges';
+import { pageAlignment, spokenFragment, visiblePieces } from './pdf-sdt-ranges';
 
 export type { PdfStructuredText } from './pdf-sdt-geometry';
 
@@ -138,7 +138,8 @@ function alignParts(source: PdfSource, structure: PdfStructuredText, parts: Phys
     const physical: Fragment[] = [];
     for (const { page, pieces } of groups) {
       const alignment = alignments[page];
-      const spoken = spokenFragment(pieces, alignment);
+      const visible = visiblePieces(source.pages[page], alignment.transform, pieces);
+      const spoken = spokenFragment(visible, alignment);
       if (!spoken.text.trim()) continue;
       const transform = alignment.transform;
       const boxes = transform ? part.rects.filter(r => r[0] === page).map(r => displayRect(r, transform)) : [];

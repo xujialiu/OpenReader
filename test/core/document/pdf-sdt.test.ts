@@ -31,6 +31,47 @@ function project(source: PdfSource, content: Node[], outline?: PdfStructuredText
   }, content });
 }
 
+it('omits only confirmed clipped SDT lines across a page continuation (#665)', () => {
+  const first = 'The river flows', last = 'into the sea.', hidden = 'Hidden example.';
+  const middle = sheet([[hidden, 10, 40, 150]]);
+  const page = { ...middle, lines: [], clippedLines: middle.lines, allTextClipped: true };
+  const source = { pages: [sheet([[first, 10, 40, 150]]), page, sheet([[last, 10, 40, 150]])], outline: [] };
+  const layout = project(source, [
+    node('paragraph', first, 0, 10, 40, 150, { nextPart: [2] }),
+    node('paragraph', hidden, 1, 10, 40, 150),
+    node('paragraph', last, 2, 10, 40, 150, { previousPart: [0] }),
+  ]);
+  const sentence = first + ' ' + last;
+  expect(pdfNarration(layout.blocks, 'en').map(u => u.text)).toEqual([sentence]);
+  expect(pdfPlan(layout, pdfRanges).chapters.map(c => c.texts)).toEqual([[sentence], [], [sentence]]);
+  expect(pdfHit(layout, 1, 0)).toBeNull();
+  expect(pdfHit(layout, 2, 0)).toEqual({ block: 1, offset: 0 });
+});
+
+it('keeps printed SDT text beside a clipped run and declines unverified omissions (#665)', () => {
+  const raw = 'Hidden example.', visible = 'Printed example.';
+  const page = sheet([[raw, 10, 40, 150], [visible, 10, 60, 150]]);
+  const source = { pages: [{ ...page, clippedLines: [page.lines[0]], lines: [page.lines[1]] }], outline: [] };
+  const read = (text: string, top = 40) => project(source, [
+    node('paragraph', '', 0, 10, 40, 150, { content: [
+      { text, anchor: { pageRects: [[0, 10, 590 - top, 160, 600 - top]] } },
+      { text: ' ' + visible, anchor: { pageRects: [[0, 10, 530, 160, 540]] } },
+    ] }),
+  ]);
+  const current = read(raw);
+  const split = project(source, [node('paragraph', '', 0, 10, 40, 150, { content: [
+    { text: 'Hidden', anchor: { pageRects: [[0, 10, 550, 67, 560]] } },
+    { text: ' example.', style: { bold: true }, anchor: { pageRects: [[0, 70, 550, 160, 560]] } },
+  ] })]);
+  expect(split.blocks).toEqual([]);
+  expect(pdfPlan(current, pdfRanges).chapters[0].texts).toEqual([visible]);
+  expect(pdfHit(current, 0, page.lines[1].start)).toEqual({ block: 0, offset: 0 });
+  expect(read('Other words.').blocks[0].text).toBe('Other words. ' + visible);
+  expect(read(raw, 90).blocks[0].text).toBe(raw + ' ' + visible);
+  source.pages[0].lines.unshift(page.lines[0]);
+  expect(read(raw).blocks[0].text).toBe(raw + ' ' + visible);
+});
+
 it('rejoins the explicit page continuation past a figure and embedded table title for Reading and Download', () => {
   const opening = 'See Figure 1 and Table 2. The tidal pools contain';
   const ending = 'three shells. Another sentence follows.';
