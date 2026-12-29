@@ -12,6 +12,43 @@ import {
   SELECTION_MESSAGE, TAP_MESSAGE, type BlockRange, type HighlightMessage, type SpeakMessage, type WebViewMessage,
 } from './messages';
 
+// Keep the EPUB rule for adjoining word segments (#323). A single
+// apostrophe or hyphen joins a compound, unlike a dash or a spaced hyphen.
+const compound = /^[-'’‐‑]$/u;
+const hanOrKana = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+function multipleLookupWords(text: string): boolean {
+  let segmenter: Intl.Segmenter | undefined;
+  try {
+    if (typeof Intl.Segmenter === 'function') segmenter = new Intl.Segmenter(undefined, { granularity: 'word' });
+  } catch { /* The grapheme-only adapter rejects word granularity. */ }
+  let end = -1;
+  if (segmenter) {
+    for (const part of segmenter.segment(text)) {
+      if (!part.isWordLike) continue;
+      if (end >= 0 && !compound.test(text.slice(end, part.index))) return true;
+      end = part.index + part.segment.length;
+    }
+    return false;
+  }
+
+  // Hermes has no word segmenter. Count word-like runs, skipping surrounding
+  // punctuation. Preserve decimal/group separators and internal letter stops.
+  for (const part of text.matchAll(/[\p{L}\p{N}][\p{L}\p{M}\p{N}\p{Pc}\u00ad\u200c\u200d]*/gu)) {
+    // A run can span scripts (NHKニュース). Han and kana can themselves
+    // form a single word together. Never count those characters separately.
+    if (hanOrKana.test(part[0]) && /[\p{Script=Latin}\p{Nd}]/u.test(part[0])) return true;
+    if (end >= 0) {
+      const gap = text.slice(end, part.index);
+      const number = /^[.,，．\u202f\u066b\u066c]$/u.test(gap) && /\p{Nd}/u.test(text[end - 1]) && /^\p{Nd}/u.test(part[0]);
+      const letters = /^[.:·：]$/u.test(gap) && /\p{L}/u.test(text[end - 1]) && /^\p{L}/u.test(part[0]) &&
+        !hanOrKana.test(text[end - 1]) && !hanOrKana.test(part[0]);
+      if (!compound.test(gap) && !number && !letters) return true;
+    }
+    end = part.index + part[0].length;
+  }
+  return false;
+}
+
 interface PageBounds { x: number; y: number; width: number; height: number }
 
 export type PdfEvent =
@@ -588,7 +625,7 @@ export class PdfReader {
     this.receive?.({
       type: SELECTION_MESSAGE, text: passage.text, generation: this.generation, session: this.session,
       location: { ...passage, top, bottom, inside: mark?.id ?? null },
-      multipleWords: /\S\s+\S/u.test(passage.text), selecting: false,
+      multipleWords: multipleLookupWords(passage.text), selecting: false,
       tappedMark: tapped ? tapped.hasNote ? 'note' : 'highlight' : undefined,
     });
   }
