@@ -111,6 +111,9 @@ const CODE_UNIT_RULES = new Set(['el', 'hy', 'my', 'pnt', 'hyw', 'kjp', 'mnw']);
 function sentencePieces(rule: string, text: string): string[] {
   // Greek sentencex recognizes U+003B but misses its equivalent U+037E (#994).
   let sample = rule === 'el' ? text.replace(/\u037e/g, ';') : text;
+  // The halfwidth and small forms also end a sentence immediately before
+  // a digit or a lowercase Latin word. Leave decimal points alone (#240).
+  if (/[｡﹗﹖]/u.test(sample)) sample = sample.replace(/｡/g, '。').replace(/﹗/g, '！').replace(/﹖/g, '？');
   if (CODE_UNIT_RULES.has(rule)) {
     sample = sample.replace(/[\u{10000}-\u{10ffff}]/gu, ch => {
       // Only supplementary punctuation can be a real stop. Check it with

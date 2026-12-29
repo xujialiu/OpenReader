@@ -23,5 +23,6 @@
  * 16: keep wrapped and initialed English names with their titles (#662).
  * 17: keep decimal and title repairs with trailing spaces (#1085).
  * 18: keep nonterminal supplementary characters in their sentence (#1086).
+ * 19: recognize halfwidth and small CJK stops before digits and Latin (#240).
  */
-export const SEGMENTATION = 18;
+export const SEGMENTATION = 19;

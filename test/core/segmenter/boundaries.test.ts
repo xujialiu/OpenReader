@@ -193,6 +193,26 @@ describe('a paragraph ending inside a quotation or bracket group (#550)', () => 
   });
 });
 
+describe('width variants of CJK sentence stops (#240)', () => {
+  it.each([
+    ['ja', 'ｱﾒﾀﾞ｡3月だ｡', ['ｱﾒﾀﾞ｡', '3月だ｡']],
+    ['zh-CN', '你好﹗3个人。', ['你好﹗', '3个人。']],
+    ['zh', '好吗﹖iPhone呢？', ['好吗﹖', 'iPhone呢？']],
+    ['ja', '３．１４円｡3月｡3月｡', ['３．１４円｡', '3月｡', '3月｡']],
+    ['zh', '他说：“甲｡1｡”然后走了｡', ['他说：“甲｡1｡”然后走了｡']],
+  ] as const)('keeps the original %s stops and spans in %s', (language, text, expected) => {
+    const utterances = segmentDocument([{ text }], language);
+    expect(utterances.map(u => u.text)).toEqual(expected);
+    expect(download(language, text)).toEqual(expected);
+    let offset = 0;
+    for (const [i, { spans }] of utterances.entries()) {
+      const end = offset + expected[i].length;
+      expect(spans).toEqual([{ block: 0, start: offset, end, textOffset: 0 }]);
+      offset = end;
+    }
+  });
+});
+
 describe('empty pieces from trailing spaces (#1085)', () => {
   it.each([
     ['hi', 'वह ३.१४ है। ', ['वह ३.१४ है।']],
