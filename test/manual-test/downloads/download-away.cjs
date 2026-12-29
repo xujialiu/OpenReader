@@ -53,7 +53,8 @@ const runtime = appModule('src/offline/runtime.ts');
 const a = JSON.stringify({ documentId, provider, voice, chapters });
 /** The Player's props, found by walking the React tree as voice-playback.cjs does. */
 const player = `(() => { let found; const walk = (f) => { if (!f) return; if (f.type && f.type.name === 'Player') found = f; walk(f.child); walk(f.sibling); }; const hook = globalThis.__REACT_DEVTOOLS_GLOBAL_HOOK__; hook.renderers.forEach((_, id) => hook.getFiberRoots(id).forEach((root) => walk(root.current))); if (!found) throw Error('Player'); return found.memoizedProps; })()`;
-const task = `${runtime}.downloadTasks(a.documentId).find(t => t.voice.provider === a.provider && t.voice.voice === a.voice)`;
+let taskId;
+const task = () => `${runtime}.downloadTasks(a.documentId).find(t => t.id === ${JSON.stringify(taskId)})`;
 
 /** Birth times, in ms, of every saved clip in the task's voice directory. */
 function births() {
@@ -86,7 +87,7 @@ const harness = (command) => writeFileSync(join(container, 'Documents', 'harness
 const playing = () => evaluate(`${player}.playing`).catch(() => null);
 const state = async () => {
   try {
-    return await evaluate(`(() => { const a = ${a}; const t = ${task}; return JSON.stringify(t && { state: t.state, current: t.writing ? t.writing[0] : t.current, error: t.error, failed: t.failed }); })()`);
+    return await evaluate(`(() => { const a = ${a}; const t = ${task()}; return JSON.stringify(t && { state: t.state, current: t.writing ? t.writing[0] : t.current, error: t.error, failed: t.failed }); })()`);
   } catch (e) { return `(no answer: ${e.message.split('\n')[0].slice(0, 80)})`; }
 };
 const before = new Set(births());
@@ -116,7 +117,7 @@ async function watch(seconds, label) {
     harness({ do: 'voice', provider, voice });
     await delay(1500);
   }
-  await evaluate(`(() => { const a = ${a}; ${runtime}.enqueue(a.documentId, { provider: a.provider, voice: a.voice, label: a.voice }, a.chapters); return true; })()`);
+  taskId = await require('../kit/download-task.cjs').enqueueTask(evaluate, runtime, a, output, delay);
   mark('enqueued');
   for (let i = 0; i < 60 && fresh().length < 10; i++) await delay(1000);
   console.log(`started: clips=${fresh().length} task=${await state()}`);
@@ -147,7 +148,7 @@ async function watch(seconds, label) {
     mark('back (OpenReader in front)');
   }
   await watch(40, 'back');
-  await evaluate(`(() => { const a = ${a}; const r = ${runtime}; const t = ${task}; if (t && r.goesOn(t)) r.toggleTask(t); return true; })()`).catch(() => {});
+  await evaluate(`(() => { const a = ${a}; const r = ${runtime}; const t = ${task()}; if (t && r.goesOn(t)) r.toggleTask(t); return true; })()`).catch(() => {});
 
   const [[, t0], [, tAway], [, tBack]] = marks;
   const all = fresh().sort((x, y) => x - y);

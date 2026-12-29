@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
+import { createRequire } from 'node:module';
+import { createContext, runInContext, runInNewContext } from 'node:vm';
 import { expect, it, vi } from 'vitest';
 
 const script = readFileSync('test/manual-test/downloads/download-lock-at.cjs', 'utf8');
@@ -15,7 +16,7 @@ async function measure(fields: { writing?: string[]; current?: string }) {
     planOf: () => ({ chapters: ['a', 'b'].map(id => ({ id, prepared: true, textCount: 7 })) }),
     goesOn: () => task.state === 'downloading', toggleTask: vi.fn(() => { task.state = 'paused'; }),
   };
-  const app = { __r: Object.assign(() => runtime, { getModules: () => new Map([[0, { verboseName: 'src/offline/runtime.ts' }]]) }) };
+  const app = createContext({ __r: Object.assign(() => runtime, { getModules: () => new Map([[0, { verboseName: 'src/offline/runtime.ts' }]]) }) });
   const signal = vi.fn();
   let expression = '';
   const files = {
@@ -30,12 +31,13 @@ async function measure(fields: { writing?: string[]; current?: string }) {
     spawn() {}, execFileSync: () => 'container',
     execFile(...args: unknown[]) {
       const reply = args.at(-1) as (error: null, body: string) => void;
-      reply(null, JSON.stringify({ value: runInNewContext(expression, app) }));
+      reply(null, JSON.stringify({ value: runInContext(expression, app) }));
     },
   };
   const modules = new Map<string, unknown>([
     ['node:fs', files], ['node:child_process', tools], ['node:os', { tmpdir: () => '.' }],
     ['node:path', { join: (...parts: string[]) => parts.join('/') }],
+    ['../kit/download-task.cjs', createRequire(import.meta.url)('../manual-test/kit/download-task.cjs')],
     ['../kit/playback-target.cjs', { simulatorName: () => 'fixture', targetUrl: async () => {} }],
   ]);
   let now = 0;

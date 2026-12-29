@@ -107,15 +107,7 @@ async function pauseDownload() {
   const locker = spawn('bash', [join(__dirname, '..', 'kit', 'lock-device.sh'), udid, 'lock-on', signal], { stdio: 'inherit' });
   for (let i = 0; i < 240 && !waiting(); i++) await delay(500);
   if (!waiting()) throw Error('The lock probe did not start');
-  taskId = await evaluate(`(() => {
-    const a = ${a}; const r = ${runtime};
-    const matches = () => r.downloadTasks(a.documentId).filter(t => t.voice.provider === a.provider && t.voice.voice === a.voice);
-    if (matches().some(t => t.recheckHeld?.some(id => a.chapters.includes(id)))) throw Error('Resolve Recheck holds before measuring');
-    r.enqueue(a.documentId, { provider: a.provider, voice: a.voice, label: a.voice }, a.chapters);
-    const active = matches().filter(t => r.goesOn(t) && a.chapters.every(id => t.chapters.includes(id)));
-    if (active.length !== 1) throw Error('Expected one active Download');
-    return active[0].id;
-  })()`);
+  taskId = await require('../kit/download-task.cjs').enqueueTask(evaluate, runtime, a, output, delay);
   // Request the exact Voice, including its Fish Model, once as the drawer does.
   await evaluate(`(() => { const a = ${a}; const r = ${runtime}; r.requestProgress(a.documentId, ${task()}.voice); return true; })()`);
   mark('enqueued');

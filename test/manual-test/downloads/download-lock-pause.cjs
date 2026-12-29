@@ -58,7 +58,8 @@ const container = sh('xcrun', 'simctl', 'get_app_container', udid, 'top.xujialiu
 const runtime = `(() => { let found; __r.getModules().forEach((m, id) => { if (m.verboseName === 'src/offline/runtime.ts') found = __r(id); }); if (!found) throw Error('runtime'); return found; })()`;
 const a = JSON.stringify({ documentId, provider, voice, chapters });
 const player = `(() => { let found; const walk = (f) => { if (!f) return; if (f.type && f.type.name === 'Player') found = f; walk(f.child); walk(f.sibling); }; const hook = globalThis.__REACT_DEVTOOLS_GLOBAL_HOOK__; hook.renderers.forEach((_, id) => hook.getFiberRoots(id).forEach((root) => walk(root.current))); if (!found) throw Error('Player'); return found.memoizedProps; })()`;
-const task = `${runtime}.downloadTasks(a.documentId).find(t => t.voice.provider === a.provider && t.voice.voice === a.voice)`;
+let taskId;
+const task = () => `${runtime}.downloadTasks(a.documentId).find(t => t.id === ${JSON.stringify(taskId)})`;
 
 const root = join(container, 'Documents', 'offline-narration-v2');
 function births() {
@@ -84,7 +85,7 @@ function persisted() {
     for (const row of rows) {
       let value; try { value = JSON.parse(row); } catch { continue; }
       if (!Array.isArray(value)) continue;
-      const t = value.find((x) => x && x.document === documentId && x.voice?.provider === provider && x.voice?.voice === voice);
+      const t = value.find((x) => x && x.document === documentId && x.id === taskId);
       const current = t && (t.writing ? t.writing[0] : t.current);
       if (t) return `${t.state}${current ? ` ${current}` : ''}`;
     }
@@ -96,7 +97,7 @@ const harness = (command) => writeFileSync(join(container, 'Documents', 'harness
 const playing = () => evaluate(`${player}.playing`, 4000).catch(() => null);
 const state = async () => {
   try {
-    return await evaluate(`(() => { const a = ${a}; const t = ${task}; const current = t && (t.writing ? t.writing[0] : t.current); return t ? t.state + (current ? ' ' + current : '') : 'none'; })()`, 4000);
+    return await evaluate(`(() => { const a = ${a}; const t = ${task()}; const current = t && (t.writing ? t.writing[0] : t.current); return t ? t.state + (current ? ' ' + current : '') : 'none'; })()`, 4000);
   } catch { return '(no answer)'; }
 };
 const before = new Set(births());
@@ -129,7 +130,7 @@ let playRequested = false;
   await delay(600);
   harness({ do: 'voice', provider, voice });
   await delay(1500);
-  await evaluate(`(() => { const a = ${a}; ${runtime}.enqueue(a.documentId, { provider: a.provider, voice: a.voice, label: a.voice }, a.chapters); return true; })()`);
+  taskId = await require('../kit/download-task.cjs').enqueueTask(evaluate, runtime, a, output, delay);
   mark('enqueued');
   for (let i = 0; i < 60 && fresh().length < 10; i++) await delay(1000);
   console.log(`started: clips=${fresh().length} task=${await state()}`);
@@ -162,7 +163,7 @@ let playRequested = false;
   await watch(20, 'back, playing');
   if (!(await pauseReading())) console.log('The harness pause was not confirmed: check the Reading');
   mark('paused');
-  await evaluate(`(() => { const a = ${a}; const r = ${runtime}; const t = ${task}; if (t && r.goesOn(t)) r.toggleTask(t); return true; })()`).catch(() => {});
+  await evaluate(`(() => { const a = ${a}; const r = ${runtime}; const t = ${task()}; if (t && r.goesOn(t)) r.toggleTask(t); return true; })()`).catch(() => {});
   console.log(`after Pause all: task=${await state()}`);
 
   const all = fresh().sort((x, y) => x - y);
