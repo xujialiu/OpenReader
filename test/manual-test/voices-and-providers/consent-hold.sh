@@ -68,8 +68,10 @@ ax() { python3 "$kit/ax.py" "$udid" "$@"; }
 hx() { node "$kit/hx.cjs" "$udid" "$1" >/dev/null; }
 now() { date +%H:%M:%S.%N | cut -c1-12; }
 container=$(xcrun simctl get_app_container "$udid" top.xujialiu.openreader data)
-debug_log() { cat "$container/Library/Application Support/debug-log/"debug-log-*.txt 2>/dev/null || true; }
-since_mark() { debug_log | tail -n +$((mark + 1)); }
+logdir="$container/Library/Application Support/debug-log"
+log_offset() { python3 -B "$kit/debug_log_tail.py" "$logdir"; }
+log_since() { python3 -B "$kit/debug_log_tail.py" "$logdir" "$1"; }
+since_mark() { log_since "$mark"; }
 texts_sent() { if [[ -n $fake ]]; then grep -c 'text=' "$fake" || true; else echo 0; fi; }
 new_by_route() { if [[ -n $fake ]]; then grep 'text=' "$fake" | tail -n +$((sent0 + 1)) | grep -o 'route=[a-z]*' | sort | uniq -c | tr '\n' ' '; fi; }
 beat() { since_mark | grep '\[hx\] playing=' | tail -1 \
@@ -89,12 +91,29 @@ if grep -qi 'open debugger' <<<"$(ax tree)"; then echo "A LogBox banner is over 
 # The volume first: the simulator's own, never the Mac's.
 bash "$kit/silence.sh" set "$udid" >/dev/null
 bash "$kit/silence.sh" check "$udid"
-mark=$(debug_log | wc -l | tr -d ' ')
+mark=$(log_offset) || exit 2
 sent0=$(texts_sent)
 echo "HOLD start $(now): hold ${hold}s from the alert, answer '$answer', texts already sent $sent0"
 
 if [[ $play == yes ]]; then
-  bash "$kit/silence.sh" check "$udid" && ax touch Play
+  bash "$kit/silence.sh" check "$udid" || exit 2
+fi
+# A failed touch or screenshot can interrupt a Reading already in progress.
+pause_pending=yes
+finish_hold() {
+  local status=$?
+  trap - EXIT INT TERM
+  if [[ $pause_pending == yes ]]; then
+    hx '{"do":"pause"}' || echo 'HOLD could not send cleanup Pause' >&2
+  fi
+  rm -f "$alert_text"
+  exit "$status"
+}
+trap finish_hold EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+if [[ $play == yes ]]; then
+  ax touch Play
   [[ -z $chip ]] || sleep 3
 fi
 if [[ -n $chip ]]; then
@@ -108,7 +127,7 @@ for _ in $(seq 1 25); do
   if ax alert >"$alert_text" 2>/dev/null; then seen=$(date +%s); echo "HOLD alert first seen $(now)"; sed -n 2,9p "$alert_text"; break; fi
   sleep 0.5
 done
-if [[ -z $seen ]]; then echo "HOLD no alert appeared: is the recipient's consent cleared, and is the sentence unheard in this process? (consent.md)"; hx '{"do":"pause"}'; exit 1; fi
+if [[ -z $seen ]]; then echo "HOLD no alert appeared: is the recipient's consent cleared, and is the sentence unheard in this process? (consent.md)"; exit 1; fi
 # The alert is in the tree before it is on the screenshot (pitfalls/screenshots.md).
 sleep 1.3; shot first
 
@@ -142,10 +161,20 @@ else
   sleep "$after"
 fi
 shot after
+before_pause=$(log_offset)
 hx '{"do":"pause"}'
+pause_pending=no
 echo "HOLD pause sent $(now)"
-# Two harness commands written back to back run only the second (pitfalls/typing-environment.md): `say` goes out after the pause has been seen.
-sleep 3.5
+# A new command replaces Pause in harness.json, even if the poll is delayed.
+confirmed=no
+for _ in $(seq 1 20); do
+  sleep 0.2
+  if log_since "$before_pause" | grep -E '^[0-9-]+ [0-9:.]+ [+-][0-9:]+ \[reading\] pause at utterance ' >/dev/null; then
+    confirmed=yes
+    break
+  fi
+done
+[[ $confirmed == yes ]] || { echo "HOLD Pause unconfirmed. Leaving it pending." >&2; exit 1; }
 hx '{"do":"say"}'
 sleep 3.6
 echo "HOLD alert after: $(ax alert 2>/dev/null | head -1 || true)"

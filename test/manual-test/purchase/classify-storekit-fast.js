@@ -7,26 +7,22 @@
 //
 // Exit status: 0 GREEN, 1 RED, 69 BLOCKED/ambiguous.
 const fs = require('node:fs');
-
-function firstMatch(raw, pattern) {
-  return raw.match(pattern)?.[0] ?? '';
-}
+const { storeKitLog, transactions } = require('./storekit-log');
 
 function classify(raw) {
-  const mode = firstMatch(raw, /^PROBE-MODE\s+\S+/m);
-  const before = firstMatch(raw, /^PROBE-TRANSACTIONS-BEFORE\s+\d+/m);
-  const afterLine = firstMatch(raw, /^PROBE-TRANSACTIONS-AFTER\s+\d+\s+\[[^\]]*\]/m);
-  const ledgerLine = firstMatch(raw, /^PROBE-TX-LEDGER\s+\[[^\]]*\]/m);
-  const testStarted = /Test Case .*test01BuyTrialAndSeeDaysLeft\]' started\./.test(raw);
-  const testPassed = /Test Case .*test01BuyTrialAndSeeDaysLeft\]' passed \(/.test(raw);
-  const testFailed = /Test Case .*test01BuyTrialAndSeeDaysLeft\]' failed \(/.test(raw);
-  const zeroFailures = /Executed\s+\d+\s+tests?, with (?:\d+ tests? skipped and )?0 failures/.test(raw);
-  const oneFailure = /Executed\s+\d+\s+tests?, with (?:\d+ tests? skipped and )?1 failures?/.test(raw);
+  const { single, consistent } = storeKitLog(raw);
+  const mode = single('PROBE-MODE');
+  const before = single('PROBE-TRANSACTIONS-BEFORE');
+  const afterLine = single('PROBE-TRANSACTIONS-AFTER');
+  const ledgerLine = single('PROBE-TX-LEDGER');
+  const testStarted = /^Test Case '?-\[[^\]]+ test01BuyTrialAndSeeDaysLeft\]'? started\./m.test(raw);
+  const outcomes = [...raw.matchAll(/^Test Case '?-\[[^\]]+ test01BuyTrialAndSeeDaysLeft\]'? (passed|failed|skipped) \(/gm)];
+  const testPassed = outcomes.length === 1 && outcomes[0][1] === 'passed';
+  const testFailed = outcomes.length === 1 && outcomes[0][1] === 'failed';
+  const zeroFailures = consistent(1, 0, 0);
+  const oneFailure = consistent(1, 0, 1);
   const storeKitError = /SK(?:Internal|Service)ErrorDomain/.test(raw);
-  const trialLedger = [afterLine, ledgerLine].some((line) =>
-    /(?:top\.xujialiu\.openreader\.)?trial#id\d+/.test(line),
-  );
-
+  const trialLedger = transactions(afterLine).some(entry => entry.includes('.trial#'));
   const evidence = {
     mode,
     before,
@@ -41,7 +37,7 @@ function classify(raw) {
     trialLedger,
   };
 
-  if (mode === 'PROBE-MODE establish' && testPassed && zeroFailures && trialLedger) {
+  if (mode === 'PROBE-MODE establish' && testStarted && testPassed && zeroFailures && trialLedger) {
     return { classification: 'GREEN', evidence, reason: 'passed test with a Trial transaction ledger' };
   }
   if (mode === 'PROBE-MODE establish' && testStarted && testFailed && oneFailure && storeKitError) {

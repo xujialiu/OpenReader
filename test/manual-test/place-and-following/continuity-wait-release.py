@@ -12,6 +12,9 @@ import time
 
 REPO = pathlib.Path(__file__).resolve().parents[3]
 HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / 'kit'))
+from debug_log_tail import position, read_after
+
 STATE_PROBE = HERE / 'continuity-state.js'
 HOLD_PROBE = HERE / 'continuity-hold-report.js'
 RELEASE_PROBE = HERE / 'continuity-release-report.js'
@@ -35,12 +38,6 @@ device_data = pathlib.Path(subprocess.check_output(
 ).strip())
 documents = device_data / 'Documents'
 debug_dir = device_data / 'Library' / 'Application Support' / 'debug-log'
-
-def current_debug_log():
-    candidates = sorted(debug_dir.glob('debug-log-*.txt'), key=lambda p: p.stat().st_mtime)
-    if not candidates:
-        raise RuntimeError(f'no Debug Log found under {debug_dir}')
-    return candidates[-1]
 
 env = dict(os.environ, OPENREADER_DEVICE=DEVICE_NAME, OPENREADER_METRO=METRO)
 
@@ -69,9 +66,8 @@ def cdp_state():
     return wrapper.get('value', {})
 
 def new_lines(log, offset):
-    with log.open('rb') as stream:
-        stream.seek(offset)
-        return stream.read().decode('utf-8', errors='replace').splitlines()
+    lines, _ = read_after(log, offset)
+    return [line.decode('utf-8', errors='replace') for line in lines]
 
 def probe_payload(line):
     marker = '[probe]'
@@ -96,12 +92,34 @@ play_requested = False
 
 @atexit.register
 def cleanup():
-    try:
-        if play_requested:
-            hx({'do': 'pause'})
-    finally:
-        if gate_command_written and not release_command_written:
-            hx({}, code_file=RELEASE_PROBE)
+    release = gate_command_written and not release_command_written
+    if play_requested:
+        # The 250 ms harness poll reads only the last command. Replacing Pause
+        # immediately with the gate release can resume an unattended Reading.
+        try:
+            marker = position(debug_dir) if release else None
+        except (OSError, ValueError):
+            marker = None
+        hx({'do': 'pause'})
+        if not release:
+            return
+        deadline = time.monotonic() + 4  # Includes the Debug Log's 2 s flush.
+        confirmed = False
+        while marker and time.monotonic() < deadline:
+            try:
+                events = new_lines(*marker)
+            except (OSError, ValueError):
+                break
+            if any(re.match(r'^\d{4}-\d\d-\d\d \S+ [+-]\d\d:\d\d \[reading\] pause at utterance ', line)
+                   for line in events):
+                confirmed = True
+                break
+            time.sleep(0.1)
+        if not confirmed:
+            print('Pause unconfirmed. Leaving Pause pending and the section gate unreleased.', file=sys.stderr)
+            return
+    if release:
+        hx({}, code_file=RELEASE_PROBE)
 
 def fail(reason):
     records.append('failure=' + reason)
@@ -129,8 +147,7 @@ records.append('collapsed_before_play=' + json.dumps(state,separators=(',',':'))
 
 # Arm before the seek makes section 4 render. Its original Blocks message is
 # held in the page, not fabricated or changed.
-log = current_debug_log()
-arm_offset = log.stat().st_size
+log, arm_offset = position(debug_dir)
 hx({}, code_file=HOLD_PROBE)
 gate_command_written = True
 deadline = time.monotonic() + 4
@@ -168,8 +185,7 @@ records.append('staged_before_play=' + json.dumps(state,separators=(',',':')))
 
 # Confirm that a newly generated section-4 report is held before Play. Only
 # lines appended by this status probe can satisfy the check.
-log = current_debug_log()
-status_offset = log.stat().st_size
+log, status_offset = position(debug_dir)
 hx({}, code_file=HOLD_PROBE)
 deadline = time.monotonic() + 4
 gate_status = None
@@ -187,8 +203,7 @@ if not any(item.get('sectionIndex') == 4 for item in held):
     fail(f'section-4 Blocks report was not held: {json.dumps(gate_status)}')
 records.append('held_report=' + json.dumps(gate_status,separators=(',',':')))
 
-log = current_debug_log()
-offset = log.stat().st_size
+log, offset = position(debug_dir)
 play_payload = shlex.quote(json.dumps({'do':'play'}))
 play_shell = (
     f'bash test/manual-test/kit/silence.sh check {shlex.quote(udid)} && '
@@ -207,14 +222,9 @@ records.append('play_command_sent_epoch=' + f'{time.time():.6f}')
 # screenshot, XCTest, or extra status command while the app's section deadline
 # is running.
 deadline = time.monotonic() + 8
-position = offset
 waiting_line = None
 while time.monotonic() < deadline:
-    with log.open('rb') as stream:
-        stream.seek(position)
-        chunk = stream.read()
-        position = stream.tell()
-    for line in chunk.decode('utf-8',errors='replace').splitlines():
+    for line in new_lines(log, offset):
         if '[reading] note:' in line and WAITING in line:
             waiting_line = line
             break

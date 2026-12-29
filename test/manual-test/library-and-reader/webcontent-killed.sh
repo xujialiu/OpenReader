@@ -34,27 +34,28 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-HERE=$(cd "$(dirname "$0")/../kit" && pwd)
-PROBE="$HERE/probes/page-alive.js"
+kit=$(cd "$(dirname "$0")/../kit" && pwd)
+PROBE="$kit/probes/page-alive.js"
 
 # The simulator's processes are the Mac's, children of the device's launchd_sim.
 launchd=$(ps -axo pid,command | awk -v u="$U" '/launchd_sim/ && index($0, u) { print $1; exit }')
 [ -n "$launchd" ] || { echo "no launchd_sim for $U (is it booted?)" >&2; exit 2; }
 webcontent() { ps -axo pid,ppid,command | awk -v p="$launchd" '$2 == p && /WebContent/ { print $1 }'; }
 
-LOGDIR="$(xcrun simctl get_app_container "$U" top.xujialiu.openreader data)/Library/Application Support/debug-log"
-[ -d "$LOGDIR" ] || { echo "no Debug Log at $LOGDIR (is this a Debug Mode build?)" >&2; exit 2; }
-debuglog() { cat "$LOGDIR"/debug-log-*.txt 2>/dev/null; }
+logdir="$(xcrun simctl get_app_container "$U" top.xujialiu.openreader data)/Library/Application Support/debug-log"
+[ -d "$logdir" ] || { echo "no Debug Log at $logdir (is this a Debug Mode build?)" >&2; exit 2; }
+log_offset() { python3 -B "$kit/debug_log_tail.py" "$logdir"; }
+log_since() { python3 -B "$kit/debug_log_tail.py" "$logdir" "$1"; }
 
 # One probe; its answer is the first `[probe] {"href"` line after the send.
 ask() {
   local before
-  before=$(debuglog | wc -l)
-  node "$HERE/hx.cjs" "$U" '{}' --code-file "$PROBE" > /dev/null
+  before=$(log_offset) || return 1
+  node "$kit/hx.cjs" "$U" '{}' --code-file "$PROBE" > /dev/null
   for _ in $(seq 1 24); do
     sleep 0.5
     local line
-    line=$(debuglog | tail -n +$((before + 1)) | grep -m1 '\[probe\] {"href"')
+    line=$(log_since "$before" | grep '\[probe\] {"href"' | sed -n '1p')
     if [ -n "$line" ]; then echo "${line#*\[probe\] }"; return 0; fi
   done
   echo "(no answer in 12 s)"

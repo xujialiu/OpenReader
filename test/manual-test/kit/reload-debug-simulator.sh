@@ -39,8 +39,16 @@ fi
 bundle="$run/index.bundle"
 trap 'rm -f "$bundle"' EXIT
 curl -fsS --max-time 90 "$metro/index.bundle?platform=ios" -o "$bundle"
-if ! grep -Fq "$(jq -r .source "$run/identity.json")" "$bundle"; then
-  echo "Metro serves a different Beta. Refresh this source tree's Metro, then retry." >&2
+# Metro can retain an older graph. A prefix also matches longer Beta numbers.
+if ! node --require tsx/cjs - "$run/identity.json" "$bundle" <<'JS'
+const { readFileSync } = require('node:fs');
+const { embeddedIdentity } = require('./scripts/build/bundle-version');
+const { source } = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+const { version, markers } = embeddedIdentity(readFileSync(process.argv[3]), [], []);
+if (version !== source || markers.size !== 1 || !markers.has('openreader-variant:debug')) process.exitCode = 1;
+JS
+then
+  echo "Metro does not match the expected Debug role and Beta. Refresh this source tree's Metro, then retry." >&2
   exit 1
 fi
 shasum -a 256 "$bundle" | cut -d' ' -f1 > "$run/bundle.sha256"

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 
+import { classify } from '../manual-test/purchase/classify-storekit-fast.js';
 import { validate } from '../manual-test/purchase/validate-ui-summary.js';
 
 // Wrapper validation for purchase/run-storekit-ui.sh: an all-skipped, modeless
@@ -127,4 +128,64 @@ it('verify: all-skipped modeless run fails', () => {
   const result = validate('verify', writeTmp(log));
   expect(result.ok).toBe(false);
   expect(result.problems.join(' ')).toContain('verify marker missing');
+});
+
+it('accepts matching suite totals and refuses even one contradictory execution line', () => {
+  const summary = establish.split('\n').at(-1);
+  expect(validate('establish', writeTmp(establish + '\n' + summary)).ok).toBe(true);
+  for (const earlier of ['Executed 1 test, with 1 failure', 'Executed 3 tests, with 1 test skipped and 1 failure',
+    'Executed 3 tests, with 1 test skipped and']) {
+    expect(validate('establish', writeTmp(earlier + '\n' + establish)).ok, earlier).toBe(false);
+  }
+});
+
+it.each([
+  'PROBE-MODE verify',
+  'PROBE-TX-LEDGER [top.xujialiu.openreader.trial#id20',
+  'PROBE-TX-LEDGER [top.xujialiu.openreader.trial#id20#orig0]',
+  'PROBE-TX-LEDGER [top.xujialiu.openreader.unlock#id21#orig0]',
+])('establish rejects a contradictory mode or incomplete ledger (%s)', line => {
+  const log = line.startsWith('PROBE-MODE') ? establish + '\n' + line : establish.replace(/^PROBE-TX-LEDGER .*$/m, line);
+  expect(validate('establish', writeTmp(log)).ok).toBe(false);
+});
+
+it.each([
+  verify(goodIds).replace('KEPT-TX 2', 'KEPT-TX 1'),
+  verify(goodIds) + '\nPROBE-KEPT-TX 0 []',
+  verify(goodIds) + '\nPROBE-MODE establish',
+])('verify rejects contradictory phase or transaction evidence', log => {
+  process.env.EXPECTED_TX = goodIds;
+  expect(validate('verify', writeTmp(log)).ok).toBe(false);
+});
+
+const trial = "Test Case '-[StoreKitSessionUI.StoreKitSessionUI test01BuyTrialAndSeeDaysLeft]'";
+const start = [trial + ' started.', 'PROBE-MODE establish', 'PROBE-TRANSACTIONS-BEFORE 0'].join('\n');
+const passed = [
+  start,
+  'PROBE-TRANSACTIONS-AFTER 1 [top.xujialiu.openreader.trial#id20#orig0]',
+  trial + ' passed (7.1 seconds).',
+  'Executed 1 test, with 0 failures (0 unexpected)',
+].join('\n');
+const failed = [
+  start,
+  'SKServiceErrorDomain',
+  trial + ' failed (0.1 seconds).',
+  'Executed 1 test, with 1 failure (0 unexpected)',
+].join('\n');
+
+it('classifies the cached single-test diagnostic on clean, repeated XCTest totals', () => {
+  expect(classify(passed + '\nExecuted 1 test, with 0 failures').classification).toBe('GREEN');
+  expect(classify(failed + '\nExecuted 1 test, with 1 failure').classification).toBe('RED');
+});
+
+it.each([
+  failed + '\n' + passed,
+  'Executed 1 test, with 1 failure\n' + passed,
+  passed.replace('Executed 1 test', 'Executed 0 tests'),
+  passed.replace('AFTER 1', 'AFTER 0'),
+  passed + '\nPROBE-MODE verify',
+  passed.replace('0 failures', '1 test skipped and 0 failures'),
+  failed + '\nExecuted 1 test, with 0 failures',
+])('blocks ambiguous cached StoreKit diagnostics', log => {
+  expect(classify(log).classification).toBe('BLOCKED');
 });

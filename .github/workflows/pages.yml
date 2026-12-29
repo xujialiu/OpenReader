@@ -58,7 +58,7 @@ jobs:
     # An hourly run deploys only a new answer. A push deploys the site even
     # when App Store Connect could not be read: the run is red for that, and
     # the pages are published all the same.
-    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.testflight.outputs.changed == 'true') }}
+    if: ${{ github.repository == 'xujialiu/OpenReader' && !cancelled() && (github.event_name != 'schedule' || needs.testflight.outputs.changed == 'true') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

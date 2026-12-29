@@ -39,7 +39,8 @@ import sys
 import time
 from pathlib import Path
 
-NUMBERED = re.compile(r'debug-log-(\d{6})\.txt')
+from debug_log_tail import NUMBERED, log_files, read_after
+
 RECORD = re.compile(r'^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} [+-]\d\d:\d\d \[(probe|lookup)\] (.*)$')
 
 
@@ -56,12 +57,6 @@ def log_path_for(udid, override=None):
             / 'debug-log' / 'debug-log-000001.txt')
 
 
-def log_files(path):
-    if not NUMBERED.fullmatch(path.name):
-        return [path]
-    return sorted(p for p in path.parent.iterdir() if NUMBERED.fullmatch(p.name))
-
-
 def capture(source, offset_file):
     files = log_files(source)
     if not files:
@@ -72,32 +67,6 @@ def capture(source, offset_file):
                                       'offset': offset, 'size': offset}, indent=2))
     print(json.dumps({'offset': offset}))
     return 0
-
-
-def read_after(path, offset):
-    """Follow the writer's numbered files, never bridging a missing part."""
-    files = [p for p in log_files(path) if p >= path]
-    if not files or files[0] != path:
-        raise ValueError('Captured Debug Log file is no longer present')
-    first = NUMBERED.fullmatch(path.name)
-    lines = []
-    for index, file in enumerate(files):
-        if first and int(NUMBERED.fullmatch(file.name)[1]) != int(first[1]) + index:
-            raise ValueError('Missing intermediate Debug Log file')
-        with file.open('rb') as stream:
-            size = stream.seek(0, 2)
-            # A truncation starts from zero. Otherwise ignore any line which
-            # began before capture, even if its last bytes only just arrived.
-            start = offset if not index and size >= offset else 0
-            stream.seek(max(0, start - 1))
-            if start and stream.read(1) != b'\n':
-                stream.readline()
-            parts = stream.read().split(b'\n')
-        partial = parts.pop()
-        if partial and file != files[-1]:
-            raise ValueError('Incomplete record before Debug Log rotation')
-        lines.extend(parts)
-    return lines, partial
 
 
 def invalid_number(_):
@@ -115,6 +84,9 @@ def collect(log_path, offset, expect, timeout):
                 line = raw.decode('utf-8')
                 record = RECORD.match(line)
                 if not record or record[1] != 'probe':
+                    continue
+                # PDF attachment and deferred search also use [probe] (#1080).
+                if record[2].startswith(('pdf-open ', 'pdf-resume ')):
                     continue
                 kept_lines.append(line)
                 parsed.append(json.loads(record[2], parse_constant=invalid_number))

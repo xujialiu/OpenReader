@@ -8,13 +8,13 @@
 function probe() {
   const gate = globalThis.__openreader271ReportGate;
   if (!gate) return 'report gate was not armed';
+  gate.detach();
+  delete globalThis.__openreader271ReportGate;
   if (!gate.held.length) {
     return JSON.stringify({ released: false, target: gate.target, heldCount: 0 });
   }
-  gate.bridge.postMessage = gate.send;
   const held = gate.held.splice(0);
   held.forEach((item) => gate.send(item.raw));
-  gate.releasedAt = Date.now();
   const result = {
     released: true,
     target: gate.target,
@@ -28,6 +28,5 @@ function probe() {
     })),
     releasedAt: gate.releasedAt,
   };
-  delete globalThis.__openreader271ReportGate;
   return JSON.stringify(result);
 }
