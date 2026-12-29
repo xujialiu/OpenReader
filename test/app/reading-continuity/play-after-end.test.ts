@@ -50,6 +50,7 @@ const world = vi.hoisted(() => ({
   leave: null as null | (() => void),
 }));
 
+vi.mock('expo-file-system', () => ({}));
 vi.mock('react-native', () => ({
   AppState: { currentState: 'active' }, Platform: { OS: 'ios' }, StyleSheet: { create: <T,>(styles: T) => styles },
   Text: 'Text', View: 'View', useColorScheme: () => 'light',

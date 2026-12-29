@@ -36,6 +36,7 @@ const world = vi.hoisted(() => ({
   disk: { entries: [] as unknown[] },
 }));
 
+vi.mock('expo-file-system', () => ({}));
 vi.mock('react-native', () => ({
   AppState: { currentState: 'active' }, StyleSheet: { create: <T,>(styles: T) => styles }, Text: 'Text', View: 'View', useColorScheme: () => 'light',
 }));

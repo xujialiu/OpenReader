@@ -55,6 +55,7 @@ const world = vi.hoisted(() => ({
   onScreenChange: undefined as undefined | ((shown: boolean) => void),
 }));
 
+vi.mock('expo-file-system', () => ({}));
 vi.mock('react-native', () => ({
   AppState: { currentState: 'active', addEventListener: (_event: string, callback: (state: string) => void) => {
     world.appState.add(callback);
