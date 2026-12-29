@@ -283,6 +283,74 @@ describe('a Contents start across a page restart (#880)', () => {
     expect(page.displayed).toEqual([THIRD[0].cfi]);
   });
 
+  it.each(['Sync', 'Contents'])('prepares a pending %s start behind a Saved Highlight on the new page (#950)', kind => {
+    function Probe() {
+      bridge = useReaderBridge({
+        onBlocks(blocks, section) {
+          bridge.setUtterances(segmentDocument(blocks, 'en'), blocks);
+          if (section.index === 0) bridge.show(0);
+          // The Reading retries a pending adoption on changed reports.
+          if (section.index === 1 && kind === 'Sync') bridge.goTo(THIRD[0].cfi);
+          if (section.index === 2) bridge.show(blocks.length - 1);
+        },
+      });
+      return null;
+    }
+    act(() => { renderer = create(createElement(Probe)); });
+    const install = () => bridge.readerProps.onWebViewMessage(document);
+    install();
+    report(FIRST);
+    if (kind === 'Sync') bridge.goTo(THIRD[0].cfi);
+    else bridge.goToSection(2, 'heading');
+    bridge.restart();
+    page.sent.length = page.displayed.length = 0;
+    const excerpt = 'epubcfi(/6/4!/4/2,/1:1,/1:4)';
+    bridge.browse(1, '', excerpt);
+    install();
+    report(FIRST);
+    expect.soft(page.sent.filter(m => m.kind === 'prepare').map(m => m.section)).toEqual([2]);
+    report(SECOND);
+    report(THIRD);
+    expect.soft(page.displayed).toEqual([excerpt]);
+    expect(page.sent.filter(m => m.kind === 'speak').at(-1)).toMatchObject({ utterance: 4, reveal: false });
+    bridge.returnToReading(4);
+    expect(kinds().at(-1)).toBe('return');
+    page.sent.length = 0;
+    bridge.restart();
+    install();
+    expect(kinds()).not.toContain('prepare');
+  });
+
+  it('retries a displaced position on Play after offscreen preparation failed (#950)', () => {
+    start();
+    bridge.goTo(THIRD[0].cfi);
+    bridge.browse(1);
+    page.sent.length = page.displayed.length = 0;
+    bridge.restart();
+    bridge.readerProps.onWebViewMessage(document);
+    expect.soft(page.sent.filter(m => m.kind === 'prepare').map(m => m.section)).toEqual([2]);
+    bridge.readerProps.onWebViewMessage({ type: TEXT_ERROR_MESSAGE, sectionIndex: 2, detail: 'Unavailable' });
+    bridge.resumeFollowing();
+    expect(page.sent.filter(m => m.kind === 'prepare').map(m => m.section)).toEqual([2, 2]);
+  });
+
+  it.each(['return', 'seek'])('keeps only the required text when a %s replaces the browse (#950)', action => {
+    start();
+    bridge.show(0);
+    bridge.goTo(THIRD[0].cfi);
+    if (action === 'return') bridge.restart();
+    bridge.browse(1);
+    if (action === 'return') bridge.returnToReading(0);
+    else {
+      bridge.show(1);
+      bridge.restart();
+    }
+    page.sent.length = page.displayed.length = 0;
+    bridge.readerProps.onWebViewMessage(document);
+    expect(page.displayed).toEqual([]);
+    expect(page.sent.filter(m => m.kind === 'prepare').map(m => m.section)).toEqual(action === 'return' ? [2] : []);
+  });
+
   it('does not display the chapter again when the Reading shows its sentence from onBlocks', () => {
     function Probe() {
       bridge = useReaderBridge({
