@@ -338,8 +338,8 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
   let waiting = false;
   /** `stopAfter`'s Utterance, or null. Cleared by `restart` and by reaching it. */
   let stopLine: number | null = null;
-  /** Even after the timer clears its request, hold the finished sentence until Play or a restart. */
-  let pausedAtLine = false;
+  /** Play can be waiting for the sentence after a completed stop (#1041). */
+  let afterLine: 'paused' | 'resuming' | null = null;
   let lastQueued: number | null = null;
   let chapterPause: { next: number; ready: boolean; timer: ReturnType<typeof setTimeout> } | null = null;
   let lastState = '';
@@ -385,9 +385,25 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
 
   /** How far the queue may go: the text there is, and no further than the stop line. */
   function queueLimit(): number {
-    if (pausedAtLine) return nextToEnqueue;
+    if (afterLine === 'paused') return nextToEnqueue;
     const through = availableThrough();
     return stopLine === null ? through : Math.min(through, stopLine + 1);
+  }
+
+  // A fresh timer after Play belongs to the next chapter. Wait for the
+  // first contiguous sentence before moving the engine's cursor (#494,
+  // #1041). An uninterrupted Reading still owes its original chapter stop.
+  function refreshStopLine(): void {
+    if (!deps.stopLineAt) return;
+    const line = deps.stopLineAt(cursor);
+    if (afterLine === 'resuming' && line !== null && nextToEnqueue > line) {
+      if (nextToEnqueue < availableThrough()) {
+        cursor = nextToEnqueue;
+        setStopLine(deps.stopLineAt(cursor));
+      } else setStopLine(null);
+      return;
+    }
+    setStopLine(line);
   }
 
   /** Change the line without starting work. The caller pumps once the list and line agree. */
@@ -410,7 +426,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
     if (stopLine === null || !playing || waiting || nextToEnqueue <= stopLine || timeline.pending() > 0) return;
     const line = stopLine;
     stopLine = null;
-    pausedAtLine = true;
+    afterLine = 'paused';
     pauseNow('stop-line');
     deps.onStopLine?.(line);
   }
@@ -741,6 +757,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
   }
 
   function cue(clip: QueuedClip): void {
+    afterLine = null;
     cued = clip.utterance;
     deps.clock.onClip({
       utterance: clip.utterance,
@@ -781,7 +798,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
     timeline.reset();
     lastQueued = null;
     stopLine = null;
-    pausedAtLine = false;
+    afterLine = null;
     if (chapterPause) clearTimeout(chapterPause.timer);
     chapterPause = null;
     audioByBuffer.clear();
@@ -965,15 +982,16 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
       generation++;
       utterances = list;
       // Not the end of a `silence`: only a seek names the sentence it waits for.
+      const continuing = afterLine;
       restart(from);
       quiet = options.quiet === true && !playing;
       if (options.completed) {
         // The next section might not have reported yet. Keep the last heard
         // cursor for availableThrough, even at the end of the known text.
         nextToEnqueue = cursor + 1;
-        pausedAtLine = !playing;
+        afterLine = playing ? continuing : 'paused';
       }
-      if (deps.stopLineAt) setStopLine(deps.stopLineAt(cursor));
+      refreshStopLine();
       if (!options.completed) reusePausedCursor();
       pump();
     },
@@ -986,7 +1004,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
       // knowledge of the extent, so exhaustion must be reconsidered as well.
       announced = false;
       utterances = list;
-      if (deps.stopLineAt) setStopLine(deps.stopLineAt(cursor));
+      refreshStopLine();
       // No `restart`, no `generation++`: nothing the queue, the timeline or the
       // in-flight fetches are holding has been renumbered, so the read-ahead
       // simply picks up where it stopped.
@@ -1013,18 +1031,13 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
       // A quiet load's first cue was waiting for this press: the front is cued
       // just below, or by `enqueue` when its Clip arrives.
       quiet = false;
-      pausedAtLine = false;
-      // A line whose sentence was already finished when the Reading paused is
-      // behind it: this press reads on from the sentence after it (#326).
-      if (stopLine !== null && timeline.pending() === 0 && nextToEnqueue > stopLine) {
-        // The Reading still shows the last heard sentence until the next cue.
-        // Read-ahead and any intervening section report must instead use the
-        // sentence this Play is waiting for (#494).
-        stopLine = null;
-        if (deps.stopLineAt && nextToEnqueue < availableThrough()) {
-          cursor = nextToEnqueue;
-          setStopLine(deps.stopLineAt(cursor));
-        }
+      // Only a fresh Play can pass a completed stop. Keep that distinction
+      // until the first cue, even if more sections report in between.
+      const passed = stopLine !== null && timeline.pending() === 0 && nextToEnqueue > stopLine;
+      if (passed) stopLine = null;
+      if (afterLine || passed) {
+        afterLine = 'resuming';
+        refreshStopLine();
       }
       playing = true;
       // A known end can be answered synchronously by the Reading. Ask before
@@ -1060,7 +1073,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
       if (disposed) return;
       restart(utterance);
       waiting = false;
-      if (deps.stopLineAt) setStopLine(deps.stopLineAt(cursor));
+      refreshStopLine();
       // No `resume()` here: `clearBuffers()` leaves the node in the playing
       // state and an empty queue renders silence until the next buffer arrives
       // (footgun 3). A stop to "reset" it is exactly what breaks resumption.
