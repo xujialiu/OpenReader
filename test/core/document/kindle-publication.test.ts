@@ -384,3 +384,19 @@ it.each(['filepos', 'mixed', 'named'])('preserves named chapter links in a %s MO
   expect(chapters.map(ch => new DOMParser().parseFromString(strFromU8(files[sections[ch.section!]!.path]), 'application/xml')
     .getElementById(ch.fragment)?.textContent)).toEqual(['海📚', 'End.']);
 });
+
+it.each(['#toc', '  #toc\n'])('follows padded MOBI links from guide %j and back (#1031)', async guide => {
+  const html = '<html><head><guide><reference type="toc" href="' + guide + '"/></guide></head><body>' +
+    '<p id="toc"><a href=" #note ">Note</a><a href="\t#note%20 ">Other</a></p><mbp:pagebreak/>' +
+    '<p id="note">First</p><a name="note ">Second</a><a href=" #toc\n">Back</a></body></html>';
+  const bytes = await generateKindleEpub(plainMobi(html), 'Notes', 'id');
+  const files = unzipSync(bytes);
+  const parse = (part: string) => new DOMParser().parseFromString(strFromU8(files['EPUB/' + part]), 'application/xml');
+  const first = parse('part-1.xhtml'), second = parse('part-2.xhtml');
+  const links = Array.from(first.getElementsByTagName('a'), a => a.getAttribute('href'));
+  expect(links).toEqual(['part-2.xhtml#note', 'part-2.xhtml#note%20']);
+  expect(second.getElementsByTagName('a')[1].getAttribute('href')).toBe('part-1.xhtml#toc');
+  const { chapters } = readDocumentNavigation(bytesAsArchive(bytes));
+  expect(chapters.map(c => [c.title, c.section, second.getElementById(c.fragment)?.textContent]))
+    .toEqual([['Note', 1, 'First'], ['Other', 1, 'Second']]);
+});

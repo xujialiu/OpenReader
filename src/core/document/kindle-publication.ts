@@ -2,6 +2,7 @@ import { strToU8 } from 'fflate';
 import { DomUtils, parseDocument } from 'htmlparser2';
 import type { KindleContents } from 'foliate-js/mobi.js';
 import { fragmentOf } from './contents';
+import { trimArchiveHref } from './cover';
 import { openKindle, kindleSections, omitKindleElement, skipKindleText, type Destination } from './kindle-sections';
 import { KindleResources } from './kindle-resources';
 import { writeReadingCopy } from './reading-copy';
@@ -63,7 +64,7 @@ function resolveMobiFragments(pages: ReturnType<typeof sectionDom>[]) {
   }
   const destinations = new Map<Element, string>();
   for (const { section, el } of links) {
-    const fragment = fragmentOf(el.attribs.href);
+    const fragment = fragmentOf(sourceLink(el));
     const target = anchors.get(fragment);
     if (!target) continue;
     // Contents lives in a separate file even for links local to the guide.
@@ -72,12 +73,12 @@ function resolveMobiFragments(pages: ReturnType<typeof sectionDom>[]) {
     if (section !== target.section || fragment !== target.id) el.attribs.href = href;
   }
   const guide = pages[0].guide;
-  const start = guide && sourceLink(guide).startsWith('#') ? anchors.get(fragmentOf(guide.attribs.href)) : undefined;
+  const start = guide && sourceLink(guide).startsWith('#') ? anchors.get(fragmentOf(sourceLink(guide))) : undefined;
   return { destinations, start };
 }
 
 function sourceLink(el: Element): string {
-  return el.attribs.filepos !== undefined ? 'filepos:' + Number(el.attribs.filepos) : el.attribs.href ?? '';
+  return el.attribs.filepos !== undefined ? 'filepos:' + Number(el.attribs.filepos) : trimArchiveHref(el.attribs.href ?? '');
 }
 
 // A trailing MOBI separator can leave only whitespace and empty anchors (#524).
