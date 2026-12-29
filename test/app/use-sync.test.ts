@@ -8,7 +8,7 @@ import { createWebDAVClient, WebDAVError } from '../../src/core/sync/webdav';
 import { createDebugLog, setDebugLogWriter } from '../../src/debug/debug-log';
 import { DEFAULT_SETTINGS, type AppSettings } from '../../src/app/settings';
 import type { Library } from '../../src/app/use-library';
-import { pendingLegacyMerge, useSync, WAIT_MS, type SyncDeps, type SyncHandle } from '../../src/app/use-sync';
+import { noWaitReason, pendingLegacyMerge, useSync, WAIT_MS, type SyncDeps, type SyncHandle } from '../../src/app/use-sync';
 
 /**
  * The two defects the simulator found on 2026-09-21, as the real hook mounted
@@ -225,6 +225,13 @@ describe('a Sync Folder disabled while a run is in flight (#485)', () => {
       } finally { await phone.close(); }
     },
   );
+});
+
+it('gives Play its usual wait if the clock moved behind the last failure (#951)', () => {
+  const transport = { unreachableAt: () => 3_600_000, runningSince: () => null };
+  expect(noWaitReason(transport, 0)).toBeNull();
+  expect(noWaitReason(transport, 3_600_000)).not.toBeNull();
+  expect(noWaitReason(transport, 3_660_000)).toBeNull();
 });
 
 it.each([
