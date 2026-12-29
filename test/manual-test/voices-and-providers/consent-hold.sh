@@ -68,8 +68,10 @@ ax() { python3 "$kit/ax.py" "$udid" "$@"; }
 hx() { node "$kit/hx.cjs" "$udid" "$1" >/dev/null; }
 now() { date +%H:%M:%S.%N | cut -c1-12; }
 container=$(xcrun simctl get_app_container "$udid" top.xujialiu.openreader data)
-debug_log() { cat "$container/Library/Application Support/debug-log/"debug-log-*.txt 2>/dev/null || true; }
-since_mark() { debug_log | tail -n +$((mark + 1)); }
+logdir="$container/Library/Application Support/debug-log"
+log_offset() { python3 -B "$kit/debug_log_tail.py" "$logdir"; }
+log_since() { python3 -B "$kit/debug_log_tail.py" "$logdir" "$1"; }
+since_mark() { log_since "$mark"; }
 texts_sent() { if [[ -n $fake ]]; then grep -c 'text=' "$fake" || true; else echo 0; fi; }
 new_by_route() { if [[ -n $fake ]]; then grep 'text=' "$fake" | tail -n +$((sent0 + 1)) | grep -o 'route=[a-z]*' | sort | uniq -c | tr '\n' ' '; fi; }
 beat() { since_mark | grep '\[hx\] playing=' | tail -1 \
@@ -89,7 +91,7 @@ if grep -qi 'open debugger' <<<"$(ax tree)"; then echo "A LogBox banner is over 
 # The volume first: the simulator's own, never the Mac's.
 bash "$kit/silence.sh" set "$udid" >/dev/null
 bash "$kit/silence.sh" check "$udid"
-mark=$(debug_log | wc -l | tr -d ' ')
+mark=$(log_offset) || exit 2
 sent0=$(texts_sent)
 echo "HOLD start $(now): hold ${hold}s from the alert, answer '$answer', texts already sent $sent0"
 
