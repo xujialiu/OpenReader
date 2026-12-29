@@ -150,6 +150,7 @@ export function createPositionsTransport(deps: PositionsTransportDeps): Position
   let lastFailureAt = Number.NEGATIVE_INFINITY;
   let lastReportAt = Number.NEGATIVE_INFINITY;
   let unreachableAt: number | null = null;
+  let pathGeneration = 0;
   let runningSince: number | null = null;
 
   let background = false;
@@ -185,6 +186,7 @@ export function createPositionsTransport(deps: PositionsTransportDeps): Position
     if (!force && inSyncRetryWindow(lastFailureAt, deps.now())) return null;
     const at = deps.now();
     const startGeneration = wakeGeneration;
+    let requestPath: number | undefined;
     const progress: Pick<SyncOutcome, 'remote' | 'adopted' | 'uploaded'> = { remote: 0, adopted: [], uploaded: false };
     let warning: SyncOutcome['warning'] = null;
     retryOnWake = false;
@@ -193,6 +195,7 @@ export function createPositionsTransport(deps: PositionsTransportDeps): Position
       const client = await deps.client(signal);
       if (!client || signal?.aborted) return null;
       const names = client.completeLegacyMerge ? [POSITIONS_FILENAME, LEGACY_POSITIONS_FILENAME] : [POSITIONS_FILENAME];
+      requestPath = pathGeneration;
       const copies: { name: string; text: string | null }[] = await Promise.all(names.map(async (name) => {
         try {
           return { name, text: await client.download(name) };
@@ -232,6 +235,7 @@ export function createPositionsTransport(deps: PositionsTransportDeps): Position
       const text = serializePositionsFile(merged);
       const current = copies[0].text;
       if (current !== text && (current !== null || merged.length > 0)) {
+        requestPath = pathGeneration;
         await client.upload(POSITIONS_FILENAME, text);
         if (signal?.aborted) return null;
         progress.uploaded = true;
@@ -257,7 +261,9 @@ export function createPositionsTransport(deps: PositionsTransportDeps): Position
         return finish({ ...outcome, error: 'The pending sync was interrupted on return to the foreground.' });
       }
       lastFailureAt = deps.now();
-      unreachableAt = networkFailure ? lastFailureAt : null;
+      // A path update can precede the old request's rejection. That failure
+      // still gates retries, but says nothing about Play on the new path.
+      unreachableAt = networkFailure && requestPath === pathGeneration ? lastFailureAt : null;
       // The overdue timer can run before the AppState notification. An attempt
       // older than the entire retry window can also span a suspended JS event loop.
       retryOnWake = networkFailure && (background || lastFailureAt - at >= SYNC_RETRY_MS);
@@ -292,6 +298,7 @@ export function createPositionsTransport(deps: PositionsTransportDeps): Position
     unreachableAt: () => unreachableAt,
     runningSince: () => runningSince,
     reconnected: () => {
+      pathGeneration++;
       unreachableAt = null;
     },
   };

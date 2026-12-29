@@ -291,6 +291,25 @@ describe('whether the server could be reached, for Play to decide whether to wai
     expect(h.transport.unreachableAt()).toBeNull();
   });
 
+  it.each(['during download', 'during upload'])('counts only failures sent on the new path after reconnecting %s (#1074)', async when => {
+    const download = vi.fn(async () => {
+      if (when === 'during download') h.transport.reconnected();
+      return serializePositionsFile([]);
+    });
+    const h = harness(null, [item(A, 5)], { client: {
+      download,
+      upload: async () => {
+        if (when === 'during upload') h.transport.reconnected();
+        throw NO_REPLY;
+      },
+    } });
+    expect(await h.transport.flush('pause')).toMatchObject({ result: 'error', error: NO_REPLY.message });
+    expect(h.transport.unreachableAt()).toBe(when === 'during upload' ? null : 1_000_000);
+    h.transport.poke('open');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(download).toHaveBeenCalledOnce();
+  });
+
   it('says since when the run in flight has been out at the server', async () => {
     const remote = switchable();
     let release!: () => void;
