@@ -91,3 +91,34 @@ it('keeps the selection pause beside the two spoken pauses and preserves lookup 
     await act(async () => { tree.unmount(); });
   }
 });
+
+it('checks the last Bracket pairs edit on enable and freezes the accepted list (#958)', async () => {
+  function Harness() {
+    const [settings, setSettings] = useState({ ...DEFAULT_SETTINGS, stripBrackets: false, bracketPairs: '[]' });
+    world.shell = { settings, setSettings };
+    return createElement(GeneralScreen);
+  }
+  let tree!: ReactTestRenderer;
+  await act(async () => { tree = create(createElement(Harness)); });
+  const pairs = () => tree.root.findByProps({ label: 'Bracket pairs' }).props;
+  const removal = () => tree.root.findByProps({ label: 'Remove enclosing brackets when reading' }).props;
+  try {
+    await act(async () => {
+      pairs().onChangeText('[');
+      removal().onChange(true);
+    });
+    expect(world.shell!.settings).toMatchObject({ stripBrackets: false, bracketPairs: '[' });
+    expect(pairs().editable).toBe(true);
+    expect(tree.root.findAllByType(Footnote).some(note => String(note.props.children).includes('“[” is not a pair'))).toBe(true);
+
+    await act(async () => {
+      pairs().onChangeText('【】');
+      removal().onChange(true);
+      pairs().onChangeText('【');
+    });
+    expect(world.shell!.settings).toMatchObject({ stripBrackets: true, bracketPairs: '【】' });
+    expect(pairs().editable).toBe(false);
+  } finally {
+    await act(async () => tree.unmount());
+  }
+});
