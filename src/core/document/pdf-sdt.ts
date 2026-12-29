@@ -290,18 +290,29 @@ function anchorLayout(layout: PdfLayout, structure: PdfStructuredText, parts: Ph
   outline(structure.catalog.outline ?? []);
   const entries = layout.source.outline;
   const groups = new Map<string, number[]>();
-  const candidates = entries.map(({ page, title }, i) => {
+  const candidates = entries.map(({ page, title, y }, i) => {
     const name = key(title), id = page + ':' + name;
     const group = groups.get(id) ?? [];
     group.push(i);
     groups.set(id, group);
     const refs = catalog.get(name)?.filter(f => f.page === page);
     if (refs?.length) return refs;
-    const exact = headings.get(name)?.filter(f => f.page === page);
-    if (exact?.length) return exact;
-    const numbered = numberedHeadingKey(name);
-    return numbered ? byPage[page]?.filter(f => f.part.node.type === 'heading' &&
-      numberedHeadingKey(key(f.text)) === numbered) ?? [] : [];
+    const local = byPage[page] ?? [];
+    let standalone = headings.get(name)?.filter(f => f.page === page) ?? [];
+    if (!standalone.length) {
+      const numbered = numberedHeadingKey(name);
+      if (numbered) standalone = local.filter(f => f.part.node.type === 'heading' &&
+        numberedHeadingKey(key(f.text)) === numbered);
+    }
+    // A page-only destination prefers a standalone heading. Coordinates
+    // can instead identify an inline heading at a paragraph boundary.
+    if (!name || (standalone.length && !y)) return standalone;
+    const inline = local.filter(f => {
+      if (f.part.node.type !== 'paragraph' || f.part.node.previousPart || f.location?.offset !== 0) return false;
+      const text = key(f.text);
+      return text.startsWith(name + '. ') || text.startsWith(name + ': ');
+    });
+    return standalone.concat(inline);
   });
 
   // Page-only bookmarks can be aliases. Assign successive occurrences only

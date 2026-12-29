@@ -149,6 +149,26 @@ describe('A full PDF heading and an inline prefix on one page', () => {
   const page = pageOf(['Field survey. The morning was calm.', 'More examples.', 'Field survey', 'Birds arrived.']);
   page.lines[2].height = 17;
 
+  it('assigns each SDT inline heading to its own Download chapter (#630)', () => {
+    const data = pageOf(['Intro.', 'Field survey. The tide rose.', 'Results: We found shells.']);
+    const layout = sdtTargets(data, ['Field survey', 'Results'], []);
+    expect(destinations(layout)).toEqual([data.lines[1].start, data.lines[2].start]);
+    expect(pdfPlan(layout, pdfRanges).chapters.map(c => c.texts)).toEqual([
+      ['Intro.'], ['Field survey.', 'The tide rose.'], ['Results: We found shells.'],
+    ]);
+    expect(destinations(sdtTargets(data, ['Field', 'We found shells'], []))).toEqual([0, 0]);
+  });
+
+  it('distinguishes a page-only SDT title from a coordinate naming an inline heading (#630)', () => {
+    const data = pageOf(['Intro.', 'Field survey. The tide rose.', 'Field survey', 'Birds arrived.']);
+    const [inline, full] = data.lines.slice(1);
+    expect(destinations(sdtTargets(data, ['Field survey'], [2], [0]))).toEqual([full.start]);
+    expect(destinations(sdtTargets(data, ['Field survey', 'Field survey'], [2], [inline.y, full.y])))
+      .toEqual([inline.start, full.start]);
+    expect(destinations(sdtTargets(data, ['Field survey'], [2], [inline.y], [{ title: 'Field survey', ref: [2] }])))
+      .toEqual([full.start]);
+  });
+
   it.each([undefined, 0])('selects the standalone section when y is %s', y => {
     const layout = targets(page, ['Field survey'], y === undefined ? [] : [y]);
     expect(destinations(layout)).toEqual([page.lines[2].start]);
