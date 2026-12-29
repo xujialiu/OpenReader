@@ -103,8 +103,8 @@ export function syncWarning(outcome: SyncOutcome): string | null {
   const notes: string[] = [];
   if (warning.unreadable) {
     notes.push(`The positions file in the Sync Folder could not be read (${warning.unreadable}).`);
-    if (outcome.uploaded && outcome.result === 'error') notes.push('The sync did not finish.');
-    else if (outcome.uploaded) {
+    // A later failure to save the merge marker cannot undo a confirmed PUT.
+    if (outcome.uploaded) {
       // An unreadable current file contributes nothing. Any remote rows
       // came from the old file, including positions outside this Library.
       notes.push(outcome.remote ? 'It was replaced with the merged reading positions.' : "It was replaced with this device's reading positions.");

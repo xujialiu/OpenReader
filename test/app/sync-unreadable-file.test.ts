@@ -50,15 +50,18 @@ const position: PositionsItem = {
 const settings = { ...DEFAULT_SETTINGS, sync: { url: 'https://dav.example/reading', username: 'owner', enabled: true } };
 
 async function open(remote: string | null, {
-  local = [position], adopt = () => [], uploadFails = false, replyLost = false, legacy,
-}: { local?: PositionsItem[]; adopt?: Library['adopt']; uploadFails?: boolean; replyLost?: boolean; legacy?: string } = {}) {
+  local = [position], adopt = () => [], uploadFails = false, replyLost = false, legacy, markComplete,
+}: {
+  local?: PositionsItem[]; adopt?: Library['adopt']; uploadFails?: boolean; replyLost?: boolean; legacy?: string;
+  markComplete?(): void;
+} = {}) {
   let text = remote;
   const uploads: string[] = [];
   let migrated = false;
   const library = { device: 'phone', positionsItems: () => local, adopt, adoptedAt: {} } as unknown as Library;
   const deps: SyncDeps = {
     now: () => 1_000_000,
-    pendingLegacyMerge: () => legacy === undefined || migrated ? undefined : () => { migrated = true; },
+    pendingLegacyMerge: () => legacy === undefined || migrated ? undefined : () => { markComplete?.(); migrated = true; },
     client: () => ({
       check: async () => {},
       download: async (name) => {
@@ -160,6 +163,27 @@ describe('an unreadable Positions File is not an ordinary first sync (#178)', ()
       expect(app.line).toMatch(/could not be read/i);
       expect(app.line).toMatch(/replacement was not confirmed/i);
       expect(app.logs).toMatch(/replacement was not confirmed/i);
+    } finally { await app.close(); }
+  });
+
+  it.each([false, true])('reports a confirmed repair before a failed marker write, legacy source = %s (#1101)', async fromLegacy => {
+    const markComplete = vi.fn().mockImplementationOnce(() => { throw new Error('Marker write refused.'); });
+    const app = await open('not JSON', {
+      local: fromLegacy ? [] : [position], legacy: serializePositionsFile(fromLegacy ? [position] : []), markComplete,
+    });
+    try {
+      await app.sync();
+      expect(app.uploads).toEqual([serializePositionsFile([position])]);
+      for (const text of [app.line, app.logs]) {
+        expect(text).toContain('Marker write refused.');
+        expect(text).toContain(fromLegacy ? 'was replaced with the merged' : "was replaced with this device's");
+      }
+      expect(app.line).not.toContain('still writing only');
+      await app.sync();
+      expect(markComplete).toHaveBeenCalledTimes(2);
+      expect(app.uploads).toHaveLength(1);
+      expect(app.line).toContain('still writing only');
+      expect(app.line).not.toContain('was replaced');
     } finally { await app.close(); }
   });
 
