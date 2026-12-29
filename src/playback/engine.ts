@@ -179,7 +179,7 @@ export interface LoadOptions {
   quiet?: boolean;
   /** This sentence finished before the reload. Keep its place, but queue only what follows. */
   completed?: boolean;
-  /** Locate the same refused sentence across a renumbering of this Reading. */
+  /** Locate the same pending or refused sentence across a renumbering of this Reading. */
   carryFailure?(previous: number): number | null;
 }
 
@@ -289,11 +289,13 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
   let cursor = 0;
   /** The next Utterance to put on the queue. Buffers go on in reading order however the fetches finish. */
   let nextToEnqueue = 0;
-  /** Bumped by `load`, so a fetch for the previous document cannot land in the new one's window. */
+  /** A decode or chapter pause belongs to the queue that started it. */
   let generation = 0;
 
   const prepared = new Map<number, PreparedClip>();
-  const inFlight = new Set<number>();
+  // The queue restarts on a renumbering. An outstanding request can move
+  // with its occurrence, even while the Reading is paused (#1072).
+  let inFlight = new Map<number, { index: number }>();
   /** Replaced whole by a press of Play (`retryOnPlay`), cleared by anything that restarts. */
   let failed = new Map<number, unknown>();
   /**
@@ -369,7 +371,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
    * miss startFetch stops before Consent. Its completion returns to the
    * ordinary pump, so it cannot repeat this lookup until another move. */
   function reusePausedCursor(): void {
-    if (requestsPaused && !disposed && !waiting && !failed.has(cursor) && cursor < queueLimit()) startFetch(cursor);
+    if (requestsPaused && !disposed && !waiting && stateOf(cursor) === 'absent' && cursor < queueLimit()) startFetch(cursor);
   }
 
   function pump(): void {
@@ -507,15 +509,16 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
     if (index === Math.min(...failed.keys())) deps.onError(error);
   }
 
-  function startFetch(index: number): void {
-    const utterance = utterances[index];
+  function startFetch(from: number): void {
+    const utterance = utterances[from];
     if (!utterance) return;
-    const mine = generation;
-    inFlight.add(index);
+    const request = { index: from };
+    inFlight.set(from, request);
+    const current = () => inFlight.get(request.index) === request;
     // A queued replacement holds old read-ahead, including requests that
     // started looking up audio before the switch and have yet to be sent.
-    const wanted = () => !disposed && !requestsPaused && !pending?.armed && mine === generation && index < queueLimit();
-    fetcher.fetch(index, utterance.text, utterance.speakable, undefined, wanted).then(
+    const wanted = () => !disposed && !requestsPaused && !pending?.armed && current() && request.index < queueLimit();
+    fetcher.fetch(from, utterance.text, utterance.speakable, undefined, wanted).then(
       (clip) => {
         // A Clip for a document that is no longer open, one a seek has left
         // behind, or one whose sentence is already on the queue is dropped rather
@@ -523,13 +526,17 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
         // nothing and nobody is billed twice. `drain` takes `prepared` only from
         // `nextToEnqueue` on, so a Clip kept behind it would stay until the next
         // restart (#49).
-        if (mine === generation && index >= nextToEnqueue && index <= enqueueCeiling(cursor)) prepared.set(index, clip);
+        const { index } = request;
+        if (current() && index >= nextToEnqueue && index <= enqueueCeiling(cursor)) {
+          prepared.set(index, index === from ? clip : { ...clip, utterance: index });
+        }
       },
       (error) => {
-        if (mine === generation && !disposed && !(error instanceof SupersededClip)) recordFailure(index, error);
+        const { index } = request;
+        if (current() && !disposed && !(error instanceof SupersededClip)) recordFailure(index, error);
       },
     ).finally(() => {
-      if (mine === generation) inFlight.delete(index);
+      if (current()) inFlight.delete(request.index);
       pump();
     });
   }
@@ -796,7 +803,8 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
   function restart(from: number, carryFailure?: LoadOptions['carryFailure']): void {
     cancelVoiceSwitch();
     generation++;
-    inFlight.clear();
+    const pendingRequests = inFlight;
+    inFlight = new Map();
     cursor = Math.min(Math.max(0, from), Math.max(0, utterances.length - 1));
     nextToEnqueue = cursor;
     prepared.clear();
@@ -804,6 +812,12 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
     // failed speech request. Keep only exact occurrences still ahead (#1072).
     const retained = new Map<number, unknown>();
     if (carryFailure) {
+      for (const [previous, request] of pendingRequests) {
+        const at = carryFailure(previous);
+        if (at === null || at < cursor || at >= availableThrough()) continue;
+        request.index = at;
+        inFlight.set(at, request);
+      }
       for (const [previous, error] of failed) {
         const at = carryFailure(previous);
         if (at === null || at < cursor || at >= availableThrough()) continue;
@@ -1190,6 +1204,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
       if (chapterPause) clearTimeout(chapterPause.timer);
       chapterPause = null;
       disposed = true;
+      inFlight.clear();
       retireRefusals();
       playing = false;
       if (pending?.deadline) clearTimeout(pending.deadline);

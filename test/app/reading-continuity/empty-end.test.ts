@@ -315,6 +315,38 @@ it.each(['Word Lookup', 'earlier section', 'changed text'])('preserves only the 
   } finally { await book.close(); }
 });
 
+it.each(['refusal', 'success', 'changed text'])('tracks a late %s across a renumbering during Word Lookup (#1072)', async result => {
+  const book = await open(2);
+  const reply = Promise.withResolvers<Awaited<ReturnType<typeof world.synthesize>>>();
+  const clip = { audio: 'pcm', samples: new Uint8Array(4800), sampleRate: 24000 };
+  try {
+    const here = blocks(1, ['First.', 'Missing.']);
+    world.synthesize.mockResolvedValueOnce(clip).mockImplementationOnce(() => reply.promise);
+    await book.report(here, 1);
+    await book.play();
+    let resume: (() => void) | undefined;
+    await book.press(r => { resume = r.pauseForSelection(r.carryOn); });
+    const next = result === 'changed text' ? blocks(1, ['First.', 'Replacement.']) : here;
+    await book.report([...blocks(0, ['Earlier.']), ...next], 0);
+    await book.press(() => {
+      if (result === 'success') reply.resolve(clip);
+      else reply.reject(new Error('Missing response.'));
+    });
+    const requests = () => world.synthesize.mock.calls.map(([text]) => text);
+    expect(requests()).toEqual(['First.', 'Missing.']);
+    await book.press(() => resume!());
+    expect(requests()).toEqual(result === 'changed text' ? ['First.', 'Missing.', 'Replacement.'] : ['First.', 'Missing.']);
+    expect(book.status).toMatchObject({ playing: true, utterance: 1, note: result === 'refusal' ? 'Missing response.' : null });
+    await book.hearAll();
+    if (result === 'refusal') {
+      expect(book.status).toEqual({ playing: false, buffering: false, utterance: 2, note: 'Missing response.' });
+      await book.play();
+      expect(requests()).toEqual(['First.', 'Missing.', 'Missing.']);
+      expect(book.status).toEqual({ playing: true, buffering: false, utterance: 2, note: null });
+    } else expect(book.status).toMatchObject({ playing: false, utterance: 2, note: expect.stringContaining(ENDED) });
+  } finally { await book.close(); }
+});
+
 it('stays stopped if the first Clip fails during Word Lookup (#1072)', async () => {
   const book = await open(1);
   const first = Promise.withResolvers<never>();
