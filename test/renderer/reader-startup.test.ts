@@ -56,10 +56,26 @@ async function open(build: Build, file: string, packagePath?: string) {
   // The visible and offline pages sit beside the extracted publication (#397).
   const root = 'file:///cache/book/publication/';
   const members = packagePath && unzipSync(Buffer.from(file, 'base64'));
-  async function requestMethod(uri: string) {
-    const bytes = members && uri.startsWith(root) && members[decodeURIComponent(uri.slice(root.length))];
-    if (!bytes) throw new Error('Empty Response');
-    return new DOMParser().parseFromString(Buffer.from(bytes).toString(), 'application/xml');
+  // Let the installed loader parse the local response, including when the
+  // filename alone cannot tell it that it needs a document (#1125).
+  class LocalRequest {
+    static DONE = 4;
+    readyState = 0;
+    status = 0;
+    responseType = '';
+    responseXML = null;
+    response = '';
+    uri = '';
+    onreadystatechange = () => {};
+    open(_method: string, uri: string) { this.uri = uri; }
+    send() {
+      setImmediate(() => {
+        const bytes = members && this.uri.startsWith(root) && members[decodeURIComponent(this.uri.slice(root.length))];
+        this.response = bytes ? Buffer.from(bytes).toString() : '';
+        this.readyState = LocalRequest.DONE;
+        this.onreadystatechange();
+      });
+    }
   }
 
   // Use the Reader's local origin. Node serializes the file: origin as "null".
@@ -71,7 +87,7 @@ async function open(build: Build, file: string, packagePath?: string) {
     window, self: window, navigator: { userAgent: 'node' }, console,
     document: { createElement: () => ({ style: {}, setAttribute() {}, appendChild() {} }), documentElement: { style: {} }, addEventListener() {} },
     setTimeout, clearTimeout, setImmediate, Promise, Uint8Array, ArrayBuffer, Blob, URL: ReaderURL, atob, btoa, TextDecoder, TextEncoder,
-    XMLHttpRequest: function XMLHttpRequest() {}, DOMParser, requestAnimationFrame: (run: () => void) => setTimeout(run, 0),
+    XMLHttpRequest: LocalRequest, DOMParser, requestAnimationFrame: (run: () => void) => setTimeout(run, 0),
   });
   Object.assign(window, {
     navigator: context.navigator, document: context.document, URL: ReaderURL, Blob, setTimeout, clearTimeout,
@@ -101,7 +117,7 @@ async function open(build: Build, file: string, packagePath?: string) {
   const onUnhandled = (error: unknown) => { unhandled.push(error); finished(); };
   process.on('unhandledRejection', onUnhandled);
   const ePub = Object.assign((input: string, options: unknown) => {
-    book = make(input, packagePath ? { ...options as object, requestMethod } : options);
+    book = make(input, options);
     book.on('openFailed', () => { failures.push('openFailed'); finished(); });
     book.renderTo = () => ({
       ...events,
@@ -177,6 +193,104 @@ async function open(build: Build, file: string, packagePath?: string) {
 }
 
 for (const build of BUILDS) describe(`the installed ${build} Reader startup (#217)`, () => {
+  it.each([
+    ['content.OPF', 'nav.xhtml', 'ch1.xhtml'],
+    ['package', 'nav.xhtml', 'ch1.xhtml'],
+    ['content.opf', 'nav.XHTML', 'ch1.xhtml'],
+    ['content.opf', 'nav', 'ch1.xhtml'],
+    ['content.opf', 'map.NCX', 'ch1.xhtml'],
+    ['content.opf', 'map', 'ch1.xhtml'],
+    ['content.opf', 'nav.xhtml', 'CH1.XHTML'],
+    ['content.opf', 'nav.xhtml', 'CH1'],
+    ['content.opf', 'nav.xhtml', 'Ch1.%78html'],
+  ])('loads declared documents from %s, %s and %s (#1125)', async (packName, map, chapter) => {
+    const ncx = map.startsWith('map');
+    const type = ncx ? 'media-type="application/x-dtbncx+xml"' : 'properties="nav" media-type="application/xhtml+xml"';
+    const pack = opf('<itemref idref="c1"/>').replace('ch1.xhtml', chapter)
+      .replace('</manifest>', `<item id="nav" href="${map}" ${type}/></manifest>`);
+    const nav = ncx
+      ? `<ncx><navMap><navPoint><navLabel><text>Read</text></navLabel><content src="${chapter}#ok"/></navPoint></navMap></ncx>`
+      : `<html xmlns:epub="http://www.idpf.org/2007/ops"><nav epub:type="toc"><ol><li><a href="${chapter}#ok">Read</a></li></ol></nav></html>`;
+    const file = archive({
+      'META-INF/container.xml': CONTAINER.replace('content.opf', packName), ['OEBPS/' + packName]: pack,
+      ['OEBPS/' + map]: nav, ['OEBPS/' + decodeURIComponent(chapter)]: CHAPTER.replace('<p>', '<p id="ok">'),
+    });
+    const { chapters } = readDocumentNavigation(bytesAsArchive(Buffer.from(file, 'base64')));
+    expect(chapters[0]).toMatchObject({ title: 'Read', section: 0, fragment: 'ok' });
+    for (const path of ['OEBPS/' + packName, undefined]) {
+      const { book, posted, unhandled } = await open(build, file, path);
+      expect(posted.filter(e => e.type === 'onReady' || e.type === 'onDisplayError').map(e => e.type)).toEqual(['onReady']);
+      expect(unhandled).toEqual([]);
+      const toc = posted.find(event => event.type === 'onNavigationLoaded')!.toc!;
+      const spine = Array.from(book.spine.spineItems, item => item.href);
+      expect(contentsOf(toc, spine).rows[0]).toMatchObject({ label: 'Read', target: 0, fragment: 'ok' });
+      const section = await book.spine.get(chapter + '#ok')!.load(book.load.bind(book));
+      expect(section?.ownerDocument?.getElementById('ok')?.textContent).toBe('Hello.');
+    }
+  });
+
+  it.each([
+    ['missing label', '<navPoint><content src="ch1.xhtml#start"/></navPoint>'],
+    ['missing target', '<navPoint><navLabel><text>Intro</text></navLabel></navPoint>'],
+    ['NCX heading', '<navPoint><navPoint><navLabel><text>Child</text></navLabel><content src="ch1.xhtml#ok"/></navPoint></navPoint>'],
+    ['nav heading', '<li><ol><li><a href="ch1.xhtml#ok">Child</a></li></ol></li>'],
+  ])('keeps readable chapters alongside an incomplete entry with %s (#1123)', async (_scenario, entry) => {
+    const ncx = entry.startsWith('<navPoint>');
+    const item = ncx ? 'href="map.ncx" media-type="application/x-dtbncx+xml"'
+      : 'href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"';
+    const pack = opf('<itemref idref="c1"/>').replace('</manifest>', `<item id="map" ${item}/></manifest>`)
+      .replace('<spine>', ncx ? '<spine toc="map">' : '<spine>');
+    const file = archive({
+      'META-INF/container.xml': CONTAINER, 'OEBPS/content.opf': pack, 'OEBPS/ch1.xhtml': CHAPTER,
+      'OEBPS/map.ncx': `<ncx><navMap>${entry}<navPoint><navLabel><text>Last</text></navLabel>` +
+        '<content src="ch1.xhtml#last"/></navPoint></navMap></ncx>',
+      'OEBPS/nav.xhtml': `<html xmlns:epub="http://www.idpf.org/2007/ops"><nav epub:type="toc"><ol>${entry}` +
+        '<li><a href="ch1.xhtml#last">Last</a></li></ol></nav></html>',
+    });
+    const { chapters } = readDocumentNavigation(bytesAsArchive(Buffer.from(file, 'base64')));
+    expect(chapters.at(-1)).toMatchObject({ title: 'Last', section: 0, fragment: 'last' });
+    for (const path of ['OEBPS/content.opf', undefined]) {
+      const { book, posted, unhandled } = await open(build, file, path);
+      expect(posted.filter(event => event.type === 'onReady' || event.type === 'onDisplayError').map(e => e.type)).toEqual(['onReady']);
+      expect(unhandled).toEqual([]);
+      const toc = posted.find(event => event.type === 'onNavigationLoaded')!.toc!;
+      const { rows } = contentsOf(toc, Array.from(book.spine.spineItems, item => item.href));
+      // Contents leaves a missing label empty. Download uses its own fallback.
+      expect(rows.map(row => [row.label, row.target, row.fragment, row.depth])).toEqual(
+        chapters.map(c => [c.title === 'Untitled chapter' ? '' : c.title, c.section, c.fragment, c.depth]));
+    }
+  });
+
+  it.each([
+    ['missing href', '<item id="first" media-type="application/x-dtbncx+xml"/>', 'application/x-dtbncx+xml', 'Map'],
+    ['blank NCX', '<item id="first" href="   " media-type="application/x-dtbncx+xml"/>', 'application/xml', 'Map'],
+    ['literal ID', '', 'application/xml', 'Map'],
+    ['no map', '<item id="first" href="   " media-type="application/x-dtbncx+xml"/>', '', ''],
+    ['nav first', '<item id="nav" href="nav.xhtml" properties="svg nav" media-type="application/xhtml+xml"/>', 'application/x-dtbncx+xml', 'Nav'],
+  ])('uses the same navigation source as Download with %s (#1122)', async (_scenario, first, type, title) => {
+    const map = type ? `<item id="map.ncx" href="map.ncx" media-type="${type}"/>` : '';
+    const pack = opf('<itemref idref="c1"/>').replace('</manifest>', first + map + '</manifest>')
+      .replace('<spine>', '<spine toc="map.ncx">');
+    const file = archive({
+      'META-INF/container.xml': CONTAINER, 'OEBPS/content.opf': pack, 'OEBPS/ch1.xhtml': CHAPTER,
+      'OEBPS/map.ncx': '<ncx><navMap><navPoint><navLabel><text>Map</text></navLabel>' +
+        '<content src="ch1.xhtml#ok"/></navPoint></navMap></ncx>',
+      'OEBPS/nav.xhtml': '<html xmlns:epub="http://www.idpf.org/2007/ops"><nav epub:type="toc"><ol>' +
+        '<li><a href="ch1.xhtml#ok">Nav</a></li></ol></nav></html>',
+    });
+    const { chapters } = readDocumentNavigation(bytesAsArchive(Buffer.from(file, 'base64')));
+    const expected = chapters.map(c => [c.title, c.section, c.fragment]);
+    expect(expected).toEqual(title ? [[title, 0, 'ok']] : []);
+    for (const path of ['OEBPS/content.opf', undefined]) {
+      const { book, posted, unhandled } = await open(build, file, path);
+      const toc = posted.find(event => event.type === 'onNavigationLoaded')?.toc;
+      expect.soft(posted.filter(event => event.type === 'onReady')).toHaveLength(1);
+      expect.soft(unhandled).toEqual([]);
+      const spine = Array.from(book.spine.spineItems, item => item.href);
+      expect.soft(toc && contentsOf(toc, spine).rows.map(row => [row.label, row.target, row.fragment])).toEqual(expected);
+    }
+  });
+
   it.each([
     [' sub/ ', ' ch1.xhtml#x%20 ', 1],
     ['sub/guide.xhtml', 'ch1.xhtml#x%20', 1],

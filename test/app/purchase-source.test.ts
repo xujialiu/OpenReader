@@ -724,3 +724,63 @@ it.each([UNLOCK, TRIAL])('honors a live verified product while its local backup 
   expect(app.allowsSpeech()).toBe(true);
   expect(phone.files.get(RECORD)).toBe(before);
 });
+
+it.each(['another source', 'live-only', 'unknown', 'file recovery', 'older refund', 'reinstated'])(
+  'matches an Unlock refund callback to established ownership after %s (#1120)', async scenario => {
+    const source = { environment: 'production', appTransactionId: 'internal' } as const;
+    const unlock = { productId: UNLOCK, transactionId: 'current', purchaseDate: START, source };
+    const trial = { productId: TRIAL, purchaseDate: START - 40 * 86400000 };
+    phone.owned = [unlock, trial];
+    await launch('production');
+    if (scenario === 'file recovery') phone.refusedReads = Infinity;
+    const app = await launch('production');
+    expect(app.access()?.kind).toBe('unlocked');
+
+    if (scenario === 'live-only' || scenario === 'file recovery') {
+      phone.owned = [{ ...trial, purchaseDate: START, source: null }];
+    } else if (scenario === 'unknown') {
+      phone.sourceKnown = false;
+      phone.owned = [];
+    } else {
+      phone.account = 'other';
+      phone.owned = [{ productId: UNLOCK, transactionId: 'other', purchaseDate: START }];
+    }
+    await app.restore();
+    const before = app.access();
+    phone.refusedReads = 0;
+    phone.transaction!({ ...unlock, revoked: true, ...(scenario === 'older refund'
+      ? { transactionId: 'previous', purchaseDate: START - 1 } : {}) });
+    await app.ready();
+    expect(app.access()).toEqual(before);
+
+    phone.sourceKnown = true;
+    phone.account = 'internal';
+    if (scenario === 'reinstated') {
+      phone.owned = [unlock];
+      expect(await app.restore()).toBe(true);
+    }
+    phone.owned = [];
+    const restarted = await launch('production');
+    const owns = scenario === 'older refund' || scenario === 'reinstated';
+    expect(restarted.access()?.kind).toBe(owns ? 'unlocked' : 'ended');
+    expect(await restarted.restore()).toBe(owns);
+    if (before?.kind === 'unlocked') expect((await launch('production', 'other')).access()?.kind).toBe('unlocked');
+  },
+);
+
+it('applies an exact Trial refund while another source recovers the backup (#1120)', async () => {
+  const source = { environment: 'production', appTransactionId: 'internal' } as const;
+  const trial = { productId: TRIAL, transactionId: 'trial', purchaseDate: START, source };
+  phone.directories.add('Container/Library/Application Support');
+  phone.refuseListing = true;
+  phone.owned = [trial];
+  const app = await launch('production');
+  expect(app.access()?.kind).toBe('trial');
+  phone.account = 'other';
+  phone.owned = [];
+  phone.transaction!({ ...trial, revoked: true });
+  await app.ready();
+  phone.refuseListing = false;
+  await app.restore();
+  expect((await launch('production')).access()?.kind).toBe('not-started');
+});
