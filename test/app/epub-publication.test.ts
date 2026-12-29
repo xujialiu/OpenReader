@@ -4,9 +4,12 @@ import * as fs from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { File } from 'expo-file-system';
-import { Zip, ZipDeflate, ZipPassThrough } from 'fflate';
+import { Zip, ZipDeflate, ZipPassThrough, unzipSync, zipSync } from 'fflate';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { asDocumentId } from '../../src/core/document/identity';
+import { asDocumentId, importIdsOf } from '../../src/core/document/identity';
+import { bytesAsArchive } from '../../src/core/document/zip';
+import { generateTextEpub } from '../../src/core/document/text-publication';
+import { keepFile, keepRepackedFile, openDocument } from '../../src/app/document';
 import { discardEpubPublication, prepareEpubPublication, publicationRoot } from '../../src/app/epub-publication';
 import { opf, utf8, zip, type ZipEntry } from '../core/document/zip-fixture';
 
@@ -14,6 +17,13 @@ const io = vi.hoisted(() => ({
   exclude: vi.fn(), native: undefined as undefined | ((source: string, directory: string, json: string, extract: boolean) => Promise<boolean>),
   cache: '', reads: [] as number[], writes: [] as number[], handles: 0,
   writing: vi.fn<(uri: string) => void>(), promoting: vi.fn<() => void>(),
+}));
+vi.mock('../../src/app/library', () => ({
+  documentFile: () => archive,
+  keepDocument(_id: string, format: string, source: File | Uint8Array, _options: unknown, register?: () => void) {
+    if (format === 'epub') fs.writeFileSync(fileURLToPath(archive.uri), source instanceof Uint8Array ? source : source.bytesSync());
+    register?.();
+  },
 }));
 vi.mock('../../modules/open-reader-offline', () => ({
   offlineNative: { excludeFromBackup: io.exclude, get processEpubMembers() { return io.native; } },
@@ -28,6 +38,8 @@ vi.mock('expo-file-system', async () => {
     }
     get uri() { return pathToFileURL(this.path).href; }
     get exists() { return fs.existsSync(this.path); }
+    get name() { return this.path.split('/').at(-1); }
+    get parentDirectory() { return { list: () => fs.readdirSync(dirname(this.path)).map(name => ({ name })) }; }
   }
   class Directory extends Path {
     get uri() { return super.uri + '/'; } // Expo's iOS Directory URI has a trailing slash.
@@ -177,6 +189,61 @@ it('shares one extraction, reuses a complete publication, and repairs an evicted
   expect(fs.readFileSync(join(documentRoot, 'publication/photo.jpg'), 'utf8')).toBe('complete image');
   expect(fs.readdirSync(documentRoot).sort()).toEqual(['offline', 'publication', 'visible']);
   for (const page of ['visible', 'offline']) expect(fs.readFileSync(join(documentRoot, page, 'index.html'), 'utf8')).toBe(page);
+});
+
+it.each(['TXT', 'legacy', 'EPUB', 'repack', 'unchanged'])(
+  'opens the saved chapter after same-size %s reimport (#933)', async mode => {
+    const text = mode === 'TXT' || mode === 'legacy';
+    const bytes = Uint8Array.of(0xd6, 0xd0, 0xce, 0xc4);
+    const original = generateTextEpub(bytes, 'txt', 'Big5', 'Test', id);
+    const repaired = generateTextEpub(bytes, 'txt', 'GB18030', 'Test', id);
+    const ids = importIdsOf(bytesAsArchive(repaired));
+    const identity = { id: text ? id : ids.id, format: text ? 'txt' as const : 'epub' as const,
+      publicationId: null, publicationIdSource: 'none' as const };
+    const root = fileURLToPath(publicationRoot(identity.id));
+    const chapter = join(root, 'publication/EPUB/part-1.xhtml');
+    const file = fileURLToPath(archive.uri);
+    fs.writeFileSync(file, mode === 'unchanged' ? repaired : original);
+    await prepareEpubPublication(identity.id, archive);
+    const size = fs.statSync(chapter).size;
+    if (mode !== 'unchanged') expect(fs.readFileSync(chapter, 'utf8')).toContain('笢恅');
+    fs.mkdirSync(join(root, 'visible'));
+    fs.writeFileSync(join(root, 'visible/index.html'), 'Reader');
+    if (mode === 'legacy') {
+      const old = join(io.cache, 'Library', 'Caches', 'openreader-publications', identity.id.slice(7));
+      fs.mkdirSync(dirname(old), { recursive: true });
+      fs.renameSync(root, old);
+    }
+    if (text) fs.unlinkSync(file);
+    const incoming = new File(pathToFileURL(join(io.cache, 'incoming.epub')).href);
+    const bytesToKeep = mode === 'repack' ? zipSync({ ...unzipSync(repaired), 'EPUB/': new Uint8Array() }) : repaired;
+    fs.writeFileSync(fileURLToPath(incoming.uri), bytesToKeep);
+    io.writes.length = 0;
+    if (mode === 'repack') keepRepackedFile(identity, ids.filesId, incoming, { move: false });
+    else keepFile({ identity, title: 'Test', filesId: ids.filesId, sourceBytes: bytes, readingCopy: repaired }, incoming, { move: false });
+    await openDocument(identity, 'Test');
+    expect(fs.statSync(chapter).size).toBe(size);
+    expect(fs.readFileSync(chapter, 'utf8')).toContain('中文');
+    expect(fs.readFileSync(join(root, 'visible/index.html'), 'utf8')).toBe('Reader');
+    if (mode === 'unchanged') expect(io.writes).toEqual([]);
+  });
+
+it('keeps an unfinished extraction from publishing after a repair (#933)', async () => {
+  const original = book();
+  fs.writeFileSync(fileURLToPath(archive.uri), original);
+  const pending = prepareEpubPublication(id, archive);
+  const incoming = new File(pathToFileURL(join(io.cache, 'replacement.epub')).href);
+  const replacement = book([{ name: 'another.xhtml', data: utf8('Another.') }]);
+  fs.writeFileSync(fileURLToPath(incoming.uri), replacement);
+  const ids = importIdsOf(bytesAsArchive(replacement));
+  const added = { identity: { id, format: 'epub' as const, publicationId: null, publicationIdSource: 'none' as const },
+    title: 'Test', filesId: ids.filesId };
+  expect(() => keepFile(added, incoming, { move: false })).toThrow(/in use/);
+  await pending;
+  expect(archive.bytesSync()).toEqual(Buffer.from(original));
+  keepFile(added, incoming, { move: false });
+  await openDocument(added.identity, 'Test');
+  expect(fs.readFileSync(join(documentRoot, 'publication/another.xhtml'), 'utf8')).toBe('Another.');
 });
 
 it('orders deletion after an ongoing open and a new open after deletion', async () => {

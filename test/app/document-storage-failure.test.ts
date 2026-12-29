@@ -102,6 +102,7 @@ vi.mock('../../modules/open-reader-offline', () => ({
   },
 }));
 vi.mock('../../src/app/epub-publication', () => ({
+  retireChangedPublication: vi.fn(),
   prepareEpubPublication: async (_id: string, file: File) => {
     const saved = disk.files.get(file.uri) ?? '';
     if (!saved.startsWith('PK') && !['OLD EPUB', 'NEW EPUB'].includes(saved)) throw new Error('Lost saved archive');

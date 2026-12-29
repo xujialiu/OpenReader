@@ -34,7 +34,7 @@ import { File, FileMode } from 'expo-file-system';
 import type { DocumentId, DocumentIdentity } from '../core/document';
 
 import { importIdsOf, needsReadingCopy, sourceDocumentId } from '../core/document/identity';
-import { prepareEpubPublication } from './epub-publication';
+import { prepareEpubPublication, retireChangedPublication } from './epub-publication';
 import { listedInParent } from './local-record';
 import { documentFile, keepDocument, removeImportCopy, type KeepOptions } from './library';
 
@@ -231,6 +231,7 @@ export function keepRepackedFile(existing: DocumentIdentity, filesId: DocumentId
       return;
     }
   }
+  retireChangedPublication(existing.id);
   keepDocument(existing.id, existing.format, source, options);
 }
 
@@ -250,6 +251,12 @@ export function hasReadingCopy(id: DocumentId): boolean {
 export function keepFile(added: AddedDocument, source: File, options: KeepOptions, register?: () => void): void {
   const { id, format } = added.identity;
   if (!needsReadingCopy(format)) {
+    if (!register && format === 'epub') {
+      retireChangedPublication(id, () => {
+        const kept = documentFile(id, format);
+        return kept.exists && epubIds(kept, () => null)?.filesId === added.filesId;
+      });
+    }
     keepDocument(id, format, source, options, register);
     return;
   }
@@ -261,6 +268,7 @@ export function keepFile(added: AddedDocument, source: File, options: KeepOption
       // one was choosing an encoding. Only duplicates keep that live copy.
       if (!register && hasReadingCopy(id)) return;
       if (!readingCopy) throw new Error('The reading copy was removed during import. Add the document again.');
+      if (!register) retireChangedPublication(id);
       keepDocument(id, 'epub', readingCopy, options, register);
     };
     const images = added.manuscript?.shareZip;
