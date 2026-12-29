@@ -227,6 +227,47 @@ describe('a Sync Folder disabled while a run is in flight (#485)', () => {
   );
 });
 
+it.each([
+  { changes: [true], waits: true },
+  { changes: [false, true], waits: true },
+  { changes: [false], waits: false },
+  { changes: [], waits: false },
+])('decides whether Play waits after path updates $changes following a network failure (#945)', async ({ changes, waits }) => {
+  const reply = Promise.withResolvers<Response>();
+  let pathChanged!: (connected: boolean) => void;
+  let requests = 0;
+  const deps: SyncDeps = {
+    now: () => 1000,
+    onConnectivity(listener) { pathChanged = listener; return () => {}; },
+    client: ({ url, username }, password, signal) => createWebDAVClient({ url, username, password }, {
+      signal,
+      fetch: async () => {
+        if (++requests === 1) throw new Error('offline');
+        return reply.promise;
+      },
+    }),
+  };
+  let sync!: SyncHandle;
+  function Probe() { sync = useSync(settingsWith(true), library, deps).sync; return null; }
+  let tree!: ReactTestRenderer;
+  await act(async () => { tree = create(createElement(Probe)); });
+  try {
+    pathChanged(true);
+    await act(async () => { expect(await sync.wait('launch')).toMatchObject({ result: 'error' }); });
+    for (const connected of changes) pathChanged(connected);
+    const answered = vi.fn();
+    await act(async () => { void sync.wait('play').then(answered); });
+    expect(requests).toBe(2);
+    if (waits) expect(answered).not.toHaveBeenCalled();
+    else expect(answered).toHaveBeenCalledWith('late');
+    await act(async () => { reply.resolve(new Response(null, { status: 404 })); });
+    if (waits) expect(answered).toHaveBeenCalledWith(expect.objectContaining({ trigger: 'play', result: 'ok' }));
+  } finally {
+    reply.resolve(new Response(null, { status: 404 }));
+    await act(async () => { tree.unmount(); });
+  }
+});
+
 describe('turning the switch on runs the first sync (defect 1)', () => {
   it('pokes once the enabled settings are in force, from the hook and not from the screen', async () => {
     const { counts, deps } = folder();

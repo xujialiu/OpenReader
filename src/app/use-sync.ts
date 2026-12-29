@@ -227,10 +227,9 @@ export function useSync(settings: AppSettings, library: Library, deps: SyncDeps 
    * the Debug Log, which on #304 could not say what the phone thought of its network.
    */
   useEffect(() => {
-    let was: boolean | null = null;
     return depsRef.current.onConnectivity?.((connected) => {
-      if (connected === was) return;
-      was = connected;
+      // A switch between Wi-Fi and cellular can report two available
+      // paths in a row. Only the old path failed to reach the server.
       debugLog('sync', `network path ${connected ? 'available' : 'unavailable'}`);
       if (connected) transportRef.current?.reconnected();
     });
