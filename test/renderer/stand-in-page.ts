@@ -265,9 +265,9 @@ export function standInPage(options: {
      * listeners, unless one of them stopped it. The hit-test answers a caret in
      * the target's first text.
      */
-    click(section: Section, target: any) {
+    click(section: Section, target: any, isTrusted = true) {
       let stopped = false;
-      const event: any = { type: 'click', target, clientX: 20, clientY: 10, defaultPrevented: false, currentTarget: section.document };
+      const event: any = { type: 'click', target, isTrusted, clientX: 20, clientY: 10, defaultPrevented: false, currentTarget: section.document };
       event.stopPropagation = () => { stopped = true; };
       event.preventDefault = () => { event.defaultPrevented = true; };
       event.stopImmediatePropagation = event.stopPropagation;

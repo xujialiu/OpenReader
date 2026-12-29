@@ -771,9 +771,15 @@ it('measures the full connected group, excluding a mark that only touches its ed
   });
 });
 
-it.each([[false, false], [false, true], [true, false], [true, true]])('a single tap on a marked link opens its full passage (Note=%s, Tap Lock=%s)', (hasNote, locked) => {
-  const f = fixture(false, true, '<p><a id="place" href="other.xhtml">repeat twice</a></p>');
+it.each([
+  [false, false, 'other.xhtml'], [false, true, 'other.xhtml'], [true, false, 'other.xhtml'], [true, true, 'other.xhtml'],
+  [true, false, 'https://example.org'], [false, true, 'mailto:paper@example.org'], [false, false, 'other.md'],
+] as const)('a single tap on a marked link opens its full passage (Note=%s, Tap Lock=%s, %s)', (hasNote, locked, href) => {
+  const markdown = href === 'other.md';
+  const html = markdown ? '<span id="place" data-or-link="other.md">repeat twice</span>' : '<a id="place" href="' + href + '">repeat twice</a>';
+  const f = fixture(false, true, '<p>' + html + '</p>', markdown);
   const { page, first } = f;
+  if (markdown) page.send({ kind: 'markdownLinks', hrefs: [href] });
   const link = first.doc.getElementById('place');
   const range = first.doc.createRange();
   range.setStart(link.firstChild, 0);
@@ -789,6 +795,7 @@ it.each([[false, false], [false, true], [true, false], [true, true]])('a single 
     tappedMark: hasNote ? 'note' : 'highlight', text: 'repeat', location: expect.objectContaining({ cfi, inside: 4 }),
   })]);
   expect(page.followed).toEqual([]);
+  expect(page.posted.some(m => m.type === 'openreader:document-link')).toBe(false);
   expect(page.posted.some(m => m.type === 'openreader:tap')).toBe(false);
 });
 

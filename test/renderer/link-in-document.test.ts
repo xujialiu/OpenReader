@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { FOLLOWING_STATE_MESSAGE, TAP_MESSAGE } from '../../src/renderer/messages';
+import { DOCUMENT_LINK_MESSAGE, FOLLOWING_STATE_MESSAGE, TAP_MESSAGE } from '../../src/renderer/messages';
 
 import { standInPage, type Section, type StandInPage } from './stand-in-page';
 
@@ -29,6 +29,7 @@ function open(): { page: StandInPage; section: Section } {
 }
 
 const taps = (page: StandInPage) => page.posted.filter((m) => m.type === TAP_MESSAGE);
+const links = (page: StandInPage) => page.posted.filter((m) => m.type === DOCUMENT_LINK_MESSAGE);
 const following = (page: StandInPage) => page.posted.filter((m) => m.type === FOLLOWING_STATE_MESSAGE).map((m) => m.following);
 
 /** The Reading on the section's first sentence, as Play's first cue puts it there. */
@@ -42,6 +43,121 @@ function nextSentence(page: StandInPage, section: Section) {
   const block = page.blocks(section)[0];
   page.send({ kind: 'speak', utterance: 1, utteranceRanges: [{ block: block.id, start: 0, end: 7, text: block.text.slice(0, 7) }], words: null, durationMs: 60000, recover: true });
 }
+
+describe('links to another Document or app (#902, #903)', () => {
+  const sibling = '../more/Notes%20A.markdown#unit-2';
+  const node = (href: string) => href === sibling ? '<span data-or-link="' + href + '">' : '<a href="' + href + '">';
+  const markup = (href: string) => '<p>' + node(href) + '<em id="target">See notes.</em>' +
+    (href === sibling ? '</span>' : '</a>') + '</p>';
+  function linkPage(href: string) {
+    const page = standInPage();
+    page.send({ kind: 'markdownLinks', hrefs: [sibling] });
+    const section = page.addSection(2, markup(href));
+    if (href === sibling) section.document.body.setAttribute('data-or-markdown', '2');
+    page.sweep();
+    return { page, section, target: section.document.getElementById('target') };
+  }
+
+  it.each(['https://example.org/a#1', 'HTTP://example.org/a', 'mailto:paper@example.org', 'MAILTO:paper@example.org', sibling])(
+    'keeps %s out of WebKit and sends a single tap to the app with the Player open or Tap Lock on', href => {
+      const { page, section, target } = linkPage(href);
+      page.send({ kind: 'doubleTap', on: true });
+      page.contact(section, target, 1, 50);
+      expect(page.click(section, target).defaultPrevented).toBe(true);
+      page.send({ kind: 'tapLock', on: true });
+      page.send({ kind: 'followOnly', on: true, linksAsText: false });
+      expect(page.click(section, target).defaultPrevented).toBe(true);
+      const message = { type: DOCUMENT_LINK_MESSAGE, href, origin: 'ch2.xhtml#or-source-1' };
+      expect(links(page)).toEqual([message, message]);
+      expect([page.followed, taps(page), following(page)]).toEqual([[], [], []]);
+    });
+
+  it.each(['https://example.org', 'mailto:paper@example.org', sibling])(
+    'treats %s as sentence text while collapsed and unlocked, including double taps', href => {
+      const { page, section, target } = linkPage(href);
+      page.send({ kind: 'followOnly', on: true, linksAsText: true });
+      expect(page.click(section, target).defaultPrevented).toBe(true);
+      page.send({ kind: 'doubleTap', on: true });
+      page.contact(section, target, 20, 55);
+      page.click(section, target);
+      expect(taps(page)).toEqual([
+        { type: TAP_MESSAGE, block: '2.0', offset: 1 },
+        { type: TAP_MESSAGE, block: '2.0', offset: 1, touch: { sequence: 1, time: 20 } },
+      ]);
+      expect([page.followed, links(page), following(page)]).toEqual([[], [], []]);
+    });
+
+  it.each(['https://example.org', 'mailto:paper@example.org', 'ch2.xhtml', sibling])(
+    'cancels script clicks on %s', href => {
+      const { page, section, target } = linkPage(href);
+      expect(page.click(section, target, false).defaultPrevented).toBe(true);
+      page.send({ kind: 'followOnly', on: true, linksAsText: true });
+      expect(page.click(section, target, false).defaultPrevented).toBe(true);
+      expect([page.followed, links(page), taps(page)]).toEqual([[], [], []]);
+    });
+
+  it.each(['file:///tmp/book', 'javascript:void(0)', '//example.org/x', 'tel:123', 'data:text/plain,word'])(
+    'cancels unsupported %s even if epub.js installed its internal handler', href => {
+      const { page, section, target } = linkPage(href);
+      expect(page.click(section, target).defaultPrevented).toBe(true);
+      expect([page.followed, links(page), taps(page)]).toEqual([[], [], []]);
+    });
+
+  it('cancels default navigation if epub.js did not attach its handler', () => {
+    const { page, section } = open();
+    const link = section.document.getElementById('link');
+    link.onclick = null;
+    expect(page.click(section, link).defaultPrevented).toBe(true);
+    expect([page.followed, links(page), taps(page)]).toEqual([[], [], []]);
+  });
+
+  it('marks only exact, live Markdown bindings, retaining the original element ID', () => {
+    const page = standInPage();
+    const section = page.addSection(1, '<p><span id="src" data-or-link="' + sibling + '">Text.</span></p>');
+    const ordinary = page.addSection(4, markup(sibling));
+    section.document.documentElement.setAttribute('data-or-markdown', '2');
+    page.sweep();
+    const span = section.document.getElementById('src');
+    page.send({ kind: 'markdownLinks', hrefs: [sibling.split('#')[0]] });
+    expect(span.hasAttribute('role')).toBe(false);
+    page.click(section, span);
+    page.send({ kind: 'markdownLinks', hrefs: [sibling] });
+    expect(span.getAttribute('role')).toBe('link');
+    expect(section.document.head.textContent).toContain('span[data-or-link][role="link"] { cursor: pointer; text-decoration: underline; }');
+    expect(span.hasAttribute('href')).toBe(false);
+    page.click(section, span);
+    page.click(ordinary, ordinary.document.getElementById('target'));
+    page.send({ kind: 'markdownLinks', hrefs: [] });
+    expect(span.hasAttribute('role')).toBe(false);
+    page.click(section, span);
+    expect(links(page)).toEqual([{ type: DOCUMENT_LINK_MESSAGE, href: sibling, origin: 'ch1.xhtml#src' }]);
+    expect(taps(page).map(m => m.block)).toEqual(['1.0', '4.0', '1.0']);
+  });
+
+  it('locates the second occurrence after reopening the section without adding CFI assertions', () => {
+    const page = standInPage();
+    const html = '<p id="or-source-3">' + node(sibling) + 'First</span></p><p>' + node(sibling) + 'Again</span></p>';
+    function display() {
+      const section = page.addSection(3, html);
+      section.document.body.setAttribute('data-or-markdown', '2');
+      page.sweep();
+      return { section, second: section.document.getElementsByTagName('span')[1] };
+    }
+    const first = display();
+    page.send({ kind: 'markdownLinks', hrefs: [sibling] });
+    page.click(first.section, first.second);
+    const origin = links(page)[0].origin;
+    expect(origin).toBe('ch3.xhtml#or-source-3-');
+    expect(first.second.hasAttribute('id')).toBe(false);
+    page.destroy(first.section);
+    const reopened = display();
+    reopened.second.getBoundingClientRect = () => ({ left: 44, top: 885 });
+    const view = new page.manager.View();
+    view.contents = { document: reopened.section.document };
+    expect(view.locationOf(origin)).toEqual({ left: 44, top: 885 });
+    expect(reopened.second.hasAttribute('id')).toBe(false);
+  });
+});
 
 describe('a tap in a section of the Document', () => {
   it('on plain text is a tap, and no link is followed', () => {

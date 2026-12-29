@@ -48,6 +48,8 @@ export interface TextErrorMessage {
 
 /** The `type` of the document message. Same constraint. */
 export const DOCUMENT_MESSAGE = 'openreader:document';
+export const DOCUMENT_LINK_MESSAGE = 'openreader:document-link';
+export const EXTERNAL_DOCUMENT_LINK = /^(?:https?:\/\/|mailto:)/i;
 
 /** The `type` of the tap message. Same constraint. */
 export const TAP_MESSAGE = 'openreader:tap';
@@ -73,7 +75,8 @@ export const PROBE_MESSAGE = 'openreader:probe';
  * drift. It also means an Utterance can contain the source file's newlines and
  * indentation, which a Provider speaks without noticing. The one character no
  * node holds is a newline where a `<br>` has no white space on either side
- * (#192); no sentence or word starts or ends on it.
+ * (#192); no sentence or word starts or ends on it. Converted Markdown
+ * omits silent content and maps a speech alternative to its entire formula.
  */
 export interface ReportedBlock extends Block {
   /** Earlier PDFKit spelling and the extra letter positions in the new spelling. */
@@ -306,6 +309,7 @@ export type WebViewMessage =
   | ContentsPlaceMessage
   | BlocksMessage
   | DocumentMessage
+  | { type: typeof DOCUMENT_LINK_MESSAGE; href: string; origin: string }
   | FollowingStateMessage
   | ProblemMessage
   | TextErrorMessage
@@ -686,6 +690,7 @@ export interface SnapshotMessage {
 }
 
 export type HighlightMessage =
+  | { kind: 'markdownLinks'; hrefs: readonly string[] }
   | { kind: 'doubleTap'; on: boolean }
   | { kind: 'contentsPlace'; request: number }
   | { kind: 'measureHighlight'; request: number; passage: Passage; marks: readonly HighlightPaintMark[] }
@@ -771,6 +776,10 @@ export function readWebViewMessage(event: unknown): WebViewMessage | null {
         (event.anchors === undefined || isAnchors(event.anchors))
         ? (event as unknown as BlocksMessage)
         : null;
+    case DOCUMENT_LINK_MESSAGE:
+      return typeof event.href === 'string' && event.href.length > 0 &&
+        typeof event.origin === 'string' && event.origin.length > 0
+        ? { type: DOCUMENT_LINK_MESSAGE, href: event.href, origin: event.origin } : null;
     case DOCUMENT_MESSAGE:
       return isIndex(event.spine) && Array.isArray(event.hrefs) && event.hrefs.every((href) => typeof href === 'string') &&
         (event.language === undefined || typeof event.language === 'string')

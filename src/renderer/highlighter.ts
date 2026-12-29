@@ -110,7 +110,7 @@ import { DEFAULT_HIGHLIGHT_COLOURS, type HighlightColours, readHighlightColours,
 import { PARAGRAPH_SPACING_SOURCE, REMOVE_BOOK_INDENTS_CSS } from './book-indents';
 import { DEFAULT_MARGIN, type MarginSetting, marginCssValue } from './margins';
 import type { HighlightMessage } from './messages';
-import { BLOCKS_MESSAGE, DOCUMENT_MESSAGE, DOUBLE_TAP_MS, FOLLOWING_STATE_MESSAGE, PROBLEM_MESSAGE, RENDERER_MESSAGE, SELECTION_MESSAGE, TAP_MESSAGE } from './messages';
+import { BLOCKS_MESSAGE, DOCUMENT_LINK_MESSAGE, DOCUMENT_MESSAGE, DOUBLE_TAP_MS, EXTERNAL_DOCUMENT_LINK, FOLLOWING_STATE_MESSAGE, PROBLEM_MESSAGE, RENDERER_MESSAGE, SELECTION_MESSAGE, TAP_MESSAGE } from './messages';
 import { RENDERER_LOG_SOURCE } from './renderer-log';
 
 export { MARGINS, type Margin, stepMargins } from './margins';
@@ -598,6 +598,7 @@ export function highlighterSource(
     'var UTTERANCE = ' + JSON.stringify(UTTERANCE_HIGHLIGHT) + ';\n' +
     'var BLOCKS = ' + JSON.stringify(BLOCKS_MESSAGE) + ';\n' +
     'var DOCUMENT = ' + JSON.stringify(DOCUMENT_MESSAGE) + ';\n' +
+    'var DOCUMENT_LINK = ' + JSON.stringify(DOCUMENT_LINK_MESSAGE) + ';\n' +
     'var TAP = ' + JSON.stringify(TAP_MESSAGE) + ';\n' +
     'var SELECTION = ' + JSON.stringify(SELECTION_MESSAGE) + ';\n' +
     'var FOLLOWING = ' + JSON.stringify(FOLLOWING_STATE_MESSAGE) + ';\n' +
@@ -1136,7 +1137,7 @@ ${constants}
     contactSequence++;
     directInput = event.type === 'touchstart';
     var point = directInput && event.touches && event.touches.length === 1 && event.touches[0];
-    sentenceTouch = doubleTap && point
+    sentenceTouch = doubleTap && point && event.isTrusted !== false
       ? { time: event.timeStamp, id: point.identifier, x: point.screenX, y: point.screenY }
       : null;
   }
@@ -1976,6 +1977,7 @@ ${PARAGRAPH_SPACING_SOURCE}
        the size. No highlight rule is in THEME any more (#118): the owner's
        colours are the same under either theme. */
     var wanted = CSS_TEXT + THEME + APPEARANCE;
+    if (markdownPage(doc)) wanted += 'span[data-or-link][role="link"] { cursor: pointer; text-decoration: underline; }';
     if (style.textContent !== wanted) {
       style.textContent = wanted;
       preserveBookLeading(doc, style.sheet);
@@ -2090,7 +2092,7 @@ ${PARAGRAPH_SPACING_SOURCE}
   function finishSentenceTouch(event) {
     var start = sentenceTouch;
     sentenceTouch = null;
-    if (event.type !== 'touchend' || event.touches.length || event.timeStamp - start.time > ${DOUBLE_TAP_MS}) return;
+    if (event.isTrusted === false || event.type !== 'touchend' || event.touches.length || event.timeStamp - start.time > ${DOUBLE_TAP_MS}) return;
     var point = event.changedTouches && event.changedTouches[0];
     if (!point || point.identifier !== start.id ||
         Math.hypot(point.screenX - start.x, point.screenY - start.y) > DRAG_PX) return;
@@ -2138,21 +2140,41 @@ ${PARAGRAPH_SPACING_SOURCE}
     post({ type: TAP, block: place.block, offset: place.offset, touch: touch });
   }
 
-  /* The link at or above a clicked node that epub.js follows, or null.
+  // Keep unbound labels as plain text. Destinations never enter CSS.
+  var markdownLinks = new Set();
+  var sectionHrefs = new WeakMap();
+  function bindMarkdownLinks(doc) {
+    if (!markdownPage(doc)) return;
+    var spans = doc.body.getElementsByTagName('span');
+    for (var i = 0; i < spans.length; i++) {
+      var span = spans[i];
+      var href = span.getAttribute('data-or-link');
+      if (!href) continue;
+      if (markdownLinks.has(href)) span.setAttribute('role', 'link');
+      else span.removeAttribute('role');
+    }
+  }
 
-     epub.js gives every \`a[href]\` of a section an \`onclick\` that hands the
-     link to \`rendition.display\` and returns false, unless the href starts
-     with \`mailto:\` or holds \`://\` (its Contents' linksHandler, read out of
-     the bundled epub.js). The same rule here, so that this program and
-     epub.js agree on which clicks are links. */
   function linkOf(node) {
     for (var at = node; at && at.nodeType === 1; at = at.parentNode) {
       var name = String(at.localName || at.tagName || '').toLowerCase();
-      if (name !== 'a' || !at.hasAttribute || !at.hasAttribute('href')) continue;
-      var href = at.getAttribute('href') || '';
-      return href.indexOf('mailto:') === 0 || href.indexOf('://') > -1 ? null : at;
+      if (name === 'a' && at.hasAttribute('href')) return at;
+      if (name === 'span' && markdownLinks.has(at.getAttribute('data-or-link')) && markdownPage(at.ownerDocument)) return at;
     }
     return null;
+  }
+
+  // An element's ordinal distinguishes repeated links on a rebuilt page.
+  // Adding a new ID would change CFIs used to export Saved Highlights.
+  function linkOrigin(link) {
+    var doc = link.ownerDocument;
+    var id = link.getAttribute('id');
+    if (!id || doc.getElementById(id) !== link) {
+      var index = Array.prototype.indexOf.call(doc.body.getElementsByTagName('*'), link);
+      id = 'or-source-' + index;
+      while (doc.getElementById(id)) id += '-';
+    }
+    return sectionHrefs.get(doc) + '#' + encodeURIComponent(id);
   }
 
   /* A tap on a link in the Document moves the page and nothing else (#191).
@@ -2187,12 +2209,6 @@ ${PARAGRAPH_SPACING_SOURCE}
     return true;
   }
 
-  /* With the Player collapsed and Tap Lock off, a tap chooses the link's
-     sentence even when a paused reader can browse by swiping (#191, #590). Heard as the click
-     goes down, on the document, which is before epub.js's \`onclick\` on the
-     link: stopping it there keeps that handler from running, and cancelling
-     it keeps the link's own navigation from the section's frame. Stopped, it
-     no longer reaches tapped() as it bubbles back, so it is handed there. */
   // Composite only solid colours, never an image or a CSS resource from the
   // chapter. The reader's own page shows through transparent sections (ADR 0043).
   function illustrationBackground(picture) {
@@ -2289,7 +2305,7 @@ ${PARAGRAPH_SPACING_SOURCE}
     var hit = tappedHighlight(doc, event);
     if (!hit) return;
     event.preventDefault();
-    event.stopPropagation();
+    event.stopImmediatePropagation();
     clearTimeout(selectionTimer);
     var range = hit.range;
     selectionDoc = doc;
@@ -2305,11 +2321,27 @@ ${PARAGRAPH_SPACING_SOURCE}
     lookupSelection.location.inside = hit.mark.id;
     postSelection(text, multiple, false, hit.mark.hasNote ? 'note' : 'highlight');
   }
+  // Capture before epub.js's onclick or WebKit's default action, including
+  // target=_blank. Only an internal link with its own handler goes through.
   function linkHeld(event) {
-    if (!linksAsText || !linkOf(event.target)) return;
+    var link = linkOf(event.target);
+    if (!link || event.defaultPrevented) return;
+    var anchor = link.hasAttribute('href');
+    var href = anchor ? link.getAttribute('href').trim() : link.getAttribute('data-or-link');
+    var userTap = event.isTrusted && event.type === 'click';
+    var internal = anchor && !/^(?:[a-z][a-z0-9+.-]*:|[\\/\\\\]{2})/i.test(href) &&
+      !/[\\x00-\\x1f]/.test(href) && href.indexOf('://') < 0 && typeof link.onclick === 'function';
+    if (userTap && !linksAsText && internal) return;
     event.preventDefault();
     event.stopPropagation();
-    tapped(event);
+    if (!userTap) return;
+    if (linksAsText) {
+      tapped(event);
+      return;
+    }
+    if (anchor && !${EXTERNAL_DOCUMENT_LINK}.test(href)) return;
+    if (lookupHeld || Date.now() < suppressTapUntil) return;
+    post({ type: DOCUMENT_LINK, href: href, origin: linkOrigin(link) });
   }
 
   /* A finger dragging the page is Browsing too (#52): the page goes where the
@@ -2458,6 +2490,7 @@ ${PARAGRAPH_SPACING_SOURCE}
     contents.document.addEventListener('click', openIllustration, true);
     contents.document.addEventListener('click', openTappedHighlight, true);
     contents.document.addEventListener('click', linkHeld, true);
+    contents.document.addEventListener('auxclick', linkHeld, true);
     contents.document.addEventListener('selectionchange', selectionChanged);
     listenForPageInput(contents.document);
     contents.document.addEventListener('touchstart', selectionStarted, { passive: true });
@@ -2473,6 +2506,8 @@ ${PARAGRAPH_SPACING_SOURCE}
     contents.document.addEventListener('keydown', forgetResizeAnchor);
 
     var href = section && section.href ? section.href : String(index);
+    sectionHrefs.set(contents.document, href);
+    bindMarkdownLinks(contents.document);
 
     var previous = bySection.get(index);
     var i;
@@ -4102,6 +4137,15 @@ ${EPUB_GUARDS_SOURCE}
       } catch (error) {
         report('could not fit a view to its document before placing a fragment: ' + error);
       }
+      var source = typeof arguments[0] === 'string' && /#(or-source-(\\d+)-*)$/.exec(arguments[0]);
+      var doc = source && this.contents && this.contents.document;
+      if (doc && doc.body && !doc.getElementById(source[1])) {
+        var link = doc.body.getElementsByTagName('*')[Number(source[2])];
+        if (link && (link.hasAttribute('href') || link.hasAttribute('data-or-link'))) {
+          var box = link.getBoundingClientRect();
+          return { top: box.top, left: box.left };
+        }
+      }
       return locationOf.apply(this, arguments);
     };
     View.prototype.openreaderLocatesWhole = true;
@@ -4448,6 +4492,11 @@ ${EPUB_GUARDS_SOURCE}
   }
 
   function dispatch(message) {
+    if (message.kind === 'markdownLinks') {
+      markdownLinks = new Set(message.hrefs);
+      rendition.getContents().forEach(function (item) { bindMarkdownLinks(item.document); });
+      return;
+    }
     if (message.kind === 'contentsPlace') {
       post({ type: 'openreader:contents-place', request: message.request, place: contentsPlace() });
       return;
