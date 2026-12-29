@@ -211,10 +211,16 @@ export function spokenFragment(pieces: TextPiece[], alignment: SdtAlignment) {
   const aligned = alignment.align(pieces);
   if (!pieces.some(p => p.omit)) return { text: pieces.map(p => p.text).join(''), runs: aligned };
   let text = '', at = 0, index = 0;
+  let omitted = false;
   const runs: PdfRun[] = [];
   for (const piece of pieces) {
     const end = at + piece.text.length;
-    if (!piece.omit) {
+    if (piece.omit) omitted = true;
+    else if (piece.text) {
+      // A raised marker can be the only gap between two printed words.
+      // Keep the separator outside all source runs, including the next word.
+      if (omitted && /[\p{Ll}\p{Lu}]\p{M}*$/u.test(text) && /^[\p{Ll}\p{Lu}]/u.test(piece.text)) text += ' ';
+      omitted = false;
       while (index < aligned.length) {
         const run = aligned[index];
         if (run.offset >= end) break;

@@ -669,6 +669,31 @@ it('keeps amounts, years, prose and uncertain SDT citation targets (#912)', () =
   }
 });
 
+it.each(['1', '[1]'])('separates prose words divided by a verified SDT marker %s (#726)', marker => {
+  const before = 'We saw birds', after = 'today.', raw = before + marker + after;
+  const start = before.length, end = start + marker.length;
+  const linked = { text: marker, style: { sup: marker === '1' }, refs: [[1]] };
+  function read(left: string, right: string) {
+    const page = sheet([[left + marker + right, 10, 40, 200], ['1. Details.', 10, 80, 100]]);
+    const body = node('paragraph', '', 0, 10, 40, 200, { content: [{ text: left }, linked, { text: right }] });
+    return project({ pages: [page], outline: [] }, [body, node('note', '1. Details.', 0, 10, 80, 100)]);
+  }
+  const layout = read(before, after);
+  const joined = before + ' ' + after;
+  expect(pdfNarration(layout.blocks, 'en').map(u => u.text)).toEqual([joined]);
+  expect(pdfPlan(layout, pdfRanges).chapters[0].texts).toEqual([joined]);
+  expect(passageFor(layout, [{ page: 0, start, end }])?.text).toBe(marker);
+  expect(pdfHit(layout, 0, start)).toBeNull();
+  expect(pdfHit(layout, 0, end)).toEqual({ block: 0, offset: start + 1 });
+  expect(pdfRanges(layout, 0, start, start + 1)).toEqual([]);
+  expect(pdfRanges(layout, 0, 0, joined.length)).toEqual([
+    { page: 0, start: 0, end: start }, { page: 0, start: end, end: raw.length },
+  ]);
+  expect(read(before, ' ' + after).blocks[0].text).toBe(joined);
+  expect(read(before, '.').blocks[0].text).toBe(before + '.');
+  expect(read('潮', '水').blocks[0].text).toBe('潮水');
+});
+
 it('retains SDT bibliography, note and citation exclusions and navigates to the first following spoken heading', () => {
   const rows: Row[] = ['We observed birds1.', 'References', '1. A bibliography entry.', 'Note text.',
     'Appendix', 'The index 2 is ordinary.'].map((t, i) => [t, 10, 40 + i * 20, 200]);
