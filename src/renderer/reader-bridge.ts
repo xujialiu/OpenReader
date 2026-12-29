@@ -524,6 +524,12 @@ function firstBlock(index: BlockIndex, message: SpeakMessage): ReportedBlock | n
 }
 
 /** A height in points, or zero for anything that is not a positive number. */
+// epub.js writes IDs verbatim but reads punctuation in them as CFI steps.
+// Keep the original assertion for verification and use this path for display.
+function displayCfi(cfi: string): string {
+  return cfi.replace(HIGHLIGHT_CFI_ASSERTION, assertion => CFI_DELIMITER.test(assertion) ? '' : assertion);
+}
+
 function pointsOrZero(points: number): number {
   return Number.isFinite(points) && points > 0 ? points : 0;
 }
@@ -754,7 +760,7 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
       if (pageReady.current && displayedFor.current !== block.sectionIndex &&
           (restoring.current || message.reveal || (message.recover && following.current))) {
         displayedFor.current = block.sectionIndex;
-        const target = block.cfi || String(block.sectionIndex);
+        const target = displayCfi(block.cfi) || String(block.sectionIndex);
         debugLog('renderer', `the app asks epub.js to display ${cutText(target)} (the new page has not reported the reading's section)`);
         goToLocation(target);
       }
@@ -1044,8 +1050,7 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
       pendingDestination.current = null;
       send({ kind: 'browse' });
       // A Saved Highlight can have range delimiters inside an ID (#607).
-      const place = cfi?.replace(HIGHLIGHT_CFI_ASSERTION, assertion => CFI_DELIMITER.test(assertion) ? '' : assertion)
-        ?? placeIn(index, fragment);
+      const place = cfi === undefined ? placeIn(index, fragment) : displayCfi(cfi);
       debugLog('renderer', `the app asks epub.js to display section ${index}${place === String(index) ? '' : ` at ${cutText(place)}`} (browse)`);
       goToLocation(place);
     },
@@ -1080,7 +1085,7 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
     const block = cued.current ? firstBlock(blocks.current, cued.current) : null;
     awaiting.current = block ? block.sectionIndex : null;
     displayedFor.current = block?.cfi ? block.sectionIndex : null;
-    return block?.cfi || null;
+    return block?.cfi ? displayCfi(block.cfi) : null;
   }, []);
 
   const onWebViewMessage = useCallback(

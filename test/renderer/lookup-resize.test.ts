@@ -14,7 +14,7 @@ import { type Section, standInPage } from './stand-in-page';
  * keyboard/first-responder ownership or native handle interaction. */
 const require = createRequire(import.meta.url);
 const module = { exports: {} as {
-  Contents: { prototype: { cfiFromRange(range: any): string; range(cfi: string): any } };
+  Contents: { prototype: { cfiFromNode(node: any): string; cfiFromRange(range: any): string; range(cfi: string): any } };
   Rendition: { prototype: { requireManager(name: string): { prototype: any }; onResized: (...args: any[]) => void } };
 } };
 const global: Record<string, unknown> = {
@@ -850,6 +850,29 @@ it('keeps a Saved Highlight out of sentence choices when a single click follows 
   page.click(first.section, text);
   expect(f.messages().map(readWebViewMessage)).toEqual([expect.objectContaining({ tappedMark: 'highlight', text: 'repeat' })]);
   expect(page.posted.some(m => m.type === 'openreader:tap')).toBe(false);
+});
+
+it.each(['plain', 'part:1', 'part!1', 'p,1', 'part/one'])('returns to the spoken paragraph after trimming its section under ID %s (#974)', id => {
+  const page = standInPage();
+  function chapter() {
+    const section = page.addSection(6, '<div id="' + id + '"><p>Same words.</p><p>Same words.</p></div>');
+    rangeDocument(section.document, false);
+    const contents = page.rendition.getContents()[0];
+    Object.assign(contents, { cfiBase: '/6/14', cfiFromNode: codec.cfiFromNode, range: codec.range });
+    page.sweep();
+    return { section, contents };
+  }
+  const { section } = chapter();
+  const block = page.blocks(section)[1];
+  expect(block.cfi).toBe('epubcfi(/6/14!/4/2[' + id + ']/4)');
+  page.send({ kind: 'speak', utterance: 1, durationMs: 0, words: null, reveal: true,
+    utteranceRanges: [{ block: block.id, start: 0, end: block.text.length, text: block.text }] });
+  page.send({ kind: 'browse' });
+  page.destroy(section);
+  page.send({ kind: 'return' });
+  const target = page.displays.at(-1);
+  const { contents } = chapter();
+  expect(contents.range(target).startContainer === contents.document.getElementsByTagName('p')[1]).toBe(true);
 });
 
 it.each(['p,1', 'part/1', 'a[1]'])('recovers the second occurrence under ID %s across paint, measurement and resize (#607)', id => {

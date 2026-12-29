@@ -637,3 +637,19 @@ it.each([['part/1,2', ''], ['part:1', '/2'], ['part!1', '/2']])('browses to a Sa
   bridge.browse(1, '', 'epubcfi(/6/4[chapter]!/4/2[' + id + ']' + child + ',/1:10,/1:14)');
   expect(page.displayed.at(-1)).toBe('epubcfi(/6/4[chapter]!/4/2' + child + ',/1:10,/1:14)');
 });
+
+it('keeps the spoken paragraph below an ID with a path delimiter through page replacement (#974)', () => {
+  mount();
+  const blocks = SECOND.map(block => ({ ...block, cfi: 'epubcfi(/6/4[chapter]!/4/2[part/one]/4)' }));
+  report(blocks);
+  bridge.setUtterances(segmentDocument(blocks, 'en'), blocks);
+  bridge.show(0);
+  const target = 'epubcfi(/6/4[chapter]!/4/2/4)';
+  expect.soft(bridge.restart()).toBe(target);
+  report(blocks);
+  bridge.clear();
+  bridge.restart();
+  report(FIRST);
+  bridge.show(0);
+  expect(page.displayed).toEqual([target]);
+});

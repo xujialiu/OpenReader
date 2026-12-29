@@ -2599,7 +2599,9 @@ ${PARAGRAPH_SPACING_SOURCE}
         cfi = '';
       }
       /* The durable half: text, CFI, section. No node, no element, no Contents. */
-      blocks.set(id, { text: found[i].text, cfi: cfi, section: index });
+      // A return to a trimmed section uses this CFI for display (#974).
+      // The Block reported to the Reading keeps the original assertions.
+      blocks.set(id, { text: found[i].text, cfi: selectionPath(cfi), section: index });
       /* The perishable half, under this document's own key. */
       map.set(id, found[i]);
       ids.push(id);
