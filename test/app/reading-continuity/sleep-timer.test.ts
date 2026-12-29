@@ -236,6 +236,58 @@ describe('the chapter Sleep Timer limits synthesis before a cue (#494)', () => {
     } finally { await book.close(); }
   });
 
+  it.each(['late chapter', 'earlier report', 'Voice rebuild'])('starts a fresh chapter timer after a completed sentence, %s (#1041)', async change => {
+    const book = await open(0);
+    try {
+      const first = blocks(1, ['Finished.']);
+      const next = [...first, ...blocks(2, ['Fresh.', 'Last.'])];
+      await book.report(1, first);
+      if (change === 'earlier report') await book.report(2, next);
+      await book.play();
+      await book.stopAt({ kind: 'sentence' });
+      await book.hearOne();
+      expect(book.slept).toHaveLength(1);
+      if (change === 'Voice rebuild') await book.changeVoice();
+      await book.stopAt({ kind: 'chapter', rows: ROWS });
+      await book.play(0);
+      if (change === 'earlier report') await book.report(0, [...blocks(0, ['Earlier.']), ...next]);
+      else await book.report(2, next);
+      await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+      const start = change === 'earlier report' ? 2 : 1;
+      expect(book.status).toEqual({ playing: true, utterance: start, note: null });
+      expect(book.slept).toHaveLength(1);
+      await book.hearOne();
+      await book.hearOne();
+      expect(book.status).toEqual({ playing: false, utterance: start + 1, note: null });
+      expect(book.slept).toHaveLength(2);
+      expect(world.synthesize.mock.calls.map(([text]) => text)).toEqual(['Finished.', 'Fresh.', 'Last.']);
+    } finally { await book.close(); }
+  });
+
+  it('waits for the adjacent chapter and keeps the distant one beyond the new timer (#1041)', async () => {
+    const book = await open(0);
+    try {
+      const first = blocks(0, ['Finished.']);
+      const distant = blocks(2, ['Beyond.']);
+      await book.report(0, first);
+      await book.report(2, [...first, ...distant]);
+      await book.play();
+      await book.stopAt({ kind: 'sentence' });
+      await book.hearOne();
+      await book.stopAt({ kind: 'chapter', rows: ROWS });
+      await book.play();
+      expect(book.status).toMatchObject({ playing: true, utterance: 0 });
+      expect(world.synthesize.mock.calls.map(([text]) => text)).toEqual(['Finished.']);
+      await book.report(1, [...first, ...blocks(1, ['Middle.']), ...distant]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+      expect(book.status).toEqual({ playing: true, utterance: 1, note: null });
+      await book.hearOne();
+      expect(book.status).toEqual({ playing: false, utterance: 1, note: null });
+      expect(book.slept).toHaveLength(2);
+      expect(world.synthesize.mock.calls.map(([text]) => text)).toEqual(['Finished.', 'Middle.']);
+    } finally { await book.close(); }
+  });
+
   it('consumes the request when an empty last section confirms the end', async () => {
     const book = await open(0);
     try {

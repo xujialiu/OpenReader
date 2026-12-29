@@ -167,6 +167,41 @@ describe('the shared Reading session (#967)', () => {
 });
 
 describe('iOS takes the audio away while the Reading plays (#303)', () => {
+  it.each(['before', 'during'])('keeps a refusal from %s an interruption until explicit Play (#1072)', async when => {
+    const second = Promise.withResolvers<never>();
+    const sent: string[] = [];
+    const error = new Error('Missing response.');
+    const onError = vi.fn();
+    const engine = createPlaybackEngine({
+      provider: { ...provider, synthesize: async (text, options) => {
+        const first = !sent.includes(text);
+        sent.push(text);
+        if (first && text === sentences[1].text) return second.promise;
+        return provider.synthesize(text, options);
+      } },
+      voice: 'v', clock: { onClip() {}, onPosition() {} }, onError,
+    });
+    engines.push(engine);
+    engine.load(sentences.slice(0, 2));
+    engine.play();
+    await settle();
+    if (when === 'during') audio.interruption('began');
+    second.reject(error);
+    await settle();
+    if (when === 'before') audio.interruption('began');
+    await settle();
+    expect(onError).toHaveBeenCalledWith(error);
+    audio.interruption('ended', true);
+    await settle();
+    expect(sent).toEqual([sentences[0].text, sentences[1].text]);
+    expect(engine.snapshot()).toMatchObject({ playing: true, queued: 1 });
+    engine.pause();
+    engine.play();
+    await settle();
+    expect(sent).toEqual([sentences[0].text, sentences[1].text, sentences[1].text]);
+    expect(engine.snapshot()).toMatchObject({ playing: true, queued: 2 });
+  });
+
   it('waits for permitted resume before requesting the next section (#579)', async () => {
     const synthesize = vi.fn(provider.synthesize);
     const engine = createPlaybackEngine({
