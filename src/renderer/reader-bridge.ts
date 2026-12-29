@@ -611,6 +611,7 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
   >(null);
   const restoring = useRef(false);
   const following = useRef(true);
+  const reportingBlocks = useRef(false);
   /** Includes the initialLocation already requested by the newly mounted Reader. */
   const displayedFor = useRef<number | null>(null);
   /**
@@ -733,6 +734,7 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
   const releaseSelection = useCallback(() => send({ kind: 'lookup', selectionReleased: true }), [send]);
   const expandSelection = useCallback((from: string, to: string) => send({ kind: 'lookup', expand: { from, to } }), [send]);
   const resumeFollowing = useCallback(() => {
+    if (pendingDestination.current?.kind === 'browse') pendingDestination.current = null;
     following.current = true;
     send({ kind: 'lookup', releaseBrowsing: true });
   }, [send]);
@@ -780,6 +782,9 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
     () => ({
       /** A Clip started: the whole Word Timing array, once, in one message (ADR 0005). */
       onClip(cue: ClipCue, options?: RevealOptions) {
+        // Play requests Following before its first Clip. A drag, link or
+        // Saved Highlight can start Browsing while that Clip is pending.
+        if (!latest.current.pdf && options?.reveal && !following.current) options = { reveal: false, recover: true };
         const message = speakMessage(cue, utterances.current, ids.current, {
           reveal: latest.current.follow !== false && options?.reveal !== false,
           recover: latest.current.follow !== false && options?.recover === true,
@@ -811,6 +816,10 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
 
   const show = useCallback(
     (utterance: number, options?: RevealOptions) => {
+      // An opening Reading Position can land after the page has already
+      // browsed to a Saved Highlight. Keep the cursor for M without
+      // undoing that browse. Explicit seeks arrive outside onBlocks.
+      if (reportingBlocks.current && !cued.current && !following.current) options = { reveal: false };
       if (options?.reveal !== false) firstTap.current = null;
       const message = speakMessage(
         // No words and no duration: nothing is known about the Clip yet, and this
@@ -932,6 +941,7 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
 
   const returnToReading = useCallback(
     (utterance: number | null) => {
+      following.current = true;
       if (pendingDestination.current?.kind === 'browse') pendingDestination.current = null;
       // M is an explicit reveal, including a cue held back while Browsing.
       if (awaiting.current !== null && cued.current && (utterance === null || cued.current.utterance === utterance)) {
@@ -1006,6 +1016,8 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
 
   const goToSection = useCallback(
     (index: number, fragment = '') => {
+      // This chooses a start. Contents visits that only browse use browse().
+      following.current = true;
       pendingDestination.current = pageReady.current && blocks.current.sections.has(index) ? null : { kind: 'section', index, fragment };
       if (!pageReady.current) return;
       const place = placeIn(index, fragment);
@@ -1257,11 +1269,16 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
       // for that would be the renderer's most expensive habit.
       if (next !== blocks.current) {
         blocks.current = next;
-        latest.current.onBlocks?.(next.blocks, {
-          index: message.sectionIndex,
-          href: message.section,
-          spine: spine.current,
-        });
+        reportingBlocks.current = !pdf;
+        try {
+          latest.current.onBlocks?.(next.blocks, {
+            index: message.sectionIndex,
+            href: message.section,
+            spine: spine.current,
+          });
+        } finally {
+          reportingBlocks.current = false;
+        }
       }
       clearTimeout(preparing.current.get(message.sectionIndex));
       preparing.current.delete(message.sectionIndex);

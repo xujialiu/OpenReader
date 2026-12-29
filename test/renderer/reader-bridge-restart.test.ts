@@ -311,6 +311,60 @@ describe('a Contents start across a page restart (#880)', () => {
 describe('Browsing while the EPUB page opens (#956)', () => {
   const document = { type: DOCUMENT_MESSAGE, spine: 3, hrefs: ['s0.xhtml', 's1.xhtml', 's2.xhtml'] };
 
+  it.each(['before', 'after', 'new start'])('respects the latest destination when the opening position lands (%s)', when => {
+    function Probe() {
+      bridge = useReaderBridge({
+        onBlocks(blocks) {
+          bridge.setUtterances(segmentDocument(blocks, 'en'), blocks);
+          // A stored Reading Position lands synchronously during onBlocks.
+          bridge.show(0);
+        },
+      });
+      return null;
+    }
+    act(() => { renderer = create(createElement(Probe)); });
+    const mark = 'epubcfi(/6/6!/4/2,/1:0,/1:7)';
+    if (when === 'before') bridge.browse(2, '', mark);
+    bridge.readerProps.onWebViewMessage(document);
+    if (when !== 'before') bridge.browse(2, '', mark);
+    if (when === 'new start') bridge.goToSection(0);
+    report(FIRST);
+    expect(page.displayed[0]).toBe(mark);
+    expect(page.sent.find(m => m.kind === 'speak')).toMatchObject({ utterance: 0, reveal: when === 'new start' });
+    bridge.returnToReading(0);
+    expect(kinds().at(-1)).toBe('return');
+    bridge.browse(2, '', mark);
+    bridge.show(1);
+    expect(page.sent.at(-1)).toMatchObject({ kind: 'speak', utterance: 1, reveal: true });
+  });
+
+  it.each(['excerpt', 'drag'])('keeps an intervening %s when the first Clip arrives, until another Play', action => {
+    opened();
+    bridge.show(0);
+    bridge.resumeFollowing();
+    if (action === 'excerpt') bridge.browse(2, '', 'epubcfi(/6/6!/4/2,/1:0,/1:7)');
+    else bridge.readerProps.onWebViewMessage({ type: FOLLOWING_STATE_MESSAGE, following: false });
+    const clip = { utterance: 0, words: null, duration: 2, rate: 1 };
+    bridge.clock.onClip(clip, { reveal: true });
+    expect(page.sent.at(-1)).toMatchObject({ kind: 'speak', utterance: 0, reveal: false, recover: true });
+    bridge.resumeFollowing();
+    bridge.clock.onClip(clip, { reveal: true });
+    expect(page.sent.at(-1)).toMatchObject({ kind: 'speak', utterance: 0, reveal: true });
+  });
+
+  it('lets a newer Play supersede a queued excerpt even when the Clip arrives after installation', () => {
+    opened();
+    bridge.show(0);
+    bridge.restart();
+    bridge.browse(2, '', 'epubcfi(/6/6!/4/2,/1:0,/1:7)');
+    bridge.resumeFollowing();
+    bridge.readerProps.onWebViewMessage(document);
+    report(FIRST);
+    bridge.clock.onClip({ utterance: 0, words: null, duration: 2, rate: 1 }, { reveal: true });
+    expect.soft(page.displayed).toEqual([]);
+    expect(page.sent.at(-1)).toMatchObject({ kind: 'speak', utterance: 0, reveal: true });
+  });
+
   it('delivers the last Saved Highlight once when the first page installs', () => {
     mount();
     bridge.browse(0, '', 'epubcfi(/6/2!/4/2,/1:1,/1:3)');
