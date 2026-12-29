@@ -248,6 +248,7 @@ export async function generateKindleEpub(bytes: Uint8Array, fallbackTitle: strin
   const textIds = pages.map((page, i) => attachTargets(page, targets[i], decode, resolved));
   const resolve = (key: string) => resolved.get(key);
   const sections = [];
+  let mobiHead = '';
   for (const [i, page] of pages.entries()) {
     const svg = new Set<Element>();
     for (const el of page.elements) {
@@ -263,7 +264,9 @@ export async function generateKindleEpub(bytes: Uint8Array, fallbackTitle: strin
     const heading = page.elements.find(el => /^h[1-6]$/.test(el.name));
     const label = (heading && contentsLabel(heading)) || title;
     const styles = page.head ? DomUtils.findAll(el => el.name === 'style' || (el.name === 'link' && el.attribs.rel === 'stylesheet'), page.head.children) : [];
-    const head = await resources.replace(styles.map(serialize).join(''));
+    // MOBI6 splits one HTML stream. KF8 chapters have independent heads.
+    const head = page.head ? await resources.replace(styles.map(serialize).join('')) : mobiHead;
+    if (!book.headers.kf8 && i === 0) mobiHead = head;
     const props = ['svg', 'math'].filter(tag => page.elements.some(el => el.name === tag)).map(tag => tag === 'math' ? 'mathml' : tag);
     const body = page.nodes.filter(el => el.type !== 'directive').map(node => {
       const anchor = textIds[i].get(node);

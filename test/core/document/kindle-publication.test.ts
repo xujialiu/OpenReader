@@ -6,6 +6,7 @@ import { generateKindleEpub } from '../../../src/core/document/kindle-publicatio
 import { documentIdOf, sourceDocumentId } from '../../../src/core/document/identity';
 import { readDocumentNavigation } from '../../../src/core/document/navigation';
 import { bytesAsArchive } from '../../../src/core/document/zip';
+import { indexReadingText } from '../../../src/renderer/reading-progress';
 import { plainMobi } from './kindle-fixture';
 
 const fixture = (name: string) => new Uint8Array(readFileSync(new URL('../../fixtures/kindle/' + name, import.meta.url)));
@@ -349,4 +350,18 @@ it.each([
 it('rejects an entirely hidden MOBI even when a page marker separates the paragraphs (#916)', async () => {
   const source = plainMobi('<body><div hidden><p>Test</p><mbp:pagebreak/><p>Second</p></div></body>');
   await expect(generateKindleEpub(source, 'Hidden', 'id')).rejects.toThrow('no readable text');
+});
+
+it('retains the MOBI6 stylesheet across real separators with independent chapter titles (#919)', async () => {
+  const css = '<style>.extra {display:block}</style><style>.extra {display:none}</style>';
+  const body = ['A', 'B', 'C'].map(title => '<h1>' + title + '</h1><p class="extra">Note</p>').join('<mbp:pagebreak/>');
+  const source = plainMobi('<html><head>' + css + '</head><body>' + body + '</body></html>');
+  const bytes = await generateKindleEpub(source, 'Book', 'id');
+  const archive = bytesAsArchive(bytes);
+  expect((await indexReadingText(archive, async () => {})).map(section => section.length)).toEqual([1, 1, 1]);
+  const files = unzipSync(bytes);
+  for (const [i, title] of ['A', 'B', 'C'].entries()) {
+    const section = strFromU8(files['EPUB/part-' + (i + 1) + '.xhtml']);
+    expect(section).toContain('<head><title>' + title + '</title>' + css + '</head>');
+  }
 });
