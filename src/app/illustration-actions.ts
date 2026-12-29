@@ -41,7 +41,7 @@ export async function actOnIllustration(
   let file = source;
   let bytes = '';
 
-  if (!extensions[mime] || (!source && !/;base64$/i.test(header))) {
+  if (!extensions[mime] || (!source && !/; *base64[\t\n\f\r ]*$/i.test(header))) {
     // The file contains the whole SVG. Its URL fragment selects the view (#569).
     const uri = source ? `data:${mime || 'image/png'};base64,${await source.base64()}${new URL(src).hash}` : src;
     if (!stillOpen()) return;

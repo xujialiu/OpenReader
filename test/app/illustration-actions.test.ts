@@ -3,6 +3,7 @@ import { createElement, useState } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { actOnIllustration } from '../../src/app/illustration-actions';
+import { illustrationSource } from '../../src/app/illustration-page';
 import { IllustrationView } from '../../src/app/illustration-view';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -65,6 +66,31 @@ describe('full-screen illustration actions', () => {
     await actOnIllustration('copy', 'data:image/png;base64,UE5H', png, open);
     expect(native.copy).toHaveBeenCalledWith('UE5H');
     expect(native.permission).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'image/gif; base64', 'image/gif;BASE64 ', 'image/gif ;base64', ' IMAGE/GIF;name=art.gif;  BaSe64  ',
+  ])('keeps an embedded GIF intact for header %j (#1001)', async header => {
+    // Two frames with opposite palette indices. A canvas export would flatten them.
+    const gif = Buffer.from('47494638396101000100800000000000ffffff' +
+      '21f904000a0000002c0000000001000100000202440100' +
+      '21f904000a0000002c00000000010001000002024c01003b', 'hex').toString('base64');
+    const src = illustrationSource(`data:${header},${gif}`, 'file:///book');
+    expect(src).not.toBeNull();
+    for (const action of ['share', 'save', 'copy'] as const) await actOnIllustration(action, src!, png, open);
+    expect(png).not.toHaveBeenCalled();
+    expect(native.write.mock.calls).toEqual([[gif, { encoding: 'base64' }], [gif, { encoding: 'base64' }]]);
+    expect(native.share).toHaveBeenCalledWith(expect.stringMatching(/\.gif$/), expect.objectContaining({ mimeType: 'image/gif' }));
+    expect(native.create).toHaveBeenCalledWith(expect.stringMatching(/\.gif$/));
+    expect(native.copy).toHaveBeenCalledExactlyOnceWith(gif);
+  });
+
+  it('keeps padded vector headers on the high-resolution PNG path (#1001)', async () => {
+    const src = illustrationSource('data: image/svg+xml ;charset=utf-8,%3Csvg%2F%3E', 'file:///book');
+    expect(src).toBe('data:image/svg+xml;charset=utf-8,%3Csvg%2F%3E');
+    await actOnIllustration('copy', src!, png, open);
+    expect(png).toHaveBeenCalledExactlyOnceWith(src);
+    expect(native.copy).toHaveBeenCalledExactlyOnceWith('cG5n');
   });
 
   const strip = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4AWP4z8Dwn4Hh/38AD/kD/dtv74kAAAAASUVORK5CYII=';
