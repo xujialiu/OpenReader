@@ -92,6 +92,13 @@ describe('the outer context cut can split a token (#775)', () => {
     ['Yes. You should type in the number 11. Yes. You should type in the number 1.', 0, null],
     ['11 is the number you were given? Yes. 12 is the number you were given? Yes.', 3, 3],
     ['Yes. You should type in the number 11. Yes. You should type in the number 21.', 0, 0],
+    ['Yes. You should type in the number e\u0301. Yes. You should type in the number e.', 0, null],
+    ['Yes. You should type in the number e\u0301. Yes. You should type in the number i.', 0, 0],
+    ['Yes. You should type in the number e. Yes. You should type in the number é.', 0, 0],
+    ['Cafe is the number you were given? Yes. Cafe\u0301 is the number you were given? Yes.', 3, 3],
+    ['1 is the number you had given? Yes. 𝟙1 is the number you had given? Yes.', 3, null],
+    ['1 is the number you had given? Yes. 11 is the number you had given? Yes.', 1, 1],
+    ['Yes. You should type in my number 1𝟙. Yes. You should type in my number 1.', 0, null],
     ['11 is the cafe\u0301 number you used? Yes. 12 is the cafe\u0301 number you used? Yes.', 3, 3],
   ] as const)('uses only the retained context in %s', (text, saved, expected) => {
     const block: ReportedBlock = { id: '0.0', text, role: 'paragraph', section: 's.xhtml', sectionIndex: 0, cfi: 'epubcfi(/6/2!/4/2)' };

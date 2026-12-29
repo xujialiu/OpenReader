@@ -23,7 +23,7 @@
  *
  * Matching searches NFC as well, so that even a mixture of composed and
  * decomposed letters in one quotation takes part in context ranking. Only
- * the winner needs its offsets mapped back into the renderer's original
+ * the winner and clipped context checks need offsets in the original
  * text. Below the character search, matching falls to the
  * token keys of `core/align.ts`, which are NFKC-folded: NFKC subsumes canonical
  * composition, so an NFD document and an NFC anchor fold to the same key
@@ -174,38 +174,40 @@ export function searchTextAnchor(anchor: TextAnchor, text: string,
   const normalized = normalizeAnchorText(text);
   const limit = options?.startsBefore ?? text.length;
   const startsBefore = limit === text.length ? normalized.length : normalizeAnchorText(text.slice(0, limit)).length;
+  let offsets: Int32Array | undefined;
+  const sourceOffset = (at: number) => {
+    offsets ??= originalOffsets(text, normalized.length);
+    return offsets[at];
+  };
   const match = searchNormalized({
     exact: normalizeAnchorText(anchor.exact),
     prefix: normalizeAnchorText(anchor.prefix),
     suffix: normalizeAnchorText(anchor.suffix),
-  }, normalized, startsBefore, options?.approximate ?? true);
+  }, normalized, startsBefore, options?.approximate ?? true, normalized === text ? undefined : { text, sourceOffset });
   if (!match || match === 'uncertain' || normalized === text) return match;
-  return originalSpan(text, match);
+  const start = sourceOffset(match.start), end = sourceOffset(match.end);
+  return start < 0 || end < 0 ? 'uncertain' : { ...match, start, end };
 }
 
-/** NFC preserves grapheme boundaries, but can change their UTF-16 offsets.
- * Walk the original once up to the winner. Repeated hits need no offset map. */
-function originalSpan(text: string, match: AnchorMatch): AnchorEvidence {
+/** NFC preserves grapheme boundaries. A boundary inside a rewritten cluster
+ * has no safe source coordinate. Build the map only when a match needs it. */
+function originalOffsets(text: string, length: number): Int32Array {
+  const offsets = new Int32Array(length + 1).fill(-1);
   let offset = 0;
-  let start: number | undefined;
   for (const { segment, index } of graphemeSegments(text)) {
     const normalized = normalizeAnchorText(segment);
-    const next = offset + normalized.length;
-    if (start === undefined && match.start < next) {
-      // A boundary inside a rewritten cluster has no safe source coordinate.
-      if (match.start !== offset && segment !== normalized) return 'uncertain';
-      start = index + match.start - offset;
+    offsets[offset] = index;
+    if (segment === normalized) {
+      for (let i = 1; i < segment.length; i++) offsets[offset + i] = index + i;
     }
-    if (start !== undefined && match.end <= next) {
-      if (match.end !== next && segment !== normalized) return 'uncertain';
-      return { ...match, start, end: index + segment.length - (next - match.end) };
-    }
-    offset = next;
+    offset += normalized.length;
   }
-  return 'uncertain';
+  offsets[offset] = text.length;
+  return offsets;
 }
 
-function searchNormalized(anchor: TextAnchor, text: string, startsBefore: number, approximate: boolean): AnchorEvidence {
+function searchNormalized(anchor: TextAnchor, text: string, startsBefore: number, approximate: boolean,
+  source?: { text: string; sourceOffset(at: number): number }): AnchorEvidence {
   const tokens = tokenize(text);
   // Treat wide and Arabic number separators like their ASCII equivalents
   // for word edges only. Each replacement preserves the original offsets.
@@ -214,11 +216,20 @@ function searchNormalized(anchor: TextAnchor, text: string, startsBefore: number
 
   const prefixKeys = tokenize(anchor.prefix).map((token) => token.key);
   const suffixKeys = tokenize(anchor.suffix).map((token) => token.key);
-  // The outer cut is made before NFC and can leave part of a word. A
-  // verbatim window then agrees even if its outer token is longer here.
-  const mayBeCut = (context: string) => context.length <= ANCHOR_CONTEXT && context.normalize('NFD').length >= ANCHOR_CONTEXT;
-  const prefixCut = mayBeCut(anchor.prefix);
-  const suffixCut = mayBeCut(anchor.suffix);
+  const units = { prefix: anchor.prefix.normalize('NFD').length, suffix: anchor.suffix.normalize('NFD').length };
+
+  // A full context can end inside a word. NFC can also join a letter and
+  // accent across the original cut, and dropping a split surrogate leaves
+  // just 31 units (#528). Recreate the actual cut in those cases (#775).
+  function sameCut(side: 'prefix' | 'suffix', edge: number): boolean {
+    if (units[side] < ANCHOR_CONTEXT - 1) return false;
+    if (units[side] >= ANCHOR_CONTEXT && anchor[side].length <= ANCHOR_CONTEXT) {
+      if (side === 'prefix' ? text.endsWith(anchor.prefix, edge) : text.startsWith(anchor.suffix, edge)) return true;
+      if (!source) return false;
+    }
+    const at = source ? source.sourceOffset(edge) : edge;
+    return at >= 0 && createTextAnchor(source?.text ?? text, at, at)[side] === anchor[side];
+  }
 
   function bestOf(spans: Iterable<Span>, agreement: AnchorAgreement, equallyRanked = false): AnchorMatch | null {
     let best: AnchorMatch | null = null;
@@ -230,8 +241,8 @@ function searchNormalized(anchor: TextAnchor, text: string, startsBefore: number
       if (!quotationEdgesAgree(anchor, text, boundaries, span)) continue;
       if (best && equallyRanked) return { ...best, ambiguous: true };
       const context = contextScore(tokens, prefixKeys, suffixKeys, span,
-        agreement === 'exact' && prefixCut && text.endsWith(anchor.prefix, span.start),
-        agreement === 'exact' && suffixCut && text.startsWith(anchor.suffix, span.end));
+        agreement === 'exact' && sameCut('prefix', span.start),
+        agreement === 'exact' && sameCut('suffix', span.end));
       const candidate = { ...span, agreement, context, ambiguous: false };
       const order = best ? compareMatches(candidate, best) : -1;
       if (order < 0) best = candidate;
