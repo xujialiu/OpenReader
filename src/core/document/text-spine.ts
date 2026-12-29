@@ -132,7 +132,7 @@ export class TextSpine {
     }
   }
 
-  heading(level: number, label: string, major: boolean) {
+  heading(level: number, label: string, major: boolean, markdown = false) {
     // An empty image alternative or a rule before the first heading is not
     // a preface. Keep the decoration on the heading's page (#608).
     if (major) this.split();
@@ -148,7 +148,8 @@ export class TextSpine {
     this.targets.set(slug, target);
     const atStart = this.decorationOnly;
     this.section.headings.push({ level, title: label || 'Untitled section', atStart, href: atStart ? this.section.href : target });
-    this.open(`h${level}`, `<h${level} id="${id}">`, `<h${level}>`);
+    const marker = markdown ? ` data-or-slug="${xml(slug)}"` : '';
+    this.open(`h${level}`, `<h${level} id="${id}"${marker}>`, `<h${level}>`);
   }
 
   private headingTarget(fragment: string) {

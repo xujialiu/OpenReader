@@ -1,6 +1,6 @@
 import { writeReadingCopy } from './reading-copy';
 import { decodePublicationText } from './text-encoding';
-import { markdownSpine } from './text-markdown';
+import { markdownHead, markdownSpine } from './text-markdown';
 import { contentsList, TextSpine } from './text-spine';
 
 export { textEncodingChoices } from './text-encoding';
@@ -41,6 +41,7 @@ export function generateTextEpub(textBytes: Uint8Array, format: 'txt' | 'md', en
     title, id, language: 'und', contents: contentsList(spine.sections, title),
     sections: spine.sections.map(section => ({
       href: section.href, title: section.headings[0]?.title || title,
+      markdown: format === 'md', head: format === 'md' ? markdownHead : '',
       body: section.markup.map(part => typeof part === 'string' ? part : part()).join(''),
     })),
   });
