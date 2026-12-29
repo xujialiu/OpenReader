@@ -42,6 +42,7 @@ import { pdfOriginalOffset, pdfReadingPlace } from '../core/document/pdf-positio
 import { useColorScheme } from 'react-native';
 
 import { asDocumentId, createLocator, readLocator, readingPlaceAt, type ReadingPlace } from '../core/document';
+import { fragmentOf } from '../core/document/contents';
 import { hasSavedVoice, inventoryReady, offlineProvider } from '../offline/runtime';
 import type { ProviderId } from '../core/providers/types';
 import type { Utterance } from '../core/segmenter';
@@ -408,7 +409,8 @@ export function useReading(
   onPointed?: (place: ReadingPlace) => void,
   onIllustration?: (src: string, background: string) => void,
   pdf?: PdfReader,
-  links?: { onDocumentLink(href: string, origin: string): void },
+  links?: { onDocumentLink(href: string, origin: string): void; markdownLinks?: readonly string[] },
+  browseHref?: string,
 ): Reading {
   const dialect = pdf ? 'pdf' : 'epub';
   const { hasKey, writtenAt } = credentials;
@@ -544,6 +546,10 @@ export function useReading(
    * rather than looking for its words in those (`resolveResume`).
    */
   const resumeRef = useRef<ReadingPlace | null>(resume);
+  // A linked heading (or Back to the source anchor) is a Browsing request.
+  // Resolve the saved sentence independently, without revealing it (#903).
+  const openingLink = useRef(browseHref);
+  const browsingLink = useRef(!!browseHref);
   // Leave the old PDF position on its original page until an explicit Play.
   const afterSilentRegion = useRef<number | null>(null);
   /**
@@ -1017,6 +1023,7 @@ export function useReading(
     // Nothing loaded is not a position to clamp into: `navigation.ts` throws on it
     // rather than fabricate one, and there is nothing here to seek either.
     if (list.length === 0) return;
+    if (reveal) browsingLink.current = false;
     pendingSkipRef.current = null;
     afterSilentRegion.current = null;
     cancelVoiceChoice();
@@ -1292,7 +1299,7 @@ export function useReading(
         const sentence = resumeSentence(found);
         atRef.current = found.utterance;
         if (!delayed) before?.();
-        seekTo(found.utterance, !delayed || !pdf?.browsing);
+        seekTo(found.utterance, !browsingLink.current && (!delayed || !pdf?.browsing));
         setStatus((was) => ({ ...was, resume: sentence, resumeNeedsAttention: found.moved !== null || found.agreement === 'aligned' }));
         return true;
       };
@@ -1355,6 +1362,10 @@ export function useReading(
     if (!cfi) return false;
     const section = spineIndexOf(cfi);
     if (section !== null && reportedSectionsRef.current.has(section)) return false;
+    if (browsingLink.current) {
+      if (section !== null) bridgeRef.current?.prepareSection(section);
+      return false;
+    }
     bridgeRef.current?.goTo(cfi);
     return true;
   }, [dialect]);
@@ -1567,14 +1578,23 @@ export function useReading(
     if (stopRef.current?.kind === 'chapter') queueMicrotask(restateStop);
   }, [restateStop]);
 
+  const leaveLinkedPage = useCallback(() => {
+    if (!browsingLink.current) return;
+    browsingLink.current = false;
+    // An immediate Play or Return can beat offscreen preparation, or retry
+    // after it failed. Before installation, handleDocument owns the display.
+    if (!openingLink.current && resumeRef.current) revealPendingPlace(resumeRef.current);
+  }, [revealPendingPlace]);
+
   /**
    * M (#71, #53): the page back to the reading, and nothing else. `atRef` is the
    * sentence the reading is on — moved at once by a skip or a tap, so a return
    * straight after one goes where the highlight already is.
    */
   const returnToReading = useCallback(() => {
+    leaveLinkedPage();
     bridgeRef.current?.returnToReading(atRef.current);
-  }, []);
+  }, [leaveLinkedPage]);
 
   /**
    * The shape of the document, once. The hrefs are what the contents list is built
@@ -1586,7 +1606,14 @@ export function useReading(
     const language = document.language === undefined ? null : documentLanguage(document.language);
     if (language) languageRef.current = language.language;
     setStatus((was) => ({ ...was, spineHrefs: document.hrefs, language: language ?? was.language }));
-  }, []);
+    const href = openingLink.current;
+    if (!href) return;
+    openingLink.current = undefined;
+    const section = document.hrefs.indexOf(href.split('#')[0]);
+    if (section === -1) browsingLink.current = false;
+    if (browsingLink.current) bridgeRef.current?.browse(section, fragmentOf(href));
+    if (resumeRef.current) revealPendingPlace(resumeRef.current);
+  }, [revealPendingPlace]);
 
   /**
    * The Document's own body text size from an earlier open, which the owner's
@@ -1816,6 +1843,7 @@ export function useReading(
      * take the page away from the section being displayed for the place.
      */
     const pending = resumeRef.current;
+    leaveLinkedPage();
     if (pending && (pdf?.resolving || awaitedSection(pending, { spine: renderedRef.current?.spine ?? 0, reported: reportedSectionsRef.current }) !== null)) {
       awaitingPlaceRef.current = true;
       setStatus((was) => ({ ...was, playing: true, buffering: true, note: null }));
@@ -1918,7 +1946,7 @@ export function useReading(
       report(error);
       restateNowPlaying();
     });
-  }, [settings, build, report, walkForward, abandonResume, document, hasKey, pdf, seekTo, followRow]);
+  }, [settings, build, report, walkForward, abandonResume, document, hasKey, pdf, seekTo, followRow, leaveLinkedPage]);
   // A Play held by Sync or the purchase gate starts with the latest committed settings.
   const startRef = useRef(start);
   useLayoutEffect(() => {

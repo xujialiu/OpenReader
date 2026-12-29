@@ -38,9 +38,10 @@ import { prioritizeRecheck, setReadingPlays } from '../offline/runtime';
 
 import { loadPdfViewComponent } from './pdf-view-module';
 import { openDocument, type OpenDocument } from './document';
+import { readMarkdownLinks } from './markdown-links';
 import { PhoneLandscape } from './reader-landscape';
 import { ReadingView, type ReadingViewProps, type SamplePage } from './reading-view';
-import { useShell } from './routes';
+import { type ReaderVisit, useShell } from './routes';
 import { speechProvider } from '../core/providers/recording';
 import { selectSavedVoice, selectVoice } from './settings';
 import { samePlace } from './sync-items';
@@ -70,12 +71,12 @@ export interface HeldReading {
 export interface ReadingHandle {
   current: HeldReading | null;
   /** The Reader for `id` is on screen: keep the Reading if it is this one, or end it and open this one. */
-  show(id: DocumentId): void;
+  show(id: DocumentId, visit?: ReaderVisit): void;
   showHighlights(id: DocumentId): void;
   showVoice(id: DocumentId): void;
   landscapeEdge: 'left' | 'right' | null;
   /** The Reader for `id` has gone: keep the Reading if it is playing, end it if it is not. */
-  left(id: DocumentId): void;
+  left(id: DocumentId, key?: string): void;
   /** End the Reading of `id`, whatever it is doing: the document is being deleted. */
   end(id: DocumentId): void;
   /** The navigation bar's height, which the Reader measures and the page keeps room for (#67). */
@@ -103,14 +104,15 @@ export function useHeldReading(): ReadingHandle {
   return handle;
 }
 
-/** The Reader's slot for one document. Named by the document so two Readers could never claim one slot. */
-export function readerSlot(id: DocumentId): string {
-  return `reader:${id}`;
+/** A cycle of links can put the same Document on the stack twice. */
+export function readerSlot(id: DocumentId, key?: string): string {
+  return key ? `reader:${id}:${key}` : `reader:${id}`;
 }
 
 interface Opened {
   PdfView: ReadingViewProps['PdfView'];
   document: OpenDocument;
+  markdownLinks?: ReturnType<typeof readMarkdownLinks>;
   /** The entry's place when it was opened: both things that read it happen once, at the open. */
   position: ReadingPosition | null;
   /** The adoption that place already carries, so it is not news later (#55). */
@@ -129,6 +131,7 @@ export function ReadingHost({ children, landscapeEdge = null }: {
   // Document. Only parking keeps that Reading's controls and speech (#863).
   const [held, setHeld] = useState<{
     id: DocumentId; request: symbol; shown: boolean; opened: Opened | null; note: string | null; live: Live;
+    visit?: ReaderVisit;
   } | null>(null);
   const live = held?.live ?? BEFORE_OPEN;
   const [voiceDocument, showVoice] = useState<DocumentId | null>(null);
@@ -141,24 +144,26 @@ export function ReadingHost({ children, landscapeEdge = null }: {
     setBarHeight(Number.parseInt(String(Platform.Version), 10) >= 26 ? 54 : 44);
   }
   const show = useCallback(
-    (id: DocumentId) => {
+    (id: DocumentId, visit?: ReaderVisit) => {
       // A paused Reader can leave and reopen the same Document in one
       // commit. Its Id never changes between renders, but its request does.
       const request = Symbol('open');
       setHeld((was) => {
-        if (was?.id === id) return was.shown ? was : { ...was, shown: true };
-        return { id, request, shown: true, opened: null, note: null, live: BEFORE_OPEN };
+        if (was?.id === id && !visit?.browseHref) {
+          return was.shown && was.visit === visit ? was : { ...was, shown: true, visit };
+        }
+        return { id, request, visit, shown: true, opened: null, note: null, live: BEFORE_OPEN };
       });
     },
     [],
   );
   const [highlightList, showHighlights] = useState<DocumentId | null>(null);
-  const left = useCallback((id: DocumentId) => {
+  const left = useCallback((id: DocumentId, key?: string) => {
     showHighlights((was) => was === id ? null : was);
     showVoice((was) => was === id ? null : was);
     setHeld((was) => {
-      if (!was || was.id !== id) return was;
-      return was.live.playing ? { ...was, shown: false } : null;
+      if (!was || was.id !== id || (key && key !== was.visit?.key)) return was;
+      return was.live.playing ? { ...was, shown: false, visit: undefined } : null;
     });
   }, []);
   const end = useCallback((id: DocumentId) => {
@@ -221,7 +226,14 @@ export function ReadingHost({ children, landscapeEdge = null }: {
         debugLog('document', `opened ${shortId(heldId)} in ${Date.now() - started} ms`);
         if (!alive) return;
         const PdfView = document.identity.format === 'pdf' ? loadPdfViewComponent() : null;
-        setHeld((was) => (was?.request === request ? { ...was, opened: { document, PdfView, position: entry.position, adoptedAt } } : was));
+        let markdownLinks: Opened['markdownLinks'];
+        if (entry.format === 'md') {
+          // Unavailable bindings leave their labels readable. A storage
+          // exception may include an address and must not reach the Debug Log.
+          try { markdownLinks = readMarkdownLinks(heldId); } catch { markdownLinks = undefined; }
+        }
+        const opened = { document, PdfView, position: entry.position, adoptedAt, markdownLinks };
+        setHeld((was) => (was?.request === request ? { ...was, opened } : was));
       })
       .catch((problem: unknown) => {
         const said = problem instanceof Error ? problem.message : String(problem);
@@ -352,7 +364,7 @@ export function ReadingHost({ children, landscapeEdge = null }: {
         * what matters: the view keeps the one it had in the slot, so no resize
         * reaches epub.js.
         */}
-      <Portal hostName={held?.shown ? readerSlot(held.id) : undefined} style={[styles.parked, { top: landscapeEdge ? 0 : insets.top }]}>
+      <Portal hostName={held?.shown ? readerSlot(held.id, held.visit?.key) : undefined} style={[styles.parked, { top: landscapeEdge ? 0 : insets.top }]}>
         {opened && held ? (
           /*
            * Hidden from VoiceOver while parked. The page is behind the navigator,
@@ -371,6 +383,8 @@ export function ReadingHost({ children, landscapeEdge = null }: {
             highlightList={held.shown && highlightList === held.id}
             closeHighlights={closeHighlights}
             shown={held.shown}
+            visit={held.visit}
+            markdownLinks={opened.markdownLinks}
             key={opened.document.identity.id}
             document={{ ...opened.document, title: openedEntry?.title ?? opened.document.title }}
             settings={settings}

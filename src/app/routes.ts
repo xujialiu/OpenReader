@@ -7,10 +7,8 @@
  * before both halves have loaded, and it would be a cycle that works by
  * accident. This file imports no screen, so there is no cycle to reason about.
  *
- * `Reader` takes a **Document Id** and nothing else. A native stack serialises
- * its route params, and a Document Id is already the content hash (ADR 0004), so
- * the route survives a state restore while a path would go stale the moment a
- * file moved (ADR 0019).
+ * `Reader` takes a **Document Id** (ADR 0019) and, for a Markdown link, the
+ * destination inside its EPUB. Neither depends on the Document's Library path.
  */
 
 import { createNavigationContainerRef } from '@react-navigation/native';
@@ -48,7 +46,7 @@ export type RootStackParamList = {
    * Takes the Folder's id, for the reason `Reader` takes a Document Id.
    */
   Folder: { id: FolderId };
-  Reader: { id: DocumentId };
+  Reader: { id: DocumentId; browseHref?: string };
   Settings: undefined;
   General: undefined;
   Translation: undefined;
@@ -63,6 +61,14 @@ export type RootStackParamList = {
 };
 
 export type ScreenProps<Route extends keyof RootStackParamList> = NativeStackScreenProps<RootStackParamList, Route>;
+
+/** The focused Reader's connection to the Reading held above the navigator. */
+export interface ReaderVisit {
+  key: string;
+  browseHref?: string;
+  current(): boolean;
+  open(target: { id: DocumentId; href: string }, origin: string): void;
+}
 
 /**
  * The navigator, reachable from outside a screen.
