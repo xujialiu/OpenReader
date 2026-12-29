@@ -7,7 +7,7 @@ import { pdfFile, stream } from '../core/document/pdf-fixture';
 
 // Use PDFKit's actual destination and crop transform. Capture the command
 // handed to the scroll view after a tap on a local link on the first page.
-function linkTargets(destinations: string[], angles: number[]) {
+function linkTargets(destinations: string[], angles: number[], direct = false, cropped = true) {
   const dir = mkdtempSync(join(tmpdir(), 'pdf-links-'));
   try {
     const files = angles.map(angle => {
@@ -18,10 +18,11 @@ function linkTargets(destinations: string[], angles: number[]) {
         '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Annots [' +
           destinations.map((_, i) => (i + 6) + ' 0 R').join(' ') + '] >>',
         stream(''),
-        '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /CropBox [10 10 270 190] /Rotate ' +
-          angle + ' /Contents 4 0 R >>',
+        '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] ' + (cropped ? '/CropBox [10 10 270 190] ' : '') +
+          '/Rotate ' + angle + ' /Contents 4 0 R >>',
         ...destinations.map((dest, i) => '<< /Type /Annot /Subtype /Link /Rect [10 ' + (20 * i) +
-          ' 100 ' + (20 * i + 18) + '] /A << /S /GoTo /D [5 0 R ' + dest + '] >> >>'),
+          ' 100 ' + (20 * i + 18) + '] ' + (direct ? '/Dest [5 0 R ' + dest + ']' : '/A << /S /GoTo /D [5 0 R ' + dest + '] >>') +
+          ' >>'),
       ]));
       return file;
     });
@@ -87,3 +88,15 @@ it.runIf(process.platform === 'darwin')('preserves local PDF link coordinates at
     '1 10.0 240.0', '1 145.0 259.0', '1 70.0 0.0', '1 0.0 120.0',
   ]);
 }, 30_000);
+
+it.runIf(process.platform === 'darwin').each([true, false])(
+  'retains explicit PDF fit coordinates, direct destination = %s (#975)', direct => {
+    const links = ['/FitH 145', '/FitBH 110', '/FitV 40', '/FitBV 180', '/FitR 35 25 180 100', '/Fit', '/FitH null'];
+    expect.soft(linkTargets(links, [0, 90], direct)).toEqual([
+      '1 0.0 45.0', '1 0.0 80.0', '1 30.0 0.0', '1 170.0 0.0', '1 25.0 90.0', '1 0.0 0.0', '1 0.0 0.0',
+      '1 135.0 0.0', '1 100.0 0.0', '1 0.0 30.0', '1 0.0 170.0', '1 15.0 25.0', '1 0.0 0.0', '1 0.0 0.0',
+    ]);
+    expect(linkTargets(links, [0], direct, false)).toEqual([
+      '1 0.0 55.0', '1 0.0 90.0', '1 40.0 0.0', '1 180.0 0.0', '1 35.0 100.0', '1 0.0 0.0', '1 0.0 0.0',
+    ]);
+  }, 30_000);
