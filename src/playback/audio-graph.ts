@@ -477,10 +477,16 @@ async function samplesOf(clip: PreparedClip, context: AudioContext, rate: number
   const bytes = clip.bytes;
   const whole = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength;
   const decoded = await context.decodeAudioData(whole ? bytes.buffer : bytes.slice().buffer);
-  const channel = decoded.getChannelData(0);
-  // Already at the context's rate; the copy is because `getChannelData` hands
-  // back a view into a native buffer whose lifetime is the decoded AudioBuffer's.
-  const samples = new Float32Array(channel.length);
-  samples.set(channel);
+  // The decoder keeps each channel in a separate native view. Copy the first
+  // and mix the others into the same frames for the mono queue (#946).
+  const samples = new Float32Array(decoded.getChannelData(0));
+  const channels = decoded.numberOfChannels;
+  for (let channel = 1; channel < channels; channel++) {
+    const data = decoded.getChannelData(channel);
+    for (let i = 0; i < samples.length; i++) samples[i] += data[i];
+  }
+  if (channels > 1) {
+    for (let i = 0; i < samples.length; i++) samples[i] /= channels;
+  }
   return samples;
 }
