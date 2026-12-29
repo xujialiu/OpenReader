@@ -315,3 +315,24 @@ it.each([
   expect(plan.chapters.find(c => c.id === 'nav.0')).toMatchObject({ section, fragment: 'start' });
   expect(plan.chapters.filter(c => c.id.startsWith('section-')).map(c => c.section)).toEqual([0, 1]);
 });
+
+it.each([
+  ['   ', 'map.ncx', 'Chapter'],
+  ['', ' \n\t', 'Part 1'],
+  [' \t ', '', 'Part 1'],
+])('treats blank optional navigation hrefs as absent with nav %j and NCX %j (#1063)', (nav, ncx, title) => {
+  const bytes = zip([
+    { name: 'META-INF/container.xml', data: utf8(container) },
+    { name: 'OPS/package.opf', data: utf8(`<package><manifest>
+      <item id="nav" href="${nav}" properties="nav"/>
+      <item id="map" href="${ncx}" media-type="application/x-dtbncx+xml"/>
+      <item id="one" href="text/one.xhtml"/></manifest><spine toc="map"><itemref idref="one"/></spine></package>`) },
+    { name: 'OPS/map.ncx', data: utf8('<ncx><navMap><navPoint><navLabel><text>Chapter</text></navLabel>' +
+      '<content src="text/one.xhtml#start"/></navPoint></navMap></ncx>') },
+    { name: 'OPS/text/one.xhtml', data: utf8('<html><body><p id="start">A</p></body></html>') },
+  ]);
+  const navigation = readDocumentNavigation(bytesAsArchive(bytes));
+  expect(navigation.chapters.map(c => [c.title, c.section, c.fragment]))
+    .toEqual(ncx.trim() ? [['Chapter', 0, 'start']] : []);
+  expect(navigationPlan(navigation).chapters.some(c => c.title === title && c.section === 0)).toBe(true);
+});

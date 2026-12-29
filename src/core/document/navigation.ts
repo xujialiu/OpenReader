@@ -118,8 +118,9 @@ export function readDocumentNavigation(archive: ArchiveBytes, publication = read
     return { section: byPath.get(path) ?? null, fragment };
   }
   const nav = [...manifest.values()].find((item) => item.getAttribute('properties')?.split(/\s+/).includes('nav'));
-  if (nav?.getAttribute('href')) {
-    const path = resolveArchivePath(packPath, nav.getAttribute('href')!);
+  const navHref = trimArchiveHref(nav?.getAttribute('href') ?? '');
+  if (navHref) {
+    const path = resolveArchivePath(packPath, navHref);
     let doc: Document;
     try {
       doc = read(path);
@@ -145,8 +146,9 @@ export function readDocumentNavigation(archive: ArchiveBytes, publication = read
     // Match the Reader's NCX discovery order. A stale toc ID can name a chapter body (#1005).
     const ncx = [...manifest.values()].find(item => item.getAttribute('media-type') === 'application/x-dtbncx+xml'
       && trimArchiveHref(item.getAttribute('href') ?? '')) ?? manifest.get(tocId ?? '');
-    if (ncx?.getAttribute('href')) {
-      const path = resolveArchivePath(packPath, ncx.getAttribute('href')!);
+    const ncxHref = trimArchiveHref(ncx?.getAttribute('href') ?? '');
+    if (ncxHref) {
+      const path = resolveArchivePath(packPath, ncxHref);
       const doc = read(path);
       const walk = (nodes: Element[], parent: string | null, depth: number, prefix: string) => nodes.forEach((point, index) => {
         const id = `${prefix}.${index}`;

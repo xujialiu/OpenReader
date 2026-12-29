@@ -376,3 +376,12 @@ it('keeps the Note after real prose preceding an indented Contents target (#1050
   expect(note.previousSibling?.textContent).toBe('Earlier.\n ');
   expect(note.nextSibling?.textContent).toBe('Two');
 });
+
+it('shares a marked passage when the optional navigation URL contains only spaces (#1063)', async () => {
+  const files = unzipSync(book('3.0'));
+  files['OPS/content.opf'] = strToU8(strFromU8(files['OPS/content.opf']).replace('toc.xhtml', '   '));
+  delete files['OPS/toc.xhtml'];
+  const chunks: Uint8Array[] = [];
+  await writeAnnotatedEpub(archive(zipSync(files)), [mark], chunk => chunks.push(chunk));
+  expect(strFromU8(unzipSync(Buffer.concat(chunks))['OPS/c.xhtml'])).toMatch(/<span[^>]*>hope<\/span>/);
+});
