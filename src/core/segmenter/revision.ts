@@ -22,5 +22,6 @@
  * 15: recognize both spellings of the Greek question mark (#994).
  * 16: keep wrapped and initialed English names with their titles (#662).
  * 17: keep decimal and title repairs with trailing spaces (#1085).
+ * 18: keep nonterminal supplementary characters in their sentence (#1086).
  */
-export const SEGMENTATION = 17;
+export const SEGMENTATION = 18;

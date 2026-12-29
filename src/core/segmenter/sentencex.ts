@@ -80,9 +80,7 @@ import { locate, type SplitSentences } from './sentences';
  */
 export const splitWithSentencex: SplitSentences = (language, text) => {
   const rule = sentencexLanguage(language);
-  // sentencex can return an empty piece after a final space. Keep one
-  // piece per located span so earlier repairs still apply (#1085).
-  const pieces = rule === 'el' && text.includes('\u037e') ? greekQuestions(text) : segment(rule, text).filter(Boolean);
+  const pieces = sentencePieces(rule, text);
   const title = (piece: string) => rule === 'en' && PREFIXED_TITLE.test(piece);
   if (pieces.length < 2 || !pieces.some(piece => title(piece) || DECIMAL_POINT.test(piece))) return pieces;
 
@@ -106,14 +104,28 @@ export const splitWithSentencex: SplitSentences = (language, text) => {
   return result;
 };
 
-// Greek sentencex recognizes U+003B but misses its equivalent U+037E
-// (#994). Both take one UTF-16 unit. Borrow only the boundaries and take
-// each piece from the original, excluding any spaces dropped by the splitter.
-function greekQuestions(text: string): string[] {
-  const sample = text.replace(/\u037e/g, ';');
-  const pieces = segment('el', sample).filter(Boolean);
+// These three rule sets and their fallbacks use a character class without
+// the Unicode flag. One half of 🙂 can be mistaken for punctuation (#1086).
+const CODE_UNIT_RULES = new Set(['el', 'hy', 'my', 'pnt', 'hyw', 'kjp', 'mnw']);
+
+function sentencePieces(rule: string, text: string): string[] {
+  // Greek sentencex recognizes U+003B but misses its equivalent U+037E (#994).
+  let sample = rule === 'el' ? text.replace(/\u037e/g, ';') : text;
+  if (CODE_UNIT_RULES.has(rule)) {
+    sample = sample.replace(/[\u{10000}-\u{10ffff}]/gu, ch => {
+      // Only supplementary punctuation can be a real stop. Check it with
+      // sentencex's Unicode-aware base rule and keep both UTF-16 units.
+      if (/\p{P}/u.test(ch) && segment('en', ch + ' X').length === 2) return ch;
+      return '\ufffc\ufffc';
+    });
+  }
+  // sentencex can return an empty piece after a final space. Keep one
+  // piece per located span so earlier repairs still apply (#1085).
+  const pieces = segment(rule, sample).filter(Boolean);
+  if (sample === text) return pieces;
+  // Only borrow the boundaries. Retain the original text at each offset.
   const spans = locate(sample, pieces);
-  if (!spans) return segment('el', text);
+  if (!spans) return segment(rule, text).filter(Boolean);
   return spans.map(({ end }, i) => text.slice(end - pieces[i].length, end));
 }
 

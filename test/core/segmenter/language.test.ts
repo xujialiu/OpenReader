@@ -74,6 +74,29 @@ describe('a declared tag with a region, in capitals or with an underscore (#182)
   });
 });
 
+describe('supplementary characters in language-specific sentence rules (#1086)', () => {
+  it.each([
+    ['el-GR', 'Γράφω 🙂 εδώ.', 'Μετά.'],
+    ['ell', 'Γράφω 🙂 εδώ\u037e', 'Ναι.'],
+    ['pnt', 'Γράφω 🙂 εδώ;', 'Ναι.'],
+    ['hy', 'Ես 🙂 այստեղ եմ։', 'Նա եկավ։'],
+    ['hyw', 'Ես 🙂 այստեղ եմ։', 'Նա եկավ։'],
+    ['my', 'သူ 🙂 လာတယ်။', 'သူ။'],
+    ['mnw', 'သူ 🙂 လာတယ်။', 'သူ။'],
+    ['kjp', 'သူ 🙂 လာတယ်။', 'သူ။'],
+  ])('keeps an emoji inside a sentence in %s', (tag, first, last) => {
+    const text = first + '  ' + last;
+    expect(reading(text, tag)).toEqual([first, last]);
+    expect(download(text, tag)).toEqual([first, last]);
+    expect(segmentDocument([{ text }], tag).map(u => u.spans[0].start)).toEqual([0, first.length + 2]);
+  });
+
+  it.each(['el', 'hy', 'my'])('keeps a real Kharoshthi danda under %s', tag => {
+    const text = 'Α 🙂 Β𐩖 Γ';
+    expect(splitWithSentencex(tag, text)).toEqual(['Α 🙂 Β𐩖', 'Γ']);
+  });
+});
+
 describe('the Greek question mark U+037E (#994)', () => {
   it.each(['el', 'el-GR', 'ell', 'GRE_gr'])('separates the answer under %s in Reading and Download', tag => {
     const text = 'Ναι\u037e Όχι.';
