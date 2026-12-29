@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { pdfReadingPercentage } from '../../../src/app/pdf-progress';
 import type { PdfPage, PdfSource } from '../../../src/core/document/pdf';
 import { pdfHit, pdfRanges } from '../../../src/core/document/pdf-layout';
 import { pdfNarration } from '../../../src/core/document/pdf-narration';
@@ -84,6 +85,38 @@ it.each([['   First body sentence.', 1], ['——', 2]] as const)('resumes beyon
   expect(resume(nodes)).toBe(expected);
   expect(resume(nodes.slice(0, 2))).toBe(-1);
 });
+
+it.each([
+  ['A smalbag.', 'A small bag.', 6, 'l '],
+  ['A smallbag.', 'A small bag.', 7, ' '],
+  ['A \ue01feld.', 'A field.', 2, 'fi'],
+] as const)('resumes after the verified silent row “%s” before searching for earlier prose (#937)',
+  (raw, printed, offset, text) => {
+    const after = 'The tide fell.';
+    const page = sheet([[printed, 10, 20, 180], [raw, 10, 60, 180], [after, 10, 100, 180]]);
+    const source = { pages: [page], outline: [] };
+    const { start } = page.lines[1];
+    const correction = [{ at: start + offset, text }];
+    if (text === 'fi') page.expansions = correction;
+    else page.insertions = correction;
+    const read = (type: string) => project(source, [
+      node('paragraph', printed, 0, 10, 20, 180), node(type, printed, 0, 10, 60, 180),
+      node('paragraph', after, 0, 10, 100, 180),
+    ]);
+    const old = read('paragraph'), layout = read('table');
+    const saved = pdfReadingPlace(pdfNarration(old.blocks, 'en')[1], old.blocks)!;
+    const current = pdfNarration(layout.blocks, 'en');
+    const next = pdfReadingPlace(current[1], layout.blocks)!;
+    expect(pdfReadingPercentage(layout, saved)).toBe(pdfReadingPercentage(layout, next));
+    const resume = (exact: string, prefix = '') => pdfSilentResume(layout,
+      { ...saved, anchor: { ...saved.anchor, exact, prefix } }, current);
+    expect(resume(printed)).toEqual({ page: 0, utterance: 1 });
+    expect(resume(raw)).toEqual({ page: 0, utterance: 1 });
+    expect(resume(printed, 'Different prefix')).toBeNull();
+    expect(resume('A different row.')).toBeNull();
+    page.expansions = page.insertions = undefined;
+    expect(resume(printed)).toBeNull();
+  });
 
 it.each(['Table 3. Lake depth', 'Lake depth'])('skips the caption “%s” and keeps independent and detached prose', title => {
   const values = [title, 'Depth in metres', 'Shallow 12 8 6', 'a Depth at low tide.',
@@ -410,6 +443,29 @@ it.each([
   expect(singleLeft.blocks.map(b => b.text)).toEqual(expected.filter(text => text !== continuation));
 });
 
+it.each([
+  ['• The rate was 15%', 'of the total.', ' '],
+  ['• At noon,', 'we saw birds.', ' '],
+  ['• See Mr.', 'Brown tomorrow.', ' '],
+  ['• We left early', '(before sunrise).', ' '],
+  ['• The gulls (white)', 'flew away.', ' '],
+  ['• The rate was 15', '% of the total.', ''],
+  ['• At noon, ', 'we saw birds.', ''],
+  ['• The value was 3.', '14 metres.', ''],
+])('preserves the word boundary in a linked SDT list item after “%s” (#942)', (first, second, gap) => {
+  const source = { outline: [], pages: [sheet([[first, 10, 540, 250]]), sheet([[second, 10, 40, 250]])] };
+  const layout = project(source, [
+    { type: 'list', content: [node('listitem', first, 0, 10, 540, 250, { nextPart: [1, 0] })] },
+    { type: 'list', content: [node('listitem', second, 1, 10, 40, 250, { previousPart: [0, 0] })] },
+  ]);
+  const joined = first + gap + second;
+  expect(pdfNarration(layout.blocks, 'en').map(u => u.text)).toEqual([joined]);
+  expect(pdfPlan(layout, pdfRanges).chapters.map(c => c.texts)).toEqual([[joined], [joined]]);
+  const hit = pdfHit(layout, 1, 0)!;
+  expect(layout.blocks[hit.block].text.slice(hit.offset)).toBe(second);
+  if (gap) expect(pdfRanges(layout, 0, first.length, first.length + 1)).toEqual([]);
+});
+
 it('retains nested listitem boundaries and follows reciprocal full paths independently of the initial letter', () => {
   const rows: Row[] = [['The ship entered', 5, 10, 150], ['a separate item', 5, 35, 150], ['New York.', 5, 60, 150]];
   const list = (content: Node[]) => ({ type: 'list', content });
@@ -420,6 +476,26 @@ it('retains nested listitem boundaries and follows reciprocal full paths indepen
   ]);
   expect(pdfNarration(layout.blocks, 'en').map(u => u.text)).toEqual(['The ship entered New York.', 'a separate item']);
   expect(pdfHit(layout, 0, layout.source.pages[0].text.indexOf('New York'))).toEqual({ block: 0, offset: 17 });
+});
+
+it.each([
+  ['We offer two-', 'or three-day walks.', ' '],
+  ['The first forty-', 'seven birds flew.', ''],
+  ['They visited a well-', 'lit hut beside a well-lit tent.', ''],
+])('retains the compound hyphen in linked SDT parts beginning “%s” (#653)', (first, second, gap) => {
+  const source = { outline: [], pages: [sheet([[first, 10, 540, 250]]), sheet([[second, 10, 40, 250]])] };
+  const layout = project(source, [
+    node('paragraph', first, 0, 10, 540, 250, { nextPart: [1] }),
+    node('paragraph', second, 1, 10, 40, 250, { previousPart: [0] }),
+  ]);
+  const joined = first + gap + second;
+  expect(pdfNarration(layout.blocks, 'en').map(u => u.text)).toEqual([joined]);
+  expect(pdfPlan(layout, pdfRanges).chapters.map(c => c.texts)).toEqual([[joined], [joined]]);
+  expect(pdfHit(layout, 0, first.length - 1)).toEqual({ block: 0, offset: first.length - 1 });
+  expect(pdfHit(layout, 1, 0)).toEqual({ block: 0, offset: first.length + gap.length });
+  expect(pdfRanges(layout, 0, 0, joined.length)).toEqual([
+    { page: 0, start: 0, end: first.length }, { page: 1, start: 0, end: second.length },
+  ]);
 });
 
 it('preserves precise page membership even across a split word with an unmapped continuation', () => {
@@ -534,6 +610,43 @@ it('leaves unresolved private glyphs alone when occurrences compete or native ev
   }
 });
 
+it('maps both letters of a verified collapsed pair to their original PDFKit position (#928)', () => {
+  const raw = 'Al daywas rain', printed = 'All day was rain';
+  const page = sheet([[raw, 10, 10, 160], [printed, 200, 10, 160]]);
+  const source = { pages: [page], outline: [] };
+  const read = (text: string, width = 160) => project(source, [node('paragraph', text, 0, 10, 10, width)]);
+  expect(read(printed).runs[0]).toEqual([]);
+  page.insertions = [{ at: 2, text: 'l' }, { at: 6, text: ' ' }];
+  const layout = read(printed);
+  expect(pdfHit(layout, 0, 0)).toEqual({ block: 0, offset: 0 });
+  expect(pdfHit(layout, 0, 1)).toEqual({ block: 0, offset: 1 });
+  for (const i of [1, 2]) expect(pdfRanges(layout, 0, i, i + 1)).toEqual([{ page: 0, start: 1, end: 2 }]);
+  expect(pdfHit(layout, 0, 6)).toEqual({ block: 0, offset: 8 });
+  expect(pdfRanges(layout, 0, 0, printed.length)).toEqual([
+    { page: 0, start: 0, end: 6 }, { page: 0, start: 6, end: raw.length },
+  ]);
+  expect(passageFor(layout, [{ page: 0, start: 0, end: 2 }])?.text).toBe('All');
+  expect(pdfPlan(layout, pdfRanges).chapters[0].texts).toEqual([printed]);
+  expect(layout.blocks[0].pdfOriginalText).toBeUndefined();
+  expect(read(printed, 350).runs[0]).toEqual([]);
+  expect(read('Alt day was rain').runs[0]).toEqual([]);
+  expect(pdfHit(read(raw), 0, 6)).toEqual({ block: 0, offset: 6 });
+});
+
+it('maps a second dropped letter at a recovered word boundary in the same SDT line (#928)', () => {
+  const raw = 'sumermorninggrasbesidehome', printed = 'summer morning grass beside home';
+  const page = sheet([[raw, 10, 10, 200]]);
+  page.insertions = [
+    { at: 3, text: 'm' }, { at: 5, text: ' ' }, { at: 12, text: ' ' },
+    { at: 16, text: 's ' }, { at: 22, text: ' ' },
+  ];
+  const layout = project({ pages: [page], outline: [] }, [node('paragraph', printed, 0, 10, 10, 200)]);
+  expect(pdfRanges(layout, 0, 0, 6)).toEqual([{ page: 0, start: 0, end: 5 }]);
+  expect(pdfRanges(layout, 0, 15, 20)).toEqual([{ page: 0, start: 12, end: 16 }]);
+  expect(pdfHit(layout, 0, 16)).toEqual({ block: 0, offset: 21 });
+  expect(pdfPlan(layout, pdfRanges).chapters[0].texts).toEqual([printed]);
+});
+
 it('maps both units of a decomposed SDT accent without changing the spoken spelling (#807)', () => {
   const raw = 'Café noir', spoken = 'Cafe\u0301 noir';
   const page = sheet([[raw, 20, 10, 90], [spoken, 170, 10, 90]]);
@@ -611,6 +724,67 @@ it('applies the native affine transform and maps a specific occurrence in PDFKit
   expect(pdfRanges(layout, 0, speech + 1, speech + 2)).toEqual([{ page: 0, start: offset, end: offset + 1 }]);
   expect(pdfHit(layout, 0, page.text.indexOf('ﬃ'))).toBeNull();
   expect(pdfHit(layout, 0, offset)).toEqual({ block: 0, offset: speech });
+});
+
+it.each(['(1)', '(1, 2)', '[1]–[2]', '(1)-(2)', '[1–2]'])(
+  'omits verified numeric citations across SDT styles: %s (#912)', marker => {
+    const before = 'We saw birds', after = ' today.', raw = before + marker + after;
+    const page = sheet([[raw, 10, 40, 200], ['1. Gray.', 10, 80, 100], ['2. White.', 10, 100, 100]]);
+    const source = { pages: [page], outline: [] };
+    const first = node('listitem', '1. Gray.', 0, 10, 80, 100, { reference: true });
+    const second = node('listitem', '2. White.', 0, 10, 100, 100, { reference: true });
+    for (const parts of [[marker], [marker.slice(0, 1), marker.slice(1, -1), marker.slice(-1)]]) {
+      const body = node('paragraph', raw, 0, 10, 40, 200);
+      body.content = [{ text: before }, ...parts.map((text, i) =>
+        ({ text, refs: marker === '(1)' ? [[1]] : [[1], [2]], style: { italic: i === 1 } })), { text: after }];
+      const layout = project(source, [body, first, second]);
+      expect(pdfNarration(layout.blocks, 'en').map(u => u.text)).toEqual([before + after]);
+      expect(pdfPlan(layout, pdfRanges).chapters[0].texts).toEqual([before + after]);
+      const start = before.length, end = start + marker.length;
+      expect(passageFor(layout, [{ page: 0, start, end }])?.text).toBe(marker);
+      expect(pdfHit(layout, 0, start + 1)).toBeNull();
+      expect(pdfHit(layout, 0, end + 1)).toEqual({ block: 0, offset: start + 1 });
+    }
+  });
+
+it('keeps amounts, years, prose and uncertain SDT citation targets (#912)', () => {
+  for (const [text, refs] of [
+    ['(12)', []], ['(2024)', [[1]]], ['(3.5 mg)', [[1]]], ['(see page 1)', [[1]]],
+    ['(1)', [[2]]], ['(1)', [[1], [2]]], ['(1)', [[3]]], ['1', [[1]]],
+  ] as const) {
+    const raw = 'See ' + text + ' here.';
+    const body = node('paragraph', raw, 0, 10, 40, 200);
+    body.content = [{ text: 'See ' }, { text, refs: refs.map(r => [...r]) }, { text: ' here.' }];
+    const layout = project({ pages: [sheet([[raw, 10, 40, 200]])], outline: [] }, [
+      body, { type: 'listitem', reference: true }, { type: 'math' },
+    ]);
+    expect(layout.blocks[0].text).toBe(raw);
+  }
+});
+
+it.each(['1', '[1]'])('separates prose words divided by a verified SDT marker %s (#726)', marker => {
+  const before = 'We saw birds', after = 'today.', raw = before + marker + after;
+  const start = before.length, end = start + marker.length;
+  const linked = { text: marker, style: { sup: marker === '1' }, refs: [[1]] };
+  function read(left: string, right: string) {
+    const page = sheet([[left + marker + right, 10, 40, 200], ['1. Details.', 10, 80, 100]]);
+    const body = node('paragraph', '', 0, 10, 40, 200, { content: [{ text: left }, linked, { text: right }] });
+    return project({ pages: [page], outline: [] }, [body, node('note', '1. Details.', 0, 10, 80, 100)]);
+  }
+  const layout = read(before, after);
+  const joined = before + ' ' + after;
+  expect(pdfNarration(layout.blocks, 'en').map(u => u.text)).toEqual([joined]);
+  expect(pdfPlan(layout, pdfRanges).chapters[0].texts).toEqual([joined]);
+  expect(passageFor(layout, [{ page: 0, start, end }])?.text).toBe(marker);
+  expect(pdfHit(layout, 0, start)).toBeNull();
+  expect(pdfHit(layout, 0, end)).toEqual({ block: 0, offset: start + 1 });
+  expect(pdfRanges(layout, 0, start, start + 1)).toEqual([]);
+  expect(pdfRanges(layout, 0, 0, joined.length)).toEqual([
+    { page: 0, start: 0, end: start }, { page: 0, start: end, end: raw.length },
+  ]);
+  expect(read(before, ' ' + after).blocks[0].text).toBe(joined);
+  expect(read(before, '.').blocks[0].text).toBe(before + '.');
+  expect(read('潮', '水').blocks[0].text).toBe('潮水');
 });
 
 it('retains SDT bibliography, note and citation exclusions and navigates to the first following spoken heading', () => {

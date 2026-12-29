@@ -47,11 +47,12 @@ interface NativeLine {
   box: Box;
   spelling: Spelling;
   original?: boolean;
+  wholeLine?: boolean;
 }
 
 export interface SdtAlignment {
   transform?: number[];
-  /** Native offsets already expanded in the previous mixed SDT spelling. */
+  /** Native offsets already expanded in the previous SDT spelling. */
   alreadyExpanded: Set<number>;
   align(pieces: TextPiece[]): PdfRun[];
 }
@@ -60,6 +61,17 @@ export function pageAlignment(page: PdfPage, info: SdtPage, pageIndex: number): 
   const transform = pageTransform(page, info);
   const expansions = new Map(page.expansions?.map(g => [g.at, g.text]));
   const alreadyExpanded = new Set<number>();
+  // PDFKit sometimes collapses a repeated letter. A verified correction
+  // belongs to its preceding character even if a space follows at the same
+  // offset. The complete SDT spelling must corroborate the measured line.
+  const repeats = new Map<number, string>();
+  for (const { at, text } of page.insertions ?? []) {
+    const letter = text.trimEnd();
+    if (letter.length !== 1 || page.text[at - 1] !== letter || !/\p{L}/u.test(letter)) continue;
+    repeats.set(at - 1, letter + letter);
+    alreadyExpanded.add(at - 1);
+  }
+  const repaired = repeats.size ? new Map([...expansions, ...repeats]) : undefined;
   const lines: NativeLine[] = [];
   for (const l of page.lines) {
     if (l.end > page.text.length || l.start < 0 || l.end <= l.start || !(l.width > 0 && l.height > 0)) continue;
@@ -67,6 +79,9 @@ export function pageAlignment(page: PdfPage, info: SdtPage, pageIndex: number): 
     const raw = page.text.slice(l.start, l.end);
     const s = spelling(raw, expansions, l.start);
     if (s.text) lines.push({ box, spelling: s });
+    if (repaired && s.offsets.some(at => repeats.has(at))) {
+      lines.push({ box, spelling: spelling(raw, repaired, l.start), wholeLine: true });
+    }
     // The processor can retain the same private code as PDFKit. Only its
     // original location can say which of several fonts supplied that code.
     if (expansions.size && /[\ue000-\uf8ff]/u.test(raw)) {
@@ -139,6 +154,7 @@ export function pageAlignment(page: PdfPage, info: SdtPage, pageIndex: number): 
         if (lineText.endsWith('-') && lineText.length > 1 && !sdt.text.includes(lineText) &&
             sdt.text.includes(lineText.slice(0, -1))) lineText = lineText.slice(0, -1);
         const matchLine = sdt.text.length >= lineText.length;
+        if (line.wholeLine && !matchLine) continue;
         const haystack = matchLine ? sdt.text : lineText;
         const needle = matchLine ? lineText : sdt.text;
         if (line.original && !/[\ue000-\uf8ff]/u.test(needle)) continue;
@@ -211,10 +227,16 @@ export function spokenFragment(pieces: TextPiece[], alignment: SdtAlignment) {
   const aligned = alignment.align(pieces);
   if (!pieces.some(p => p.omit)) return { text: pieces.map(p => p.text).join(''), runs: aligned };
   let text = '', at = 0, index = 0;
+  let omitted = false;
   const runs: PdfRun[] = [];
   for (const piece of pieces) {
     const end = at + piece.text.length;
-    if (!piece.omit) {
+    if (piece.omit) omitted = true;
+    else if (piece.text) {
+      // A raised marker can be the only gap between two printed words.
+      // Keep the separator outside all source runs, including the next word.
+      if (omitted && /[\p{Ll}\p{Lu}]\p{M}*$/u.test(text) && /^[\p{Ll}\p{Lu}]/u.test(piece.text)) text += ' ';
+      omitted = false;
       while (index < aligned.length) {
         const run = aligned[index];
         if (run.offset >= end) break;

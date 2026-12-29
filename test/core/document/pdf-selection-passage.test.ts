@@ -28,6 +28,30 @@ it('keeps the recovered final letter on the selected side of a printed gap (#692
   reader.detach();
 });
 
+it.each([' daywas rain', ', then rain.'])('keeps a recovered final letter before existing “%s” (#692)', tail => {
+  const text = 'Al' + tail;
+  const source: PdfSource = { outline: [], pages: [{
+    text, width: 300, height: 500, label: '1',
+    lines: [{ start: 0, end: text.length, x: 50, y: 100, width: 120, height: 12 }],
+    insertions: [{ at: 2, text: 'l' }],
+  }] };
+  const word = [{ page: 0, start: 0, end: 2 }];
+  expect(selectionText(source, word)).toBe('All');
+  expect(selectionText(source, word, true)).toBe('Al');
+  expect(matchesSelection(source, word, 'Al')).toBe(true);
+  expect(matchesSelection(source, word, 'All')).toBe(true);
+  expect(matchesSelection(source, word, 'Ally')).toBe(false);
+  const events: unknown[] = [];
+  const reader = new PdfReader();
+  reader.attach({ command: async () => {} }, buildPdfLayout(source), 0, event => events.push(event),
+    () => {}, () => {}, error => { throw error; });
+  reader.event({ kind: 'selection', ranges: word, top: 20, bottom: 40 });
+  expect(events.at(-1)).toMatchObject({ text: 'All', multipleWords: false, location: { cfi: 'pdf-selection:1:0.0.2' } });
+  reader.detach();
+  const partial = { ...source.pages[0], text: 'Aly', lines: [] };
+  expect(selectionText({ pages: [partial], outline: [] }, word)).toBe('Al');
+});
+
 it('verifies both older PDF excerpts and exports the original slice when a ligature was a blank (#696)', () => {
   const sheet = {
     originalText: 'con nedair con nedair', text: 'conﬁnedair conﬁnedair', width: 300, height: 500, label: '1',

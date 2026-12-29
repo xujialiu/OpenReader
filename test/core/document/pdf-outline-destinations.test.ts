@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { PdfLayout, PdfPage } from '../../../src/core/document/pdf';
 import { buildPdfLayout, pdfHit, pdfRanges } from '../../../src/core/document/pdf-layout';
 import { selectionMargins, selectionOrder, selectionText } from '../../../src/core/document/pdf-passage';
+import { buildSdtPdfLayout, type PdfStructuredText } from '../../../src/core/document/pdf-sdt';
 import { pdfPlan } from '../../../src/offline/pdf-plan';
 import { PdfReader } from '../../../src/renderer/pdf-reader';
 
@@ -18,6 +19,20 @@ function pageOf(lines: string[]): PdfPage {
 function targets(page: PdfPage, titles: string[], ys: number[] = []) {
   const outline = titles.map((title, index) => ({ page: 0, depth: 0, title, y: ys[index] }));
   return buildPdfLayout({ pages: [page], outline });
+}
+
+function sdtTargets(page: PdfPage, titles: string[], headings: number[], ys: number[] = [],
+  catalog?: PdfStructuredText['catalog']['outline']) {
+  const outline = titles.map((title, index) => ({ page: 0, depth: 0, title, y: ys[index] }));
+  const content = page.lines.map(({ start, end, x, y, width, height }, i) => ({
+    type: headings.includes(i) ? 'heading' : 'paragraph',
+    anchor: { pageRects: [[0, x, page.height - y - height, x + width, page.height - y]] },
+    content: page.text.slice(start, end).split(/(?= )/u).map((text, j) => ({ text, style: { bold: !j } })),
+  }));
+  return buildSdtPdfLayout({ pages: [page], outline }, {
+    schemaVersion: '1.2.0', metadata: {}, content,
+    catalog: { pages: [{ viewRect: [0, 0, page.width, page.height] }], outline: catalog },
+  });
 }
 
 function destinations(layout: PdfLayout) {
@@ -47,6 +62,22 @@ describe('PDF outline destinations', () => {
     }
   });
 
+  it.each([false, true])('distinguishes repeated SDT headings with catalog entries %s (#680)', withCatalog => {
+    const headings = names.map((_, i) => i * 2);
+    const catalog = withCatalog ? names.map((title, i) => ({ title, ref: [headings[i]] })) : undefined;
+    const read = (titles: string[], ys: number[]) => sdtTargets(page, titles, headings, ys, catalog);
+    const starts = headings.map(i => page.lines[i].start);
+    for (const ys of [[], names.map(() => 0)]) {
+      const layout = read(names, ys);
+      expect(destinations(layout)).toEqual(starts);
+      expect(pdfPlan(layout, pdfRanges).chapters.map(c => c.texts)).toEqual(
+        names.map((title, i) => [title, 'The survey describes sample ' + i + '.']));
+    }
+    expect(destinations(read(names, [330, 150, 210, 270, 90]))).toEqual([starts[4], starts[1], starts[2], starts[3], starts[0]]);
+    expect(destinations(read(['Overview', 'Overview', 'Overview'], []))).toEqual(Array(3).fill(starts[0]));
+    expect(destinations(read(['First survey', 'First survey'], []))).toEqual(Array(2).fill(starts[1]));
+  });
+
   it('allows multiple entries for one heading and honours explicit reverse destinations', () => {
     const [first, , middle, , next, , , , last] = page.lines;
     expect(destinations(targets(page, ['First survey', 'First survey']))).toEqual([middle.start, middle.start]);
@@ -57,6 +88,29 @@ describe('PDF outline destinations', () => {
 });
 
 describe('Numbered outline labels', () => {
+  it.each(['3.4 Birds', '3.4 | Birds'])('matches the complete SDT heading for “%s” in another column (#681)', title => {
+    const page = pageOf(['Earlier prose.', '3.14. Birds', '3.4. Birds', 'Birds nest here.']);
+    Object.assign(page.lines[1], { width: 180 });
+    Object.assign(page.lines[2], { x: 310, y: page.lines[1].y, width: 180 });
+    for (const y of [0, page.lines[1].y]) {
+      const layout = sdtTargets(page, [title], [1, 2], [y], [{ title: '3.4. Birds', ref: [2] }]);
+      expect(destinations(layout)).toEqual([page.lines[2].start]);
+      expect(pdfPlan(layout, pdfRanges).chapters.map(c => c.texts)).toEqual([
+        ['Earlier prose.', '3.14. Birds'], ['3.4. Birds', 'Birds nest here.'],
+      ]);
+    }
+    expect(destinations(sdtTargets(page, ['3.4 Bird'], [1, 2]))).toEqual([0]);
+    expect(destinations(sdtTargets(page, [title], [1]))).toEqual([0]);
+    expect(destinations(sdtTargets(page, [title], [1, 2], [], [{ title, ref: [1] }]))).toEqual([page.lines[1].start]);
+  });
+
+  it('preserves a silent SDT heading with a different numbered outline spelling (#681)', () => {
+    const page = pageOf(['Intro.', '3.4. References', '1. Gray.', 'Appendix', 'Final section.']);
+    const layout = sdtTargets(page, ['3.4 References', 'Appendix'], [1, 3]);
+    expect(destinations(layout)).toEqual([page.lines[1].start, page.lines[3].start]);
+    expect(pdfPlan(layout, pdfRanges).chapters.map(c => c.title)).toEqual(['Part 1', 'Appendix']);
+  });
+
   it('uses the whole number and title even when a different column has the same height', () => {
     const page = pageOf([
       'The first column begins.', '3.14. Distant regions', 'The next survey starts.', 'The first column ends.',
@@ -94,6 +148,26 @@ describe('Numbered outline labels', () => {
 describe('A full PDF heading and an inline prefix on one page', () => {
   const page = pageOf(['Field survey. The morning was calm.', 'More examples.', 'Field survey', 'Birds arrived.']);
   page.lines[2].height = 17;
+
+  it('assigns each SDT inline heading to its own Download chapter (#630)', () => {
+    const data = pageOf(['Intro.', 'Field survey. The tide rose.', 'Results: We found shells.']);
+    const layout = sdtTargets(data, ['Field survey', 'Results'], []);
+    expect(destinations(layout)).toEqual([data.lines[1].start, data.lines[2].start]);
+    expect(pdfPlan(layout, pdfRanges).chapters.map(c => c.texts)).toEqual([
+      ['Intro.'], ['Field survey.', 'The tide rose.'], ['Results: We found shells.'],
+    ]);
+    expect(destinations(sdtTargets(data, ['Field', 'We found shells'], []))).toEqual([0, 0]);
+  });
+
+  it('distinguishes a page-only SDT title from a coordinate naming an inline heading (#630)', () => {
+    const data = pageOf(['Intro.', 'Field survey. The tide rose.', 'Field survey', 'Birds arrived.']);
+    const [inline, full] = data.lines.slice(1);
+    expect(destinations(sdtTargets(data, ['Field survey'], [2], [0]))).toEqual([full.start]);
+    expect(destinations(sdtTargets(data, ['Field survey', 'Field survey'], [2], [inline.y, full.y])))
+      .toEqual([inline.start, full.start]);
+    expect(destinations(sdtTargets(data, ['Field survey'], [2], [inline.y], [{ title: 'Field survey', ref: [2] }])))
+      .toEqual([full.start]);
+  });
 
   it.each([undefined, 0])('selects the standalone section when y is %s', y => {
     const layout = targets(page, ['Field survey'], y === undefined ? [] : [y]);

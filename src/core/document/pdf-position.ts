@@ -1,6 +1,7 @@
 import type { Utterance } from '../segmenter';
 import { compareMatches, createTextAnchor, normalizeAnchorText, searchTextAnchor, type TextAnchor } from './anchor';
 import type { PdfLayout, PdfRange } from './pdf';
+import { selectionText } from './pdf-excerpt';
 import { createLocator, readingPlaceAt, readLocator, type Place, type PlaceReader, type ReadingPlace } from './position';
 
 /** The shared spec reserves "pdf" for a future cross-product dialect (ADR 0031).
@@ -53,19 +54,28 @@ export function pdfSilentResume(layout: PdfLayout, position: ReadingPlace, utter
   const formerText = regions[at].start === loc.start ? regions[at].formerText : undefined;
   if (!formerText || !matchesFormerText(formerText, position.anchor)) {
     const text = page.text.slice(loc.start, end);
-    const match = searchTextAnchor(position.anchor, text, { approximate: false });
-    if (!match || match === 'uncertain' || match.ambiguous) return null;
-    const normalize = (s: string) => s.normalize('NFC').replace(/\s+/gu, ' ').trim();
-    if (normalize(text.slice(match.start, match.end)) !== normalize(position.anchor.exact)) return null;
-    const before = normalize(text.slice(0, match.start));
-    const prefix = normalize(position.anchor.prefix);
-    if (prefix ? !before.endsWith(prefix) : !!before) return null;
+    if (!matchesRegion(text, position.anchor)) {
+      // The old quotation can include verified letters and gaps absent
+      // from PDFPage.string. Recheck only this same original interval.
+      const printed = selectionText(layout.source, [{ page: loc.page, start: loc.start, end }]);
+      if (printed === text || !matchesRegion(printed, position.anchor)) return null;
+    }
   }
   // A continuation can start inside an Utterance. Its first source unit
   // can also precede the next spoken span (padding or a silent divider).
   const utterance = next ? utterances.findIndex(u => u.speakable && u.spans.some(s =>
     s.block > next.block || (s.block === next.block && next.offset < s.end))) : -1;
   return { page: loc.page, utterance };
+}
+
+function matchesRegion(text: string, anchor: TextAnchor) {
+  const match = searchTextAnchor(anchor, text, { approximate: false });
+  if (!match || match === 'uncertain' || match.ambiguous) return false;
+  const normalize = (s: string) => s.normalize('NFC').replace(/\s+/gu, ' ').trim();
+  if (normalize(text.slice(match.start, match.end)) !== normalize(anchor.exact)) return false;
+  const before = normalize(text.slice(0, match.start));
+  const prefix = normalize(anchor.prefix);
+  return prefix ? before.endsWith(prefix) : !before;
 }
 
 function matchesFormerText(text: string, anchor: TextAnchor) {

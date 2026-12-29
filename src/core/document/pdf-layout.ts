@@ -1,3 +1,4 @@
+import { documentSpellings, hyphenBreak, spelling } from './pdf-hyphens';
 import { pdfSpanPages } from './pdf-position';
 import { expandPdfGlyphs } from './pdf-glyphs';
 import { continuesSentence, endsMidSentence } from '../segmenter/rejoin';
@@ -6,7 +7,7 @@ import {
   bibliography, bodyHeight, CAPTION, headingText, numberedReferences, separateMargins, type SpokenLine, spokenLine,
   withoutFootnotes, orderedLines,
 } from './pdf-layout-filter';
-import { type Line, numberedTitleText, uprightSource } from './pdf-layout-order';
+import { type Line, numberedHeadingKey, uprightSource } from './pdf-layout-order';
 
 interface ReadingLine extends SpokenLine {
   role: PdfLayout['blocks'][number]['role'];
@@ -254,35 +255,6 @@ function separator(a: string, b: string): string {
   return ' ';
 }
 
-function spelling(text: string) {
-  return text.normalize('NFKC').toLowerCase();
-}
-
-// Preserve the space in a suspended compound ("two- or three-day").
-// A closed spelling elsewhere can also confirm a wrap in capitals.
-function hyphenBreak(a: string, b: string, spellings: Set<string>): 'keep' | 'remove' | 'space' {
-  if (/(?:https?:\/\/|www\.)\S+$/iu.test(a)) return 'keep';
-  const start = a.match(/(\p{L}+)[-‐]$/u)?.[1];
-  const end = b.match(/^\p{L}+/u)?.[0];
-  if (!start || !end) return 'keep';
-  const left = spelling(start), right = spelling(end);
-  if (/^(?:and|or)\s+\p{L}+[-‐‑]\p{L}/u.test(b)) return 'space';
-  if (spellings.has(left + '-' + right)) return 'keep';
-  if (spellings.has(left + right)) return 'remove';
-  if (!/^\p{Ll}/u.test(end)) return 'keep';
-  if (/\p{L}[-‐‑](?:of|to|in|and|on|the)[-‐]$/iu.test(a)) return 'keep';
-  if (/^(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)$/u.test(left) &&
-      /^(?:one|two|three|four|five|six|seven|eight|nine|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth)$/u.test(right)) return 'keep';
-  if ((left === 'ex' && spellings.has('non-' + right)) ||
-      /^(?:self|alpha|beta|gamma)$/u.test(left) ||
-      (/^(?:non|multi)$/u.test(left) && right.length >= 5)) return 'keep';
-  // Require evidence of hyphenation on both sides. The components of a
-  // closed word such as "newspaper" can both occur as separate words.
-  const prefix = spellings.has(left + '-') || /\p{L}[-‐‑]\p{L}+[-‐]$/u.test(a);
-  const suffix = spellings.has('-' + right) || /^\p{L}+[-‐‑]\p{L}/u.test(b);
-  return prefix && suffix ? 'keep' : 'remove';
-}
-
 function append(layout: PdfLayout, line: ReadingLine, spellings: Set<string>, previous?: ReadingLine): number {
   if (!previous || !sameParagraph(previous, line, spellings)) {
     const first = line.runs[0];
@@ -323,21 +295,12 @@ interface Destination {
   numbered?: string;
 }
 
-// Retain every component of the number. A final stop or vertical bar
-// before the title can appear in only one of the two text sources.
-function numberedKey(text: string) {
-  const parts = /^(\d+(?:\.\d+)*)\.?(?:\s*\|\s*|\s+)(.+)$/u.exec(headingText(text));
-  if (!parts || !/\p{L}/u.test(parts[2])) return;
-  const words = numberedTitleText(parts[2]);
-  return parts[1] + ' ' + words;
-}
-
 function numberedHeadings(lines: Line[], titles: Set<string>) {
   const keys = new Set<string>();
   const starts = new Map<Line, string>();
   const continuations = new Set<Line>();
   for (const title of titles) {
-    const key = numberedKey(title);
+    const key = numberedHeadingKey(headingText(title));
     if (key) keys.add(key);
   }
   if (!keys.size) return { starts, continuations };
@@ -353,7 +316,7 @@ function numberedHeadings(lines: Line[], titles: Set<string>) {
         if (line.column !== first.column || Math.abs(line.y - previous.y) > previous.height * 1.6) break;
         text += ' ' + line.text;
       }
-      const key = numberedKey(text);
+      const key = numberedHeadingKey(headingText(text));
       if (j === i && !key) continue;
       if (!key || !labels.some(label => label.startsWith(key))) break;
       if (!keys.has(key)) continue;
@@ -381,7 +344,7 @@ function outlineMatches(lines: Destination[], title: string): Destination[] {
     const joined = titlePair(text, headingText(next.line.text)).replace(/[‐‑]/gu, '-');
     return joined === normalized || joined === withoutNumber;
   });
-  const key = !matches.length && numberedKey(title);
+  const key = !matches.length && numberedHeadingKey(headingText(title));
   return key ? lines.filter(line => line.numbered === key) : matches;
 }
 
@@ -431,28 +394,6 @@ function anchorOutline(anchors: Map<string, number>, outline: PdfSource['outline
       if (block !== undefined) anchors.set('h' + i, block);
     });
   }
-}
-
-function documentSpellings(source: PdfSource): Set<string> {
-  const spellings = new Set<string>();
-  function collect(text: string) {
-    for (const match of spelling(text).matchAll(/\p{L}+(?:[-‐]\p{L}+)*/gu)) {
-      const word = match[0];
-      if (!/[-‐]/u.test(word)) {
-        spellings.add(word);
-        continue;
-      }
-      const parts = word.split(/[-‐]/u);
-      for (let i = 1; i < parts.length; i++) {
-        spellings.add(parts[i - 1] + '-' + parts[i]);
-        spellings.add(parts[i - 1] + '-');
-        spellings.add('-' + parts[i]);
-      }
-    }
-  }
-  for (const page of source.pages) collect(page.text);
-  for (const entry of source.outline) collect(entry.title);
-  return spellings;
 }
 
 // Retain the earlier spelling for position verification only. The runs
