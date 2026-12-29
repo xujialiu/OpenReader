@@ -96,9 +96,12 @@ function hasFallbackContent(page: ReturnType<typeof sectionDom>) {
 }
 
 function contentsLabel(el: Element) {
+  for (let parent = el.parent; parent && 'name' in parent; parent = parent.parent) {
+    if (skipKindleText(parent.name, parent.attribs)) return '';
+  }
   function text(node: Element['children'][number]): string {
     if (node.type === 'text') return node.data;
-    if (node.type !== 'tag') return '';
+    if (node.type !== 'tag' || skipKindleText(node.name, node.attribs)) return '';
     if (node.name === 'br') return ' ';
     if (node.name === 'img') return node.attribs.alt ?? node.attribs.title ?? '';
     return node.children.map(text).join('');
@@ -269,6 +272,12 @@ export async function generateKindleEpub(bytes: Uint8Array, fallbackTitle: strin
   const sections = [];
   let mobiHead = '';
   for (const [i, page] of pages.entries()) {
+    // Read labels while the original ancestors still indicate hidden or removed content.
+    let label = '';
+    for (const el of page.elements) {
+      if (/^h[1-6]$/.test(el.name)) label = contentsLabel(el);
+      if (label) break;
+    }
     const svg = new Set<Element>();
     for (const el of page.elements) {
       const inSvg = el.name === 'svg' || !!(el.parent && 'name' in el.parent && svg.has(el.parent));
@@ -280,8 +289,6 @@ export async function generateKindleEpub(bytes: Uint8Array, fallbackTitle: strin
     const serialize = (el: Parameters<typeof DomUtils.getOuterHTML>[0]) => DomUtils.getOuterHTML(el, {
       xmlMode: svg.size ? 'foreign' : true, encodeEntities: 'utf8', selfClosingTags: true, emptyAttrs: true,
     });
-    const heading = page.elements.find(el => /^h[1-6]$/.test(el.name));
-    const label = (heading && contentsLabel(heading)) || title;
     const styles = page.head ? DomUtils.findAll(el => el.name === 'style' || (el.name === 'link' && el.attribs.rel === 'stylesheet'), page.head.children) : [];
     // MOBI6 splits one HTML stream. KF8 chapters have independent heads.
     const head = page.head ? await resources.replace(styles.map(serialize).join('')) : mobiHead;
@@ -291,7 +298,7 @@ export async function generateKindleEpub(bytes: Uint8Array, fallbackTitle: strin
       const anchor = textIds[i].get(node);
       return anchor ? `<span id="${anchor}">${serialize(node)}</span>` : serialize(node);
     }).join('');
-    sections.push({ href: part(i), title: label, body, head, properties: props.join(' ') });
+    sections.push({ href: part(i), title: label || title, body, head, properties: props.join(' ') });
     if (i % 16 === 15) await new Promise(resolve => setTimeout(resolve, 0));
   }
   if (exth?.coverOffset !== undefined && exth.coverOffset < 0xffffffff)

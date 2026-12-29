@@ -400,3 +400,21 @@ it.each(['#toc', '  #toc\n'])('follows padded MOBI links from guide %j and back 
   expect(chapters.map(c => [c.title, c.section, second.getElementById(c.fragment)?.textContent]))
     .toEqual([['Note', 1, 'First'], ['Other', 1, 'Second']]);
 });
+
+it('keeps non-reading links and label text out of MOBI guide Contents (#1036)', async () => {
+  const html = '<html><head><guide><reference type="toc" href="#toc"/></guide></head><body>' +
+    '<div id="toc"><a href="#chapter">Chap<span hidden>secret</span>ter<br/>One</a>' +
+    '<div hidden><p><a href="#chapter">Hidden</a></p></div><a hidden href="#chapter">Other</a>' +
+    '<form><a href="#chapter">Removed</a></form></div><mbp:pagebreak/><p id="chapter">First</p></body></html>';
+  const bytes = await generateKindleEpub(plainMobi(html), 'Guide', 'id');
+  const { chapters } = readDocumentNavigation(bytesAsArchive(bytes));
+  expect(chapters.map(c => [c.title, c.section, c.fragment])).toEqual([['Chapter One', 1, 'chapter']]);
+});
+
+it('names the Kindle section and synthesized Contents after its first visible heading (#1036)', async () => {
+  const html = '<div><h1 hidden>Hidden</h1><form><h1>Removed</h1></form><div hidden><h1>Other</h1></div>' +
+    '<h2>Visible<span hidden> words</span></h2></div>';
+  const bytes = await generateKindleEpub(plainMobi(html), 'Fallback', 'id');
+  expect(readDocumentNavigation(bytesAsArchive(bytes)).chapters[0].title).toBe('Visible');
+  expect(strFromU8(unzipSync(bytes)['EPUB/part-1.xhtml'])).toContain('<title>Visible</title>');
+});
