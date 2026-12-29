@@ -443,6 +443,42 @@ describe('completed text survives a Reading reload (#788)', () => {
   });
 });
 
+describe('the last readable text disappears (#1032)', () => {
+  it.each(['playing', 'paused', 'waiting for the first Clip'])('retires the old text while %s', async state => {
+    const book = await open(1);
+    const first = Promise.withResolvers<void>();
+    try {
+      if (state === 'waiting for the first Clip') {
+        world.synthesize.mockImplementationOnce(async () => {
+          await first.promise;
+          return { audio: 'pcm', samples: new Uint8Array(4800), sampleRate: 24000 };
+        });
+      }
+      await book.report(book.text(), 0);
+      await book.play();
+      if (state === 'paused') await book.pause();
+      const source = world.nodes.at(-1);
+      if (state !== 'waiting for the first Clip') expect(source?.queue).toHaveLength(2);
+      await book.report([], 0);
+      await book.press(() => first.resolve());
+      expect(book.reading.status).toMatchObject({
+        known: 0, playing: false, buffering: false, utterance: null, section: null, block: null,
+      });
+      if (state !== 'waiting for the first Clip') expect(source?.queue).toHaveLength(0);
+      await book.play();
+      expect(book.status).toMatchObject({ playing: false, buffering: false, utterance: null });
+      expect(book.status.note).toContain('nothing here that can be read aloud');
+      await book.report(blocks(0, ['Replacement.']), 0);
+      await book.play();
+      expect(book.status).toMatchObject({ playing: true, buffering: false, utterance: 0 });
+      expect(world.synthesize).toHaveBeenLastCalledWith('Replacement.', expect.anything());
+    } finally {
+      first.resolve();
+      await book.close();
+    }
+  });
+});
+
 describe('the last spine item holds no text', () => {
   it('reporting after the last sentence was spoken: the Reading stops at the end of the book', async () => {
     const book = await open();

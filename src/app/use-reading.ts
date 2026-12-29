@@ -939,6 +939,8 @@ export function useReading(
         ...was,
         playing: false,
         utterance: null,
+        section: null,
+        block: null,
         level: null,
         pendingVoice: null,
         voiceError: lostVoice ? 'The voice could not switch because the current sentence changed.' : was.voiceError,
@@ -1491,7 +1493,9 @@ export function useReading(
        */
       if (next.length === 0) {
         if (pdf && resumeRef.current && tryResume(next, reported)) return;
-        if (pendingSkipRef.current) adopt(next, reported);
+        // A replacement report can also remove the last readable section.
+        // Retire its cursor, queue and outstanding Clips just as for a rewrite.
+        if (loadedRef.current.length || pendingSkipRef.current) adopt(next, reported);
         if (seekingRef.current && !pendingSectionRef.current) walkForward(section);
         const waited = pendingSectionRef.current;
         if (waited?.section === section.index && waited.onward) followRow(section.index, true, waited.fragment);
