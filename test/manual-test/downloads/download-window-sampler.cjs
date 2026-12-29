@@ -49,30 +49,36 @@ const expression = `(() => { const a = ${JSON.stringify({ documentId, provider, 
     const onMessage = (bytes) => {
       const message = JSON.parse(bytes.toString());
       if (message.id !== id) return;
+      clearTimeout(deadline);
       socket.off('message', onMessage);
       if (message.error || message.result?.exceptionDetails) return resolve({ error: JSON.stringify(message.error ?? message.result.exceptionDetails).slice(0, 200) });
       resolve(JSON.parse(message.result.result.value));
     };
+    const deadline = setTimeout(() => { socket.off('message', onMessage); resolve({ error: 'timeout' }); }, 4000);
     socket.on('message', onMessage);
     socket.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, returnByValue: true } }));
-    setTimeout(() => { socket.off('message', onMessage); resolve({ error: 'timeout' }); }, 4000);
   });
 
+  let pending = false;
   let settled = 0;
   let seenRunning = false;
   const started = Date.now();
   const timer = setInterval(async () => {
+    // Keep the file and the stopping decision in sample order even on a slow reply.
+    if (pending) return;
+    pending = true;
     const t = Date.now();
     const sample = { t, ...(await ask()) };
+    pending = false;
     appendFileSync(fd, JSON.stringify(sample) + '\n');
     // Only a settled task state stops the sampler; `null` (no task yet, before
     // the enqueue registers) must never count, or the sampler quits at once.
     // A task already `done` from an earlier run of the same voice does not
     // count either until this run has been seen running.
-    if (sample.state && !['done', 'blocked', 'paused', 'interrupted'].includes(sample.state)) seenRunning = true;
-    if (seenRunning && ['done', 'blocked', 'paused', 'interrupted'].includes(sample.state)) settled += 1;
-    else if (!seenRunning) settled = 0;
-    if (settled >= 3 || t - started > stopAfter) {
+    const stopped = ['done', 'blocked', 'paused', 'interrupted'].includes(sample.state);
+    if (sample.state && !stopped) seenRunning = true;
+    settled = seenRunning && stopped ? settled + 1 : 0;
+    if (settled >= 3 || Date.now() - started > stopAfter) {
       clearInterval(timer);
       appendFileSync(fd, JSON.stringify({ t: Date.now(), stopped: true }) + '\n');
       closeSync(fd);
