@@ -118,6 +118,11 @@ export type HighlightLevel = 'word' | 'utterance';
  */
 export type SkipTarget = 'previous-paragraph' | 'previous-sentence' | 'next-sentence' | 'next-paragraph';
 
+interface SkipChoice {
+  target: SkipTarget;
+  savingEnabledAtPress: boolean;
+}
+
 /**
  * What the Sleep Timer asks of the Reading (#326): to pause by itself once
  * speech has finished the sentence being spoken, or the last sentence of the
@@ -527,7 +532,7 @@ export function useReading(
    */
   const pendingSectionRef = useRef<{ section: number; onward: boolean; fragment: string } | null>(null);
   /** The first missing spine item and the Skip to replay when it reports. */
-  const pendingSkipRef = useRef<{ section: number; target: SkipTarget } | null>(null);
+  const pendingSkipRef = useRef<(SkipChoice & { section: number }) | null>(null);
   /**
    * `status.anchors`, as it arrives rather than as the last render had it: a row
    * waiting on its section reads its fragment's start here in the same message
@@ -1075,7 +1080,7 @@ export function useReading(
    * sentence, and a stored place landing, use `seekTo` alone.
    */
   const pointAt = useCallback(
-    (utterance: number, skipTarget?: SkipTarget) => {
+    (utterance: number, choice?: SkipChoice) => {
       if (endedRef.current || loadedRef.current.length === 0) return;
       // Capture before seekTo gives up a pending resume or an engine publishes
       // a cue: a pending/playing request is not a paused choice (#367).
@@ -1086,8 +1091,10 @@ export function useReading(
       // pointed somewhere since, and the chapter reporting later must not take the
       // reading away from it.
       pendingSectionRef.current = null;
-      const saveChoice = !skipTarget || utterance !== (atRef.current ?? 0);
-      seekTo(utterance, true, skipTarget);
+      // Settings can recover before a pending Skip lands. Saving must have
+      // been enabled at the press and still be enabled now (#1124).
+      const saveChoice = !choice || (choice.savingEnabledAtPress && utterance !== (atRef.current ?? 0));
+      seekTo(utterance, true, choice?.target);
       if (!paused || !saveChoice || !settings.savePositionWhilePaused || atRef.current === null) return;
       const place = placeAt(atRef.current);
       // A kept remote place is already the Library's baseline. An explicit
@@ -1114,7 +1121,7 @@ export function useReading(
    * new sentence's own.
    */
   const skip = useCallback(
-    (target: SkipTarget) => {
+    (target: SkipTarget, savingEnabledAtPress = settings.savePositionWhilePaused) => {
       const list = loadedRef.current;
       if (endedRef.current || list.length === 0) return;
       const from = atRef.current ?? 0;
@@ -1140,7 +1147,7 @@ export function useReading(
       }
       if (missing !== null) {
         const waiting = pendingSkipRef.current;
-        pendingSkipRef.current = { section: missing, target };
+        pendingSkipRef.current = { section: missing, target, savingEnabledAtPress };
         if (waiting?.section === missing) return;
         if (!waiting) {
           abandonResume();
@@ -1157,9 +1164,9 @@ export function useReading(
       }
       // Keep the existing seek behaviour, but an inert boundary Skip must not
       // save a cursor chosen before the option was enabled (#367).
-      pointAt(to, target);
+      pointAt(to, { target, savingEnabledAtPress });
     },
-    [pointAt, abandonResume, cancelVoiceChoice, sectionOf],
+    [pointAt, abandonResume, cancelVoiceChoice, sectionOf, settings.savePositionWhilePaused],
   );
 
   /**
@@ -1560,7 +1567,7 @@ export function useReading(
 
       adopt(next, reported);
       const pending = pendingSkipRef.current;
-      if (pending?.section === section.index) skip(pending.target);
+      if (pending?.section === section.index) skip(pending.target, pending.savingEnabledAtPress);
     },
     [adopt, walkForward, tryResume, seekTo, followRow, revealPendingPlace, stopWaitingIfArrived, skip, pdf],
   );
