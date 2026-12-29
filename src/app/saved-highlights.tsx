@@ -154,7 +154,13 @@ export function SavedHighlights({ document, pdf, lookup, bridge, contents, ancho
     } catch (error) { Alert.alert('Could not read highlights', String(error)); }
   }, [document, pdf, listOpen]);
   const publish = bridge.setSavedHighlights;
-  const writing = lookup.selection?.directNote ? lookup.selection.highlight?.id : lookup.writingNote?.id;
+  const edit = lookup.selection?.highlight;
+  const edited = edit && marks.find(mark => mark.id === edit.id);
+  // A chapter can join passages in the same update as the editor opens.
+  // Use the committed row, or the surviving selection if it absorbed that row.
+  const opened = lookup.writingNote;
+  const writingTarget = opened ? marks.find(mark => mark.id === opened.id) ?? edited : undefined;
+  const writing = lookup.selection?.directNote ? edit?.id : writingTarget?.id;
   // A later failed read or another group's failed transaction must never
   // leave the old Note editable after its row has absorbed other writing.
   const publishJoin = useCallback((group: HighlightGroup, joined: SavedHighlight) => {
@@ -206,8 +212,6 @@ export function SavedHighlights({ document, pdf, lookup, bridge, contents, ancho
   const crossesChapter = !!location && pdfPage === undefined && first !== rowAt(location.section, location.endBlock);
   const chapter = first === undefined ? `Section ${(location?.section ?? 0) + 1}` : contents.rows[first].label;
   const chapterKey = first === undefined ? `section-${location?.section}` : `chapter-${first}`;
-  const edit = lookup.selection?.highlight;
-  const edited = edit && marks.find((mark) => mark.id === edit.id);
   const selecting = lookup.selection?.selecting;
   const { highlightOnly, editHighlight } = lookup;
   const hasSelection = !!lookup.selection;
@@ -314,7 +318,7 @@ export function SavedHighlights({ document, pdf, lookup, bridge, contents, ancho
     {/* The callbacks read pendingWrite only when a press invokes them. */}
     {/* eslint-disable-next-line react-hooks/refs */}
     {renderLookup({
-      onHighlight: openHighlight,
+      onHighlight: openHighlight, writingTarget,
       noteTarget: location && !crossesChapter && !selecting && !settling && !edit?.expandingTo ? edited : undefined,
       onSaveNote: (id, text, createdAt) => change(() => saveHighlightNote(document, id, text, createdAt), publishEdit),
       highlightContent: <ScrollView contentContainerStyle={styles.highlightTab}>
