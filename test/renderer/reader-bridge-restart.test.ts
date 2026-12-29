@@ -356,6 +356,52 @@ describe('Browsing while the EPUB page opens (#956)', () => {
   });
 });
 
+describe('the visible chapter while the page opens (#1081)', () => {
+  const document = { type: DOCUMENT_MESSAGE, spine: 3, hrefs: ['s0.xhtml', 's1.xhtml', 's2.xhtml'] };
+  const requests = () => page.sent.filter(m => m.kind === 'contentsPlace').map(m => m.request);
+  const reply = (request: unknown, block: number) => bridge.readerProps.onWebViewMessage({
+    type: 'openreader:contents-place', request, place: { sectionIndex: 1, block },
+  });
+
+  it.each(['initial', 'replacement'])('samples once for the latest opening on the %s page', which => {
+    mount();
+    const install = () => bridge.readerProps.onWebViewMessage(document);
+    if (which === 'replacement') {
+      install();
+      bridge.restart();
+    }
+    const old = vi.fn(), current = vi.fn();
+    bridge.contentsPlace(old);
+    bridge.contentsPlace(current);
+    expect.soft(requests()).toEqual([]);
+    page.sent.length = 0;
+    install();
+    install();
+    expect(requests()).toHaveLength(1);
+    reply(requests()[0], 3);
+    reply(requests()[0], 4);
+    expect(old).not.toHaveBeenCalled();
+    expect(current).toHaveBeenCalledExactlyOnceWith({ sectionIndex: 1, block: 3 });
+    bridge.restart();
+    install();
+    expect(requests()).toHaveLength(1);
+  });
+
+  it('replaces an unanswered measurement and ignores the retired page’s reply', () => {
+    opened();
+    const current = vi.fn();
+    bridge.contentsPlace(current);
+    expect(requests()).toHaveLength(1);
+    bridge.restart();
+    reply(requests()[0], 0);
+    expect.soft(current).not.toHaveBeenCalled();
+    bridge.readerProps.onWebViewMessage(document);
+    expect(requests()).toHaveLength(2);
+    reply(requests()[1], 2);
+    expect(current).toHaveBeenCalledExactlyOnceWith({ sectionIndex: 1, block: 2 });
+  });
+});
+
 describe('missing text across a page restart (#845)', () => {
   const document = { type: DOCUMENT_MESSAGE, spine: 3, hrefs: ['s0.xhtml', 's1.xhtml', 's2.xhtml'] };
   const requests = () => page.sent.filter(m => m.kind === 'prepare').map(m => m.section);

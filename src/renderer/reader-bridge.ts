@@ -1061,8 +1061,9 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
   const pendingContents = useRef<((place: VisiblePlace | null) => void) | null>(null);
   const contentsPlace = useCallback((receive: (place: VisiblePlace | null) => void) => {
     pendingContents.current = receive;
-    send({ kind: 'contentsPlace', request: ++contentsRequest.current });
-  }, [send]);
+    const request = ++contentsRequest.current;
+    if (pdf || (pageReady.current && spine.current > 0)) send({ kind: 'contentsPlace', request });
+  }, [send, pdf]);
 
   const snapshot = useCallback(
     (why: string) => {
@@ -1074,6 +1075,7 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
   const restart = useCallback((): string | null => {
     firstTap.current = null;
     lookupGeneration.current++;
+    if (pendingContents.current) contentsRequest.current++;
     const measurement = pendingHighlight.current;
     pendingHighlight.current = null;
     measurement?.receive(null);
@@ -1149,6 +1151,7 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
         if (!pdf && markdownLinks.current.length) send({ kind: 'markdownLinks', hrefs: markdownLinks.current });
         if (doubleTap.current) send({ kind: 'doubleTap', on: true });
         const pending = pendingDestination.current;
+        const sample = !pdf && (!pageReady.current || spine.current === 0) && pendingContents.current;
         const start = !pageReady.current || pending?.kind === 'browse' ? pending : null;
         if (!pageReady.current) resumePreparation();
         pageReady.current = true;
@@ -1180,6 +1183,9 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
         if (followOnly.current.on || followOnly.current.linksAsText) send({ kind: 'followOnly', ...followOnly.current });
         // And a Tap Lock it missed (#325): a new page would otherwise act on taps.
         if (tapLock.current) send({ kind: 'tapLock', on: true });
+        // Contents can open while this page has no program to measure it.
+        // Sample once the header and Player insets are in place (#1081).
+        if (sample) send({ kind: 'contentsPlace', request: contentsRequest.current });
         latest.current.onDocument?.({ spine: message.spine, hrefs: message.hrefs, language: message.language });
         if (start && start === pendingDestination.current) {
           if (start.kind === 'browse') {
