@@ -55,9 +55,9 @@ function invalidateIndex(id: DocumentId) {
   // Bypass the old index until fresh lengths have been written.
   stale.add(id);
   try {
-    const file = new File(indexDirectory(), id + '.json');
-    if (file.exists) file.delete();
-  } catch { /* A refused cache deletion cannot undo an import. */ }
+    // A negative lookup can still leave an index for the next launch (#1113).
+    new File(indexDirectory(), id + '.json').delete();
+  } catch { /* Missing or inaccessible. This session bypasses the old index. */ }
 }
 
 async function loadIndex(id: DocumentId) {

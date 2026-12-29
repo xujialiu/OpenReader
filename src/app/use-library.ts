@@ -222,6 +222,7 @@ export function useLibrary(): Library {
        */
       const names = displayNames();
       const entries = loaded.entries.map(entry => names[entry.id] ? { ...entry, title: names[entry.id] } : entry);
+      const installed = new Set<DocumentId>();
       const migration = migrateDocumentIds({ ...loaded, entries }, id => readHighlights(id).length > 0, (renames, save) => {
         const winners = renames.filter(rename => !rename.superseded);
         folders.migrateDocuments(winners, () => {
@@ -239,7 +240,13 @@ export function useLibrary(): Library {
             throw error;
           }
         });
+        for (const { to } of winners) installed.add(to);
       });
+      // Migration can reuse a deleted entry's Id just like registration
+      // (#1119). Refresh only the destinations that actually committed.
+      if (installed.size) for (const entry of migration.entries) {
+        if (installed.has(entry.id)) refreshPublication(entry);
+      }
       entriesRef.current = [...migration.entries].sort(byNewestFirst);
       // Keep the write guard frozen until these entries are the ones a mutation will use.
       loadedRef.current = loaded;

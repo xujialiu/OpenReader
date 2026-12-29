@@ -9,7 +9,7 @@ import { zip, utf8 } from '../core/document/zip-fixture';
 
 import { DOCUMENT_ID_RULE, asDocumentId, createLocator, readingPositionAt, serializeLibrary, type LibraryEntry } from '../../src/core/document';
 import { createFolderStore } from '../../src/core/folders';
-import { documentFile, keepDocument, readLibrary } from '../../src/app/library';
+import { documentFile, keepDocument, migrateDocumentIds, readLibrary } from '../../src/app/library';
 import { currentChoice } from '../../src/app/markdown-choice';
 import { useDocumentCover } from '../../src/app/document-cover';
 import { useReadingPercentage } from '../../src/app/document-progress';
@@ -324,6 +324,67 @@ it.each(['complete', 'pending', 'write refused'])('keeps a verified repack witho
   });
   expectNoStaging();
 });
+
+it.each(['missing', 'truncated', 'misplaced', 'placement refused'])(
+  'restores a verified repack after relaunch with its previous archive %s (#1111)', async fault => {
+    const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
+    disk.identify.mockImplementation(identifyFile);
+    const incoming = new File(source);
+    disk.files.set('file:///documents/library.json', serializeLibrary([]));
+    const chapter = { name: 'EPUB/ch1.xhtml', data: utf8(sentence + fault) };
+    incoming.writeSync(zip([{ name: 'EPUB/', data: new Uint8Array() }, chapter]));
+    const { identity } = await identifyFile(incoming);
+    const first = await mount();
+    let folder!: string;
+    await act(async () => {
+      folder = first.library.folders.create('Books', null);
+      await first.library.add(incoming, { move: false, folder });
+      first.library.rename(identity.id, 'Saved title');
+      first.library.reached(identity.id, entry.position!);
+    });
+    const row = first.library.current(identity.id)!;
+    const mark = saveHighlight(row.id, {
+      section: 0, cfi: 'epubcfi(/6/2!/4/4,/1:0,/1:4)', text: 'Keep', block: 0, offset: 0, endBlock: 0,
+    }, 'Chapter', '1');
+    const saved = saveHighlightNote(row.id, mark, 'My Note', 12);
+    const kept = documentFile(row.id, 'epub');
+    kept.delete();
+    incoming.writeSync(zip([chapter]));
+    await act(async () => {
+      if (fault === 'placement refused') {
+        disk.failure = 'replace';
+        await expect(first.library.add(incoming, { move: false })).rejects.toThrow('Replacement refused');
+        disk.failure = null;
+      } else {
+        expect(await first.library.add(incoming, { move: false })).toEqual({ duplicate: true, entry: row });
+        if (fault === 'missing') kept.delete();
+        if (fault === 'truncated') kept.writeSync('short');
+        if (fault === 'misplaced') kept.writeSync(zip([{ ...chapter, data: utf8('Other.') }]));
+      }
+    });
+    disk.files.delete('file:///documents/library-id-rule');
+    const retry = await mount();
+    await act(async () => {
+      const result = await retry.library.add(incoming, { move: false });
+      expect(result).toEqual({ duplicate: true, entry: row });
+      expect(readHighlights(result!.entry.id)).toEqual([saved]);
+    });
+    expect(disk.files.get(kept.uri)).toBe(disk.files.get(source));
+    const [item] = first.library.positionsItems();
+    const remote = { ...item, stamp: { at: item.stamp.at + 1, device: 'tablet' }, locator: 'epubcfi(/6/2!/4/6)' };
+    const transport = createPositionsTransport({
+      enabled: () => true, client: async () => ({ download: async () => serializePositionsFile([remote]), upload: vi.fn() }),
+      local: retry.library.positionsItems, adopt: retry.library.adopt, now: () => 100, report: vi.fn(),
+    });
+    await act(async () => { expect(await transport.flush('open')).toMatchObject({ result: 'ok', adopted: [row.id] }); });
+    const reopened = await mount();
+    expect(reopened.library.folderSnapshot.tree.documents[row.id]).toBe(folder);
+    expect(reopened.library.current(row.id)?.title).toBe(row.title);
+    expect(reopened.library.positionsItems()).toEqual([remote]);
+    expect(reopened.library.entries).toHaveLength(1);
+    expect(disk.files.get('file:///documents/library-id-rule')).toBe(DOCUMENT_ID_RULE);
+    expectNoStaging();
+  });
 
 it.each(['saved', 'read refused'])('does not orphan a Note during migration of a misplaced archive, %s (#1066)', async mode => {
   const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
@@ -706,7 +767,7 @@ describe('files after import cancellation or refusal (#265, #309)', () => {
     disk.failLibrary = true;
     if (fault !== 'visible') disk.inaccessible = target.uri;
     const listing = vi.spyOn(File.prototype, 'parentDirectory', 'get');
-    if (fault === 'listing refused') listing.mockImplementationOnce(() => { throw new Error('Listing refused'); });
+    if (fault === 'listing refused') listing.mockImplementation(() => { throw new Error('Listing refused'); });
     try {
       await act(async () => {
         await expect(app.library.add(new File(source), { move: false })).rejects.toThrow(
@@ -753,32 +814,37 @@ it('keeps the registered Document without navigating when removal of the picker 
   expect(app.library.note).toContain('Cleanup refused');
 });
 
+function coveredBook(title: string, picture?: Uint8Array, repack = false, text = 'Text.') {
+  return zip([
+    ...(repack ? [{ name: 'META-INF/', data: new Uint8Array() }] : []),
+    { name: 'META-INF/container.xml', data: utf8('<container><rootfile full-path="book.opf"/></container>') },
+    { name: 'book.opf', data: utf8('<package><metadata><title>' + title + '</title></metadata><manifest>' +
+      (picture ? '<item href="p.jpg" properties="cover-image" media-type="image/jpeg"/>' : '') +
+      '<item id="a" href="a.xhtml"/></manifest><spine><itemref idref="a"/></spine></package>') },
+    ...(picture ? [{ name: 'p.jpg', data: picture }] : []),
+    { name: 'a.xhtml', data: utf8('<html><head/><body><p>' + text + '</p><p>Read.</p></body></html>') },
+  ]);
+}
+
 it.each(['truncated', 'misplaced', 'no previous Cover', 'no restored Cover', 'cleanup refused', 'refused',
-  'fresh import', 'fresh import without old Cover', 'same metadata'])(
-  'refreshes Cover and Reading Progress after EPUB repair, %s (#938, #1029, #1046)', async fault => {
+  'fresh import', 'fresh import without old Cover', 'same metadata', 'hidden Cover', 'fresh import with hidden Cover',
+  'hidden Cover and no restored Cover', 'hidden index'])(
+  'refreshes Cover and Reading Progress after EPUB repair, %s (#938, #1029, #1046, #1113)', async fault => {
     const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
     disk.identify.mockImplementation(identifyFile);
     const fresh = fault.startsWith('fresh import');
-    const archive = (picture?: Uint8Array, repack = false, text = 'Text.') => zip([
-      ...(repack ? [{ name: 'META-INF/', data: new Uint8Array() }] : []),
-      { name: 'META-INF/container.xml', data: utf8('<container><rootfile full-path="book.opf"/></container>') },
-      { name: 'book.opf', data: utf8('<package><metadata><title>' + fault + '</title></metadata><manifest>' +
-        (picture ? '<item href="p.jpg" properties="cover-image" media-type="image/jpeg"/>' : '') +
-        '<item id="a" href="a.xhtml"/></manifest><spine><itemref idref="a"/></spine></package>') },
-      ...(picture ? [{ name: 'p.jpg', data: picture }] : []),
-      { name: 'a.xhtml', data: utf8('<html><head/><body><p>' + text + '</p><p>Read.</p></body></html>') },
-    ]);
-    const restored = fault === 'no restored Cover' ? undefined : reportCover.bytes;
+    const restored = fault.endsWith('no restored Cover') ? undefined : reportCover.bytes;
     const initial = fault === 'no previous Cover' || fault === 'fresh import without old Cover' ? undefined : scanCover.bytes;
-    new File(source).writeSync(archive(restored));
+    new File(source).writeSync(coveredBook(fault, restored));
     const { identity } = await identifyFile(new File(source));
     const position = readingPositionAt(createLocator('epub', 'epubcfi(/6/2!/4/4)'), 'Read.', 0, 5, entry.stamp);
     const catalogue = serializeLibrary([{ ...entry, ...identity, position }]);
     disk.files.set('file:///documents/library.json', catalogue);
-    if (fault === 'misplaced') new File(source).writeSync(archive(restored, true));
+    if (fault === 'misplaced') new File(source).writeSync(coveredBook(fault, restored, true));
     const kept = documentFile(identity.id, 'epub');
     // Spaces keep the byte count equal but change the index's non-space length.
-    kept.writeSync(fault === 'truncated' ? 'TRUNCATED' : archive(initial, false, fault === 'same metadata' ? 'A    ' : 'Text.'));
+    const sameSize = fault === 'same metadata' || fault === 'hidden index';
+    kept.writeSync(fault === 'truncated' ? 'TRUNCATED' : coveredBook(fault, initial, false, sameSize ? 'A    ' : 'Text.'));
     let app!: Library;
     let result!: { cover?: string | null; percent: number | null };
     function Row({ book }: { book: LibraryEntry }) {
@@ -797,10 +863,13 @@ it.each(['truncated', 'misplaced', 'no previous Cover', 'no restored Cover', 'cl
       const picture = () => result.cover ? disk.files.get(result.cover) : result.cover;
       if (fault === 'truncated') expect(result).toEqual({ cover: null, percent: null });
       else expect(picture()).toBe(initial ? scanCover.stored : null);
-      if (fault === 'same metadata') {
+      if (sameSize) {
         expect(kept.size).toBe(new File(source).size);
         expect(result.percent).toBe(17);
       }
+      if (fault.includes('hidden Cover')) disk.inaccessible = result.cover!;
+      if (fault === 'hidden index') disk.inaccessible = [...disk.files.keys()].find(uri => uri.endsWith(identity.id + '.json'))!;
+      if (fault.includes('hidden')) expect(disk.files.has(disk.inaccessible)).toBe(true);
       if (fresh) await act(async () => app.remove(identity.id));
       if (fault === 'refused') disk.failure = 'replace';
       if (fault === 'cleanup refused') disk.refusedCleanup = result.cover!;
@@ -810,12 +879,69 @@ it.each(['truncated', 'misplaced', 'no previous Cover', 'no restored Cover', 'cl
         else expect((await adding)?.duplicate).toBe(!fresh);
         if (fresh) app.reached(identity.id, position);
       });
+      // Relaunch could happen before the next row measurement.
+      if (disk.inaccessible) expect(disk.files.has(disk.inaccessible)).toBe(false);
+      disk.inaccessible = '';
       await settle();
       expect(result.percent).toBe(50);
       expect(picture()).toBe(disk.failure ? scanCover.stored : restored ? reportCover.stored : null);
       if (!fresh) expect(disk.files.get('file:///documents/library.json')).toBe(catalogue);
     } finally { vi.useRealTimers(); }
   });
+
+it('shows the winning EPUB after migration to a deleted entry’s Id (#1119)', async () => {
+  const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
+  const incoming = new File(source);
+  incoming.writeSync(coveredBook('Migration', reportCover.bytes));
+  const { identity } = await identifyFile(incoming);
+  const kept = documentFile(identity.id, 'epub');
+  kept.writeSync(coveredBook('Migration', scanCover.bytes, false, 'A    '));
+  expect(kept.size).toBe(incoming.size);
+  const position = readingPositionAt(createLocator('epub', 'epubcfi(/6/2!/4/4)'), 'Read.', 0, 5, entry.stamp);
+  const legacy = { ...entry, id: newId, title: 'Original', position };
+  disk.files.set('file:///documents/library.json', serializeLibrary([{ ...entry, ...identity, position }, legacy]));
+  disk.files.delete('file:///documents/library-id-rule');
+  // The annotation keeps the misplaced entry at its current Id (#1066).
+  saveHighlight(identity.id, {
+    section: 0, cfi: 'epubcfi(/6/2!/4/4,/1:0,/1:4)', text: 'Read', block: 0, offset: 0, endBlock: 0,
+  }, 'Chapter', '1');
+  let cover: string | null | undefined;
+  let percent: number | null = null;
+  function Row({ book }: { book: LibraryEntry }) {
+    cover = useDocumentCover(book);
+    percent = useReadingPercentage(book.id, book.position);
+    return null;
+  }
+  async function inspect(book: LibraryEntry) {
+    let view!: ReactTestRenderer;
+    await act(async () => { view = create(createElement(Row, { book })); });
+    await act(async () => { await vi.runAllTimersAsync(); });
+    await act(async () => { view.unmount(); });
+    return { picture: cover && disk.files.get(cover), percent };
+  }
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    const first = await mount();
+    expect(await inspect(first.library.current(identity.id)!)).toEqual({ picture: scanCover.stored, percent: 17 });
+    await act(async () => {
+      const folder = first.library.folders.create('Books', null);
+      first.library.folders.place(legacy.id, folder);
+      first.library.remove(identity.id);
+    });
+    incoming.copySync(documentFile(legacy.id, 'epub'));
+    const before = new Map(disk.files);
+    disk.failLibrary = true;
+    expect((await mount()).library.current(legacy.id)).toEqual(legacy);
+    expect(disk.files).toEqual(before);
+    disk.failLibrary = false;
+    const retry = await mount();
+    const winner = retry.library.current(identity.id)!;
+    expect(winner).toEqual({ ...legacy, ...identity });
+    expect(retry.library.folderSnapshot.tree.documents[winner.id]).toBe(first.library.folderSnapshot.tree.documents[legacy.id]);
+    expect(disk.files.get(kept.uri)).toBe(disk.files.get(source));
+    expect(await inspect(winner)).toEqual({ picture: reportCover.stored, percent: 50 });
+  } finally { vi.useRealTimers(); }
+});
 
 it('publishes a repaired duplicate without writing or changing its saved position (#448)', async () => {
   disk.files.delete(documentFile(id, 'epub').uri);
@@ -994,6 +1120,71 @@ it.each(['existing', 'new'])('protects a hidden %s migration destination on cata
   expect(app.library.note).toContain('could not be updated');
   expect(disk.files).toEqual(before);
   expectNoStaging();
+});
+
+it.each(['retained file', 'Folder', 'display name', 'catalogue', 'later copy', 'backup'])(
+  'restores an occupied migration destination after refusal, %s (#1112)', async fault => {
+    const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
+    const rule = 'file:///documents/library-id-rule';
+    disk.files.delete(rule);
+    const legacy = documentFile(entry.id, 'epub');
+    const chapters = [{ name: 'book.xhtml', data: utf8(sentence) }];
+    legacy.writeSync(zip(chapters));
+    const { identity } = await identifyFile(legacy);
+    const target = documentFile(identity.id, 'epub');
+    target.writeSync(zip(chapters, { level: 6 }));
+    expect(disk.files.get(target.uri)).not.toBe(disk.files.get(legacy.uri));
+    const rows = [entry];
+    if (fault !== 'retained file') rows.push({ ...entry, ...identity, stamp: { at: 0, device: 'phone' }, position: null });
+    if (fault === 'later copy') {
+      rows.push({ ...entry, id: newId, title: 'Peer' });
+      const peer = documentFile(newId, 'epub');
+      peer.writeSync(zip([{ name: 'other.xhtml', data: utf8('Other') }]));
+      disk.refusedSource = peer.uri;
+    }
+    disk.folders = JSON.stringify({ version: 1, current: null, folders: [{ id: 'books', name: 'Books', parent: null }],
+      documents: { [entry.id]: 'books' } });
+    disk.files.set('file:///documents/display-names.json', JSON.stringify({ version: 1, names: { [identity.id]: 'Previous' } }));
+    disk.files.set('file:///documents/library.json', serializeLibrary(rows));
+    disk.failFolders = fault === 'Folder';
+    disk.failNames = fault === 'display name';
+    disk.failLibrary = fault === 'catalogue' || fault === 'retained file';
+    if (fault === 'backup') disk.refusedSource = target.uri;
+    const files = new Map(disk.files);
+    const folders = JSON.parse(disk.folders);
+    const first = await mount();
+    expect(first.library.note).toContain('could not be updated');
+    expect(disk.files).toEqual(files);
+    expect(JSON.parse(disk.folders)).toEqual(folders);
+    expectNoStaging();
+
+    disk.failFolders = disk.failNames = disk.failLibrary = false;
+    disk.refusedSource = '';
+    const retry = await mount();
+    expect(retry.library.current(identity.id)).toEqual({ ...entry, ...identity });
+    expect(retry.library.folderSnapshot.tree.documents[identity.id]).toBe('books');
+    expect(disk.files.get(target.uri)).toBe(files.get(legacy.uri));
+    expect(legacy.exists).toBe(false);
+    expect(disk.files.get(rule)).toBe(DOCUMENT_ID_RULE);
+    expectNoStaging();
+  });
+
+it('reports a failed migration rollback and keeps the only backup (#1112)', async () => {
+  const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
+  disk.files.delete('file:///documents/library-id-rule');
+  const legacy = documentFile(entry.id, 'epub');
+  legacy.writeSync(zip([{ name: 'book.xhtml', data: utf8(sentence) }]));
+  const { identity } = await identifyFile(legacy);
+  const target = documentFile(identity.id, 'epub');
+  target.writeSync('Earlier copy');
+  const result = migrateDocumentIds(readLibrary(), () => false, () => {
+    disk.failure = 'replace';
+    throw new Error('Catalogue refused');
+  });
+  expect(result.note).toMatch(/Catalogue refused.*backup was retained.*Replacement refused/);
+  expect(result.entries).toEqual([entry]);
+  expect(legacy.exists).toBe(true);
+  expect([...disk.files.values()]).toContain('Earlier copy');
 });
 
 it.each(['second EPUB', 'catalogue'])('a refused %s keeps every original readable across an import and a retry (#446)', async (fault) => {
