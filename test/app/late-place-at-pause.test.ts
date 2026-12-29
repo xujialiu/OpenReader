@@ -304,6 +304,31 @@ it.each(['pending', 'empty', 'same cursor'])('Play keeps the Sync adoption over 
   } finally { await m.down(); }
 });
 
+it.each(['pause', 'switch', 'continue'])('keeps a late adoption through the first ever cue then %s (#907)', async ending => {
+  const sync = folder();
+  sync.state.text = serializePositionsFile([]);
+  const m = await open(false, sync.deps);
+  try {
+    sync.desktopReads(2);
+    sync.state.slow = true;
+    await m.press('play');
+    await m.pass(WAIT_MS);
+    expect(world.engines[0].calls).toEqual(['load:0', 'play']);
+    sync.answer();
+    await m.settle();
+    const desktop = `${SENTENCES[2]} @${DESKTOP}`;
+    expect(m.holds()).toBe(desktop);
+    await m.hears(0);
+    expect.soft(m.holds()).toBe(desktop);
+    if (ending === 'continue') await m.hears(1);
+    if (ending === 'switch') await m.openOther();
+    else await m.press('pause');
+    const expected = ending === 'continue' ? `${SENTENCES[1]} @${PHONE}` : desktop;
+    if (ending === 'pause') expect(world.engines[0].calls).toContain('seek:2');
+    expect([m.holds(), sync.says()]).toEqual([expected, expected]);
+  } finally { await m.down(); }
+});
+
 describe('ending a Reading while a newer desktop place is kept (#249)', () => {
   it.each(['pause', 'switch', 'unmount'] as const)('settles the place before %s writes back', async (ending) => {
     const sync = folder();

@@ -807,8 +807,12 @@ export function useReading(
           const place = placeAt(cue.utterance);
           const late = lateRef.current;
           if (place && late) {
-            if (late.at === null) late.at = place;
-            else if (!samePlace(late.at, place, dialect)) lateRef.current = null;
+            if (late.at === null) {
+              // Sync beat the first Clip. This sentence establishes the
+              // baseline, but only advancing beyond it can replace Sync (#907).
+              late.at = place;
+              reachedRef.current = { place, toWrite: null };
+            } else if (!samePlace(late.at, place, dialect)) lateRef.current = null;
           }
           const reached = reachedRef.current;
           if (place && (!reached.place || !samePlace(reached.place, place, dialect))) {
