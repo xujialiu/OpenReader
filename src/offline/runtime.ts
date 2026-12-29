@@ -29,6 +29,8 @@ import {
   headersAreOffered,
   keepWarm,
   keyIsOffered,
+  keyIsRequired,
+  missingBeforeVoice,
   providerDepsFor,
   providerSettings,
   readiness,
@@ -469,6 +471,11 @@ async function savedClip(
     return null;
   }
 }
+
+function unreadableCredentials(): SynthesisError {
+  return new SynthesisError("auth", "Credentials could not be read. Unlock the device and continue.");
+}
+
 /**
  * What sending one sentence to `voice`'s Provider needs, read at the moment it
  * is needed: a network, the credentials, and everything `readiness` asks for.
@@ -489,11 +496,7 @@ async function sendable(voice: OfflineVoice, current: AppSettings) {
   const headers = headersAreOffered(provider)
     ? await readGatewayHeaders(provider)
     : null;
-  if (keyResult?.outcome === "refused" || headers?.outcome === "refused")
-    throw new SynthesisError(
-      "auth",
-      "Credentials could not be read. Unlock the device and continue.",
-    );
+  if (keyResult?.outcome === "refused" || headers?.outcome === "refused") throw unreadableCredentials();
   const configured = {
     ...current,
     savedCompatible: undefined,
@@ -1492,9 +1495,15 @@ export async function startDownload(
   const current = () => selection.chapters.length > 0 && permitted();
   pendingSelections.add(selection);
   try {
-    const found = keyIsOffered(provider) && (await readProviderKey(provider)).outcome === "found";
+    const key = keyIsOffered(provider) ? await readProviderKey(provider) : null;
     if (!current()) return false;
-    const recipient = providerRecipient(settings, provider, found);
+    // A refused lookup cannot establish that even an optional key is absent (#969).
+    if (key?.outcome === "refused") throw unreadableCredentials();
+    const required = keyIsRequired(provider) || (provider === "compatible" && settings.compatible.migratedOpenAI);
+    if (key?.outcome === "absent" && required) {
+      throw readinessRefusal(provider, missingBeforeVoice(settings, provider, false));
+    }
+    const recipient = providerRecipient(settings, provider, key?.outcome === "found");
     // The Trial and the Unlock first (#148, ADR 0075): no Consent is asked for a
     // download that could not be written.
     if (!(await purchases.askForSpeech())) return false;
