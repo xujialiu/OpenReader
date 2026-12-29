@@ -128,10 +128,36 @@ async function read(path, key) {
     const error = body?.errors?.[0];
     throw new Error(`App Store Connect answered ${response.status} to GET ${path.split('?')[0]}: ${error?.detail ?? error?.title ?? 'no detail'}`);
   }
-  if (!Array.isArray(body?.data) || body.data.some((resource) => !resource?.id)) {
+  if (!Array.isArray(body?.data) || body.data.some((/** @type {{ id?: string }} */ resource) => !resource?.id)) {
     throw new Error(`App Store Connect returned an invalid collection for GET ${path.split('?')[0]}.`);
   }
   return body;
+}
+
+/** Read every builds page before making a claim about the public group.
+ * @param {string} group
+ * @param {Parameters<typeof read>[1]} key
+ */
+async function readBuilds(group, key) {
+  let path = buildsPath(group);
+  const seen = new Set();
+  const data = [];
+  const included = [];
+  for (;;) {
+    if (seen.has(path)) throw new Error('App Store Connect repeated a builds page.');
+    seen.add(path);
+    const page = await read(path, key);
+    data.push(...page.data);
+    included.push(...(page.included ?? []));
+    const next = page.links?.next;
+    if (next == null) return testedBuild({ data, included });
+
+    const url = typeof next === 'string' && next.trim() && URL.canParse(next, API + path) ? new URL(next, API + path) : null;
+    if (url?.origin !== API || url.pathname !== '/v1/builds' || !url.search) {
+      throw new Error('App Store Connect returned an invalid builds page link.');
+    }
+    path = url.pathname + url.search;
+  }
 }
 
 async function main() {
@@ -143,7 +169,7 @@ async function main() {
   const key = { keyId, issuerId, privateKey };
   const group = (await read(GROUP_PATH, key)).data[0];
   // No group answers when the public link is off: then it installs nothing.
-  const build = group ? testedBuild(await read(buildsPath(group.id), key)) : null;
+  const build = group ? await readBuilds(group.id, key) : null;
   process.stdout.write(`${JSON.stringify(badge(build))}\n`);
 }
 

@@ -72,13 +72,16 @@ describe('a Reading speaks only through the gate', () => {
     pin(play, 'if (yes) startRef.current();', 'play()');
     pin(play, 'else restateNowPlaying();', 'play()');
     const nowPlaying = read('src/now-playing/index.ts');
-    const restate = between(nowPlaying, 'export function restateNowPlaying(): void {', 'export function lockScreenPosition(', 'restateNowPlaying()');
+    const restate = between(nowPlaying, 'export function restateNowPlaying(', 'function clearNowPlaying(', 'restateNowPlaying()');
     pin(restate, 'if (!shown || !last || last.playing) return;', 'restateNowPlaying()');
     pin(restate, 'lockScreen().show({ ...paused, playing: true, position: pushed });', 'restateNowPlaying()');
     pin(restate, 'if (shown && last === paused) lockScreen().show({ ...paused, position: pushed });', 'restateNowPlaying()');
     // `last` is what the show effect last wrote, playing state included, and is forgotten with the item.
     pin(nowPlaying, "last = { title, chapter, cover: cover ?? '', playing, rate };", 'src/now-playing/index.ts');
-    pin(nowPlaying, '      last = null;', 'src/now-playing/index.ts');
+    const clear = between(nowPlaying, 'function clearNowPlaying(', 'export function lockScreenPosition(', 'clearNowPlaying()');
+    // Put each statement on its own line so only the standalone reset matches.
+    const statements = code(clear).replace(/\s+/g, '').replace(/[{;]/g, '$&\n');
+    pin(statements, '\nlast=null;', 'clearNowPlaying()');
   });
 
   it('gives the Player, the Lock Screen and the headphones the gated play', () => {

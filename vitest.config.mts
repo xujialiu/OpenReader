@@ -1,5 +1,11 @@
 import { defineConfig } from 'vitest/config';
 
+// A previous build's selectors would override or conflict with the unlocked
+// host default below. Clear them before Vitest starts its workers (#1003).
+// An undefined test.env entry can reach process.env as the string 'undefined'.
+delete process.env.EXPO_PUBLIC_OPENREADER_VARIANT;
+delete process.env.EXPO_PUBLIC_OPENREADER_DEBUG_MODE;
+
 /**
  * Deliberately the same shape as the Zotero-TTS plugin's vitest.config.ts:
  * `environment: 'node'`, tests under `test/**`, and no `globals`, so every

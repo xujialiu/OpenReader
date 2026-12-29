@@ -4,7 +4,7 @@ import path from 'node:path';
 
 import { buildIdentity, type BuildVariant } from '../../src/build/build-variant';
 import { embeddedIdentity } from './bundle-version';
-import { isPurchaseSource } from './metro-resolution';
+import { isFreePurchaseSource, isPurchaseSource } from './metro-resolution';
 
 interface ArtifactEvidence {
   readonly plist: Record<string, unknown>;
@@ -14,12 +14,15 @@ interface ArtifactEvidence {
 }
 
 const STORE_STRINGS = ['OpenReaderStore', 'top.xujialiu.openreader.trial', 'top.xujialiu.openreader.unlock'];
+const PURCHASE_UI = ['purchase.json', 'purchase-debug.json', 'Restore Purchase', 'Start Free Trial'];
 
-/** Production bytecode and its source map must agree on one purchase policy. */
-export function inspectBundle(versionLine: string, variant: BuildVariant, bundle: Buffer, sources?: readonly string[], root = process.cwd()) {
+const LOCAL_OPF = 'book = ePub(file, { openAs: "opf" });';
+const LEGACY_READER = "if (type === 'epub' || type === 'opf' || type === 'binary')";
+
+function inspectJavaScript(versionLine: string, variant: BuildVariant, bundle: Buffer) {
   const identity = buildIdentity(versionLine, variant);
   const require = (condition: boolean, message: string) => { if (!condition) throw new Error(message); };
-  const { version, markers } = embeddedIdentity(bundle);
+  const { version, markers, matches } = embeddedIdentity(bundle, [...STORE_STRINGS, ...PURCHASE_UI], [LOCAL_OPF, LEGACY_READER]);
   require(version === versionLine, `Embedded APP_VERSION '${version}' differs from '${versionLine}'.`);
   for (const role of ['formal', 'free', 'debug'] as const) {
     const marker = `openreader-variant:${role}`;
@@ -29,20 +32,32 @@ export function inspectBundle(versionLine: string, variant: BuildVariant, bundle
     require(valid, `Embedded JavaScript identity is not exclusively ${variant}.`);
   }
   for (const token of STORE_STRINGS) {
-    require(bundle.includes(token) === identity.purchases, `Purchase JavaScript '${token}' must be ${identity.purchases ? 'present' : 'absent'} in ${variant}.`);
+    // Raw substrings can come from stale identifiers or comments. Keep
+    // checking raw bytes for exclusions, alongside decoded string literals.
+    const valid = identity.purchases ? matches.has(token) : !matches.has(token) && !bundle.includes(token);
+    require(valid, `Purchase JavaScript '${token}' must be ${identity.purchases ? 'present' : 'absent'} in ${variant}.`);
   }
   if (!identity.purchases) {
-    for (const token of ['purchase.json', 'purchase-debug.json', 'Restore Purchase', 'Start Free Trial']) {
-      require(!bundle.includes(token), `Purchase UI/cache '${token}' leaked into ${variant}.`);
+    for (const token of PURCHASE_UI) {
+      require(!matches.has(token) && !bundle.includes(token), `Purchase UI/cache '${token}' leaked into ${variant}.`);
     }
   }
+  return { version, matches, purchases: identity.purchases };
+}
+
+/** Production bytecode and its source map must agree on one purchase policy. */
+export function inspectBundle(versionLine: string, variant: BuildVariant, bundle: Buffer, sources?: readonly string[], root = process.cwd()) {
+  const { version, purchases } = inspectJavaScript(versionLine, variant, bundle);
+  const require = (condition: boolean, message: string) => { if (!condition) throw new Error(message); };
   const paidSources = (sources ?? []).filter(source => {
     const relative = source.startsWith(`${root}${path.sep}`) ? path.relative(root, source) : source.replace(/^\/+/, '');
-    return isPurchaseSource(relative.split(path.sep).join('/'));
+    const file = relative.split(path.sep).join('/');
+    require(!purchases || !isFreePurchaseSource(file), `Source map purchase graph includes a free implementation in formal: ${file}.`);
+    return isPurchaseSource(file);
   });
   if (sources !== undefined) {
     require(sources.length > 0, 'The source map contains no modules.');
-    require((paidSources.length > 0) === identity.purchases, 'Source map purchase graph does not match the build role.');
+    require((paidSources.length > 0) === purchases, 'Source map purchase graph does not match the build role.');
   }
   return { variant, embeddedVersion: version, bytes: bundle.length, sourceMapChecked: sources !== undefined, paidSources };
 }
@@ -63,13 +78,11 @@ export function inspectArtifact(versionLine: string, variant: BuildVariant, evid
   require(Array.isArray(plist.UIBackgroundModes) && plist.UIBackgroundModes.includes('audio'), 'Background audio mode is missing.');
   require(nativeBinaryCount > 0, 'No Mach-O binary was inspected.');
   require((nativeStoreModules.length > 0) === identity.purchases, `Native purchase module must be ${identity.purchases ? 'present' : 'absent'} in ${variant}.`);
-  const checked = inspectBundle(versionLine, variant, bundle);
-  // The WebView template is embedded as a string in Hermes bytecode (#399).
-  const localOpf = 'book = ePub(file, { openAs: "opf" });';
-  const legacyReader = "if (type === 'epub' || type === 'opf' || type === 'binary')";
-  require(bundle.includes(localOpf) && !bundle.includes(legacyReader),
+  const { version, matches } = inspectJavaScript(versionLine, variant, bundle);
+  // The reader is WebView text, which can be escaped or UTF-16 (#399, #1016).
+  require(matches.has(LOCAL_OPF) && !matches.has(LEGACY_READER) && !bundle.includes(LEGACY_READER),
     'The embedded local OPF reader is missing or stale. Refresh the patched reader dependency in the build checkout and rebuild the app.');
-  return { ...identity, nativeBinaryCount, nativeStoreModules: [...nativeStoreModules], embeddedVersion: checked.embeddedVersion };
+  return { ...identity, nativeBinaryCount, nativeStoreModules: [...nativeStoreModules], embeddedVersion: version };
 }
 
 /** Native code can live in the executable, a .debug.dylib or embedded frameworks. */

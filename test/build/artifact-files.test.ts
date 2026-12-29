@@ -55,6 +55,16 @@ it.each([
   expect(inspectBundle(APP_VERSION, 'free', bundle, allowed).paidSources).toEqual([]);
 });
 
+it.each(['/src/app/purchase-free.ts', 'src/app/purchase-setup-free.ts', path.join(root, 'src/app/purchase-ui-free.tsx')])(
+  'rejects a formal inventory containing %s even alongside paid modules (#998)', replacement => {
+    const bundle = Buffer.from(`"${APP_VERSION}"; "openreader-variant:formal"; "OpenReaderStore";
+      "top.xujialiu.openreader.trial"; "top.xujialiu.openreader.unlock";`);
+    const sources = ['/src/purchase/products.ts', '/src/app/purchase.ts', '/src/app/purchase-setup.ts', '/src/app/purchase-ui.tsx'];
+    expect(inspectBundle(APP_VERSION, 'formal', bundle, sources).paidSources).toEqual(sources);
+    expect(() => inspectBundle(APP_VERSION, 'formal', bundle, [...sources, replacement])).toThrow(/purchase graph/);
+  },
+);
+
 // Each CLI case starts two fresh Node processes with the TypeScript loader (#599).
 const cliOptions = { timeout: 15_000 };
 it.each(['flat', 'indexed'])('executes the bundle-check CLI with a %s map through a symlink and fails closed', cliOptions, (format) => {
@@ -92,9 +102,15 @@ it.skipIf(process.platform !== 'darwin')('executes the app verifier against a lo
     <key>UIBackgroundModes</key><array><string>audio</string></array>
   </dict></plist>`);
   writeFileSync(path.join(app, 'OpenReader'), macho());
-  writeFileSync(path.join(app, 'main.jsbundle'), `"${APP_VERSION}"; "openreader-variant:free";\nbook = ePub(file, { openAs: "opf" });`);
+  writeFileSync(path.join(app, 'main.jsbundle'), `"${APP_VERSION}"; "openreader-variant:free";\n'book = ePub(file, { openAs: "opf" });';`);
   const args = ['--require', 'tsx/cjs', 'scripts/verify-build.ts', '--app', app, '--variant', 'free'];
   expect(JSON.parse(execFileSync(process.execPath, args, { cwd: root, encoding: 'utf8' }))).toMatchObject({ variant: 'free', nativeBinaryCount: 1 });
+  // Non-ASCII text puts the WebView template in UTF-16 storage (#1016).
+  const template = '阅读 <script>book = ePub(file, { openAs: "opf" });</script>';
+  const compiled = compileFixture(`print("${APP_VERSION}", "openreader-variant:free", ${JSON.stringify(template)});`);
+  expect(compiled.includes('book = ePub(file')).toBe(false);
+  writeFileSync(path.join(app, 'main.jsbundle'), compiled);
+  expect(JSON.parse(execFileSync(process.execPath, args, { cwd: root, encoding: 'utf8' }))).toMatchObject({ variant: 'free' });
   writeFileSync(path.join(app, 'OpenReader.debug.dylib'), macho('OpenReaderStore'));
   const rejected = spawnSync(process.execPath, args, { cwd: root, encoding: 'utf8' });
   expect(rejected.status).not.toBe(0);
@@ -135,4 +151,13 @@ it('reads the complete Hermes version literal when one Beta starts with the name
   for (const stale of ['1.0.2 (13)-beta1', '1.0.2 (13)']) {
     expect(() => inspectBundle(stale, 'free', bundle)).toThrow(/APP_VERSION/);
   }
+});
+
+it('requires complete Hermes store and product identifiers in formal (#993)', () => {
+  const bundle = (unlock: string) => compileFixture(
+    `print("${APP_VERSION}", "openreader-variant:formal", "OpenReaderStore", "top.xujialiu.openreader.trial", "${unlock}");`,
+  );
+  const id = 'top.xujialiu.openreader.unlock';
+  expect(() => inspectBundle(APP_VERSION, 'formal', bundle(id + '-old'))).toThrow(/Purchase JavaScript/);
+  expect(inspectBundle(APP_VERSION, 'formal', bundle(id)).variant).toBe('formal');
 });

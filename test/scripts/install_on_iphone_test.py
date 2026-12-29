@@ -1,4 +1,4 @@
-"""Host-only installer fixtures. Only the Debug Note reader runs as a subprocess."""
+"""Host-only installer fixtures. Only the Debug Note reader and read-only patch checks run as subprocesses."""
 from contextlib import redirect_stdout
 from io import StringIO
 import json
@@ -31,6 +31,8 @@ class InstallTests(unittest.TestCase):
         self.copied = self.remote.copy()
         self.during_copy = {}
         self.output = StringIO()
+        self.commands = []
+        self.repair = False
 
     def device(self, args):
         name = args[args.index('--json-output') + 1].stem
@@ -52,6 +54,12 @@ class InstallTests(unittest.TestCase):
         return {}
 
     def fake_run(self, args, **kwargs):
+        self.commands.append(args[:2])
+        if args[:2] == ('git', 'apply'):
+            self.assertIn('--check', args)
+            return subprocess.run(args, **kwargs)
+        if args[:2] == ('npm', 'ci') and self.repair:
+            self.dependency.write_text('current\n')
         if args[1] == ROOT / 'test/manual-test/kit/debug-notes.py':
             self.assertEqual(args[2], self.root / 'debug-log')
             return subprocess.run(args, **kwargs)
@@ -69,9 +77,45 @@ class InstallTests(unittest.TestCase):
 
     def attempt(self):
         identity = {'version': '1.0.0', 'buildNumber': '3', 'shownVersion': '1.0.0 (3)-debug'}
-        commands = Mock(run=self.fake_run, check_output=Mock(side_effect=['Apple Development: fixture', b'', json.dumps(identity)]))
+        commands = Mock(run=self.fake_run, STDOUT=subprocess.STDOUT,
+                        check_output=Mock(side_effect=['Apple Development: fixture', b'', json.dumps(identity)]))
         with patch.dict(INSTALL.__globals__, ROOT=self.root, subprocess=commands, os=Mock(environ={}, fsencode=os.fsencode)), redirect_stdout(self.output):
             INSTALL(self.root)
+
+    def dependency_patch(self, installed):
+        self.dependency = self.root / 'node_modules/fixture/source.swift'
+        self.dependency.parent.mkdir(parents=True)
+        self.dependency.write_text(installed + '\n')
+        patches = self.root / 'patches'
+        patches.mkdir()
+        (patches / 'fixture+1.0.0.patch').write_text(
+            'diff --git a/node_modules/fixture/source.swift b/node_modules/fixture/source.swift\n'
+            '--- a/node_modules/fixture/source.swift\n+++ b/node_modules/fixture/source.swift\n'
+            '@@ -1 +1 @@\n-previous\n+current\n')
+
+    def test_stale_dependency_is_repaired_before_prebuild(self):
+        self.dependency_patch('previous')
+        self.repair = True
+        self.attempt()
+        self.assertEqual(self.dependency.read_text(), 'current\n')
+        self.assertEqual(self.commands.count(('npm', 'ci')), 1)
+        self.assertLess(self.commands.index(('npm', 'ci')), self.commands.index(('pod', 'install')))
+        self.assertIn('install', self.calls)
+
+    def test_failed_patch_repair_stops_before_prebuild(self):
+        self.dependency_patch('previous')
+        with self.assertRaisesRegex(RuntimeError, 'git'):
+            self.attempt()
+        self.assertIn(('npm', 'ci'), self.commands)
+        self.assertNotIn(('pod', 'install'), self.commands)
+        self.assertNotIn(('xcodebuild', '-workspace'), self.commands)
+        self.assertNotIn('install', self.calls)
+
+    def test_current_patch_keeps_incremental_dependencies(self):
+        self.dependency_patch('current')
+        self.attempt()
+        self.assertNotIn(('npm', 'ci'), self.commands)
+        self.assertIn('install', self.calls)
 
     def expect_refusal(self):
         with self.assertRaisesRegex(RuntimeError, 'Debug Log'):
