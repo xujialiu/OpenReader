@@ -102,9 +102,15 @@ it.skipIf(process.platform !== 'darwin')('executes the app verifier against a lo
     <key>UIBackgroundModes</key><array><string>audio</string></array>
   </dict></plist>`);
   writeFileSync(path.join(app, 'OpenReader'), macho());
-  writeFileSync(path.join(app, 'main.jsbundle'), `"${APP_VERSION}"; "openreader-variant:free";\nbook = ePub(file, { openAs: "opf" });`);
+  writeFileSync(path.join(app, 'main.jsbundle'), `"${APP_VERSION}"; "openreader-variant:free";\n'book = ePub(file, { openAs: "opf" });';`);
   const args = ['--require', 'tsx/cjs', 'scripts/verify-build.ts', '--app', app, '--variant', 'free'];
   expect(JSON.parse(execFileSync(process.execPath, args, { cwd: root, encoding: 'utf8' }))).toMatchObject({ variant: 'free', nativeBinaryCount: 1 });
+  // Non-ASCII text puts the WebView template in UTF-16 storage (#1016).
+  const template = '阅读 <script>book = ePub(file, { openAs: "opf" });</script>';
+  const compiled = compileFixture(`print("${APP_VERSION}", "openreader-variant:free", ${JSON.stringify(template)});`);
+  expect(compiled.includes('book = ePub(file')).toBe(false);
+  writeFileSync(path.join(app, 'main.jsbundle'), compiled);
+  expect(JSON.parse(execFileSync(process.execPath, args, { cwd: root, encoding: 'utf8' }))).toMatchObject({ variant: 'free' });
   writeFileSync(path.join(app, 'OpenReader.debug.dylib'), macho('OpenReaderStore'));
   const rejected = spawnSync(process.execPath, args, { cwd: root, encoding: 'utf8' });
   expect(rejected.status).not.toBe(0);

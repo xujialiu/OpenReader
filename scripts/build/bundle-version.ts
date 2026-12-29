@@ -41,27 +41,35 @@ function scanHermes(bundle: Buffer, literal: (value: string) => void): void {
 }
 
 /** Plain Metro JavaScript and compiled Hermes both have string literal boundaries. */
-function scanJavascript(bundle: Buffer, literal: (value: string) => void): void {
+function scanJavascript(bundle: Buffer, literal: (value: string) => void, fragment: (value: string) => void): void {
   const source = ts.createSourceFile('main.jsbundle', bundle.toString('utf8'), ts.ScriptTarget.Latest, false, ts.ScriptKind.JS);
   const visit = (node: ts.Node): void => {
     if (ts.isStringLiteralLike(node)) literal(node.text);
+    // A template segment can hold reader code, but cannot establish a
+    // complete Version, role or product literal on its own.
+    else if (ts.isTemplateLiteralToken(node)) fragment(node.text);
     else ts.forEachChild(node, visit);
   };
   visit(source);
 }
 
-export function embeddedIdentity(bundle: Buffer, tokens: readonly string[]) {
+export function embeddedIdentity(bundle: Buffer, tokens: readonly string[], fragments: readonly string[]) {
   const hermes = bundle.subarray(0, HERMES_MAGIC.length).equals(HERMES_MAGIC);
   const versions = new Set<string>();
   const markers = new Set<string>();
   const requested = new Set(tokens);
   const matches = new Set<string>();
-  const scan = hermes ? scanHermes : scanJavascript;
-  scan(bundle, value => {
+  const fragment = (value: string) => {
+    for (const text of fragments) if (value.includes(text)) matches.add(text);
+  };
+  const literal = (value: string) => {
+    fragment(value);
     if (requested.has(value)) matches.add(value);
     if (APP_VERSION_PATTERN.test(value)) versions.add(value);
     if (value.startsWith('openreader-variant:')) markers.add(value);
-  });
+  };
+  if (hermes) scanHermes(bundle, literal);
+  else scanJavascript(bundle, literal, fragment);
   if (versions.size !== 1) throw new Error('The bundle must contain exactly one distinct APP_VERSION literal.');
   return { version: [...versions][0], markers, matches };
 }

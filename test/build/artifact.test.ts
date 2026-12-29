@@ -7,7 +7,7 @@ const source = '1.0.2 (13)-beta13';
 const localOpf = 'book = ePub(file, { openAs: "opf" });';
 const legacyReader = "if (type === 'epub' || type === 'opf' || type === 'binary')";
 const store = ['OpenReaderStore', 'top.xujialiu.openreader.trial', 'top.xujialiu.openreader.unlock'];
-function evidence(variant: BuildVariant, readerTemplate = localOpf) {
+function evidence(variant: BuildVariant, readerTemplate = '`' + localOpf + '`;') {
   const identity = buildIdentity(source, variant);
   return {
     plist: { CFBundleIdentifier: 'top.xujialiu.openreader', CFBundleShortVersionString: identity.version,
@@ -24,7 +24,28 @@ describe('artifact identity and purchase footprint (#324)', () => {
   it.each([
     ['missing', ''], ['stale', legacyReader], ['mixed', localOpf + '\n' + legacyReader],
   ])('rejects a %s local OPF reader in the final artifact', (_name, template) => {
-    expect(() => inspectArtifact(source, 'debug', evidence('debug', template))).toThrow(/local OPF/);
+    expect(() => inspectArtifact(source, 'debug', evidence('debug', '`' + template + '`;'))).toThrow(/local OPF/);
+  });
+
+  it('accepts an escaped OPF template and an interpolated template (#1016)', () => {
+    for (const template of [JSON.stringify('<script>' + localOpf + '</script>'), '`' + localOpf + '${extra}`']) {
+      expect(inspectArtifact(source, 'debug', evidence('debug', template)).variant).toBe('debug');
+    }
+  });
+
+  it('does not credit a JavaScript comment as the local OPF reader (#1016)', () => {
+    expect(() => inspectArtifact(source, 'debug', evidence('debug', '// ' + localOpf))).toThrow(/local OPF/);
+  });
+
+  it('rejects an escaped legacy reader alongside the current reader (#1016)', () => {
+    const mixed = '`' + localOpf + '`; ' + JSON.stringify(legacyReader).replaceAll("'", '\\x27');
+    expect(() => inspectArtifact(source, 'debug', evidence('debug', mixed))).toThrow(/local OPF/);
+  });
+
+  it('does not credit the static portion of an interpolated role as a whole literal (#1016)', () => {
+    const free = evidence('free');
+    const bundle = Buffer.from(free.bundle.toString().replace('"openreader-variant:free"', '`openreader-variant:free${suffix}`'));
+    expect(() => inspectArtifact(source, 'free', { ...free, bundle })).toThrow(/JavaScript identity/);
   });
 
   it.each(['formal', 'free', 'debug'] as const)('checks native and embedded evidence for %s', (variant) => {
