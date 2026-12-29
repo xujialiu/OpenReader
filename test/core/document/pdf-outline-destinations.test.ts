@@ -149,6 +149,39 @@ describe('A full PDF heading and an inline prefix on one page', () => {
   const page = pageOf(['Field survey. The morning was calm.', 'More examples.', 'Field survey', 'Birds arrived.']);
   page.lines[2].height = 17;
 
+  it.each(['  Field survey', '  Field survey. The tide rose.'])(
+    'targets the first printed letter of “%s” before and after SDT is ready (#1043)', title => {
+      const data = pageOf(['Opening prose.', title, 'Later prose.']);
+      const layout = sdtTargets(data, ['Field survey'], title.includes('.') ? [] : [1]);
+      const reader = new PdfReader(), jumps: unknown[] = [];
+      const view = { command: async (json: string) => {
+        const command = JSON.parse(json);
+        if (command.kind === 'go') jumps.push(command);
+      } };
+      const attach = (ready: boolean) => reader.attach(view, ready ? layout : {
+        ...layout, blocks: [], pages: [], runs: [], anchors: new Map(),
+      }, 0, () => {}, () => {}, () => {}, () => {}, true, 0, !ready);
+      const choose = () => {
+        reader.send({ kind: 'browse' });
+        reader.goToLocation('document.pdf#h0');
+      };
+      attach(false);
+      choose();
+      attach(true);
+      choose();
+      const start = data.text.indexOf('Field');
+      const fallback = { kind: 'go', page: 0, ranges: [] };
+      const heading = { ...fallback, ranges: [{ page: 0, start, end: start + 1 }] };
+      expect(jumps).toEqual([fallback, heading, heading]);
+      // The first actual letter is uncertain. A later word cannot replace it.
+      layout.runs[1][0].offset++;
+      layout.runs[1][0].start++;
+      choose();
+      expect(jumps.at(-1)).toEqual(fallback);
+      reader.detach();
+    },
+  );
+
   it('assigns each SDT inline heading to its own Download chapter (#630)', () => {
     const data = pageOf(['Intro.', 'Field survey. The tide rose.', 'Results: We found shells.']);
     const layout = sdtTargets(data, ['Field survey', 'Results'], []);

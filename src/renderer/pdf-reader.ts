@@ -501,7 +501,11 @@ export class PdfReader {
     this.pendingBrowse = this.sourceOnly && outline ? target : undefined;
     const anchor = this.layout.anchors.get(fragment);
     if (outline && anchor !== undefined) {
-      const line = this.layout.silentHeadings?.get(fragment) ?? pdfRanges(this.layout, anchor, 0, 1)[0];
+      // SDT can keep leading whitespace without any corresponding PDFKit
+      // range. Require a verified opening character after that padding.
+      const first = /\S/u.exec(this.layout.blocks[anchor]?.text ?? '');
+      const line = this.layout.silentHeadings?.get(fragment) ??
+        (first && pdfRanges(this.layout, anchor, first.index, first.index + first[0].length)[0]);
       if (line?.page === page) ranges.push(line);
     }
     if (pending && !ranges.length) return;
