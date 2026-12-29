@@ -262,7 +262,7 @@ index 86d814d..40c38c3 100644
    const goPrevious = (0, _react.useCallback)(options => {
      webViewInjectFunctions.injectJavaScript(book, `
 diff --git a/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js b/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js
-index 89aee23..de46030 100644
+index 89aee236..d0fcf1f0 100644
 --- a/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js
 +++ b/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js
 @@ -507,20 +507,12 @@ var _default = exports.default = `
@@ -350,7 +350,7 @@ index 89aee23..de46030 100644
                  "max-height": i + "px!important",
                  "page-break-inside": "avoid",
                  "break-inside": "avoid",
-@@ -5233,7 +5232,28 @@
+@@ -5233,7 +5232,28 @@ var _default = exports.default = `
          handleLinks(t) {
            t &&
              t.on(l.c.CONTENTS.LINK_CLICKED, (t) => {
@@ -358,12 +358,12 @@ index 89aee23..de46030 100644
 +              // A link's URL hash is escaped. Contents.locationOf expects the ID itself (#963).
 +              const hash = t.indexOf("#");
 +              const path = hash < 0 ? t : t.slice(0, hash);
-+              let e = this.book.path.relative(path);
++              let e = this.book.path.relative(this.book.publicationPath(path));
 +              // The URL resolved dot segments and may spell escapes differently from the manifest (#968).
 +              if (this.book.spine.get(e)?.href !== e) {
 +                const key = value => {
 +                  try {
-+                    return new URL(this.book.path.resolve(value), window.location.href).pathname.split("/")
++                    return new URL(this.book.path.resolve(this.book.publicationPath(value)), window.location.href).pathname.split("/")
 +                      .map(part => encodeURIComponent(decodeURIComponent(part))).join("/");
 +                  } catch { return null; }
 +                };
@@ -461,7 +461,7 @@ index 89aee23..de46030 100644
            );
          }
          findCoverPath(t) {
-@@ -9906,8 +9942,17 @@ var _default = exports.default = `
+@@ -9906,15 +9942,24 @@ var _default = exports.default = `
              (this.metadata = void 0);
          }
        };
@@ -480,7 +480,15 @@ index 89aee23..de46030 100644
              (this.toc = []),
                (this.tocByHref = {}),
                (this.tocById = {}),
-@@ -9972,9 +10017,27 @@ var _default = exports.default = `
+               (this.landmarks = []),
+               (this.landmarksByType = {}),
+               (this.length = 0),
+-              e && (this.tocPath = new a.a(e)),
++              e && (this.tocPath = this.navigationPath(e)),
+               t && this.parse(t);
+           }
+           parse(t) {
+@@ -9972,9 +10017,32 @@ var _default = exports.default = `
              var e = Object(s.querySelectorByType)(t, "nav", "toc"),
                i = [];
              if (!e) return i;
@@ -490,6 +498,11 @@ index 89aee23..de46030 100644
            }
 +          // Keep the path package-relative so Contents can match dot segments and
 +          // escaped components without guessing where the archive starts (#842).
++          navigationPath(path) {
++            // Path.directory adds a slash even for a sibling. Preserve the
++            // distinction between a sibling and a real archive-root link (#1078).
++            return { path, directory: path.slice(0, path.lastIndexOf("/") + 1) };
++          }
 +          navigationBase(doc) {
 +            const head = Object(s.qs)(doc, "head");
 +            const base = head && Array.from(Object(s.qsa)(head, "base")).find(el => el.hasAttribute("href"));
@@ -500,7 +513,7 @@ index 89aee23..de46030 100644
 +              const last = decodeURIComponent(path).split("/").pop();
 +              const directory = last === "." || last === "..";
 +              const resolved = path.startsWith("/") ? path : this.tocPath.directory + path;
-+              return new a.a(directory ? resolved + "/" : resolved);
++              return this.navigationPath(directory ? resolved + "/" : resolved);
 +            } catch {
 +              return null;
 +            }
@@ -508,7 +521,7 @@ index 89aee23..de46030 100644
            parseNavList(t, e) {
              const i = [];
              if (!t) return i;
-@@ -9985,16 +10048,34 @@ var _default = exports.default = `
+@@ -9985,16 +10053,34 @@ var _default = exports.default = `
              }
              return i;
            }
@@ -546,7 +559,7 @@ index 89aee23..de46030 100644
                h = [],
                l = Object(s.filterChildren)(t, "ol", !0);
              return (
-@@ -10028,22 +10109,27 @@ var _default = exports.default = `
+@@ -10028,22 +10114,26 @@ var _default = exports.default = `
              };
            }
            parseNcx(t) {
@@ -567,9 +580,8 @@ index 89aee23..de46030 100644
 +            for (const point of Object(s.qsa)(t, "navPoint")) {
 +              const item = this.ncxItem(point);
 +              // NCX links are relative to the NCX document, even if the package is elsewhere (#407).
-+              if (this.tocPath && item.href && !/^(?:[a-z][a-z0-9+.-]*:|[/?#])/i.test(item.href)) {
-+                const dir = this.tocPath.directory;
-+                item.href = this.packageHref(dir === "/" ? item.href : dir + item.href);
++              if (this.tocPath && item.href && !/^(?:[a-z][a-z0-9+.-]*:|[?#])/i.test(item.href) && !item.href.startsWith("//")) {
++                item.href = this.packageHref(item.href.startsWith("/") ? item.href : this.tocPath.directory + item.href);
 +              }
 +              const parent = entries.get(point.parentNode);
 +              if (parent) parent.subitems.push(item);
@@ -586,7 +598,7 @@ index 89aee23..de46030 100644
                r = Object(s.qs)(t, "navLabel"),
                o = r.textContent ? r.textContent : "",
                a = t.parentNode;
-@@ -10962,6 +11048,8 @@ var _default = exports.default = `
+@@ -10962,6 +11052,8 @@ var _default = exports.default = `
              t &&
                this.open(t, this.settings.openAs).catch((e) => {
                  var i = new Error("Cannot load book at " + t);
@@ -595,7 +607,34 @@ index 89aee23..de46030 100644
                  this.emit(m.c.BOOK.OPEN_FAILED, i);
                });
          }
-@@ -11136,6 +11224,45 @@ var _default = exports.default = `
+@@ -11048,7 +11140,7 @@ var _default = exports.default = `
+             var i = t;
+             return t.indexOf("://") > -1
+               ? t
+-              : (this.path && (i = this.path.resolve(t)),
++              : (this.path && (i = this.path.resolve(this.publicationPath(t))),
+                 0 != e && this.url && (i = this.url.resolve(i)),
+                 i);
+           }
+@@ -11078,7 +11170,17 @@ var _default = exports.default = `
+                         : void 0
+                   : W);
+         }
++        // OpenReader (#1078): each local Reader page is a sibling of
++        // publication/. A leading slash in the EPUB starts inside that directory.
++        publicationPath(path) {
++          return this.publicationRoot && path.startsWith("/") && !path.startsWith("//") && !path.startsWith(this.publicationRoot)
++            ? this.publicationRoot + path.slice(1) : path;
++        }
+         unpack(t) {
++          if (!this.archived && this.url.protocol === "file:") {
++            const root = new URL("../publication/", window.location.href).pathname;
++            if (this.path.directory.startsWith(root)) this.publicationRoot = root;
++          }
+           (this.package = t),
+             "" === this.packaging.metadata.layout
+               ? this.load(
+@@ -11136,6 +11238,50 @@ var _default = exports.default = `
                    this.opening.resolve(this);
                  });
          }
@@ -605,13 +644,15 @@ index 89aee23..de46030 100644
 +        navigationResolver() {
 +          const parent = /(?:^|[/])(?:[.]|%2e){2}[/]/i;
 +          const spine = this.spine.spineItems;
-+          const checkAll = spine.some(item => item.href && parent.test(item.href));
-+          const directory = this.path.directory.split("/").filter(Boolean);
++          const needsResolution = href => href.startsWith("/") || parent.test(href);
++          const checkAll = spine.some(item => item.href && needsResolution(item.href));
++          const directory = this.path.directory.slice((this.publicationRoot || "").length).split("/").filter(Boolean);
 +          const key = path => {
 +            if (!path || /%2f|[?#]|(?:^|[/])(?:[.]|%2e){0,2}$/i.test(path)) return null;
 +            try {
-+              const parts = directory.map(decodeURIComponent);
-+              for (const part of path.split("/")) {
++              const rooted = path.startsWith("/");
++              const parts = rooted ? [] : directory.map(decodeURIComponent);
++              for (const part of (rooted ? path.slice(1) : path).split("/")) {
 +                const name = decodeURIComponent(part);
 +                if (name === "..") {
 +                  if (!parts.length) return null;
@@ -623,10 +664,13 @@ index 89aee23..de46030 100644
 +          };
 +          let byPath;
 +          return href => {
-+            if (!checkAll && !parent.test(href)) return href;
++            if (!checkAll && !needsResolution(href)) return href;
 +            const path = href.split("#", 1)[0];
-+            const target = key(path.startsWith("/") ? path.slice(1) : path);
-+            if (!target) return href;
++            const target = key(path);
++            // Contents accepts a synthetic leading slash (#125). Never let
++            // an unmatched root link fall through to a package namesake.
++            const unmatched = href.startsWith("/") ? href.slice(path.length) : href;
++            if (!target) return unmatched;
 +            if (!byPath) {
 +              byPath = new Map();
 +              for (const item of spine) {
@@ -635,13 +679,13 @@ index 89aee23..de46030 100644
 +              }
 +            }
 +            const match = byPath.get(target);
-+            return match ? match + href.slice(path.length) : href;
++            return match ? match + href.slice(path.length) : unmatched;
 +          };
 +        }
          loadNavigation(t) {
            let e = t.navPath || t.ncxPath,
              i = t.toc;
-@@ -11148,7 +11275,7 @@ var _default = exports.default = `
+@@ -11148,7 +11294,7 @@ var _default = exports.default = `
              : e
                ? this.load(e, "xml").then(
                    (t) => (
@@ -1073,7 +1117,7 @@ index 1d2825a..735a0b2 100644
    const goPrevious = useCallback(options => {
      webViewInjectFunctions.injectJavaScript(book, `
 diff --git a/node_modules/@epubjs-react-native/core/lib/module/epubjs.js b/node_modules/@epubjs-react-native/core/lib/module/epubjs.js
-index f6b746d..199d71b 100644
+index f6b746dc..b69e13ca 100644
 --- a/node_modules/@epubjs-react-native/core/lib/module/epubjs.js
 +++ b/node_modules/@epubjs-react-native/core/lib/module/epubjs.js
 @@ -501,20 +501,12 @@ export default `
@@ -1161,7 +1205,7 @@ index f6b746d..199d71b 100644
                  "max-height": i + "px!important",
                  "page-break-inside": "avoid",
                  "break-inside": "avoid",
-@@ -5227,7 +5226,28 @@
+@@ -5227,7 +5226,28 @@ export default `
          handleLinks(t) {
            t &&
              t.on(l.c.CONTENTS.LINK_CLICKED, (t) => {
@@ -1169,12 +1213,12 @@ index f6b746d..199d71b 100644
 +              // A link's URL hash is escaped. Contents.locationOf expects the ID itself (#963).
 +              const hash = t.indexOf("#");
 +              const path = hash < 0 ? t : t.slice(0, hash);
-+              let e = this.book.path.relative(path);
++              let e = this.book.path.relative(this.book.publicationPath(path));
 +              // The URL resolved dot segments and may spell escapes differently from the manifest (#968).
 +              if (this.book.spine.get(e)?.href !== e) {
 +                const key = value => {
 +                  try {
-+                    return new URL(this.book.path.resolve(value), window.location.href).pathname.split("/")
++                    return new URL(this.book.path.resolve(this.book.publicationPath(value)), window.location.href).pathname.split("/")
 +                      .map(part => encodeURIComponent(decodeURIComponent(part))).join("/");
 +                  } catch { return null; }
 +                };
@@ -1272,7 +1316,7 @@ index f6b746d..199d71b 100644
            );
          }
          findCoverPath(t) {
-@@ -9900,8 +9936,17 @@ export default `
+@@ -9900,15 +9936,24 @@ export default `
              (this.metadata = void 0);
          }
        };
@@ -1291,7 +1335,15 @@ index f6b746d..199d71b 100644
              (this.toc = []),
                (this.tocByHref = {}),
                (this.tocById = {}),
-@@ -9966,9 +10011,27 @@ export default `
+               (this.landmarks = []),
+               (this.landmarksByType = {}),
+               (this.length = 0),
+-              e && (this.tocPath = new a.a(e)),
++              e && (this.tocPath = this.navigationPath(e)),
+               t && this.parse(t);
+           }
+           parse(t) {
+@@ -9966,9 +10011,32 @@ export default `
              var e = Object(s.querySelectorByType)(t, "nav", "toc"),
                i = [];
              if (!e) return i;
@@ -1301,6 +1353,11 @@ index f6b746d..199d71b 100644
            }
 +          // Keep the path package-relative so Contents can match dot segments and
 +          // escaped components without guessing where the archive starts (#842).
++          navigationPath(path) {
++            // Path.directory adds a slash even for a sibling. Preserve the
++            // distinction between a sibling and a real archive-root link (#1078).
++            return { path, directory: path.slice(0, path.lastIndexOf("/") + 1) };
++          }
 +          navigationBase(doc) {
 +            const head = Object(s.qs)(doc, "head");
 +            const base = head && Array.from(Object(s.qsa)(head, "base")).find(el => el.hasAttribute("href"));
@@ -1311,7 +1368,7 @@ index f6b746d..199d71b 100644
 +              const last = decodeURIComponent(path).split("/").pop();
 +              const directory = last === "." || last === "..";
 +              const resolved = path.startsWith("/") ? path : this.tocPath.directory + path;
-+              return new a.a(directory ? resolved + "/" : resolved);
++              return this.navigationPath(directory ? resolved + "/" : resolved);
 +            } catch {
 +              return null;
 +            }
@@ -1319,7 +1376,7 @@ index f6b746d..199d71b 100644
            parseNavList(t, e) {
              const i = [];
              if (!t) return i;
-@@ -9979,16 +10042,34 @@ export default `
+@@ -9979,16 +10047,34 @@ export default `
              }
              return i;
            }
@@ -1357,7 +1414,7 @@ index f6b746d..199d71b 100644
                h = [],
                l = Object(s.filterChildren)(t, "ol", !0);
              return (
-@@ -10022,22 +10103,27 @@ export default `
+@@ -10022,22 +10108,26 @@ export default `
              };
            }
            parseNcx(t) {
@@ -1378,9 +1435,8 @@ index f6b746d..199d71b 100644
 +            for (const point of Object(s.qsa)(t, "navPoint")) {
 +              const item = this.ncxItem(point);
 +              // NCX links are relative to the NCX document, even if the package is elsewhere (#407).
-+              if (this.tocPath && item.href && !/^(?:[a-z][a-z0-9+.-]*:|[/?#])/i.test(item.href)) {
-+                const dir = this.tocPath.directory;
-+                item.href = this.packageHref(dir === "/" ? item.href : dir + item.href);
++              if (this.tocPath && item.href && !/^(?:[a-z][a-z0-9+.-]*:|[?#])/i.test(item.href) && !item.href.startsWith("//")) {
++                item.href = this.packageHref(item.href.startsWith("/") ? item.href : this.tocPath.directory + item.href);
 +              }
 +              const parent = entries.get(point.parentNode);
 +              if (parent) parent.subitems.push(item);
@@ -1397,7 +1453,7 @@ index f6b746d..199d71b 100644
                r = Object(s.qs)(t, "navLabel"),
                o = r.textContent ? r.textContent : "",
                a = t.parentNode;
-@@ -10956,6 +11042,8 @@ export default `
+@@ -10956,6 +11046,8 @@ export default `
              t &&
                this.open(t, this.settings.openAs).catch((e) => {
                  var i = new Error("Cannot load book at " + t);
@@ -1406,7 +1462,34 @@ index f6b746d..199d71b 100644
                  this.emit(m.c.BOOK.OPEN_FAILED, i);
                });
          }
-@@ -11130,6 +11218,45 @@ export default `
+@@ -11042,7 +11134,7 @@ export default `
+             var i = t;
+             return t.indexOf("://") > -1
+               ? t
+-              : (this.path && (i = this.path.resolve(t)),
++              : (this.path && (i = this.path.resolve(this.publicationPath(t))),
+                 0 != e && this.url && (i = this.url.resolve(i)),
+                 i);
+           }
+@@ -11072,7 +11164,17 @@ export default `
+                         : void 0
+                   : W);
+         }
++        // OpenReader (#1078): each local Reader page is a sibling of
++        // publication/. A leading slash in the EPUB starts inside that directory.
++        publicationPath(path) {
++          return this.publicationRoot && path.startsWith("/") && !path.startsWith("//") && !path.startsWith(this.publicationRoot)
++            ? this.publicationRoot + path.slice(1) : path;
++        }
+         unpack(t) {
++          if (!this.archived && this.url.protocol === "file:") {
++            const root = new URL("../publication/", window.location.href).pathname;
++            if (this.path.directory.startsWith(root)) this.publicationRoot = root;
++          }
+           (this.package = t),
+             "" === this.packaging.metadata.layout
+               ? this.load(
+@@ -11130,6 +11232,50 @@ export default `
                    this.opening.resolve(this);
                  });
          }
@@ -1416,13 +1499,15 @@ index f6b746d..199d71b 100644
 +        navigationResolver() {
 +          const parent = /(?:^|[/])(?:[.]|%2e){2}[/]/i;
 +          const spine = this.spine.spineItems;
-+          const checkAll = spine.some(item => item.href && parent.test(item.href));
-+          const directory = this.path.directory.split("/").filter(Boolean);
++          const needsResolution = href => href.startsWith("/") || parent.test(href);
++          const checkAll = spine.some(item => item.href && needsResolution(item.href));
++          const directory = this.path.directory.slice((this.publicationRoot || "").length).split("/").filter(Boolean);
 +          const key = path => {
 +            if (!path || /%2f|[?#]|(?:^|[/])(?:[.]|%2e){0,2}$/i.test(path)) return null;
 +            try {
-+              const parts = directory.map(decodeURIComponent);
-+              for (const part of path.split("/")) {
++              const rooted = path.startsWith("/");
++              const parts = rooted ? [] : directory.map(decodeURIComponent);
++              for (const part of (rooted ? path.slice(1) : path).split("/")) {
 +                const name = decodeURIComponent(part);
 +                if (name === "..") {
 +                  if (!parts.length) return null;
@@ -1434,10 +1519,13 @@ index f6b746d..199d71b 100644
 +          };
 +          let byPath;
 +          return href => {
-+            if (!checkAll && !parent.test(href)) return href;
++            if (!checkAll && !needsResolution(href)) return href;
 +            const path = href.split("#", 1)[0];
-+            const target = key(path.startsWith("/") ? path.slice(1) : path);
-+            if (!target) return href;
++            const target = key(path);
++            // Contents accepts a synthetic leading slash (#125). Never let
++            // an unmatched root link fall through to a package namesake.
++            const unmatched = href.startsWith("/") ? href.slice(path.length) : href;
++            if (!target) return unmatched;
 +            if (!byPath) {
 +              byPath = new Map();
 +              for (const item of spine) {
@@ -1446,13 +1534,13 @@ index f6b746d..199d71b 100644
 +              }
 +            }
 +            const match = byPath.get(target);
-+            return match ? match + href.slice(path.length) : href;
++            return match ? match + href.slice(path.length) : unmatched;
 +          };
 +        }
          loadNavigation(t) {
            let e = t.navPath || t.ncxPath,
              i = t.toc;
-@@ -11142,7 +11269,7 @@ export default `
+@@ -11142,7 +11288,7 @@ export default `
              : e
                ? this.load(e, "xml").then(
                    (t) => (
