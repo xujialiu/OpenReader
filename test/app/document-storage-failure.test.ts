@@ -13,7 +13,7 @@ import { documentFile, keepDocument, readLibrary } from '../../src/app/library';
 import { currentChoice } from '../../src/app/markdown-choice';
 import { useDocumentCover } from '../../src/app/document-cover';
 import { useReadingPercentage } from '../../src/app/document-progress';
-import { reportCover } from './cover-files';
+import { reportCover, scanCover } from './cover-files';
 import { importDocument } from '../../src/app/import-document';
 import { useHandedOverDocuments, type HandedOverFile } from '../../src/app/opened-document';
 import { createPositionsTransport } from '../../src/core/sync/transport';
@@ -639,46 +639,60 @@ it('keeps the registered Document without navigating when removal of the picker 
   expect(app.library.note).toContain('Cleanup refused');
 });
 
-it('refreshes Cover and Reading Progress when a truncated EPUB is repaired in place (#938)', async () => {
-  const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
-  disk.identify.mockImplementation(identifyFile);
-  const bytes = zip([
-    { name: 'META-INF/container.xml', data: utf8('<container><rootfile full-path="book.opf"/></container>') },
-    { name: 'book.opf', data: utf8('<package><manifest><item href="p.jpg" properties="cover-image" media-type="image/jpeg"/>' +
-      '<item id="a" href="a.xhtml"/></manifest><spine><itemref idref="a"/></spine></package>') },
-    { name: 'p.jpg', data: reportCover.bytes },
-    { name: 'a.xhtml', data: utf8('<html><head/><body><p>Text.</p><p>Read.</p></body></html>') },
-  ]);
-  disk.files.set(source, Buffer.from(bytes).toString('latin1'));
-  const { identity } = await identifyFile(new File(source));
-  const position = readingPositionAt(createLocator('epub', 'epubcfi(/6/2!/4/4)'), 'Read.', 0, 5, entry.stamp);
-  const catalogue = serializeLibrary([{ ...entry, ...identity, position }]);
-  disk.files.set('file:///documents/library.json', catalogue);
-  disk.files.set(documentFile(identity.id, 'epub').uri, 'TRUNCATED');
-  let app!: Library;
-  let result!: { cover?: string | null; percent: number | null };
-  function Row({ book }: { book: LibraryEntry }) {
-    result = { cover: useDocumentCover(book, true), percent: useReadingPercentage(book.id, book.position) };
-    return null;
-  }
-  function Page() {
-    app = useLibrary();
-    return app.entries.length ? createElement(Row, { book: app.entries[0] }) : null;
-  }
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-  const settle = () => act(async () => { await vi.runAllTimersAsync(); });
-  try {
-    await act(async () => { trees.push(create(createElement(Page))); });
-    await settle();
-    expect(result).toEqual({ cover: null, percent: null });
-    await act(async () => {
-      expect((await app.add(new File(source), { move: false }))?.duplicate).toBe(true);
-    });
-    await settle();
-    expect({ cover: disk.files.get(result.cover!), percent: result.percent }).toEqual({ cover: reportCover.stored, percent: 50 });
-    expect(disk.files.get('file:///documents/library.json')).toBe(catalogue);
-  } finally { vi.useRealTimers(); }
-});
+it.each(['truncated', 'misplaced', 'no previous Cover', 'no restored Cover', 'cleanup refused', 'refused'])(
+  'refreshes Cover and Reading Progress after EPUB repair, %s (#938, #1029)', async fault => {
+    const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
+    disk.identify.mockImplementation(identifyFile);
+    const archive = (picture?: Uint8Array, repack = false) => zip([
+      ...(repack ? [{ name: 'META-INF/', data: new Uint8Array() }] : []),
+      { name: 'META-INF/container.xml', data: utf8('<container><rootfile full-path="book.opf"/></container>') },
+      { name: 'book.opf', data: utf8('<package><metadata><title>' + fault + '</title></metadata><manifest>' +
+        (picture ? '<item href="p.jpg" properties="cover-image" media-type="image/jpeg"/>' : '') +
+        '<item id="a" href="a.xhtml"/></manifest><spine><itemref idref="a"/></spine></package>') },
+      ...(picture ? [{ name: 'p.jpg', data: picture }] : []),
+      { name: 'a.xhtml', data: utf8('<html><head/><body><p>Text.</p><p>Read.</p></body></html>') },
+    ]);
+    const restored = fault === 'no restored Cover' ? undefined : reportCover.bytes;
+    const initial = fault === 'no previous Cover' ? undefined : scanCover.bytes;
+    new File(source).writeSync(archive(restored));
+    const { identity } = await identifyFile(new File(source));
+    const position = readingPositionAt(createLocator('epub', 'epubcfi(/6/2!/4/4)'), 'Read.', 0, 5, entry.stamp);
+    const catalogue = serializeLibrary([{ ...entry, ...identity, position }]);
+    disk.files.set('file:///documents/library.json', catalogue);
+    if (fault === 'misplaced') new File(source).writeSync(archive(restored, true));
+    const kept = documentFile(identity.id, 'epub');
+    kept.writeSync(fault === 'truncated' ? 'TRUNCATED' : archive(initial));
+    let app!: Library;
+    let result!: { cover?: string | null; percent: number | null };
+    function Row({ book }: { book: LibraryEntry }) {
+      result = { cover: useDocumentCover(book, true), percent: useReadingPercentage(book.id, book.position) };
+      return null;
+    }
+    function Page() {
+      app = useLibrary();
+      return app.entries.length ? createElement(Row, { book: app.entries[0] }) : null;
+    }
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const settle = () => act(async () => { await vi.runAllTimersAsync(); });
+    try {
+      await act(async () => { trees.push(create(createElement(Page))); });
+      await settle();
+      const picture = () => result.cover ? disk.files.get(result.cover) : result.cover;
+      if (fault === 'truncated') expect(result).toEqual({ cover: null, percent: null });
+      else expect(picture()).toBe(initial ? scanCover.stored : null);
+      if (fault === 'refused') disk.failure = 'replace';
+      if (fault === 'cleanup refused') disk.refusedCleanup = result.cover!;
+      await act(async () => {
+        const adding = app.add(new File(source), { move: false });
+        if (disk.failure) await expect(adding).rejects.toThrow('Replacement refused');
+        else expect((await adding)?.duplicate).toBe(true);
+      });
+      await settle();
+      expect(result.percent).toBe(50);
+      expect(picture()).toBe(disk.failure ? scanCover.stored : restored ? reportCover.stored : null);
+      expect(disk.files.get('file:///documents/library.json')).toBe(catalogue);
+    } finally { vi.useRealTimers(); }
+  });
 
 it('publishes a repaired duplicate without writing or changing its saved position (#448)', async () => {
   disk.files.delete(documentFile(id, 'epub').uri);
