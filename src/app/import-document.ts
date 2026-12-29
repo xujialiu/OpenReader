@@ -1,7 +1,7 @@
 import type { File } from 'expo-file-system';
 import { Alert } from 'react-native';
 import type { DocumentId, LibraryEntry } from '../core/document';
-import { folderPath, type FolderId } from '../core/folders';
+import { browsedTree, folderPath, type FolderId } from '../core/folders';
 import { debugLog, shortId } from '../debug/debug-log';
 import { openDocument } from './document';
 import { isInboxFile } from './opened-document';
@@ -72,6 +72,7 @@ export async function importDocument(library: Library, source: File,
   };
   const add = async () => {
     if (!zip) return library.add(source, addOptions);
+    if (addOptions.folder === undefined) addOptions.folder = browsedTree(library.folders.getSnapshot()).current;
     const { importMarkdownArchive } = await import('./markdown-import');
     return importMarkdownArchive(library, source, addOptions, prepare, complete);
   };

@@ -77,6 +77,27 @@ describe('Library folder integration (#121)', () => {
     expect(disk.entries).toHaveLength(1);
     await reopened.unmount();
   });
+  it.each(['inside', 'root', 'back'])('places a handoff on the focused page after a refused visit, %s (#1054)', async mode => {
+    const app = await mount();
+    let folder = '';
+    await act(async () => {
+      const store = app.library.folders;
+      folder = store.create('Fiction', null);
+      if (mode === 'root') store.visit(folder);
+      disk.failFolders = true;
+      expect(() => store.visit(mode === 'root' ? null : folder)).toThrow('Folder disk full');
+      disk.failFolders = false;
+      if (mode === 'back') store.visit(null);
+      await app.library.add(new File('new.epub'), { move: false });
+    });
+    await app.unmount();
+    const next = await mount();
+    const saved = next.library.folderSnapshot.tree;
+    expect(saved.documents[id] ?? null).toBe(mode === 'inside' ? folder : null);
+    expect(saved.current).toBe(mode === 'inside' ? folder : null);
+    await next.unmount();
+  });
+
   it('moving changes neither the Library entry nor the Positions File projection', async () => {
     disk.entries = [entry];
     const mounted = await mount();

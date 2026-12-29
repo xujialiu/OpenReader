@@ -12,9 +12,15 @@ export function pdfCoverRevision(id: DocumentId) {
   return revisions.get(id);
 }
 
-export function removePdfCover(id: DocumentId) {
+/** Repair can race the first-page request for the damaged original (#1071).
+ * A completed thumbnail for this PDF remains reusable. */
+export function retirePdfCoverRequest(id: DocumentId) {
   revisions.set(id, Symbol());
   pending.delete(id);
+}
+
+export function removePdfCover(id: DocumentId) {
+  retirePdfCoverRequest(id);
   const dir = directory(id);
   if (dir.exists) dir.delete();
 }

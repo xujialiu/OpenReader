@@ -76,9 +76,9 @@ import {
 } from '../core/document';
 
 import { importIdsOf } from '../core/document/identity';
-import { migrationSentence, planIdMigration } from './document-ids';
+import { migrationSentence, planIdMigration, type IdRename } from './document-ids';
 import { assertLibraryWritable } from './library-protection';
-import { readLocalRecord } from './local-record';
+import { listedInParent, readLocalRecord } from './local-record';
 import { restorePdfPercentages } from './pdf-progress-cache';
 
 /** The Library itself. One file, rewritten whole (ADR 0019). */
@@ -120,7 +120,7 @@ const ID_RULE_FILE = 'library-id-rule';
  * is displayed as a slash by Finder and by the Files app, which is a confusion
  * with nothing to gain.
  */
-type StoredFormat = DocumentFormat | 'zip' | 'md-links.json';
+type StoredFormat = DocumentFormat | 'zip' | 'md-links.json' | 'epub-files-id.json';
 
 function fileNameOf(id: DocumentId, format: StoredFormat): string {
   return `${id.replace(':', '-')}.${format}`;
@@ -137,11 +137,27 @@ export function documentFile(id: DocumentId, format: StoredFormat): File {
   return new File(booksDirectory(), fileNameOf(id, format));
 }
 
+// A verified repair may remove ZIP directories that contributed to the
+// original Id (#1033). Save its files-only Id before replacing the archive.
+// This fact about the original survives a refused placement, but cannot
+// vouch for an unrelated publication later found at the same path (#917).
+export function rememberRepack(id: DocumentId, filesId: DocumentId): void {
+  if (!offlineNative) throw new Error('Atomic document storage is unavailable. The document was not added.');
+  offlineNative.writeJson(documentFile(id, 'epub-files-id.json').uri, JSON.stringify(filesId));
+}
+
+export function storedEpubId(recorded: DocumentId, id: DocumentId, filesId: DocumentId): DocumentId | null {
+  if (recorded === id || recorded === filesId) return recorded;
+  const proof = readLocalRecord(documentFile(recorded, 'epub-files-id.json'));
+  if (proof === null) return id; // A legacy archive can still need migration.
+  return JSON.parse(proof) === filesId ? recorded : null;
+}
+
 export { removePdfCover } from './pdf-cover';
 
 export function removeDocumentFile(id: DocumentId, format: StoredFormat): void {
   const file = documentFile(id, format);
-  if (file.exists) file.delete();
+  if (file.exists || listedInParent(file)) file.delete();
 }
 
 export interface KeepOptions {
@@ -224,9 +240,14 @@ export function keepDocument(id: DocumentId, format: StoredFormat, source: File 
   // A new entry can reattach previously unlisted bytes. Keep those bytes until
   // the Folder and Library both accept the entry (#309). A duplicate already
   // has an entry and takes the usual atomic replacement path.
-  const previous = register && destination.exists ? new File(staging, `previous.${format}`) : null;
+  let previous: File | null = null;
   try {
-    if (previous) destination.copySync(previous);
+    // A negative existence check can still hide a file (#1042). Refuse
+    // before replacing it if listing or backing it up fails.
+    if (register && (destination.exists || listedInParent(destination))) {
+      previous = new File(staging, `previous.${format}`);
+      destination.copySync(previous);
+    }
     // Even a move keeps its source until the new file has been committed.
     if (source instanceof Uint8Array) pending.writeSync(source);
     else if (source !== pending) source.copySync(pending);
@@ -385,9 +406,9 @@ function identifyStored(entry: LibraryEntry): DocumentId | null {
         return handle.readBytesSync(length);
       },
     });
-    // Repair can restore an EPUB with added ZIP directory records under
-    // its original files-only Id. Keep that key for Notes and Sync (#1025).
-    return entry.id === filesId ? entry.id : id;
+    // A repair can add or remove ZIP directories. Keep the verified
+    // original key for Notes and Sync (#1025, #1033).
+    return storedEpubId(entry.id, id, filesId);
   } catch {
     return null;
   } finally {
@@ -419,7 +440,11 @@ export interface IdMigration {
  * nothing, which is the worst outcome available here; and the rule file is left
  * unwritten, so an updated build finds the work still to do.
  */
-export function migrateDocumentIds(loaded: LoadedLibrary): IdMigration {
+export function migrateDocumentIds(
+  loaded: LoadedLibrary,
+  hasHighlights: (id: DocumentId) => boolean,
+  commit: (renames: readonly IdRename[], save: () => void) => void,
+): IdMigration {
   const unchanged: IdMigration = { entries: loaded.entries, note: null };
   const rule = new File(Paths.document, ID_RULE_FILE);
   let recorded: string | null = null;
@@ -436,20 +461,34 @@ export function migrateDocumentIds(loaded: LoadedLibrary): IdMigration {
 
   let plan: ReturnType<typeof planIdMigration>;
   const newFiles: File[] = [];
+  let protectedBooks = 0;
   try {
-    plan = planIdMigration(loaded.entries, identifyStored);
+    plan = planIdMigration(loaded.entries, entry => {
+      const id = identifyStored(entry);
+      if (!id || id === entry.id) return id;
+      // The bytes may be another book (#769). Detaching an annotated
+      // key would let fresh registration erase its Notes (#1066).
+      try {
+        if (!hasHighlights(entry.id)) return id;
+      } catch { /* A failed lookup cannot establish that there are no Notes. */ }
+      protectedBooks++;
+      return null;
+    });
     for (const rename of plan.renames) {
       if (!rename.superseded) {
         const target = documentFile(rename.to, rename.format);
-        if (!target.exists) newFiles.push(target);
+        if (!target.exists) {
+          if (listedInParent(target)) throw new Error('The destination book file is inaccessible.');
+          newFiles.push(target);
+        }
         keepDocument(rename.to, rename.format, documentFile(rename.from, rename.format), { move: false });
       }
     }
-    if (plan.entries !== loaded.entries) writeLibrary(plan.entries, loaded);
+    if (plan.entries !== loaded.entries) commit(plan.renames, () => writeLibrary(plan.entries, loaded));
   } catch (problem) {
     let note = `The book files could not be updated: ${describe(problem)}. OpenReader will try again at the next launch.`;
     for (const file of newFiles) {
-      try { if (file.exists) file.delete(); }
+      try { if (file.exists || listedInParent(file)) file.delete(); }
       catch (cleanup) { note += ` A temporary copy could not be removed: ${describe(cleanup)}.`; }
     }
     return { entries: loaded.entries, note };
@@ -467,7 +506,9 @@ export function migrateDocumentIds(loaded: LoadedLibrary): IdMigration {
   // A missing file or a short read can be temporary. Keep the next launch
   // eligible to finish migration even if the other entries were updated.
   if (!plan.unreadable) writeIdRule(rule);
-  return { entries: plan.entries, note: migrationSentence(plan) };
+  const summary = migrationSentence({ ...plan, unreadable: plan.unreadable - protectedBooks });
+  const protection = protectedBooks ? 'Some book files could not be matched to their saved highlights. Their entries were kept.' : null;
+  return { entries: plan.entries, note: [summary, protection].filter(Boolean).join(' ') || null };
 }
 
 /** Last, and only after the Library has been written: this file is what says the work does not have to be done again. */

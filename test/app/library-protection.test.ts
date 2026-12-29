@@ -147,7 +147,11 @@ describe('an unreadable Library is kept, not reinitialized (#233)', () => {
   it('does not record an id migration as complete over an unreadable Library', () => {
     disk.files.delete(rule);
     disk.files.set(uri, cases[0][1]);
-    migrateDocumentIds(readLibrary());
+    const hasHighlights = vi.fn();
+    const commit = vi.fn();
+    migrateDocumentIds(readLibrary(), hasHighlights, commit);
+    expect(hasHighlights).not.toHaveBeenCalled();
+    expect(commit).not.toHaveBeenCalled();
     expect(disk.files.has(rule)).toBe(false);
   });
 

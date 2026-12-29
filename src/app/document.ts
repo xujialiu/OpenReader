@@ -36,7 +36,7 @@ import type { DocumentId, DocumentIdentity } from '../core/document';
 import { importIdsOf, needsReadingCopy, sourceDocumentId } from '../core/document/identity';
 import { prepareEpubPublication, retireChangedPublication } from './epub-publication';
 import { listedInParent } from './local-record';
-import { documentFile, keepDocument, removeImportCopy, type KeepOptions } from './library';
+import { documentFile, keepDocument, rememberRepack, removeImportCopy, storedEpubId, type KeepOptions } from './library';
 
 import { DOCUMENT_MEDIA_TYPES, sourceFormat } from './source-format';
 export { EPUB_MEDIA_TYPE } from './source-format';
@@ -206,7 +206,7 @@ export async function indexImportContents(entries: readonly DocumentIdentity[], 
       const stored = await identifyFile(file);
       // An older Keep Both race could leave a different book at this path
       // (#769). Only associate contents that support the recorded Id.
-      if (stored.identity.id === entry.id || stored.filesId === entry.id) {
+      if (storedEpubId(entry.id, stored.identity.id, stored.filesId) === entry.id) {
         known.set(entry.id, stored.filesId);
         if (stored.filesId === added.filesId) return;
       }
@@ -231,6 +231,7 @@ export function keepRepackedFile(existing: DocumentIdentity, filesId: DocumentId
       return;
     }
   }
+  if (existing.id !== filesId) rememberRepack(existing.id, filesId);
   retireChangedPublication(existing.id);
   keepDocument(existing.id, existing.format, source, options);
 }

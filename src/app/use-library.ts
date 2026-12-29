@@ -32,15 +32,15 @@
  * names it: the owner knows a book by the file they chose.
  */
 
-import { clearDocumentHighlights } from './saved-highlight-store';
+import { clearDocumentHighlights, readHighlights } from './saved-highlight-store';
 import type { File } from 'expo-file-system';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { documentNameProblem, freeDocumentName, type FolderId, type FolderSnapshot, type FolderStore, type FolderTree } from '../core/folders';
+import { browsedTree, documentNameProblem, freeDocumentName, type FolderId, type FolderSnapshot, type FolderStore, type FolderTree } from '../core/folders';
 import { openFolderStore } from './folder-storage';
 
 import { APP_NAME } from '../build/app-name';
 import { nextStamp, stampPlace, type DocumentId, type LibraryEntry, type ReadingPlace } from '../core/document';
-import { needsReadingCopy } from '../core/document/identity';
+import { isKindleFormat, needsReadingCopy } from '../core/document/identity';
 import type { PositionsItem } from '../core/sync/positions-file';
 
 import { prepareReadingCopy, type EncodingChoice } from './text-import';
@@ -48,6 +48,7 @@ import { hasReadingCopy, identifyFile, identifyManuscript, indexImportContents, 
 import { displayNames, forgetDisplayName, saveDisplayName } from './display-names';
 import { forgetEpubCover } from './document-cover-cache';
 import { refreshReadingProgress } from './document-progress';
+import { retirePdfCoverRequest } from './pdf-cover';
 import { migrateDocumentIds, readLibrary, removeDocumentFile, removePdfCover, thisDevice, withImportSnapshot, writeLibrary, type KeepOptions, type LoadedLibrary } from './library';
 import { assertLibraryWritable } from './library-protection';
 import { sourceFormat } from './source-format';
@@ -161,6 +162,14 @@ export interface AddOptions {
 
 const byNewestFirst = (a: LibraryEntry, b: LibraryEntry): number => b.stamp.at - a.stamp.at;
 
+// A new registration can reuse an old key after Delete (#1046). Only
+// retire cached results once the replacement has committed.
+function refreshPublication({ id, format }: LibraryEntry) {
+  if (format === 'pdf') retirePdfCoverRequest(id);
+  else if (format === 'epub' || isKindleFormat(format)) forgetEpubCover(id);
+  refreshReadingProgress(id, format);
+}
+
 const NOTHING_READ: LoadedLibrary = {
   entries: [], problems: [], ignored: [], frozen: true, note: 'The Library has not been read. Nothing was written.',
 };
@@ -211,9 +220,27 @@ export function useLibrary(): Library {
        * It reads nothing on any launch after the first: `library-id-rule` records
        * which rule the files are named under, and a match returns at once.
        */
-      const migration = migrateDocumentIds(loaded);
       const names = displayNames();
-      entriesRef.current = migration.entries.map((entry) => names[entry.id] ? { ...entry, title: names[entry.id] } : entry).sort(byNewestFirst);
+      const entries = loaded.entries.map(entry => names[entry.id] ? { ...entry, title: names[entry.id] } : entry);
+      const migration = migrateDocumentIds({ ...loaded, entries }, id => readHighlights(id).length > 0, (renames, save) => {
+        const winners = renames.filter(rename => !rename.superseded);
+        folders.migrateDocuments(winners, () => {
+          // The catalogue now carries the winning display name. A previous
+          // name for its destination must not override it on relaunch (#1061).
+          const cleared: DocumentId[] = [];
+          try {
+            for (const { to } of winners) if (names[to] !== undefined) {
+              forgetDisplayName(to);
+              cleared.push(to);
+            }
+            save();
+          } catch (error) {
+            for (const id of cleared) saveDisplayName(id, names[id]);
+            throw error;
+          }
+        });
+      });
+      entriesRef.current = [...migration.entries].sort(byNewestFirst);
       // Keep the write guard frozen until these entries are the ones a mutation will use.
       loadedRef.current = loaded;
       setEntries(entriesRef.current);
@@ -226,7 +253,7 @@ export function useLibrary(): Library {
       readyRef.current = true;
       setLoading(false);
     }
-  }, []);
+  }, [folders]);
 
   /** Change the entries and write the file, in that order and never one without the other. */
   const commit = useCallback((change: (was: readonly LibraryEntry[]) => readonly LibraryEntry[], durable = false) => {
@@ -287,12 +314,7 @@ export function useLibrary(): Library {
           keepFile({ ...added, identity: exact }, source, keepOptions);
           if (exact.format === 'epub') importContents.current.set(exact.id, added.filesId);
         } else keepRepackedFile(kept, added.filesId, source, keepOptions);
-        // The replaced archive may have been a different readable EPUB.
-        // Retire its picture before asking mounted rows to look again.
-        if (kept.format === 'epub') {
-          forgetEpubCover(kept.id);
-          refreshReadingProgress(kept.id);
-        }
+        if (!needsReadingCopy(kept.format) || added.readingCopy) refreshPublication(kept);
         setEntries([...entries]);
         return { entry: kept, duplicate: true };
       };
@@ -354,6 +376,7 @@ export function useLibrary(): Library {
         }
       });
       if (entry.format === 'epub') importContents.current.set(entry.id, added.filesId);
+      if (entry.format !== 'pdf') refreshPublication(entry);
       return { entry, duplicate: false };
     },
     [commit, stamp, folders],
@@ -364,7 +387,7 @@ export function useLibrary(): Library {
     // Before identification, file replacement, names or Folder membership (#233).
     assertLibraryWritable(loadedRef.current);
     folders.writable();
-    const destination = options.folder === undefined ? folders.getSnapshot().tree.current : options.folder;
+    const destination = options.folder === undefined ? browsedTree(folders.getSnapshot()).current : options.folder;
     const place = (file: File, keep: KeepOptions) => register(file, options, keep, destination);
     const keepOptions: KeepOptions = {
       move: options.move,

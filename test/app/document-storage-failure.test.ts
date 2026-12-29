@@ -25,7 +25,7 @@ import { useLibrary, type Library } from '../../src/app/use-library';
 
 const disk = vi.hoisted(() => ({
   files: new Map<string, string>(), directories: new Set<string>(),
-  nextFolder: 0, inspectPdf: vi.fn(), pick: vi.fn(), initialURL: vi.fn(), listen: vi.fn(), inaccessible: '',
+  folders: null as string | null, failNames: false, nextFolder: 0, inspectPdf: vi.fn(), pick: vi.fn(), initialURL: vi.fn(), listen: vi.fn(), inaccessible: '',
   refusedSource: '', refusedCleanup: '', failure: null as 'copy' | 'replace' | null, nativeAvailable: true, identify: vi.fn(), alert: vi.fn(), failFolders: false, failLibrary: false,
 }));
 vi.mock('react-native', () => ({
@@ -53,6 +53,8 @@ vi.mock('expo-file-system', () => {
     }
     get exists() { return this.uri !== disk.inaccessible && disk.files.has(this.uri); }
     textSync() { return disk.files.get(this.uri); }
+    get modificationTime() { return 1000; }
+    async text() { return this.textSync(); }
     async bytes() { return Uint8Array.from(Buffer.from(disk.files.get(this.uri)!, 'latin1')); }
     async base64() { return disk.files.get(this.uri); }
     writeSync(data: string | Uint8Array) { disk.files.set(this.uri, typeof data === 'string' ? data : Buffer.from(data).toString('latin1')); }
@@ -93,7 +95,9 @@ vi.mock('../../modules/open-reader-offline', () => ({
   get offlineNative() {
     return disk.nativeAvailable ? {
       writeJson: (uri: string, text: string) => {
-        if (disk.failLibrary) throw new Error('Library write refused');
+        if (uri.endsWith('/display-names.json')) {
+          if (disk.failNames) throw new Error('Name write refused');
+        } else if (disk.failLibrary) throw new Error('Library write refused');
         disk.files.set(uri, text);
       },
       replaceFile: (source: string, destination: string) => {
@@ -118,9 +122,11 @@ vi.mock('../../src/app/document', async () => ({
   ...(await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document')),
   identifyFile: disk.identify,
 }));
-vi.mock('../../src/app/display-names', () => ({ displayNames: () => ({}), forgetDisplayName() {}, saveDisplayName() {} }));
 vi.mock('../../src/app/folder-storage', () => ({ openFolderStore: () => createFolderStore({
-  read: () => null, write: () => { if (disk.failFolders) throw new Error('Folder write refused'); }, id: () => 'folder-' + disk.nextFolder++,
+  read: () => disk.folders, write: text => {
+    if (disk.failFolders) throw new Error('Folder write refused');
+    disk.folders = text;
+  }, id: () => 'folder-' + disk.nextFolder++,
 }) }));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -147,7 +153,7 @@ beforeEach(() => {
   disk.inaccessible = '';
   disk.listen.mockReset();
   disk.refusedSource = ''; disk.refusedCleanup = '';
-  disk.alert.mockReset(); disk.failFolders = false; disk.failLibrary = false;
+  disk.alert.mockReset(); disk.folders = null; disk.failNames = false; disk.failFolders = false; disk.failLibrary = false;
   disk.files.clear(); disk.directories.clear(); disk.failure = null; disk.nativeAvailable = true;
   disk.files.set('file:///documents/this-device', 'iPhone-test0001');
   disk.files.set('file:///documents/library-id-rule', DOCUMENT_ID_RULE);
@@ -263,6 +269,107 @@ it('keeps the Note and Sync identity when migration retries a repaired repack (#
   const newer = { ...item, stamp: { at: 12, device: 'tablet' } };
   await act(async () => { expect(retry.library.adopt([newer])).toEqual([row.id]); });
   expect(retry.library.positionsItems()).toEqual([newer]);
+});
+
+it.each(['complete', 'pending', 'write refused'])('keeps a verified repack without its former ZIP directories, migration %s (#1033)', async mode => {
+  const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
+  disk.identify.mockImplementation(identifyFile);
+  const incoming = new File(source);
+  const chapter = { name: 'EPUB/ch1.xhtml', data: utf8(sentence) };
+  incoming.writeSync(zip([{ name: 'EPUB/', data: new Uint8Array() }, chapter]));
+  const first = await mount();
+  const { identity, filesId } = await identifyFile(incoming);
+  expect(identity.id).not.toBe(filesId);
+  const kept = documentFile(identity.id, 'epub');
+  await act(async () => {
+    await first.library.add(incoming, { move: false });
+    first.library.reached(identity.id, entry.position!);
+  });
+  const row = first.library.current(identity.id)!;
+  const items = first.library.positionsItems();
+  const mark = saveHighlight(row.id, {
+    section: 0, cfi: 'epubcfi(/6/2!/4/4,/1:0,/1:4)', text: 'Keep', block: 0, offset: 0, endBlock: 0,
+  }, 'Chapter', '1');
+  const saved = saveHighlightNote(row.id, mark, 'Repack', 10);
+  kept.delete();
+  incoming.writeSync(zip([chapter]));
+  await act(async () => {
+    if (mode === 'write refused') {
+      disk.failLibrary = true;
+      await expect(first.library.add(incoming, { move: true })).rejects.toThrow('write refused');
+      disk.failLibrary = false;
+      expect(kept.exists).toBe(false);
+      expect(incoming.exists).toBe(true);
+    }
+    expect(await first.library.add(incoming, { move: false })).toEqual({ duplicate: true, entry: row });
+  });
+  if (mode === 'pending') disk.files.delete('file:///documents/library-id-rule');
+  const retry = await mount();
+  expect(retry.library.current(row.id)).toEqual(row);
+  expect(readHighlights(row.id)).toEqual([saved]);
+  expect(retry.library.positionsItems()).toEqual(items);
+  expect(disk.files.get(kept.uri)).toBe(disk.files.get(source));
+  await act(async () => {
+    expect(await retry.library.add(incoming, { move: false, nameTaken: async () => true })).toEqual({ duplicate: true, entry: row });
+  });
+  expect(readLibrary().entries).toHaveLength(2);
+  // An unrelated publication misplaced later is still a different Document.
+  const other = new File('file:///other.epub');
+  other.writeSync(zip([{ ...chapter, data: utf8('Other.') }]));
+  kept.delete();
+  other.copySync(kept);
+  const reopened = await mount();
+  await act(async () => {
+    expect(await reopened.library.add(other, { move: false })).toMatchObject({ duplicate: false });
+  });
+  expectNoStaging();
+});
+
+it.each(['saved', 'read refused'])('does not orphan a Note during migration of a misplaced archive, %s (#1066)', async mode => {
+  const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
+  disk.identify.mockImplementation(identifyFile);
+  const book = (text: string) => zip([{ name: 'chapter.xhtml', data: utf8(text) }]);
+  const incoming = new File(source);
+  incoming.writeSync(book(sentence + mode));
+  const { identity } = await identifyFile(incoming);
+  const original = { ...entry, ...identity };
+  const kept = documentFile(original.id, 'epub');
+  kept.writeSync(book('Different publication'));
+  const misplaced = await identifyFile(kept);
+  const peer = documentFile(entry.id, 'epub');
+  peer.writeSync(book('Unrelated legacy entry'));
+  const peerId = (await identifyFile(peer)).identity.id;
+  disk.files.set('file:///documents/library.json', serializeLibrary([original, { ...entry, title: 'Peer' }]));
+  const rule = 'file:///documents/library-id-rule';
+  disk.files.delete(rule);
+  const mark = saveHighlight(original.id, {
+    section: 0, cfi: 'epubcfi(/6/2!/4/4,/1:0,/1:4)', text: 'Keep', block: 0, offset: 0, endBlock: 0,
+  }, 'Chapter', '1');
+  const note = saveHighlightNote(original.id, mark, 'Keep this Note', 12);
+  const refused = mode === 'read refused' ? vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementationOnce(() => {
+    throw new Error('Highlights unavailable');
+  }) : null;
+  const first = await mount().finally(() => refused?.mockRestore());
+  const visible = first.library.current(original.id);
+  const recorded = disk.files.has(rule);
+  const item = first.library.positionsItems().find(item => item.id === original.id);
+  let duplicate;
+  await act(async () => {
+    duplicate = (await first.library.add(incoming, { move: false }))?.duplicate;
+  });
+  const reopened = await mount();
+  expect(readHighlights(original.id)).toEqual([note]);
+  expect(visible).toEqual(original);
+  expect(first.library.note).toMatch(/highlights/i);
+  expect(first.library.current(peerId)?.title).toBe('Peer');
+  expect(first.library.current(misplaced.identity.id)).toBeNull();
+  expect(recorded).toBe(false);
+  expect(duplicate).toBe(true);
+  expect(reopened.library.current(original.id)).toEqual(original);
+  expect(reopened.library.positionsItems()).toContainEqual(item);
+  expect(disk.files.get(kept.uri)).toBe(disk.files.get(source));
+  expect(disk.files.get(rule)).toBe(DOCUMENT_ID_RULE);
+  expectNoStaging();
 });
 
 it.each([false, true])('keeps a misplaced EPUB separate from the recorded Document, repaired = %s (#917)', async repaired => {
@@ -591,16 +698,23 @@ describe('files after import cancellation or refusal (#265, #309)', () => {
     expectNoStaging();
   });
 
-  it('restores a pre-existing unlisted file when registration fails', async () => {
+  it.each(['visible', 'hidden', 'listing refused'])('preserves a prior unlisted file on refused registration, %s (#1042)', async fault => {
     identifyNew('Another book');
     const target = documentFile(newId, 'epub');
     disk.files.set(target.uri, 'PREVIOUS CONTENTS');
     const app = await mount();
     disk.failLibrary = true;
-    await act(async () => {
-      await expect(app.library.add(new File(source), { move: false })).rejects.toThrow('Library write refused');
-    });
+    if (fault !== 'visible') disk.inaccessible = target.uri;
+    const listing = vi.spyOn(File.prototype, 'parentDirectory', 'get');
+    if (fault === 'listing refused') listing.mockImplementationOnce(() => { throw new Error('Listing refused'); });
+    try {
+      await act(async () => {
+        await expect(app.library.add(new File(source), { move: false })).rejects.toThrow(
+          fault === 'listing refused' ? 'Listing refused' : 'Library write refused');
+      });
+    } finally { listing.mockRestore(); }
     expect(disk.files.get(target.uri)).toBe('PREVIOUS CONTENTS');
+    expect(disk.files.get(source)).toBe('NEW EPUB');
     expectNoStaging();
   });
 
@@ -639,21 +753,23 @@ it('keeps the registered Document without navigating when removal of the picker 
   expect(app.library.note).toContain('Cleanup refused');
 });
 
-it.each(['truncated', 'misplaced', 'no previous Cover', 'no restored Cover', 'cleanup refused', 'refused'])(
-  'refreshes Cover and Reading Progress after EPUB repair, %s (#938, #1029)', async fault => {
+it.each(['truncated', 'misplaced', 'no previous Cover', 'no restored Cover', 'cleanup refused', 'refused',
+  'fresh import', 'fresh import without old Cover', 'same metadata'])(
+  'refreshes Cover and Reading Progress after EPUB repair, %s (#938, #1029, #1046)', async fault => {
     const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
     disk.identify.mockImplementation(identifyFile);
-    const archive = (picture?: Uint8Array, repack = false) => zip([
+    const fresh = fault.startsWith('fresh import');
+    const archive = (picture?: Uint8Array, repack = false, text = 'Text.') => zip([
       ...(repack ? [{ name: 'META-INF/', data: new Uint8Array() }] : []),
       { name: 'META-INF/container.xml', data: utf8('<container><rootfile full-path="book.opf"/></container>') },
       { name: 'book.opf', data: utf8('<package><metadata><title>' + fault + '</title></metadata><manifest>' +
         (picture ? '<item href="p.jpg" properties="cover-image" media-type="image/jpeg"/>' : '') +
         '<item id="a" href="a.xhtml"/></manifest><spine><itemref idref="a"/></spine></package>') },
       ...(picture ? [{ name: 'p.jpg', data: picture }] : []),
-      { name: 'a.xhtml', data: utf8('<html><head/><body><p>Text.</p><p>Read.</p></body></html>') },
+      { name: 'a.xhtml', data: utf8('<html><head/><body><p>' + text + '</p><p>Read.</p></body></html>') },
     ]);
     const restored = fault === 'no restored Cover' ? undefined : reportCover.bytes;
-    const initial = fault === 'no previous Cover' ? undefined : scanCover.bytes;
+    const initial = fault === 'no previous Cover' || fault === 'fresh import without old Cover' ? undefined : scanCover.bytes;
     new File(source).writeSync(archive(restored));
     const { identity } = await identifyFile(new File(source));
     const position = readingPositionAt(createLocator('epub', 'epubcfi(/6/2!/4/4)'), 'Read.', 0, 5, entry.stamp);
@@ -661,7 +777,8 @@ it.each(['truncated', 'misplaced', 'no previous Cover', 'no restored Cover', 'cl
     disk.files.set('file:///documents/library.json', catalogue);
     if (fault === 'misplaced') new File(source).writeSync(archive(restored, true));
     const kept = documentFile(identity.id, 'epub');
-    kept.writeSync(fault === 'truncated' ? 'TRUNCATED' : archive(initial));
+    // Spaces keep the byte count equal but change the index's non-space length.
+    kept.writeSync(fault === 'truncated' ? 'TRUNCATED' : archive(initial, false, fault === 'same metadata' ? 'A    ' : 'Text.'));
     let app!: Library;
     let result!: { cover?: string | null; percent: number | null };
     function Row({ book }: { book: LibraryEntry }) {
@@ -680,17 +797,23 @@ it.each(['truncated', 'misplaced', 'no previous Cover', 'no restored Cover', 'cl
       const picture = () => result.cover ? disk.files.get(result.cover) : result.cover;
       if (fault === 'truncated') expect(result).toEqual({ cover: null, percent: null });
       else expect(picture()).toBe(initial ? scanCover.stored : null);
+      if (fault === 'same metadata') {
+        expect(kept.size).toBe(new File(source).size);
+        expect(result.percent).toBe(17);
+      }
+      if (fresh) await act(async () => app.remove(identity.id));
       if (fault === 'refused') disk.failure = 'replace';
       if (fault === 'cleanup refused') disk.refusedCleanup = result.cover!;
       await act(async () => {
         const adding = app.add(new File(source), { move: false });
         if (disk.failure) await expect(adding).rejects.toThrow('Replacement refused');
-        else expect((await adding)?.duplicate).toBe(true);
+        else expect((await adding)?.duplicate).toBe(!fresh);
+        if (fresh) app.reached(identity.id, position);
       });
       await settle();
       expect(result.percent).toBe(50);
       expect(picture()).toBe(disk.failure ? scanCover.stored : restored ? reportCover.stored : null);
-      expect(disk.files.get('file:///documents/library.json')).toBe(catalogue);
+      if (!fresh) expect(disk.files.get('file:///documents/library.json')).toBe(catalogue);
     } finally { vi.useRealTimers(); }
   });
 
@@ -738,6 +861,64 @@ it.each(['hidden', 'read refused', 'hidden with peer'])('retries migration after
   expect(disk.files.get(rule)).toBe(DOCUMENT_ID_RULE);
   expectNoStaging();
 });
+
+it.each(['ordinary', 'stale target', 'root', 'merge', 'Folder refusal', 'name refusal', 'catalogue refusal'])(
+  'keeps the winning Folder and explicit name on migration and relaunch, %s (#1061)', async mode => {
+    const rule = 'file:///documents/library-id-rule';
+    disk.files.delete(rule);
+    const legacy = documentFile(entry.id, 'epub');
+    legacy.writeSync(zip([{ name: 'chapter.xhtml', data: utf8(sentence) }]));
+    const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
+    const { identity } = await identifyFile(legacy);
+    const target = documentFile(identity.id, 'epub');
+    if (mode === 'merge') {
+      legacy.copySync(target);
+      disk.files.set('file:///documents/library.json', serializeLibrary([
+        entry, { ...entry, id: identity.id, position: null, title: 'Other', stamp: { at: 0, device: 'phone' } },
+      ]));
+    }
+    disk.inaccessible = legacy.uri;
+    const first = await mount();
+    let folder: string | null = null;
+    await act(async () => {
+      const store = first.library.folders;
+      const parent = store.create('Books', null);
+      if (mode !== 'root') {
+        folder = store.create('Reading', parent);
+        store.place(entry.id, folder);
+      }
+      if (mode !== 'ordinary') store.place(identity.id, parent);
+    });
+    // A rename can reach the independent display-name record before a
+    // refused catalogue write. A deleted entry may still name the target.
+    const names: Record<string, string> = { [entry.id]: 'My book' };
+    if (mode !== 'ordinary') names[identity.id] = 'Old title';
+    disk.files.set('file:///documents/display-names.json', JSON.stringify({ version: 1, names }));
+    disk.inaccessible = '';
+    if (mode.endsWith('refusal')) {
+      const before = disk.folders;
+      disk.failNames = mode === 'name refusal';
+      disk.failFolders = mode === 'Folder refusal';
+      disk.failLibrary = mode === 'catalogue refusal';
+      const refused = await mount();
+      expect(refused.library.current(entry.id)?.title).toBe('My book');
+      expect(legacy.exists).toBe(true);
+      expect(target.exists).toBe(false);
+      expect(disk.folders).toBe(before);
+      expect(JSON.parse(disk.files.get('file:///documents/display-names.json')!).names).toEqual(names);
+      expect(disk.files.has(rule)).toBe(false);
+      expect(refused.library.note).toContain(disk.failLibrary ? 'Library write refused' : disk.failNames ? 'Name write refused' : 'Folder write refused');
+      disk.failNames = disk.failLibrary = disk.failFolders = false;
+    }
+    for (let launch = 0; launch < 2; launch++) {
+      const app = await mount();
+      expect(app.library.folderSnapshot.tree.documents[identity.id] ?? null).toBe(folder);
+      expect(app.library.entries).toEqual([{ ...entry, ...identity, title: 'My book' }]);
+      expect(readLibrary().entries).toEqual(app.library.entries);
+      expect(disk.files.get(rule)).toBe(DOCUMENT_ID_RULE);
+    }
+    expectNoStaging();
+  });
 
 it.each(['no position', 'an older position'])('keeps the latest Reading Position across migration and relaunch when the newer entry has %s (#971)', async held => {
   const rule = 'file:///documents/library-id-rule';
@@ -795,6 +976,24 @@ it.each(['missing', 'different', 'different with write refusal'])('protects both
   expect(disk.files.get(rule)).toBe(DOCUMENT_ID_RULE);
   expect(legacy.exists).toBe(false);
   expect(disk.files.get(target.uri)).toBe(packed('First'));
+});
+
+it.each(['existing', 'new'])('protects a hidden %s migration destination on catalogue refusal (#1042)', async mode => {
+  disk.files.delete('file:///documents/library-id-rule');
+  const legacy = documentFile(entry.id, 'epub');
+  legacy.writeSync(zip([{ name: 'one.xhtml', data: utf8('Earlier edition') }]));
+  const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
+  const { identity } = await identifyFile(legacy);
+  const target = documentFile(identity.id, 'epub');
+  if (mode === 'existing') target.writeSync('Earlier unlisted copy');
+  disk.inaccessible = target.uri;
+  disk.failLibrary = true;
+  const before = new Map(disk.files);
+  const app = await mount();
+  expect(app.library.current(entry.id)).toEqual(entry);
+  expect(app.library.note).toContain('could not be updated');
+  expect(disk.files).toEqual(before);
+  expectNoStaging();
 });
 
 it.each(['second EPUB', 'catalogue'])('a refused %s keeps every original readable across an import and a retry (#446)', async (fault) => {
@@ -874,7 +1073,7 @@ it.each(['txt', 'md', 'mobi', 'azw', 'azw3'] as const)('keeps the exact %s sourc
   expect(book.exists).toBe(true);
 });
 
-it.each(['highlights', 'source', 'both', 'catalogue'])('continues independent cleanup after a %s failure (#787)', async fault => {
+it.each(['highlights', 'source', 'hidden source', 'both', 'catalogue'])('continues independent cleanup after a %s failure (#787)', async fault => {
   const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
   disk.identify.mockImplementation(identifyFile);
   const input = new File('file:///fixture.txt');
@@ -888,7 +1087,8 @@ it.each(['highlights', 'source', 'both', 'catalogue'])('continues independent cl
   const held = documentFile(identity.id, 'txt');
   const generated = documentFile(identity.id, 'epub');
   const highlights = fault === 'highlights' || fault === 'both';
-  const sourceFailure = fault === 'source' || fault === 'both';
+  const sourceFailure = fault === 'source' || fault === 'hidden source' || fault === 'both';
+  if (fault === 'hidden source') disk.inaccessible = held.uri;
   disk.failLibrary = fault === 'catalogue';
   if (sourceFailure) disk.refusedCleanup = held.uri;
   const spy = highlights ? vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementationOnce(() => {
@@ -900,6 +1100,7 @@ it.each(['highlights', 'source', 'both', 'catalogue'])('continues independent cl
     await act(async () => { expect(() => app.library.remove(identity.id)).toThrow(message); });
   } finally {
     spy?.mockRestore();
+    disk.inaccessible = '';
     disk.refusedCleanup = '';
     disk.failLibrary = false;
   }
@@ -1107,6 +1308,21 @@ describe('Markdown ZIP import (#903)', () => {
     disk.alert.mockImplementation((_title, _message, buttons) => buttons[0].onPress());
   });
 
+  it('places a handed-over ZIP in the open Folder after a failed visit (#1054)', async () => {
+    const app = await mount();
+    let folder = '';
+    await act(async () => {
+      folder = app.library.folders.create('Shelf', null);
+      disk.failFolders = true;
+      expect(() => app.library.folders.visit(folder)).toThrow('Folder write refused');
+      disk.failFolders = false;
+      pack({ 'A.md': linked });
+      await importDocument(app.library, archive, { move: true }, vi.fn());
+    });
+    const article = app.library.entries.find(row => row.title === 'A')!;
+    expect(app.library.folderSnapshot.tree.documents[article.id]).toBe(folder);
+  });
+
   it('keeps the import result and duplicate prompt when ZIP cleanup fails (#904)', async () => {
     const app = await mount();
     pack({ 'A.md': linked });
@@ -1206,6 +1422,38 @@ describe('Markdown ZIP import (#903)', () => {
     expect(app.library.entries.filter(row => row.title === 'A')).toHaveLength(1);
     await act(async () => app.library.remove(a.id));
     expect(documentFile(a.id, 'md-links.json').exists).toBe(false);
+    expectNoStaging();
+  });
+
+  it.each(['allowed', 'refused'])('does not inherit hidden links when cleanup is %s (#1042)', async fault => {
+    const { readMarkdownLinks } = await import('../../src/app/markdown-links');
+    const app = await mount();
+    pack(members);
+    await act(async () => select(app.library, ['A.md', 'notes/B.markdown']));
+    const a = app.library.entries.find(row => row.title === 'A')!;
+    const links = documentFile(a.id, 'md-links.json');
+    expect(readMarkdownLinks(a.id).size).toBe(1);
+    disk.inaccessible = links.uri;
+    if (fault === 'refused') disk.refusedCleanup = links.uri;
+    await act(async () => {
+      if (fault === 'refused') expect(() => app.library.remove(a.id)).toThrow('Cleanup refused');
+      else app.library.remove(a.id);
+    });
+    expect(app.library.current(a.id)).toBeNull();
+    expect(documentFile(a.id, 'md').exists).toBe(false);
+    expect(documentFile(a.id, 'epub').exists).toBe(false);
+    pack({ 'A.md': linked });
+    if (fault === 'refused') {
+      await act(async () => {
+        await expect(importDocument(app.library, archive, { move: false }, vi.fn())).rejects.toThrow('Cleanup refused');
+      });
+      expect(app.library.current(a.id)).toBeNull();
+      disk.refusedCleanup = '';
+    }
+    await act(async () => importDocument(app.library, archive, { move: false }, vi.fn()));
+    disk.inaccessible = '';
+    expect(app.library.current(a.id)).not.toBeNull();
+    expect(readMarkdownLinks(a.id).size).toBe(0);
     expectNoStaging();
   });
 
