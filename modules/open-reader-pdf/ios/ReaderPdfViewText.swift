@@ -215,11 +215,12 @@ struct ReaderPdfPage {
           let destination = (link.action as? PDFActionGoTo)?.destination ?? link.destination,
           let target = destination.page, target.document === document else { return nil }
     let number = document.index(for: target)
-    guard number >= 0, number < document.pageCount else { return nil }
-    let crop = target.bounds(for: .cropBox)
+    guard number >= 0, number < document.pageCount, let geometry = ReaderPdfPage(target) else { return nil }
+    // The displayed top left may be a different crop corner after rotation.
+    let origin = CGPoint.zero.applying(geometry.transform.inverted())
     var anchor = destination.point
-    if anchor.x == kPDFDestinationUnspecifiedValue { anchor.x = crop.minX }
-    if anchor.y == kPDFDestinationUnspecifiedValue { anchor.y = crop.maxY }
+    if anchor.x == kPDFDestinationUnspecifiedValue { anchor.x = origin.x }
+    if anchor.y == kPDFDestinationUnspecifiedValue { anchor.y = origin.y }
     return (number, anchor)
   }
 }

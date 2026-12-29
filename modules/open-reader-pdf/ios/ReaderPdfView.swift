@@ -324,8 +324,14 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate {
       following = nil
       onPdfEvent(["kind": "browse"])
       let anchor = destination.point.applying(canvas.transform(number))
-      if canvas.frames[number].contains(anchor) {
-        let box = CGRect(origin: anchor, size: CGSize(width: 1, height: 1))
+      // A coordinate can fall in the cropped margin while the other
+      // still locates the passage. Keep the target inside the page.
+      let frame = canvas.frames[number]
+      if anchor.x.isFinite && anchor.y.isFinite {
+        let size = CGSize(width: min(1, frame.width), height: min(1, frame.height))
+        let origin = CGPoint(x: max(frame.minX, min(anchor.x, frame.maxX - size.width)),
+                             y: max(frame.minY, min(anchor.y, frame.maxY - size.height)))
+        let box = CGRect(origin: origin, size: size)
         goToDestination(number, box: box, position: 0)
       } else {
         goToPage(number)
