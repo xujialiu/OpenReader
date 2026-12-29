@@ -1,6 +1,6 @@
 import { FileMode, type File } from 'expo-file-system';
 import { Alert } from 'react-native';
-import { documentIdOf } from '../core/document/identity';
+import { asDocumentId, documentIdOf } from '../core/document/identity';
 import type { LibraryEntry } from '../core/document/library';
 import { bytesAsArchive, type ArchiveBytes } from '../core/document/zip';
 import { replaceEpubPublication } from './epub-publication';
@@ -33,6 +33,20 @@ function version(file: File, id: string) {
   const archive = openArchive(file);
   try { return markdownCopy(archive, id).current ? null : documentIdOf(archive); }
   finally { archive.close(); }
+}
+
+/** Only a committed archive rename can expose the new marker at this path.
+ * Resolve a pending Recheck before any Download is restored on cold launch. */
+export function currentMarkdownNavigation(document: string) {
+  const id = asDocumentId(document);
+  if (!id) throw new Error('The Markdown Document Id is invalid.');
+  const file = documentFile(id, 'epub');
+  if (!file.exists) return null;
+  const archive = openArchive(file);
+  try {
+    const copy = markdownCopy(archive, id);
+    return copy.current ? copy.navigation() : null;
+  } finally { archive.close(); }
 }
 
 /** Called only for an explicit reimport of the same Markdown Document Id.

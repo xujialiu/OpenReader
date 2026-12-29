@@ -292,7 +292,17 @@ export function replaceEpubPublication(id: DocumentId, archive: File, bytes: Uin
       const uri = directory.uri;
       const backup = new Directory(staging, name);
       directory.moveSync(backup);
-      restore.push(() => backup.moveSync(new Directory(uri)));
+      restore.push(() => {
+        const target = new Directory(uri);
+        if (target.exists) throw new Error('The earlier package location is in use.');
+        backup.moveSync(target);
+      });
+    }
+    function rollback() {
+      while (restore.length) {
+        try { restore.pop()!(); } catch { cleanup = false; }
+      }
+      if (!cleanup) throw new Error('The earlier reading copy could not be fully restored. Its backup was retained.');
     }
     staging.create();
     try {
@@ -301,19 +311,22 @@ export function replaceEpubPublication(id: DocumentId, archive: File, bytes: Uin
       archive.copySync(previous);
       await commit(() => {
         if (pending.get(id)?.done !== done) throw new Error('The Document is in use. Try the update again.');
-        park(new Directory(root), 'previous');
-        park(legacyDirectory(id), 'legacy');
-        native.replaceFile(candidate.uri, archive.uri);
-        restore.push(() => native.replaceFile(previous.uri, archive.uri));
-        extracted.moveSync(new Directory(root));
-        restore.push(() => new Directory(root).moveSync(new Directory(staging, 'next')));
+        try {
+          park(new Directory(root), 'previous');
+          park(legacyDirectory(id), 'legacy');
+          native.replaceFile(candidate.uri, archive.uri);
+          restore.push(() => native.replaceFile(previous.uri, archive.uri));
+          extracted.moveSync(new Directory(root));
+          restore.push(() => new Directory(root).moveSync(new Directory(staging, 'next')));
+        } catch (error) {
+          // Restore synchronously before SQLite releases its recovery record.
+          rollback();
+          throw error;
+        }
       });
     } catch (error) {
       // A late SQLite COMMIT failure must also put the old files back.
-      for (const undo of restore.reverse()) {
-        try { undo(); } catch { cleanup = false; }
-      }
-      if (!cleanup) throw new Error('The earlier reading copy could not be fully restored. Its backup was retained.');
+      rollback();
       throw error;
     } finally {
       if (cleanup) {

@@ -5,7 +5,7 @@ import { File } from 'expo-file-system';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { prepareEpubPublication, publicationRoot } from '../../src/app/epub-publication';
-import { offerMarkdownUpgrade } from '../../src/app/markdown-upgrade';
+import { currentMarkdownNavigation, offerMarkdownUpgrade } from '../../src/app/markdown-upgrade';
 import { clearDocumentHighlights, readHighlights, saveHighlight, saveHighlightNote } from '../../src/app/saved-highlight-store';
 import type { Library } from '../../src/app/use-library';
 import { asDocumentId } from '../../src/core/document/identity';
@@ -154,7 +154,9 @@ function retained() {
 it('upgrades the same Document once, including an equal-length package, without rewriting its records', async () => {
   const marks = readHighlights(id);
   const position = current?.position;
+  expect(currentMarkdownNavigation(id)).toBeNull();
   expect(await offerMarkdownUpgrade(library, entry, makeCopy)).toBe(true);
+  expect(currentMarkdownNavigation(id)?.sections[0]?.path).toBe(part);
   expect(fs.readFileSync(fileURLToPath(io.archive))).toEqual(Buffer.from(candidate));
   expect(fs.readFileSync(prepared)).toEqual(Buffer.from(unzipSync(candidate)[part]));
   expect(current?.position).toBe(position);

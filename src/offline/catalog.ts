@@ -668,9 +668,35 @@ export class OfflineCatalog {
       await recordSegmentation(tx, segmentation);
     });
   }
-  /** Publish only after every catalogue write succeeds. Keep the old memberships
-   * for Recheck's coverage comparison and never infer a new chapter selection. */
-  async replaceMarkdownCopy(document: string, next: NarrationPlan, holds: RecheckGrant[], publish: () => void) {
+  /** A process can die after the archive rename but before SQLite commits. Record
+   * the pending Recheck first, without storing any manuscript or Note text. */
+  async replaceMarkdownCopy(document: string, taskDocument: string, next: NarrationPlan, holds: RecheckGrant[], publish: () => void) {
+    const intent = 'markdown-update:' + document;
+    await this.write(tx => tx.runAsync('INSERT OR REPLACE INTO state SELECT ?,? WHERE EXISTS(SELECT 1 FROM plans WHERE document=?)',
+      intent, JSON.stringify({ taskDocument, holds }), document));
+    let switched = false;
+    try {
+      await this.commitMarkdownCopy(document, next, holds, () => { publish(); switched = true; });
+    } catch (error) {
+      // When COMMIT itself fails the file rollback is still pending. Leave
+      // recovery eligible until the next open can see which copy survived.
+      if (!switched) await this.write(tx => tx.runAsync('DELETE FROM state WHERE name=?', intent));
+      throw error;
+    }
+  }
+  async recoverMarkdownUpdates(current: (id: string) => Promise<NarrationPlan | null>) {
+    const pending = await this.db.getAllAsync<{ name: string; value: string }>(
+      "SELECT name,value FROM state WHERE name LIKE 'markdown-update:%'");
+    for (const { name, value } of pending) {
+      const { taskDocument, holds } = JSON.parse(value);
+      const next = await current(taskDocument);
+      if (next) await this.commitMarkdownCopy(name.slice('markdown-update:'.length), next, holds, () => {});
+      else await this.write(tx => tx.runAsync('DELETE FROM state WHERE name=?', name));
+    }
+  }
+  /** Keep the old memberships for Recheck's coverage comparison. Never infer a
+   * new chapter selection. Dequeue the intent atomically with the new holds. */
+  private async commitMarkdownCopy(document: string, next: NarrationPlan, holds: RecheckGrant[], publish: () => void) {
     return this.write(async tx => {
       const [plan] = await tx.getAllAsync<{ sections: string }>('SELECT sections FROM plans WHERE document=?', document);
       if (plan) {
@@ -692,7 +718,11 @@ export class OfflineCatalog {
             await tx.runAsync('DELETE FROM ' + table + ' WHERE document=?', document);
           }
         } else {
-          await tx.runAsync('UPDATE chapters SET recheck=1 WHERE document=? AND prepared=1 AND section IS NOT NULL', document);
+          // A previously silent chapter can gain text. Make it selectable
+          // again even though it has no memberships to schedule for Recheck.
+          await tx.runAsync('UPDATE chapters SET prepared=text_count>0,recheck=text_count>0 ' +
+            'WHERE document=? AND prepared=1 AND section IS NOT NULL', document);
+          await tx.runAsync("UPDATE plans SET prepared_sections='[]' WHERE document=?", document);
           await tx.runAsync("UPDATE chapters SET title=j.value->>'title' FROM json_each(?) j " +
             "WHERE document=? AND chapters.id=j.value->>'id'", JSON.stringify(next.chapters), document);
           // A paused or failed partial selection must not grant Resume all
@@ -702,7 +732,8 @@ export class OfflineCatalog {
               document, grant.voice, JSON.stringify(grant.chapters));
           }
         }
-      }
+      } else if (holds.length) throw new Error('The saved Download chapters are unavailable.');
+      await tx.runAsync('DELETE FROM state WHERE name=?', 'markdown-update:' + document);
       publish();
     });
   }
@@ -765,6 +796,7 @@ export class OfflineCatalog {
       for (const table of ["memberships", "chapters", "plans", "voices", "recheck_holds"])
         await tx.runAsync(`DELETE FROM ${table} WHERE document=?`, document);
       await tx.runAsync('DELETE FROM state WHERE name=?', `navigation-checked:${document}`);
+      await tx.runAsync('DELETE FROM state WHERE name=?', 'markdown-update:' + document);
       // The document's directory goes as one; per-clip removal is for chapters.
       await tx.runAsync("INSERT OR IGNORE INTO removals VALUES(?)", document);
     });

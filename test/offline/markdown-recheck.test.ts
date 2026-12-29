@@ -58,22 +58,50 @@ afterEach(() => {
 
 it('retains Clips and rolls back Recheck and holds on a failed publication', async () => {
   const { catalog } = store;
-  await expect(catalog.replaceMarkdownCopy(key, plan, holds, () => { throw new Error('disk full'); })).rejects.toThrow('disk full');
+  await expect(catalog.replaceMarkdownCopy(key, document, plan, holds, () => { throw new Error('disk full'); })).rejects.toThrow('disk full');
   expect(await catalog.recheckSections()).toEqual([]);
   expect(await catalog.recheckHolds(key, speaker)).toEqual([]);
   expect((await catalog.progress(key, speaker))[0].count).toBe(1);
   const publish = vi.fn();
-  await expect(catalog.replaceMarkdownCopy(key, { ...plan, sections: [] }, holds, publish)).rejects.toThrow(/Contents/);
+  await expect(catalog.replaceMarkdownCopy(key, document, { ...plan, sections: [] }, holds, publish)).rejects.toThrow(/Contents/);
   expect(publish).not.toHaveBeenCalled();
   expect((await repository.plan(document))?.chapters[0].recheck).toBe(false);
 });
 
 it('discards incompatible metadata only when there is no selection or saved audio', async () => {
   const publish = vi.fn();
-  await store.catalog.replaceMarkdownCopy(documentKey('other'), { ...plan, sections: [] }, [], publish);
+  await store.catalog.replaceMarkdownCopy(documentKey('other'), 'other', { ...plan, sections: [] }, [], publish);
   expect(publish).toHaveBeenCalledOnce();
   expect(await repository.plan('other')).toBeNull();
   expect(await repository.plan(document)).not.toBeNull();
+});
+
+it.each([false, true])('resolves an interrupted SQLite commit from the surviving archive (updated = %s)', async updated => {
+  const { catalog, connection } = store;
+  const transaction = connection.withExclusiveTransactionAsync.bind(connection);
+  const publish = vi.fn();
+  vi.spyOn(connection, 'withExclusiveTransactionAsync').mockImplementationOnce(transaction)
+    .mockImplementationOnce(run => transaction(async tx => {
+      await run(tx);
+      throw new Error('interrupted');
+    }));
+  await expect(catalog.replaceMarkdownCopy(key, document, plan, holds, publish)).rejects.toThrow('interrupted');
+  expect(publish).toHaveBeenCalledOnce();
+  expect(await catalog.recheckSections()).toEqual([]);
+  const current = vi.fn(async () => updated ? plan : null);
+  await catalog.recoverMarkdownUpdates(current);
+  await catalog.recoverMarkdownUpdates(current);
+  expect(current).toHaveBeenCalledExactlyOnceWith(document);
+  expect(await catalog.recheckSections()).toEqual(updated ? [{ document: key, section: 0 }] : []);
+  expect(await catalog.recheckHolds(key, speaker)).toEqual(updated ? [chapter.id] : []);
+  expect((await catalog.progress(key, speaker))[0].count).toBe(1);
+});
+
+it('makes a previously silent section selectable without preparing speech', async () => {
+  await repository.saveSection('other', 0, [{ ...chapter, texts: [] }]);
+  await store.catalog.replaceMarkdownCopy(documentKey('other'), 'other', plan, [], vi.fn());
+  expect((await repository.plan('other'))?.chapters[0]).toMatchObject({ prepared: false, recheck: false });
+  expect(await store.catalog.recheckSections()).toEqual([]);
 });
 
 it('reloads a cached plan and Rechecks a partial Download without requesting speech', async () => {

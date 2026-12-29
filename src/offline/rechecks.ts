@@ -37,11 +37,11 @@ export function createRechecks(deps: RecheckDeps) {
   async function run() {
     if (stopped || running || !deps.allowed()) return;
     running = true;
+    const requested = revision;
     try {
       // A reading-copy replacement can invalidate a catalogue query while
       // it is in flight. Do not publish the older list over that retry.
       if (!pending) {
-        const requested = revision;
         const sections = await deps.sections();
         if (requested !== revision) return;
         pending = sections;
@@ -59,11 +59,11 @@ export function createRechecks(deps: RecheckDeps) {
       } catch (error) {
         // Foreground interruption/preemption is retried on the next wake.
         // Actual failures are bounded to once per foreground visit.
-        if (!(error instanceof RecheckInterrupted)) { failed.add(key(next)); deps.failed(next, error); }
+        if (requested === revision && !(error instanceof RecheckInterrupted)) { failed.add(key(next)); deps.failed(next, error); }
       }
     } catch (error) {
       // A failed catalogue read retries on a new foreground visit, not every 25 ms.
-      pending = [];
+      if (requested === revision) pending = [];
       deps.failed({ document: '', section: -1 }, error);
     } finally {
       running = false;

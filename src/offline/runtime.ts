@@ -902,7 +902,7 @@ export async function recheckMarkdownCopy(document: string, navigation: Document
       document: key, voice: voiceKey(task.voice),
       chapters: task.state === 'done' ? task.failed : task.chapters,
     }));
-    await catalog.replaceMarkdownCopy(key, navigationPlan(navigation), holds, () => {
+    await catalog.replaceMarkdownCopy(key, document, navigationPlan(navigation), holds, () => {
       assertMarkdownIdle(document);
       publish();
     });
