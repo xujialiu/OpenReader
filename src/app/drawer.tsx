@@ -676,7 +676,7 @@ export function DrawerMenuRow<T extends string | number>({ label, choices, chose
 }) {
   return (
     <View style={styles.menuRow}>
-      <ChoiceMenu label={label} choices={choices} chosen={chosen} onChoose={onChoose}>
+      <ChoiceMenu label={label} choices={choices} chosen={chosen} onChoose={onChoose} busy={busy}>
         <View style={styles.menuWords}>
           <RowWords label={label} value={choices.find((choice) => choice.value === chosen)?.label} typography={styles.menuTypography} />
           {busy ? <LoadingSpinner /> : <Icon name="menu" color={INK.secondary} size={18} />}

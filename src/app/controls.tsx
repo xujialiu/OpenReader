@@ -18,7 +18,7 @@
 
 import { Button, Host, Image as SymbolImage, Menu, RNHostView, Toggle, type ToggleProps } from '@expo/ui/swift-ui';
 import {
-  accessibilityAddTraits, accessibilityElement, accessibilityLabel, buttonStyle, contentShape,
+  accessibilityAddTraits, accessibilityElement, accessibilityLabel, accessibilityValue, buttonStyle, contentShape,
   disabled as nativeDisabled, font, frame, glassEffect, menuOrder, shapes,
 } from '@expo/ui/swift-ui/modifiers';
 import { Children, createContext, isValidElement, useContext, useMemo, useState, type ReactNode } from 'react';
@@ -588,8 +588,8 @@ export interface Choice<T extends string | number> {
  * replaces them starts with no traits at all — measured, XCTest saw it as an
  * `Other` until `isButton` was added back.
  */
-export function ChoiceMenu<T extends string | number>({ label, choices, chosen, onChoose, children, disabled = false }: {
-  label: string; choices: readonly Choice<T>[]; chosen: T; onChoose(next: T): void; children: ReactNode; disabled?: boolean;
+export function ChoiceMenu<T extends string | number>({ label, choices, chosen, onChoose, children, disabled = false, busy = false }: {
+  label: string; choices: readonly Choice<T>[]; chosen: T; onChoose(next: T): void; children: ReactNode; disabled?: boolean; busy?: boolean;
 }) {
   const current = choices.find((choice) => choice.value === chosen)?.label ?? '';
   const { fontScale } = useWindowDimensions();
@@ -607,7 +607,9 @@ export function ChoiceMenu<T extends string | number>({ label, choices, chosen, 
       <Host ignoreSafeArea="all" style={[StyleSheet.absoluteFill, { height }]}>
       <Menu
         label={<RNHostView><View style={styles.menuRow} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">{children}</View></RNHostView>}
-        modifiers={[nativeDisabled(disabled), menuOrder('fixed'), accessibilityElement('ignore'), accessibilityLabel(current ? `${label}, ${current}` : label), accessibilityAddTraits(['isButton'])]}
+        modifiers={[nativeDisabled(disabled), menuOrder('fixed'), accessibilityElement('ignore'),
+          accessibilityLabel(current ? `${label}, ${current}` : label), accessibilityAddTraits(['isButton']),
+          ...(busy ? [accessibilityValue('Pending')] : [])]}
       >
         {choices.map((choice) => (
           <Toggle key={choice.value} label={choice.label} systemImage={choice.icon} isOn={choice.value === chosen}
