@@ -26,5 +26,6 @@
  * 19: recognize halfwidth and small CJK stops before digits and Latin (#240).
  * 20: keep decimal digits together across direction marks (#1092).
  * 21: treat spaced ellipses as one punctuation run (#241).
+ * 22: recognize both Greek question marks under the Pontic fallback (#994).
  */
-export const SEGMENTATION = 21;
+export const SEGMENTATION = 22;

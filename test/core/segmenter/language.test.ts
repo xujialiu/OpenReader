@@ -98,11 +98,19 @@ describe('supplementary characters in language-specific sentence rules (#1086)',
 });
 
 describe('the Greek question mark U+037E (#994)', () => {
-  it.each(['el', 'el-GR', 'ell', 'GRE_gr'])('separates the answer under %s in Reading and Download', tag => {
+  it.each(['el', 'el-GR', 'ell', 'GRE_gr', 'pnt', 'PNT'])('separates the answer under %s in Reading and Download', tag => {
     const text = 'Ναι\u037e Όχι.';
     const expected = ['Ναι\u037e', 'Όχι.'];
     expect(reading(text, tag)).toEqual(expected);
     expect(download(text, tag)).toEqual(expected);
+  });
+
+  it('uses the same Greek rule for both spellings in the pinned Pontic fallback', () => {
+    expect(tableWalk('pnt')).toBe('el');
+    const text = 'Ναι; Ναι\u037e [Ναι\u037e Όχι.] Τέλος.';
+    const expected = ['Ναι;', 'Ναι\u037e', '[Ναι\u037e Όχι.] Τέλος.'];
+    expect(reading(text, 'pnt')).toEqual(expected);
+    expect(download(text, 'pnt')).toEqual(expected);
   });
 
   it('keeps the original punctuation and offsets even when questions repeat', () => {

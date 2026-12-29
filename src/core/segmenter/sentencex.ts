@@ -106,11 +106,12 @@ export const splitWithSentencex: SplitSentences = (language, text) => {
 
 // These three rule sets and their fallbacks use a character class without
 // the Unicode flag. One half of 🙂 can be mistaken for punctuation (#1086).
-const CODE_UNIT_RULES = new Set(['el', 'hy', 'my', 'pnt', 'hyw', 'kjp', 'mnw']);
+const GREEK_RULES = new Set(['el', 'pnt']);
+const CODE_UNIT_RULES = new Set([...GREEK_RULES, 'hy', 'my', 'hyw', 'kjp', 'mnw']);
 
 function sentencePieces(rule: string, text: string): string[] {
   // Greek sentencex recognizes U+003B but misses its equivalent U+037E (#994).
-  let sample = rule === 'el' ? text.replace(/\u037e/g, ';') : text;
+  let sample = GREEK_RULES.has(rule) ? text.replace(/\u037e/g, ';') : text;
   // The halfwidth and small forms also end a sentence immediately before
   // a digit or a lowercase Latin word. Leave decimal points alone (#240).
   if (/[｡﹗﹖]/u.test(sample)) sample = sample.replace(/｡/g, '。').replace(/﹗/g, '！').replace(/﹖/g, '？');
