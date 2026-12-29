@@ -1,6 +1,6 @@
 import { graphemeSegments } from 'unicode-segmenter/grapheme';
 import { alignWordsToText, type TimedWord } from '../align';
-import { PCM_SAMPLE_RATE, base64ToBytes, concatBytes, encodedClip, pcmSeconds } from './audio';
+import { PCM_SAMPLE_RATE, base64ToBytes, concatBytes, pcmSeconds, readClip } from './audio';
 import { SynthesisError } from './errors';
 import { consume, responseErrorText, responseJSON, throwIfAborted } from './response';
 import { mayRetryServerError, serverErrorNote, serverErrorPause } from './server-error';
@@ -227,7 +227,7 @@ export function splitForSpeechify(text: string, max = MAX_INPUT_CHARS): { text: 
 }
 
 /** What the reply's `audio_format` names, for the formats the API can answer with other than `pcm`. */
-const MIME: Record<string, string> = { mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', aac: 'audio/aac' };
+const MIME: Record<string, string> = { pcm: 'audio/pcm', mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', aac: 'audio/aac' };
 
 type SpeechReply = { audio_data?: unknown; audio_format?: unknown; speech_marks?: unknown };
 
@@ -359,7 +359,7 @@ export function createSpeechifyProvider(cfg: SpeechifyConfig, deps: SpeechifyDep
     }
   }
 
-  function audioBytes(reply: SpeechReply, what: string): Uint8Array<ArrayBuffer> {
+  function audioClip(reply: SpeechReply, what: string): SynthesisResult {
     const data = reply?.audio_data;
     if (typeof data !== 'string' || !data.trim()) throw new SynthesisError('unknown', `${what}: the reply carried no audio`);
     let bytes: Uint8Array<ArrayBuffer>;
@@ -368,11 +368,9 @@ export function createSpeechifyProvider(cfg: SpeechifyConfig, deps: SpeechifyDep
     } catch (e) {
       throw new SynthesisError('unknown', `${what}: the audio was not valid base64 (${e})`);
     }
-    // A dangling byte would shift every sample in the next piece.
-    if (str(reply.audio_format) === 'pcm' && bytes.length % 2) {
-      throw new SynthesisError('decode-failed', `${what}: incomplete PCM audio frame`);
-    }
-    return bytes;
+    // A container header must never be counted as samples, even in a PCM reply.
+    const type = MIME[str(reply.audio_format)];
+    return readClip(bytes, typeof type === 'string' ? type : 'audio/mpeg');
   }
 
   async function synthesizeOnce(body: Record<string, unknown>, what: string, signal?: AbortSignal): Promise<{ reply: SpeechReply; note: string }> {
@@ -409,12 +407,7 @@ export function createSpeechifyProvider(cfg: SpeechifyConfig, deps: SpeechifyDep
 
     if (pieces.length === 1) {
       const { reply, note } = await synthesizeOnce({ input: pieces[0].text, ...base }, what, signal);
-      const bytes = audioBytes(reply, what);
-      const format = str(reply.audio_format);
-      // The reply names its own format, so there is nothing to sniff: PCM is
-      // what was asked for, and anything else is handed on to be decoded.
-      const clip: SynthesisResult =
-        format === 'pcm' ? { audio: 'pcm', samples: bytes, sampleRate: PCM_SAMPLE_RATE } : encodedClip(bytes, MIME[format] ?? 'audio/mpeg');
+      const clip = audioClip(reply, what);
       return finish(clip, pieceTimings(reply, pieces[0], 0), `${model}${note}`);
     }
 
@@ -430,12 +423,15 @@ export function createSpeechifyProvider(cfg: SpeechifyConfig, deps: SpeechifyDep
     let notes = '';
     for (const piece of pieces) {
       const { reply, note } = await synthesizeOnce({ input: piece.text, ...base }, what, signal);
-      const bytes = audioBytes(reply, what);
-      const format = str(reply.audio_format);
-      if (format !== 'pcm') throw new SynthesisError('unknown', `${what}: asked for PCM for a piece of a long utterance, got ${format || 'no format'}`);
-      chunks.push(bytes);
+      const clip = audioClip(reply, what);
+      if (clip.audio !== 'pcm') {
+        const format = str(reply.audio_format);
+        const received = format === 'pcm' ? clip.mediaType : format || 'no format';
+        throw new SynthesisError('unknown', `${what}: asked for PCM for a piece of a long utterance, got ${received}`);
+      }
+      chunks.push(clip.samples);
       timestamps.push(...pieceTimings(reply, piece, seconds));
-      seconds += pcmSeconds(bytes.length, PCM_SAMPLE_RATE);
+      seconds += pcmSeconds(clip.samples.length, clip.sampleRate);
       notes += note;
     }
     return finish({ audio: 'pcm', samples: concatBytes(chunks), sampleRate: PCM_SAMPLE_RATE }, timestamps, `${model} in ${pieces.length} pieces${notes}`);

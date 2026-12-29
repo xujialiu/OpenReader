@@ -15,6 +15,7 @@ import {
   type SpeechifyConfig,
   type SpeechifyDeps,
 } from '../../../src/core/providers/speechify';
+import { pcm16ToWav } from '../../../src/core/wav';
 import { PCM_SAMPLE_RATE } from '../../../src/core/providers/audio';
 
 const cfg: SpeechifyConfig = { apiKey: 'sk_test' };
@@ -399,8 +400,33 @@ describe('createSpeechifyProvider', () => {
       expect('timestamps' in (await provider(odd).synthesize('Hi', GEORGE))).toBe(false);
     });
 
-    // The reply names its own format, so nothing has to be sniffed: a format
-    // other than pcm is handed on for the playback layer to decode (ADR 0013)
+    it('recognizes a WAV declared as PCM and keeps its Word Timings (#1058)', async () => {
+      const wav = pcm16ToWav(pcm(1600), 16000);
+      const p = provider(async () => reply([['Hi', 0, 2, 0, 100]], wav));
+      await expect(p.synthesize('Hi', GEORGE)).resolves.toMatchObject({
+        audio: 'encoded', mediaType: 'audio/wav', bytes: wav,
+        timestamps: [{ charStart: 0, charEnd: 2, start: 0, end: 0.1 }],
+      });
+    });
+
+    it('rejects a header-only WAV even if declared as PCM (#1058)', async () => {
+      const p = provider(async () => reply([], pcm16ToWav(pcm(0), 24000)));
+      await expect(p.synthesize('Hi', GEORGE)).rejects.toMatchObject({ kind: 'decode-failed', retriable: false });
+    });
+
+    it('does not join an encoded first piece to raw samples (#1058)', async () => {
+      const fetch = vi.fn().mockResolvedValueOnce(reply([], pcm16ToWav(pcm(1), 24000))).mockResolvedValueOnce(reply([]));
+      await expect(provider(fetch).synthesize('a'.repeat(MAX_INPUT_CHARS + 1), GEORGE))
+        .rejects.toMatchObject({ retriable: false, message: expect.stringContaining('audio/wav') });
+      expect(fetch).toHaveBeenCalledOnce();
+    });
+
+    it('keeps raw PCM whose first sample resembles an MP3 frame (#1058)', async () => {
+      const samples = Uint8Array.of(0xff, 0xfb, 0x90, 1);
+      await expect(provider(async () => reply([], samples)).synthesize('Hi', GEORGE))
+        .resolves.toMatchObject({ audio: 'pcm', samples });
+    });
+
     it('hands on bytes of any other format the reply names, typed as that format', async () => {
       const ogg = vi.fn(async () => reply([], new Uint8Array([0x4f, 0x67, 0x67, 0x53]), 'ogg'));
       expect(await provider(ogg).synthesize('Hi', GEORGE)).toMatchObject({ audio: 'encoded', mediaType: 'audio/ogg' });
