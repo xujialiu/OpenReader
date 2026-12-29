@@ -418,3 +418,33 @@ it('names the Kindle section and synthesized Contents after its first visible he
   expect(readDocumentNavigation(bytesAsArchive(bytes)).chapters[0].title).toBe('Visible');
   expect(strFromU8(unzipSync(bytes)['EPUB/part-1.xhtml'])).toContain('<title>Visible</title>');
 });
+
+it.each([
+  ['class="extra"', '', '.extra .del {display:none}'],
+  ['style="display:none"', '', ''],
+  ['', 'class="extra"', 'body.extra .del {display:none}'],
+  ['', 'style="display:none"', ''],
+])('retains MOBI formatting across separators with div %j and body %j (#1038)', async (div, body, css) => {
+  const before = '<html><head><style>' + css + '</style></head><body ' + body + '><p>海</p>' +
+    '<div id="wrap" ' + div + '><section><p class="del">Note</p><mbp:pagebreak/>' +
+    '<p class="del">Note</p><mbp:pagebreak></mbp:pagebreak><p class="del">Note</p></section></div>' +
+    '<a href="#wrap">B</a><a filepos="0000000000">C</a>';
+  const html = before.replace('0000000000', String(Buffer.byteLength(before)).padStart(10, '0')) +
+    '<p>Note body.</p><p>After.</p></body></html>';
+  const bytes = await generateKindleEpub(plainMobi(html), 'Test', 'id');
+  const counts = (await indexReadingText(bytesAsArchive(bytes), async () => {})).map(section => section.length);
+  expect(counts).toEqual(body.startsWith('style') ? [0, 0, 0] : [1, 0, 17]);
+  const files = unzipSync(bytes);
+  const doc = new DOMParser().parseFromString(strFromU8(files['EPUB/part-3.xhtml']), 'application/xml');
+  const links = doc.getElementsByTagName('a');
+  expect(links[0].getAttribute('href')).toBe('part-1.xhtml#wrap');
+  const [part, anchor] = links[1].getAttribute('href')!.split('#');
+  expect(part).toBe('part-3.xhtml');
+  expect(doc.getElementById(anchor)?.textContent).toBe('Note body.');
+  expect(doc.getElementsByTagName('section')[0].parentNode?.nodeName).toBe('div');
+});
+
+it('refuses a MOBI with a hidden body (#1038)', async () => {
+  const html = '<html><body hidden><p>A</p><mbp:pagebreak/><p>B</p></body></html>';
+  await expect(generateKindleEpub(plainMobi(html), 'Test', 'id')).rejects.toThrow('no readable text');
+});

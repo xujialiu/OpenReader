@@ -13,7 +13,7 @@ interface Contents { title: string; href: string; children?: Contents[] }
 const part = (index: number) => `part-${index + 1}.xhtml`;
 const byName = (el: Element, name: string) => el.name.toLowerCase() === name;
 
-function sectionDom(raw: string, decode: (s: string) => string) {
+function sectionDom(raw: string, decode: (s: string) => string, prefixBytes = 0) {
   const html = decode(raw);
   const doc = parseDocument(html, { withStartIndices: true, withEndIndices: true, recognizeSelfClosing: true });
   const all = DomUtils.findAll(() => true, doc.children);
@@ -41,7 +41,8 @@ function sectionDom(raw: string, decode: (s: string) => string) {
   // MOBI6 splits at pagebreaks, so only the first section may have a body tag.
   const nodes = body?.children ?? doc.children;
   const elements = DomUtils.findAll(() => true, nodes);
-  return { raw, nodes, elements, head, guide: all.find(el => el.name === 'reference' && el.attribs.type === 'toc') };
+  const prefix = prefixBytes ? decode(raw.slice(0, prefixBytes)).length : 0;
+  return { raw, nodes, elements, head, body, prefix, guide: all.find(el => el.name === 'reference' && el.attribs.type === 'toc') };
 }
 
 // MOBI6 is one HTML stream. Once split, a fragment can name a different file.
@@ -54,7 +55,8 @@ function resolveMobiFragments(pages: ReturnType<typeof sectionDom>[]) {
       const name = el.name === 'a' && el.attribs.name;
       if (name) el.attribs.id ||= name;
       const id = el.attribs.id;
-      if (id) {
+      // Continued wrappers keep their CSS selectors but declare the anchor only once.
+      if (id && el.startIndex! >= page.prefix) {
         const target = { section, id, character: el.startIndex! };
         anchors.set(id, anchors.has(id) ? null : target);
         if (name && name !== id) anchors.set(name, anchors.has(name) ? null : target);
@@ -92,7 +94,7 @@ function hasFallbackContent(page: ReturnType<typeof sectionDom>) {
     if (node.attribs.class || node.attribs.style || !/^(a|p|div|span|br|em|strong|b|i|pre|h[1-6])$/.test(node.name)) return true;
     return node.children.some(visible);
   }
-  return page.nodes.some(visible);
+  return page.body?.attribs.hidden === undefined && page.nodes.some(visible);
 }
 
 function contentsLabel(el: Element) {
@@ -226,8 +228,8 @@ export async function generateKindleEpub(bytes: Uint8Array, fallbackTitle: strin
   const book = await openKindle(bytes);
   const source = await kindleSections(book);
   const decode = (binary: string) => book.decode(strToU8(binary, true));
-  const pages = source.markup.map(raw => sectionDom(raw, decode));
-  if (!pages.some(page => page.nodes.some(hasReadingText)))
+  const pages = source.markup.map((raw, i) => sectionDom(raw, decode, source.prefixBytes?.[i]));
+  if (!pages.some(page => page.body?.attribs.hidden === undefined && page.nodes.some(hasReadingText)))
     throw new Error('This Kindle book contains no readable text.');
   const fragments = book.headers.kf8 ? undefined : resolveMobiFragments(pages);
   const resolved = new Map<string, string>();
@@ -298,7 +300,10 @@ export async function generateKindleEpub(bytes: Uint8Array, fallbackTitle: strin
       const anchor = textIds[i].get(node);
       return anchor ? `<span id="${anchor}">${serialize(node)}</span>` : serialize(node);
     }).join('');
-    sections.push({ href: part(i), title: label || title, body, head, properties: props.join(' ') });
+    const attrs = (book.headers.kf8 ? page : pages[0]).body?.attribs;
+    const bodyStyle = attrs?.style && await resources.replace(attrs.style);
+    sections.push({ href: part(i), title: label || title, body, head,
+      bodyClass: attrs?.class, bodyStyle, hidden: attrs?.hidden !== undefined, properties: props.join(' ') });
     if (i % 16 === 15) await new Promise(resolve => setTimeout(resolve, 0));
   }
   if (exth?.coverOffset !== undefined && exth.coverOffset < 0xffffffff)
