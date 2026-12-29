@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DEFAULT_SETTINGS, type AppSettings } from '../../src/app/settings';
 import { useReading, type Reading } from '../../src/app/use-reading';
+import { useNowPlaying } from '../../src/now-playing';
+import { installNowPlayingDouble } from '../now-playing/native-double';
 import type { SynthesisResult } from '../../src/core/providers/types';
 import { createPlaybackEngine, type PlaybackEngine } from '../../src/playback/engine';
 import type { ReportedBlock } from '../../src/renderer/messages';
@@ -151,6 +153,55 @@ afterEach(async () => {
   tree = undefined;
   for (const engine of engines.splice(0)) await engine.dispose();
   vi.useRealTimers();
+});
+
+const card = { position: 0, playing: false };
+installNowPlayingDouble({
+  show({ position, playing }) { Object.assign(card, { position, playing }); },
+  setPosition(position) { card.position = position; },
+  hide() { Object.assign(card, { position: 0, playing: false }); },
+  addListener: () => ({ remove() {} }),
+});
+
+it.each(['playing', 'paused', 'Voice'])('resets Now Playing with the source clock, %s (#1068)', async change => {
+  let settings: AppSettings = {
+    ...DEFAULT_SETTINGS, provider: 'fish', enabledProviders: ['fish'], voice: 'A', rate: 1,
+    pauses: { sentenceMs: 0, paragraphMs: 400 },
+  };
+  const blocks: ReportedBlock[] = Array.from({ length: 8 }, (_, at) => ({
+    id: `0.${at}`, text: `Paragraph number ${at}.`, role: 'paragraph', section: 's0.xhtml', sectionIndex: 0,
+    cfi: `epubcfi(/6/2[s0]!/4/${2 * (at + 1)})`,
+  }));
+  let reading!: Reading;
+  function Probe() {
+    reading = useReading(settings, { hasKey: true, writtenAt: 0 }, null, 'sha256:' + 'd'.repeat(64));
+    useNowPlaying({ title: 'Book', chapter: '', cover: null, rate: 1, live: reading.status.utterance !== null,
+      playing: reading.status.playing, onIntent() {} });
+    return null;
+  }
+  await act(async () => { tree = create(createElement(Probe)); });
+  await act(async () => { world.page!.onBlocks!(blocks, { index: 0, href: 's0.xhtml', spine: 1 }); });
+  await act(async () => reading.play());
+  await settle();
+  const old = node().position!;
+  await act(async () => old({ value: 1.01 }));
+  expect(card).toEqual({ playing: true, position: 1.01 });
+  if (change !== 'playing') {
+    await act(async () => reading.pause());
+    expect(card).toEqual({ playing: false, position: 1.01 });
+  }
+  if (change === 'Voice') {
+    settings = { ...settings, voice: 'B' };
+    await act(async () => tree!.update(createElement(Probe)));
+  } else await act(async () => reading.seekTo(0));
+  await act(async () => old({ value: 1.02 }));
+  expect(card).toEqual({ playing: change === 'playing', position: 0 });
+  if (change === 'playing') await act(async () => reading.pause());
+  expect(card).toEqual({ playing: false, position: 0 });
+  await act(async () => reading.play());
+  await settle();
+  await act(async () => node().position!({ value: 1.03 }));
+  expect(card).toEqual({ playing: true, position: 1.03 });
 });
 
 describe('the Reader: previous-sentence in a Downloaded chapter, pressed while the next Clip is being decoded', () => {

@@ -1779,6 +1779,10 @@ export function useReading(
       // Initial voice; successful live handovers retain this engine (ADR 0026).
       voice: settings.voice,
       clock,
+      onSourceReset() {
+        // A seek can stay paused indefinitely without a position callback.
+        if (!endedRef.current) lockScreenPosition(0);
+      },
       onError: report,
       onRefusalsCleared(errors) {
         if (endedRef.current) return;

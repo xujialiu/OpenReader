@@ -92,6 +92,8 @@ export interface PlaybackEngineDeps {
   voice: string;
   /** Where the clock goes: the renderer's bridge (ADR 0005) and the lock screen (ADR 0016) are two readers of one clock. */
   clock: ReaderClock;
+  /** The old source no longer provides an elapsed time, even while paused. */
+  onSourceReset?(): void;
   /** Reported, never thrown. A synthesis that failed, a decode that failed, a session that would not activate. */
   onError(error: unknown): void;
   /** A seek, retry or handover superseded these Clip failures (#1062). */
@@ -804,6 +806,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
     announced = false;
     graph?.clear();
     timeline.reset();
+    if (graph) deps.onSourceReset?.();
     lastQueued = null;
     stopLine = null;
     afterLine = null;
@@ -1168,6 +1171,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
       prepared.clear();
       const built = graph;
       graph = null;
+      if (built) deps.onSourceReset?.();
       await built?.dispose();
     },
   };
