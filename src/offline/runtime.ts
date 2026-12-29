@@ -83,7 +83,7 @@ let preparationCurrent = false;
 let fishModelChangedBeforeLoad = false;
 // Switching off retires pending work. Switching on also retires work that
 // began while disabled, before it can use a new Address or Model (#895, #897).
-// Applying a different OpenRouter Model also retires pending permissions.
+// Applying a different Fish Audio or OpenRouter Model also retires pending permissions.
 const activationChanges = new Map<ProviderId, symbol>();
 // Delete can arrive before Download selected has a task to retire (#896).
 const pendingSelections = new Set<Pick<DownloadTask, 'document' | 'voice' | 'chapters'>>();
@@ -1230,6 +1230,7 @@ export function configureDownloads(next: AppSettings): void {
     if (changedFish && !loaded) fishModelChangedBeforeLoad = true;
     // A switch away and back can finish before the task snapshot or a
     // Consent answer arrives. Neither is permission to resume the old work.
+    if (changedFish) activationChanges.set('fish', Symbol());
     if (changedOpenRouter) activationChanges.set('openrouter', Symbol());
     for (const task of tasks) {
       if (task.state === 'done') continue;
