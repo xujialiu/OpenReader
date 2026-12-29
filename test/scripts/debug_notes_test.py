@@ -65,11 +65,33 @@ class DebugLogCopy(unittest.TestCase):
                 target.write_text(text[:100] if name == self.short else text)
         return subprocess.CompletedProcess([], int(name in self.failures), '', '')
 
-    def copy(self, *failures):
+    def copy(self, *failures, syslog=False):
         self.failures = set(failures)
-        with patch.object(self.pull, 'devicectl', self.device), patch.object(sys, 'argv', ['pull', 'fixture', str(self.out)]):
+        argv = ['pull', 'fixture', str(self.out)] + (['--syslog'] if syslog else [])
+        with patch.object(self.pull, 'devicectl', self.device), patch.object(sys, 'argv', argv):
             with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
                 return self.pull.main()
+
+    def test_failed_system_export_keeps_the_debug_log_but_does_not_publish_partial_lines(self):
+        def run_tool(command, stdout=None):
+            if stdout:
+                stdout.write('partial')
+                return subprocess.CompletedProcess(command, 1)
+            return subprocess.CompletedProcess(command, 0)
+
+        with patch.object(self.pull.subprocess, 'run', run_tool):
+            self.assertEqual(self.copy(syslog=True), 2)
+        self.assertTrue((self.out / 'span.txt').exists())
+        self.assertFalse((self.out / 'system-openreader.txt').exists())
+
+    def test_unavailable_system_log_tool_is_a_collection_error(self):
+        with patch.object(self.pull.subprocess, 'run', side_effect=FileNotFoundError('fixture')):
+            self.assertEqual(self.copy(syslog=True), 2)
+
+    def test_successful_empty_system_log_is_valid(self):
+        with patch.object(self.pull.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)):
+            self.assertEqual(self.copy(syslog=True), 0)
+        self.assertEqual((self.out / 'system-openreader.txt').read_text(), '')
 
     def test_failed_folder_and_listing_do_not_produce_a_span(self):
         self.assertEqual(self.copy('debug-log', 'listing'), 2)

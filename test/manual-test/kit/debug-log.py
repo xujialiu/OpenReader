@@ -121,10 +121,15 @@ def collect(pmd3, udid, out, first, last):
         return 2
     local = lambda at: at.astimezone().strftime('%Y-%m-%d %H:%M:%S')
     shown = os.path.join(out, 'system-openreader.txt')
-    with open(shown, 'w') as handle:
-        subprocess.run(['/usr/bin/log', 'show', '--archive', archive, '--start', local(first),
-                        '--end', local(last + dt.timedelta(seconds=1)), '--style', 'compact',
-                        '--predicate', 'process == "OpenReader"'], stdout=handle)
+    partial = shown + '.partial'
+    with open(partial, 'w') as handle:
+        result = subprocess.run(['/usr/bin/log', 'show', '--archive', archive, '--start', local(first),
+                                 '--end', local(last + dt.timedelta(seconds=1)), '--style', 'compact',
+                                 '--predicate', 'process == "OpenReader"'], stdout=handle)
+    if result.returncode:
+        print(f'Could not read the system log archive (exit {result.returncode}).', file=sys.stderr)
+        return 2
+    os.replace(partial, shown)
     with open(shown, encoding='utf-8', errors='replace') as handle:
         lines = sum(1 for _ in handle)
     print(f'{archive}\n{shown}: {lines} lines of OpenReader over the span', flush=True)
@@ -159,7 +164,13 @@ def main():
     print(summary, end='', flush=True)
     with open(os.path.join(args.out, 'span.txt'), 'w') as handle:
         handle.write(summary)
-    return collect(args.pmd3, args.udid, args.out, first, last) if args.syslog else 0
+    if not args.syslog:
+        return 0
+    try:
+        return collect(args.pmd3, args.udid, args.out, first, last)
+    except OSError as error:
+        print(f'Could not collect the system log: {error}', file=sys.stderr)
+        return 2
 
 
 if __name__ == '__main__':
