@@ -48,6 +48,7 @@ import { hasReadingCopy, identifyFile, identifyManuscript, indexImportContents, 
 import { displayNames, forgetDisplayName, saveDisplayName } from './display-names';
 import { forgetEpubCover } from './document-cover-cache';
 import { refreshReadingProgress } from './document-progress';
+import { retirePdfCoverRequest } from './pdf-cover';
 import { migrateDocumentIds, readLibrary, removeDocumentFile, removePdfCover, thisDevice, withImportSnapshot, writeLibrary, type KeepOptions, type LoadedLibrary } from './library';
 import { assertLibraryWritable } from './library-protection';
 import { sourceFormat } from './source-format';
@@ -164,9 +165,9 @@ const byNewestFirst = (a: LibraryEntry, b: LibraryEntry): number => b.stamp.at -
 // A new registration can reuse an old key after Delete (#1046). Only
 // retire cached results once the replacement has committed.
 function refreshPublication({ id, format }: LibraryEntry) {
-  if (format === 'pdf') return;
-  if (format === 'epub' || isKindleFormat(format)) forgetEpubCover(id);
-  refreshReadingProgress(id);
+  if (format === 'pdf') retirePdfCoverRequest(id);
+  else if (format === 'epub' || isKindleFormat(format)) forgetEpubCover(id);
+  refreshReadingProgress(id, format);
 }
 
 const NOTHING_READ: LoadedLibrary = {
@@ -313,7 +314,7 @@ export function useLibrary(): Library {
           keepFile({ ...added, identity: exact }, source, keepOptions);
           if (exact.format === 'epub') importContents.current.set(exact.id, added.filesId);
         } else keepRepackedFile(kept, added.filesId, source, keepOptions);
-        if (kept.format === 'epub' || added.readingCopy) refreshPublication(kept);
+        if (!needsReadingCopy(kept.format) || added.readingCopy) refreshPublication(kept);
         setEntries([...entries]);
         return { entry: kept, duplicate: true };
       };
@@ -375,7 +376,7 @@ export function useLibrary(): Library {
         }
       });
       if (entry.format === 'epub') importContents.current.set(entry.id, added.filesId);
-      refreshPublication(entry);
+      if (entry.format !== 'pdf') refreshPublication(entry);
       return { entry, duplicate: false };
     },
     [commit, stamp, folders],
