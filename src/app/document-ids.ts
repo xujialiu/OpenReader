@@ -30,7 +30,7 @@
  * entries pointing at their original files, ready for a retry.
  */
 
-import type { DocumentFormat, DocumentId, LibraryEntry } from '../core/document';
+import { newerThan, type DocumentFormat, type DocumentId, type LibraryEntry } from '../core/document';
 
 /** One file to move: the name its bytes are stored under now, and the name they belong under. */
 export interface IdRename {
@@ -114,11 +114,16 @@ export function planIdMigration(
   let merged = 0;
   for (const [id, group] of groups) {
     const winner = group.reduce((best, one) => (one.entry.stamp.at > best.entry.stamp.at ? one : best));
-    winners.set(id, { ...winner.entry, id });
+    // The newest entry supplies the metadata and EPUB (ADR 0004). Its
+    // Reading Position has a separate Stamp and wins a tie (ADR 0031).
+    let position = winner.entry.position;
     merged += group.length - 1;
     for (const one of group) {
+      const candidate = one.entry.position;
+      if (candidate && newerThan(candidate.stamp, position?.stamp)) position = candidate;
       if (one !== winner && one.entry.id !== id) renames.push({ from: one.entry.id, to: id, format: one.entry.format, superseded: true });
     }
+    winners.set(id, { ...winner.entry, id, position });
     if (winner.entry.id !== id) renames.push({ from: winner.entry.id, to: id, format: winner.entry.format });
   }
 

@@ -132,6 +132,42 @@ describe('planAdoption', () => {
   });
 });
 
+describe('Library rows sharing a Document Id after an earlier migration (#960)', () => {
+  it.each([
+    [10, 20, 0, 20], [20, 10, 0, 20], [10, 20, 15, 20], [10, 20, 30, 30],
+  ])('reconciles positions %i and %i with remote %i', async (first, second, remote, expected) => {
+    const { parseLibrary, serializeLibrary } = await import('../../src/core/document');
+    const { serializePositionsFile } = await import('../../src/core/sync/positions-file');
+    const { createPositionsTransport } = await import('../../src/core/sync/transport');
+    const rows = [first, second].map((at, index) => entry(A, {
+      stamp: { at: 22 - index * 2, device: 'phone' },
+      position: readingPositionAt(createLocator('epub', 'epubcfi(/6/2!/4/2)'), 'Local ' + at, 0, 8, { at, device: 'phone' }),
+    }));
+    const parsed = parseLibrary(serializeLibrary(rows));
+    if (!parsed.ok) throw new Error('Library unreadable');
+    let entries: readonly LibraryEntry[] = parsed.entries;
+    let file = serializePositionsFile(remote ? [item(A, remote)] : []);
+    const transport = createPositionsTransport({
+      enabled: () => true, now: () => 100, report: () => {},
+      client: async () => ({
+        download: async () => file,
+        upload: async (_name, text) => { file = text; },
+      }),
+      local: () => itemsOf(entries, 'phone'),
+      adopt: items => {
+        const plan = planAdoption(entries, items);
+        entries = plan.entries;
+        return plan.adopted;
+      },
+    });
+    const result = await transport.flush('launch');
+    const sentence = expected === 30 ? 'A sentence from the desktop.' : 'Local 20';
+    expect(JSON.parse(file).items).toMatchObject([{ stamp: { at: expected }, anchor: { exact: sentence } }]);
+    expect(entries.map(row => row.position?.anchor.exact)).toEqual([sentence, sentence]);
+    expect(result).toMatchObject({ result: 'ok', adopted: [A] });
+  });
+});
+
 describe('positions in generated reading copies', () => {
   it.each(['txt', 'md', 'mobi', 'azw', 'azw3'] as const)('resumes the EPUB locator after syncing a %s original to another device', async format => {
     const { parsePositionsFile, serializePositionsFile, usableItems } = await import('../../src/core/sync/positions-file');

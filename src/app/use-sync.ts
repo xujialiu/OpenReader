@@ -40,7 +40,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 
 import { sha256Hex } from '../core/document/sha256';
 import { withTimeout } from '../core/timeout';
-import { createPositionsTransport, SYNC_RETRY_MS, syncWarning, type PositionsTransport, type SyncOutcome } from '../core/sync/transport';
+import { createPositionsTransport, inSyncRetryWindow, syncWarning, type PositionsTransport, type SyncOutcome } from '../core/sync/transport';
 import { collectionPath, createWebDAVClient, normalizeWebDAVURL, WebDAVError, type WebDAVClient } from '../core/sync/webdav';
 import { forbidCredential } from '../debug/credentials';
 import { cutAddress, debugLog } from '../debug/debug-log';
@@ -60,7 +60,7 @@ export const WAIT_MS = 2_000;
  */
 export function noWaitReason(transport: Pick<PositionsTransport, 'unreachableAt' | 'runningSince'>, now: number): string | null {
   const failed = transport.unreachableAt();
-  if (failed !== null && now - failed < SYNC_RETRY_MS) {
+  if (failed !== null && inSyncRetryWindow(failed, now)) {
     return `the last run could not reach the server ${Math.round((now - failed) / 1000)} s ago`;
   }
   const since = transport.runningSince();
@@ -227,10 +227,9 @@ export function useSync(settings: AppSettings, library: Library, deps: SyncDeps 
    * the Debug Log, which on #304 could not say what the phone thought of its network.
    */
   useEffect(() => {
-    let was: boolean | null = null;
     return depsRef.current.onConnectivity?.((connected) => {
-      if (connected === was) return;
-      was = connected;
+      // A switch between Wi-Fi and cellular can report two available
+      // paths in a row. Only the old path failed to reach the server.
       debugLog('sync', `network path ${connected ? 'available' : 'unavailable'}`);
       if (connected) transportRef.current?.reconnected();
     });

@@ -112,7 +112,9 @@ function parseItem(raw: unknown): FileItem | null {
 export function parsePositionsFile(text: string): PositionsParse {
   let file: unknown;
   try {
-    file = JSON.parse(text);
+    // Expo's native UTF-8 decoder can retain the byte-order mark. Let the
+    // version guard see the file before considering a repair (#392).
+    file = JSON.parse(text.replace(/^\uFEFF/, ''));
   } catch {
     return { ok: false, reason: 'malformed', why: 'not JSON' };
   }
@@ -191,10 +193,6 @@ export function serializePositionsFile(items: readonly FileItem[]): string {
   return JSON.stringify({ format: POSITIONS_FORMAT, version: POSITIONS_VERSION, items: unique.map(itemJson) });
 }
 
-function stampOf(item: FileItem): Stamp | null {
-  return isCarried(item) ? item.stamp : item.stamp;
-}
-
 /**
  * The union per `id`: the greater `stamp.at` wins, an equal one keeps `mine`,
  * so merging a file into itself changes nothing. An item whose Stamp could not
@@ -203,17 +201,13 @@ function stampOf(item: FileItem): Stamp | null {
  */
 export function mergePositions(mine: readonly FileItem[], theirs: readonly FileItem[]): FileItem[] {
   const byKey = new Map<string, FileItem>();
-  for (const item of mine) if (!byKey.has(item.id)) byKey.set(item.id, item);
-  for (const item of theirs) {
-    const held = byKey.get(item.id);
-    if (!held) {
-      byKey.set(item.id, item);
-      continue;
+  // Earlier migrations could leave two local rows with one Id (#772).
+  // Their shelf order says nothing about their Reading Position Stamps.
+  for (const items of [mine, theirs]) {
+    for (const item of items) {
+      const held = byKey.get(item.id);
+      if (!held || (item.stamp && newerThan(item.stamp, held.stamp))) byKey.set(item.id, item);
     }
-    const candidate = stampOf(item);
-    if (!candidate) continue;
-    const kept = stampOf(held);
-    if (!kept || newerThan(candidate, kept)) byKey.set(item.id, item);
   }
   return [...byKey.values()].sort(byId);
 }

@@ -8,6 +8,8 @@ import { DEFAULT_SETTINGS } from '../../src/app/settings';
 import { SyncScreen } from '../../src/app/sync-screen';
 import type { Library } from '../../src/app/use-library';
 import { useSync, type SyncDeps } from '../../src/app/use-sync';
+import { planAdoption } from '../../src/app/sync-items';
+import type { DocumentId, LibraryEntry } from '../../src/core/document';
 import { serializePositionsFile, type PositionsItem } from '../../src/core/sync/positions-file';
 import { WebDAVError } from '../../src/core/sync/webdav';
 
@@ -47,11 +49,13 @@ const position: PositionsItem = {
 };
 const settings = { ...DEFAULT_SETTINGS, sync: { url: 'https://dav.example/reading', username: 'owner', enabled: true } };
 
-async function open(remote: string | null, { local = [position], uploadFails = false, replyLost = false, legacy }: { local?: PositionsItem[]; uploadFails?: boolean; replyLost?: boolean; legacy?: string } = {}) {
+async function open(remote: string | null, {
+  local = [position], adopt = () => [], uploadFails = false, replyLost = false, legacy,
+}: { local?: PositionsItem[]; adopt?: Library['adopt']; uploadFails?: boolean; replyLost?: boolean; legacy?: string } = {}) {
   let text = remote;
   const uploads: string[] = [];
   let migrated = false;
-  const library = { positionsItems: () => local, adopt: () => [] } as unknown as Library;
+  const library = { device: 'phone', positionsItems: () => local, adopt } as unknown as Library;
   const deps: SyncDeps = {
     now: () => 1_000_000,
     pendingLegacyMerge: () => legacy === undefined || migrated ? undefined : () => { migrated = true; },
@@ -94,6 +98,21 @@ beforeEach(() => {
   storage.read.mockReset().mockImplementation(async () => storage.value);
   storage.remove.mockReset().mockImplementation(async () => { storage.value = null; });
   storage.write.mockReset().mockImplementation(async (_name, value) => { storage.value = value; });
+});
+
+it('counts a restored position without attributing this phone’s own place to another device (#966)', async () => {
+  const reimport: LibraryEntry = {
+    id: position.id as DocumentId, title: 'Book', format: 'epub', publicationId: null, publicationIdSource: 'none',
+    position: null, stamp: { at: 2, device: 'phone' },
+  };
+  const app = await open(serializePositionsFile([position]), {
+    local: [], adopt: items => planAdoption([reimport], items).adopted,
+  });
+  try {
+    await app.sync();
+    expect(app.line).toContain('1 place updated');
+    expect(app.line).not.toContain('other devices');
+  } finally { await app.close(); }
 });
 
 describe('an unreadable Positions File is not an ordinary first sync (#178)', () => {

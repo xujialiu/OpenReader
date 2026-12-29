@@ -93,6 +93,27 @@ describe('a shelf named under the rule ADR 0004 replaced', () => {
     expect(migrationSentence(plan)).toContain('copy of another book');
   });
 
+  it.each([true, false])('keeps the latest position independently of the winning archive, winner first = %s (#971)', first => {
+    const newer = entry(OLD_TWO, 'Added today', 9);
+    const older = entry(OLD_ONE, 'Earlier copy', 4);
+    const text = 'Before. Saved here. After.';
+    older.position = readingPositionAt(createLocator('epub', 'epubcfi(/6/8!/4/6)'), text, 8, 19, { at: 4, device: 'tablet' });
+    const plan = planIdMigration(first ? [newer, older] : [older, newer], answers({ [OLD_ONE]: NEW_ONE, [OLD_TWO]: NEW_ONE }));
+    expect(plan.entries).toEqual([{ ...newer, id: NEW_ONE, position: older.position }]);
+    expect(plan.renames).toEqual([
+      { from: OLD_ONE, to: NEW_ONE, format: 'epub', superseded: true },
+      { from: OLD_TWO, to: NEW_ONE, format: 'epub' },
+    ]);
+  });
+
+  it('retains the surviving entry’s own position on a tie (#971)', () => {
+    const older = entry(OLD_ONE, 'Earlier copy', 4);
+    const newer = entry(OLD_TWO, 'Added today', 9);
+    older.position = readingPositionAt(createLocator('epub', 'epubcfi(/6/8!/4/6)'), 'Other place.', 0, 12, { at: 1, device: 'tablet' });
+    const plan = planIdMigration([older, newer], answers({ [OLD_ONE]: NEW_ONE, [OLD_TWO]: NEW_ONE }));
+    expect(plan.entries).toEqual([{ ...newer, id: NEW_ONE }]);
+  });
+
   it('collapses an old entry onto one that is already named by this rule', () => {
     const already = entry(NEW_ONE, 'Added today', 9);
     const old = entry(OLD_ONE, 'Added last week', 1);

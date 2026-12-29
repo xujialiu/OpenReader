@@ -163,6 +163,30 @@ describe('a server that is down', () => {
     expect(h.reports).toHaveLength(2);
   });
 
+  it('starts a fresh retry window when the clock moves behind a failure (#951)', async () => {
+    let requests = 0;
+    const h = harness(null, [], { client: {
+      download: async () => { throw new WebDAVError('network', 'failure ' + ++requests); },
+      upload: async () => {},
+    } });
+    h.advance(3_600_000);
+    await h.transport.flush('launch');
+    h.advance(-3_600_000);
+    h.transport.poke('foreground');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(h.transport.last()).toMatchObject({ trigger: 'foreground', result: 'error' });
+    expect(h.reports).toEqual(['failure 1', 'failure 2']);
+
+    h.advance(SYNC_RETRY_MS - 1);
+    h.transport.poke('open');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(requests).toBe(2);
+    h.advance(1);
+    h.transport.poke('pause');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(h.reports).toEqual(['failure 1', 'failure 2', 'failure 3']);
+  });
+
   it('turns an unusable address into an error rather than a hang', async () => {
     const h = harness(null, [item(A, 5)], {
       client: { download: async () => { throw new WebDAVError('config', 'Set the WebDAV URL first.'); }, upload: async () => {} },
@@ -404,12 +428,14 @@ describe('WebDAV filename transition', () => {
     expect(complete).toHaveBeenCalledOnce();
   });
 
-  it.each([current, legacy])('freezes both copies when %s uses a newer layout (#392)', async (future) => {
+  it.each([
+    [current, ''], [legacy, ''], [current, '\uFEFF'], [legacy, '\uFEFF'],
+  ])('freezes both copies when %s uses a newer layout with prefix %j (#392)', async (future, prefix) => {
     const upload = vi.fn();
     const complete = vi.fn();
     const h = harness(null, [item(A, 10)], { client: {
       download: async name => name === future
-        ? JSON.stringify({ format: 'xujialiu-positions', version: 2, items: { remoteOnly: {} } })
+        ? prefix + JSON.stringify({ format: 'xujialiu-positions', version: 2, items: { remoteOnly: {} } })
         : serializePositionsFile([item(B, 20)]),
       upload,
     }, pendingMerge: () => complete });
@@ -417,6 +443,21 @@ describe('WebDAV filename transition', () => {
     expect(h.adopted).toEqual([]);
     expect(upload).not.toHaveBeenCalled();
     expect(complete).not.toHaveBeenCalled();
+  });
+
+  it.each([current, legacy])('merges all positions from %s with a leading byte-order mark (#392)', async name => {
+    const upload = vi.fn();
+    const complete = vi.fn();
+    const local = item(A, 10);
+    const remote = item(B, 20);
+    remote.anchor.exact = 'The\uFEFF sentence.';
+    const h = harness(null, [local], { client: {
+      download: async file => file === name ? '\uFEFF' + serializePositionsFile([remote]) : serializePositionsFile([]),
+      upload,
+    }, pendingMerge: () => complete });
+    expect(await h.transport.flush('launch')).toMatchObject({ result: 'ok', adopted: [B], remote: 1, warning: null });
+    expect(upload).toHaveBeenCalledExactlyOnceWith(current, serializePositionsFile([local, remote]));
+    expect(complete).toHaveBeenCalledOnce();
   });
 
   it('prefers local then current-name items on equal stamps and carries unknown formats through the final merge', async () => {
