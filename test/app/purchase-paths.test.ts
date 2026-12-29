@@ -158,9 +158,9 @@ describe('the pretend App Store and the build without the lock', () => {
 
   it('configures the gate before the downloads start', () => {
     const shell = read('src/app/shell.tsx');
-    pin(shell, 'useEffect(() => startPurchases(), []);', 'src/app/shell.tsx');
+    const app = between(shell, 'export function OpenReader()', 'function ReaderShell(', 'src/app/shell.tsx');
+    pin(app, 'useLayoutEffect(() => startPurchases(), []);', 'OpenReader()');
     pin(shell, 'useEffect(() => startDownloads(), []);', 'src/app/shell.tsx');
-    expect(shell.indexOf('startPurchases()')).toBeLessThan(shell.indexOf('startDownloads()'));
   });
 });
 

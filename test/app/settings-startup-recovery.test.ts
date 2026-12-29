@@ -10,18 +10,30 @@ import type { ScreenProps, Shell } from '../../src/app/routes';
 import { DEFAULT_SETTINGS, type AppSettings } from '../../src/app/settings';
 import { readSettings, writeSettings } from '../../src/app/settings-storage';
 import { OpenReader } from '../../src/app/shell';
+import { purchases, NOTHING_TO_RESTORE } from '../../src/app/purchase';
+import { UNLOCK_PRODUCT } from '../../src/purchase/products';
+import type { StoreSnapshot, StoreTransaction } from '../../src/purchase/store';
 
 // Exercise the settings exposed to screens by the real shell, through to the saved bytes.
-const disk = vi.hoisted(() => ({ text: null as string | null, unreadable: false, hidden: false, refuseListing: false, failWrite: false }));
+const disk = vi.hoisted(() => ({
+  text: null as string | null, unreadable: false, hidden: false, refuseListing: false, failWrite: false,
+  purchase: null as string | null,
+}));
 vi.mock('expo-file-system', () => ({
   Paths: { document: { uri: 'file:///documents' } },
+  Directory: class {
+    uri = 'file:///support';
+    exists = true;
+    create() {}
+    list() { return []; }
+  },
   File: class {
     uri: string;
     constructor(base: string | { uri: string }, name?: string) {
       this.uri = typeof base === 'string' ? base : `${base.uri}/${name}`;
     }
     get name() { return this.uri.split('/').pop(); }
-    get exists() { return !disk.hidden && disk.text !== null; }
+    get exists() { return this.name === 'purchase.json' ? disk.purchase !== null : !disk.hidden && disk.text !== null; }
     get parentDirectory() {
       return { list() {
         if (disk.refuseListing) throw new Error('Directory listing refused');
@@ -29,6 +41,7 @@ vi.mock('expo-file-system', () => ({
       } };
     }
     textSync() {
+      if (this.name === 'purchase.json') return disk.purchase;
       if (disk.unreadable) throw new Error('Settings read refused');
       return disk.text;
     }
@@ -36,7 +49,8 @@ vi.mock('expo-file-system', () => ({
 }));
 vi.mock('../../modules/open-reader-window', () => ({ WindowTraitsObserver: 'WindowTraitsObserver' }));
 vi.mock('../../modules/open-reader-offline', () => ({
-  offlineNative: { writeJson(_uri: string, text: string) {
+  offlineNative: { writeJson(uri: string, text: string) {
+    if (uri === 'file:///support/purchase.json') { disk.purchase = text; return; }
     if (disk.failWrite) throw new Error('Settings write refused');
     disk.text = text;
   } },
@@ -75,7 +89,7 @@ vi.mock('react-native', () => ({
       return { remove: () => handoffs.listeners.delete(listen) };
     },
   },
-  Alert: { alert }, Appearance: { setColorScheme() {} }, AppState: { addEventListener: () => ({ remove() {} }) },
+  Alert: { alert }, Appearance: { setColorScheme() {} }, AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) },
   useColorScheme: () => 'light', useWindowDimensions: () => ({ fontScale: 1 }),
 }));
 vi.mock('@react-navigation/native', () => ({ useFocusEffect: () => {}, DarkTheme: { colors: {} }, DefaultTheme: { colors: {} }, NavigationContainer: 'Navigation' }));
@@ -107,9 +121,18 @@ vi.mock('../../src/keys/store', () => ({
   readGatewayHeaders: credentials.read, saveGatewayHeaders: writeCredential, forgetGatewayHeaders: writeCredential,
   readSyncPassword: credentials.read, saveSyncPassword: writeCredential, forgetSyncPassword: writeCredential,
 }));
-vi.mock('../../src/app/purchase-setup', () => ({ startPurchases() {} }));
+const store = vi.hoisted(() => ({
+  formal: false,
+  addListener: vi.fn((_name: string, _listener: (event: StoreTransaction) => void) => ({ remove: vi.fn() })),
+  snapshot: vi.fn<() => Promise<StoreSnapshot>>(),
+  startDownloads: vi.fn(),
+}));
+vi.mock('../../src/purchase/mode', () => ({ get PURCHASE_LOCK() { return store.formal; } }));
+vi.mock('../../modules/open-reader-store', () => ({ storeNative: {
+  addListener: store.addListener, snapshot: store.snapshot, sync: async () => 'restored', products: async () => [],
+} }));
 vi.mock('../../src/app/purchase-ui', () => ({ purchaseScreen: () => null }));
-vi.mock('../../src/offline/runtime', () => ({ configureDownloads() {}, nameDocuments() {}, startDownloads() {} }));
+vi.mock('../../src/offline/runtime', () => ({ configureDownloads() {}, nameDocuments() {}, startDownloads: store.startDownloads }));
 vi.mock('../../src/offline/indexer', () => ({ DownloadIndexer: 'DownloadIndexer' }));
 vi.mock('../../src/app/reading-host', () => ({ ReadingHost: 'ReadingHost', useHeldReading: () => ({ current: null }) }));
 vi.mock('../../src/app/reader-screen', () => ({ ReaderScreen: 'Reader' }));
@@ -141,7 +164,12 @@ beforeEach(() => {
   handoffs.importFile.mockReset();
   credentials.read.mockClear();
   writeCredential.mockClear();
-  alert.mockClear();
+  alert.mockReset();
+  store.formal = false;
+  store.addListener.mockClear();
+  store.snapshot.mockReset();
+  store.startDownloads.mockClear();
+  disk.purchase = null;
   disk.unreadable = true;
   disk.hidden = false;
   disk.refuseListing = false;
@@ -388,6 +416,79 @@ it.each(['paste', 'reopen'])('keeps the migrated Address locked through a pendin
     writeCredential.mockReset();
   }
 });
+
+it('starts Purchase before Downloads and releases pending verification on full unmount (#1118)', async () => {
+  disk.unreadable = false;
+  store.formal = true;
+  const checking = Promise.withResolvers<StoreSnapshot>();
+  store.snapshot.mockReturnValue(checking.promise);
+  await launch();
+  expect(store.addListener).toHaveBeenCalledBefore(store.snapshot);
+  expect(store.snapshot).toHaveBeenCalledBefore(store.startDownloads);
+  const source = { environment: 'production', appTransactionId: 'owner' } as const;
+  store.addListener.mock.calls[0][1]({ source, productId: UNLOCK_PRODUCT, purchaseDate: 1000, transactionId: '1', revoked: false });
+  await act(async () => tree!.unmount());
+  tree = undefined;
+  expect(store.addListener.mock.results[0].value.remove).toHaveBeenCalledOnce();
+  checking.resolve({ source, owned: [], revoked: [] });
+  await new Promise(resolve => setImmediate(resolve));
+  expect(disk.purchase).toBeNull();
+  expect(purchases.access()).toBeNull();
+});
+
+it.each(['approval', 'refund', 'other source', 'upgrade at launch'])(
+  'keeps Purchase ahead of Downloads across a Provider upgrade with %s (#1118)', async scenario => {
+    const source = { environment: 'production', appTransactionId: 'owner' } as const;
+    const verified = scenario === 'other source' ? { ...source, appTransactionId: 'other' } : source;
+    const revoked = scenario === 'refund';
+    const owns = !revoked && scenario !== 'other source';
+    const checking = Promise.withResolvers<StoreSnapshot>();
+    const upgrading = Promise.withResolvers<void>();
+    store.formal = true;
+    store.snapshot.mockReturnValue(checking.promise);
+    if (revoked) disk.purchase = JSON.stringify({ version: 2, records: [
+      { version: 2, source, record: { unlocked: true, trialStartedAt: null } },
+    ] });
+    const original = disk.purchase;
+    disk.unreadable = scenario !== 'upgrade at launch';
+    disk.text = JSON.stringify({ version: 1, settings: { ...saved, enabledProviders: ['compatible'], openai: { model: 'tts-1' } } });
+    credentials.read.mockImplementationOnce(async () => { await upgrading.promise; return { outcome: 'absent' }; });
+    alert.mockImplementation((_title, _message, buttons) => buttons?.[0].onPress());
+    try {
+      await launch();
+      if (scenario === 'upgrade at launch') expect(store.startDownloads).not.toHaveBeenCalled();
+      else expect(store.startDownloads).toHaveBeenCalledOnce();
+      expect(store.addListener).toHaveBeenCalledOnce();
+      const [, deliver] = store.addListener.mock.calls[0];
+      const { remove } = store.addListener.mock.results[0].value;
+      deliver({ source, productId: UNLOCK_PRODUCT, purchaseDate: 1000, transactionId: '1', revoked });
+      if (scenario !== 'upgrade at launch') {
+        disk.unreadable = false;
+        await act(async () => shell.retrySettingsRead!());
+      }
+      expect.soft(remove).not.toHaveBeenCalled();
+      expect(purchases.canStartSpeech()).toBe(false);
+      expect(disk.purchase).toBe(original);
+      await act(async () => upgrading.resolve());
+      expect(store.startDownloads).toHaveBeenCalledTimes(scenario === 'upgrade at launch' ? 1 : 2);
+      expect(store.addListener).toHaveBeenCalledBefore(store.snapshot);
+      expect(store.snapshot).toHaveBeenCalledBefore(store.startDownloads);
+      expect.soft(store.addListener).toHaveBeenCalledOnce();
+      checking.resolve({ source: verified, owned: [], revoked: [] });
+      await purchases.ready();
+      expect.soft(purchases.canStartSpeech()).toBe(owns);
+      expect.soft(await purchases.restore()).toBe(owns);
+      expect.soft(alert.mock.calls.some(([title]) => title === NOTHING_TO_RESTORE.title)).toBe(!owns);
+      expect.soft(JSON.parse(disk.purchase!).records).toEqual([
+        { version: 2, source: verified, record: { unlocked: owns, trialStartedAt: null } },
+      ]);
+      expect(remove).not.toHaveBeenCalled();
+    } finally {
+      checking.resolve({ source: verified, owned: [], revoked: [] });
+      await act(async () => upgrading.resolve());
+    }
+  },
+);
 
 it.each(['launch', 'retry'] as const)('delivers Files handoffs once across a Provider upgrade at %s (#1083)', async when => {
   const first = 'file:///documents/Inbox/first.epub';
