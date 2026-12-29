@@ -834,8 +834,23 @@ enum ReaderPdfSource {
     guard let text = page.string as NSString?, start >= 0, end > start, end <= text.length else { return .right }
     if splitLines(on: page).contains(where: { NSLocationInRange(start, $0.range) }) { return .right }
     let crop = Crop(page)
-    let first = text.rangeOfComposedCharacterSequence(at: start)
-    let last = text.rangeOfComposedCharacterSequence(at: end - 1)
+    var first = text.rangeOfComposedCharacterSequence(at: start)
+    var last = text.rangeOfComposedCharacterSequence(at: end - 1)
+    if first == last {
+      // A one-letter word has no second centre to measure. Borrow only the
+      // direction of its own line, keeping the selected rectangle intact.
+      guard let box = page.selection(for: first)?.bounds(for: page), !box.isEmpty,
+            let line = page.selectionForLine(at: CGPoint(x: box.midX, y: box.midY)),
+            line.numberOfTextRanges(on: page) == 1 else { return .right }
+      let span = line.range(at: 0, on: page)
+      guard NSIntersectionRange(span, first) == first, NSMaxRange(span) <= text.length else { return .right }
+      let ink = CharacterSet.whitespacesAndNewlines.inverted
+      let left = text.rangeOfCharacter(from: ink, options: [], range: span)
+      let right = text.rangeOfCharacter(from: ink, options: .backwards, range: span)
+      guard left.location != NSNotFound, right.location != NSNotFound else { return .right }
+      first = text.rangeOfComposedCharacterSequence(at: left.location)
+      last = text.rangeOfComposedCharacterSequence(at: right.location)
+    }
     guard first != last,
           let a = page.selection(for: first)?.bounds(for: page).applying(crop.transform),
           let b = page.selection(for: last)?.bounds(for: page).applying(crop.transform),

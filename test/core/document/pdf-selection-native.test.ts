@@ -231,6 +231,27 @@ describe.runIf(process.platform === 'darwin')('PDFKit point selections and Share
     }
   });
 
+  it.each([0, 90, 180, 270])('keeps a one-letter word on its printed baseline at rotation %i (#694)', angle => {
+    const { check, order, text } = open(pdf(['BT /F 14 Tf 50 580 Td (Today I return.) Tj ET'],
+      '/Rotate ' + angle + ' /CropBox [29 53 407 721]'));
+    const word = [{ page: 0, start: 6, end: 7 }];
+    expect(text(word)).toBe('I');
+    const { boxes, annotations, words } = check([[0, 95, 583]], [word, order]);
+    expect(words[0]).toEqual(word);
+    expect(annotations[1].dx).toBeGreaterThan(60);
+    expect(annotations[0].dx).toBeCloseTo(boxes[0][0][2]);
+    expect(annotations[0].dy).toBeCloseTo(0);
+  });
+
+  it('uses the turned baseline of a one-letter word within a page (#694)', () => {
+    const { check, order } = open(pdf(['BT /F 14 Tf 0 1 -1 0 120 125 Tm (Today I return.) Tj ET'],
+      '/Rotate 180 /CropBox [29 53 407 721]'));
+    const { boxes, annotations } = check([], [[{ page: 0, start: 6, end: 7 }], order]);
+    expect(annotations[1].dy).toBeGreaterThan(60);
+    expect(annotations[0].dy).toBeCloseTo(boxes[0][0][3]);
+    expect(annotations[0].dx).toBeCloseTo(0);
+  });
+
   it('preserves upright text turned inside a landscape page (#694)', () => {
     const { check, order } = open(pdf(['BT /F 14 Tf 0 1 -1 0 120 125 Tm (Morning light.) Tj ET'],
       '/Rotate 90 /CropBox [29 53 407 721]'));
