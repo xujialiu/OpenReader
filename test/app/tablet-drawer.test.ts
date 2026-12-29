@@ -278,7 +278,7 @@ async function mountHighlights(document: string, listOpen = false) {
   const press = (label: string) => act(async () => {
     view().root.findByProps({ accessibilityLabel: label }).props.onPress();
   });
-  return { bridge, publish, openList, closeList, selectMark, selectNew, press };
+  return { bridge, publish, openList, closeList, selectMark, selectNew, press, deliver: (event: SelectionMessage) => select(event) };
 }
 
 it('returns to the same Highlight after an interrupted Edit note (#553)', async () => {
@@ -398,6 +398,37 @@ it.each([
   expect(readHighlights(document)).toMatchObject([{ id: outer, note: expected + '!' }]);
   expect(view().root.findAll(node => String(node.type) === 'BottomSheet' && node.props.isPresented))
     .toHaveLength(action === 'Add note' ? 0 : 1);
+});
+
+it.each([
+  ['note', true], ['note', false], ['highlight', true], ['highlight', false],
+] as const)('keeps the joined range when a stale %s tap arrives (survives=%s, #995)', async (tappedMark, survives) => {
+  const document = 'join-tap-' + tappedMark + survives;
+  const whole = { section: 0, cfi: 'whole', text: 'white cloud soil', block: 1, offset: 0, endBlock: 1 };
+  const left = saveHighlight(document, { ...whole, cfi: 'left', text: 'white cloud' }, 'One', 'one');
+  const right = saveHighlight(document, { ...whole, cfi: 'right', text: 'cloud soil', offset: 6 }, 'One', 'one');
+  if (tappedMark === 'note') {
+    saveHighlightNote(document, left, 'First', 100);
+    saveHighlightNote(document, right, 'Second', 200);
+  }
+  const { bridge, publish, deliver } = await mountHighlights(document);
+  const painted = readHighlights(document)[survives ? 1 : 0];
+  const [members, receive] = publish.mock.lastCall!;
+  await act(async () => receive!([{ passage: whole, members: [...members] }]));
+  const joined = readHighlights(document);
+  expect(joined).toMatchObject([{ id: right, cfi: whole.cfi }]);
+  await act(async () => deliver({ type: SELECTION_MESSAGE, session: 1, text: painted.text, multipleWords: true,
+    selecting: false, tappedMark, location: { ...painted, inside: painted.id, top: 0, bottom: 20 } }));
+  expect(readHighlights(document)).toEqual(joined);
+  if (tappedMark === 'note') {
+    expect(view().root.findByProps({ accessibilityLabel: 'Note text' }).props.defaultValue).toBe('First\n\nSecond');
+  } else {
+    expect(bridge.expandSelection).toHaveBeenCalledWith(painted.cfi, whole.cfi);
+    await act(async () => deliver({ type: SELECTION_MESSAGE, session: 1, text: whole.text, multipleWords: true,
+      selecting: false, location: { ...whole, inside: right, top: 0, bottom: 20 } }));
+    expect(view().root.findByProps({ accessibilityLabel: 'Add note' }).props.disabled).toBe(false);
+    expect(readHighlights(document)).toEqual(joined);
+  }
 });
 
 it.each(['Highlights', 'save'])('recovers a failed first read on the next %s (#822)', async action => {
