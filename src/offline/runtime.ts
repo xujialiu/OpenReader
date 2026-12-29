@@ -1760,13 +1760,27 @@ function releaseOwnership(matches: (task: DownloadTask) => boolean, selected?: S
 /** Retire the work immediately, but keep its saved chapters visible until
  * SQLite accepts the removal (#486). Replacing the task also detaches late
  * replies, even if the same chapter is selected again during removal. */
-async function retireDownloads(document: string, keep?: OfflineVoice) {
+async function retireDownloads(document: string, keep?: OfflineVoice): Promise<CommitRemoval> {
   for (const pending of pendingSelections) {
     if (pending.document === document && (!keep || !sameVoice(pending.voice, keep))) pending.chapters = [];
   }
+  // Library deletion can arrive before startup has restored the tasks.
+  // Wait only for that snapshot, before capturing the identities to retire.
+  if (!loaded) await taskWrites;
+  const matches = (task: DownloadTask) => task.document === document && (!keep || !sameVoice(task.voice, keep));
+  if (!loaded) {
+    // A failed launch can leave no live tasks to retire. Filter the saved
+    // list when marking removal, without publishing a partial launch.
+    return (mark) => withTaskState(async () => {
+      const saved = loaded ? tasks : await (await offlineRepository()).tasks();
+      await mark(saved.filter(task => !matches(task)));
+      tasks = tasks.filter(task => !matches(task));
+      emit();
+    });
+  }
   const retired = new Set<DownloadTask>();
   tasks = tasks.map((task) => {
-    if (task.document !== document || (keep && sameVoice(task.voice, keep))) return task;
+    if (!matches(task)) return task;
     const stopped: DownloadTask = { ...task, ownedChapters: ownedChapters(task), chapters: [], writing: [] };
     finishSelection(stopped);
     retired.add(stopped);

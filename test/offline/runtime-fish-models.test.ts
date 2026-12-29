@@ -152,6 +152,40 @@ it.each(['other Model', 'away and back'])('persists a launch-time OpenRouter pau
   expect(mock.synthesize).not.toHaveBeenCalled();
 });
 
+it.each(['pending', 'refused'])('removes earlier Downloads with a %s launch read (#1039)', async phase => {
+  const { runtime, catalog, repository } = await fixture();
+  const paused = { chapters: ['a'], state: 'paused' as const, paused: ['a'], voice, failed: [], error: null };
+  const other = { ...paused, id: 'kept', document: 'other' };
+  await catalog.saveTasks([{ ...paused, id: 'removed', document: 'book', state: 'queued', paused: [] }, other]);
+  await repository.saveClip('book', voice, 'One.', clip(FREE), () => true);
+  const gate = Promise.withResolvers<void>();
+  const load = vi.spyOn(repository, 'tasks').mockImplementationOnce(async () => {
+    const saved = await catalog.readTasks();
+    if (phase === 'refused') throw new Error('Read refused');
+    await gate.promise;
+    return saved!;
+  });
+  stop = runtime.startDownloads();
+  await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
+  if (phase === 'refused') await vi.waitFor(() => expect(runtime.downloadError()).toContain('Read refused'));
+  await runtime.requestInventory('book');
+  const removing = runtime.removeDownloads('book');
+  gate.resolve();
+  await removing;
+  expect(await repository.plan('book')).toBeNull();
+  expect(await repository.inventory('book')).toEqual([]);
+  expect((await catalog.readTasks())?.map(t => t.id)).toEqual(['kept']);
+  expect(runtime.downloadTasks('book')).toEqual([]);
+  stop();
+  vi.resetModules();
+  const reopened = await import('../../src/offline/runtime');
+  reopened.configureDownloads(settings());
+  await start(reopened);
+  expect(reopened.downloadTasks('book')).toEqual([]);
+  expect(reopened.downloadTasks('other')).toMatchObject([other]);
+  expect(mock.synthesize).not.toHaveBeenCalled();
+});
+
 it('continues an active Fish Audio Download when every Voice source is turned off (#899)', async () => {
   const { runtime } = await fixture();
   const reply = Promise.withResolvers<SynthesisResult>();
