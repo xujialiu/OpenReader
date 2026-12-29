@@ -65,7 +65,7 @@ export function marker(
     halted,
   });
   if (manage) {
-    if (inTask(chapter, task) && writing) return ring(false);
+    if (inTask(chapter, task) && writing) return ring(isPaused(task, chapter.id));
     return count > 0 ? { kind: 'checkbox' } : null;
   }
   if (progress?.complete) return { kind: 'check' };
