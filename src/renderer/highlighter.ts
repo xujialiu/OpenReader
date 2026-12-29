@@ -2128,13 +2128,16 @@ ${PARAGRAPH_SPACING_SOURCE}
   /* WebKit delivered two touches 66 ms apart followed by just one click on
      iOS 27 (#555). In double-tap mode locate each short contact at release.
      Leave the click for links, pictures and Saved Highlights. */
+  function movedFromTap(start, point) {
+    return !point || point.identifier !== start.id ||
+      Math.hypot(point.screenX - start.x, point.screenY - start.y) > DRAG_PX;
+  }
   function finishSentenceTouch(event) {
     var start = sentenceTouch;
     sentenceTouch = null;
     if (event.isTrusted === false || event.type !== 'touchend' || event.touches.length || event.timeStamp - start.time > ${DOUBLE_TAP_MS}) return;
     var point = event.changedTouches && event.changedTouches[0];
-    if (!point || point.identifier !== start.id ||
-        Math.hypot(point.screenX - start.x, point.screenY - start.y) > DRAG_PX) return;
+    if (movedFromTap(start, point)) return;
     var target = point.target;
     if (!target || (target.closest && target.closest('img, svg')) || (!linksAsText && linkOf(target))) return;
     if (lookupEnabled && (selected(event.currentTarget) || tappedHighlight(event.currentTarget, point))) return;
@@ -2445,6 +2448,9 @@ ${PARAGRAPH_SPACING_SOURCE}
      perfectly still, under which the rest of one glide — at most 250 ms — still
      plays out. */
   function dragged(event) {
+    // A finger can return to its starting point even when the page
+    // cannot scroll. Once it leaves the tap radius it stays a drag.
+    if (sentenceTouch && (event.touches.length !== 1 || movedFromTap(sentenceTouch, event.touches[0]))) sentenceTouch = null;
     if (tableGesture && slidingTable(event)) return;
     if (lookupHeld) return;
     /* A page that only follows (the player collapsed, #71) cannot be taken by a
