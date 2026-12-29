@@ -193,6 +193,28 @@ describe('a paragraph ending inside a quotation or bracket group (#550)', () => 
   });
 });
 
+describe('horizontal spaces inside an ellipsis (#241)', () => {
+  it.each([
+    ['en', 'I thought.\u00a0.\u00a0. maybe not.', 'Next.'],
+    ['fr', 'Je pensais.\u202f.\u202f. être là.', 'Alors.'],
+    ['en', 'I thought.\u2009.\u2009.', 'Then I left.'],
+    ['el', 'Σκέφτηκα. . . ίσως.', 'Ναι;'],
+  ])('keeps the %s ellipsis in the first Utterance', (language, first, last) => {
+    const text = first + ' ' + last;
+    const utterances = segmentDocument([{ text }], language);
+    expect(utterances.map(u => u.text)).toEqual([first, last]);
+    expect(utterances.map(u => [u.spans[0].start, u.spans[0].end])).toEqual([
+      [0, first.length], [first.length + 1, text.length],
+    ]);
+    expect(download(language, text)).toEqual([first, last]);
+  });
+
+  it('does not turn separate lines or two stops into an ellipsis', () => {
+    expect(reading('en', 'Think.\n.\n. maybe.')).toEqual(['Think.', '.', '.', 'maybe.']);
+    expect(reading('en', 'Think.\u00a0. end.')).toEqual(['Think.', '.', 'end.']);
+  });
+});
+
 describe('width variants of CJK sentence stops (#240)', () => {
   it.each([
     ['ja', 'ｱﾒﾀﾞ｡3月だ｡', ['ｱﾒﾀﾞ｡', '3月だ｡']],

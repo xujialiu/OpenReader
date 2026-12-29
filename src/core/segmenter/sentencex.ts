@@ -114,6 +114,11 @@ function sentencePieces(rule: string, text: string): string[] {
   // The halfwidth and small forms also end a sentence immediately before
   // a digit or a lowercase Latin word. Leave decimal points alone (#240).
   if (/[｡﹗﹖]/u.test(sample)) sample = sample.replace(/｡/g, '。').replace(/﹗/g, '！').replace(/﹖/g, '？');
+  // Some rules recognize only contiguous dots, others only ASCII spaces.
+  // Make each complete ellipsis one punctuation run for the splitter (#241).
+  if (/\.[\t\p{Zs}]+\./u.test(sample)) {
+    sample = sample.replace(/\.(?:[\t\p{Zs}]*\.){2,}/gu, run => '.'.repeat(run.length));
+  }
   if (CODE_UNIT_RULES.has(rule)) {
     sample = sample.replace(/[\u{10000}-\u{10ffff}]/gu, ch => {
       // Only supplementary punctuation can be a real stop. Check it with

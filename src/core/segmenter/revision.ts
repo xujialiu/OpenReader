@@ -25,5 +25,6 @@
  * 18: keep nonterminal supplementary characters in their sentence (#1086).
  * 19: recognize halfwidth and small CJK stops before digits and Latin (#240).
  * 20: keep decimal digits together across direction marks (#1092).
+ * 21: treat spaced ellipses as one punctuation run (#241).
  */
-export const SEGMENTATION = 20;
+export const SEGMENTATION = 21;
