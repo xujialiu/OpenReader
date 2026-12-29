@@ -186,6 +186,56 @@ it.each(['pending', 'refused'])('removes earlier Downloads with a %s launch read
   expect(mock.synthesize).not.toHaveBeenCalled();
 });
 
+it.each(['pending', 'unreadable', 'cancelled'])('respects a replacement write during an older cleanup, state=%s (#1053)', async phase => {
+  const { runtime, catalog, repository, files, audio } = await fixture(settings(paid.model));
+  for (const text of ['One.', 'Two.']) await repository.saveClip('book', paid, text, clip('old'), () => true);
+  const document = audioAddress('book', paid, 'One.').document;
+  await catalog.beginDelete(document, voiceKey(paid), ['a'], []);
+  const gate = Promise.withResolvers<void>();
+  const sweep = catalog.deletionDocuments.bind(catalog);
+  vi.spyOn(catalog, 'deletionDocuments').mockImplementationOnce(async () => {
+    await gate.promise;
+    return sweep();
+  });
+  await repository.recover();
+  try {
+    await start(runtime);
+    vi.spyOn(catalog, 'commitWrite').mockRejectedValueOnce(new Error('Commit refused'));
+    await runtime.startDownload('book', paid, ['a']);
+    await vi.waitFor(() => expect(runtime.downloadTasks('book')[0]).toMatchObject({ state: 'blocked', error: 'Commit refused' }));
+    expect(mock.synthesize.mock.calls).toEqual([[paid.model, 'One.']]);
+    expect(await catalog.pendingWrites()).toMatchObject([{ cancelled: 0 }]);
+    if (phase === 'cancelled') await catalog.beginDelete(document, voiceKey(paid), ['a'], []);
+  } finally {
+    gate.resolve();
+    await repository.cleanup;
+  }
+  stop();
+  expect(audio.size).toBe(phase === 'cancelled' ? 0 : 1);
+  const reopened = new OfflineRepository(catalog, files);
+  if (phase === 'unreadable') vi.spyOn(files, 'lookup').mockRejectedValueOnce(new Error('Read refused'));
+  await reopened.recover();
+  await reopened.cleanup;
+  if (phase === 'cancelled') {
+    expect(audio.size).toBe(0);
+    expect(await reopened.hasClip('book', paid, 'One.')).toBe(false);
+    return;
+  }
+  vi.resetModules();
+  mock.repository = reopened;
+  const restarted = await import('../../src/offline/runtime');
+  (await import('../../src/app/consent')).configureConsent({ kept: () => true, keep: () => {}, ask: async () => true });
+  restarted.configureDownloads(settings(paid.model));
+  await start(restarted);
+  const [task] = restarted.downloadTasks('book');
+  restarted.toggleTask(task);
+  await vi.waitFor(() => expect(task.state).toBe('done'));
+  expect(mock.synthesize.mock.calls).toEqual([[paid.model, 'One.'], [paid.model, 'Two.']]);
+  expect((await reopened.readClip('book', paid, 'One.')).clip?.note).toBe(paid.model);
+  expect(await catalog.pendingWrites()).toEqual([]);
+  expect(await catalog.pendingDeletes()).toEqual([]);
+});
+
 it('continues an active Fish Audio Download when every Voice source is turned off (#899)', async () => {
   const { runtime } = await fixture();
   const reply = Promise.withResolvers<SynthesisResult>();
