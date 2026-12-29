@@ -45,15 +45,16 @@ const container = sh('xcrun', 'simctl', 'get_app_container', udid, 'top.xujialiu
 // `forEach`, not `for…of`: what --eval sends is compiled without Babel (Pitfalls).
 const runtime = `(() => { let found; __r.getModules().forEach((m, id) => { if (m.verboseName === 'src/offline/runtime.ts') found = __r(id); }); if (!found) throw Error('runtime'); return found; })()`;
 const a = JSON.stringify({ documentId, provider, voice, chapters });
-const task = `r.downloadTasks(a.documentId).find(t => t.voice.provider === a.provider && t.voice.voice === a.voice)`;
+let taskId;
+const task = () => `r.downloadTasks(a.documentId).find(t => t.id === ${JSON.stringify(taskId)})`;
 /** The task, and how many texts of the chapter it is on are saved, from the progress the Download drawer also asks for. */
 const sample = async () => {
   try {
-    return JSON.parse(await evaluate(`(() => { const a = ${a}; const r = ${runtime}; const t = ${task}; if (!t) return 'null';
-      const v = { provider: a.provider, voice: a.voice, label: a.voice };
-      const c = t.current && r.planOf(a.documentId).chapters.find(c => c.id === t.current);
-      const p = t.current && r.chapterProgress(a.documentId, v).get(t.current);
-      return JSON.stringify({ state: t.state, current: t.current, error: t.error, prepared: c ? c.prepared !== false : null, saved: p ? p.count : null, texts: c && c.prepared !== false ? (c.textCount ?? c.texts.length) : null }); })()`, 3000));
+    return JSON.parse(await evaluate(`(() => { const a = ${a}; const r = ${runtime}; const t = ${task()}; if (!t) return '{}';
+      const current = t.writing ? t.writing[0] : t.current;
+      const c = current && r.planOf(a.documentId).chapters.find(c => c.id === current);
+      const p = current && r.chapterProgress(a.documentId, t.voice).get(current);
+      return JSON.stringify({ state: t.state, current, error: t.error, prepared: c ? c.prepared !== false : null, saved: p ? p.count : null, texts: c && c.prepared !== false ? (c.textCount ?? c.texts.length) : null }); })()`, 3000));
   } catch (e) { return { answer: `none (${e.message.split('\n')[0].slice(0, 60)})` }; }
 };
 function births() {
@@ -86,15 +87,29 @@ const show = (label, s) => {
   console.log(`${label} +${((Date.now() - marks.at(-1)[1]) / 1000).toFixed(1)} s  clips=${fresh().length}  ${JSON.stringify(s)}`);
 };
 
+async function pauseDownload() {
+  if (!taskId) return;
+  await evaluate(`(() => { const a = ${a}; const r = ${runtime}; const t = ${task()};
+    if (t && r.goesOn(t)) r.toggleTask(t);
+    if (t && r.goesOn(t)) throw Error('Download still active');
+    return true;
+  })()`);
+  taskId = undefined;
+}
+
 (async () => {
+  const { simulatorName, targetUrl } = require('../kit/playback-target.cjs');
+  process.env.OPENREADER_DEVICE = simulatorName(udid);
+  await targetUrl(process.env.OPENREADER_DEVICE);
   // The log names this run's own signal file: an earlier run's log also says `LOCKPROBE waiting`.
   const lockLog = '/tmp/openreader-lock-device/lock-on.log';
   const waiting = () => existsSync(lockLog) && readFileSync(lockLog, 'utf8').includes(`LOCKPROBE waiting for ${signal}`);
   const locker = spawn('bash', [join(__dirname, '..', 'kit', 'lock-device.sh'), udid, 'lock-on', signal], { stdio: 'inherit' });
   for (let i = 0; i < 240 && !waiting(); i++) await delay(500);
   if (!waiting()) throw Error('The lock probe did not start');
-  // Asked once, as the open drawer asks: each saved clip then refreshes it.
-  await evaluate(`(() => { const a = ${a}; const r = ${runtime}; r.requestProgress(a.documentId, { provider: a.provider, voice: a.voice, label: a.voice }); r.enqueue(a.documentId, { provider: a.provider, voice: a.voice, label: a.voice }, a.chapters); return true; })()`);
+  taskId = await require('../kit/download-task.cjs').enqueueTask(evaluate, runtime, a, output, delay);
+  // Request the exact Voice, including its Fish Model, once as the drawer does.
+  await evaluate(`(() => { const a = ${a}; const r = ${runtime}; r.requestProgress(a.documentId, ${task()}.voice); return true; })()`);
   mark('enqueued');
   for (let i = 0; ; i++) {
     const s = await sample();
@@ -117,7 +132,7 @@ const show = (label, s) => {
   mark('back (OpenReader in front)');
   const back = Date.now() + 40000;
   while (Date.now() < back) { show('back', await sample()); await delay(1000); }
-  await evaluate(`(() => { const a = ${a}; const r = ${runtime}; const t = ${task}; if (t && r.goesOn(t)) r.toggleTask(t); return true; })()`).catch(() => {});
+  await pauseDownload();
 
   const [[, t0], , [, tAway], [, tBack]] = marks;
   const all = fresh().sort((x, y) => x - y);
@@ -132,4 +147,8 @@ const show = (label, s) => {
   const next = all.find((b) => b >= tBack);
   if (next) console.log(`  first clip after back:       ${((next - tBack) / 1000).toFixed(1)} s after back`);
   console.log(`  states seen:                 ${[...seen].join(', ')}`);
-})().catch((error) => { console.error(error.message); process.exitCode = 1; });
+})().catch(async error => {
+  console.error(error.message);
+  process.exitCode = 1;
+  await pauseDownload().catch(() => console.error('Could not confirm Pause all. Check the Download.'));
+});

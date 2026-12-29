@@ -62,8 +62,9 @@ const install = (documentId) => `(() => {
       const st = status();
       const t = runtime.downloadTasks(${JSON.stringify(documentId)})[0];
       const state = t ? t.state : null;
-      if (state !== last) { event('task', { v: state, current: t ? t.current : null }); last = state; }
-      S.samples.push([Date.now(), RN.AppState.currentState, st ? st.playing : null, st ? st.buffering : null, st ? st.utterance : null, state, t ? t.current : null]);
+      const current = t ? (t.writing ? t.writing[0] : t.current) : null;
+      if (state !== last) { event('task', { v: state, current }); last = state; }
+      S.samples.push([Date.now(), RN.AppState.currentState, st ? st.playing : null, st ? st.buffering : null, st ? st.utterance : null, state, current]);
       if (S.samples.length > 4000) S.samples.shift();
     } catch (e) { S.samples.push([Date.now(), 'err', String(e).slice(0, 120)]); }
   }, 1000);

@@ -58,7 +58,8 @@ const container = sh('xcrun', 'simctl', 'get_app_container', udid, 'top.xujialiu
 const runtime = `(() => { let found; __r.getModules().forEach((m, id) => { if (m.verboseName === 'src/offline/runtime.ts') found = __r(id); }); if (!found) throw Error('runtime'); return found; })()`;
 const a = JSON.stringify({ documentId, provider, voice, chapters });
 const player = `(() => { let found; const walk = (f) => { if (!f) return; if (f.type && f.type.name === 'Player') found = f; walk(f.child); walk(f.sibling); }; const hook = globalThis.__REACT_DEVTOOLS_GLOBAL_HOOK__; hook.renderers.forEach((_, id) => hook.getFiberRoots(id).forEach((root) => walk(root.current))); if (!found) throw Error('Player'); return found.memoizedProps; })()`;
-const task = `${runtime}.downloadTasks(a.documentId).find(t => t.voice.provider === a.provider && t.voice.voice === a.voice)`;
+let taskId;
+const task = () => `${runtime}.downloadTasks(a.documentId).find(t => t.id === ${JSON.stringify(taskId)})`;
 
 const root = join(container, 'Documents', 'offline-narration-v2');
 function births() {
@@ -84,8 +85,9 @@ function persisted() {
     for (const row of rows) {
       let value; try { value = JSON.parse(row); } catch { continue; }
       if (!Array.isArray(value)) continue;
-      const t = value.find((x) => x && x.document === documentId && x.voice?.provider === provider && x.voice?.voice === voice);
-      if (t) return `${t.state}${t.current ? ` ${t.current}` : ''}`;
+      const t = value.find((x) => x && x.document === documentId && x.id === taskId);
+      const current = t && (t.writing ? t.writing[0] : t.current);
+      if (t) return `${t.state}${current ? ` ${current}` : ''}`;
     }
     return '(no task)';
   } catch (e) { return `(unread: ${e.message.split('\n')[0].slice(0, 60)})`; } finally { rmSync(copy, { recursive: true, force: true }); }
@@ -95,7 +97,7 @@ const harness = (command) => writeFileSync(join(container, 'Documents', 'harness
 const playing = () => evaluate(`${player}.playing`, 4000).catch(() => null);
 const state = async () => {
   try {
-    return await evaluate(`(() => { const a = ${a}; const t = ${task}; return t ? t.state + (t.current ? ' ' + t.current : '') : 'none'; })()`, 4000);
+    return await evaluate(`(() => { const a = ${a}; const t = ${task()}; const current = t && (t.writing ? t.writing[0] : t.current); return t ? t.state + (current ? ' ' + current : '') : 'none'; })()`, 4000);
   } catch { return '(no answer)'; }
 };
 const before = new Set(births());
@@ -116,7 +118,11 @@ async function pauseReading() {
   return null;
 }
 
+let playRequested = false;
 (async () => {
+  const { simulatorName, targetUrl } = require('../kit/playback-target.cjs');
+  process.env.OPENREADER_DEVICE = simulatorName(udid);
+  await targetUrl(process.env.OPENREADER_DEVICE);
   sh('bash', join(__dirname, '..', 'kit', 'silence.sh'), 'set', udid);
   harness({ do: 'open', id: documentId });
   await delay(8000);
@@ -124,13 +130,14 @@ async function pauseReading() {
   await delay(600);
   harness({ do: 'voice', provider, voice });
   await delay(1500);
-  await evaluate(`(() => { const a = ${a}; ${runtime}.enqueue(a.documentId, { provider: a.provider, voice: a.voice, label: a.voice }, a.chapters); return true; })()`);
+  taskId = await require('../kit/download-task.cjs').enqueueTask(evaluate, runtime, a, output, delay);
   mark('enqueued');
   for (let i = 0; i < 60 && fresh().length < 10; i++) await delay(1000);
   console.log(`started: clips=${fresh().length} task=${await state()}`);
   // Set again just before the check: a boot or a new output device puts it back to 60 (Pitfalls).
   sh('bash', join(__dirname, '..', 'kit', 'silence.sh'), 'set', udid);
   sh('bash', join(__dirname, '..', 'kit', 'silence.sh'), 'check', udid);
+  playRequested = true;
   harness({ do: 'play' });
   for (let i = 0; i < 20 && !(await playing()); i++) await delay(500);
   if (!(await playing())) throw Error('The reading did not start');
@@ -156,7 +163,7 @@ async function pauseReading() {
   await watch(20, 'back, playing');
   if (!(await pauseReading())) console.log('The harness pause was not confirmed: check the Reading');
   mark('paused');
-  await evaluate(`(() => { const a = ${a}; const r = ${runtime}; const t = ${task}; if (t && r.goesOn(t)) r.toggleTask(t); return true; })()`).catch(() => {});
+  await evaluate(`(() => { const a = ${a}; const r = ${runtime}; const t = ${task()}; if (t && r.goesOn(t)) r.toggleTask(t); return true; })()`).catch(() => {});
   console.log(`after Pause all: task=${await state()}`);
 
   const all = fresh().sort((x, y) => x - y);
@@ -171,6 +178,7 @@ async function pauseReading() {
 })().catch(async (error) => {
   console.error(error.message);
   process.exitCode = 1;
+  if (!playRequested) return;
   // Stop the Reading whatever failed: the harness if the app answers, otherwise open the device and try again.
   if (await pauseReading()) return;
   try { sh('bash', join(__dirname, '..', 'kit', 'lock-device.sh'), udid, 'unlock'); sh('xcrun', 'simctl', 'launch', udid, 'top.xujialiu.openreader'); } catch { /* reported below */ }

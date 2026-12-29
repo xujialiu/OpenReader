@@ -46,16 +46,20 @@ const args = JSON.stringify({ documentId, title, provider, voice, chapters });
     for (const [id, name, section] of JSON.parse(plan)) console.log(`${id}\t${section}\t${name}`);
     return;
   }
-  await evaluate(`(() => { const a = ${args}; ${runtime}.enqueue(a.documentId, { provider: a.provider, voice: a.voice, label: a.voice }, a.chapters); return true; })()`);
+  const available = new Set(JSON.parse(plan).map(([id]) => id));
+  if (chapters.some(id => !available.has(id))) throw Error('Unknown chapter in the requested selection');
   const started = Date.now();
+  const taskId = await require('./download-task.cjs').enqueueTask(evaluate, runtime, args, output, delay);
   // To the millisecond, for comparing with the saved clips' file times.
   console.log(`enqueued ${new Date(started).toISOString()}`);
   for (;;) {
     await delay(3000);
-    const state = JSON.parse(await evaluate(`(() => { const a = ${args}; const r = ${runtime}; const t = r.downloadTasks(a.documentId).find(t => t.voice.provider === a.provider && t.voice.voice === a.voice); return JSON.stringify({ state: t && t.state, error: t && t.error, failed: t && t.failed, bytes: r.occupied(a.documentId), store: r.downloadError() }); })()`));
+    const state = JSON.parse(await evaluate(`(() => { const a = ${args}; const r = ${runtime}; const t = r.downloadTasks(a.documentId).find(t => t.id === ${JSON.stringify(taskId)});
+      if (!t || !a.chapters.every(id => t.chapters.includes(id))) throw Error('Selected Download disappeared');
+      return JSON.stringify({ state: t && t.state, error: t && t.error, failed: t && t.failed, bytes: r.occupied(a.documentId), store: r.downloadError() }); })()`));
     console.log(`${Math.round((Date.now() - started) / 1000)} s ${JSON.stringify(state)}`);
     if (['done', 'blocked', 'paused'].includes(state.state) || state.store) {
-      if (state.state !== 'done' || state.failed?.length) process.exitCode = 1;
+      if (state.store || state.state !== 'done' || state.failed?.length) process.exitCode = 1;
       return;
     }
   }

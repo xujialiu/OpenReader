@@ -11,6 +11,19 @@ globalThis.fetch = async url => {
   })) };
 };
 
+// Stop the Download lock probes at the first side effect. Never launch a
+// lock worker or change even the fixture volume to test target selection.
+if (process.env.FAKE_ROUTING) {
+  const child = require('node:child_process');
+  const exec = child.execFileSync;
+  const stop = () => {
+    record('start ' + process.env.OPENREADER_DEVICE);
+    throw Error('Fixture stop');
+  };
+  child.spawn = stop;
+  child.execFileSync = (command, ...args) => command === 'xcrun' ? exec(command, ...args) : stop();
+}
+
 // Execute only the timing probe's CDP expressions. The controlled clock
 // advances on samples and the fake app can outlive the host connection.
 function gapPlayer(mode) {

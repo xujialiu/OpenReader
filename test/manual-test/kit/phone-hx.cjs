@@ -115,21 +115,33 @@ execFileSync('sleep', [String(wait)]);
 const out = path.join(work, 'log');
 execFileSync('python3', [path.join(__dirname, 'debug-log.py'), device, out], { stdio: ['ignore', 'ignore', 'inherit'] });
 const STAMP = /^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d\.\d{3}) ([+-]\d\d:\d\d) \[([a-z-]+)\] (.*)$/;
-const answers = [];
+// Print nearby events too, but only consume a diagnostic command on its
+// answer. PDF timing diagnostics share the page probe's category.
+function answersCommand(category, message) {
+  switch (command.do) {
+    case 'downloadstatus':
+    case 'resumedownload': return category === 'download' && message.startsWith(`probe seq=${seq} `);
+    case 'say': return category === 'hx' && message.startsWith('status playing=');
+    case 'navstate': return category === 'hx' && message.startsWith('navstate ');
+    case 'js': return category === 'probe' && !/^pdf-(open|resume) /.test(message);
+    default: return true; // Ad hoc actions may have no dedicated reply.
+  }
+}
+let answered = false;
 for (const name of fs.readdirSync(path.join(out, 'debug-log')).filter((n) => /^debug-log-\d{6}\.txt$/.test(n)).sort()) {
   for (const line of fs.readFileSync(path.join(out, 'debug-log', name), 'utf8').split('\n')) {
     const found = STAMP.exec(line);
     if (!found || Date.parse(`${found[1]}T${found[2]}${found[3]}`) < sentAt) continue;
     if (!status && found[4] === 'hx' && found[5].startsWith('playing=')) continue;
-    answers.push(line);
+    console.log(line);
+    if (answersCommand(found[4], found[5])) answered = true;
   }
 }
-for (const line of answers) console.log(line);
 console.log(`Debug Log copy: ${out}`);
 
-if (answers.length === 0) {
+if (!answered) {
   console.log(
-    `no line since the send after ${wait} s. The app is not running JavaScript (in the background with nothing playing or ` +
+    `no matching answer after ${wait} s. The app may be idle (in the background with nothing playing or ` +
       `downloading), or the screen that answers this command is not open. harness.json still holds seq ${seq}; it runs when ` +
       'the app next polls, and once at every launch. `--restore` replaces it.',
   );

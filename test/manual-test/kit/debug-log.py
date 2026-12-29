@@ -21,13 +21,13 @@ OUT_DIR/span.txt     the first and last line's times, as printed
                      it into a throwaway venv. `syslog collect` needs no root; `log collect` does.
 
 Exit status: 0 with the log copied, 1 when there is no Debug Log on the phone (a build without
-Debug Mode keeps none), 2 when the system log could not be collected.
+Debug Mode keeps none), 2 for a failed transfer, reused log or system log error.
 """
 import argparse
 import datetime as dt
-import glob
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -43,42 +43,47 @@ def devicectl(*args):
 
 
 def found_files(target):
-    return sorted(path for path in glob.glob(os.path.join(target, '**', '*'), recursive=True) if NAME.search(path))
+    return sorted(p for p in target.iterdir() if NAME.fullmatch(p.name) and p.is_file())
 
 
 def copy_log(udid, out):
-    """The folder in one copy; failing that, file by file from a listing."""
-    target = os.path.join(out, 'debug-log')
-    os.makedirs(target, exist_ok=True)
+    """Publish a fresh folder only after a successful copy or complete fallback."""
+    out = Path(out)
+    target = out / 'debug-log'
+    listing = out / 'debug-log-listing.json'
+    if (target.exists() and any(target.iterdir())) or listing.exists() or (out / 'span.txt').exists():
+        raise RuntimeError('Previous Debug Log output present. Choose a fresh output directory.')
     common = ['--device', udid, '--domain-type', 'appDataContainer', '--domain-identifier', BUNDLE]
-    copied = devicectl('copy', 'from', *common, '--source', FOLDER, '--destination', target)
-    found = found_files(target)
-    if found:
-        return found
+    folder = out / 'folder-copy'
+    folder.mkdir()
+    copied = devicectl('copy', 'from', *common, '--source', FOLDER, '--destination', str(folder))
+    if copied.returncode == 0 and found_files(folder):
+        folder.rename(target)
+        return found_files(target)
+
+    # A failed copy can leave perfectly readable older files. Keep those
+    # separate so they cannot satisfy any part of the fallback (#1000).
     sys.stderr.write(copied.stderr)
-    listing = os.path.join(out, 'debug-log-listing.json')
-    listed = devicectl('info', 'files', *common, '--subdirectory', FOLDER, '-j', listing)
-    if listed.returncode != 0 or not os.path.exists(listing):
+    listed = devicectl('info', 'files', *common, '--subdirectory', FOLDER, '--no-recurse', '-j', str(listing))
+    if listed.returncode != 0:
         sys.stderr.write(listed.stderr)
-        return []
-    names = set()
-
-    def walk(value):
-        if isinstance(value, dict):
-            for inner in value.values():
-                walk(inner)
-        elif isinstance(value, list):
-            for inner in value:
-                walk(inner)
-        elif isinstance(value, str) and NAME.search(value):
-            names.add(NAME.search(value).group(0))
-
-    with open(listing) as handle:
-        walk(json.load(handle))
-    for name in sorted(names):
-        one = devicectl('copy', 'from', *common, '--source', f'{FOLDER}/{name}', '--destination', os.path.join(target, name))
-        if one.returncode != 0:
+        raise RuntimeError('Could not list the Debug Log after the folder copy.')
+    entries = json.loads(listing.read_bytes())['result']['files']
+    if not isinstance(entries, list):
+        raise ValueError('Invalid Debug Log listing')
+    fallback = out / 'file-copies'
+    fallback.mkdir()
+    for entry in entries:
+        name = entry['name']
+        if name != 'version.txt' and not NAME.fullmatch(name):
+            continue
+        local = fallback / name
+        one = devicectl('copy', 'from', *common, '--source', f'{FOLDER}/{name}', '--destination', str(local))
+        size = entry.get('size')
+        if one.returncode or not local.is_file() or (size is not None and local.stat().st_size < int(size)):
             sys.stderr.write(one.stderr)
+            raise RuntimeError(f'Incomplete Debug Log transfer for {name}.')
+    fallback.rename(target)
     return found_files(target)
 
 
@@ -116,10 +121,15 @@ def collect(pmd3, udid, out, first, last):
         return 2
     local = lambda at: at.astimezone().strftime('%Y-%m-%d %H:%M:%S')
     shown = os.path.join(out, 'system-openreader.txt')
-    with open(shown, 'w') as handle:
-        subprocess.run(['/usr/bin/log', 'show', '--archive', archive, '--start', local(first),
-                        '--end', local(last + dt.timedelta(seconds=1)), '--style', 'compact',
-                        '--predicate', 'process == "OpenReader"'], stdout=handle)
+    partial = shown + '.partial'
+    with open(partial, 'w') as handle:
+        result = subprocess.run(['/usr/bin/log', 'show', '--archive', archive, '--start', local(first),
+                                 '--end', local(last + dt.timedelta(seconds=1)), '--style', 'compact',
+                                 '--predicate', 'process == "OpenReader"'], stdout=handle)
+    if result.returncode:
+        print(f'Could not read the system log archive (exit {result.returncode}).', file=sys.stderr)
+        return 2
+    os.replace(partial, shown)
     with open(shown, encoding='utf-8', errors='replace') as handle:
         lines = sum(1 for _ in handle)
     print(f'{archive}\n{shown}: {lines} lines of OpenReader over the span', flush=True)
@@ -134,7 +144,11 @@ def main():
     parser.add_argument('--pmd3', default=os.environ.get('PMD3', 'pymobiledevice3'))
     args = parser.parse_args()
     os.makedirs(args.out, exist_ok=True)
-    files = copy_log(args.udid, args.out)
+    try:
+        files = copy_log(args.udid, args.out)
+    except (OSError, RuntimeError, ValueError, TypeError, KeyError) as error:
+        print(f'Could not copy the Debug Log: {error}', file=sys.stderr)
+        return 2
     if not files:
         print(f'no Debug Log on {args.udid} under {FOLDER}: is the installed build one with Debug Mode?', file=sys.stderr)
         return 1
@@ -150,7 +164,13 @@ def main():
     print(summary, end='', flush=True)
     with open(os.path.join(args.out, 'span.txt'), 'w') as handle:
         handle.write(summary)
-    return collect(args.pmd3, args.udid, args.out, first, last) if args.syslog else 0
+    if not args.syslog:
+        return 0
+    try:
+        return collect(args.pmd3, args.udid, args.out, first, last)
+    except OSError as error:
+        print(f'Could not collect the system log: {error}', file=sys.stderr)
+        return 2
 
 
 if __name__ == '__main__':
