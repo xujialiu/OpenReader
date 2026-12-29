@@ -703,6 +703,58 @@ it.each(['during', 'after'])('an earlier purchase refund arriving %s a repurchas
   expect(saved()?.record.unlocked).toBe(false);
 });
 
+it.each(['after', 'during', 'pending source', 'checkout'])('retains the repurchase across an older approval and refund (%s, #977)', async order => {
+  const current = { productId: UNLOCK_PRODUCT, purchaseDate: NOW, transactionId: 'current', source: SOURCE, revoked: false };
+  const earlier = { ...current, transactionId: 'earlier', purchaseDate: NOW - 1000 };
+  const checkout = Promise.withResolvers<StorePurchase>();
+  let answer: StoreSnapshot = order === 'after' ? { ...EMPTY, owned: [current] } : EMPTY;
+  const { controller, event, saved } = setup({ snapshot: async () => answer, store: { purchase: () => checkout.promise } });
+  if (order === 'pending source') {
+    event(current);
+    event(earlier);
+  } else {
+    await controller.ready();
+    if (order === 'checkout') {
+      const press = controller.unlock();
+      await new Promise(resolve => setImmediate(resolve));
+      event(current);
+      checkout.resolve({ outcome: 'purchased', transaction: earlier });
+      expect(await press).toBe(true);
+    } else {
+      answer = { ...EMPTY, owned: [current] };
+      if (order === 'during') void controller.refresh();
+      event(earlier);
+      await new Promise(resolve => setImmediate(resolve));
+    }
+  }
+  event({ ...earlier, revoked: true });
+  await controller.ready();
+  expect(controller.canStartSpeech()).toBe(true);
+  expect(saved()?.record.unlocked).toBe(true);
+  answer = EMPTY;
+  await controller.refresh();
+  expect(controller.canStartSpeech()).toBe(true);
+  event({ ...current, revoked: true });
+  expect(controller.canStartSpeech()).toBe(false);
+  expect(saved()?.record.unlocked).toBe(false);
+});
+
+it('does not recheck an older refunded approval over a verified repurchase while offline (#977)', async () => {
+  const current = { productId: UNLOCK_PRODUCT, purchaseDate: NOW, transactionId: 'current', source: SOURCE, revoked: false };
+  const earlier = { ...current, transactionId: 'earlier', purchaseDate: NOW - 1000 };
+  let offline = false;
+  const { controller, event } = setup({ snapshot: async () => {
+    if (offline) throw new Error('offline');
+    return { ...EMPTY, owned: [current] };
+  } });
+  await controller.ready();
+  offline = true;
+  event({ ...earlier, revoked: true });
+  event(earlier);
+  await controller.ready();
+  expect(controller.canStartSpeech()).toBe(true);
+});
+
 it('an approval retains its own identity only for its verified source (#818)', async () => {
   let answer = EMPTY;
   const { controller, event } = setup({ snapshot: async () => answer });

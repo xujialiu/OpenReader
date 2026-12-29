@@ -95,9 +95,9 @@ function revokedBy(item: StoreEntitlement, refunds: readonly StoreTransaction[],
     && (item.transactionId ? item.transactionId === refund.transactionId : item.purchaseDate === refund.purchaseDate));
 }
 
-/** An earlier purchase can be refunded after its replacement is already known (#818). */
-function refundsEarlierPurchase(update: StoreTransaction, current?: StoreEntitlement): boolean {
-  return update.revoked && !!current?.transactionId && !!update.transactionId
+/** Both the approval and refund of a replaced purchase can arrive late (#818, #977). */
+function isEarlierPurchase(update: StoreTransaction, current?: StoreEntitlement): boolean {
+  return !!current?.transactionId && !!update.transactionId
     && current.transactionId !== update.transactionId && update.purchaseDate < current.purchaseDate;
 }
 
@@ -282,7 +282,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       // Each intervening transaction supersedes only its own product (#460, #535).
       for (const update of updatesDuringRead?.values() ?? []) {
         // A later refund of this exact transaction also supersedes the approval.
-        if (refundsEarlierPurchase(update, owned.find(item => item.productId === update.productId))) continue;
+        if (isEarlierPurchase(update, owned.find(item => item.productId === update.productId))) continue;
         if (sameSource(nextSource, update.source) && !revokedBy(update, refunds)) {
           next = applyTransaction(next, update);
           verified.push(update);
@@ -406,7 +406,8 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
     if (stopped) return false;
     log(`purchase of ${id}: ${result.outcome}`);
     if (result.outcome !== 'purchased') return false;
-    if (revokedBy(result.transaction, refunds)) return canStartSpeech();
+    if (revokedBy(result.transaction, refunds) ||
+        (sameSource(source, result.transaction.source) && isEarlierPurchase(result.transaction, livePurchases.get(id)))) return canStartSpeech();
     bought(result.transaction);
     return speaks(access());
   }
@@ -505,16 +506,17 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
         if (transaction.revoked) {
           checkoutRefunds?.push(transaction);
           noteRefund(transaction);
-        } else if (transaction.transactionId && revokedBy(transaction, observedRefunds)) {
-          // An older approval cannot undo a refund. A current entitlement
-          // can confirm that the store has reinstated this transaction.
-          void refresh();
-          return;
         }
         const incoming = parseSource(transaction.source);
         const selected = sameSource(source, incoming);
-        if (selected && refundsEarlierPurchase(transaction, livePurchases.get(transaction.productId))) {
+        if (selected && isEarlierPurchase(transaction, livePurchases.get(transaction.productId))) {
           if (verificationFailure === 'unknown') void refresh();
+          return;
+        }
+        if (!transaction.revoked && transaction.transactionId && revokedBy(transaction, observedRefunds)) {
+          // An older approval cannot undo a refund. A current entitlement
+          // can confirm that the store has reinstated this transaction.
+          void refresh();
           return;
         }
         if (verificationFailure !== 'unknown' && selected) bought(transaction);
@@ -523,7 +525,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
           if (incoming) {
             const index = awaitingSource.findIndex(item => item.productId === transaction.productId && sameSource(item.source, incoming));
             if (index < 0) awaitingSource.push(transaction);
-            else if (!refundsEarlierPurchase(transaction, awaitingSource[index])) awaitingSource[index] = transaction;
+            else if (!isEarlierPurchase(transaction, awaitingSource[index])) awaitingSource[index] = transaction;
           }
           void refresh();
         }
