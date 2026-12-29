@@ -14,6 +14,8 @@ A chapter title on its own line, such as “第一章 风起” or “Chapter 2�
 
 OpenReader accepts a single Markdown file. Its headings form the Contents. Lists, quotations, links and code retain their structure in the reading copy. A reference to an external image contributes its alternative text. This lets someone read the manuscript offline with just the file they imported.
 
+The [extended Markdown design](0106-reading-markdown-with-illustrations.md) covers tables, links, mathematics and importing several manuscripts together from a ZIP.
+
 ## Choosing a file to share
 
 In both the Library and reader actions, Share offers the imported format and EPUB before opening the system share sheet. A TXT novel offers **TXT** and **EPUB**. A Markdown manuscript offers **Markdown** and **EPUB**. An imported EPUB goes straight to the system share sheet.

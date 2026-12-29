@@ -15,3 +15,5 @@ TXT and Markdown use the original bytes and source format to identify a Document
 The Library and Positions File record the source format. Both formats use the EPUB locator dialect when reading their stored positions. The generated EPUB occupies the archive path already used by the reader, indexing for offline narration and reading progress. The original and reading copy are placed before registering the Library entry. A refused registration rolls back both placements.
 
 The product decision is in [design 0097](../design/0097-reading-txt-and-markdown.md).
+
+[ADR 0106](0106-reading-markdown-with-illustrations.md) addresses Markdown with referenced local pictures, links between selected manuscripts and upgrades to existing reading copies.

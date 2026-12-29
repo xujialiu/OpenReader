@@ -14,7 +14,7 @@ owner's.
 ### What is read
 
 **Document**:
-One work the owner adds to the Library from a file and reads or listens to. An imported original and the reading copy OpenReader prepares for it belong to the same Document.
+One work the owner adds to the Library and reads or listens to, such as one of several Markdown manuscripts in a ZIP. Its original and its reading copy belong to the same Document.
 _Avoid_: book, attachment, item, file, publication
 
 **Opening Time**:
