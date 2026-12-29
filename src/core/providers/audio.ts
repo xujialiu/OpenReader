@@ -168,13 +168,12 @@ export function readClip(bytes: Uint8Array<ArrayBuffer>, contentType?: string | 
   if (container) return encodedClip(bytes, container);
 
   const essence = essenceOf(contentType);
-  if (essence === 'audio/l16' || PCM_TYPES.has(essence)) {
-    const samples = pcmMono(bytes, contentType, essence !== 'audio/l16');
-    return { audio: 'pcm', samples, sampleRate: declaredRate(contentType) ?? PCM_SAMPLE_RATE };
+  if (essence !== 'audio/l16' && !PCM_TYPES.has(essence)) {
+    if (essence.startsWith('audio/')) return encodedClip(bytes, essence);
+    if (looksLikeMp3Frame(bytes)) return encodedClip(bytes, 'audio/mpeg');
+    // A generic binary response can still specify the raw samples' layout.
+    if (essence !== 'application/octet-stream') contentType = null;
   }
-  // `application/octet-stream` is "some bytes", which is no declaration at all
-  if (essence.startsWith('audio/')) return encodedClip(bytes, essence);
-
-  if (looksLikeMp3Frame(bytes)) return encodedClip(bytes, 'audio/mpeg');
-  return { audio: 'pcm', samples: pcmMono(bytes, null, true), sampleRate: PCM_SAMPLE_RATE };
+  const samples = pcmMono(bytes, contentType, essence !== 'audio/l16');
+  return { audio: 'pcm', samples, sampleRate: declaredRate(contentType) ?? PCM_SAMPLE_RATE };
 }
