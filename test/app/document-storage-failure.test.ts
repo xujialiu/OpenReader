@@ -568,6 +568,33 @@ it.each(['hidden', 'read refused', 'hidden with peer'])('retries migration after
   expectNoStaging();
 });
 
+it.each(['no position', 'an older position'])('keeps the latest Reading Position across migration and relaunch when the newer entry has %s (#971)', async held => {
+  const rule = 'file:///documents/library-id-rule';
+  disk.files.delete(rule);
+  const legacy = documentFile(entry.id, 'epub');
+  const bytes = Buffer.from(zip([{ name: 'part.xhtml', data: utf8('Earlier. ' + sentence) }])).toString('latin1');
+  disk.files.set(legacy.uri, bytes);
+  const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
+  const { identity } = await identifyFile(legacy);
+  const target = documentFile(identity.id, 'epub');
+  disk.files.set(target.uri, bytes);
+  const saved = readingPositionAt(createLocator('epub', 'epubcfi(/6/2!/4/4)'), sentence, 0, sentence.length, { at: 4, device: 'tablet' });
+  const original = { ...entry, stamp: saved.stamp, position: saved };
+  const current = {
+    ...entry, id: identity.id, title: 'Added today', stamp: { at: 9, device: 'phone' },
+    position: held === 'no position' ? null : readingPositionAt(createLocator('epub', 'epubcfi(/6/2!/4/2)'), 'Earlier.', 0, 8, entry.stamp),
+  };
+  disk.files.set('file:///documents/library.json', serializeLibrary([current, original]));
+
+  const expected = [{ ...current, position: saved }];
+  expect((await mount()).library.entries).toEqual(expected);
+  expect(readLibrary().entries).toEqual(expected);
+  expect(legacy.exists).toBe(false);
+  expect(disk.files.get(target.uri)).toBe(bytes);
+  expect(disk.files.get(rule)).toBe(DOCUMENT_ID_RULE);
+  expect((await mount()).library.entries).toEqual(expected);
+});
+
 it.each(['missing', 'different', 'different with write refusal'])('protects both entries when a migration target is %s (#772)', async fault => {
   const rule = 'file:///documents/library-id-rule';
   disk.files.delete(rule);
