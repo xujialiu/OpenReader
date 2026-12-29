@@ -142,8 +142,9 @@ export const CFI_DELIMITER = /[!,:/]/;
  * 6 omits hidden line breaks from the text (#473).
  * 7 reports the end of a floated paragraph initial (#484).
  * 8 preserves text that shares the Reader stylesheet ID (#870).
+ * 9 reads the speech alternatives in converted Markdown and skips its silent content (#902).
  */
-export const BLOCK_WALK = 8;
+export const BLOCK_WALK = 9;
 
 /**
  * The fonts **Appearance** offers, as the owner reads them and as CSS names
@@ -871,8 +872,8 @@ ${constants}
 
   function measuredGroup(contents, group) {
     var r = group.range, doc = contents.document;
-    var first = blockOffsetOf(doc, r.startContainer, r.startOffset);
-    var last = blockOffsetOf(doc, r.endContainer, r.endOffset);
+    var first = selectionOffsetOf(doc, r.startContainer, r.startOffset);
+    var last = selectionOffsetOf(doc, r.endContainer, r.endOffset);
     if (!first || !last) throw new Error('highlight endpoints are unavailable');
     var raw = r.toString().trim(), text = renderedExcerpt(contents, r);
     var cfi = contents.cfiFromRange(r);
@@ -1171,8 +1172,8 @@ ${constants}
         text: text, multipleWords: multipleWords,
         backward: selection.anchorNode === range.endContainer && selection.anchorOffset === range.endOffset
       };
-      var first = blockOffsetOf(doc, range.startContainer, range.startOffset);
-      var last = blockOffsetOf(doc, range.endContainer, range.endOffset);
+      var first = selectionOffsetOf(doc, range.startContainer, range.startOffset);
+      var last = selectionOffsetOf(doc, range.endContainer, range.endOffset);
       if (first && last) {
         var inside = null;
         (savedRanges.get(doc) || []).forEach(function (one) {
@@ -1526,8 +1527,18 @@ ${constants}
     return 'other';
   }
 
+  function markdownPage(doc) {
+    return doc.body?.getAttribute('data-or-markdown') === '2' ||
+      doc.documentElement?.getAttribute('data-or-markdown') === '2';
+  }
+
+  // A silent passage still has a CFI. Retain its place among the spoken
+  // Blocks for Saved Highlight ordering and chapter membership only.
+  var silentPlaces = new WeakMap();
+
   function walk(contents) {
     var win = contents.window;
+    var markdown = markdownPage(contents.document);
     var found = [];
     var open = null;
     /* The items of this section, numbered as the walk enters them. */
@@ -1566,28 +1577,25 @@ ${constants}
       open = null;
     }
 
+    function appendText(node, text, owner, item) {
+      if (!text.length) return;
+      if (!open) open = { element: owner, text: '', parts: [], item: item, broken: false };
+      // Keep words on either side of a <br> apart (#192). No text node
+      // holds the newline and trimmed ranges never start or end on it.
+      if (open.broken) {
+        open.broken = false;
+        if (/\\S$/.test(open.text) && /^\\S/.test(text)) open.text += '\\n';
+      }
+      // Text nodes keep their verbatim offsets. An element represents a
+      // whole formula, even when its spoken form has a different length.
+      open.parts.push({ node: node, at: open.text.length, len: text.length });
+      open.text += text;
+    }
+
     /* \`item\` is the number of the list item or cell the node is in, or null. */
     function visit(node, owner, item, line) {
       if (node.nodeType === 3) {
-        if (!node.data.length) return;
-        if (!open) open = { element: owner, text: '', parts: [], item: item, broken: false };
-        /* A line the Document breaks with a <br> and no white space on either
-           side (#192): "Chapter 1:<br/>Nightmare Begins", or two lines of verse.
-           One newline goes into the text, held by no node, so the words either
-           side stay two words for the Provider, the sentence splitter and the
-           word matching. Sentences and words are trimmed of white space, so no
-           range starts or ends on it, and line measurements pass over it. Where the
-           Document wrote white space beside the break, nothing is added. */
-        if (open.broken) {
-          open.broken = false;
-          if (/\\S$/.test(open.text) && /^\\S/.test(node.data)) open.text += '\\n';
-        }
-        open.parts.push({ node: node, at: open.text.length, len: node.data.length });
-        /* Verbatim, but for that newline. Collapsing the source file's whitespace
-           would break the one mapping that must not drift: an offset into this
-           text is walked back into these very nodes. A Provider speaks the
-           newlines without noticing. */
-        open.text += node.data;
+        appendText(node, node.data, owner, item);
         return;
       }
       if (node.nodeType !== 1) return;
@@ -1614,6 +1622,17 @@ ${constants}
          a pause in the wrong place. */
       var positioned = !!style && outOfFlow(style);
       var inline = inlineDisplay(display) || (positioned && hasRunningText(line));
+      if (markdown && node.getAttribute('data-or-silent') === 'true') {
+        if (!inline) close();
+        var previous = open || found[found.length - 1];
+        var ordinal = open ? found.length : Math.max(0, found.length - 1);
+        silentPlaces.set(node, { block: contents.sectionIndex + '.' + ordinal, offset: previous ? previous.text.length : 0 });
+        return;
+      }
+      if (markdown && tag === 'SPAN' && node.hasAttribute('data-or-speech')) {
+        appendText(node, node.getAttribute('data-or-speech'), owner, item);
+        return;
+      }
       var children = node.childNodes;
       var i;
       if (inline) {
@@ -1695,7 +1714,8 @@ ${constants}
      file puts before a heading's anchor is not where the heading starts. */
   function firstText(block) {
     for (var i = 0; i < block.parts.length; i++) {
-      if (/\\S/.test(block.parts[i].node.data)) return block.parts[i].node;
+      var node = block.parts[i].node;
+      if (node.nodeType === 1 || /\\S/.test(node.data)) return node;
     }
     return block.parts.length ? block.parts[0].node : null;
   }
@@ -1815,6 +1835,7 @@ ${constants}
     for (var i = 0; i < found.length && counted < COUNT_LIMIT; i++) {
       var parts = found[i].parts;
       for (var j = 0; j < parts.length && counted < COUNT_LIMIT; j++) {
+        if (parts[j].node.nodeType !== 3) continue;
         var element = parts[j].node.parentElement;
         if (!element) continue;
         var characters = parts[j].node.data.replace(/\\s+/g, '').length;
@@ -2013,6 +2034,11 @@ ${PARAGRAPH_SPACING_SOURCE}
     map.forEach(function (found, id) {
       if (answer) return;
       for (var i = 0; i < found.parts.length; i++) {
+        var part = found.parts[i];
+        if (part.node.nodeType === 1 && part.node.contains(node)) {
+          answer = { block: id, offset: part.at, element: found.element };
+          return;
+        }
         if (found.parts[i].node !== node) continue;
         /* Clamped to the part's own length: a caret at the very end of a text node
            reports its length as the offset, which is one past the last character
@@ -2023,6 +2049,18 @@ ${PARAGRAPH_SPACING_SOURCE}
       }
     });
     return answer;
+  }
+
+  function selectionOffsetOf(doc, node, within) {
+    for (var at = node; at; at = at.parentNode) {
+      var place = silentPlaces.get(at);
+      if (!place) continue;
+      var before = doc.createRange();
+      before.setStart(at, 0);
+      before.setEnd(node, within);
+      return { block: place.block, offset: place.offset + before.toString().length };
+    }
+    return blockOffsetOf(doc, node, within);
   }
 
   /* Whether the tap actually landed **on** the Block it resolved to.
@@ -2694,8 +2732,8 @@ ${PARAGRAPH_SPACING_SOURCE}
     var to = partAt(live, range.end, true);
     if (!from || !to) return null;
     var dom = live.document.createRange();
-    dom.setStart(from.node, range.start - from.at);
-    dom.setEnd(to.node, range.end - to.at);
+    dom.setStart(from.node, from.node.nodeType === 1 ? 0 : range.start - from.at);
+    dom.setEnd(to.node, to.node.nodeType === 1 ? to.node.childNodes.length : range.end - to.at);
     owners.set(dom, live.element);
     if (mixedOwners.has(live.element)) {
       // WebKit leaves direct text in anonymous line boxes beside block children
@@ -2705,7 +2743,7 @@ ${PARAGRAPH_SPACING_SOURCE}
         var part = live.parts[i];
         var start = Math.max(0, range.start - part.at);
         var end = Math.min(part.len, range.end - part.at);
-        if (end <= start || part.node.parentNode !== live.element) continue;
+        if (end <= start || part.node.nodeType !== 3 || part.node.parentNode !== live.element) continue;
         var piece = live.document.createRange();
         piece.setStart(part.node, start);
         piece.setEnd(part.node, end);
@@ -2998,8 +3036,14 @@ ${PARAGRAPH_SPACING_SOURCE}
     // return both an element's box and the boxes of the text inside it.
     function measure(part, start, end, read) {
       if (end <= start) return;
-      dom.setStart(part.node, start - part.at);
-      dom.setEnd(part.node, end - part.at);
+      if (part.node.nodeType === 1) {
+        // Count the formula's width once if a word starts inside it.
+        if (read && end !== part.at + part.len) return;
+        dom.selectNode(part.node);
+      } else {
+        dom.setStart(part.node, start - part.at);
+        dom.setEnd(part.node, end - part.at);
+      }
       var rects = dom.getClientRects();
       for (var j = 0; j < rects.length; j++) {
         var rect = rects[j];
@@ -4382,7 +4426,7 @@ ${EPUB_GUARDS_SOURCE}
         var parts = map.get(ids[ordinal]).parts;
         range.setStart(parts[0].node, 0);
         var last = parts[parts.length - 1].node;
-        range.setEnd(last, last.length);
+        range.setEnd(last, last.nodeType === 1 ? last.childNodes.length : last.length);
         return range.getBoundingClientRect().bottom <= edge;
       };
       // A previous frame's bottom margin can overlap the next chapter landing.

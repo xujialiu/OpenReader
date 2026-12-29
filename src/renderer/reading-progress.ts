@@ -35,6 +35,11 @@ async function measure(source: string, steps: number[], hidden: (at: number, css
   let inside = false;
   const parts: string[] = [];
   let textOffset = 0;
+  let markdown = false;
+  function append(text: string) {
+    length += weight(text);
+    if (inside) { parts.push(text); textOffset += text.length; }
+  }
   const images: { at: number; text: string }[] = [];
   function enter(name: string, visible: boolean, implied = false) {
     const parent = stack.at(-1);
@@ -53,6 +58,7 @@ async function measure(source: string, steps: number[], hidden: (at: number, css
   }
   const parser = new Parser({
     onopentag(name, attributes) {
+      if ((name === 'html' || name === 'body') && attributes['data-or-markdown'] === '2') markdown = true;
       let parent = stack.at(-1);
       // The HTML reader opens a group for direct rows or columns. It can span several parser callbacks.
       if (parent?.implied) {
@@ -69,6 +75,14 @@ async function measure(source: string, steps: number[], hidden: (at: number, css
       }
       const visible = (name === 'body' || !!parent?.visible) && !excluded.has(name)
         && !(hidden(parser.startIndex, attributes.style) ?? (attributes.hidden !== undefined));
+      // Keep the same text as the live Block, including the offsets of
+      // sentences following a formula. Still count the real CFI steps.
+      const speech = markdown && name === 'span' ? attributes['data-or-speech'] : undefined;
+      if (markdown && (attributes['data-or-silent'] === 'true' || speech !== undefined)) {
+        if (visible && speech && attributes['data-or-silent'] !== 'true') append(speech);
+        enter(name, false);
+        return;
+      }
       enter(name, visible);
       if (!visible || !inside) return;
       if (name === 'br') { parts.push('\n'); textOffset++; }
@@ -78,9 +92,7 @@ async function measure(source: string, steps: number[], hidden: (at: number, css
       }
     },
     ontext(text) {
-      if (!stack.at(-1)?.visible) return;
-      length += weight(text);
-      if (inside) { parts.push(text); textOffset += text.length; }
+      if (stack.at(-1)?.visible) append(text);
     },
     onclosetag(name) {
       if (name === 'table' && stack.at(-1)?.implied) leave();

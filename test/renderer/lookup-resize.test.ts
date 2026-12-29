@@ -93,7 +93,7 @@ function rangeDocument(doc: any, measureText: boolean) {
 }
 
 const body = '<p>hope then hope <b>again</b> today.</p>';
-function fixture(deferred = false, measureText = false, html = body) {
+function fixture(deferred = false, measureText = false, html = body, markdown = false) {
   const nativeEvents: (() => void)[] = [];
   const trace: string[] = [];
   const page = standInPage({ resize(width, height, target) {
@@ -128,6 +128,7 @@ function fixture(deferred = false, measureText = false, html = body) {
   function add(index = 6) {
     const section = page.addSection(index, html);
     const doc = section.document;
+    if (markdown) doc.body.setAttribute('data-or-markdown', '2');
     const offset = rangeDocument(doc, measureText);
     const createSvg = doc.createElementNS.bind(doc);
     doc.createElementNS = (namespace: string, tag: string) => Object.assign(createSvg(namespace, tag), {
@@ -650,6 +651,25 @@ it.each([
   // A mark whose CFI resolves to different words must still be refused.
   f.page.send({ kind: 'savedHighlights', marks: [{ ...paint, cfi: whole.cfi }] });
   expect(rects()).toHaveLength(0);
+});
+
+it('can save and recover the repeated value in the second cell of a silent table (#902)', () => {
+  const f = fixture(false, true, '<p>Values.</p><div class="or-table-scroll" data-or-silent="true">' +
+    '<table><tbody><tr><td>37</td><td>37</td></tr></tbody></table></div><p>End.</p>', true);
+  const cell = f.first.doc.getElementsByTagName('td')[1].firstChild;
+  f.first.selection.setBaseAndExtent(cell, 0, cell, 2);
+  f.flush();
+  const location = f.messages().at(-1)?.location;
+  expect(location).toMatchObject({ text: '37', block: 0, endBlock: 0, offset: 9 });
+  expect(f.page.blocks(f.first.section).map(b => b.text)).toEqual(['Values.', 'End.']);
+  f.page.send({ kind: 'lookup', close: true });
+  f.page.send({ kind: 'savedHighlights', marks: [{ ...location, id: 1, colour: 'green' }] });
+  f.resize();
+  const next = f.complete();
+  const rects = next.doc.getElementsByTagName('rect');
+  expect(rects).toHaveLength(1);
+  expect(rects[0].getAttribute('x')).toBe('29');
+  expect(f.problems()).toEqual([]);
 });
 
 it('captures the range of the second occurrence and repaints it when its chapter is recreated', () => {

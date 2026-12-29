@@ -15,6 +15,19 @@ const saved = (step: string, text: string, start = 0) =>
   readingPlaceAt(createLocator('epub', `epubcfi(/6/4[b]!/4/${step})`), text, start, text.length);
 
 describe('Reading Progress', () => {
+  it('matches the spoken text of a Markdown paragraph after a silent table (#902)', async () => {
+    const book = bytesAsArchive(zip([
+      { name: 'META-INF/container.xml', data: utf8('<container><rootfile full-path="book.opf"/></container>') },
+      { name: 'book.opf', data: utf8('<package><manifest><item id="a" href="a.xhtml"/></manifest><spine><itemref idref="a"/></spine></package>') },
+      { name: 'a.xhtml', data: utf8('<html data-or-markdown="2"><head/><body><p>1234</p>' +
+        '<table data-or-silent="true"><tr><td>Skip this.</td></tr></table>' +
+        '<p>A<sup data-or-silent="true">1</sup> <span data-or-speech="3 ± 2"><math>formula</math></span>. B</p></body></html>') },
+    ]));
+    const lengths = await indexReadingText(book, yieldNow);
+    expect(lengths[0].length).toBe(10);
+    const place = readingPlaceAt(createLocator('epub', 'epubcfi(/6/2!/4/6)'), 'A 3 ± 2. B', 0, 8);
+    expect(await readingPercentage(book, lengths, place, yieldNow)).toBe(40);
+  });
   it('weights sections by body text and locates the saved sentence inside its element', async () => {
     const lengths = await indexReadingText(archive, yieldNow);
     expect(lengths).toEqual([{ path: 'OPS/a.xhtml', length: 8 }, { path: 'OPS/b.xhtml', length: 93 }]);

@@ -38,6 +38,64 @@ const blocksOf = (body: string) => {
 };
 const sentencesOf = (body: string) => segmentDocument(blocksOf(body), 'en').map((u) => u.text);
 
+describe('speech in a converted Markdown section (#902)', () => {
+  const table = '<div class="or-table-scroll" data-or-silent="true"><table><tbody><tr>' +
+    '<th>Mass</th><td id="cell"><span data-or-speech="four">4</span></td></tr></tbody></table></div>';
+  const formula = '<span id="formula" data-or-speech="3 ± 2"><math><mn id="num">3</mn><mo>±</mo><mn>2</mn></math></span>';
+  const html = '<p>Table one.</p>' + table + '<p>By Lee<sup data-or-silent="true">1</sup>.</p>' +
+    '<div data-or-silent="true">\\int x dx</div><p>About ' + formula + '<b id="after"> grams.</b></p>';
+
+  it.each(['body', 'html'])('uses the %s marker for Reading and Download, preserving the original text for selection', async root => {
+    const page = standInPage({ bodyTextSize: null });
+    const section = page.addSection(3, html);
+    section.document.getElementsByTagName(root)[0].setAttribute('data-or-markdown', '2');
+    page.sweep();
+    const expected = ['Table one.', 'By Lee.', 'About 3 ± 2 grams.'];
+    const blocks = page.blocks(section);
+    expect(blocks.map(b => b.text)).toEqual(expected);
+    expect(segmentDocument(blocks, 'en').map(u => u.text)).toEqual(expected);
+    const prepared = await page.prepare(3);
+    expect(sectionChapters(3, prepared.blocks, [], 'en')[0].texts).toEqual(expected);
+    expect(section.document.getElementById('cell').textContent).toBe('4');
+    page.click(section, section.document.getElementById('cell'));
+    page.click(section, section.document.getElementById('num'));
+    page.click(section, section.document.getElementById('after'));
+    expect(page.posted.filter(m => m.type === TAP_MESSAGE)).toEqual([
+      { type: TAP_MESSAGE, block: '3.2', offset: 6 },
+      { type: TAP_MESSAGE, block: '3.2', offset: 12 },
+    ]);
+  });
+
+  it('paints the formula as a unit and the following word at its own offsets', () => {
+    const page = standInPage();
+    const section = page.addSection(3, html);
+    const doc = section.document;
+    doc.body.setAttribute('data-or-markdown', '2');
+    page.sweep();
+    const block = page.blocks(section)[2];
+    const range = (start: number, end: number) => ({ block: block.id, start, end, text: block.text.slice(start, end) });
+    page.send({ kind: 'speak', utterance: 0, reveal: true, durationMs: 60000,
+      utteranceRanges: [range(0, block.text.length)],
+      words: [{ atMs: 0, ranges: [range(10, 11)] }, { atMs: 100, ranges: [range(12, 17)] }] });
+    const word = (index: number) => {
+      page.send({ kind: 'correct', utterance: 0, elapsedMs: index * 100, word: index, hold: true });
+      return [...doc.defaultView.CSS.highlights.get('openreader-word')][0];
+    };
+    const math = word(0);
+    expect(math.startContainer).toBe(doc.getElementById('formula'));
+    expect([math.startOffset, math.endOffset]).toEqual([0, 1]);
+    const after = word(1);
+    expect(after.startContainer.data).toBe(' grams.');
+    expect([after.startOffset, after.endOffset]).toEqual([1, 6]);
+  });
+
+  it('leaves an ordinary EPUB alone, including layout tables and unrelated data attributes', async () => {
+    const { page, section } = open(table + '<p><span data-or-speech="other">Printed.</span></p>');
+    expect(page.blocks(section).map(b => b.text)).toEqual(['Mass', '4', 'Printed.']);
+    expect((await page.prepare(3)).blocks.map((b: { text: string }) => b.text)).toEqual(['Mass', '4', 'Printed.']);
+  });
+});
+
 describe('a chapter that uses the Reader stylesheet ID (#870)', () => {
   it.each(['ordinary', 'openreader-highlight'])('keeps the paragraph, anchor and Speech Text at %s', async id => {
     const { page, section } = open('<p>First.</p><p id="' + id + '">Hope then hope.</p>');
