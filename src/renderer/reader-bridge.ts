@@ -596,7 +596,13 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
   const pageReady = useRef(true);
   // Play still needs the unreported chapter of a Contents start (#880)
   // or an adopted Reading Position (#950) if the page is replaced.
-  const pendingStart = useRef<{ index: number; fragment: string } | { index: number; cfi: string } | null>(null);
+  // Browsing only waits for installation. It never moves the Reading.
+  const pendingDestination = useRef<
+    | { kind: 'section'; index: number; fragment: string }
+    | { kind: 'position'; index: number; cfi: string }
+    | { kind: 'browse'; index: number; fragment: string; cfi?: string }
+    | null
+  >(null);
   const restoring = useRef(false);
   const following = useRef(true);
   /** Includes the initialLocation already requested by the newly mounted Reader. */
@@ -772,7 +778,7 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
           reveal: latest.current.follow !== false && options?.reveal !== false,
           recover: latest.current.follow !== false && options?.recover === true,
         });
-        if (message?.reveal) pendingStart.current = null;
+        if (message?.reveal) pendingDestination.current = null;
         cued.current = message;
         corrected.current = null;
         holding.current = false;
@@ -810,7 +816,7 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
         { reveal: latest.current.follow !== false && options?.reveal !== false },
       );
       if (!message) return;
-      if (options?.reveal !== false) pendingStart.current = null;
+      if (options?.reveal !== false) pendingDestination.current = null;
       // `cued` so that a correction still arriving for the Utterance that *was*
       // playing is recognised as stale and dropped, rather than repainting the
       // sentence the owner has just skipped away from.
@@ -908,7 +914,7 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
   }, [send]);
 
   const clear = useCallback(() => {
-    pendingStart.current = null;
+    pendingDestination.current = null;
     cued.current = null;
     corrected.current = null;
     holding.current = false;
@@ -920,6 +926,7 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
 
   const returnToReading = useCallback(
     (utterance: number | null) => {
+      if (pendingDestination.current?.kind === 'browse') pendingDestination.current = null;
       // M is an explicit reveal, including a cue held back while Browsing.
       if (awaiting.current !== null && cued.current && (utterance === null || cued.current.utterance === utterance)) {
         cued.current = { ...cued.current, reveal: true };
@@ -962,8 +969,8 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
       // The page's own `display` line says only "injected code" of every
       // display the library's goToLocation asks for; this says which (#113).
       const index = spineIndexOf(cfi);
-      pendingStart.current = index !== null && !blocks.current.sections.has(index) ? { index, cfi } : null;
-      if (!pageReady.current && pendingStart.current) return;
+      pendingDestination.current = index !== null && !blocks.current.sections.has(index) ? { kind: 'position', index, cfi } : null;
+      if (!pageReady.current && pendingDestination.current) return;
       debugLog('renderer', `the app asks epub.js to display ${cutText(cfi)} (goTo)`);
       goToLocation(cfi);
     },
@@ -993,7 +1000,7 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
 
   const goToSection = useCallback(
     (index: number, fragment = '') => {
-      pendingStart.current = pageReady.current && blocks.current.sections.has(index) ? null : { index, fragment };
+      pendingDestination.current = pageReady.current && blocks.current.sections.has(index) ? null : { kind: 'section', index, fragment };
       if (!pageReady.current) return;
       const place = placeIn(index, fragment);
       debugLog('renderer', `the app asks epub.js to display section ${index}${place === String(index) ? '' : ` at ${cutText(place)}`} (goToSection)`);
@@ -1026,10 +1033,15 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
     (index: number, fragment = '', cfi?: string) => {
       // First, so the sections the display renders arrive to a page that has
       // stopped following the reading: both are injected, and run in this order.
-      pendingStart.current = null;
+      firstTap.current = null;
       following.current = false;
       restoring.current = false;
       if (cued.current) cued.current = { ...cued.current, reveal: false };
+      if (!pdf && (!pageReady.current || spine.current === 0)) {
+        pendingDestination.current = { kind: 'browse', index, fragment, cfi };
+        return;
+      }
+      pendingDestination.current = null;
       send({ kind: 'browse' });
       // A Saved Highlight can have range delimiters inside an ID (#607).
       const place = cfi?.replace(HIGHLIGHT_CFI_ASSERTION, assertion => CFI_DELIMITER.test(assertion) ? '' : assertion)
@@ -1037,7 +1049,7 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
       debugLog('renderer', `the app asks epub.js to display section ${index}${place === String(index) ? '' : ` at ${cutText(place)}`} (browse)`);
       goToLocation(place);
     },
-    [send, goToLocation, placeIn],
+    [send, goToLocation, placeIn, pdf],
   );
 
   const contentsRequest = useRef(0);
@@ -1131,7 +1143,8 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
         firstTap.current = null;
         if (!pdf && markdownLinks.current.length) send({ kind: 'markdownLinks', hrefs: markdownLinks.current });
         if (doubleTap.current) send({ kind: 'doubleTap', on: true });
-        const start = !pageReady.current && pendingStart.current;
+        const pending = pendingDestination.current;
+        const start = !pageReady.current || pending?.kind === 'browse' ? pending : null;
         if (!pageReady.current) resumePreparation();
         pageReady.current = true;
         spine.current = message.spine;
@@ -1163,12 +1176,16 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
         // And a Tap Lock it missed (#325): a new page would otherwise act on taps.
         if (tapLock.current) send({ kind: 'tapLock', on: true });
         latest.current.onDocument?.({ spine: message.spine, hrefs: message.hrefs, language: message.language });
-        if (start && start === pendingStart.current) {
+        if (start && start === pendingDestination.current) {
+          if (start.kind === 'browse') {
+            browse(start.index, start.fragment, start.cfi);
+            return;
+          }
           // An older cue must not reveal the previous row over this choice.
           restoring.current = false;
           awaiting.current = null;
           displayedFor.current = null;
-          if ('cfi' in start) goTo(start.cfi);
+          if (start.kind === 'position') goTo(start.cfi);
           else goToSection(start.index, start.fragment);
         } else if (awaiting.current !== null) paintAgain();
         return;
@@ -1219,7 +1236,7 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
       }
       // onBlocks can immediately show a sentence here or request the next
       // section if this one is empty. Both must see this report first (#880).
-      if (pendingStart.current?.index === message.sectionIndex) pendingStart.current = null;
+      if (pendingDestination.current?.index === message.sectionIndex) pendingDestination.current = null;
       reportedSince.current.add(message.sectionIndex);
       // First, so a Contents row waiting on this section finds its fragment (#307).
       if (message.anchors) latest.current.onAnchors?.(message.sectionIndex, new Map(message.anchors));
@@ -1243,7 +1260,7 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
       // for the next open is the app's business, and nothing it does can cost them.
       if (decided !== null) latest.current.onBodyTextSize?.(decided);
     },
-    [send, paintAgain, resumePreparation, goTo, goToSection, pdf],
+    [send, paintAgain, resumePreparation, goTo, goToSection, browse, pdf],
   );
 
   /**

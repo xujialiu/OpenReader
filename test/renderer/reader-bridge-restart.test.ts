@@ -308,6 +308,54 @@ describe('a Contents start across a page restart (#880)', () => {
   });
 });
 
+describe('Browsing while the EPUB page opens (#956)', () => {
+  const document = { type: DOCUMENT_MESSAGE, spine: 3, hrefs: ['s0.xhtml', 's1.xhtml', 's2.xhtml'] };
+
+  it('delivers the last Saved Highlight once when the first page installs', () => {
+    mount();
+    bridge.browse(0, '', 'epubcfi(/6/2!/4/2,/1:1,/1:3)');
+    bridge.browse(1, '', 'epubcfi(/6/4!/4/2[part:1],/1:10,/1:14)');
+    expect.soft(page.displayed).toEqual([]);
+    page.sent.length = page.displayed.length = 0;
+    bridge.readerProps.onWebViewMessage(document);
+    bridge.readerProps.onWebViewMessage(document);
+    expect(page.displayed).toEqual(['epubcfi(/6/4!/4/2,/1:10,/1:14)']);
+    expect(kinds().filter(kind => kind === 'browse')).toHaveLength(1);
+  });
+
+  it('keeps the new Contents choice when the old sentence reports on the replacement page', () => {
+    opened();
+    bridge.show(0);
+    bridge.restart();
+    bridge.browse(2, 'heading');
+    expect.soft(page.displayed).toEqual([]);
+    page.sent.length = page.displayed.length = 0;
+    bridge.readerProps.onWebViewMessage(document);
+    report(FIRST);
+    expect(page.displayed).toEqual(['s2.xhtml#heading']);
+    expect(kinds()).toContain('browse');
+    expect(page.sent.find(message => message.kind === 'speak')).toMatchObject({ utterance: 0, reveal: false });
+    bridge.restart();
+    bridge.readerProps.onWebViewMessage(document);
+    expect(page.displayed).toEqual(['s2.xhtml#heading']);
+  });
+
+  it.each(['return', 'seek'])('drops the queued choice on a newer %s', choice => {
+    opened();
+    bridge.show(0);
+    bridge.restart();
+    bridge.browse(2, 'heading');
+    if (choice === 'return') bridge.returnToReading(0);
+    else bridge.show(1);
+    page.sent.length = page.displayed.length = 0;
+    bridge.readerProps.onWebViewMessage(document);
+    report(FIRST);
+    expect(page.displayed).toEqual([]);
+    expect(kinds()).not.toContain('browse');
+    expect(page.sent.find(message => message.kind === 'speak')).toMatchObject({ reveal: true });
+  });
+});
+
 describe('missing text across a page restart (#845)', () => {
   const document = { type: DOCUMENT_MESSAGE, spine: 3, hrefs: ['s0.xhtml', 's1.xhtml', 's2.xhtml'] };
   const requests = () => page.sent.filter(m => m.kind === 'prepare').map(m => m.section);
