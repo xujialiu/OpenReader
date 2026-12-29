@@ -178,6 +178,38 @@ async function open(build: Build, file: string, packagePath?: string) {
 
 for (const build of BUILDS) describe(`the installed ${build} Reader startup (#217)`, () => {
   it.each([
+    ['missing label', '<navPoint><content src="ch1.xhtml#start"/></navPoint>'],
+    ['missing target', '<navPoint><navLabel><text>Intro</text></navLabel></navPoint>'],
+    ['NCX heading', '<navPoint><navPoint><navLabel><text>Child</text></navLabel><content src="ch1.xhtml#ok"/></navPoint></navPoint>'],
+    ['nav heading', '<li><ol><li><a href="ch1.xhtml#ok">Child</a></li></ol></li>'],
+  ])('keeps readable chapters alongside an incomplete entry with %s (#1123)', async (_scenario, entry) => {
+    const ncx = entry.startsWith('<navPoint>');
+    const item = ncx ? 'href="map.ncx" media-type="application/x-dtbncx+xml"'
+      : 'href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"';
+    const pack = opf('<itemref idref="c1"/>').replace('</manifest>', `<item id="map" ${item}/></manifest>`)
+      .replace('<spine>', ncx ? '<spine toc="map">' : '<spine>');
+    const file = archive({
+      'META-INF/container.xml': CONTAINER, 'OEBPS/content.opf': pack, 'OEBPS/ch1.xhtml': CHAPTER,
+      'OEBPS/map.ncx': `<ncx><navMap>${entry}<navPoint><navLabel><text>Last</text></navLabel>` +
+        '<content src="ch1.xhtml#last"/></navPoint></navMap></ncx>',
+      'OEBPS/nav.xhtml': `<html xmlns:epub="http://www.idpf.org/2007/ops"><nav epub:type="toc"><ol>${entry}` +
+        '<li><a href="ch1.xhtml#last">Last</a></li></ol></nav></html>',
+    });
+    const { chapters } = readDocumentNavigation(bytesAsArchive(Buffer.from(file, 'base64')));
+    expect(chapters.at(-1)).toMatchObject({ title: 'Last', section: 0, fragment: 'last' });
+    for (const path of ['OEBPS/content.opf', undefined]) {
+      const { book, posted, unhandled } = await open(build, file, path);
+      expect(posted.filter(event => event.type === 'onReady' || event.type === 'onDisplayError').map(e => e.type)).toEqual(['onReady']);
+      expect(unhandled).toEqual([]);
+      const toc = posted.find(event => event.type === 'onNavigationLoaded')!.toc!;
+      const { rows } = contentsOf(toc, Array.from(book.spine.spineItems, item => item.href));
+      // Contents leaves a missing label empty. Download uses its own fallback.
+      expect(rows.map(row => [row.label, row.target, row.fragment, row.depth])).toEqual(
+        chapters.map(c => [c.title === 'Untitled chapter' ? '' : c.title, c.section, c.fragment, c.depth]));
+    }
+  });
+
+  it.each([
     ['missing href', '<item id="first" media-type="application/x-dtbncx+xml"/>', 'application/x-dtbncx+xml', 'Map'],
     ['blank NCX', '<item id="first" href="   " media-type="application/x-dtbncx+xml"/>', 'application/xml', 'Map'],
     ['literal ID', '', 'application/xml', 'Map'],

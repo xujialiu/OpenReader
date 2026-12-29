@@ -262,7 +262,7 @@ index 86d814d..40c38c3 100644
    const goPrevious = (0, _react.useCallback)(options => {
      webViewInjectFunctions.injectJavaScript(book, `
 diff --git a/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js b/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js
-index 89aee236..d7f2f2e0 100644
+index 89aee236..129d8058 100644
 --- a/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js
 +++ b/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js
 @@ -507,20 +507,12 @@ var _default = exports.default = `
@@ -533,7 +533,7 @@ index 89aee236..d7f2f2e0 100644
            parseNavList(t, e) {
              const i = [];
              if (!t) return i;
-@@ -9985,16 +10052,34 @@ var _default = exports.default = `
+@@ -9985,22 +10052,37 @@ var _default = exports.default = `
              }
              return i;
            }
@@ -554,10 +554,13 @@ index 89aee236..d7f2f2e0 100644
                n =
                  Object(s.filterChildren)(t, "a", !0) ||
                  Object(s.filterChildren)(t, "span", !0);
-             if (!n) return;
+-            if (!n) return;
 -            const r = n.getAttribute("href") || "";
 -            let o = this.tocPath.join(r);
-+            const r = epubHref(n), base = this.navBase;
++            // An unlabeled heading can still contain readable chapters (#1123).
++            const list = Object(s.filterChildren)(t, "ol", !0);
++            if (!n && !list) return;
++            const r = n ? epubHref(n) : "", base = this.navBase;
 +            // A fragment-only link names the effective base file (#471, #842).
 +            let o = "";
 +            if (base && r && !/^[a-z][a-z0-9+.-]*:/i.test(r) && !r.startsWith("//")) {
@@ -567,11 +570,18 @@ index 89aee236..d7f2f2e0 100644
 +            }
              i || (i = o);
 -            let a = n.textContent || "",
-+            let a = this.navLabelText(n).trim() || n.getAttribute("title") || "",
-               h = [],
-               l = Object(s.filterChildren)(t, "ol", !0);
-             return (
-@@ -10028,22 +10113,26 @@ var _default = exports.default = `
+-              h = [],
+-              l = Object(s.filterChildren)(t, "ol", !0);
+-            return (
+-              l && (h = this.parseNavList(l, i)),
+-              { id: i, href: o, label: a, subitems: h, parent: e }
+-            );
++            const label = n ? this.navLabelText(n).trim() || n.getAttribute("title") || "" : "";
++            return { id: i, href: o, label, subitems: this.parseNavList(list, i), parent: e };
+           }
+           parseLandmarks(t) {
+             var e,
+@@ -10028,24 +10110,31 @@ var _default = exports.default = `
              };
            }
            parseNcx(t) {
@@ -603,13 +613,20 @@ index 89aee236..d7f2f2e0 100644
 +            return roots;
            }
            ncxItem(t) {
++            // A missing field belongs to this row alone. Never borrow a child's (#1123).
++            const fields = Array.from(t.childNodes);
++            const content = fields.find(node => node.localName === "content");
++            const label = fields.find(node => node.localName === "navLabel");
              var e,
                i = t.getAttribute("id") || !1,
 -              n = Object(s.qs)(t, "content").getAttribute("src"),
-+              n = epubHref(Object(s.qs)(t, "content"), "src"),
-               r = Object(s.qs)(t, "navLabel"),
-               o = r.textContent ? r.textContent : "",
+-              r = Object(s.qs)(t, "navLabel"),
+-              o = r.textContent ? r.textContent : "",
++              n = content ? epubHref(content, "src") : "",
++              o = label?.textContent || "",
                a = t.parentNode;
+             return (
+               !a ||
 @@ -10242,9 +10331,8 @@ var _default = exports.default = `
          }
          process(t) {
@@ -1203,7 +1220,7 @@ index 1d2825a..735a0b2 100644
    const goPrevious = useCallback(options => {
      webViewInjectFunctions.injectJavaScript(book, `
 diff --git a/node_modules/@epubjs-react-native/core/lib/module/epubjs.js b/node_modules/@epubjs-react-native/core/lib/module/epubjs.js
-index f6b746dc..f0febb17 100644
+index f6b746dc..ec7d91fd 100644
 --- a/node_modules/@epubjs-react-native/core/lib/module/epubjs.js
 +++ b/node_modules/@epubjs-react-native/core/lib/module/epubjs.js
 @@ -501,20 +501,12 @@ export default `
@@ -1474,7 +1491,7 @@ index f6b746dc..f0febb17 100644
            parseNavList(t, e) {
              const i = [];
              if (!t) return i;
-@@ -9979,16 +10046,34 @@ export default `
+@@ -9979,22 +10046,37 @@ export default `
              }
              return i;
            }
@@ -1495,10 +1512,13 @@ index f6b746dc..f0febb17 100644
                n =
                  Object(s.filterChildren)(t, "a", !0) ||
                  Object(s.filterChildren)(t, "span", !0);
-             if (!n) return;
+-            if (!n) return;
 -            const r = n.getAttribute("href") || "";
 -            let o = this.tocPath.join(r);
-+            const r = epubHref(n), base = this.navBase;
++            // An unlabeled heading can still contain readable chapters (#1123).
++            const list = Object(s.filterChildren)(t, "ol", !0);
++            if (!n && !list) return;
++            const r = n ? epubHref(n) : "", base = this.navBase;
 +            // A fragment-only link names the effective base file (#471, #842).
 +            let o = "";
 +            if (base && r && !/^[a-z][a-z0-9+.-]*:/i.test(r) && !r.startsWith("//")) {
@@ -1508,11 +1528,18 @@ index f6b746dc..f0febb17 100644
 +            }
              i || (i = o);
 -            let a = n.textContent || "",
-+            let a = this.navLabelText(n).trim() || n.getAttribute("title") || "",
-               h = [],
-               l = Object(s.filterChildren)(t, "ol", !0);
-             return (
-@@ -10022,22 +10107,26 @@ export default `
+-              h = [],
+-              l = Object(s.filterChildren)(t, "ol", !0);
+-            return (
+-              l && (h = this.parseNavList(l, i)),
+-              { id: i, href: o, label: a, subitems: h, parent: e }
+-            );
++            const label = n ? this.navLabelText(n).trim() || n.getAttribute("title") || "" : "";
++            return { id: i, href: o, label, subitems: this.parseNavList(list, i), parent: e };
+           }
+           parseLandmarks(t) {
+             var e,
+@@ -10022,24 +10104,31 @@ export default `
              };
            }
            parseNcx(t) {
@@ -1544,13 +1571,20 @@ index f6b746dc..f0febb17 100644
 +            return roots;
            }
            ncxItem(t) {
++            // A missing field belongs to this row alone. Never borrow a child's (#1123).
++            const fields = Array.from(t.childNodes);
++            const content = fields.find(node => node.localName === "content");
++            const label = fields.find(node => node.localName === "navLabel");
              var e,
                i = t.getAttribute("id") || !1,
 -              n = Object(s.qs)(t, "content").getAttribute("src"),
-+              n = epubHref(Object(s.qs)(t, "content"), "src"),
-               r = Object(s.qs)(t, "navLabel"),
-               o = r.textContent ? r.textContent : "",
+-              r = Object(s.qs)(t, "navLabel"),
+-              o = r.textContent ? r.textContent : "",
++              n = content ? epubHref(content, "src") : "",
++              o = label?.textContent || "",
                a = t.parentNode;
+             return (
+               !a ||
 @@ -10236,9 +10325,8 @@ export default `
          }
          process(t) {
