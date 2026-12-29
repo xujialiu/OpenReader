@@ -24,6 +24,7 @@ function plainSpine(text: string, spine: TextSpine) {
     spine.text(line);
     spine.close();
   }
+  spine.finish();
 }
 
 /** A self-contained EPUB 3 reading copy. Spine order, markup, IDs and archive bytes are

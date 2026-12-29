@@ -246,3 +246,15 @@ it('rejects Markdown with no reading text', () => {
   for (const source of ['---', '![](https://example.org/image.png)', '<script>1</script>'])
     expect(() => readCopy(source, 'md')).toThrow('no readable content');
 });
+
+it.each([['', ' '], ['Chapter 1', '\t'], ['Chapter 1', '  \u3000']])(
+  'keeps TXT with heading %j and trailing whitespace %j free of a blank final section (#1065)', (heading, tail) => {
+    const paragraph = 'a'.repeat(48 * 1024) + tail;
+    const source = heading ? heading + '\n' + paragraph : paragraph;
+    const { bodies, nav } = readCopy(source, 'txt');
+    expect(nav.chapters.map(c => c.title)).toEqual([heading || title]);
+    expect(bodies.map(body => body.textContent)).toEqual([heading + paragraph]);
+    const continued = readCopy(source + 'Next.', 'txt');
+    expect(continued.nav.sections).toHaveLength(2);
+    expect(continued.bodies.map(body => body.textContent).join('')).toBe(heading + paragraph + 'Next.');
+  });
