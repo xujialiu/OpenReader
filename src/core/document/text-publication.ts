@@ -45,6 +45,7 @@ export function generateTextEpub(
     sections: spine.sections.map(section => ({
       href: section.href, title: section.headings[0]?.title || title,
       markdown: format === 'md', head: format === 'md' ? markdownHead : '',
+      properties: section.hasMath ? 'mathml' : undefined,
       body: section.markup.map(part => typeof part === 'string' ? part : part()).join(''),
     })),
   });

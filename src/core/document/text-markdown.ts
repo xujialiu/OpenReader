@@ -1,10 +1,11 @@
 import MarkdownIt, { type Token } from 'markdown-it';
+import { mathRules, mathText, writeMath } from './markdown-math';
 import type { ReadingResource } from './reading-copy';
 import { xml, type TextSpine } from './text-spine';
 
 export const markdownHead = `<style>
 img { max-width: 100%; height: auto; }
-.or-table-scroll { max-width: 100%; overflow-x: auto; margin: 1em 0; }
+.or-table-scroll, .or-math-display { display: block; max-width: 100%; overflow-x: auto; margin: 1em 0; }
 .or-table-scroll table { width: max-content; max-width: none; border-collapse: collapse; }
 .or-table-scroll th, .or-table-scroll td { max-width: 28em; padding: .35em .6em; border: 1px solid currentColor; vertical-align: top; }
 </style>`;
@@ -15,6 +16,7 @@ const parser = new MarkdownIt({ html: true, linkify: true });
 parser.validateLink = () => true;
 parser.normalizeLinkText = value => value;
 parser.linkify.set({ fuzzyLink: true }).add('ftp:', null).add('//', null);
+mathRules(parser);
 parser.core.ruler.before('inline', 'task-list', ({ tokens }) => {
   for (let i = 2; i < tokens.length; i++) {
     const token = tokens[i];
@@ -37,6 +39,7 @@ function inlineText(tokens: Token[]): string {
       case 'softbreak':
       case 'hardbreak': parts.push(' '); break;
       case 'image': parts.push(inlineText(token.children ?? [])); break;
+      case 'math': parts.push(mathText(token)); break;
     }
   }
   return parts.join('');
@@ -90,6 +93,7 @@ function inline(tokens: Token[], spine: TextSpine, image: (destination: string) 
       case 'em_open': spine.open('em'); break;
       case 'strong_open': spine.open('strong'); break;
       case 's_open': spine.open('del'); break;
+      case 'math': writeMath(token, spine); break;
       case 'code_inline':
         spine.open('code');
         spine.text(token.content);
@@ -170,9 +174,14 @@ export function markdownSpine(text: string, spine: TextSpine, images?: MarkdownI
         spine.block();
         spine.empty('hr');
         break;
+      case 'math':
       case 'fence':
       case 'code_block':
         spine.block();
+        if (token.type === 'math' || (token.type === 'fence' && token.info.trim() === 'math')) {
+          writeMath(token, spine);
+          break;
+        }
         spine.open('pre');
         spine.open('code');
         spine.text(token.content);

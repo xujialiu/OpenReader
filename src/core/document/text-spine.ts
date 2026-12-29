@@ -21,7 +21,7 @@ interface Element {
   ordinal?: number;
 }
 interface Heading { title: string; level: number; href: string; atStart: boolean }
-interface Section { href: string; markup: Markup[]; headings: Heading[]; hasReadingText: boolean }
+interface Section { href: string; markup: Markup[]; headings: Heading[]; hasReadingText: boolean; hasMath?: boolean }
 
 function newSection(number: number): Section {
   return { href: `part-${number}.xhtml`, markup: [], headings: [], hasReadingText: false };
@@ -124,6 +124,14 @@ export class TextSpine {
   image(href: string, alt: string, title: string) {
     const label = title ? ` title="${xml(title)}"` : '';
     this.append(`<img src="${xml(href)}" alt="${xml(alt)}"${label}/>`);
+  }
+
+  // Generated presentation MathML must stay intact across section breaks.
+  math(mathml: string) {
+    if (this.size >= SECTION_SIZE * 2) this.split();
+    this.section.hasReadingText = true;
+    this.section.hasMath = true;
+    this.append(mathml);
   }
 
   text(value: string) {

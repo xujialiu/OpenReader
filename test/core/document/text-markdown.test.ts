@@ -35,7 +35,7 @@ it('keeps cells selectable in a silent scrollable table and leaves surrounding p
   const wrapper = body.getElementsByTagName('div')[0];
   const table = wrapper.getElementsByTagName('table')[0];
   expect(wrapper.getAttribute('class')).toBe('or-table-scroll');
-  expect(read('part-1.xhtml')).toMatch(/\.or-table-scroll\s*\{[^}]*overflow-x: auto/);
+  expect(read('part-1.xhtml')).toMatch(/\.or-table-scroll[^{]*\{[^}]*overflow-x: auto/);
   expect(table.getAttribute('data-or-silent')).toBe('true');
   expect(Array.from(table.getElementsByTagName('th')).map(cell => cell.textContent)).toEqual(['Left', 'Centre', 'Right']);
   const cells = Array.from(table.getElementsByTagName('td'));
@@ -115,4 +115,77 @@ it('packs only referenced local pictures once per destination, in manuscript ord
   expect(convert(source, 'md', new Map([...images].reverse())).bytes).toEqual(bytes);
   expect(convert(source).bodies[0].textContent).toBe('A figure & "label" again\nB missing remote unsafe');
   expect(convert('![](other.jpg)', 'md', images).bodies[0].getElementsByTagName('img')).toHaveLength(1);
+});
+
+it('typesets inline numbers and units once, with plain speech and silent affiliation numbers (#902)', () => {
+  const { bodies, pack } = convert([
+    '# Start', '', 'Author\\({}^{1,2}\\) measured \\(3 \\pm 2\\) or $4.25 \\pm 1.5\\,\\mu\\mathrm{m}$.',
+    'The area was $3\\mathrm{cm}^2$. Compare \\(x<2\\), $\\frac{1}{2}$, $10\\%$ and $`2 \\times 3`$.',
+    '', '## End', '', 'No formula.',
+  ].join('\n'));
+  const math = Array.from(bodies[0].getElementsByTagName('math'));
+  expect(math).toHaveLength(8);
+  const wrappers = Array.from(bodies[0].getElementsByTagName('span'));
+  expect(wrappers.map(s => s.getAttribute('data-or-speech'))).toEqual([
+    null, '3 ± 2', '4.25 ± 1.5 μm', '3 cm²', 'x < 2', '1/2', '10%', '2 × 3',
+  ]);
+  expect(wrappers.map(s => s.getAttribute('data-or-silent'))).toEqual(['true', null, null, null, null, null, null, null]);
+  expect(math.every((m, i) => m.namespaceURI === 'http://www.w3.org/1998/Math/MathML' && m.parentNode === wrappers[i])).toBe(true);
+  expect(math[0].getElementsByTagName('msup')[0].textContent).toBe('1,2');
+  expect(bodies[0].getElementsByTagName('annotation')).toHaveLength(0);
+  expect(bodies[0].textContent).not.toMatch(/[\\$]/);
+  expect(pack.getElementById('s1')?.getAttribute('properties')).toBe('mathml');
+  expect(pack.getElementById('s2')?.hasAttribute('properties')).toBe(false);
+});
+
+it('keeps display math and complex inline math visible and silent without hidden TeX or scripts', () => {
+  const { bodies: [body], read } = convert([
+    'Before \\(\\sqrt{a^2+b^2}\\).', '\\[', '  \\frac{x}{2}', '  + 1', '\\]', 'After.',
+    '', '$$\\sum_{i=0}^n i$$', '', '$$', '\\begin{aligned} x &= 1 \\\\ y &= 2 \\end{aligned}', '$$',
+    '', '~~~math', '\\sqrt{2}', '~~~',
+  ].join('\n'));
+  const math = Array.from(body.getElementsByTagName('math'));
+  expect(math.map(m => m.getAttribute('display'))).toEqual([null, 'block', 'block', 'block', 'block']);
+  expect(body.getElementsByTagName('msqrt')).toHaveLength(2);
+  expect(body.getElementsByTagName('mfrac')).toHaveLength(1);
+  expect(body.getElementsByTagName('mtable')).toHaveLength(1);
+  expect(Array.from(body.getElementsByTagName('span')).map(span => span.getAttribute('data-or-silent'))).toEqual(Array(5).fill('true'));
+  expect(read('part-1.xhtml')).not.toMatch(/data-or-speech|<script|<annotation|\\frac|\\sqrt|\\sum/);
+});
+
+it('renders unsupported and untrusted formulas literally, without parsing destinations in them', () => {
+  const formulas = [
+    '\\(\\unknown{<img src="file:///bad">}\\)', '$\\href{https://example.org}{web}$',
+    '$\\includegraphics{remote.png}$', '$\\htmlId{h-1}{bad}$', '\\(\\frac{1}\\)',
+    '\\(\\bad{![ignored](raw.png) [x](unlinked.md)}\\)',
+  ];
+  const { bodies: [body], pack } = convert(formulas.join(' '));
+  const fallback = Array.from(body.getElementsByTagName('span'));
+  expect(fallback.map(span => span.textContent)).toEqual(formulas);
+  expect(fallback.every(span => span.getAttribute('data-or-silent') === 'true')).toBe(true);
+  expect(body.getElementsByTagName('img')).toHaveLength(0);
+  expect(body.getElementsByTagName('a')).toHaveLength(0);
+  expect(pack.getElementById('s1')?.hasAttribute('properties')).toBe(false);
+  expect(markdownReferences(formulas.join(' '))).toEqual({ images: [], links: [] });
+});
+
+it('leaves prices, escaped delimiters and code alone next to inline math', () => {
+  const { bodies: [body] } = convert([
+    'Pay $5 and $10 or \\$12. `$x$` `\\(x\\)` \\$x\\$ \\\\(x\\\\) and \\(x_1\\).',
+    '', '~~~js', '$3 + 2$ and \\(3 \\pm 2\\)', '~~~',
+  ].join('\n'));
+  expect(body.getElementsByTagName('math')).toHaveLength(1);
+  expect(body.getElementsByTagName('span')[0].getAttribute('data-or-speech')).toBe('x₁');
+  expect(body.textContent).toContain('Pay $5 and $10 or $12. $x$ \\(x\\) $x$ \\(x\\) and ');
+  expect(body.getElementsByTagName('pre')[0].textContent).toBe('$3 + 2$ and \\(3 \\pm 2\\)\n');
+});
+
+it('keeps a long run of math intact and declares MathML in every continued section', () => {
+  const { bodies, pack } = convert(('Value \\(3 \\pm 2\\). ').repeat(1000));
+  expect(bodies.length).toBeGreaterThan(1);
+  expect(bodies.flatMap(body => Array.from(body.getElementsByTagName('math')))).toHaveLength(1000);
+  for (const [i, body] of bodies.entries()) {
+    expect(pack.getElementById('s' + (i + 1))?.getAttribute('properties')).toBe('mathml');
+    expect(Array.from(body.getElementsByTagName('span')).every(s => s.textContent === '3±2')).toBe(true);
+  }
 });

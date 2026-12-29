@@ -35,6 +35,7 @@
     "fflate": "^0.8.3",
     "foliate-js": "1.0.1",
     "htmlparser2": "^10.1.0",
+    "katex": "0.19.4",
     "markdown-it": "15.2.2",
     "react": "19.3.0",
     "react-native": "0.88.1",
