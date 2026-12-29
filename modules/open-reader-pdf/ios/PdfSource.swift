@@ -277,11 +277,28 @@ enum ReaderPdfSource {
     guard let root = document.outlineRoot else { return [] }
     // A fixed-width title can end in NULs that survive whitespace trimming.
     let padding = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\0"))
+    func dictionary(_ parent: CGPDFDictionaryRef?, _ key: String) -> CGPDFDictionaryRef? {
+      var result: CGPDFDictionaryRef?
+      guard let parent, CGPDFDictionaryGetDictionary(parent, key, &result) else { return nil }
+      return result
+    }
     var entries: [Entry] = []
-    var pending = [(root, -1)]
-    while let (item, depth) = pending.popLast() {
+    var pending = [(root, -1, dictionary(document.documentRef?.catalog, "Outlines"))]
+    while let (item, depth, bookmark) = pending.popLast() {
+      // Match siblings before omitting any parents without a local destination.
+      var siblings: [CGPDFDictionaryRef] = []
+      var next = dictionary(bookmark, "First")
+      while let child = next, siblings.count < item.numberOfChildren {
+        siblings.append(child)
+        next = dictionary(child, "Next")
+      }
+      let paired = next == nil && siblings.count == item.numberOfChildren
       for i in (0..<item.numberOfChildren).reversed() {
-        if let child = item.child(at: i) { pending.append((child, depth + 1)) }
+        guard let child = item.child(at: i) else { continue }
+        var rawTitle: CGPDFStringRef?
+        let matches = paired && CGPDFDictionaryGetString(siblings[i], "Title", &rawTitle) &&
+          rawTitle.flatMap { CGPDFStringCopyTextString($0) as String? } == child.label
+        pending.append((child, depth + 1, matches ? siblings[i] : nil))
       }
       // destination also resolves local GoTo actions. Skip external links.
       guard depth >= 0, let title = item.label?.trimmingCharacters(in: padding),
@@ -289,7 +306,13 @@ enum ReaderPdfSource {
       let index = document.index(for: page)
       guard (0..<document.pageCount).contains(index) else { continue }
       let crop = Crop(page)
-      let y = destination.point.applying(crop.transform).y
+      var point = destination.point
+      if point.x == kPDFDestinationUnspecifiedValue, point.y == kPDFDestinationUnspecifiedValue,
+         let bookmark, let target = page.pageRef?.dictionary,
+         let fit = ReaderPdfDestination.fitPoint(bookmark, target: target, transform: crop.transform) {
+        point = fit
+      }
+      let y = point.applying(crop.transform).y
       entries.append(Entry(title: title, page: index, depth: depth, y: y >= 0 && y <= crop.size.height ? y : nil))
     }
     return entries
@@ -997,6 +1020,49 @@ enum ReaderPdfSource {
         }
       }
       page.addAnnotation(highlight)
+    }
+  }
+}
+
+// Local links and outline entries can encode the same explicit fit destination.
+// PDFKit resolves its page but may omit the point. Keep the page authoritative.
+enum ReaderPdfDestination {
+  private static func number(_ array: CGPDFArrayRef, _ index: Int) -> CGFloat? {
+    var value: CGFloat = 0
+    return CGPDFArrayGetNumber(array, index, &value) && value.isFinite ? value : nil
+  }
+
+  static func rectangle(_ array: CGPDFArrayRef, _ start: Int) -> CGRect? {
+    guard let x = number(array, start), let y = number(array, start + 1),
+          let right = number(array, start + 2), let top = number(array, start + 3),
+          right > x, top > y else { return nil }
+    return CGRect(x: x, y: y, width: right - x, height: top - y)
+  }
+
+  static func fitPoint(_ match: CGPDFDictionaryRef, target targetPage: CGPDFDictionaryRef,
+                       transform: CGAffineTransform) -> CGPoint? {
+    let origin = CGPoint.zero.applying(transform.inverted())
+    // PDFKit can synthesize the other form of the link using a name.
+    // Require the actual page dictionary in the original destination.
+    func verified(_ item: CGPDFDictionaryRef, _ key: String) -> CGPDFArrayRef? {
+      var array: CGPDFArrayRef?, referred: CGPDFDictionaryRef?
+      guard CGPDFDictionaryGetArray(item, key, &array), let array,
+            CGPDFArrayGetDictionary(array, 0, &referred), referred == targetPage else { return nil }
+      return array
+    }
+    var action: CGPDFDictionaryRef?, dest: CGPDFArrayRef?, name: UnsafePointer<CChar>?
+    if CGPDFDictionaryGetDictionary(match, "A", &action), let action {
+      guard CGPDFDictionaryGetName(action, "S", &name), let name, String(cString: name) == "GoTo" else { return nil }
+      dest = verified(action, "D")
+    }
+    guard let dest = dest ?? verified(match, "Dest"), CGPDFArrayGetName(dest, 1, &name), let name else { return nil }
+    switch String(cString: name) {
+    case "FitH", "FitBH": return number(dest, 2).map { CGPoint(x: origin.x, y: $0) }
+    case "FitV", "FitBV": return number(dest, 2).map { CGPoint(x: $0, y: origin.y) }
+    case "FitR":
+      guard let rect = rectangle(dest, 2) else { return nil }
+      return rect.applying(transform).origin.applying(transform.inverted())
+    default: return nil
     }
   }
 }

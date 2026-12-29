@@ -220,7 +220,7 @@ struct ReaderPdfPage {
     let origin = CGPoint.zero.applying(geometry.transform.inverted())
     var anchor = destination.point
     if anchor.x == kPDFDestinationUnspecifiedValue, anchor.y == kPDFDestinationUnspecifiedValue,
-       let fit = geometry.fitAnchor(for: link, on: page, target: target, origin: origin) {
+       let fit = geometry.fitAnchor(for: link, on: page, target: target) {
       return (number, fit)
     }
     if anchor.x == kPDFDestinationUnspecifiedValue { anchor.x = origin.x }
@@ -230,54 +230,22 @@ struct ReaderPdfPage {
 
   // PDFKit resolves the page for FitH, FitV and FitR but drops their
   // coordinates. Recover only an explicit destination of this same link.
-  private func fitAnchor(for link: PDFAnnotation, on page: PDFPage, target: PDFPage, origin: CGPoint) -> CGPoint? {
+  private func fitAnchor(for link: PDFAnnotation, on page: PDFPage, target: PDFPage) -> CGPoint? {
     var annotations: CGPDFArrayRef?
     guard let dictionary = page.pageRef?.dictionary, let targetPage = target.pageRef?.dictionary,
           CGPDFDictionaryGetArray(dictionary, "Annots", &annotations), let annotations,
           CGPDFArrayGetCount(annotations) <= 2048 else { return nil }
-    func number(_ array: CGPDFArrayRef, _ index: Int) -> CGFloat? {
-      var value: CGFloat = 0
-      return CGPDFArrayGetNumber(array, index, &value) && value.isFinite ? value : nil
-    }
-    func rectangle(_ array: CGPDFArrayRef, _ start: Int) -> CGRect? {
-      guard let x = number(array, start), let y = number(array, start + 1),
-            let right = number(array, start + 2), let top = number(array, start + 3),
-            right > x, top > y else { return nil }
-      return CGRect(x: x, y: y, width: right - x, height: top - y)
-    }
-
     var match: CGPDFDictionaryRef?
     for i in 0..<CGPDFArrayGetCount(annotations) {
       var item: CGPDFDictionaryRef?, type: UnsafePointer<CChar>?, rect: CGPDFArrayRef?
       guard CGPDFArrayGetDictionary(annotations, i, &item), let item,
             CGPDFDictionaryGetName(item, "Subtype", &type), let type, String(cString: type) == "Link",
-            CGPDFDictionaryGetArray(item, "Rect", &rect), let rect, rectangle(rect, 0) == link.bounds else { continue }
+            CGPDFDictionaryGetArray(item, "Rect", &rect), let rect, ReaderPdfDestination.rectangle(rect, 0) == link.bounds else { continue }
       if match != nil { return nil }
       match = item
     }
     guard let match else { return nil }
-    // PDFKit can synthesize the other form of the link using a name.
-    // Require the actual page dictionary in the original destination.
-    func verified(_ item: CGPDFDictionaryRef, _ key: String) -> CGPDFArrayRef? {
-      var array: CGPDFArrayRef?, referred: CGPDFDictionaryRef?
-      guard CGPDFDictionaryGetArray(item, key, &array), let array,
-            CGPDFArrayGetDictionary(array, 0, &referred), referred == targetPage else { return nil }
-      return array
-    }
-    var action: CGPDFDictionaryRef?, dest: CGPDFArrayRef?, name: UnsafePointer<CChar>?
-    if CGPDFDictionaryGetDictionary(match, "A", &action), let action {
-      guard CGPDFDictionaryGetName(action, "S", &name), let name, String(cString: name) == "GoTo" else { return nil }
-      dest = verified(action, "D")
-    }
-    guard let dest = dest ?? verified(match, "Dest"), CGPDFArrayGetName(dest, 1, &name), let name else { return nil }
-    switch String(cString: name) {
-    case "FitH", "FitBH": return number(dest, 2).map { CGPoint(x: origin.x, y: $0) }
-    case "FitV", "FitBV": return number(dest, 2).map { CGPoint(x: $0, y: origin.y) }
-    case "FitR":
-      guard let rect = rectangle(dest, 2) else { return nil }
-      return rect.applying(transform).origin.applying(transform.inverted())
-    default: return nil
-    }
+    return ReaderPdfDestination.fitPoint(match, target: targetPage, transform: transform)
   }
 }
 

@@ -28,8 +28,10 @@ function linkTargets(destinations: string[], angles: number[], direct = false, c
     });
     const view = readFileSync('modules/open-reader-pdf/ios/ReaderPdfView.swift', 'utf8');
     const text = readFileSync('modules/open-reader-pdf/ios/ReaderPdfViewText.swift', 'utf8');
+    const source = readFileSync('modules/open-reader-pdf/ios/PdfSource.swift', 'utf8');
     const result = execFileSync('swift', ['-', ...files], { encoding: 'utf8', input: `
 import PDFKit
+${source.slice(source.indexOf('enum ReaderPdfDestination'))}
 ${text.slice(text.indexOf('struct ReaderPdfPage'), text.indexOf('struct ReaderPdfOrder'))}
 struct UITapGestureRecognizer {
   let point: CGPoint
