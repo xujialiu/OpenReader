@@ -337,13 +337,14 @@ function splitTimedNumbers(source: Token[], text: string, server: { key: string 
   return server.slice(next).some(t => NUMBER.test(t.key ?? '')) ? source : split;
 }
 
-// A Provider can time "do" and "n't" separately. Only change token boundaries
-// if every word then pairs in order. A partial match inside a longer word
-// must never move the highlight past a later occurrence of the same word.
-function splitContractions(
+// A Provider can time "do" and "n't", or "3" and "kg", separately.
+// Only change token boundaries if every word then pairs in order.
+// A partial match inside a longer word must never move the highlight
+// past a later occurrence of the same word.
+function splitTimedPairs(
   source: Token[], text: string, words: TimedWord[], server: { word: number; key: string | null }[],
 ): Token[] {
-  if (server.length <= source.length || !APOSTROPHE.test(text)) return source;
+  if (server.length <= source.length || (!APOSTROPHE.test(text) && !DIGIT.test(text))) return source;
   const spelling = (s: string) => s.replace(/['’‘ʼ′]/gu, "'").toLowerCase();
   const split: Token[] = [];
   for (const token of source) {
@@ -357,17 +358,27 @@ function splitContractions(
     const second = server[split.length + 1];
     if (!second || second.word !== first.word + 1) return source;
     const whole = text.slice(token.start, token.end);
-    // A timed piece can carry the opening quote or final comma. Keep
-    // apostrophes inside the token, including a closing single quote.
-    const left = words[first.word].text.trim().replace(/^\p{P}+/u, '');
-    const right = words[second.word].text.trim();
-    const length = whole.length - left.length;
-    if (!APOSTROPHE.test(whole) || length <= 0 || length > right.length) return source;
-    if (length < right.length && !/^\p{P}+$/u.test(right.slice(length))) return source;
-    if (spelling(left + right.slice(0, length)) !== spelling(whole)) return source;
-    if (keyOf(whole.slice(0, left.length)) !== first.key || keyOf(whole.slice(left.length)) !== second.key) return source;
-    if (![...graphemeSegments(whole)].some(g => g.index === left.length)) return source;
-    const cut = token.start + left.length;
+    let boundary: number;
+    if (APOSTROPHE.test(whole)) {
+      // A timed piece can carry the opening quote or final comma. Keep
+      // apostrophes inside the token, including a closing single quote.
+      const left = words[first.word].text.trim().replace(/^\p{P}+/u, '');
+      const right = words[second.word].text.trim();
+      const length = whole.length - left.length;
+      if (length <= 0 || length > right.length) return source;
+      if (length < right.length && !/^\p{P}+$/u.test(right.slice(length))) return source;
+      if (spelling(left + right.slice(0, length)) !== spelling(whole)) return source;
+      boundary = left.length;
+    } else {
+      // Take the cut from the source: a normalized digit can be shorter.
+      const parts = /^(\p{Nd}+(?:[.,]\p{Nd}+)*)\p{L}[\p{L}\p{M}]*$/u.exec(whole)
+        ?? /^(\p{L}[\p{L}\p{M}]*)\p{Nd}+(?:[.,]\p{Nd}+)*$/u.exec(whole);
+      if (!parts) return source;
+      boundary = parts[1].length;
+    }
+    if (keyOf(whole.slice(0, boundary)) !== first.key || keyOf(whole.slice(boundary)) !== second.key) return source;
+    if (![...graphemeSegments(whole)].some(g => g.index === boundary)) return source;
+    const cut = token.start + boundary;
     split.push(
       { key: first.key, start: token.start, end: cut },
       { key: second.key, start: cut, end: token.end },
@@ -397,7 +408,7 @@ function alignTokens(words: TimedWord[], sourceText: string, joinAcrossControls:
   const tokenItems = items.filter((item) => item.key !== null);
   const tokens = tokensOf(speechCharacters(sourceText), joinAcrossControls);
   const numbers = splitTimedNumbers(tokens, sourceText, tokenItems);
-  const source = splitContractions(numbers, sourceText, words, tokenItems);
+  const source = splitTimedPairs(numbers, sourceText, words, tokenItems);
   // Lowercasing alone leaves ς/σ and ß/ss distinct. Fold the comparison
   // keys only, since an expansion must never move the original UTF-16 spans.
   const pairs = pairTokens(

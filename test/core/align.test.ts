@@ -391,6 +391,26 @@ describe('alignWords on a server that rewrites the text before speaking it (issu
     expect(slices(text, result.timestamps)).toEqual(['co\u00adoperate', '３．１４']);
   });
 
+  it.each([
+    ['3kg 3 kg', ['3', 'kg', '3', 'kg'], ['3', 'kg', '3', 'kg']],
+    ['B12 B 12', ['B', '12', 'B', '12'], ['B', '12', 'B', '12']],
+    ['3.14kg', ['3.14', 'kg'], ['3.14', 'kg']],
+    ['𝟛kg, 𝟛kg', ['3', 'kg,', '3kg'], ['𝟛', 'kg', '𝟛kg']],
+  ] as const)('keeps separate letter and number times at the right occurrence in %s (#1006)', (text, parts, expected) => {
+    const words = spoken([...parts]);
+    const result = alignWords(words, text);
+    expect(slices(text, result.timestamps)).toEqual(expected);
+    expect(result.timestamps.map(t => t.start)).toEqual(words.map(w => w.start));
+  });
+
+  it('preserves whole quantity timings and rejects incomplete splits (#1006)', () => {
+    expect(tokenize('3kg').map(t => t.key)).toEqual(['3kg']);
+    expect(slices('3kg', alignWordsToText(spoken(['3kg']), '3kg'))).toEqual(['3kg']);
+    expect(alignWordsToText(spoken(['3', 'kg']), '3kgs')).toEqual([]);
+    expect(alignWordsToText(spoken(['3', 'kg']), '13kg')).toEqual([]);
+    expect(alignWordsToText(spoken(['3', 'kg']), '3kg and more')).toEqual([]);
+  });
+
   it('keeps both times inside a decimal before a repeated number (#984)', () => {
     const text = '3.14 > 3';
     expect(alignWordsToText(spoken(['3', '14', '3']), text)).toEqual([
