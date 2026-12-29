@@ -103,6 +103,8 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- **Identify the illustrated edition by Document Id after Keep Both (#903).** Both Library rows truncated the long filename before the suffix. The first opened the standalone copy. Match the title and Id in `library.json` to the Debug Log’s opened Id, then check the picture in the Reader.
+
 - **Resolve On My iPhone through the Files app group list (#902, #903).** On Xcode 27, passing `group.com.apple.FileProvider.LocalStorage` directly to `simctl get_app_container UDID com.apple.DocumentsApp` printed usage and left the base path empty. Use `groups` as the last argument, match that exact identifier and verify its `File Provider Storage` directory before creating a fixture folder.
 
 - **Wait for Library actions to settle before touching Import file (#903).** On the 402 pt iPhone, the row moved from y 566 to 535 while the Drawer opened. A touch at the earlier centre opened Create folder. Cancel it, read the settled frame and verify Files displays the expected folder before choosing an item.
