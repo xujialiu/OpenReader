@@ -287,10 +287,37 @@ function anchorLayout(layout: PdfLayout, structure: PdfStructuredText, parts: Ph
     }
   }
   outline(structure.catalog.outline ?? []);
-  layout.source.outline.forEach(({ page, title, y }, i) => {
-    const refs = catalog.get(key(title))?.filter(f => f.page === page);
-    const namedHere = refs?.length ? refs : headings.get(key(title))?.filter(f => f.page === page);
-    const possible = namedHere?.length ? namedHere : y ? byPage[page]?.filter(f => f.location) ?? [] : [];
+  const entries = layout.source.outline;
+  const groups = new Map<string, number[]>();
+  const candidates = entries.map(({ page, title }, i) => {
+    const name = key(title), id = page + ':' + name;
+    const group = groups.get(id) ?? [];
+    group.push(i);
+    groups.set(id, group);
+    const refs = catalog.get(name)?.filter(f => f.page === page);
+    return refs?.length ? refs : headings.get(name)?.filter(f => f.page === page) ?? [];
+  });
+
+  // Page-only bookmarks can be aliases. Assign successive occurrences only
+  // when a unique intervening heading confirms every pair in physical order.
+  const resolved = candidates.slice();
+  for (const indices of groups.values()) {
+    const matches = candidates[indices[0]];
+    if (indices.length < 2 || matches.length !== indices.length || indices.some(i => entries[i].y)) continue;
+    const page = byPage[entries[indices[0]].page];
+    const ordered = indices.every((i, n) => {
+      if (!n) return true;
+      const before = page.indexOf(matches[n - 1]), after = page.indexOf(matches[n]);
+      return candidates.slice(indices[n - 1] + 1, i).some(group => {
+        if (group.length !== 1) return false;
+        const between = page.indexOf(group[0]);
+        return before < between && between < after;
+      });
+    });
+    if (ordered) indices.forEach((i, n) => { resolved[i] = [matches[n]]; });
+  }
+  entries.forEach(({ page, y }, i) => {
+    const possible = resolved[i].length ? resolved[i] : y ? byPage[page]?.filter(f => f.location) ?? [] : [];
     let best = possible[0];
     if (y !== undefined && y > 0) {
       const distance = (f: Fragment) => Math.min(...f.boxes.map(b => Math.abs(y - b.top)));

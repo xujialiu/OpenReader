@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { PdfLayout, PdfPage } from '../../../src/core/document/pdf';
 import { buildPdfLayout, pdfHit, pdfRanges } from '../../../src/core/document/pdf-layout';
 import { selectionMargins, selectionOrder, selectionText } from '../../../src/core/document/pdf-passage';
+import { buildSdtPdfLayout, type PdfStructuredText } from '../../../src/core/document/pdf-sdt';
 import { pdfPlan } from '../../../src/offline/pdf-plan';
 import { PdfReader } from '../../../src/renderer/pdf-reader';
 
@@ -18,6 +19,20 @@ function pageOf(lines: string[]): PdfPage {
 function targets(page: PdfPage, titles: string[], ys: number[] = []) {
   const outline = titles.map((title, index) => ({ page: 0, depth: 0, title, y: ys[index] }));
   return buildPdfLayout({ pages: [page], outline });
+}
+
+function sdtTargets(page: PdfPage, titles: string[], headings: number[], ys: number[] = [],
+  catalog?: PdfStructuredText['catalog']['outline']) {
+  const outline = titles.map((title, index) => ({ page: 0, depth: 0, title, y: ys[index] }));
+  const content = page.lines.map(({ start, end, x, y, width, height }, i) => ({
+    type: headings.includes(i) ? 'heading' : 'paragraph',
+    anchor: { pageRects: [[0, x, page.height - y - height, x + width, page.height - y]] },
+    content: [{ text: page.text.slice(start, end) }],
+  }));
+  return buildSdtPdfLayout({ pages: [page], outline }, {
+    schemaVersion: '1.2.0', metadata: {}, content,
+    catalog: { pages: [{ viewRect: [0, 0, page.width, page.height] }], outline: catalog },
+  });
 }
 
 function destinations(layout: PdfLayout) {
@@ -45,6 +60,22 @@ describe('PDF outline destinations', () => {
       expect(layout.anchors.get('h' + i)).toBe(pdfHit(layout, 0, start)?.block);
       expect(plan.chapters[i].texts).toEqual([names[i], 'The survey describes sample ' + i + '.']);
     }
+  });
+
+  it.each([false, true])('distinguishes repeated SDT headings with catalog entries %s (#680)', withCatalog => {
+    const headings = names.map((_, i) => i * 2);
+    const catalog = withCatalog ? names.map((title, i) => ({ title, ref: [headings[i]] })) : undefined;
+    const read = (titles: string[], ys: number[]) => sdtTargets(page, titles, headings, ys, catalog);
+    const starts = headings.map(i => page.lines[i].start);
+    for (const ys of [[], names.map(() => 0)]) {
+      const layout = read(names, ys);
+      expect(destinations(layout)).toEqual(starts);
+      expect(pdfPlan(layout, pdfRanges).chapters.map(c => c.texts)).toEqual(
+        names.map((title, i) => [title, 'The survey describes sample ' + i + '.']));
+    }
+    expect(destinations(read(names, [330, 150, 210, 270, 90]))).toEqual([starts[4], starts[1], starts[2], starts[3], starts[0]]);
+    expect(destinations(read(['Overview', 'Overview', 'Overview'], []))).toEqual(Array(3).fill(starts[0]));
+    expect(destinations(read(['First survey', 'First survey'], []))).toEqual(Array(2).fill(starts[1]));
   });
 
   it('allows multiple entries for one heading and honours explicit reverse destinations', () => {
