@@ -2,7 +2,7 @@ import { highlightDeletionNotice } from './saved-highlight-store';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Alert } from 'react-native';
 import { asDocumentId } from '../core/document';
-import { folderAt, selectionPlan, targetKey, type LibraryTarget, type SelectionScope } from '../core/folders';
+import { browsedTree, folderAt, selectionPlan, targetKey, type LibraryTarget, type SelectionScope } from '../core/folders';
 import type { ScreenProps } from './routes';
 import { useShell } from './routes';
 
@@ -59,11 +59,11 @@ export function useLibrarySelection(navigation: Pick<ScreenProps<'Library' | 'Fo
     const token = generation.current;
     const batch = selected.map((target) => ({ ...target }));
     const names = batch.map(label);
-    const snapshot = library.folders.getSnapshot().tree;
+    const snapshot = library.folders.getSnapshot();
     const documentIds = library.entries.map((entry) => entry.id);
     let plan: ReturnType<typeof selectionPlan>;
     let highlightNotice: string;
-    try { plan = selectionPlan(snapshot, batch, documentIds, scope); highlightNotice = highlightDeletionNotice(plan.documents); }
+    try { plan = selectionPlan(browsedTree(snapshot), batch, documentIds, scope); highlightNotice = highlightDeletionNotice(plan.documents); }
     catch (error) { library.report(describe(error), 'delete'); return; }
     setConfirming(true);
     Alert.alert('Delete selected entries?',
@@ -76,8 +76,10 @@ export function useLibrarySelection(navigation: Pick<ScreenProps<'Library' | 'Fo
           const now = latest.current;
           try {
             now.assertWritable();
-            const currentPlan = selectionPlan(now.folders.getSnapshot().tree, batch, now.entries.map((entry) => entry.id), scope);
-            if (now.folders.getSnapshot().tree !== snapshot || currentPlan.documents.size !== plan.documents.size ||
+            const current = now.folders.getSnapshot();
+            const currentPlan = selectionPlan(browsedTree(current), batch, now.entries.map((entry) => entry.id), scope);
+            if (current.tree !== snapshot.tree || current.unsavedVisit !== snapshot.unsavedVisit ||
+                currentPlan.documents.size !== plan.documents.size ||
                 [...currentPlan.documents].some((id) => !plan.documents.has(id))) {
               throw new Error('The selected contents changed. Review them and confirm deletion again.');
             }

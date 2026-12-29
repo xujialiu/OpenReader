@@ -35,7 +35,7 @@
 import { clearDocumentHighlights } from './saved-highlight-store';
 import type { File } from 'expo-file-system';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { documentNameProblem, freeDocumentName, type FolderId, type FolderSnapshot, type FolderStore, type FolderTree } from '../core/folders';
+import { browsedTree, documentNameProblem, freeDocumentName, type FolderId, type FolderSnapshot, type FolderStore, type FolderTree } from '../core/folders';
 import { openFolderStore } from './folder-storage';
 
 import { APP_NAME } from '../build/app-name';
@@ -368,7 +368,7 @@ export function useLibrary(): Library {
     // Before identification, file replacement, names or Folder membership (#233).
     assertLibraryWritable(loadedRef.current);
     folders.writable();
-    const destination = options.folder === undefined ? folders.getSnapshot().tree.current : options.folder;
+    const destination = options.folder === undefined ? browsedTree(folders.getSnapshot()).current : options.folder;
     const place = (file: File, keep: KeepOptions) => register(file, options, keep, destination);
     const keepOptions: KeepOptions = {
       move: options.move,

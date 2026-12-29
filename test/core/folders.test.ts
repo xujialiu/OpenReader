@@ -115,6 +115,20 @@ describe('durable local organization', () => {
     store.create('Work', null);
     expect(listener).toHaveBeenCalledOnce();
   });
+  it('moves only rows from the visible Folder after a refused visit (#1054)', () => {
+    const tree = placeDocument(fixture(), 'book', 'b');
+    const { store, write, io } = storage(JSON.stringify(tree));
+    write.mockImplementationOnce(() => { throw new Error('Disk full'); });
+    expect(() => store.visit('b')).toThrow('Disk full');
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(store.getSnapshot().tree).toEqual(tree);
+    expect(() => store.moveEntries([{ kind: 'document', id: 'root' }], ['root', 'book'], 'a')).toThrow('changed');
+    store.moveEntries([{ kind: 'document', id: 'book' }], ['root', 'book'], null);
+    const saved = createFolderStore(io).getSnapshot().tree;
+    expect(saved.documents).toEqual({});
+    expect(saved.current).toBe('b');
+  });
+
   it('falls back to root for a stale browsing location, without discarding other structure', () => {
     const tree = parseFolders(JSON.stringify({ ...fixture(), current: 'missing' }));
     expect(tree.current).toBeNull();

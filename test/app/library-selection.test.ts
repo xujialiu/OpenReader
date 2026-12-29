@@ -16,10 +16,11 @@ const entries = (): LibraryEntry[] => ids.map((id, index) => ({
   position: null, voice: null, stamp: { at: 1, device: 'test' },
 }));
 beforeEach(() => mock.alert.mockReset());
-async function mount() {
+async function mount(page?: string) {
   let live = entries();
   let serial = 0;
-  const folders = createFolderStore({ read: () => null, write: () => {}, id: () => `folder-${++serial}` });
+  const write = vi.fn((_text: string) => {});
+  const folders = createFolderStore({ read: () => null, write, id: () => `folder-${++serial}` });
   const report = vi.fn();
   const complete = vi.fn();
   const beginOperation = vi.fn(() => complete);
@@ -31,16 +32,17 @@ async function mount() {
   function Probe() {
     const folderSnapshot = useSyncExternalStore(folders.subscribe, folders.getSnapshot);
     mock.shell = { library: { assertWritable: () => {}, entries: live, folders, folderSnapshot, current: (id: string) => live.find((entry) => entry.id === id), report, beginOperation } };
+    const shown = page ?? folderSnapshot.tree.current;
     const rows: LibraryTarget[] = [
-      ...folderSnapshot.tree.folders.filter((folder) => folder.parent === folderSnapshot.tree.current).map((folder): LibraryTarget => ({ kind: 'folder', id: folder.id })),
-      ...live.filter((entry) => (folderSnapshot.tree.documents[entry.id] ?? null) === folderSnapshot.tree.current).map((entry): LibraryTarget => ({ kind: 'document', id: entry.id })),
+      ...folderSnapshot.tree.folders.filter((folder) => folder.parent === shown).map((folder): LibraryTarget => ({ kind: 'folder', id: folder.id })),
+      ...live.filter((entry) => (folderSnapshot.tree.documents[entry.id] ?? null) === shown).map((entry): LibraryTarget => ({ kind: 'document', id: entry.id })),
     ];
     selection = useLibrarySelection(navigation, rows, remove);
     return null;
   }
   await act(async () => { renderer = create(createElement(Probe)); });
   return {
-    get selection() { return selection; }, folders, report, remove, complete, beginOperation,
+    get selection() { return selection; }, folders, write, report, remove, complete, beginOperation,
     run: async (fn: () => void) => { await act(async () => { fn(); }); },
     blur: () => blur(),
     refresh: () => renderer.update(createElement(Probe)),
@@ -156,6 +158,27 @@ it('retains failed and unprocessed selections, not successful entries, and repor
   expect(h.complete).not.toHaveBeenCalled();
   expect(h.selection.working).toBe(false);
   await h.close();
+});
+
+it('confirms and removes only the visible subtree after a failed visit (#1054)', async () => {
+  const h = await mount('folder-1');
+  try {
+    await h.run(() => {
+      const parent = h.folders.create('Fiction', null);
+      const child = h.folders.create('Child', parent);
+      h.folders.place(ids[1], child);
+      h.write.mockImplementationOnce(() => { throw new Error('Disk full'); });
+      expect(() => h.folders.visit(parent)).toThrow('Disk full');
+      h.selection.begin();
+    });
+    await h.run(() => h.selection.selectAll());
+    await h.run(() => h.selection.deleteSelected());
+    expect(mock.alert).toHaveBeenCalledOnce();
+    await h.run(() => answer(1));
+    expect(h.remove).toHaveBeenCalledExactlyOnceWith(ids[1]);
+    expect(h.folders.getSnapshot().tree.folders.map(folder => folder.name)).toEqual(['Fiction']);
+    expect(h.report).not.toHaveBeenCalled();
+  } finally { await h.close(); }
 });
 
 it('refuses a confirmation after the folder contents change', async () => {

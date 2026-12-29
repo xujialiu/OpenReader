@@ -1199,6 +1199,21 @@ describe('Markdown ZIP import (#903)', () => {
     disk.alert.mockImplementation((_title, _message, buttons) => buttons[0].onPress());
   });
 
+  it('places a handed-over ZIP in the open Folder after a failed visit (#1054)', async () => {
+    const app = await mount();
+    let folder = '';
+    await act(async () => {
+      folder = app.library.folders.create('Shelf', null);
+      disk.failFolders = true;
+      expect(() => app.library.folders.visit(folder)).toThrow('Folder write refused');
+      disk.failFolders = false;
+      pack({ 'A.md': linked });
+      await importDocument(app.library, archive, { move: true }, vi.fn());
+    });
+    const article = app.library.entries.find(row => row.title === 'A')!;
+    expect(app.library.folderSnapshot.tree.documents[article.id]).toBe(folder);
+  });
+
   it('keeps the import result and duplicate prompt when ZIP cleanup fails (#904)', async () => {
     const app = await mount();
     pack({ 'A.md': linked });

@@ -14,7 +14,7 @@ import { type LibraryKey, LibraryKeys } from '../../modules/open-reader-library-
 import { asDocumentId, type LibraryEntry } from '../core/document';
 import { needsReadingCopy } from '../core/document/identity';
 import { debugLog, shortId } from '../debug/debug-log';
-import { directFolderCounts, type FolderId, folderAt, folderPath, folderSubtree, type LibraryTarget, targetKey } from '../core/folders';
+import { browsedTree, directFolderCounts, type FolderId, folderAt, folderPath, folderSubtree, type LibraryTarget, targetKey } from '../core/folders';
 import { formatBytes, occupied, removeDownloads, requestInventory } from '../offline/runtime';
 import { DocumentRow, FolderRow, HeaderButton, INK, Note } from './controls';
 import { discardEpubPublication } from './epub-publication';
@@ -209,7 +209,7 @@ export function LibraryScreen({ navigation, route }: ScreenProps<'Library' | 'Fo
    * place is written once it ends.
    */
   const shown = folder === null || currentFolder !== null;
-  const browsed = tree.current;
+  const browsed = browsedTree(library.folderSnapshot).current;
   const { folders, beginOperation, report } = library;
   useEffect(() => {
     if (!focused || busy || problem || !shown || browsed === folder) return;

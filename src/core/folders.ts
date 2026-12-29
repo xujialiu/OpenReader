@@ -252,7 +252,16 @@ export function moveSelection(tree: FolderTree, targets: readonly LibraryTarget[
   return next;
 }
 
-export interface FolderSnapshot { tree: FolderTree; busy: boolean; problem: string | null }
+export interface FolderSnapshot {
+  tree: FolderTree;
+  busy: boolean;
+  problem: string | null;
+  /** The page is already visible even if remembering it failed (#1054). */
+  unsavedVisit?: FolderId | null;
+}
+export function browsedTree({ tree, unsavedVisit }: FolderSnapshot): FolderTree {
+  return unsavedVisit === undefined ? tree : { ...tree, current: unsavedVisit };
+}
 /** Synchronous durable mutations; listeners see a change only after its write succeeds. */
 export function createFolderStore(io: { read(): string | null; write(text: string): void; id(): string }) {
   let snapshot: FolderSnapshot;
@@ -268,10 +277,14 @@ export function createFolderStore(io: { read(): string | null; write(text: strin
     if (snapshot.problem) throw new Error(snapshot.problem);
     if (snapshot.busy) throw new Error('Wait for the deletion to finish.');
   };
+  const currentTree = () => browsedTree(snapshot);
+  const publish = (tree: FolderTree) => {
+    snapshot = { tree, busy: snapshot.busy, problem: snapshot.problem };
+    emit();
+  };
   const save = (tree: FolderTree) => {
     io.write(JSON.stringify(tree));
-    snapshot = { ...snapshot, tree };
-    emit();
+    publish(tree);
   };
   return {
     getSnapshot: () => snapshot,
@@ -279,23 +292,36 @@ export function createFolderStore(io: { read(): string | null; write(text: strin
     writable,
     visit(id: FolderId | null) {
       writable(); parentExists(snapshot.tree, id);
-      if (id !== snapshot.tree.current) save({ ...snapshot.tree, current: id });
+      if (id === snapshot.tree.current) {
+        if (snapshot.unsavedVisit !== undefined) publish(snapshot.tree);
+        return;
+      }
+      const next = { ...snapshot.tree, current: id };
+      try { io.write(JSON.stringify(next)); }
+      catch (error) {
+        // Keep the last committed hierarchy. Use the open page for commands
+        // and include its location in the next successful Folder write.
+        snapshot = { ...snapshot, unsavedVisit: id };
+        emit();
+        throw error;
+      }
+      publish(next);
     },
     create(name: string, parent: FolderId | null): FolderId {
       writable();
       const id = io.id();
       if (!id || snapshot.tree.folders.some((folder) => folder.id === id)) throw new Error('Could not create a unique folder. Try again.');
-      save(putFolder(snapshot.tree, { id, name, parent }));
+      save(putFolder(currentTree(), { id, name, parent }));
       return id;
     },
-    rename(id: FolderId, name: string) { writable(); save(putFolder(snapshot.tree, { ...folderAt(snapshot.tree, id), name })); },
-    moveFolder(id: FolderId, parent: FolderId | null) { writable(); save(putFolder(snapshot.tree, { ...folderAt(snapshot.tree, id), parent })); },
-    place(document: string, parent: FolderId | null) { writable(); save(placeDocument(snapshot.tree, document, parent)); },
+    rename(id: FolderId, name: string) { writable(); save(putFolder(currentTree(), { ...folderAt(snapshot.tree, id), name })); },
+    moveFolder(id: FolderId, parent: FolderId | null) { writable(); save(putFolder(currentTree(), { ...folderAt(snapshot.tree, id), parent })); },
+    place(document: string, parent: FolderId | null) { writable(); save(placeDocument(currentTree(), document, parent)); },
     /** Plan all missing levels without publishing empty Folders during conversion or a prompt. */
     planImport(parent: FolderId | null, path: readonly string[]) {
       writable();
-      const before = snapshot.tree;
-      let tree = before;
+      const before = snapshot;
+      let tree = currentTree();
       for (const name of path) {
         const existing = tree.folders.find(folder => folder.parent === parent && nameKey(folder.name) === nameKey(name));
         const id = existing?.id ?? io.id();
@@ -307,31 +333,30 @@ export function createFolderStore(io: { read(): string | null; write(text: strin
       }
       return { tree, parent, commit(document: string, register: () => void) {
         writable();
-        if (snapshot.tree !== before) throw new Error('The folder changed during import. Try again.');
+        if (snapshot !== before) throw new Error('The folder changed during import. Try again.');
         const next = placeDocument(tree, document, parent);
         io.write(JSON.stringify(next));
         try { register(); }
         catch (problem) {
-          io.write(JSON.stringify(before));
+          io.write(JSON.stringify(before.tree));
           throw problem;
         }
-        snapshot = { ...snapshot, tree: next };
-        emit();
+        publish(next);
       } };
     },
     moveEntries(targets: readonly LibraryTarget[], documents: readonly string[], parent: FolderId | null, titles?: Readonly<Record<string, string>>, scope: SelectionScope = 'folder') {
       writable();
-      save(moveSelection(snapshot.tree, targets, documents, parent, titles, scope));
+      save(moveSelection(currentTree(), targets, documents, parent, titles, scope));
     },
     /** One lock covers the whole batch, including standalone Documents and gaps between Folders. */
     async deleteEntries(targets: readonly LibraryTarget[], documents: readonly string[], remove: (id: string) => Promise<void>, completed: (target: LibraryTarget) => void, scope: SelectionScope = 'folder') {
       writable();
-      const { plans } = selectionPlan(snapshot.tree, targets, documents, scope);
+      const { plans } = selectionPlan(currentTree(), targets, documents, scope);
       snapshot = { ...snapshot, busy: true }; emit();
       try {
         for (const plan of plans) {
           for (const id of plan.documents) await remove(id);
-          if (plan.target.kind === 'folder') save(withoutFolder(snapshot.tree, plan.target.id));
+          if (plan.target.kind === 'folder') save(withoutFolder(currentTree(), plan.target.id));
           completed(plan.target);
         }
       } finally {
@@ -346,7 +371,7 @@ export function createFolderStore(io: { read(): string | null; write(text: strin
       snapshot = { ...snapshot, busy: true }; emit();
       try {
         for (const document of contained) await remove(document);
-        save(withoutFolder(snapshot.tree, id));
+        save(withoutFolder(currentTree(), id));
       } finally {
         snapshot = { ...snapshot, busy: false }; emit();
       }
