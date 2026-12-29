@@ -282,6 +282,58 @@ it('releases a stopped Voice’s refusal on a paused Voice change (#1062)', asyn
   } finally { await book.close(); }
 });
 
+it.each(['Word Lookup', 'earlier section', 'changed text'])('preserves only the same refusal through %s (#1072)', async action => {
+  const book = await open(2);
+  try {
+    const here = blocks(1, ['First.', 'Missing.']);
+    world.synthesize.mockResolvedValueOnce({ audio: 'pcm', samples: new Uint8Array(4800), sampleRate: 24000 })
+      .mockRejectedValueOnce(new Error('Missing response.'));
+    await book.report(here, 1);
+    await book.play();
+    expect(book.status).toMatchObject({ playing: true, utterance: 0, note: 'Missing response.' });
+    if (action === 'Word Lookup') {
+      let resume: (() => void) | undefined;
+      await book.press(r => { resume = r.pauseForSelection(r.carryOn); });
+      expect(book.status.playing).toBe(false);
+      await book.press(() => resume!());
+    } else if (action === 'earlier section') await book.report([...blocks(0, ['Earlier.']), ...here], 0);
+    else await book.report(blocks(1, ['First.', 'Changed.']), 1);
+    const requests = () => world.synthesize.mock.calls.map(([text]) => text);
+    if (action === 'changed text') {
+      expect(requests()).toEqual(['First.', 'Missing.', 'Changed.']);
+      expect(book.status).toMatchObject({ playing: true, note: null });
+      return;
+    }
+    expect(requests()).toEqual(['First.', 'Missing.']);
+    expect(book.status).toMatchObject({ playing: true, note: 'Missing response.' });
+    await book.hearAll();
+    const utterance = action === 'earlier section' ? 2 : 1;
+    expect(book.status).toEqual({ playing: false, buffering: false, utterance, note: 'Missing response.' });
+    await book.play();
+    expect(requests()).toEqual(['First.', 'Missing.', 'Missing.']);
+    expect(book.status).toEqual({ playing: true, buffering: false, utterance, note: null });
+  } finally { await book.close(); }
+});
+
+it('stays stopped if the first Clip fails during Word Lookup (#1072)', async () => {
+  const book = await open(1);
+  const first = Promise.withResolvers<never>();
+  try {
+    world.synthesize.mockImplementationOnce(() => first.promise);
+    await book.report(blocks(0, ['Missing.']), 0);
+    await book.play();
+    expect(book.status).toMatchObject({ playing: true, buffering: true });
+    await book.pause();
+    await book.press(() => first.reject(new Error('Missing response.')));
+    await book.press(r => r.carryOn());
+    expect(world.synthesize).toHaveBeenCalledOnce();
+    expect(book.status).toEqual({ playing: false, buffering: false, utterance: 0, note: 'Missing response.' });
+    await book.play();
+    expect(world.synthesize).toHaveBeenCalledTimes(2);
+    expect(book.status).toEqual({ playing: true, buffering: false, utterance: 0, note: null });
+  } finally { await book.close(); }
+});
+
 describe('Play before the chosen Contents start arrives (#623)', () => {
   it.each([true, false])('waits for a newer Sync position across a Voice change, old report first=%s (#892)', async oldFirst => {
     const book = await open(3);

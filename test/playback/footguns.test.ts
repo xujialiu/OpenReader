@@ -81,7 +81,7 @@ describe('engine guard mutations (#181)', () => {
   it.each([
     ['function onBufferEnded(', 'pump();'],
     ['    seek(utterance) {', 'pump();'],
-    ['    play() {', 'quiet = false;'],
+    ['    play(mode) {', 'quiet = false;'],
   ])('rejects deletion in %s even when another function has the marker', (header, marker) => {
     const body = engineBody(engine, header!);
     pin(body, marker!, header!);
@@ -91,7 +91,7 @@ describe('engine guard mutations (#181)', () => {
   });
 
   it('does not search a later member for Play, nor count its duplicate', () => {
-    const header = '    play() {';
+    const header = '    play(mode) {';
     const body = engineBody(engine, header);
     const later = engine.replace('    silence() {', '    silence() {\n      quiet = false;');
     expect(() => pinEngine(later, header, 'quiet = false;')).not.toThrow();
@@ -101,7 +101,7 @@ describe('engine guard mutations (#181)', () => {
 
   it('rejects missing scope boundaries rather than slicing to the end of the file', () => {
     expect(() => engineBody(engine, '    missing() {')).toThrow('no longer contains');
-    expect(() => engineBody('    play() {\nquiet = false;', '    play() {')).toThrow('no close');
+    expect(() => engineBody('    play(mode) {\nquiet = false;', '    play(mode) {')).toThrow('no close');
   });
 });
 
@@ -340,7 +340,7 @@ describe('footgun 3 again: the engine says when the silence is permanent', () =>
     // And a press of Play, which asks again for every refusal (#45): the refusal
     // from before the press goes with them, or the next stop would name it again
     // when the network was already back (notes/NOTES_2026-09-23.md, 13:30).
-    const play = member('    play() {');
+    const play = member('    play(mode) {');
     pin(play, 'const retry = retryOnPlay({ cursor, nextToEnqueue, failed });', 'engine.ts, play');
     pin(play, 'failed = retry.failed;', 'engine.ts, play');
     pin(play, 'lastRefusal = null;', 'engine.ts, play');
@@ -387,7 +387,7 @@ describe('a longer Utterance list restarts nothing (notes/NOTES_2026-09-20.md, 0
     // and the WebView are holding; the engine is loaded again at the sentence
     // carried across (#46), and the clearing is what makes the old numbers go.
     expect(engine.slice(engine.indexOf('load(list, from = 0, options = {}) {'))).toMatch(
-      /load\(list, from = 0, options = \{\}\) \{[\s\S]*?generation\+\+;[\s\S]*?restart\(from\);/,
+      /load\(list, from = 0, options = \{\}\) \{[\s\S]*?generation\+\+;[\s\S]*?restart\(from, options\.carryFailure\);/,
     );
   });
 });
@@ -432,8 +432,8 @@ describe('a quiet load cues nothing until Play (#46)', () => {
     expect(enqueue.indexOf('wasEmpty = timeline.pending() === 0;')).toBeLessThan(enqueue.indexOf('queueAudio(audio,'));
     pin(slice('load(list, from = 0, options = {}) {', 'extend(list) {'), 'quiet = options.quiet === true && !playing;', 'engine.ts, load');
     pin(slice('function restart(', 'function cancelVoiceSwitch('), 'quiet = false;', 'engine.ts, restart');
-    const play = engineBody(engine, '    play() {');
-    pinEngine(engine, '    play() {', 'quiet = false;');
+    const play = engineBody(engine, '    play(mode) {');
+    pinEngine(engine, '    play(mode) {', 'quiet = false;');
     // Cleared before the front is cued, or Play would cue nothing either.
     expect(play.indexOf('quiet = false;')).toBeLessThan(play.indexOf('cue(front);'));
     // And a rate change does not cue what a quiet load held back.

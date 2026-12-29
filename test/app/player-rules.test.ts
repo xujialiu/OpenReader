@@ -226,7 +226,7 @@ describe('a section that arrives mid-reading reaches the engine at once (notes/N
     // The `load`s left are a renumbering's (#46): at the sentence carried across,
     // or at the top where the sentence itself has gone — and quiet while paused,
     // so that nothing centres the page on the reading while the owner scrolls.
-    expect(adopt).toContain('engine?.load(next, at ?? 0, { quiet: !playIntent.current, completed: completedRef.current });');
+    expect(adopt).toContain('engine?.load(next, at ?? 0, { quiet: !playIntent.current, completed: completedRef.current, carryFailure: carry });');
     expect(adopt).toContain('engine?.load(next, 0, { quiet: true });');
     expect(adopt).not.toContain('show(');
     expect(adopt.indexOf('engine?.load(')).toBeGreaterThan(adopt.indexOf('engine?.extend(next);'));

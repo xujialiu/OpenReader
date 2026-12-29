@@ -46,7 +46,7 @@ describe('a Reading speaks only through the gate', () => {
   });
 
   it('asks Consent only after that, inside start(), which builds the one engine', () => {
-    const start = between(reading, '  const start = useCallback(() => {', '  }, [settings, build, report, walkForward', 'start() in src/app/use-reading.ts');
+    const start = between(reading, "  const start = useCallback((mode?: 'continue') => {", '  }, [settings, build, report, walkForward', 'start() in src/app/use-reading.ts');
     pin(start, 'consent.again();', 'start()');
     pin(start, 'const job = build();', 'start()');
     // The engine is built in one place, and saved clips play only through it (ADR 0075).
@@ -57,7 +57,7 @@ describe('a Reading speaks only through the gate', () => {
     // The cover-page walk and the wait for a place, both after a press; and `carryOn`.
     expect(reading.match(/\bstart\(\);/g)).toHaveLength(2);
     expect(reading.match(/startRef\.current\(\);/g)).toHaveLength(2);
-    pin(reading, 'carryOn: start,', 'src/app/use-reading.ts');
+    pin(reading, "carryOn: () => start('continue'),", 'src/app/use-reading.ts');
     expect(calling(/\.carryOn\(\)/)).toEqual(['src/app/use-lookup.ts']);
     pin(read('src/app/use-lookup.ts'), 'resume: () => latest.current.reading.carryOn(),', 'src/app/use-lookup.ts');
     pin(reading, 'if (!pending && !playIntent.current && !awaitingPlaceRef.current) return;', 'pauseForSelection');

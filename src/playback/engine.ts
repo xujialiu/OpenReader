@@ -179,6 +179,8 @@ export interface LoadOptions {
   quiet?: boolean;
   /** This sentence finished before the reload. Keep its place, but queue only what follows. */
   completed?: boolean;
+  /** Locate the same refused sentence across a renumbering of this Reading. */
+  carryFailure?(previous: number): number | null;
 }
 
 export interface PlaybackEngine {
@@ -206,7 +208,8 @@ export interface PlaybackEngine {
    * mid-await, and this takes nothing out from under it.
    */
   extend(utterances: readonly Utterance[]): void;
-  play(): void;
+  /** Automatic continuation resumes available speech without retrying a refusal. */
+  play(mode?: 'continue'): void;
   pause(): void;
   /** Jump to an Utterance: the queue is cleared, the clock re-anchored, and the reading resumes there if it was playing. */
   seek(utterance: number): void;
@@ -366,7 +369,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
    * miss startFetch stops before Consent. Its completion returns to the
    * ordinary pump, so it cannot repeat this lookup until another move. */
   function reusePausedCursor(): void {
-    if (requestsPaused && !disposed && !waiting && cursor < queueLimit()) startFetch(cursor);
+    if (requestsPaused && !disposed && !waiting && !failed.has(cursor) && cursor < queueLimit()) startFetch(cursor);
   }
 
   function pump(): void {
@@ -749,7 +752,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
     const resume = interrupted && shouldResume && !disposed;
     interrupted = false;
     trace(`interruption.ended.${resume ? 'resume' : 'hold'}`);
-    if (resume) engine.play();
+    if (resume) engine.play('continue');
   }
 
   function trace(event: string): void {
@@ -790,16 +793,31 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
     });
   }
 
-  function restart(from: number): void {
+  function restart(from: number, carryFailure?: LoadOptions['carryFailure']): void {
     cancelVoiceSwitch();
     generation++;
     inFlight.clear();
     cursor = Math.min(Math.max(0, from), Math.max(0, utterances.length - 1));
     nextToEnqueue = cursor;
     prepared.clear();
+    // A section arriving above the Reading is not permission to repeat a
+    // failed speech request. Keep only exact occurrences still ahead (#1072).
+    const retained = new Map<number, unknown>();
+    if (carryFailure) {
+      for (const [previous, error] of failed) {
+        const at = carryFailure(previous);
+        if (at === null || at < cursor || at >= availableThrough()) continue;
+        retained.set(at, error);
+        failed.delete(previous);
+      }
+    }
     retireRefusals();
     failed.clear();
     lastRefusal = null;
+    for (const [at, error] of retained) {
+      failed.set(at, error);
+      lastRefusal = error;
+    }
     cued = null;
     quiet = false;
     last = null;
@@ -999,7 +1017,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
       utterances = list;
       // Not the end of a `silence`: only a seek names the sentence it waits for.
       const continuing = afterLine;
-      restart(from);
+      restart(from, options.carryFailure);
       quiet = options.quiet === true && !playing;
       if (options.completed) {
         // The next section might not have reported yet. Keep the last heard
@@ -1027,7 +1045,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
       pump();
     },
 
-    play() {
+    play(mode) {
       if (disposed) return;
       requestsPaused = false;
       // A Play, the owner's or the end of an interruption's, settles the interruption (#303).
@@ -1040,11 +1058,13 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
       // every refused Utterance rather than the one the reading stopped on (#45).
       // The refusal it answers goes with them, so a stop after this press names
       // a failure that happened after it.
-      const retry = retryOnPlay({ cursor, nextToEnqueue, failed });
-      retireRefusals();
-      failed = retry.failed;
-      nextToEnqueue = retry.nextToEnqueue;
-      lastRefusal = null;
+      if (mode !== 'continue') {
+        const retry = retryOnPlay({ cursor, nextToEnqueue, failed });
+        retireRefusals();
+        failed = retry.failed;
+        nextToEnqueue = retry.nextToEnqueue;
+        lastRefusal = null;
+      }
       // A quiet load's first cue was waiting for this press: the front is cued
       // just below, or by `enqueue` when its Clip arrives.
       quiet = false;
@@ -1064,6 +1084,13 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
       // sentence we are leaving. Only the new destination can end Play.
       if (!waiting) outOfText();
       if (!playing) return;
+      // A refusal can arrive during a temporary pause with no audio left.
+      // Let the ordinary stop publish its result without starting an empty source.
+      if (!waiting && timeline.pending() === 0 && failed.has(nextToEnqueue)) {
+        publish();
+        pump();
+        return;
+      }
       graph?.resume();
       const front = timeline.front();
       if (front) {

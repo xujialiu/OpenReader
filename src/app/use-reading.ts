@@ -964,7 +964,7 @@ export function useReading(
     // corrections, which arrive only while the node renders
     // (react-native-audio-api 0.13.5 advances its position dispatcher only while
     // `isPlaying()`), and `play()` cues the front before it corrects.
-    engine?.load(next, at ?? 0, { quiet: !playIntent.current, completed: completedRef.current });
+    engine?.load(next, at ?? 0, { quiet: !playIntent.current, completed: completedRef.current, carryFailure: carry });
     // The reload retired the queued audio. Prepare the same choice at the new indices.
     if (engine && !pointed) pendingChoice.current?.prepare();
     if (at === null) return;
@@ -1858,7 +1858,7 @@ export function useReading(
    * through, and the end of a Pronunciation. None of those is asked about the
    * Trial again, because none is a new press.
    */
-  const start = useCallback(() => {
+  const start = useCallback((mode?: 'continue') => {
     if (endedRef.current) {
       debugLog('reading', 'play after the reading ended: ignored');
       return;
@@ -1866,7 +1866,7 @@ export function useReading(
     debugLog('reading', `play at utterance ${atRef.current ?? 'none'}, ${settings.provider} ${settings.voice}`);
     // A press of Play is the owner asking again: a Provider refused earlier is
     // asked about again rather than refused in silence (#109).
-    consent.again();
+    if (mode !== 'continue') consent.again();
     bridgeRef.current?.resumeFollowing();
     if ((settings.savedCompatible || !settings.enabledProviders.includes(settings.provider)) && inventoryReady(document) && !hasSavedVoice(document, recordingProvider(settings, settings.provider), settings.voice, settings.fish.model)) {
       playIntent.current = false;
@@ -1912,7 +1912,7 @@ export function useReading(
     abandonResume();
     playIntent.current = true;
     revealCue.current = true;
-    setStatus((was) => ({ ...was, playing: true, buffering: true, note: null }));
+    setStatus((was) => ({ ...was, playing: true, buffering: true, note: mode === 'continue' ? was.note : null }));
     /**
      * Play, pressed with nothing to read.
      *
@@ -1958,7 +1958,7 @@ export function useReading(
     if (engineRef.current) {
       // The engine publishes its state, and may synchronously report exhaustion
       // and be paused by ranOutOfText. Do not overwrite that answer (#156).
-      engineRef.current.play();
+      engineRef.current.play(mode);
       // iOS optimistically turns remote Play into Pause before JS answers.
       // A synchronous end refusal must restore that card, as an Unlock refusal
       // already does, without starting an empty audio graph (#156).
@@ -1982,7 +1982,7 @@ export function useReading(
         return;
       }
       if (engine !== engineRef.current || !playIntent.current) return;
-      engine.play();
+      engine.play(mode);
       // A rebuilt engine can also answer Play with immediate exhaustion.
       if (!playIntent.current) restateNowPlaying();
     }, (error: unknown) => {
@@ -2439,5 +2439,5 @@ export function useReading(
     onStoppedRef.current?.(readingPosition());
   }, [stopped, readingPosition, resumeAt, takeLatePlace]);
 
-  return { bridge, status, opened, play, isSpeaking, carryOn: start, pauseForSelection, pause, chooseVoice, seekTo: pointAt, skip, stopAt, returnToReading, goToSection, readingPosition, resumeAt };
+  return { bridge, status, opened, play, isSpeaking, carryOn: () => start('continue'), pauseForSelection, pause, chooseVoice, seekTo: pointAt, skip, stopAt, returnToReading, goToSection, readingPosition, resumeAt };
 }
