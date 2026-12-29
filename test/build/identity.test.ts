@@ -1,6 +1,26 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { buildIdentity, resolveBuildVariant, type BuildVariant } from '../../src/build/build-variant';
+
+it.each([
+  { EXPO_PUBLIC_OPENREADER_VARIANT: 'formal' },
+  { EXPO_PUBLIC_OPENREADER_VARIANT: 'debug' },
+  { EXPO_PUBLIC_OPENREADER_DEBUG_MODE: '1' },
+])('keeps host tests on the free role despite inherited switches %j (#1003)', async inherited => {
+  vi.resetModules();
+  try {
+    for (const [key, value] of Object.entries(inherited)) vi.stubEnv(key, value);
+    const { default: config } = await import('../../vitest.config.mjs');
+    const env = { ...process.env, ...config.test?.env };
+    expect(resolveBuildVariant({
+      variant: env.EXPO_PUBLIC_OPENREADER_VARIANT,
+      debugMode: env.EXPO_PUBLIC_OPENREADER_DEBUG_MODE,
+      unlocked: env.EXPO_PUBLIC_OPENREADER_UNLOCKED,
+    })).toBe('free');
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
 
 describe('one identity for each release copy (#324)', () => {
   it('defaults to the formal copy and accepts only named roles', () => {
