@@ -20,6 +20,7 @@ const audio = vi.hoisted(() => ({
   source: null as BufferSource | null,
   saved: false,
   gate: null as Promise<void> | null,
+  pending: null as { voice: string; reply: Promise<void> } | null,
   frames: new Map<string, number>(),
   requests: [] as { voice: string; text: string }[],
 }));
@@ -76,6 +77,7 @@ vi.mock('../../src/offline/runtime', () => ({
     ensureConsent: current.provider === 'compatible' || current.provider === 'openrouter' ? async () => { await audio.gate; } : undefined,
     synthesize: async (text: string, { voice }: { voice: string }) => {
       audio.requests.push({ voice, text });
+      if (audio.pending?.voice === voice) await audio.pending.reply;
       if (current.provider === 'openrouter' && voice === refusedVoice) throw new Error('No credit');
       if (current.provider === 'openrouter' && voice === paidVoice) {
         return { audio: 'pcm', samples: new Uint8Array(9600), sampleRate: 24_000,
@@ -373,6 +375,89 @@ it.each(['Model', 'Address', 'neither'] as const)('a cancelled Voice is chosen a
     expect(audio.requests.map(({ text }) => text)).toEqual(change === 'neither' ? [] : ['Ending.']);
   } finally { await act(async () => { tree.unmount(); }); }
 });
+
+it.each(['success', 'refusal', 'superseded', 'next chapter'])(
+  'carries a pending Voice across an earlier section, %s (#292, #1072)', async scenario => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    audio.requests.length = 0;
+    const held = Promise.withResolvers<void>();
+    audio.pending = { voice: 'nova', reply: held.promise };
+    let current: AppSettings = { ...settings, enabledProviders: ['local', 'compatible'],
+      compatible: { baseURL: 'https://first.invalid', model: 'second' } };
+    let reading!: Reading;
+    let tree!: ReactTestRenderer;
+    function Reader() {
+      reading = useReading(current, { hasKey: false, writtenAt: 0 }, null, 'sha256:' + 'b'.repeat(64));
+      return null;
+    }
+    const save = vi.fn((voice: string) => {
+      current = selectVoice(current, 'compatible', voice);
+      tree.update(createElement(Reader));
+    });
+    const choose = (voice: string) => act(async () => reading.chooseVoice('compatible', voice, () => save(voice)));
+    const chapter = scenario === 'next chapter';
+    const here = chapter ? sections.slice(1) : [{ ...sections[1], text: 'Middle chapter. Last chapter.' }];
+    const report = (all: ReportedBlock[], index: number) => act(async () => {
+      page.report!(all, { index, href: sections[index].section, spine: chapter ? 3 : 2 });
+    });
+    const finish = (source: BufferSource) => act(async () => {
+      const bufferId = source.queue.shift()!;
+      source.onBufferEnded!({ bufferId, isLastBufferInQueue: !source.queue.length });
+      await vi.advanceTimersByTimeAsync(120); // Includes the chapter pause.
+    });
+    try {
+      await act(async () => { tree = create(createElement(Reader)); });
+      await report(here.slice(0, 1), 1);
+      if (chapter) await report(here, 2);
+      await act(async () => reading.play());
+      const old = audio.source!;
+      const staleEnd = old.onBufferEnded!;
+      const stalePosition = old.onPositionChanged!;
+      const bufferId = old.queue[0];
+      await choose('nova');
+      const requests = () => audio.requests.filter(request => request.voice === 'nova').map(request => request.text);
+      expect(requests()).toEqual(['Last chapter.']);
+      await report([sections[0], ...here], 0);
+      const source = audio.source!;
+      expect(source).not.toBe(old);
+      expect(reading.status).toMatchObject({ utterance: 1, playing: true, pendingVoice: { voice: 'nova' } });
+      if (scenario === 'superseded') await choose('echo');
+      await act(async () => {
+        if (scenario === 'refusal') held.reject(new Error('No credit'));
+        else held.resolve();
+      });
+      // Buffer IDs can repeat on the replacement source. Only that source
+      // can confirm the Voice even if the previous callbacks arrive late.
+      await act(async () => {
+        staleEnd({ bufferId, isLastBufferInQueue: false });
+        stalePosition({ value: 0.15 });
+      });
+      expect(save).not.toHaveBeenCalled();
+      expect(current.voice).toBe(settings.voice);
+      expect(reading.status.utterance).toBe(1);
+      const winner = scenario === 'superseded' ? 'echo' : 'nova';
+      if (scenario === 'refusal') expect(reading.status.voiceError).toBe('No credit');
+      else expect(reading.status.pendingVoice?.voice).toBe(winner);
+      await finish(source);
+      expect(audio.frames.get(source.queue[0])).toBe(scenario === 'refusal' ? 2400 : 4800);
+      if (chapter) {
+        expect(save).not.toHaveBeenCalled();
+        await act(async () => source.onPositionChanged!({ value: 0.11 }));
+      }
+      expect(reading.status).toMatchObject({ utterance: 2, playing: true, pendingVoice: null });
+      if (scenario !== 'refusal') expect(save).toHaveBeenCalledExactlyOnceWith(winner);
+      await finish(source);
+      expect(current.voice).toBe(scenario === 'refusal' ? settings.voice : winner);
+      expect(save).toHaveBeenCalledTimes(scenario === 'refusal' ? 0 : 1);
+      expect(requests()).toEqual(['Last chapter.']);
+    } finally {
+      held.resolve();
+      audio.pending = null;
+      await act(async () => tree.unmount());
+      vi.useRealTimers();
+    }
+  },
+);
 
 it.each([true, false])('Voice handover reads contiguous chapters in order (middle chapter reported late: %s) (#431)', async (late) => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });

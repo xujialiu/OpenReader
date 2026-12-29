@@ -243,10 +243,18 @@ starting synthesis. Configuration changes and unmount still dispose the engine;
 an accepted live handover alone retains it. The cursor preservation of 0025 stays.
 
 When a section report renumbers the audible sentence, the Reading carries the
-sentence to its new index and starts a fresh handover for the pending choice.
-Its request number retires callbacks for the old indices. Natural document end
-applies the pending choice as a paused preference for the next Reading. ADR
-0089 makes this preference global.
+sentence and its pending Voice choice to the new index (#292). The original
+implementation started a fresh handover. With a replacement reply still out,
+a controlled two-sentence Reading requested the following sentence twice.
+The engine now moves outstanding requests and decoded Clips with their exact
+occurrences (#1072). It restores the active Clip before recalculating the cut.
+Treating the temporarily empty queue as an underrun requested the current
+untimed sentence too and restarted the 120-second deadline for a replacement
+already queued. The new source alone can confirm the handover. A different
+choice retires the previous callbacks.
+
+Natural document end applies the pending choice as a paused preference for the
+next Reading. ADR 0089 makes this preference global.
 
 The boundary matcher comes from the owner's Zotero-TTS code, including the
 captured Kokoro negative-onset fixture. It requires a shared, whole text-token

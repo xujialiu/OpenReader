@@ -741,26 +741,36 @@ describe('a section reported above the reading (#46)', () => {
     await m.down();
   });
 
-  it('restarts the pending Voice handover at the carried sentence (#292)', async () => {
+  it('keeps only the latest Voice handover at the carried sentence (#292)', async () => {
     const m = mount({ settings: READY, spine: CHAPTERS });
     await m.up();
-    await m.report(reported(5, 6), 6);
-    await m.press((reading) => reading.play());
-    const engine = engines.built[0];
-    await m.press(() => engine.deps.clock.onClip({ utterance: 2, words: null, duration: 1, rate: 1 }));
-    const selected = vi.fn();
-    await m.press((reading) => reading.chooseVoice('local', 'bf_emma', selected));
-    expect(engine.switches).toHaveLength(1);
-    await m.report(reported(3, 5, 6), 3);
-    expect(engine.loads.at(-1)).toEqual({ length: 9, from: indexIn([3, 5, 6], LAST_OF_FIVE), quiet: false });
-    expect(engine.switches).toHaveLength(2);
-    await m.press(engine.switches[0]);
-    expect(selected).not.toHaveBeenCalled();
-    expect(m.reading.status.pendingVoice).toEqual({ provider: 'local', voice: 'bf_emma' });
-    await m.press(engine.switches[1]);
-    expect(selected).toHaveBeenCalledTimes(1);
-    expect(m.reading.status.pendingVoice).toBeNull();
-    await m.down();
+    try {
+      await m.report(reported(5, 6), 6);
+      await m.press((reading) => reading.play());
+      const engine = engines.built[0];
+      await m.press(() => engine.deps.clock.onClip({ utterance: 2, words: null, duration: 1, rate: 1 }));
+      const stale = vi.fn(), selected = vi.fn();
+      await m.press(r => r.chooseVoice('local', 'af_sky', stale));
+      await m.press(r => r.chooseVoice('local', 'bf_emma', selected));
+      expect(engine.switches).toHaveLength(2);
+      const [superseded, landed] = engine.switches;
+
+      await m.report(reported(3, 5, 6), 3);
+      const carried = indexIn([3, 5, 6], LAST_OF_FIVE);
+      expect(engine.loads.at(-1)).toEqual({ length: 9, from: carried, quiet: false });
+      // load carries the current request. Resubmitting it can pay twice (#1072).
+      expect(engine.switches).toHaveLength(2);
+      await m.press(superseded);
+      expect(stale).not.toHaveBeenCalled();
+      expect(selected).not.toHaveBeenCalled();
+      expect(m.reading.status).toMatchObject({ playing: true, utterance: carried,
+        pendingVoice: { provider: 'local', voice: 'bf_emma' }, voiceError: null });
+      await m.press(landed);
+      await m.press(superseded);
+      expect(stale).not.toHaveBeenCalled();
+      expect(selected).toHaveBeenCalledOnce();
+      expect(m.reading.status.pendingVoice).toBeNull();
+    } finally { await m.down(); }
   });
 
   it('saves a pending Voice once at natural document end (#251)', async () => {

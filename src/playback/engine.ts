@@ -333,6 +333,8 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
     timed: boolean;
     fetcher: ReturnType<typeof createClipFetcher>;
     ready: Map<number, DecodedClip>;
+    /** An active Voice's front Clip being requeued at its new index. */
+    restoring?: number;
     /** A handover waits for Consent before starting its deadline (#109). */
     fetching: Map<number, { index: number; cleared: boolean }>;
     selected(): void;
@@ -835,6 +837,9 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
         clearTimeout(pending.deadline);
         pending.deadline = null;
       }
+      const front = timeline.front();
+      const previous = front?.voiceGeneration === voiceGeneration ? front.utterance : pending.restoring;
+      pending.restoring = previous === undefined ? undefined : locate(previous) ?? undefined;
       pending.armed = null;
       pending.fetching = moveRequests(pending.fetching);
       const ready = pending.ready;
@@ -996,6 +1001,11 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
     const queue = timeline.clips();
     const front = queue[0];
     const index = front?.utterance ?? nextToEnqueue;
+    // Renumbering briefly empties the queue. Wait for enqueue to restore
+    // the active Clip and its word cuts before choosing a boundary again.
+    // Otherwise even a queued handover requests this sentence (#1072).
+    if (!front && target.restoring === index) return;
+    target.restoring = undefined;
     // A later reported section can occupy the index where the missing chapter will go.
     // Use the same exclusive bound for prepared replacements and new requests.
     const limit = queueLimit();

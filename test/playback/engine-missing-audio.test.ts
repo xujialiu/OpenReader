@@ -419,6 +419,77 @@ describe('a speakable sentence answered with no audio stops the Reading at it (#
   });
 });
 
+describe('Voice preparation after Consent (#109)', () => {
+  it('waits for the last answer before giving a pending replacement 120 seconds', async () => {
+    const r = reading(THREE, { replies: { 0: 'timed' } });
+    await r.run(0.05);
+    const next = scripted(THREE, 'fish', { 1: 'mp3' });
+    next.provider.capabilities.wordTimestamps = true;
+    const answers = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    const ask = vi.fn((text: string) => answers[THREE.indexOf(text)].promise);
+    next.provider.ensureConsent = ask;
+    const selected = vi.fn(), failed = vi.fn();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      r.engine.switchVoice(next.provider, 'nova', selected, failed);
+      await vi.advanceTimersByTimeAsync(121_000);
+      expect(ask.mock.calls.map(([text]) => text)).toEqual(THREE.slice(0, 2));
+      expect(next.asked).toEqual([]);
+      expect(failed).not.toHaveBeenCalled();
+
+      // The first Clip lacks a shared word cut. Only the next can land.
+      answers[0].resolve();
+      await vi.advanceTimersByTimeAsync(121_000);
+      expect(next.asked).toEqual([0]);
+      expect(failed).not.toHaveBeenCalled();
+      audio.flags.holdDecode = true; // Synthesis ends inside its own 60-second limit.
+      answers[1].resolve();
+      await vi.advanceTimersByTimeAsync(119_999);
+      expect(next.asked).toEqual([0, 1]);
+      expect(audio.held).toHaveLength(1);
+      expect(failed).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(failed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: expect.stringContaining('catch up') }));
+      audio.held.shift()!();
+      await r.run(2);
+      expect(selected).not.toHaveBeenCalled();
+      expect(r.cues).toEqual([0, 1, 2]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each([true, false])('does not restart the deadline for a queued handover when renumbered, paused=%s (#1072)', async paused => {
+    const r = reading(THREE);
+    await r.run(0.05);
+    const next = scripted(THREE, 'fish', { 1: 'short' });
+    const selected = vi.fn(), failed = vi.fn();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const clock = vi.spyOn(globalThis, 'setTimeout');
+    const deadlines = () => clock.mock.calls.filter(([, ms]) => ms === 120_000);
+    try {
+      r.engine.switchVoice(next.provider, 'nova', selected, failed);
+      await settle();
+      expect(next.asked).toEqual([1]);
+      expect(deadlines()).toHaveLength(1);
+      expect(audio.world.source!.queue[1]?.frames).toBe(2400);
+      if (paused) r.engine.pause();
+      const moved = segmentDocument(['Earlier.', ...THREE].map(text => ({ text })), 'en');
+      r.engine.load(moved, 1, { quiet: paused, carryFailure: at => at + 1 });
+      await settle();
+      if (!paused) r.engine.pause();
+      await vi.advanceTimersByTimeAsync(121_000);
+      expect(failed).not.toHaveBeenCalled();
+      expect(selected).not.toHaveBeenCalled();
+      r.engine.play('continue');
+      await settle();
+      expect(deadlines()).toHaveLength(1);
+      expect(next.asked).toEqual([1]);
+      await r.run(0.55);
+      expect(selected).toHaveBeenCalledOnce();
+      expect(r.engine.snapshot().utterance).toBe(2);
+    } finally { clock.mockRestore(); vi.useRealTimers(); }
+  });
+});
+
 describe('a Voice change requests only reachable speech (#953)', () => {
   it.each(['untimed source', 'untimed target', 'last word'] as const)('starts at the next sentence with %s', async scenario => {
     const r = reading(THREE, { replies: { 0: scenario === 'untimed source' ? 'pcm' : 'timed' } });
@@ -444,6 +515,27 @@ describe('a Voice change requests only reachable speech (#953)', () => {
     await r.run(1);
     expect(next.asked).toEqual([]);
     expect(r.notes).toEqual(['out of text']);
+  });
+
+  it('restores the word cut after two earlier reports before the queue refills (#292, #1072)', async () => {
+    const r = reading(THREE, { replies: { 0: 'timed' } });
+    await r.run(0.05);
+    const next = scripted(THREE, 'fish', { 0: 'timed' });
+    const selected = vi.fn(), failed = vi.fn();
+    r.engine.switchVoice(next.provider, 'nova', selected, failed);
+    await settle();
+    expect(next.asked).toEqual([0, 1]);
+    const moved = segmentDocument(['Earlier.', 'Before.', ...THREE].map(text => ({ text })), 'en');
+    r.engine.load(moved.slice(1), 1, { carryFailure: at => at + 1 });
+    r.engine.load(moved, 2, { carryFailure: at => at + 1 });
+    await r.run(0.05);
+    expect(r.cues).toEqual([0, 2]);
+    expect(selected).not.toHaveBeenCalled();
+    await r.run(0.25);
+    expect(selected).toHaveBeenCalledOnce();
+    expect(failed).not.toHaveBeenCalled();
+    expect(r.cues).toEqual([0, 2, 2]);
+    expect(next.asked.filter(at => at === 0 || at === 1)).toEqual([0, 1]);
   });
 
   it('still hands over inside the current sentence at a shared word boundary', async () => {
