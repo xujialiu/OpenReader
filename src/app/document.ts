@@ -145,6 +145,12 @@ export async function identifyFile(source: File): Promise<AddedDocument> {
     return { identity: { id, format, publicationId: null, publicationIdSource: 'none' }, title: named, filesId: id, sourceBytes };
   }
 
+  const ids = epubIds(source);
+  return { identity: { id: ids.id, format: 'epub', publicationId: null, publicationIdSource: 'none' },
+    filesId: ids.filesId, title: named };
+}
+
+function epubIds<T = never>(source: File, onInvalid?: () => T) {
   /**
    * **The file is read in ranges, and never whole.** ADR 0004's amendment: a
    * Document Id is a digest of the archive's own central directory, which for
@@ -163,21 +169,27 @@ export async function identifyFile(source: File): Promise<AddedDocument> {
    *   the very file it is open on.
    */
   const handle = source.open(FileMode.ReadOnly);
-  let ids;
+  // A refused or partial read cannot establish that an archive is damaged.
+  let readFailed = true;
   try {
-    ids = importIdsOf({
-      size: source.size,
+    const size = source.size;
+    readFailed = false;
+    return importIdsOf({
+      size,
       read(offset, length) {
+        readFailed = true;
         handle.offset = offset;
-        return handle.readBytesSync(length);
+        const bytes = handle.readBytesSync(length);
+        readFailed = bytes.length !== length;
+        return bytes;
       },
     });
+  } catch (error) {
+    if (readFailed || !onInvalid) throw error;
+    return onInvalid();
   } finally {
     handle.close();
   }
-
-  return { identity: { id: ids.id, format: 'epub', publicationId: null, publicationIdSource: 'none' },
-    filesId: ids.filesId, title: named };
 }
 
 /** Older shelves have no repack index. Read their ZIP directories on the first
@@ -209,11 +221,17 @@ export async function indexImportContents(entries: readonly DocumentIdentity[], 
 }
 
 /** Prefer the existing archive so its bytes still match the id shared with
- * other devices. Restore a missing copy under that same Library entry. */
-export function keepRepackedFile(existing: DocumentIdentity, source: File, options: KeepOptions): void {
+ * other devices. Repair a missing, truncated or misplaced archive (#923). */
+export function keepRepackedFile(existing: DocumentIdentity, filesId: DocumentId, source: File, options: KeepOptions): void {
   const kept = documentFile(existing.id, existing.format);
-  if (!kept.exists) keepDocument(existing.id, existing.format, source, options);
-  else if (options.move && source.uri !== kept.uri) removeImportCopy(source, options);
+  if (kept.exists || listedInParent(kept)) {
+    const stored = epubIds(kept, () => null);
+    if (stored?.filesId === filesId) {
+      if (options.move && source.uri !== kept.uri) removeImportCopy(source, options);
+      return;
+    }
+  }
+  keepDocument(existing.id, existing.format, source, options);
 }
 
 /** Only a genuinely missing reading copy may be regenerated for a live

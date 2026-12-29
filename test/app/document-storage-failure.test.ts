@@ -180,6 +180,47 @@ it.each([true, false])('reuses the saved entry across repacks after relaunch, st
   expect(readLibrary().entries).toHaveLength(2);
 });
 
+it.each(['truncated', 'missing', 'misplaced', 'replacement refused', 'read refused', 'short read'])(
+  'reimport of a recognized repack when the saved archive is %s (#923)', async fault => {
+    const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
+    disk.identify.mockImplementation(identifyFile);
+    const chapter = { name: 'EPUB/ch1.xhtml', data: utf8('Chapter one.') };
+    const original = Buffer.from(zip([chapter])).toString('latin1');
+    const repack = Buffer.from(zip([{ name: 'EPUB/', data: new Uint8Array() }, chapter])).toString('latin1');
+    disk.files.set(source, original);
+    const { identity } = await identifyFile(new File(source));
+    const kept = documentFile(identity.id, 'epub');
+    const row = { ...entry, id: identity.id };
+    disk.files.set('file:///documents/library.json', serializeLibrary([row]));
+    disk.files.set(source, repack);
+    const refused = fault === 'read refused' || fault === 'short read';
+    if (fault === 'misplaced') disk.files.set(kept.uri, Buffer.from(zip([{ ...chapter, data: utf8('A different book.') }])).toString('latin1'));
+    else if (fault !== 'missing') disk.files.set(kept.uri, refused ? original : original.slice(0, -30));
+    const app = await mount();
+    const open = vi.spyOn(File.prototype, 'open');
+    if (refused) {
+      const handle = kept.open();
+      handle.readBytesSync = () => {
+        if (fault === 'read refused') throw new Error('Read refused');
+        return new Uint8Array();
+      };
+      open.mockReturnValueOnce(new File(source).open()).mockReturnValueOnce(handle);
+    }
+    if (fault === 'replacement refused') disk.failure = 'replace';
+    try {
+      await act(async () => {
+        const adding = app.library.add(new File(source), { move: true });
+        if (refused || disk.failure) await expect(adding).rejects.toThrow(/refused|partial read/);
+        else expect(await adding).toEqual({ duplicate: true, entry: row });
+      });
+    } finally { open.mockRestore(); }
+    const expected = refused ? original : disk.failure ? original.slice(0, -30) : repack;
+    expect(disk.files.get(kept.uri)).toBe(expected);
+    expect(disk.files.has(source)).toBe(refused || !!disk.failure);
+    expect((await mount()).library.entries).toEqual([row]);
+    expectNoStaging();
+  });
+
 it.each([false, true])('keeps a misplaced EPUB separate from the recorded Document, repaired = %s (#917)', async repaired => {
   const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
   disk.identify.mockImplementation(identifyFile);
