@@ -1,4 +1,5 @@
 import ExpoModulesCore
+import Foundation
 import StoreKit
 import UIKit
 
@@ -12,6 +13,11 @@ import UIKit
 /// own, so one bad transaction never empties a read of the others.
 public final class OpenReaderStoreModule: Module {
   private var updates: Task<Void, Never>?
+  // Expo drops events sent before the shell subscribes. Serialize the handoff
+  // with the detached listener so a live update cannot pass a queued one (#1107).
+  private let deliveryLock = NSLock()
+  private var observing = false
+  private var pending: [[String: Any]] = []
 
   public func definition() -> ModuleDefinition {
     Name("OpenReaderStore")
@@ -22,6 +28,12 @@ public final class OpenReaderStoreModule: Module {
     // another device, a refund) is otherwise never finished or seen.
     OnCreate {
       self.listen()
+    }
+    OnStartObserving {
+      self.setObserving(true)
+    }
+    OnStopObserving {
+      self.setObserving(false)
     }
     OnDestroy {
       self.updates?.cancel()
@@ -126,9 +138,26 @@ public final class OpenReaderStoreModule: Module {
       for await result in StoreKit.Transaction.updates {
         guard case .verified(let transaction) = result else { continue }
         await transaction.finish()
-        self?.sendEvent("transaction", OpenReaderStoreModule.describe(transaction))
+        self?.deliver(OpenReaderStoreModule.describe(transaction))
       }
     }
+  }
+
+  private func setObserving(_ active: Bool) {
+    deliveryLock.lock()
+    defer { deliveryLock.unlock() }
+    observing = active
+    if active {
+      for message in pending { sendEvent("transaction", message) }
+      pending.removeAll()
+    }
+  }
+
+  private func deliver(_ message: [String: Any]) {
+    deliveryLock.lock()
+    defer { deliveryLock.unlock() }
+    if observing { sendEvent("transaction", message) }
+    else { pending.append(message) }
   }
 
   /// From iOS 18.2 StoreKit wants the scene the sheet belongs to.
