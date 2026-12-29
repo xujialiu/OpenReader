@@ -6,7 +6,7 @@ This design extends [Reading TXT and Markdown](0097-reading-txt-and-markdown.md)
 
 A web address or email address written directly in the text becomes a link. The reading copy also preserves tables, strikethrough and task lists from GitHub Flavored Markdown. Existing headings, lists, quotations, links and code keep their structure.
 
-On a narrow screen the reader can slide a wide table sideways while the surrounding paragraphs stay in place. A reader comparing measurements can keep the columns distinct and still select and highlight the values. Squeezing every column into the width of a phone would break long labels and numbers across many lines.
+Long labels wrap within their columns so the reader can compare a row name with its first value on a phone. A long title in the top left cell could otherwise fill the whole reading window with the first column. The reader can slide the table sideways to see the remaining columns while the surrounding paragraphs stay in place. Values remain selectable for highlighting.
 
 Reading and Download skip table cells. A listener can follow the argument without hearing a long sequence of numbers detached from their headings. Details found only in the cells require looking at the table. A title written in the first row stays with the table and is silent. The same title in a paragraph above the table is read aloud, as are paragraphs of notes below it.
 
@@ -41,6 +41,8 @@ Opening B saves A’s Reading Position and ends its Reading, as [opening another
 ## Recognising and sharing one article
 
 The article with its illustrations and the same text without them are two Documents. Adding the illustrated edition therefore keeps both it and the earlier place in the text-only edition. Each has its own reading history. Repacking or renaming the ZIP, or changing unrelated files in it, leaves the article’s identity alone.
+
+The Library shows **MD · Images** for a Markdown Document with local pictures and **MD** for one without them. Both editions can have long names that look identical when the last few words and the number added by **Keep Both** fall outside the row.
 
 In the Library and the Reader, **Share** offers **Markdown** for the original manuscript and **EPUB** for the reading copy. The EPUB follows **Include highlights and notes**. A Document with local pictures also offers **ZIP** for the original manuscript together with its pictures. Sharing one article this way leaves every other manuscript and unrelated file behind.
 

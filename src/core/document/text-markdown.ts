@@ -1,13 +1,14 @@
 import MarkdownIt, { type Token } from 'markdown-it';
 import { mathRules, mathText, writeMath } from './markdown-math';
+import { MARKDOWN_TABLE_CSS } from './markdown-table';
 import type { ReadingResource } from './reading-copy';
 import { xml, type TextSpine } from './text-spine';
 
 export const markdownHead = `<style>
 img { max-width: 100%; height: auto; }
-.or-table-scroll, .or-math-display { display: block; max-width: 100%; overflow-x: auto; margin: 1em 0; }
-.or-table-scroll table { width: max-content; max-width: none; border-collapse: collapse; }
-.or-table-scroll th, .or-table-scroll td { max-width: 28em; padding: .35em .6em; border: 1px solid currentColor; vertical-align: top; }
+.or-table-scroll, .or-math-display { display: block; margin: 1em 0; }
+.or-math-display { max-width: 100%; overflow-x: auto; }
+${MARKDOWN_TABLE_CSS}
 </style>`;
 
 // Recognize HTML and all link destinations so we can discard raw tags and

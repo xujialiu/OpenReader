@@ -23,7 +23,7 @@ const shell = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
 const playback = vi.hoisted(() => ({ report: null as null | ((playing: boolean, buffering: boolean) => void) }));
 const pdf = vi.hoisted(() => ({ extractCached: vi.fn(), readSdt: vi.fn() }));
 const disk = vi.hoisted(() => ({ files: new Map<string, string>(), folders: new Set<string>(), cover: vi.fn() }));
-const files = vi.hoisted(() => ({ forgetExtraction: vi.fn(), remove: vi.fn(), documentFile: vi.fn((id: string) => ({ exists: true, uri: 'file:///' + id })) }));
+const files = vi.hoisted(() => ({ forgetExtraction: vi.fn(), remove: vi.fn(), documentFile: vi.fn((id: string, format?: string) => ({ exists: format !== 'zip', uri: 'file:///' + id })) }));
 const sweeping = vi.hoisted(() => ({ enabled: false, refuse: false }));
 const insets = vi.hoisted(() => ({ top: 0, bottom: 0, left: 0, right: 0 }));
 const hosts = vi.hoisted(() => async (...names: string[]) => {
@@ -198,6 +198,31 @@ it.each(['epub', 'pdf', 'txt', 'md', 'mobi', 'azw', 'azw3'] as const)(
     } finally { await page.close(); }
   },
 );
+
+it('distinguishes illustrated Markdown even when Keep Both only changes the hidden title suffix (#903)', async () => {
+  const title = 'An article with a long title '.repeat(5).trim();
+  const stamp = { at: new Date(2026, 10, 24, 9, 5).getTime(), device: 'desktop' };
+  const position = readingPositionAt(createLocator('md', 'epubcfi(/6/2!/4/2)'), 'Read.', 0, 5, stamp);
+  entries[1] = { ...entries[1], title, format: 'md' };
+  entries[2] = { ...entries[2], title: title + ' 2', format: 'md' };
+  tree.documents = { ...tree.documents, [entries[2].id]: 'inner' };
+  const original = files.documentFile.getMockImplementation()!;
+  files.documentFile.mockImplementation((id, format) => ({ exists: format !== 'zip' || id === entries[1].id, uri: 'file:///' + id }));
+  const percentage = vi.spyOn(progress, 'useReadingPercentage').mockReturnValue(null);
+  const page = await open();
+  try {
+    const rows = () => page.nodes('DocumentRow').map(row => row.props.progress);
+    expect(rows()).toEqual(['Not started · MD · Images', 'Not started · MD']);
+    entries[1] = { ...entries[1], position };
+    percentage.mockReturnValue(38);
+    await page.update();
+    expect(rows()[0]).toBe('38% · 2026/11/24 09:05 · MD · Images');
+  } finally {
+    percentage.mockRestore();
+    files.documentFile.mockImplementation(original);
+    await page.close();
+  }
+});
 
 it('keeps the missing-file recovery message instead of showing reading details (#625)', async () => {
   files.documentFile.mockReturnValue({ exists: false, uri: '' });

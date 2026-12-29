@@ -36,6 +36,7 @@ it('keeps cells selectable in a silent scrollable table and leaves surrounding p
   const table = wrapper.getElementsByTagName('table')[0];
   expect(wrapper.getAttribute('class')).toBe('or-table-scroll');
   expect(read('part-1.xhtml')).toMatch(/\.or-table-scroll[^{]*\{[^}]*overflow-x: auto/);
+  expect(read('part-1.xhtml')).toContain('max-width: min(14em, 48cqi)');
   expect(table.getAttribute('data-or-silent')).toBe('true');
   expect(Array.from(table.getElementsByTagName('th')).map(cell => cell.textContent)).toEqual(['Left', 'Centre', 'Right']);
   const cells = Array.from(table.getElementsByTagName('td'));

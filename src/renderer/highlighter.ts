@@ -100,6 +100,7 @@
  * section document.
  */
 
+import { MARKDOWN_TABLE_CSS } from '../core/document/markdown-table';
 import { HIGHLIGHT_CFI_ASSERTION, HIGHLIGHT_PALETTE, NOTE_FOLD } from '../core/document/saved-highlight';
 import { isPixelSize, PLAIN_BODY_TEXT_SIZE } from './body-text';
 import { BROWSING_SOURCE } from './browsing';
@@ -2004,9 +2005,10 @@ ${PARAGRAPH_SPACING_SOURCE}
        the size. No highlight rule is in THEME any more (#118): the owner's
        colours are the same under either theme. */
     var wanted = CSS_TEXT + THEME + APPEARANCE;
-    if (markdownPage(doc)) wanted +=
+    // Also correct the table widths of previously imported Markdown copies.
+    if (markdownPage(doc)) wanted += ${JSON.stringify(MARKDOWN_TABLE_CSS)} +
       'span[data-or-link][role="link"] { cursor: pointer; text-decoration: underline; }' +
-      '.or-table-scroll { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }';
+      '.or-table-scroll { overscroll-behavior-x: contain; }';
     if (style.textContent !== wanted) {
       style.textContent = wanted;
       preserveBookLeading(doc, style.sheet);

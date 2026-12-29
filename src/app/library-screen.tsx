@@ -41,10 +41,9 @@ import { useLibrarySearch } from './use-library-search';
 import { useLibrarySelection } from './use-library-selection';
 import { useRowSweep } from './use-sweep';
 
-function documentSubtitle(entry: LibraryEntry, present: boolean, path: string | undefined, percentage: number | null) {
-  if (path !== undefined) return present ? path : `${path} · File not on this device`;
-  if (!present) return 'The file for this book is not on this device any more. The place it was left is kept; add the book again to read it.';
-  const format = entry.format.toUpperCase();
+function documentSubtitle(entry: LibraryEntry, format: string | undefined, path: string | undefined, percentage: number | null) {
+  if (path !== undefined) return format ? path : `${path} · File not on this device`;
+  if (!format) return 'The file for this book is not on this device any more. The place it was left is kept; add the book again to read it.';
   if (!entry.position) return `Not started · ${format}`;
   const at = entry.position.stamp.at;
   const saved = new Date(at);
@@ -257,13 +256,16 @@ export function LibraryScreen({ navigation, route }: ScreenProps<'Library' | 'Fo
     });
   }, [navigation, folder, title, picking, busy, library, problem, selecting, selectedCount, working, selectionLocked, rows.length]);
 
-  const present = useMemo(() => {
-    const found = new Set<string>();
+  const localFormats = useMemo(() => {
+    const found = new Map<string, string>();
     for (const entry of library.entries) {
       try {
         if (!documentFile(entry.id, entry.format).exists) continue;
         if (needsReadingCopy(entry.format) && !documentFile(entry.id, 'epub').exists) continue;
-        found.add(entry.id);
+        found.set(entry.id, entry.format.toUpperCase());
+        // Only illustrated manuscripts have a per-Document ZIP. An unavailable
+        // picture archive must not hide an otherwise readable manuscript.
+        if (entry.format === 'md' && documentFile(entry.id, 'zip').exists) found.set(entry.id, 'MD · Images');
       }
       catch { /* Unreadable stays visible with a failure rather than silently disappearing. */ }
     }
@@ -303,7 +305,7 @@ export function LibraryScreen({ navigation, route }: ScreenProps<'Library' | 'Fo
       renderItem={({ item }) => item.kind === 'folder'
         ? <FolderRow title={item.folder.name} summary={folderSummary(counts.get(item.folder.id)?.documents ?? 0, counts.get(item.folder.id)?.folders ?? 0)} disabled={selectionLocked} selected={selection.active ? selectedKeys.has(targetKey(rowTarget(item))) : undefined}
           onPress={sweep.guard(() => selection.active ? selection.toggle(rowTarget(item)) : navigation.push('Folder', { id: item.folder.id }))} onActions={() => setFolderActions(item.folder.id)} />
-        : <LibraryDocument entry={item.entry} focused={focused} present={present.has(item.entry.id)} disabled={selectionLocked}
+        : <LibraryDocument entry={item.entry} focused={focused} format={localFormats.get(item.entry.id)} disabled={selectionLocked}
           path={searching ? folderPath(tree, tree.documents[item.entry.id] ?? null) : undefined}
           selected={selection.active ? selectedKeys.has(targetKey(rowTarget(item))) : undefined}
           onPress={sweep.guard((event: GestureResponderEvent) => {
@@ -355,11 +357,12 @@ export function LibraryScreen({ navigation, route }: ScreenProps<'Library' | 'Fo
   </SafeAreaView>;
 }
 function rowTarget(row: Row): LibraryTarget { return { kind: row.kind, id: row.kind === 'folder' ? row.folder.id : row.entry.id }; }
-function LibraryDocument({ entry, focused, present, path, onPress, onActions, disabled, selected }: { entry: LibraryEntry; focused: boolean; present: boolean; path?: string; onPress(event: GestureResponderEvent): void; onActions(): void; disabled?: boolean; selected?: boolean }) {
+function LibraryDocument({ entry, focused, format, path, onPress, onActions, disabled, selected }: { entry: LibraryEntry; focused: boolean; format?: string; path?: string; onPress(event: GestureResponderEvent): void; onActions(): void; disabled?: boolean; selected?: boolean }) {
+  const present = format !== undefined;
   const cover = useDocumentCover(entry, present);
   // Back can reveal these rows before focus returns. Pause PDF work without hiding verified progress.
   const percentage = useReadingPercentage(entry.id, present && path === undefined ? entry.position : null, focused);
-  const progress = documentSubtitle(entry, present, path, percentage);
+  const progress = documentSubtitle(entry, format, path, percentage);
   return <DocumentRow title={entry.title} progress={progress} cover={cover} wholePage={entry.format === 'pdf'} onPress={onPress} onLongPress={onActions} onActions={onActions} disabled={disabled} selected={selected} />;
 }
 const READING_BUTTON_ROOM = READING_BUTTON_PLACE.bottom + 52 + 12;

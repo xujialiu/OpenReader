@@ -28,6 +28,7 @@ describe('sliding a wide Markdown table (#902)', () => {
   it.each(['touchend', 'touchcancel'])('keeps a fling inside the table through %s and releases the next gesture', async end => {
     const { page, section, doc, site, before, touch } = setup();
     expect(doc.head.textContent).toContain('overflow-x: auto');
+    expect(doc.head.textContent).toContain('max-width: min(14em, 48cqi)');
     expect(doc.head.textContent).toContain('user-select: text !important');
     page.send({ kind: 'doubleTap', on: true });
     touch('touchstart', 30, 10);
