@@ -275,7 +275,8 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       }
       // A verified live entitlement can authorize this run even if no app identity
       // is available. Nothing from such an unscoped read is persisted or inherited.
-      if (!nextSource && !owned.length && (awaitingSource.length || cached || record.unlocked || record.trialStartedAt !== null)) return unavailable();
+      if (!nextSource && !owned.length && (awaitingSource.length || pendingFacts.length || cached ||
+          record.unlocked || record.trialStartedAt !== null)) return unavailable();
       let next = reconcile(prior(nextSource));
       const verified = [...earlier, ...owned];
       // Each intervening transaction supersedes only its own product (#460, #535).

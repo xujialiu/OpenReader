@@ -7,6 +7,7 @@ const TRIAL = 'top.xujialiu.openreader.trial';
 const phone = vi.hoisted(() => ({
   files: new Map<string, string>(),
   directories: new Set<string>(),
+  refuseListing: false,
   refusedReads: 0,
   refusedWrites: 0,
   writes: 0,
@@ -44,6 +45,7 @@ vi.mock('expo-file-system', () => {
     get exists() { return phone.directories.has(this.path); }
     create() { phone.directories.add(this.path); }
     list() {
+      if (phone.refuseListing) throw new Error('directory temporarily unreadable');
       const prefix = this.path + '/';
       return [...phone.files.keys()].filter((path) => path.startsWith(prefix))
         .map((path) => ({ name: path.slice(prefix.length) }));
@@ -111,6 +113,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'], now: START });
   phone.files.clear();
   phone.directories.clear();
+  phone.refuseListing = false;
   phone.refusedReads = 0;
   phone.refusedWrites = 0;
   phone.writes = 0;
@@ -498,6 +501,40 @@ it.each(['purchase', 'refund'])('keeps a verified %s on disk when another source
   expect((await launch('production')).access()?.kind).toBe(change === 'purchase' ? 'unlocked' : 'ended');
   phone.revoked = [UNLOCK];
   expect((await launch('production')).access()?.kind).toBe('ended');
+});
+
+it.each(['internal', 'other'])('waits for a source after storage recovers with an expired Trial pending (%s, #973)', async account => {
+  phone.directories.add('Container/Library/Application Support');
+  phone.refuseListing = true;
+  phone.owned = [{ productId: TRIAL, purchaseDate: START - 40 * 86400000 }];
+  const app = await launch('production');
+  expect(app.access()?.kind).toBe('unavailable');
+
+  phone.refuseListing = false;
+  phone.owned = [];
+  phone.sourceKnown = false;
+  await app.restore();
+  expect(app.access()?.kind).toBe('unavailable');
+  phone.alerts = [];
+  expect(await app.askForSpeech()).toBe(false);
+  expect(phone.alerts).toEqual(['Purchases Unavailable']);
+  expect(phone.files.has(RECORD)).toBe(false);
+
+  phone.sourceKnown = true;
+  phone.account = account;
+  await app.restore();
+  expect(app.access()?.kind).toBe(account === 'internal' ? 'ended' : 'not-started');
+  expect((await launch('production')).access()?.kind).toBe('ended');
+});
+
+it('still offers a first Trial when storage recovers without pending ownership (#973)', async () => {
+  phone.directories.add('Container/Library/Application Support');
+  phone.refuseListing = true;
+  const app = await launch('production');
+  phone.refuseListing = false;
+  phone.sourceKnown = false;
+  await app.askForSpeech();
+  expect(phone.alerts).toEqual(['Read Aloud Free for 30 Days']);
 });
 
 it('limits a purchase seen during a read outage to its source and honors a newer refund (#548)', async () => {
