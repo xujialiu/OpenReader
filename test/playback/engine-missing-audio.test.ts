@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { segmentDocument } from '../../src/app/segment';
 import type { SynthesisResult } from '../../src/core/providers/types';
 import type { ClipProvider } from '../../src/playback/clips';
+import { SupersededClip } from '../../src/playback/synthesis-demand';
 import { createPlaybackEngine, type PlaybackEngine } from '../../src/playback/engine';
 
 const engines: PlaybackEngine[] = [];
@@ -463,6 +464,51 @@ it.each(['Consent', 'reply'])('refills a Voice change after the Reading outruns 
     r.old.release(3);
     await settle();
   }
+});
+
+it.each([
+  ['Consent', false], ['Consent', true], ['dispatch', false], ['dispatch', true],
+] as const)('holds the previous Voice after a queued switch, waiting for %s, cancel=%s (#962)', async (wait, cancel) => {
+  const lines = THREE.slice(0, 2);
+  const text = segmentDocument(lines.map(text => ({ text, role: 'paragraph' as const })), 'en');
+  const old = scripted(lines, 'compatible');
+  const next = scripted(lines, 'fish');
+  const gate = Promise.withResolvers<void>();
+  const send = old.provider.synthesize;
+  if (wait === 'Consent') old.provider.ensureConsent = async sentence => {
+    if (sentence === lines[1]) await gate.promise;
+  };
+  else old.provider.synthesize = async (sentence, options) => {
+    if (sentence === lines[1]) await gate.promise;
+    if (!options.wanted?.()) throw new SupersededClip();
+    return send(sentence, options);
+  };
+  const selected = vi.fn(), onError = vi.fn();
+  const engine = createPlaybackEngine({
+    provider: old.provider, voice: 'alloy', clock: { onClip() {}, onPosition() {} }, onError,
+  });
+  engines.push(engine);
+  engine.load(text);
+  engine.play();
+  await settle();
+  expect(old.asked).toEqual([0]);
+  engine.switchVoice(next.provider, 'nova', selected, onError);
+  await settle();
+  expect(next.asked).toEqual([1]);
+  expect(engine.snapshot().queued).toBe(2);
+  gate.resolve();
+  await settle();
+  expect(old.asked).toEqual([0]);
+  expect(selected).not.toHaveBeenCalled();
+  if (cancel) engine.cancelVoiceSwitch();
+  await settle();
+  const source = audio.world.source!;
+  source.onBufferEnded?.({ bufferId: source.queue.shift()!.id, isLastBufferInQueue: false });
+  await settle();
+  expect(engine.snapshot()).toMatchObject({ playing: true, utterance: 1, queued: 1 });
+  expect(old.asked).toEqual(cancel ? [0, 1] : [0]);
+  expect(selected).toHaveBeenCalledTimes(cancel ? 0 : 1);
+  expect(onError).not.toHaveBeenCalled();
 });
 
 /**

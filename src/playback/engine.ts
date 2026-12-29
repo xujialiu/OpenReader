@@ -484,7 +484,9 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
     if (!utterance) return;
     const mine = generation;
     inFlight.add(index);
-    const wanted = () => !disposed && !requestsPaused && mine === generation && index < queueLimit();
+    // A queued replacement holds old read-ahead, including requests that
+    // started looking up audio before the switch and have yet to be sent.
+    const wanted = () => !disposed && !requestsPaused && !pending?.armed && mine === generation && index < queueLimit();
     fetcher.fetch(index, utterance.text, utterance.speakable, undefined, wanted).then(
       (clip) => {
         // A Clip for a document that is no longer open, one a seek has left
