@@ -390,11 +390,11 @@ enum ReaderPdfSource {
       return string
     }()
     var omitted = IndexSet()
-    var result = lines(on: page, crop: crop, text: text, range: range) { group in
+    var result = lines(on: page, crop: crop, text: text, range: range, omit: { group in
       guard !origins.isEmpty, let styled, clipped(group, by: origins, crop: crop, styled: styled) else { return false }
       for line in group { omitted.insert(integersIn: line.start..<line.end) }
       return true
-    }
+    })
     // An empty list normally means that PDFKit could not supply bounds.
     // Only disable source-order recovery if every word was accounted for.
     if result.isEmpty {
@@ -690,7 +690,7 @@ enum ReaderPdfSource {
   private static let words = try! NSRegularExpression(pattern: #"\S+"#)
 
   private static func lines(on page: PDFPage, crop: Crop, text: String, range: NSRange,
-                            omit: ((ArraySlice<Line>) -> Bool)? = nil) -> [Line] {
+                            recovered: ((Line) -> Void)? = nil, omit: ((ArraySlice<Line>) -> Bool)? = nil) -> [Line] {
     guard range.length > 0, let selection = page.selection(for: range) else { return [] }
     var result: [Line] = []
     for line in selection.selectionsByLine() {
@@ -720,7 +720,9 @@ enum ReaderPdfSource {
         if !bounds.isNull {
           let span = NSRange(location: start, length: end - start)
           let rect = horizontalBounds(bounds, range: span, on: page, crop: crop, text: text)
-          result.append(Line(start, end, rect))
+          let measured = Line(start, end, rect)
+          if rect != bounds { recovered?(measured) }
+          result.append(measured)
         }
         if result.count > startIndex, omit?(result[startIndex...]) == true {
           result.removeSubrange(startIndex...)
@@ -768,6 +770,15 @@ enum ReaderPdfSource {
     }
   }
 
+  // An oversized suffix can occur again as a second native line in the
+  // same selection. Resolve a wholly corrected range before asking PDFKit
+  // to split it, even for a single character too short to recover alone.
+  static func correctedRect(_ span: NSRange, in lines: [SplitLine], pageSpace: Bool = false) -> CGRect? {
+    guard let line = lines.first(where: { NSIntersectionRange(span, $0.range) == span }),
+          let rect = line.rect(span) else { return nil }
+    return pageSpace ? rect.applying(line.transform.inverted()) : rect
+  }
+
   private static var splitKey: UInt8 = 0
   static func splitLines(on page: PDFPage) -> [SplitLine] {
     if let saved = objc_getAssociatedObject(page, &splitKey) as? [SplitLine] { return saved }
@@ -780,9 +791,26 @@ enum ReaderPdfSource {
             let box = $0.bounds(for: page).applying(crop.transform)
             return box.width > crop.size.width || box.height > crop.size.height * 0.08
           }),
-          let text = page.string, let styled = page.attributedString, styled.string.utf16.elementsEqual(text.utf16)
+          let text = page.string, text.utf16.count == range.length
     else { return [] }
-    let all = lines(on: page, crop: crop, text: text, range: range)
+    let all = lines(on: page, crop: crop, text: text, range: range, recovered: { line in
+      // The vertical bounds are damaged but the horizontal advances
+      // survived (#635). Stop at the printed edge before any null padding.
+      let span = NSRange(location: line.start, length: line.end - line.start)
+      let raw = text as NSString
+      let last = raw.rangeOfCharacter(from: CharacterSet.controlCharacters.inverted, options: .backwards, range: span)
+      guard last.location != NSNotFound else { return }
+      var edges = [line.x]
+      for index in (line.start + 1)..<NSMaxRange(last) {
+        let glyph = raw.rangeOfComposedCharacterSequence(at: index)
+        guard let box = page.selection(for: glyph)?.bounds(for: page).applying(crop.transform),
+              !box.isEmpty, box.minX >= edges.last!, box.minX < line.bounds.maxX else { return }
+        edges.append(box.minX)
+      }
+      edges += Array(repeating: line.bounds.maxX, count: span.length + 1 - edges.count)
+      result.append(SplitLine(range: span, bounds: line.bounds, edges: edges, transform: crop.transform))
+    })
+    guard let styled = page.attributedString, styled.string.utf16.elementsEqual(text.utf16) else { return result }
     for raw in all where raw.width > crop.size.width || raw.height > crop.size.height * 0.08 {
       guard let pair = separateTab(raw, among: all, on: page, crop: crop, styled: styled) ??
         separateTitle(raw, on: page, crop: crop, styled: styled) else { continue }
@@ -922,6 +950,10 @@ enum ReaderPdfSource {
       guard let indices = Range(range, in: text) else { throw Failure.mark }
       excerpt += text[indices]
       let split = splitLines(on: page)
+      if let rect = correctedRect(range, in: split), !rect.isEmpty {
+        byPage[span.page, default: []].append(Line(span.start, span.end, rect))
+        continue
+      }
       // A corrected ligature at either edge would otherwise be trimmed
       // from the quad as whitespace. Validate against the raw slice above.
       let slice = text[indices]

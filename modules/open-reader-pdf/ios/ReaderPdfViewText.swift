@@ -82,6 +82,9 @@ struct ReaderPdfRange: Decodable, Equatable {
     guard let selection = selection(in: document), let source = document.page(at: page) else { return [] }
     let span = NSRange(location: start, length: end - start)
     let split = ReaderPdfSource.splitLines(on: source)
+    if let rect = ReaderPdfSource.correctedRect(span, in: split, pageSpace: true) {
+      return rect.isEmpty ? [] : [rect]
+    }
     return selection.selectionsByLine().flatMap { native -> [CGRect] in
       if !split.isEmpty, native.numberOfTextRanges(on: source) == 1 {
         let part = NSIntersectionRange(native.range(at: 0, on: source), span)
@@ -282,12 +285,14 @@ struct ReaderPdfOrder {
     if let rect = page.selection(for: glyph)?.bounds(for: page), !rect.isEmpty {
       while glyph.location > lines[line].start {
         let prior = text.rangeOfComposedCharacterSequence(at: glyph.location - 1)
-        guard page.selection(for: prior)?.bounds(for: page) == rect else { break }
+        guard text.rangeOfCharacter(from: .controlCharacters, options: [], range: prior).location == NSNotFound,
+              page.selection(for: prior)?.bounds(for: page) == rect else { break }
         glyph = NSUnionRange(prior, glyph)
       }
       while NSMaxRange(glyph) < min(lines[line].end, text.length) {
         let next = text.rangeOfComposedCharacterSequence(at: NSMaxRange(glyph))
-        guard page.selection(for: next)?.bounds(for: page) == rect else { break }
+        guard text.rangeOfCharacter(from: .controlCharacters, options: [], range: next).location == NSNotFound,
+              page.selection(for: next)?.bounds(for: page) == rect else { break }
         glyph = NSUnionRange(glyph, next)
       }
     }
