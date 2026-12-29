@@ -316,3 +316,40 @@ it.each(['images/', '../notes.xhtml', 'parts/..', '../', 'other.xhtml', '#here']
     expect(new URL(ref.getAttribute('href')!, effective).href).toBe(chapterURL.href + '#openreader-note-1');
     expect(new URL(back.getAttribute('href')!, effective).href).toBe(chapterURL.href + '#openreader-ref-1');
   });
+
+it.each([
+  ['<textarea>Answer</textarea>', 'textarea'],
+  ['<select>\n<option>Answer</option>\n</select>', 'option'],
+])('keeps a crossing mark out of %s in the shared EPUB (#1048)', async (control, tag) => {
+  const body = '<p>A</p>' + control + '<p>B</p>';
+  const rangeText = 'A' + control.replace(/<[^>]+>/g, '') + 'B';
+  const selection = { text: 'A B', rangeText, cfi: 'epubcfi(/6/2[c]!/4,/2/1:0,/6/1:1)', note: writing };
+  const doc = await sharedChapter(body, selection);
+  expect(Array.from(doc.getElementsByTagName('span'), span => span.textContent)).toEqual(['A', 'B']);
+  expect(doc.getElementsByTagName(tag)[0].firstChild?.nodeValue).toBe('Answer');
+  expect(doc.getElementById('openreader-ref-1')?.previousSibling?.textContent).toBe('B');
+  await expect(sharedChapter(body, { ...selection, rangeText: 'AB' })).rejects.toThrow(/located/);
+});
+
+it('leaves whitespace between a typed Contents heading and its list in place (#1048)', async () => {
+  const body = '<nav xmlns:epub="http://www.idpf.org/2007/ops" epub:type="toc"><h1>A</h1>\n' +
+    '<ol><li><a href="c.xhtml">B</a></li></ol></nav>';
+  const doc = await sharedChapter(body, {
+    cfi: 'epubcfi(/6/2[c]!/4/2,/2/1:0,/4/2/2/1:1)', text: 'A\nB', note: writing,
+  });
+  const contents = doc.getElementsByTagName('nav')[0];
+  expect(Array.from(contents.childNodes, node => node.nodeName)).toEqual(['h1', '#text', 'ol']);
+  expect(contents.textContent).toBe('A\nB');
+  expect(Array.from(contents.getElementsByTagName('span'), span => span.textContent)).toEqual(['A', 'B']);
+  expect(contents.nextSibling?.textContent).toBe('1');
+  expect(doc.getElementById('openreader-ref-1')?.textContent).toBe('B');
+});
+
+it('leaves whitespace between EPUB 2 body paragraphs outside the mark (#1048)', async () => {
+  const doc = await sharedChapter('<p>A</p>\n<p>B</p>', {
+    text: 'A\nB', cfi: 'epubcfi(/6/2[c]!/4,/2/1:0,/4/1:1)',
+  }, '2.0');
+  const body = doc.getElementsByTagName('body')[0];
+  expect(Array.from(body.childNodes, node => node.nodeName)).toEqual(['p', '#text', 'p']);
+  expect(Array.from(body.getElementsByTagName('span'), span => span.textContent)).toEqual(['A', 'B']);
+});

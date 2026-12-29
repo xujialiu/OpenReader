@@ -86,7 +86,10 @@ const noteContainers = new Set(['body', 'section', 'article', 'main', 'aside', '
 
 // Indentation between items, rows and cells participates in a DOM Range.
 // Wrapping it would add an illegal element alongside the structural children.
-const structuralContainers = new Set(['ol', 'ul', 'dl', 'menu', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'colgroup']);
+const structuralContainers = new Set([
+  'ol', 'ul', 'dl', 'menu', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'colgroup', 'select', 'optgroup',
+]);
+const textOnly = new Set(['script', 'style', 'textarea', 'option']);
 
 /** A typed EPUB navigation list permits only one link per entry (#525). */
 function navigationList(node: Node): Element | undefined {
@@ -196,9 +199,11 @@ export function annotateChapter(source: string, marks: SavedHighlight[], fragmen
       // span inside a label, formula or stylesheet can break the graphic.
       const parent = node.parentElement;
       if (!parent || parent.namespaceURI !== body.namespaceURI) continue;
-      // Scripts and styles also contribute to Range text but accept no markup.
-      if (parent.localName === 'script' || parent.localName === 'style') continue;
-      if (structuralContainers.has(parent.localName ?? '') ||
+      // Preserve controls and structural separators in the verified Range (#1048).
+      const name = parent.localName ?? '';
+      if (textOnly.has(name) || structuralContainers.has(name) ||
+          (name === 'nav' && parent.hasAttributeNS(EPUB, 'type')) ||
+          (!epub3 && parent === body && !node.data.trim()) ||
           (parent.localName === 'div' && parent.parentElement?.localName === 'dl')) continue;
       // A span beside a Contents link would itself become the entry's label.
       if (parent.localName === 'li' && navigationList(node)) continue;
