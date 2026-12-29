@@ -27,7 +27,6 @@ A category it has never seen is printed, so a new kind of line shows up without 
 """
 import argparse
 import datetime as dt
-import glob
 import os
 import re
 import sys
@@ -41,7 +40,9 @@ AROUND = re.compile(r'^\s*(\d{4}-\d\d-\d\d \d\d:\d\d(?::\d\d(?:\.\d{1,3})?)?)')
 
 def files_of(path):
     if os.path.isdir(path):
-        return sorted(glob.glob(os.path.join(path, 'debug-log-*.txt')), key=os.path.basename)
+        with os.scandir(path) as entries:
+            return sorted(entry.path for entry in entries
+                          if re.fullmatch(r'debug-log-[0-9]{6}\.txt', entry.name) and entry.is_file())
     return [path]
 
 

@@ -21,7 +21,6 @@ notes, not Debug Notes, and are not listed.
 
 Exit status: 0 with at least one note, 1 with none or no log.
 """
-import glob
 import os
 import re
 import sys
@@ -32,7 +31,9 @@ LINE = re.compile(r'^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} [+-]\d\d:\d\d \[debug
 
 def files_of(path):
     if os.path.isdir(path):
-        return sorted(glob.glob(os.path.join(path, 'debug-log-*.txt')), key=os.path.basename)
+        with os.scandir(path) as entries:
+            return sorted(entry.path for entry in entries
+                          if re.fullmatch(r'debug-log-[0-9]{6}\.txt', entry.name) and entry.is_file())
     return [path] if os.path.exists(path) else []
 
 

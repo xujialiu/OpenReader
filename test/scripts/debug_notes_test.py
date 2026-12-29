@@ -149,6 +149,30 @@ class DebugNoteScripts(unittest.TestCase):
         ])
         self.assertIn('2 Debug Notes', result.stderr)
 
+    def test_reads_only_numbered_files_under_the_literal_directory(self):
+        selected = self.log.with_name('run[1]')
+        self.log.rename(selected)
+        sibling = selected.with_name('run1')
+        sibling.mkdir()
+        other = NEWER.replace('the highlight fell behind', 'other event')
+        (sibling / 'debug-log-000012.txt').write_text(other)
+        for script in (NOTES, TIMELINE):
+            with self.subTest(script=script):
+                result = run(script, selected)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('the highlight fell behind', result.stdout)
+                self.assertNotIn('other event', result.stdout)
+
+    def test_an_export_is_read_only_when_named_directly(self):
+        export = self.log / 'debug-log-summary.txt'
+        export.write_text(NEWER.replace('the highlight fell behind', 'exported event'))
+        for script in (NOTES, TIMELINE):
+            with self.subTest(script=script):
+                result = run(script, self.log)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn('exported event', result.stdout)
+                self.assertIn('exported event', run(script, export).stdout)
+
     def test_says_so_when_there_is_none(self):
         (self.log / 'debug-log-000012.txt').unlink()
         result = run(NOTES, self.log)
