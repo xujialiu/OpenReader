@@ -191,6 +191,16 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
     if (reported.includes(TRIAL_PRODUCT)) facts.trialStartedAt = live.trialStartedAt;
   }
 
+  // A verified refund can retire a known transaction even when its source
+  // isn't current. It cannot select that source or revoke a repurchase (#1120).
+  function rememberExactRefund(refund: StoreTransaction): boolean {
+    if (!refund.source || !refund.revoked) return false;
+    const current = knownPurchase(refund);
+    if (!current?.transactionId || !revokedBy(current, [refund], refund.source)) return false;
+    rememberForRecovery(refund.source, EMPTY_RECORD, [], [refund.productId]);
+    return true;
+  }
+
   function prior(nextSource: PurchaseSource | null): PurchaseRecord {
     if (sameSource(source, nextSource)) return record;
     const kept = nextSource ? deps.record.load(nextSource) : null;
@@ -263,10 +273,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       if (!nextSource && refunds.length) {
         let matched = false;
         for (const refund of refunds) {
-          if (!refund.source) continue;
-          const current = knownPurchase(refund);
-          if (!current?.transactionId || !revokedBy(current, [refund], refund.source)) continue;
-          rememberForRecovery(refund.source, EMPTY_RECORD, [], [refund.productId]);
+          if (!rememberExactRefund(refund)) continue;
           if (sameSource(source, refund.source)) updatesDuringRead?.delete(refund.productId);
           matched = true;
         }
@@ -308,6 +315,9 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       if (cached === undefined) {
         try {
           cached = deps.record.load();
+          // The file may recover on a live-only check. Save only established
+          // facts, before an app restart can bring back a refunded product.
+          if (!nextSource && cached && pendingFacts.length) keepBackup(recover(cached.source, cached.record), cached.source);
         } catch (problem) {
           // A verified live entitlement can still authorize this session. The
           // full source record must be readable before any backup is replaced.
@@ -566,6 +576,11 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
         }
         if (verificationFailure !== 'unknown' && selected) bought(transaction);
         else {
+          if (rememberExactRefund(transaction) && cached) {
+            const remaining = recover(cached.source, cached.record);
+            if (sameSource(source, cached.source)) record = remaining;
+            keepBackup(remaining, cached.source);
+          }
           // The event alone must never select a source, including at launch.
           if (incoming) {
             const index = awaitingSource.findIndex(item => item.productId === transaction.productId && sameSource(item.source, incoming));
