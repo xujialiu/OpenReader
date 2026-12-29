@@ -689,14 +689,20 @@ export function HeaderButton({ label, icon, title, onPress, disabled }: {
 export function DocumentRow({ title, progress, cover, wholePage, onPress, onLongPress, onActions, disabled, selected }: {
   title: string; progress: string; cover?: string | null; wholePage?: boolean; onPress(event: GestureResponderEvent): void; onLongPress?(): void; onActions(): void; disabled?: boolean; selected?: boolean;
 }) {
-  const [failed, setFailed] = useState<string | null>(null);
-  const image = cover && failed !== cover ? cover : null;
   return <LibraryRow title={title} summary={progress} label={progress ? `${title}, ${progress}` : title} actionsLabel={`Actions for ${title}`}
     onPress={onPress} onLongPress={onLongPress} onActions={onActions} disabled={disabled} selected={selected}
-    illustration={<View style={[styles.cover, !(wholePage && image) && styles.roundedCover]}>
-      {image ? <Image source={{ uri: image }} style={styles.coverImage}
-        resizeMode="contain" onError={() => setFailed(image)} /> : <Icon name="book" color={INK.quiet} size={28} />}
-    </View>} />;
+    illustration={<DocumentCover key={cover ?? ''} uri={cover} wholePage={wholePage} />} />;
+}
+
+// A fresh lookup can restore the same URI. Keep any load error with the
+// mounted picture so it retires when the source changes or goes away (#992).
+function DocumentCover({ uri, wholePage }: { uri?: string | null; wholePage?: boolean }) {
+  const [failed, setFailed] = useState(false);
+  const image = uri && !failed;
+  return <View style={[styles.cover, !(wholePage && image) && styles.roundedCover]}>
+    {image ? <Image source={{ uri }} style={styles.coverImage}
+      resizeMode="contain" onError={() => setFailed(true)} /> : <Icon name="book" color={INK.quiet} size={28} />}
+  </View>;
 }
 
 export function FolderRow({ title, summary, onPress, onActions, disabled, selected }: {
