@@ -152,7 +152,9 @@ const CHAPTER_THREE = blocks(2, ['Chapter three, at last.', 'The sentence the de
 /** The desktop's place: the second Block of section 3, first sentence, in the file's assertion-free spelling. */
 const desktopPlace: ReadingPlace = readingPlaceAt(createLocator('epub', 'epubcfi(/6/6!/4/4)'), CHAPTER_THREE[1].text, 0, 'The sentence the desktop stopped on.'.length);
 
-function mount(options: { settings?: AppSettings; resume?: ReadingPlace | null; spine?: number } = {}) {
+function mount(options: {
+  settings?: AppSettings; resume?: ReadingPlace | null; spine?: number; onPointed?(place: ReadingPlace): void;
+} = {}) {
   const { resume = null, spine = SPINE } = options;
   let settings = options.settings ?? DEFAULT_SETTINGS;
   bridge.goTo.mockClear();
@@ -165,7 +167,7 @@ function mount(options: { settings?: AppSettings; resume?: ReadingPlace | null; 
   engines.built.length = 0;
   let reading: Reading | undefined;
   function Probe() {
-    reading = useReading(settings, { hasKey: false, writtenAt: 0 }, resume, DOCUMENT);
+    reading = useReading(settings, { hasKey: false, writtenAt: 0 }, resume, DOCUMENT, undefined, undefined, undefined, options.onPointed);
     return null;
   }
   let tree: ReactTestRenderer;
@@ -194,6 +196,61 @@ function mount(options: { settings?: AppSettings; resume?: ReadingPlace | null; 
     get reading() { return reading!; },
   };
 }
+
+describe('a paused Skip waiting for text when Settings recover (#1124)', () => {
+  const off = { ...DEFAULT_SETTINGS, savePositionWhilePaused: false };
+  const on = { ...DEFAULT_SETTINGS, savePositionWhilePaused: true };
+
+  it.each([
+    ['next-sentence', 1], ['previous-sentence', 1],
+    ['next-paragraph', 2], ['previous-paragraph', 2],
+  ] as const)(
+    'moves without saving an earlier %s, then saves a new press', async (target, last) => {
+      const forward = target.startsWith('next');
+      const first = blocks(0, ['One.', 'Two.']);
+      const final = blocks(last, ['Three.', 'Four.']);
+      const here = forward ? first : final;
+      const onPointed = vi.fn();
+      const m = mount({ settings: off, spine: last + 1, onPointed });
+      await m.up();
+      try {
+        await m.report(here, forward ? 0 : last);
+        await m.press(r => r.seekTo(forward ? 1 : 0));
+        await m.press(r => r.skip(target));
+        await m.settings(on);
+        if (last === 2) await m.report(here, 1); // Empty section needs another preparation.
+        await m.report([...first, ...final], forward ? last : 0);
+        expect(m.reading.status).toMatchObject({ utterance: forward ? 2 : 1, playing: false });
+        expect(m.reading.readingPosition()).toBeNull();
+        expect(onPointed).not.toHaveBeenCalled();
+
+        await m.press(r => r.skip(target));
+        expect(m.reading.readingPosition()?.anchor.exact).toBe(forward ? 'Four.' : 'One.');
+        expect(onPointed).toHaveBeenCalledExactlyOnceWith(m.reading.readingPosition());
+      } finally { await m.down(); }
+    },
+  );
+
+  it.each([
+    { action: 'enabling and pressing again', enabled: true },
+    { action: 'disabling before the section arrives', enabled: false },
+  ])('respects $action while waiting for the same section', async ({ enabled }) => {
+    const here = blocks(0, ['One.']);
+    const onPointed = vi.fn();
+    const m = mount({ settings: enabled ? off : on, spine: 2, onPointed });
+    await m.up();
+    try {
+      await m.report(here, 0);
+      await m.press(r => r.skip('next-sentence'));
+      await m.settings(enabled ? on : off);
+      if (enabled) await m.press(r => r.skip('next-sentence'));
+      await m.report([...here, ...blocks(1, ['Two.'])], 1);
+      expect(m.reading.status.utterance).toBe(1);
+      expect(m.reading.readingPosition()?.anchor.exact).toBe(enabled ? 'Two.' : undefined);
+      expect(onPointed).toHaveBeenCalledTimes(enabled ? 1 : 0);
+    } finally { await m.down(); }
+  });
+});
 
 it('editing inactive Bracket pairs keeps the Reading playing (#287)', async () => {
   const settings: AppSettings = { ...DEFAULT_SETTINGS, provider: 'local', voice: 'af_bella', enabledProviders: ['local'], stripBrackets: false };
