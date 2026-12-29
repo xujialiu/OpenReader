@@ -372,6 +372,31 @@ describe('alignWords on a server that rewrites the text before speaking it (issu
     expect(slices(text, result.timestamps)).toEqual(['co\u00adoperate', '３．１４']);
   });
 
+  it('keeps both times inside a decimal before a repeated number (#984)', () => {
+    const text = '3.14 > 3';
+    expect(alignWordsToText(spoken(['3', '14', '3']), text)).toEqual([
+      { start: 0, end: 0.1, charStart: 0, charEnd: 1 },
+      { start: 0.1, end: 0.2, charStart: 2, charEnd: 4 },
+      { start: 0.2, end: 0.3, charStart: 7, charEnd: 8 },
+    ]);
+  });
+
+  it('respects whole and split numbers in the same reply, with original offsets (#984)', () => {
+    const text = '3.14, 3.14, 𝟙,𝟘𝟘𝟘.𝟝';
+    const words = spoken(['3.14', '3', '.', '14', '1', '000', '5']);
+    const result = alignWords(words, text);
+    expect(result).toMatchObject({ paired: 6, dropped: 0, bridged: 0 });
+    expect(slices(text, result.timestamps)).toEqual(['3.14', '3', '14', '𝟙', '𝟘𝟘𝟘', '𝟝']);
+    expect(result.timestamps[1]).toMatchObject({ start: 0.1, end: 0.3 });
+  });
+
+  it('keeps partial matches out of numbers and preserves Text Anchor keys (#984)', () => {
+    for (const words of [['3'], ['14'], ['3', 'and', '14'], ['3', '15']]) {
+      expect(alignWordsToText(spoken(words), '3.14')).toEqual([]);
+    }
+    expect(tokenize('3.14 1,000').map(t => t.key)).toEqual(['3.14', '1,000']);
+  });
+
   it('keeps a number with a thousands separator or a decimal point as one word', () => {
     const text = 'about 1,000 eyes and 0.99 more';
     const out = alignWordsToText(spoken(['about', 'one', 'thousand', 'eyes', 'and', 'zero', 'point', 'nine', 'nine', 'more']), text);

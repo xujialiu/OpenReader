@@ -298,6 +298,37 @@ function alignWithControls(words: TimedWord[], sourceText: string): AlignReport 
   return joined.paired > original.paired ? joined : original;
 }
 
+// A Provider can time 3 and 14 separately in 3.14. Require the full
+// sequence of numbers to agree, so the first 3 cannot take a later 3's
+// timing. A symbol between numbers may have no timing of its own (#984).
+const NUMBER = /^\p{Nd}+(?:[.,]\p{Nd}+)*$/u;
+function splitTimedNumbers(source: Token[], text: string, server: { key: string | null }[]): Token[] {
+  if (!source.some(t => /[.,]/.test(t.key) && NUMBER.test(t.key))) return source;
+  const split: Token[] = [];
+  let next = 0;
+  for (const token of source) {
+    if (!NUMBER.test(token.key)) {
+      split.push(token);
+      continue;
+    }
+    while (next < server.length && !NUMBER.test(server[next].key ?? '')) next++;
+    if (server[next]?.key === token.key) {
+      split.push(token);
+      next++;
+      continue;
+    }
+    const whole = text.slice(token.start, token.end);
+    if (!NUMBER.test(whole)) return source;
+    for (const part of whole.matchAll(/\p{Nd}+/gu)) {
+      const key = keyOf(part[0]);
+      if (server[next++]?.key !== key) return source;
+      const start = token.start + part.index;
+      split.push({ key, start, end: start + part[0].length });
+    }
+  }
+  return server.slice(next).some(t => NUMBER.test(t.key ?? '')) ? source : split;
+}
+
 // A Provider can time "do" and "n't" separately. Only change token boundaries
 // if every word then pairs in order. A partial match inside a longer word
 // must never move the highlight past a later occurrence of the same word.
@@ -352,7 +383,9 @@ function alignTokens(words: TimedWord[], sourceText: string, joinAcrossControls:
     for (const key of keys) items.push({ word: w, key, start: word.start, end: word.end });
   });
   const tokenItems = items.filter((item) => item.key !== null);
-  const source = splitContractions(tokensOf(speechCharacters(sourceText), joinAcrossControls), sourceText, words, tokenItems);
+  const tokens = tokensOf(speechCharacters(sourceText), joinAcrossControls);
+  const numbers = splitTimedNumbers(tokens, sourceText, tokenItems);
+  const source = splitContractions(numbers, sourceText, words, tokenItems);
   // Lowercasing alone leaves ς/σ and ß/ss distinct. Fold the comparison
   // keys only, since an expansion must never move the original UTF-16 spans.
   const pairs = pairTokens(
