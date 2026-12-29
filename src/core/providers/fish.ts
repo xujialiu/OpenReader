@@ -733,7 +733,7 @@ function fishClient(cfg: FishConfig, deps: FishDeps, anonymous: boolean): TTSPro
     if (!response.ok) throw refusal(response, await responseErrorText(response, what, signal), what);
     const model = await readJSON<FishModel | null>(response, what, signal);
     if (!model || typeof model !== 'object' || Array.isArray(model)) throw new SynthesisError('unknown', `${what}: the reply was not a voice`);
-    if (anonymous && str(model._id).toLowerCase() !== id) throw new SynthesisError('unknown', 'Fish Audio returned a different Voice.');
+    if (str(model._id).toLowerCase() !== id) throw new SynthesisError('unknown', 'Fish Audio returned a different Voice.');
     return fishVoice(model) ?? { id: `${MULTILINGUAL}/${id}`, label: id, locale: MULTILINGUAL };
   }
 

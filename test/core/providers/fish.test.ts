@@ -760,6 +760,15 @@ describe('listVoices', () => {
     await expect(p.listVoices()).resolves.toContainEqual({ id: `en/${ID_A}`, label: 'Available', locale: 'en' });
   });
 
+  it('rejects a different Manual voice without caching it under the requested ID (#908)', async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json(model(ID_B, 'Other')))
+      .mockResolvedValueOnce(Response.json(model(ID_C, 'Requested')));
+    const p = provider(fetch, { includeOfficial: false, includeOwn: false, voices: ID_C });
+    await expect(p.listVoices()).rejects.toThrow(/different Voice/);
+    await expect(p.listVoices()).resolves.toEqual([{ id: `en/${ID_C}`, label: 'Requested', locale: 'en' }]);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
   it('can retry a null individual Voice lookup (#796)', async () => {
     const fetch = vi.fn().mockResolvedValueOnce(Response.json(null)).mockResolvedValueOnce(Response.json(model(ID_C, 'Back')));
     const p = provider(fetch, { includeOfficial: false, includeOwn: false, voices: ID_C });
@@ -1216,6 +1225,16 @@ describe('language hint', () => {
     expect(outcome).toMatchObject({ retriable: false, message: expect.stringContaining('aborted') });
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(call(fetch, 1).body.text).toBe('[Speak in American English] 100 exp');
+  });
+
+  it('never submits speech with a Language Hint from another Voice (#908)', async () => {
+    const fetch = vi.fn(async (url: string) => url.endsWith(`/model/${ID_B}`) ? Response.json(model(ID_B, 'Dax American')) : stat())
+      .mockResolvedValueOnce(Response.json(model(ID_A, 'Other British')));
+    const p = provider(fetch);
+    await expect(p.synthesize('100 exp', DAX)).rejects.toThrow(/different Voice/);
+    expect(fetch).toHaveBeenCalledOnce();
+    await p.synthesize('100 exp', DAX);
+    expect(call(fetch, 2).body).toMatchObject({ reference_id: ID_B, text: '[Speak in American English] 100 exp' });
   });
 
   it('asks the model once for a voice the session has not listed, and remembers the answer', async () => {
