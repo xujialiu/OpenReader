@@ -247,3 +247,22 @@ it('keeps every data row in order across long Markdown table continuations (#909
   });
   expect(values).toEqual(rows.flat());
 });
+
+it.each([
+  'https://doi.org/10. 1234/abc', 'http://dx.doi.org/10 .1234/abc', 'https://doi.org/ 10.1234/abc',
+  'https://doi.org /10.1234/abc', 'www.doi.org/10.1234/ abc', 'https://doi.org/10.1234/ abc',
+])('keeps an interrupted DOI %s entirely as text (#1055)', reference => {
+  const { bodies: [body] } = convert('See ' + reference + ' and https://doi.org/10.1234/abc.');
+  expect(body.textContent).toBe('See ' + reference + ' and https://doi.org/10.1234/abc.');
+  expect(Array.from(body.getElementsByTagName('a'), link => link.getAttribute('href')))
+    .toEqual(['https://doi.org/10.1234/abc']);
+});
+
+it('preserves complete web addresses and explicit links around interrupted DOIs (#1055)', () => {
+  const { bodies: [body] } = convert('See https://doi.org/ for details. https://example.org/10. ' +
+    '[entry](https://doi.org/10) www.doi.org/10.1234/abc and https://dx.doi.org/10.1234/xyz.');
+  expect(Array.from(body.getElementsByTagName('a'), link => link.getAttribute('href'))).toEqual([
+    'https://doi.org/', 'https://example.org/10', 'https://doi.org/10',
+    'http://www.doi.org/10.1234/abc', 'https://dx.doi.org/10.1234/xyz',
+  ]);
+});

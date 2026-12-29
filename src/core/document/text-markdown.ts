@@ -46,12 +46,17 @@ function inlineText(tokens: Token[]): string {
   return parts.join('');
 }
 
-function automaticLink(destination: string, label: string) {
+function automaticLink(destination: string, label: string, following: string) {
   // GFM includes www. addresses, but a filename like notes.md is not a web link.
   if (!/^mailto:/i.test(destination) && !/^(?:https?:\/\/|www\.)/i.test(label)) return false;
-  // A space between a DOI prefix and its suffix leaves an incomplete address.
-  if (/^https?:\/\/(?:dx\.)?doi\.org\/10\./i.test(destination))
-    return /^https?:\/\/(?:dx\.)?doi\.org\/10\.\d{4,9}\/.+/i.test(destination);
+  // Linkify can stop before the dot in a split DOI, or at the resolver
+  // itself. Keep a standalone resolver link when no identifier follows.
+  const doi = /^https?:\/\/(?:(?:dx|www)\.)?doi\.org(?:\/(.*))?$/i.exec(destination);
+  if (doi) {
+    const path = doi[1];
+    if (!path) return !/^\s+\/?10\.\d{4,9}\//.test(following);
+    if (/^10(?:\.|$)/.test(path)) return /^10\.\d{4,9}\/[^?#]/.test(path);
+  }
   return true;
 }
 
@@ -115,7 +120,7 @@ function inline(tokens: Token[], spine: TextSpine, image: (destination: string) 
         const href = String(token.attrGet('href') ?? '');
         if (manuscript(href)) {
           spine.open('span', `<span data-or-link="${xml(href)}">`);
-        } else if (token.markup === 'linkify' && !automaticLink(href, tokens[i + 1].content)) {
+        } else if (token.markup === 'linkify' && !automaticLink(href, tokens[i + 1].content, tokens[i + 3]?.content ?? '')) {
           spine.text(tokens[i + 1].content);
           i += 2; // automatic links always have one text token followed by link_close
         } else spine.link(href, String(token.attrGet('title') ?? ''));
