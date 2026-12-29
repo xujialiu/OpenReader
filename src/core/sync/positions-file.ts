@@ -23,7 +23,7 @@ import { PDF_POSITION_FORMAT, pdfLocator } from '../document/pdf-position';
  *   every device holds its own items locally (spec 2.2).
  */
 
-import { asDocumentFormat } from '../document/identity';
+import { asDocumentFormat, isKindleFormat } from '../document/identity';
 import type { TextAnchor } from '../document/anchor';
 import { newerThan, type Stamp } from '../document/stamp';
 
@@ -210,6 +210,27 @@ export function mergePositions(mine: readonly FileItem[], theirs: readonly FileI
     }
   }
   return [...byKey.values()].sort(byId);
+}
+
+/**
+ * The same Kindle original can have different extensions on two devices.
+ * Preserve the spelling already in the folder when that is the only
+ * difference, or each device writes its own extension on every sync (#1084).
+ */
+export function positionsForUpload(merged: readonly FileItem[], remote: readonly FileItem[]): readonly FileItem[] {
+  const kindle = new Map<string, PositionsItem>();
+  for (const item of remote) {
+    if (!isCarried(item) && isKindleFormat(item.format)) kindle.set(item.id, item);
+  }
+  if (!kindle.size) return merged;
+  return merged.map(item => {
+    const previous = kindle.get(item.id);
+    if (!previous || isCarried(item) || previous.format === item.format || !isKindleFormat(item.format)) return item;
+    return previous.stamp.at === item.stamp.at && previous.stamp.device === item.stamp.device
+      && previous.publicationId === item.publicationId && previous.locator === item.locator
+      && previous.anchor.exact === item.anchor.exact && previous.anchor.prefix === item.anchor.prefix
+      && previous.anchor.suffix === item.anchor.suffix ? previous : item;
+  });
 }
 
 /** The items this build can act on, out of a merged list. */

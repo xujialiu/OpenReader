@@ -33,6 +33,7 @@ import { WebDAVError } from './webdav';
 import {
   mergePositions,
   parsePositionsFile,
+  positionsForUpload,
   POSITIONS_FILENAME,
   LEGACY_POSITIONS_FILENAME,
   serializePositionsFile,
@@ -232,7 +233,7 @@ export function createPositionsTransport(deps: PositionsTransportDeps): Position
       progress.remote = remote.length;
       const merged = mergePositions(deps.local(), remote);
       progress.adopted = deps.adopt(usableItems(merged));
-      const text = serializePositionsFile(merged);
+      const text = serializePositionsFile(positionsForUpload(merged, remote));
       const current = copies[0].text;
       if (current !== text && (current !== null || merged.length > 0)) {
         requestPath = pathGeneration;

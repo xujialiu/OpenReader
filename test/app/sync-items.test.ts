@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 import { createLocator, readLocator, readingPositionAt, type DocumentId, type LibraryEntry } from '../../src/core/document';
@@ -169,6 +170,58 @@ describe('Library rows sharing a Document Id after an earlier migration (#960)',
 });
 
 describe('positions in generated reading copies', () => {
+  it.each(['azw', 'azw3'] as const)('settles after syncing a MOBI also imported as %s (#1084)', async format => {
+    const { sourceDocumentId } = await import('../../src/core/document/identity');
+    const { serializePositionsFile } = await import('../../src/core/sync/positions-file');
+    const { createPositionsTransport } = await import('../../src/core/sync/transport');
+    const bytes = readFileSync(new URL('../fixtures/kindle/harbour.mobi', import.meta.url));
+    const id = await sourceDocumentId(bytes, 'mobi');
+    expect(await sourceDocumentId(bytes, format)).toBe(id);
+    let file = serializePositionsFile([]);
+    function device(source: 'mobi' | 'azw' | 'azw3') {
+      let rows: readonly LibraryEntry[] = [entry(id, { format: source, position: null })];
+      const transport = createPositionsTransport({
+        enabled: () => true, now: Date.now, report: () => {},
+        client: async () => ({ download: async () => file, upload: async (_, text) => { file = text; } }),
+        local: () => itemsOf(rows, source),
+        adopt: items => {
+          const plan = planAdoption(rows, items);
+          rows = plan.entries;
+          return plan.adopted;
+        },
+      });
+      return {
+        sync: () => transport.flush('open'),
+        read(text: string, at: number) {
+          const position = readingPositionAt(createLocator('epub', 'epubcfi(/6/2!/4/2)'), text, 0, text.length, { at, device: source });
+          rows = [{ ...rows[0], position }];
+        },
+        entry: () => rows[0],
+      };
+    }
+
+    const first = device('mobi'), second = device(format);
+    first.read('First.', 42);
+    expect(await first.sync()).toMatchObject({ uploaded: true });
+    expect(await second.sync()).toMatchObject({ adopted: [id], uploaded: false });
+    const original = file;
+    for (const copy of [second, first, second, first]) {
+      expect(await copy.sync()).toMatchObject({ adopted: [], uploaded: false });
+      expect(file).toBe(original);
+    }
+    expect(second.entry().format).toBe(format);
+    second.read('Second.', 43);
+    expect(await second.sync()).toMatchObject({ uploaded: true });
+    expect(await first.sync()).toMatchObject({ adopted: [id], uploaded: false });
+    expect(first.entry().position?.anchor.exact).toBe('Second.');
+    expect(first.entry().format).toBe('mobi');
+    expect(await first.sync()).toMatchObject({ uploaded: false });
+
+    first.read('Different.', 43);
+    expect(await first.sync()).toMatchObject({ uploaded: true, adopted: [] });
+    expect(JSON.parse(file).items).toMatchObject([{ format: 'mobi', anchor: { exact: 'Different.' } }]);
+  });
+
   it.each(['txt', 'md', 'mobi', 'azw', 'azw3'] as const)('resumes the EPUB locator after syncing a %s original to another device', async format => {
     const { parsePositionsFile, serializePositionsFile, usableItems } = await import('../../src/core/sync/positions-file');
     const { parseLibrary, serializeLibrary } = await import('../../src/core/document');
