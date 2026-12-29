@@ -242,6 +242,34 @@ describe('a book a converter made out of print', () => {
     'in the minds of the surrounding families.',
   ];
 
+  it('does not reread every printed line for each sentence in a long run (#1010)', () => {
+    function reads(count: number) {
+      let accesses = 0;
+      const blocks = Array.from({ length: count }, () => ({
+        get text() {
+          accesses++;
+          return 'again. Start';
+        },
+      }));
+      const utterances = segmentBlocks(blocks, 'en', options);
+      expect(utterances).toHaveLength(count + 1);
+      expect(utterances[0].text).toBe('again.');
+      expect(utterances[count - 1]).toEqual({
+        text: 'Start again.',
+        speakable: true,
+        spans: [
+          { block: count - 2, start: 7, end: 12, textOffset: 0 },
+          { block: count - 1, start: 0, end: 6, textOffset: 6 },
+        ],
+      });
+      expect(utterances[count].text).toBe('Start');
+      return accesses;
+    }
+
+    // Four times as many lines used to cause nearly sixteen times the reads.
+    expect(reads(256)).toBeLessThan(8 * reads(64));
+  });
+
   it('reads the lines as two sentences rather than five fragments', () => {
     const blocks = LINES.map((text) => ({ text }));
     // Two runs, not one: line 1 ends at `a wife.`, so line 2 begins a sentence
