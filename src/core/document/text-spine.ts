@@ -21,7 +21,7 @@ interface Element {
   ordinal?: number;
 }
 interface Heading { title: string; level: number; href: string; atStart: boolean }
-interface Section { href: string; markup: Markup[]; headings: Heading[]; hasReadingText: boolean }
+interface Section { href: string; markup: Markup[]; headings: Heading[]; hasReadingText: boolean; hasMath?: boolean }
 
 function newSection(number: number): Section {
   return { href: `part-${number}.xhtml`, markup: [], headings: [], hasReadingText: false };
@@ -121,6 +121,19 @@ export class TextSpine {
     this.append(`<${tag}/>`);
   }
 
+  image(href: string, alt: string, title: string) {
+    const label = title ? ` title="${xml(title)}"` : '';
+    this.append(`<img src="${xml(href)}" alt="${xml(alt)}"${label}/>`);
+  }
+
+  // Generated presentation MathML must stay intact across section breaks.
+  math(mathml: string) {
+    if (this.size >= SECTION_SIZE * 2) this.split();
+    this.section.hasReadingText = true;
+    this.section.hasMath = true;
+    this.append(mathml);
+  }
+
   text(value: string) {
     let at = 0;
     for (const end of chunkEnds(value)) {
@@ -132,7 +145,7 @@ export class TextSpine {
     }
   }
 
-  heading(level: number, label: string, major: boolean) {
+  heading(level: number, label: string, major: boolean, markdown = false) {
     // An empty image alternative or a rule before the first heading is not
     // a preface. Keep the decoration on the heading's page (#608).
     if (major) this.split();
@@ -148,7 +161,8 @@ export class TextSpine {
     this.targets.set(slug, target);
     const atStart = this.decorationOnly;
     this.section.headings.push({ level, title: label || 'Untitled section', atStart, href: atStart ? this.section.href : target });
-    this.open(`h${level}`, `<h${level} id="${id}">`, `<h${level}>`);
+    const marker = markdown ? ` data-or-slug="${xml(slug)}"` : '';
+    this.open(`h${level}`, `<h${level} id="${id}"${marker}>`, `<h${level}>`);
   }
 
   private headingTarget(fragment: string) {

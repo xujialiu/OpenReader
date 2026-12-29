@@ -2,7 +2,7 @@ import { strToU8, zipSync, type Zippable } from 'fflate';
 import { xml } from './text-spine';
 
 export interface ReadingResource { href: string; type: string; bytes: Uint8Array; properties?: string }
-interface Section { href: string; title: string; body: string; head?: string; properties?: string }
+interface Section { href: string; title: string; body: string; head?: string; properties?: string; markdown?: boolean }
 interface Publication {
   title: string; id: string; language: string; contents: string; sections: Section[];
   resources?: ReadingResource[]; authors?: string[];
@@ -10,9 +10,10 @@ interface Publication {
 
 const declaration = '<?xml version="1.0" encoding="UTF-8"?>\n';
 export function writeReadingCopy({ title, id, language, contents, sections, resources = [], authors = [] }: Publication): Uint8Array {
-  function xhtml(label: string, body: string, head = '') {
+  function xhtml(label: string, body: string, head = '', markdown = false) {
+    const marker = markdown ? ' data-or-markdown="2"' : '';
     return declaration + '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"' +
-      ` lang="${xml(language)}" xml:lang="${xml(language)}"><head><title>${xml(label)}</title>${head}</head><body>${body}</body></html>`;
+      ` lang="${xml(language)}" xml:lang="${xml(language)}"><head><title>${xml(label)}</title>${head}</head><body${marker}>${body}</body></html>`;
   }
   const files: Zippable = {
     mimetype: [strToU8('application/epub+zip'), { level: 0 }],
@@ -27,7 +28,7 @@ export function writeReadingCopy({ title, id, language, contents, sections, reso
   }
   sections.forEach((section, index) => {
     const key = `s${index + 1}`;
-    add(key, section.href, 'application/xhtml+xml', strToU8(xhtml(section.title, section.body, section.head)), section.properties);
+    add(key, section.href, 'application/xhtml+xml', strToU8(xhtml(section.title, section.body, section.head, section.markdown)), section.properties);
     refs.push(`<itemref idref="${key}"/>`);
   });
   resources.forEach((r, i) => add(`r${i + 1}`, r.href, r.type, r.bytes, r.properties));
