@@ -74,6 +74,32 @@ describe('a declared tag with a region, in capitals or with an underscore (#182)
   });
 });
 
+describe('the Greek question mark U+037E (#994)', () => {
+  it.each(['el', 'el-GR', 'ell', 'GRE_gr'])('separates the answer under %s in Reading and Download', tag => {
+    const text = 'Ναι\u037e Όχι.';
+    const expected = ['Ναι\u037e', 'Όχι.'];
+    expect(reading(text, tag)).toEqual(expected);
+    expect(download(text, tag)).toEqual(expected);
+  });
+
+  it('keeps the original punctuation and offsets even when questions repeat', () => {
+    const text = '😀 Ναι\u037e  Ναι;  Ναι\u037e Όχι.';
+    const expected = ['😀 Ναι\u037e', 'Ναι;', 'Ναι\u037e', 'Όχι.'];
+    expect(splitWithSentencex('el', text)).toEqual(expected);
+    const utterances = segmentBlock(text, 'el', options);
+    expect(utterances.map(u => u.spans[0].start)).toEqual([0, 9, 15, 20]);
+    expect(utterances.map(({ spans: [span] }) => text.slice(span.start, span.end))).toEqual(expected);
+  });
+
+  it('respects protected groups, decimals and other languages', () => {
+    expect(reading('Πόσο\u037e ३.१४ ευρώ.', 'el')).toEqual(['Πόσο\u037e', '३.१४ ευρώ.']);
+    const group = '[Ναι\u037e Όχι.] Τέλος.';
+    expect(reading(group, 'el')).toEqual([group]);
+    const text = 'Ναι\u037e Όχι.';
+    expect(reading(text, 'en')).toEqual([text]);
+  });
+});
+
 describe('three-letter names for a language with its own rules (#242)', () => {
   const de = 'Er wurde am 3. Oktober 1990 in Berlin geboren. Dann zog er um.';
   it.each(['deu', 'ger', 'DEU', ' GER ', 'deu-DE', 'ger_AT'])('%s uses German in Reading and Download', (tag) => {
