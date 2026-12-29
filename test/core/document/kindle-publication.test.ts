@@ -365,3 +365,22 @@ it('retains the MOBI6 stylesheet across real separators with independent chapter
     expect(section).toContain('<head><title>' + title + '</title>' + css + '</head>');
   }
 });
+
+it.each(['filepos', 'mixed', 'named'])('preserves named chapter links in a %s MOBI guide list (#931)', async mode => {
+  const guide = mode === 'named' ? 'href="#toc"' : 'filepos="0000000000"';
+  const first = mode === 'mixed' ? 'filepos="1111111111"' : 'href="#one"';
+  const head = '<html><head><guide><reference type="toc" ' + guide + '/></guide></head><body>' +
+    '<p id="one">海📚</p><a href="#one">Previous</a>';
+  const links = '<p id="toc"><a ' + first + '>First</a> <a href="#caf%C3%A9">Second</a>' +
+    '<a href="#unknown">Missing</a><a href="#ambiguous">Ambiguous</a><a href="https://example.org">External</a></p>';
+  const rest = '<mbp:pagebreak/><a id="second" name="café">End.</a>' +
+    '<p id="ambiguous">A</p><mbp:pagebreak/><p id="ambiguous">B</p></body></html>';
+  const at = (text: string) => String(Buffer.byteLength(text)).padStart(10, '0');
+  const html = head.replace('0000000000', at(head)) + links.replace('1111111111', at(head.slice(0, head.indexOf('<p')))) + rest;
+  const bytes = await generateKindleEpub(plainMobi(html), 'Guide', 'id');
+  const { chapters, sections } = readDocumentNavigation(bytesAsArchive(bytes));
+  expect(chapters.map(ch => [ch.title, ch.section, ch.fragment])).toEqual([['First', 0, 'one'], ['Second', 1, 'second']]);
+  const files = unzipSync(bytes);
+  expect(chapters.map(ch => new DOMParser().parseFromString(strFromU8(files[sections[ch.section!]!.path]), 'application/xml')
+    .getElementById(ch.fragment)?.textContent)).toEqual(['海📚', 'End.']);
+});

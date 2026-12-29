@@ -46,24 +46,34 @@ function sectionDom(raw: string, decode: (s: string) => string) {
 // MOBI6 is one HTML stream. Once split, a fragment can name a different file.
 // Resolve only authored targets, before filepos adds any generated ids (#812).
 function resolveMobiFragments(pages: ReturnType<typeof sectionDom>[]) {
-  const anchors = new Map<string, { section: number; id: string } | null>();
+  const anchors = new Map<string, { section: number; id: string; character: number } | null>();
   const links: { section: number; el: Element }[] = [];
   for (const [section, page] of pages.entries()) {
     for (const el of page.elements) {
       const name = el.name === 'a' && el.attribs.name;
       if (name) el.attribs.id ||= name;
       const id = el.attribs.id;
-      if (id) anchors.set(id, anchors.has(id) ? null : { section, id });
-      if (name && name !== id) anchors.set(name, anchors.has(name) ? null : { section, id });
+      if (id) {
+        const target = { section, id, character: el.startIndex! };
+        anchors.set(id, anchors.has(id) ? null : target);
+        if (name && name !== id) anchors.set(name, anchors.has(name) ? null : target);
+      }
       if (el.name === 'a' && sourceLink(el).startsWith('#')) links.push({ section, el });
     }
   }
+  const destinations = new Map<Element, string>();
   for (const { section, el } of links) {
     const fragment = fragmentOf(el.attribs.href);
     const target = anchors.get(fragment);
-    if (target && (section !== target.section || fragment !== target.id))
-      el.attribs.href = part(target.section) + '#' + encodeURIComponent(target.id);
+    if (!target) continue;
+    // Contents lives in a separate file even for links local to the guide.
+    const href = part(target.section) + '#' + encodeURIComponent(target.id);
+    destinations.set(el, href);
+    if (section !== target.section || fragment !== target.id) el.attribs.href = href;
   }
+  const guide = pages[0].guide;
+  const start = guide && sourceLink(guide).startsWith('#') ? anchors.get(fragmentOf(guide.attribs.href)) : undefined;
+  return { destinations, start };
 }
 
 function sourceLink(el: Element): string {
@@ -215,7 +225,8 @@ export async function generateKindleEpub(bytes: Uint8Array, fallbackTitle: strin
   const pages = source.markup.map(raw => sectionDom(raw, decode));
   if (!pages.some(page => page.nodes.some(hasReadingText)))
     throw new Error('This Kindle book contains no readable text.');
-  if (!book.headers.kf8) resolveMobiFragments(pages);
+  const fragments = book.headers.kf8 ? undefined : resolveMobiFragments(pages);
+  const resolved = new Map<string, string>();
   const resources = new KindleResources(book, source);
   const { exth, mobi } = book.headers;
   const title = kindleTitle(exth?.title) || kindleTitle(book.decode(mobi.title)) || fallbackTitle;
@@ -223,12 +234,20 @@ export async function generateKindleEpub(bytes: Uint8Array, fallbackTitle: strin
   if (!contents.length) {
     const guide = pages[0].guide;
     const location = guide && source.destination(sourceLink(guide));
-    if (location) {
-      const page = pages[location.section];
-      // A guide may start inside the first link, after unrelated links on the same page (#512).
-      const start = decode(page.raw.slice(0, location.offset)).length;
-      contents = page.elements.filter(el => el.name === 'a' && el.attribs.filepos && el.endIndex! >= start)
-        .map(el => ({ title: contentsLabel(el), href: sourceLink(el) })).filter(item => item.title);
+    // A guide may start inside the first link, after unrelated links on the same page (#512).
+    const start = location ? {
+      section: location.section, character: decode(pages[location.section].raw.slice(0, location.offset)).length,
+    } : fragments?.start;
+    if (start) {
+      for (const el of pages[start.section].elements) {
+        if (el.name !== 'a' || el.endIndex! < start.character) continue;
+        const named = fragments?.destinations.get(el);
+        if (!named && !el.attribs.filepos) continue;
+        const label = contentsLabel(el);
+        if (!label) continue;
+        if (named) resolved.set(named, named);
+        contents.push({ title: label, href: named ?? sourceLink(el) });
+      }
     }
   }
   const targets = pages.map((): Target[] => []);
@@ -244,7 +263,6 @@ export async function generateKindleEpub(bytes: Uint8Array, fallbackTitle: strin
   }
   collectContents(contents);
   for (const page of pages) for (const el of page.elements) if (el.name === 'a') collect(sourceLink(el));
-  const resolved = new Map<string, string>();
   const textIds = pages.map((page, i) => attachTargets(page, targets[i], decode, resolved));
   const resolve = (key: string) => resolved.get(key);
   const sections = [];
