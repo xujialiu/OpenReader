@@ -339,6 +339,18 @@ export function replaceEpubPublication(id: DocumentId, archive: File, bytes: Uin
   return done;
 }
 
+/** Repair can change text without changing chapter sizes (#933). Retire only
+ * extracted files, keeping both readers' own pages. Run synchronously with
+ * archive placement so another open cannot join an obsolete preparation. */
+export function retireChangedPublication(id: DocumentId, unchanged?: () => boolean): void {
+  const packages = [new Directory(publicationRoot(id), 'publication'), new Directory(legacyDirectory(id), 'publication')]
+    .filter(directory => directory.exists);
+  if (!packages.length && !pending.has(id)) return;
+  if (unchanged?.()) return;
+  if (pending.has(id)) throw new Error('The Document is in use. Try the repair again.');
+  for (const directory of packages) directory.delete();
+}
+
 /** Reclaim the publication and both readers' page assets after deleting the Library document. */
 export function discardEpubPublication(id: DocumentId): Promise<void> {
   const last = pending.get(id);

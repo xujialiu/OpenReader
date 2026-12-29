@@ -44,9 +44,10 @@ import { needsReadingCopy } from '../core/document/identity';
 import type { PositionsItem } from '../core/sync/positions-file';
 
 import { prepareReadingCopy, type EncodingChoice } from './text-import';
-import { identifyFile, identifyManuscript, indexImportContents, keepFile, keepRepackedFile, type MarkdownManuscript } from './document';
+import { hasReadingCopy, identifyFile, identifyManuscript, indexImportContents, keepFile, keepRepackedFile, type MarkdownManuscript } from './document';
 import { displayNames, forgetDisplayName, saveDisplayName } from './display-names';
-import { documentFile, migrateDocumentIds, readLibrary, removeDocumentFile, removePdfCover, thisDevice, withImportSnapshot, writeLibrary, type KeepOptions, type LoadedLibrary } from './library';
+import { refreshReadingProgress } from './document-progress';
+import { migrateDocumentIds, readLibrary, removeDocumentFile, removePdfCover, thisDevice, withImportSnapshot, writeLibrary, type KeepOptions, type LoadedLibrary } from './library';
 import { assertLibraryWritable } from './library-protection';
 import { sourceFormat } from './source-format';
 import { itemsOf, planAdoption, samePlace } from './sync-items';
@@ -260,7 +261,7 @@ export function useLibrary(): Library {
         // Only a live Document owns its previous decoding. A failed deletion
         // can leave an unlisted reading copy at exactly the same path (#792).
         const listed = entriesRef.current.some(entry => entry.id === added.identity.id);
-        const reuse = listed && documentFile(added.identity.id, 'epub').exists;
+        const reuse = listed && hasReadingCopy(added.identity.id);
         if (!reuse && !await prepareReadingCopy(added, options.chooseEncoding)) return null;
       } else await indexImportContents(entriesRef.current, added, importContents.current);
       // If its destination disappeared while the source was read, use root.
@@ -281,10 +282,13 @@ export function useLibrary(): Library {
           ? entries.find(one => one.format === 'epub' && (one.id === added.filesId || importContents.current.get(one.id) === added.filesId))
           : null);
         if (!kept) return null;
-        if (exact) keepFile({ ...added, identity: exact }, source, keepOptions);
-        else keepRepackedFile(kept, source, keepOptions);
-        // A duplicate may have repaired a missing file. Refresh file presence
-        // without rewriting the Library or changing its Reading Position.
+        if (exact) {
+          keepFile({ ...added, identity: exact }, source, keepOptions);
+          if (exact.format === 'epub') importContents.current.set(exact.id, added.filesId);
+        } else keepRepackedFile(kept, added.filesId, source, keepOptions);
+        // A truncated EPUB was present throughout. Refresh its Cover and
+        // Reading Progress as well as file presence, keeping the saved place.
+        if (kept.format === 'epub') refreshReadingProgress(kept.id);
         setEntries([...entries]);
         return { entry: kept, duplicate: true };
       };

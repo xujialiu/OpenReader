@@ -265,7 +265,7 @@ export interface LoadedLibrary {
   problems: LibraryProblem[];
   /** Keys in the file this build does not know. Non-empty means another writer knows more about it than this one. */
   ignored: string[];
-  /** The file could not be read. Nothing may write over it during this session. */
+  /** The file or a Document format could not be read. Nothing may write over it during this session. */
   frozen: boolean;
   /** What went wrong reading it at all, in the words whatever refused used. Never swallowed (philosophy rule 1). */
   note: string | null;
@@ -332,7 +332,13 @@ export function readLibrary(): LoadedLibrary {
     };
   }
 
-  return withPdfProgress({ entries: parsed.entries, problems: parsed.problems, ignored: parsed.ignored, frozen: false, note: null });
+  // A newer format can share our catalogue version. Its row and Reading
+  // Position are absent from parsed.entries, so no write can preserve them.
+  const unsupported = parsed.problems.some(problem => problem.why === 'format');
+  return withPdfProgress({
+    entries: parsed.entries, problems: parsed.problems, ignored: parsed.ignored, frozen: unsupported,
+    note: unsupported ? 'Some documents have an unrecognized format and are hidden. The Library is read-only to keep their saved places.' : null,
+  });
 }
 
 /**

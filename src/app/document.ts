@@ -34,7 +34,8 @@ import { File, FileMode } from 'expo-file-system';
 import type { DocumentId, DocumentIdentity } from '../core/document';
 
 import { importIdsOf, needsReadingCopy, sourceDocumentId } from '../core/document/identity';
-import { prepareEpubPublication } from './epub-publication';
+import { prepareEpubPublication, retireChangedPublication } from './epub-publication';
+import { listedInParent } from './local-record';
 import { documentFile, keepDocument, removeImportCopy, type KeepOptions } from './library';
 
 import { DOCUMENT_MEDIA_TYPES, sourceFormat } from './source-format';
@@ -144,6 +145,12 @@ export async function identifyFile(source: File): Promise<AddedDocument> {
     return { identity: { id, format, publicationId: null, publicationIdSource: 'none' }, title: named, filesId: id, sourceBytes };
   }
 
+  const ids = epubIds(source);
+  return { identity: { id: ids.id, format: 'epub', publicationId: null, publicationIdSource: 'none' },
+    filesId: ids.filesId, title: named };
+}
+
+function epubIds<T = never>(source: File, onInvalid?: () => T) {
   /**
    * **The file is read in ranges, and never whole.** ADR 0004's amendment: a
    * Document Id is a digest of the archive's own central directory, which for
@@ -162,21 +169,27 @@ export async function identifyFile(source: File): Promise<AddedDocument> {
    *   the very file it is open on.
    */
   const handle = source.open(FileMode.ReadOnly);
-  let ids;
+  // A refused or partial read cannot establish that an archive is damaged.
+  let readFailed = true;
   try {
-    ids = importIdsOf({
-      size: source.size,
+    const size = source.size;
+    readFailed = false;
+    return importIdsOf({
+      size,
       read(offset, length) {
+        readFailed = true;
         handle.offset = offset;
-        return handle.readBytesSync(length);
+        const bytes = handle.readBytesSync(length);
+        readFailed = bytes.length !== length;
+        return bytes;
       },
     });
+  } catch (error) {
+    if (readFailed || !onInvalid) throw error;
+    return onInvalid();
   } finally {
     handle.close();
   }
-
-  return { identity: { id: ids.id, format: 'epub', publicationId: null, publicationIdSource: 'none' },
-    filesId: ids.filesId, title: named };
 }
 
 /** Older shelves have no repack index. Read their ZIP directories on the first
@@ -191,8 +204,12 @@ export async function indexImportContents(entries: readonly DocumentIdentity[], 
     if (!file.exists) continue;
     try {
       const stored = await identifyFile(file);
-      known.set(entry.id, stored.filesId);
-      if (stored.filesId === added.filesId) return;
+      // An older Keep Both race could leave a different book at this path
+      // (#769). Only associate contents that support the recorded Id.
+      if (stored.identity.id === entry.id || stored.filesId === entry.id) {
+        known.set(entry.id, stored.filesId);
+        if (stored.filesId === added.filesId) return;
+      }
     } catch {
       // An unreadable book can still be restored through its exact Document Id.
     }
@@ -204,11 +221,27 @@ export async function indexImportContents(entries: readonly DocumentIdentity[], 
 }
 
 /** Prefer the existing archive so its bytes still match the id shared with
- * other devices. Restore a missing copy under that same Library entry. */
-export function keepRepackedFile(existing: DocumentIdentity, source: File, options: KeepOptions): void {
+ * other devices. Repair a missing, truncated or misplaced archive (#923). */
+export function keepRepackedFile(existing: DocumentIdentity, filesId: DocumentId, source: File, options: KeepOptions): void {
   const kept = documentFile(existing.id, existing.format);
-  if (!kept.exists) keepDocument(existing.id, existing.format, source, options);
-  else if (options.move && source.uri !== kept.uri) removeImportCopy(source, options);
+  if (kept.exists || listedInParent(kept)) {
+    const stored = epubIds(kept, () => null);
+    if (stored?.filesId === filesId) {
+      if (options.move && source.uri !== kept.uri) removeImportCopy(source, options);
+      return;
+    }
+  }
+  retireChangedPublication(existing.id);
+  keepDocument(existing.id, existing.format, source, options);
+}
+
+/** Only a genuinely missing reading copy may be regenerated for a live
+ * Document. A hidden copy still owns the decoding and saved text (#913). */
+export function hasReadingCopy(id: DocumentId): boolean {
+  const file = documentFile(id, 'epub');
+  if (file.exists) return true;
+  if (listedInParent(file)) throw new Error('The saved reading copy is inaccessible. Try again later.');
+  return false;
 }
 
 /**
@@ -218,6 +251,12 @@ export function keepRepackedFile(existing: DocumentIdentity, source: File, optio
 export function keepFile(added: AddedDocument, source: File, options: KeepOptions, register?: () => void): void {
   const { id, format } = added.identity;
   if (!needsReadingCopy(format)) {
+    if (!register && format === 'epub') {
+      retireChangedPublication(id, () => {
+        const kept = documentFile(id, format);
+        return kept.exists && epubIds(kept, () => null)?.filesId === added.filesId;
+      });
+    }
     keepDocument(id, format, source, options, register);
     return;
   }
@@ -227,8 +266,9 @@ export function keepFile(added: AddedDocument, source: File, options: KeepOption
     const installReadingCopy = () => {
       // A concurrent import may have registered its own decoding while this
       // one was choosing an encoding. Only duplicates keep that live copy.
-      if (!register && documentFile(id, 'epub').exists) return;
+      if (!register && hasReadingCopy(id)) return;
       if (!readingCopy) throw new Error('The reading copy was removed during import. Add the document again.');
+      if (!register) retireChangedPublication(id);
       keepDocument(id, 'epub', readingCopy, options, register);
     };
     const images = added.manuscript?.shareZip;

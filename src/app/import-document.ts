@@ -39,9 +39,12 @@ export async function importDocument(library: Library, source: File,
     clearPriorFailure();
     onSuccess?.();
   };
-  const discardInboxCopy = () => {
-    if (options.move && source.exists && isInboxFile(source)) source.delete();
+  const zip = isMarkdownArchive(source.name);
+  const discardCopy = () => {
+    if (options.move && source.exists && (zip || isInboxFile(source))) source.delete();
   };
+  const cleanupNote = (error: unknown) =>
+    `The temporary copy could not be removed: ${error instanceof Error ? error.message : String(error)}`;
   const prepare = (entry: LibraryEntry) => {
     // A tap or a Download can join the same EPUB preparation.
     debugLog('document', `preparing imported ${shortId(entry.id)}`);
@@ -68,27 +71,25 @@ export async function importDocument(library: Library, source: File,
     }),
   };
   const add = async () => {
-    if (!isMarkdownArchive(source.name)) return library.add(source, addOptions);
-    try {
-      const { importMarkdownArchive } = await import('./markdown-import');
-      return await importMarkdownArchive(library, source, addOptions, prepare, complete);
-    } finally {
-      // Both the picker and Inbox supply private copies. In-place external files stay intact.
-      if (options.move && source.exists) source.delete();
-    }
+    if (!zip) return library.add(source, addOptions);
+    const { importMarkdownArchive } = await import('./markdown-import');
+    return importMarkdownArchive(library, source, addOptions, prepare, complete);
   };
   const added = await add().catch((problem: unknown) => {
     try {
-      discardInboxCopy();
+      discardCopy();
     } catch (cleanup) {
-      throw new Error(`${problem instanceof Error ? problem.message : String(problem)} The Inbox copy could not be removed: ${cleanup instanceof Error ? cleanup.message : String(cleanup)}`);
+      throw new Error(`${problem instanceof Error ? problem.message : String(problem)} ${cleanupNote(cleanup)}`);
     }
     throw problem;
   });
-  if (!added) {
-    discardInboxCopy();
-    return;
+  // Individual manuscripts never consume the incoming ZIP. Keep their result
+  // even when the picker or Inbox copy cannot be removed (#904).
+  if (zip || !added) {
+    try { discardCopy(); }
+    catch (error) { library.report(cleanupNote(error), 'import'); }
   }
+  if (!added) return;
   const { entry, duplicate } = added;
   if (!duplicate) {
     complete();

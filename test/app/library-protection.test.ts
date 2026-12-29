@@ -160,6 +160,45 @@ describe('an unreadable Library is kept, not reinitialized (#233)', () => {
     expect(disk.folderWrite).toHaveBeenCalled();
   });
 
+  it.each(['save', 'import', 'migration'])('keeps an unsupported format and its position through %s (#944)', async action => {
+    const position = readingPositionAt(createLocator('epub', '/6/2!/4/2'), 'Only copy.', 0, 10, entry.stamp);
+    const other = { ...entry, id: asDocumentId('sha256:' + 'b'.repeat(64))!, title: 'Other', position };
+    const catalogue = JSON.parse(serializeLibrary([{ ...entry, format: 'txt' }, other]));
+    catalogue.entries[1].format = 'html';
+    const original = JSON.stringify(catalogue);
+    disk.files.set(uri, original);
+    if (action === 'migration') disk.files.delete(rule);
+    const app = await mount();
+    if (action === 'save') await act(async () => { app.library.heard(entry.id); });
+    if (action === 'import') {
+      const incoming = { ...entry, id: asDocumentId('sha256:' + 'c'.repeat(64))! };
+      disk.identify.mockResolvedValue({ filesId: incoming.id, identity: incoming, title: 'Another' });
+      await act(async () => {
+        await expect(app.library.add(new File('file:///new.epub'), { move: false })).rejects.toThrow(/format/);
+      });
+      expect(disk.identify).not.toHaveBeenCalled();
+    }
+    expect(disk.files.get(uri)).toBe(original);
+    if (action === 'migration') expect(disk.files.has(rule)).toBe(false);
+    expect(app.library.entries).toMatchObject([{ id: entry.id, stamp: entry.stamp }]);
+    expect(app.library.note).toMatch(/format/);
+    expect(() => app.library.assertWritable()).toThrow(/format/);
+  });
+
+  it('preserves a nested field on a damaged position when a different Document is heard (#943)', async () => {
+    const damaged = { ...entry, id: asDocumentId('sha256:' + 'b'.repeat(64))!, title: 'Other' };
+    const catalogue = JSON.parse(serializeLibrary([entry, damaged]));
+    catalogue.entries[1].position = { anchor: { exact: 'Kept.', language: 'en' } };
+    const original = JSON.stringify(catalogue);
+    disk.files.set(uri, original);
+    const app = await mount();
+    expect(app.library.entries).toHaveLength(2);
+    await act(async () => { app.library.heard(entry.id); });
+    expect(disk.files.get(uri)).toBe(original);
+    expect(app.library.note).toContain('entries[1].position.anchor.language');
+    expect(app.library.current(entry.id)?.stamp).toEqual(entry.stamp);
+  });
+
   it('an unknown-key Library cannot be renamed in a side file or changed in memory', async () => {
     const original = serializeLibrary([entry]).replace('"version": 2,', '"version": 2, "future": true,');
     disk.files.set(uri, original);

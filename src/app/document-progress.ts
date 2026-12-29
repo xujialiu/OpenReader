@@ -34,7 +34,11 @@ function subscribe(listener: () => void) {
   return () => { watchers.delete(listener); };
 }
 
-/** An upgrade preserves the Library entry and Reading Position. Only its
+export function usePublicationRevision(id: DocumentId) {
+  return useSyncExternalStore(subscribe, () => revisions.get(id) ?? 0);
+}
+
+/** An upgrade or repair preserves the Library entry and Reading Position. Only its
  * measured text changes. An older indexer can still hold the previous file. */
 export function refreshReadingProgress(id: DocumentId) {
   revisions.set(id, (revisions.get(id) ?? 0) + 1);
@@ -73,7 +77,7 @@ function indexFor(id: DocumentId) {
 }
 
 export function useReadingPercentage(id: DocumentId, position: ReadingPosition | null, focused = true) {
-  const revision = useSyncExternalStore(subscribe, () => revisions.get(id) ?? 0);
+  const revision = usePublicationRevision(id);
   const pdf = position && readLocator(position.locator, 'pdf') !== null ? position : null;
   const known = pdf && knownPdfPercentage(id, pdf);
   const measure = !pdf || (focused && known === null);
