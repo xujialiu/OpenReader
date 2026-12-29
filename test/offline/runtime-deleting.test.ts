@@ -291,6 +291,33 @@ it('adds chapters to an unfinished selection and resumes only its work after rel
   expect((await shown()).downloaded).toEqual(['one', 'two']);
 });
 
+it.each(['delete', 'bracket change'])('accepts a fresh selection after a %s removes coverage during a pass (#926)', async action => {
+  await open([
+    { id: 'old', texts: ['A [bird] sings.'] }, { id: 'next', texts: ['In flight.'] },
+  ], async (repository, catalog) => {
+    await repository.saveClip('book', voice, 'A bird sings.',
+      { audio: 'encoded', bytes: Uint8Array.of(1, 2, 3), mediaType: 'audio/mp4' }, () => true);
+    await catalog.saveTasks([{ id: 'saved', document: 'book', voice, state: 'done', chapters: ['old'], failed: [], error: null }]);
+  });
+  await vi.waitFor(() => expect(runtime.chapterProgress('book', voice).get('old')?.complete).toBe(true));
+  mock.hold = true;
+  await runtime.startDownload('book', voice, ['next']);
+  await vi.waitFor(() => expect(mock.held.has('In flight.')).toBe(true));
+  const current = action === 'delete' ? settings : { ...settings, stripBrackets: false };
+  if (action === 'delete') await runtime.deleteDownloaded('book', voice, ['old']);
+  else runtime.configureDownloads(current);
+  await vi.waitFor(() => expect(runtime.chapterProgress('book', voice).get('old')?.complete).toBe(false));
+  mock.hold = false;
+  expect(await runtime.startDownload('book', voice, ['old'])).toBe(true);
+  answerAll();
+  await vi.waitFor(() => expect(runtime.downloadTasks('book')[0].state).toBe('done'));
+  const speech = action === 'delete' ? 'A bird sings.' : 'A [bird] sings.';
+  expect(mock.asked).toEqual(['In flight.', speech]);
+  expect(saved(speech)).toEqual({ file: true, rows: 1 });
+  await launch(current);
+  expect((await shown()).downloaded).toEqual(['old', 'next']);
+});
+
 it.each(['added', 'resumed'])('picks up a chapter %s during the final progress read without resuming other work (#492, #603)', async action => {
   await open([
     { id: 'one', texts: ['First.'] }, { id: 'paused', texts: ['Paused.'] }, { id: 'added', texts: ['Added.'] },

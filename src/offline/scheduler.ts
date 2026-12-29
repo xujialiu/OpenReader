@@ -537,5 +537,11 @@ export function createScheduler(deps: SchedulerDeps) {
       }
     } finally { running = false; pass = null; }
   }
-  return { run };
+  // A deletion or new Speech Text can invalidate the pass's completion
+  // snapshot. Revisit only the explicit selection, keeping active retries.
+  function reselect(task: DownloadTask, chapters: readonly string[]) {
+    if (pass?.task !== task) return;
+    for (const id of chapters) pass.finished.delete(id);
+  }
+  return { run, reselect };
 }

@@ -1571,6 +1571,7 @@ function queueSelection(document: string, voice: OfflineVoice, chapters: string[
     // pending failure and start the same synthesis again (#492). Once its
     // window is empty it may be in the final progress read, so queue then.
     if (!task.writing?.length || !["preparing", "downloading"].includes(task.state)) task.state = "queued";
+    else scheduler.reselect(task, chapters);
     task.error = null;
   } else
     tasks.push({
