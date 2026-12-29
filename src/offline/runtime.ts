@@ -801,12 +801,11 @@ const scheduler = createScheduler({
       });
     const repository = await offlineRepository();
     if (!wanted() || !(await repository.saveClip(task.document, task.voice, speech, clip, wanted))) {
-      // A PDF sentence can span several selected pages. If its first page
-      // went away during synthesis or the file write, another page can
-      // still own the paid reply. Even a Recheck hold forbids only new
+      // A sentence can recur in another chapter or span PDF pages. If its
+      // first owner went away during synthesis or the file write, another
+      // can still own the paid reply. A Recheck hold forbids only new
       // requests. Only a cancellation needs this lookup.
-      const plan = planOf(task.document);
-      if (!plan || !isPdfPlan(plan) || !tasks.includes(task)) return;
+      if (!planOf(task.document) || !tasks.includes(task)) return;
       const owners = await repository.catalog.chaptersForClip(documentKey(task.document), audioKey(speech));
       const retained = () => tasks.includes(task) && owners.some(id =>
         id !== chapter && ownedChapters(task).includes(id));
