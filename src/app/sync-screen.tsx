@@ -86,8 +86,31 @@ export function SyncScreen() {
 
   const locked = settings.sync.enabled || checking || !!retrySettingsRead;
 
+  // A field event and a switch press can share one render. Retire the
+  // previous check immediately, and only check an edit after it renders (#1097).
+  const latestEdit = useRef(0);
+  const [shownEdit, setShownEdit] = useState(0);
+  const editable = useRef(false);
+  useLayoutEffect(() => {
+    editable.current = !locked;
+    return () => { editable.current = false; };
+  }, [locked]);
+
+  const beginEdit = () => {
+    if (locked || !editable.current) return false;
+    activeCheck.current = null;
+    setPending(null);
+    setShownEdit(++latestEdit.current);
+    return true;
+  };
+
+  const changeFolder = (key: 'url' | 'username', value: string) => {
+    if (!beginEdit()) return;
+    setSettings(was => was.sync.enabled ? was : { ...was, sync: { ...was.sync, [key]: value } });
+  };
+
   const changePassword = (next: string) => {
-    if (locked || passwordState === 'loading') return;
+    if (passwordState === 'loading' || !beginEdit()) return;
     // A sync reads the Keychain, even when the check used a typed draft.
     // Only the last edit can establish that the two agree (#539).
     const edit = ++passwordEdit.current;
@@ -107,7 +130,7 @@ export function SyncScreen() {
    * and the values stay where they are.
    */
   const toggle = async (on: boolean) => {
-    if (on && (retrySettingsRead || passwordState !== 'ready')) return;
+    if (on && (!editable.current || shownEdit !== latestEdit.current || passwordState !== 'ready')) return;
     const attempt = Symbol();
     activeCheck.current = on ? attempt : null;
     setRefused(null);
@@ -153,13 +176,13 @@ export function SyncScreen() {
           editable={!locked}
           keyboard="url"
           placeholder="https://"
-          onChangeText={(url) => setSettings((was) => ({ ...was, sync: { ...was.sync, url } }))}
+          onChangeText={(url) => changeFolder('url', url)}
         />
         <FieldRow
           label="Username"
           value={settings.sync.username}
           editable={!locked}
-          onChangeText={(username) => setSettings((was) => ({ ...was, sync: { ...was.sync, username } }))}
+          onChangeText={(username) => changeFolder('username', username)}
         />
         <FieldRow label="Password" value={password} editable={passwordState !== 'loading' && !locked} secure onChangeText={changePassword} placeholder="Not set" />
       </SettingsGroup>

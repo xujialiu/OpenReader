@@ -289,13 +289,16 @@ it.each([false, true])('counts unkeyable rows without claiming an unconfirmed re
 });
 
 describe('enabling Sync requires the saved password (#539)', () => {
-  async function editing() {
+  async function editing(checkReply?: Promise<void>) {
     const sent: string[] = [];
     const library = { positionsItems: () => [], adopt: () => [] } as unknown as Library;
     const deps: SyncDeps = {
       now: Date.now,
       client: (_config, password) => ({
-        check: async () => { sent.push(password === storage.value ? 'checked saved' : 'checked draft'); },
+        check: async () => {
+          sent.push(password === (storage.value ?? '') ? 'checked saved' : 'checked draft');
+          if (checkReply) await checkReply;
+        },
         download: async () => {
           sent.push(password === 'replacement' ? 'download with edit' : 'download with other');
           return serializePositionsFile([]);
@@ -312,7 +315,7 @@ describe('enabling Sync requires the saved password (#539)', () => {
     let tree!: ReactTestRenderer;
     await act(async () => { tree = create(createElement(App)); });
     const control = () => tree.root.findByType(SwitchRow).props;
-    const field = () => tree.root.findAllByType(FieldRow).find(row => row.props.label === 'Password')!.props;
+    const field = (label = 'Password') => tree.root.findAllByType(FieldRow).find(row => row.props.label === label)!.props;
     return {
       sent, control, field,
       edit: (value: string) => act(async () => { field().onChangeText(value); }),
@@ -320,6 +323,45 @@ describe('enabling Sync requires the saved password (#539)', () => {
       close: () => act(async () => { tree.unmount(); }),
     };
   }
+
+  it.each(['Password', 'Address', 'Username'])('checks only a settled %s edit made alongside a switch press (#1097)', async label => {
+    const screen = await editing();
+    try {
+      const edit = screen.field(label).onChangeText;
+      const value = label === 'Address' ? 'https://dav.example/other' : 'replacement';
+      await act(async () => {
+        edit(value);
+        screen.control().onChange(true);
+      });
+      expect(screen.sent).toEqual([]);
+      expect(screen.control().value).toBe(false);
+      expect(screen.field(label).value).toBe(value);
+      await screen.enable();
+      expect(screen.control().value).toBe(true);
+      expect(screen.sent).toEqual(['checked saved', label === 'Password' ? 'download with edit' : 'download with other']);
+      await act(async () => { edit('late'); });
+      expect(screen.field(label).value).toBe(value);
+      if (label === 'Password') expect(storage.value).toBe(value);
+    } finally { await screen.close(); }
+  });
+
+  it.each([false, true])('retires a check on a Password edit before the next render, delayed reply = %s (#1097)', async delayed => {
+    const reply = Promise.withResolvers<void>();
+    const screen = await editing(delayed ? reply.promise : undefined);
+    try {
+      await act(async () => {
+        screen.control().onChange(true);
+        screen.field().onChangeText('replacement');
+      });
+      await act(async () => { reply.resolve(); });
+      expect(screen.sent).toEqual(['checked saved']);
+      expect(screen.control().value).toBe(false);
+      expect(screen.control().disabled).toBe(false);
+      await screen.enable();
+      expect(screen.control().value).toBe(true);
+      expect(screen.sent.slice(1)).toEqual(['checked saved', 'download with edit']);
+    } finally { reply.resolve(); await screen.close(); }
+  });
 
   it.each(['read', 'remove', 'write'] as const)('keeps Sync off after a refused %s until a successful edit', async fault => {
     storage.value = 'previous';
