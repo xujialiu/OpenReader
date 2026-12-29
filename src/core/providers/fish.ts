@@ -4,7 +4,7 @@ import { withTimeout } from '../timeout';
 import { PCM_SAMPLE_RATE, base64ToBytes, concatBytes, readClip } from './audio';
 import { SynthesisError } from './errors';
 import { consume, responseErrorText, responseJSON, responseText, throwIfAborted } from './response';
-import { mayRetryServerError, serverErrorNote, serverErrorPause } from './server-error';
+import { mayRetryServerError, ServerError, serverErrorNote, serverErrorPause } from './server-error';
 import { isSpeakable } from './speechify';
 import { MULTILINGUAL, type ListVoicesOptions, type SynthesisOptions, type SynthesisResult, type TTSProvider, type VoiceInfo } from './types';
 
@@ -479,7 +479,8 @@ function refusal(response: Response, body: string, what: string): SynthesisError
   if (isQuota(status, response.headers)) return new SynthesisError('quota', `${what}: Fish Audio refused the request (${status})${quoted}`);
   if (status === 401 || status === 403) return new SynthesisError('auth', `${what}: Fish Audio rejected the API key (${status})${quoted}`);
   if (status === 429) return new SynthesisError('rate-limit', `${what}: rate limited (429)${quoted}`);
-  return new SynthesisError('unknown', `${what}: HTTP ${status}${quoted}`);
+  const detail = `${what}: HTTP ${status}${quoted}`;
+  return status >= 500 ? new ServerError(status, detail) : new SynthesisError('unknown', detail);
 }
 
 /** How long a 429 asks to wait: its Retry-After in seconds, a second without one, five at most. */
@@ -550,9 +551,10 @@ function fishClient(cfg: FishConfig, deps: FishDeps, anonymous: boolean): TTSPro
    * apart, as by every Provider (#237, ADR 0084). The note says what
    * happened; the Debug Log shows each try as its own request line.
    */
-  async function exchange(path: string, init: RequestInit, what: string, deadline = Number.POSITIVE_INFINITY): Promise<{ response: Response; note: string }> {
+  async function exchange(path: string, init: RequestInit, what: string, {
+    deadline = Number.POSITIVE_INFINITY, retried = [],
+  }: { deadline?: number; retried?: number[] } = {}): Promise<{ response: Response; note: string }> {
     let waits = 0;
-    const retried: number[] = [];
     for (;;) {
       if (Date.now() >= deadline) throw new SynthesisError('network', `${what}: no reply within the listing time limit`);
       throwIfAborted(init.signal, what);
@@ -714,7 +716,7 @@ function fishClient(cfg: FishConfig, deps: FishDeps, anonymous: boolean): TTSPro
   /** Every page of one model list, the pages after the first concurrently, deduplicated by raw model id. */
   async function modelPages(path: (page: number) => string, read: (model: FishModel) => VoiceInfo | null, what: string, signal: AbortSignal | undefined, key: string, deadline: number): Promise<VoiceInfo[]> {
     const readPage = async (page: number): Promise<{ reply: ModelListReply; voices: VoiceInfo[] }> => {
-      const { response } = await exchange(path(page), { headers: headers({}, key), ...(signal ? { signal } : {}) }, what, deadline);
+      const { response } = await exchange(path(page), { headers: headers({}, key), ...(signal ? { signal } : {}) }, what, { deadline });
       const reply = await readJSON<ModelListReply>(response, what, signal);
       if (!Array.isArray(reply?.items)) throw new SynthesisError('unknown', `${what}: the reply was not a model list`);
       const voices = reply.items.flatMap(item => {
@@ -741,7 +743,10 @@ function fishClient(cfg: FishConfig, deps: FishDeps, anonymous: boolean): TTSPro
     const what = `Fish Audio voice ${id}`;
     const response = await request(`/model/${id}`, { headers: headers({}, key), ...(signal ? { signal } : {}) }, what);
     if (response.status === 404) return { id: `${MULTILINGUAL}/${id}`, label: `${id} (not found)`, locale: MULTILINGUAL };
-    if (!response.ok) throw refusal(response, await responseErrorText(response, what, signal), what);
+    if (!response.ok) {
+      const quota = isQuota(response.status, response.headers);
+      throw refusal(response, await responseErrorText(response, what, signal, quota), what);
+    }
     const model = await readJSON<FishModel | null>(response, what, signal);
     if (!model || typeof model !== 'object' || Array.isArray(model)) throw new SynthesisError('unknown', `${what}: the reply was not a voice`);
     if (str(model._id).toLowerCase() !== id) throw new SynthesisError('unknown', 'Fish Audio returned a different Voice.');
@@ -833,10 +838,21 @@ function fishClient(cfg: FishConfig, deps: FishDeps, anonymous: boolean): TTSPro
   }
 
   /** The hint for this text on this voice, or the empty string: counted first, so a long sentence never waits on a lookup. */
-  async function languageHint(text: string, decoded: { locale: string; id: string }, signal?: AbortSignal): Promise<string> {
+  async function languageHint(text: string, decoded: { locale: string; id: string }, retried: number[], signal?: AbortSignal): Promise<string> {
     const words = countWords(text, HINT_WORDS);
     if (words === 0 || words >= HINT_WORDS) return '';
-    return fishLanguageHint(text, await voiceLocale(decoded, signal));
+    // A cold lookup and its speech POST share the three tries (#1037).
+    // Retry here so a cancelled caller can leave a shared lookup alone.
+    for (;;) {
+      throwIfAborted(signal, 'Fish Audio');
+      try {
+        return fishLanguageHint(text, await voiceLocale(decoded, signal));
+      } catch (error) {
+        if (!(error instanceof ServerError) || !mayRetryServerError(error.status, retried.length)) throw error;
+        retried.push(error.status);
+        await consume(() => pause(serverErrorPause(retried.length)), 'Fish Audio', signal);
+      }
+    }
   }
 
   async function speak(text: string, voice: string, signal?: AbortSignal, hinted = true, progress?: () => void): Promise<SynthesisResult> {
@@ -848,10 +864,11 @@ function fishClient(cfg: FishConfig, deps: FishDeps, anonymous: boolean): TTSPro
     const what = `Fish Audio ${model()}`;
     // No speed, ever. A language hint goes in front of a short text and is sent
     // only: the words the stream reports are still aligned to `text` alone.
-    const hint = hinted ? await languageHint(text, decoded, signal) : '';
+    const retried: number[] = [];
+    const hint = hinted ? await languageHint(text, decoded, retried, signal) : '';
     const body = { text: hint + text, format: FISH_FORMAT, mp3_bitrate: MP3_BITRATE, latency: 'normal', ...(decoded.id === DEFAULT_VOICE ? {} : { reference_id: decoded.id }) };
     const init: RequestInit = { method: 'POST', headers: headers({ 'Content-Type': 'application/json', model: model() }), body: JSON.stringify(body), signal };
-    const { response, note } = await exchange('/v1/tts/stream/with-timestamp', init, what);
+    const { response, note } = await exchange('/v1/tts/stream/with-timestamp', init, what, { retried });
     const events = await readEvents(response, what, signal, progress);
     let merged: MergedStream;
     try {

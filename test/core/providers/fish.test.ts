@@ -1264,6 +1264,44 @@ describe('language hint', () => {
     expect(call(fetch, 1).body.text).toBe('[Speak in American English] 100 exp');
   });
 
+  it('recovers a cold Language Hint lookup before sending the hinted text (#1037)', async () => {
+    waits = [];
+    const fetch = vi.fn().mockResolvedValueOnce(refusal(503, 'temporary'))
+      .mockResolvedValueOnce(Response.json(model(ID_B, 'Dax American'))).mockResolvedValueOnce(stat());
+    await provider(fetch).synthesize('100 exp', DAX);
+    expect(waits).toEqual([500]);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      FISH_API + '/model/' + ID_B, FISH_API + '/model/' + ID_B, FISH_API + '/v1/tts/stream/with-timestamp',
+    ]);
+    expect(call(fetch, 2).body).toMatchObject({ reference_id: ID_B, text: '[Speak in American English] 100 exp' });
+  });
+
+  it.each([true, false])('shares three tries across lookup and speech, lookup recovers %s (#1037)', async recovers => {
+    waits = [];
+    const fetch = vi.fn(async () => refusal(502, 'gateway')).mockResolvedValueOnce(refusal(503, 'temporary'));
+    if (recovers) fetch.mockResolvedValueOnce(Response.json(model(ID_B, 'Dax American')));
+    await expect(provider(fetch).synthesize('100 exp', DAX)).rejects.toMatchObject({
+      retriable: false, message: expect.stringContaining('502'),
+    });
+    expect(waits).toEqual([500, 1000]);
+    expect(fetch).toHaveBeenCalledTimes(recovers ? 4 : 3);
+    if (recovers) expect(call(fetch, 3).body.text).toBe('[Speak in American English] 100 exp');
+  });
+
+  it('starts no new lookup when cancelled during the retry wait (#1037)', async () => {
+    const abort = new AbortController();
+    const fetch = vi.fn(async () => refusal(503, 'temporary'));
+    const p = provider(fetch, {}, { wait: async () => abort.abort() });
+    await expect(p.synthesize('100 exp', { ...DAX, signal: abort.signal })).rejects.toThrow(/aborted/);
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it('keeps an explicit balance refusal final during Voice lookup (#1037)', async () => {
+    const fetch = vi.fn(async () => refusal(503, 'no credit', { 'x-fish-error-code': 'insufficient_balance' }));
+    await expect(provider(fetch).synthesize('100 exp', DAX)).rejects.toMatchObject({ kind: 'quota' });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
   it('never submits speech with a Language Hint from another Voice (#908)', async () => {
     const fetch = vi.fn(async (url: string) => url.endsWith(`/model/${ID_B}`) ? Response.json(model(ID_B, 'Dax American')) : stat())
       .mockResolvedValueOnce(Response.json(model(ID_A, 'Other British')));
