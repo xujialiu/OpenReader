@@ -105,6 +105,23 @@ describe('opening an illustration', () => {
     expect(source).toContain(strip);
   });
 
+  it.each([
+    ['image', 'opacity="0.4"'],
+    ['image', 'style="opacity:0.4"'],
+    ['image', 'style="clip-path:inset(0 50% 0 0)"'],
+    ['group', 'clip-path="inset(0 50% 0 0)"'],
+    ['root', 'opacity="0.4"'],
+    ['root', 'style="clip-path:inset(0 50% 0 0)"'],
+  ])('retains transparency from the %s with %s (#979)', (where, rule) => {
+    const picture = where === 'image' ? raster.replace('<image ', '<image ' + rule + ' ')
+      : where === 'group' ? '<g id="group" ' + rule + '>' + raster + '</g>' : raster;
+    const [message] = tapSvg(picture, 'viewBox="0 0 2 1"' + (where === 'root' ? ' ' + rule : ''));
+    expect(message.src).toMatch(/^data:image\/svg\+xml/);
+    const source = decodeURIComponent(message.src);
+    expect(source).toContain(rule);
+    expect(source).toContain(strip);
+  });
+
   it('opens the whole figure when both grouped panels are embedded', () => {
     const messages = tapSvg('<g><image id="left" href="data:image/png;base64,AA=="/></g><g><image id="right" href="data:image/png;base64,AQ=="/></g>');
     expect(messages).toHaveLength(1);

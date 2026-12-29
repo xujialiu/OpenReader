@@ -130,7 +130,35 @@ async function open(build: Build, file: string) {
     });
     await done;
     await immediate();
-    return { posted, failures, unhandled, book };
+    // Run epub.js's link handler, path resolution and element lookup. Only the
+    // anchor, its document and the target's position are supplied by the host.
+    function followLink(href: string, id: string) {
+      const api = window.ePub as {
+        Contents: { prototype: object };
+        CFI: new () => object;
+        Rendition: { prototype: { handleLinks(contents: object): void } };
+      };
+      const anchor = { getAttribute: () => href, onclick: () => {} };
+      const contents = Object.assign(Object.create(api.Contents.prototype), {
+        epubcfi: new api.CFI(),
+        content: {
+          querySelectorAll: () => [anchor],
+          ownerDocument: { querySelector: () => ({ getAttribute: () => 'file:///OEBPS/ch1.xhtml' }) },
+        },
+        document: { getElementById: (key: string) => key === id ? { getBoundingClientRect: () => ({ left: 0, top: 888 }) } : null },
+      });
+      const landing: unknown[] = [];
+      api.Rendition.prototype.handleLinks.call({
+        book,
+        display(target: string) {
+          landing.push([book.spine.get(target)?.index, contents.locationOf(target).top]);
+        },
+      }, contents);
+      contents.linksHandler();
+      anchor.onclick();
+      return landing;
+    }
+    return { posted, failures, unhandled, book, followLink };
   } finally { process.off('unhandledRejection', onUnhandled); }
 }
 
@@ -219,7 +247,7 @@ for (const build of BUILDS) describe(`the installed ${build} Reader startup (#21
       '<head><title>Guide</title></head><body><nav epub:type="toc"><ol>' +
       `<li><a href="${first}#a">First</a></li><li><a href="${second}#a">Second</a></li>` +
       '</ol></nav></body></html>';
-    const { book, posted } = await open(build, archive({
+    const { book, posted, followLink } = await open(build, archive({
       'META-INF/container.xml': CONTAINER, 'OEBPS/content.opf': pack, 'OEBPS/toc.xhtml': nav,
       ['OEBPS/' + decodeURIComponent(first)]: CHAPTER.replace('<p>Hello.</p>', '<h1 id="a">First</h1>'),
       ['OEBPS/' + decodeURIComponent(second)]: CHAPTER.replace('<p>Hello.</p>', '<h1 id="a">Second</h1>'),
@@ -237,10 +265,31 @@ for (const build of BUILDS) describe(`the installed ${build} Reader startup (#21
       destinations.push([section.index, chapter.ownerDocument!.getElementById(row.fragment)?.textContent]);
     }
     expect(destinations).toEqual([[0, 'First'], [1, 'Second']]);
+    expect(followLink('caf%c3%a9.xhtml#a', 'a')).toEqual([[spine.indexOf('caf%C3%A9.xhtml'), 888]]);
+    expect(followLink('caf%25C3%25A9.xhtml#a', 'a')).toEqual([[spine.indexOf('caf%25C3%25A9.xhtml'), 888]]);
     expect(book.spine.get('café.xhtml#a')?.index).toBe(spine.indexOf('caf%C3%A9.xhtml'));
     expect(book.spine.get('caf%2525C3%2525A9.xhtml#a')?.index).toBe(spine.indexOf('caf%25C3%25A9.xhtml'));
     expect(book.spine.get('missing.xhtml#a')).toBeNull();
   });
+  it.each([
+    ['note', 'note'], ['注释', '注释'], ['caf%C3%A9', 'café'], ['caf%25C3%25A9', 'caf%C3%A9'], ['50%', '50%'],
+  ])('follows a text link to the exact ID for #%s (#963)', async (hash, id) => {
+    const { followLink } = await open(build, DOCUMENTS.valid);
+    expect(followLink('ch1.xhtml#' + hash, id)).toEqual([[0, 888]]);
+  });
+
+  it.each([
+    ['./ch1.xhtml', 'ch1.xhtml'], ['ch1.xhtml', 'ch%31.xhtml'], ['caf%C3%A9.xhtml', 'caf%c3%a9.xhtml'],
+  ])('follows a text link when the manifest names %s and the link names %s (#968)', async (manifest, link) => {
+    const pack = opf('<itemref idref="c1"/>').replace('ch1.xhtml', manifest);
+    const { followLink, posted } = await open(build, archive({
+      'META-INF/container.xml': CONTAINER, 'OEBPS/content.opf': pack,
+      ['OEBPS/' + decodeURIComponent(manifest.replace('./', ''))]: CHAPTER,
+    }));
+    expect(posted.some(event => event.type === 'onReady')).toBe(true);
+    expect(followLink(link + '#note', 'note')).toEqual([[0, 888]]);
+  });
+
   it('opens the first repeated section when Contents targets a heading (#529)', async () => {
     const pack = opf('<itemref idref="c1"/><itemref idref="c1"/>').replace('version="2.0"', 'version="3.0"')
       .replace('</manifest>', '<item id="nav" href="toc.xhtml" properties="nav" media-type="application/xhtml+xml"/></manifest>');

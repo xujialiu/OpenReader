@@ -262,7 +262,7 @@ index 86d814d..40c38c3 100644
    const goPrevious = (0, _react.useCallback)(options => {
      webViewInjectFunctions.injectJavaScript(book, `
 diff --git a/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js b/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js
-index 89aee23..fb3aeb1 100644
+index 89aee23..1990fa5 100644
 --- a/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js
 +++ b/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js
 @@ -1077,7 +1077,16 @@ var _default = exports.default = `
@@ -323,7 +323,37 @@ index 89aee23..fb3aeb1 100644
                  "max-height": i + "px!important",
                  "page-break-inside": "avoid",
                  "break-inside": "avoid",
-@@ -9258,12 +9265,14 @@ var _default = exports.default = `
+@@ -5233,7 +5240,28 @@
+         handleLinks(t) {
+           t &&
+             t.on(l.c.CONTENTS.LINK_CLICKED, (t) => {
+-              let e = this.book.path.relative(t);
++              // A link's URL hash is escaped. Contents.locationOf expects the ID itself (#963).
++              const hash = t.indexOf("#");
++              const path = hash < 0 ? t : t.slice(0, hash);
++              let e = this.book.path.relative(path);
++              // The URL resolved dot segments and may spell escapes differently from the manifest (#968).
++              if (this.book.spine.get(e)?.href !== e) {
++                const key = value => {
++                  try {
++                    return new URL(this.book.path.resolve(value), window.location.href).pathname.split("/")
++                      .map(part => encodeURIComponent(decodeURIComponent(part))).join("/");
++                  } catch { return null; }
++                };
++                const target = key(e);
++                const section = target && this.book.spine.spineItems.find(item => item.href && key(item.href) === target);
++                if (!section) return;
++                e = section.href;
++              }
++              if (hash >= 0) {
++                let id = t.slice(hash + 1);
++                try { id = decodeURIComponent(id); } catch { /* Keep a literal percent sign. */ }
++                e += "#" + id;
++              }
+               this.display(e);
+             });
+         }
+@@ -9258,12 +9286,14 @@ var _default = exports.default = `
                    )),
                    t.href &&
                      ((t.url = e(t.href, !0)), (t.canonical = i(t.href))),
@@ -339,7 +369,7 @@ index 89aee23..fb3aeb1 100644
                    "yes" === t.linear
                      ? ((t.prev = function () {
                          let e = t.index;
-@@ -9304,18 +9313,32 @@ var _default = exports.default = `
+@@ -9304,18 +9334,32 @@ var _default = exports.default = `
                    ? (e = this.spineById[t.substring(1)])
                    : "string" == typeof t &&
                      ((t = t.split("#")[0]),
@@ -377,7 +407,7 @@ index 89aee23..fb3aeb1 100644
                (this.spineById[t.idref] = e),
                e
              );
-@@ -9788,7 +9811,7 @@ var _default = exports.default = `
+@@ -9788,7 +9832,7 @@ var _default = exports.default = `
            return (
              Array.prototype.slice.call(i).forEach(function (t) {
                var i = t.getAttribute("id"),
@@ -386,7 +416,7 @@ index 89aee23..fb3aeb1 100644
                  r = t.getAttribute("media-type") || "",
                  s = t.getAttribute("media-overlay") || "",
                  o = t.getAttribute("properties") || "";
-@@ -9835,7 +9858,7 @@ var _default = exports.default = `
+@@ -9835,7 +9879,7 @@ var _default = exports.default = `
          }
          findNavPath(t) {
            var e = Object(s.qsp)(t, "item", { properties: "nav" });
@@ -395,7 +425,7 @@ index 89aee23..fb3aeb1 100644
          }
          findNcxPath(t, e) {
            var i,
-@@ -9845,7 +9868,7 @@ var _default = exports.default = `
+@@ -9845,7 +9889,7 @@ var _default = exports.default = `
            return (
              n ||
                ((i = e.getAttribute("toc")) && (n = t.querySelector("#" + i))),
@@ -404,7 +434,7 @@ index 89aee23..fb3aeb1 100644
            );
          }
          findCoverPath(t) {
-@@ -9906,6 +9929,14 @@ var _default = exports.default = `
+@@ -9906,6 +9950,14 @@ var _default = exports.default = `
              (this.metadata = void 0);
          }
        };
@@ -419,7 +449,7 @@ index 89aee23..fb3aeb1 100644
        var S = class {
            constructor(t, e = "") {
              (this.toc = []),
-@@ -9972,9 +10003,27 @@ var _default = exports.default = `
+@@ -9972,9 +10024,27 @@ var _default = exports.default = `
              var e = Object(s.querySelectorByType)(t, "nav", "toc"),
                i = [];
              if (!e) return i;
@@ -447,7 +477,7 @@ index 89aee23..fb3aeb1 100644
            parseNavList(t, e) {
              const i = [];
              if (!t) return i;
-@@ -9985,16 +10034,33 @@ var _default = exports.default = `
+@@ -9985,16 +10055,33 @@ var _default = exports.default = `
              }
              return i;
            }
@@ -484,7 +514,7 @@ index 89aee23..fb3aeb1 100644
                h = [],
                l = Object(s.filterChildren)(t, "ol", !0);
              return (
-@@ -10028,22 +10094,27 @@ var _default = exports.default = `
+@@ -10028,22 +10115,27 @@ var _default = exports.default = `
              };
            }
            parseNcx(t) {
@@ -524,7 +554,7 @@ index 89aee23..fb3aeb1 100644
                r = Object(s.qs)(t, "navLabel"),
                o = r.textContent ? r.textContent : "",
                a = t.parentNode;
-@@ -10962,6 +11033,8 @@ var _default = exports.default = `
+@@ -10962,6 +11054,8 @@ var _default = exports.default = `
              t &&
                this.open(t, this.settings.openAs).catch((e) => {
                  var i = new Error("Cannot load book at " + t);
@@ -956,7 +986,7 @@ index 1d2825a..735a0b2 100644
    const goPrevious = useCallback(options => {
      webViewInjectFunctions.injectJavaScript(book, `
 diff --git a/node_modules/@epubjs-react-native/core/lib/module/epubjs.js b/node_modules/@epubjs-react-native/core/lib/module/epubjs.js
-index f6b746d..7e93a58 100644
+index f6b746d..9ebda17 100644
 --- a/node_modules/@epubjs-react-native/core/lib/module/epubjs.js
 +++ b/node_modules/@epubjs-react-native/core/lib/module/epubjs.js
 @@ -1071,7 +1071,16 @@ export default `
@@ -1017,7 +1047,37 @@ index f6b746d..7e93a58 100644
                  "max-height": i + "px!important",
                  "page-break-inside": "avoid",
                  "break-inside": "avoid",
-@@ -9252,12 +9259,14 @@ export default `
+@@ -5227,7 +5234,28 @@
+         handleLinks(t) {
+           t &&
+             t.on(l.c.CONTENTS.LINK_CLICKED, (t) => {
+-              let e = this.book.path.relative(t);
++              // A link's URL hash is escaped. Contents.locationOf expects the ID itself (#963).
++              const hash = t.indexOf("#");
++              const path = hash < 0 ? t : t.slice(0, hash);
++              let e = this.book.path.relative(path);
++              // The URL resolved dot segments and may spell escapes differently from the manifest (#968).
++              if (this.book.spine.get(e)?.href !== e) {
++                const key = value => {
++                  try {
++                    return new URL(this.book.path.resolve(value), window.location.href).pathname.split("/")
++                      .map(part => encodeURIComponent(decodeURIComponent(part))).join("/");
++                  } catch { return null; }
++                };
++                const target = key(e);
++                const section = target && this.book.spine.spineItems.find(item => item.href && key(item.href) === target);
++                if (!section) return;
++                e = section.href;
++              }
++              if (hash >= 0) {
++                let id = t.slice(hash + 1);
++                try { id = decodeURIComponent(id); } catch { /* Keep a literal percent sign. */ }
++                e += "#" + id;
++              }
+               this.display(e);
+             });
+         }
+@@ -9252,12 +9280,14 @@ export default `
                    )),
                    t.href &&
                      ((t.url = e(t.href, !0)), (t.canonical = i(t.href))),
@@ -1033,7 +1093,7 @@ index f6b746d..7e93a58 100644
                    "yes" === t.linear
                      ? ((t.prev = function () {
                          let e = t.index;
-@@ -9298,18 +9307,32 @@ export default `
+@@ -9298,18 +9328,32 @@ export default `
                    ? (e = this.spineById[t.substring(1)])
                    : "string" == typeof t &&
                      ((t = t.split("#")[0]),
@@ -1071,7 +1131,7 @@ index f6b746d..7e93a58 100644
                (this.spineById[t.idref] = e),
                e
              );
-@@ -9782,7 +9805,7 @@ export default `
+@@ -9782,7 +9826,7 @@ export default `
            return (
              Array.prototype.slice.call(i).forEach(function (t) {
                var i = t.getAttribute("id"),
@@ -1080,7 +1140,7 @@ index f6b746d..7e93a58 100644
                  r = t.getAttribute("media-type") || "",
                  s = t.getAttribute("media-overlay") || "",
                  o = t.getAttribute("properties") || "";
-@@ -9829,7 +9852,7 @@ export default `
+@@ -9829,7 +9873,7 @@ export default `
          }
          findNavPath(t) {
            var e = Object(s.qsp)(t, "item", { properties: "nav" });
@@ -1089,7 +1149,7 @@ index f6b746d..7e93a58 100644
          }
          findNcxPath(t, e) {
            var i,
-@@ -9839,7 +9862,7 @@ export default `
+@@ -9839,7 +9883,7 @@ export default `
            return (
              n ||
                ((i = e.getAttribute("toc")) && (n = t.querySelector("#" + i))),
@@ -1098,7 +1158,7 @@ index f6b746d..7e93a58 100644
            );
          }
          findCoverPath(t) {
-@@ -9900,6 +9923,14 @@ export default `
+@@ -9900,6 +9944,14 @@ export default `
              (this.metadata = void 0);
          }
        };
@@ -1113,7 +1173,7 @@ index f6b746d..7e93a58 100644
        var S = class {
            constructor(t, e = "") {
              (this.toc = []),
-@@ -9966,9 +9997,27 @@ export default `
+@@ -9966,9 +10018,27 @@ export default `
              var e = Object(s.querySelectorByType)(t, "nav", "toc"),
                i = [];
              if (!e) return i;
@@ -1141,7 +1201,7 @@ index f6b746d..7e93a58 100644
            parseNavList(t, e) {
              const i = [];
              if (!t) return i;
-@@ -9979,16 +10028,33 @@ export default `
+@@ -9979,16 +10049,33 @@ export default `
              }
              return i;
            }
@@ -1178,7 +1238,7 @@ index f6b746d..7e93a58 100644
                h = [],
                l = Object(s.filterChildren)(t, "ol", !0);
              return (
-@@ -10022,22 +10088,27 @@ export default `
+@@ -10022,22 +10109,27 @@ export default `
              };
            }
            parseNcx(t) {
@@ -1218,7 +1278,7 @@ index f6b746d..7e93a58 100644
                r = Object(s.qs)(t, "navLabel"),
                o = r.textContent ? r.textContent : "",
                a = t.parentNode;
-@@ -10956,6 +11027,8 @@ export default `
+@@ -10956,6 +11048,8 @@ export default `
              t &&
                this.open(t, this.settings.openAs).catch((e) => {
                  var i = new Error("Cannot load book at " + t);
