@@ -339,12 +339,23 @@ export function replaceEpubPublication(id: DocumentId, archive: File, bytes: Uin
   return done;
 }
 
+// Like File.exists, Directory.exists can be false for a listed but inaccessible
+// package. Its removal must succeed before a same-size replacement can reuse it.
+function listed(directory: Directory): boolean {
+  const name = directory.name;
+  return directory.parentDirectory.list().some(entry => entry.name === name);
+}
+
+function hasDocumentDirectory(root: Directory): boolean {
+  return root.exists || (root.parentDirectory.exists && listed(root));
+}
+
 /** Repair can change text without changing chapter sizes (#933). Retire only
  * extracted files, keeping both readers' own pages. Run synchronously with
  * archive placement so another open cannot join an obsolete preparation. */
 export function retireChangedPublication(id: DocumentId, unchanged?: () => boolean): void {
   const packages = [new Directory(publicationRoot(id), 'publication'), new Directory(legacyDirectory(id), 'publication')]
-    .filter(directory => directory.exists);
+    .filter(directory => directory.exists || (hasDocumentDirectory(directory.parentDirectory) && listed(directory)));
   if (!packages.length && !pending.has(id)) return;
   if (unchanged?.()) return;
   if (pending.has(id)) throw new Error('The Document is in use. Try the repair again.');
@@ -357,9 +368,9 @@ export function discardEpubPublication(id: DocumentId): Promise<void> {
   if (last?.kind === 'discard') return last.done;
   const done = enqueue(id, () => {
     const root = new Directory(publicationRoot(id));
-    if (root.exists) root.delete();
+    if (hasDocumentDirectory(root)) root.delete();
     const legacy = legacyDirectory(id);
-    if (legacy.exists) legacy.delete();
+    if (hasDocumentDirectory(legacy)) legacy.delete();
   });
   pending.set(id, { kind: 'discard', done });
   return done;
