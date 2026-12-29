@@ -148,8 +148,10 @@ export function speechifyVoices(list: readonly SpeechifyVoice[]): VoiceInfo[] {
   const entries = list.flatMap((voice) => {
     const id = str(voice?.id);
     if (!id) return [];
+    const locale = str(voice.locale) || MULTILINGUAL;
+    if (!LOCALE.test(locale)) return [];
     const gender = str(voice.gender);
-    return [{ id, locale: str(voice.locale) || MULTILINGUAL, name: str(voice.display_name) || id, gender: gender === 'male' || gender === 'female' ? gender : '' }];
+    return [{ id, locale, name: str(voice.display_name) || id, gender: gender === 'male' || gender === 'female' ? gender : '' }];
   });
   const shared = new Map<string, number>();
   for (const entry of entries) {

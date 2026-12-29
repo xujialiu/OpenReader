@@ -289,7 +289,7 @@ export type FishModel = {
 /** The voice a model is listed as: its grouping locale may include a published English region, while the id keeps the stable base-language prefix. */
 export function fishVoice(model: FishModel): VoiceInfo | null {
   const id = str(model._id);
-  if (!id) return null;
+  if (!ONE_MODEL_ID.test(id)) return null;
   // Keep the id's prefix even for language tags this code does not recognise:
   // the display group must not decide whether a saved Voice still resolves.
   const languageLocale = localeOfLanguages(model.languages);
@@ -309,8 +309,6 @@ export function fishVoice(model: FishModel): VoiceInfo | null {
 
 /** The official list can contain service entries or models withdrawn from the library; only explicit incompatibilities are filtered. */
 function publicFishVoice(model: FishModel): VoiceInfo | null {
-  const id = str(model._id);
-  if (!ONE_MODEL_ID.test(id)) return null;
   if (typeof model.type === 'string' && model.type && model.type !== 'tts') return null;
   if (typeof model.state === 'string' && model.state && model.state !== 'trained') return null;
   if (model.dmca_taken_down === true) return null;

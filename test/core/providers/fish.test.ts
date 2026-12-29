@@ -383,6 +383,13 @@ describe('fishReason', () => {
 });
 
 describe('listVoices', () => {
+  it('keeps valid references and Default when Your voices includes unusable IDs (#1052)', async () => {
+    const p = provider(async () => page([
+      model('not-a-model-id', 'Invalid'), model('default', 'Invalid default'), model(ID_A, 'Own'),
+    ]), { includeOfficial: false });
+    await expect(p.listVoices()).resolves.toEqual([{ id: `en/${ID_A}`, label: 'Own', locale: 'en' }, DEFAULT_ENTRY]);
+  });
+
   it('lists the account’s own voices page by page under their locales, then the default voice', async () => {
     const fetchImpl = vi.fn(async (url: string) =>
       url.includes('page_number=1') ? page([model(ID_A, 'jjk narrator'), model(ID_B, '中文', ['zh'])], true) : page([model(ID_C, 'Both', ['es', 'en'])]),

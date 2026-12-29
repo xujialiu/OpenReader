@@ -188,6 +188,20 @@ describe('createSpeechifyProvider', () => {
   });
 
   describe('listVoices', () => {
+    it('skips undecodable locales before disambiguating names and keeps a missing locale (#1052)', async () => {
+      const p = provider(async () => page([
+        voice('other', 'en_US', 'George'), voice('george', 'en-US'), { id: 'unknown' },
+      ]));
+      await expect(p.listVoices()).resolves.toEqual([
+        { id: 'en-US/george', label: 'George (male)', locale: 'en-US' },
+        { id: 'mul/unknown', label: 'unknown', locale: 'mul' },
+      ]);
+    });
+
+    it('returns no Voices if every locale would make synthesis fail (#1052)', async () => {
+      await expect(provider(async () => page([voice('george', 'not a locale')])).listVoices()).resolves.toEqual([]);
+    });
+
     it('keeps Voices next to a null row (#796)', async () => {
       const p = provider(async () => page([null, voice('george', 'en-US')]));
       await expect(p.listVoices()).resolves.toEqual([{ id: 'en-US/george', label: 'George (male)', locale: 'en-US' }]);
