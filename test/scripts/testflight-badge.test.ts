@@ -103,7 +103,13 @@ describe('a failed TestFlight read cannot replace the last published answer (#86
       const key = generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey;
       process.env.ASC_PRIVATE_KEY = key.export({ type: 'pkcs8', format: 'pem' });
       const answers = ${JSON.stringify(answers)};
-      globalThis.fetch = async () => new Response(answers.shift());
+      let next;
+      globalThis.fetch = async url => {
+        if (next && url !== next) throw new Error('Unexpected continuation request');
+        const body = answers.shift();
+        try { next = JSON.parse(body).links?.next; } catch { /* Return unreadable fixtures as sent. */ }
+        return new Response(body);
+      };
     `;
     return spawnSync(process.execPath, [
       '--import', 'data:text/javascript,' + encodeURIComponent(setup), join(ROOT, 'scripts/testflight-badge.mjs'),
@@ -127,6 +133,31 @@ describe('a failed TestFlight read cannot replace the last published answer (#86
     const incomplete = { ...testing, included: testing.included.filter(row => row.type !== type) };
     const records = listing(build('9', 'IN_BETA_TESTING', '1.0.1'), incomplete);
     expect(() => testedBuild(records)).toThrow(/App Store Connect/);
+  });
+
+  const next = 'https://api.appstoreconnect.apple.com/v1/builds?cursor=fixture%2Bnext';
+  const page = (row: ReturnType<typeof build>, url = next) => JSON.stringify({ ...listing(row), links: { next: url } });
+
+  it('selects the highest testing Build Number across all pages (#1012)', () => {
+    const waiting = page(build('11', 'BETA_APPROVED'));
+    const old = build('9', 'IN_BETA_TESTING');
+    const newest = JSON.stringify(listing(testing));
+    for (const pages of [[waiting, newest], [page(old), newest], [page(testing), JSON.stringify(listing(old))],
+      [waiting, page(old, next + '2'), newest]]) {
+      const result = run(group, ...pages);
+      expect(result.status, result.stderr).toBe(0);
+      expect(JSON.parse(result.stdout)).toEqual(badge('1.0.0 (10)'));
+    }
+  });
+
+  it('never publishes a partial listing after a failed or repeated continuation (#1012)', () => {
+    for (const pages of [[page(testing), '{"data":'], [page(testing), page(testing), empty],
+      [page(testing, '/v1/betaGroups?cursor=wrong'), empty]]) {
+      const result = run(group, ...pages);
+      expect(result.status).toBe(1);
+      expect(result.stdout).toBe('');
+      expect(result.stderr).toContain('App Store Connect');
+    }
   });
 
   it('reports none for a disabled link or empty group and still prints a verified build', () => {
