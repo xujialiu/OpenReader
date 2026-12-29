@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { fixture, model, mp3, options, SPEECH } from './openrouter-fixture';
+import { fixture, model, MODELS, mp3, options, SPEECH } from './openrouter-fixture';
 
 it.each([
   [400, 'unknown'], [401, 'auth'], [403, 'auth'], [402, 'quota'], [404, 'unknown'], [429, 'rate-limit'],
@@ -9,6 +9,34 @@ it.each([
   await expect(result).rejects.toMatchObject({ kind, retriable: status === 429, message: expect.stringContaining(String(status)) });
   await expect(result).rejects.not.toThrow(/test-key|secret text/);
   expect(posts()).toHaveLength(1);
+});
+
+it('recovers a cold OpenRouter route before sending speech once (#911)', async () => {
+  const { provider, fetch, wait, posts } = fixture();
+  fetch.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  const clip = await provider().synthesize('Read', options());
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([MODELS, MODELS, SPEECH]);
+  expect(wait.mock.calls).toEqual([[500]]);
+  expect(posts()).toHaveLength(1);
+  expect(clip.note).toContain('retry of HTTP 503');
+});
+
+it.each([true, false])('bounds synthesis to three tries when discovery recovers midway (%s, #911)', async recovers => {
+  const { provider, fetch, wait } = fixture([model()], () => new Response(null, { status: 502 }));
+  fetch.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  if (!recovers) fetch.mockImplementation(async () => new Response(null, { status: 502 }));
+  await expect(provider().synthesize('Read', options())).rejects.toMatchObject({ retriable: false, status: 502 });
+  expect(wait.mock.calls).toEqual([[500], [1000]]);
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual(recovers ? [MODELS, MODELS, SPEECH, SPEECH] : [MODELS, MODELS, MODELS]);
+});
+
+it('stops before the next Model request after cancellation during a discovery retry (#911)', async () => {
+  const stop = new AbortController();
+  const { provider, fetch, wait } = fixture();
+  fetch.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  wait.mockImplementation(async () => stop.abort());
+  await expect(provider().synthesize('Read', { ...options(), signal: stop.signal })).rejects.toThrow(/aborted/);
+  expect(fetch).toHaveBeenCalledOnce();
 });
 
 it('retries only server errors with the identical Model, speaker and timing request', async () => {

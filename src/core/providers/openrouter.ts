@@ -2,7 +2,7 @@ import { PCM_SAMPLE_RATE } from './audio';
 import { SynthesisError } from './errors';
 import { decodeFishVoice, fishVoiceIds, listPublicFishVoices, type FishDeps } from './fish';
 import { openRouterClip } from './openrouter-audio';
-import { decodeOpenRouterVoice, openRouterVoiceId } from './openrouter-catalog';
+import { decodeOpenRouterVoice, openRouterVoiceId, type SpeechRoute } from './openrouter-catalog';
 import { openRouterJSON, openRouterRequest, sharedOpenRouterCatalog, type OpenRouterCatalog } from './openrouter-http';
 import { throwIfAborted } from './response';
 import { askThroughServerErrors } from './server-error';
@@ -71,18 +71,22 @@ export function createOpenRouterProvider(cfg: OpenRouterConfig, deps: FishDeps &
       const { model, voice } = pair;
       if (!isSpeakable(text)) return { audio: 'pcm', samples: new Uint8Array(0), sampleRate: PCM_SAMPLE_RATE, note: 'no speakable text' };
 
-      // The exact recorded choice must still have a route. Fish reference IDs
-      // are independent of which public sources are currently visible.
-      const entry = (await catalog.load(deps.fetch, model, signal)).get(model);
-      const route = entry?.fish && /^[a-f0-9]{32}$/i.test(voice) ? entry.fish : entry?.speakers.get(voice)?.route;
-      if (!route) throw new SynthesisError('unknown', 'OpenRouter no longer lists this Model and Voice.');
-      const body = {
-        model, input: text, response_format: route.format,
-        ...(voice ? { voice } : {}),
-        ...(route.provider ? { provider: route.provider } : {}),
-        ...(route.timed ? { timestamp_granularities: ['word'] } : {}),
-      };
+      // Discovery shares the synthesis retry limit. Once resolved, keep the
+      // route even if a menu refresh replaces the catalogue between attempts.
+      let route: SpeechRoute | undefined;
       return askThroughServerErrors(async () => {
+        if (!route) {
+          const entry = (await catalog.load(deps.fetch, model, signal)).get(model);
+          // Saved Fish references are independent of the visible Voice sources.
+          route = entry?.fish && /^[a-f0-9]{32}$/i.test(voice) ? entry.fish : entry?.speakers.get(voice)?.route;
+          if (!route) throw new SynthesisError('unknown', 'OpenRouter no longer lists this Model and Voice.');
+        }
+        const body = {
+          model, input: text, response_format: route.format,
+          ...(voice ? { voice } : {}),
+          ...(route.provider ? { provider: route.provider } : {}),
+          ...(route.timed ? { timestamp_granularities: ['word'] } : {}),
+        };
         const reply = await openRouterRequest(deps.fetch, { path: '/audio/speech', key, body }, signal);
         return openRouterClip(reply, route, text, signal);
       }, { what: 'OpenRouter speech', signal, pause });
