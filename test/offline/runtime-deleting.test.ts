@@ -291,7 +291,37 @@ it('adds chapters to an unfinished selection and resumes only its work after rel
   expect((await shown()).downloaded).toEqual(['one', 'two']);
 });
 
-it.each(['added', 'resumed'])('picks up a chapter %s during the final progress read without resuming other work (#492, #603)', async action => {
+it.each(['delete', 'bracket change'])('accepts a fresh selection after a %s removes coverage during a pass (#926)', async action => {
+  await open([
+    { id: 'old', texts: ['A [bird] sings.'] }, { id: 'next', texts: ['In flight.'] },
+  ], async (repository, catalog) => {
+    await repository.saveClip('book', voice, 'A bird sings.',
+      { audio: 'encoded', bytes: Uint8Array.of(1, 2, 3), mediaType: 'audio/mp4' }, () => true);
+    await catalog.saveTasks([{ id: 'saved', document: 'book', voice, state: 'done', chapters: ['old'], failed: [], error: null }]);
+  });
+  await vi.waitFor(() => expect(runtime.chapterProgress('book', voice).get('old')?.complete).toBe(true));
+  mock.hold = true;
+  await runtime.startDownload('book', voice, ['next']);
+  await vi.waitFor(() => expect(mock.held.has('In flight.')).toBe(true));
+  const current = action === 'delete' ? settings : { ...settings, stripBrackets: false };
+  if (action === 'delete') await runtime.deleteDownloaded('book', voice, ['old']);
+  else runtime.configureDownloads(current);
+  await vi.waitFor(() => expect(runtime.chapterProgress('book', voice).get('old')?.complete).toBe(false));
+  mock.hold = false;
+  expect(await runtime.startDownload('book', voice, ['old'])).toBe(true);
+  answerAll();
+  await vi.waitFor(() => expect(runtime.downloadTasks('book')[0].state).toBe('done'));
+  const speech = action === 'delete' ? 'A bird sings.' : 'A [bird] sings.';
+  expect(mock.asked).toEqual(['In flight.', speech]);
+  expect(saved(speech)).toEqual({ file: true, rows: 1 });
+  await launch(current);
+  expect((await shown()).downloaded).toEqual(['old', 'next']);
+});
+
+it.each([
+  { action: 'added', during: 'Clip save' }, { action: 'resumed', during: 'Clip save' },
+  { action: 'added', during: 'progress read' }, { action: 'resumed', during: 'progress read' },
+])('picks up a chapter $action during the final $during without resuming other work (#492, #603, #936)', async ({ action, during }) => {
   await open([
     { id: 'one', texts: ['First.'] }, { id: 'paused', texts: ['Paused.'] }, { id: 'added', texts: ['Added.'] },
   ], async (_repository, catalog) => {
@@ -303,25 +333,34 @@ it.each(['added', 'resumed'])('picks up a chapter %s during the final progress r
   await vi.waitFor(() => expect(mock.held.has('First.')).toBe(true));
   const [task] = runtime.downloadTasks('book');
   const repository = mock.repository as OfflineRepository;
-  const progress = repository.progress.bind(repository);
-  const finalRead = Promise.withResolvers<void>();
+  const atBoundary = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
-  const read = vi.spyOn(repository, 'progress').mockImplementation(async (...args) => {
-    const snapshot = await progress(...args);
-    if (task.state === 'downloading' && !task.writing?.length) {
-      finalRead.resolve();
+  const { catalog } = repository;
+  const save = catalog.saveTasks.bind(catalog);
+  const progress = repository.progress.bind(repository);
+  const held = during === 'Clip save'
+    ? vi.spyOn(catalog, 'saveTasks').mockImplementationOnce(async (...args) => {
+      await save(...args);
+      atBoundary.resolve();
       await release.promise;
-    }
-    return snapshot;
-  });
+    })
+    : vi.spyOn(repository, 'progress').mockImplementation(async (...args) => {
+      const snapshot = await progress(...args);
+      if (task.state === 'downloading' && !task.writing?.length) {
+        atBoundary.resolve();
+        await release.promise;
+      }
+      return snapshot;
+    });
   try {
     mock.hold = false;
     answerAll();
-    await finalRead.promise;
+    await atBoundary.promise;
+    expect(task.writing).toEqual(during === 'Clip save' ? ['one'] : []);
     if (action === 'resumed') runtime.toggleChapter(task, 'added');
-    else await runtime.startDownload('book', voice, ['added']);
+    else expect(await runtime.startDownload('book', voice, ['added'])).toBe(true);
   } finally {
-    read.mockRestore();
+    held.mockRestore();
     release.resolve();
   }
   await vi.waitFor(() => expect(task.state).toBe('paused'));
@@ -748,6 +787,56 @@ it.each(['chapter', 'mixed', 'voice', 'kept Voice', 'document'])(
     } finally { gate.resolve(); read.mockRestore(); }
   },
 );
+
+it.each(['before', 'after while cleaning', 'after'])('orders Download selected by confirmation time around a queued deletion, %s (#896)', async timing => {
+  await open([{ id: 'a', texts: ['First.'] }, { id: 'b', texts: ['Saved.', 'Missing.'] }], async (repository, catalog) => {
+    const audio: SynthesisResult = { audio: 'encoded', bytes: Uint8Array.of(1, 2, 3), mediaType: 'audio/mp4' };
+    for (const text of ['First.', 'Saved.']) await repository.saveClip('book', voice, text, audio, () => true);
+    await catalog.saveTasks([{
+      id: 'partial', document: 'book', voice, chapters: ['a', 'b'], state: 'done', failed: ['b'], error: null,
+    }]);
+  });
+  await vi.waitFor(() => expect(runtime.chapterProgress('book', voice).get('b')?.count).toBe(1));
+  const cleaning = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const remove = files.remove.bind(files);
+  const cleanup = vi.spyOn(files, 'remove').mockImplementationOnce(async address => {
+    cleaning.resolve();
+    await release.promise;
+    await remove(address);
+  });
+  const gate = Promise.withResolvers<void>();
+  const read = vi.spyOn(await import('../../src/keys/store'), 'readProviderKey').mockImplementationOnce(async () => {
+    await gate.promise;
+    return { outcome: 'found', secret: 'fixture' };
+  });
+  try {
+    const first = runtime.deleteDownloaded('book', voice, ['a']);
+    await cleaning.promise;
+    const start = () => runtime.startDownload('book', voice, ['b']);
+    const earlier = timing === 'before' ? start() : undefined;
+    const second = runtime.deleteDownloaded('book', voice, ['b']);
+    const selection = earlier ?? start();
+    expect(read).toHaveBeenCalledOnce();
+    if (timing !== 'after') {
+      gate.resolve();
+      if (await selection) await vi.waitFor(() => expect(mock.asked).toContain('Missing.'));
+    }
+    release.resolve();
+    await Promise.all([first, second]);
+    gate.resolve();
+    const accepted = await selection;
+    if (accepted) await vi.waitFor(() => expect(runtime.downloadTasks('book').every(t => t.state === 'done')).toBe(true));
+    const expected = timing === 'after' ? ['Saved.', 'Missing.'] : ['Missing.'];
+    expect(mock.asked).toEqual(earlier ? [] : expected);
+    expect(accepted).toBe(!earlier);
+    expect(await savedOf('b')).toBe(earlier ? 0 : 2);
+    expect((await (mock.repository as OfflineRepository).tasks()).flatMap(t => t.chapters)).toEqual(earlier ? [] : ['b']);
+  } finally {
+    gate.resolve(); release.resolve();
+    cleanup.mockRestore(); read.mockRestore();
+  }
+});
 
 it('keeps the managed Voice downloading and removes the other Voice including stranded Clips (#586)', async () => {
   await open([{ id: 'one', texts: lines('One', 4) }, { id: 'two', texts: lines('Two', 4) }]);

@@ -394,12 +394,15 @@ export class OfflineCatalog {
     );
     return rows.map((row) => row.document);
   }
-  async pendingDeletes(document?: string, limit = -1): Promise<StoredAudio[]> {
+  async pendingDeletes(document?: string, limit = -1, after?: AudioAddress): Promise<StoredAudio[]> {
     const rows = await this.db.getAllAsync<{ metadata: string }>(
-      document === undefined
-        ? "SELECT metadata FROM clips WHERE state='deleting' ORDER BY document,voice,key LIMIT ?"
-        : "SELECT metadata FROM clips WHERE state='deleting' AND document=? ORDER BY voice,key LIMIT ?",
-      ...(document === undefined ? [limit] : [document, limit]),
+      `SELECT metadata FROM clips WHERE state='deleting'
+       ${document === undefined ? "" : "AND document=?"}
+       ${after ? "AND (document,voice,key) > (?,?,?)" : ""}
+       ORDER BY document,voice,key LIMIT ?`,
+      ...(document === undefined ? [] : [document]),
+      ...(after ? [after.document, after.voice, after.key] : []),
+      limit,
     );
     return rows.map((row) => JSON.parse(row.metadata) as StoredAudio);
   }

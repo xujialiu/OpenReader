@@ -361,15 +361,18 @@ export function createScheduler(deps: SchedulerDeps) {
       }
       return null;
     }
-    async function begin() {
-      try { plan = await deps.plan(task.document); }
-      catch (error) { unreadable = { error }; return; }
-      if (!going()) return;
+    function nextChapter() {
       const failed = new Set(task.failed);
       const paused = new Set([...(task.paused ?? []), ...(task.recheckHeld ?? [])]);
       const chosen = new Set(task.chapters);
       const writing = new Set(begun.map((b) => b.id));
-      let chapter = plan?.chapters.find(({ id }) => chosen.has(id) && !finished.has(id) && !failed.has(id) && !paused.has(id) && !writing.has(id));
+      return plan?.chapters.find(({ id }) => chosen.has(id) && !finished.has(id) && !failed.has(id) && !paused.has(id) && !writing.has(id));
+    }
+    async function begin() {
+      try { plan = await deps.plan(task.document); }
+      catch (error) { unreadable = { error }; return; }
+      if (!going()) return;
+      let chapter = nextChapter();
       if (!chapter) { ended = true; return; }
       const b: Begun = { id: chapter.id, texts: null, taken: 0, out: 0, stopped: false, preparing: false };
       try {
@@ -454,7 +457,15 @@ export function createScheduler(deps: SchedulerDeps) {
           if (task.state !== state) { task.state = state; await deps.changed(); continue; }
         }
         if (out === 0 && !beginning) {
-          if (!going() || ended) break;
+          if (!going()) break;
+          if (ended) {
+            // An addition or ring resume can be waiting to save behind the
+            // last Clip. Its wake-up will arrive too late for this pass (#936).
+            if (!nextChapter()) break;
+            ended = false;
+            await deps.changed();
+            continue;
+          }
           if (away) { if (foreground()) { away = false; continue; } break; }
         }
         await new Promise<void>((resolve) => { wake = resolve; });
@@ -537,5 +548,11 @@ export function createScheduler(deps: SchedulerDeps) {
       }
     } finally { running = false; pass = null; }
   }
-  return { run };
+  // A deletion or new Speech Text can invalidate the pass's completion
+  // snapshot. Revisit only the explicit selection, keeping active retries.
+  function reselect(task: DownloadTask, chapters: readonly string[]) {
+    if (pass?.task !== task) return;
+    for (const id of chapters) pass.finished.delete(id);
+  }
+  return { run, reselect };
 }

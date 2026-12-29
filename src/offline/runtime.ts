@@ -83,7 +83,7 @@ let preparationCurrent = false;
 let fishModelChangedBeforeLoad = false;
 // Switching off retires pending work. Switching on also retires work that
 // began while disabled, before it can use a new Address or Model (#895, #897).
-// Applying a different OpenRouter Model also retires pending permissions.
+// Applying a different Fish Audio or OpenRouter Model also retires pending permissions.
 const activationChanges = new Map<ProviderId, symbol>();
 // Delete can arrive before Download selected has a task to retire (#896).
 const pendingSelections = new Set<Pick<DownloadTask, 'document' | 'voice' | 'chapters'>>();
@@ -1230,6 +1230,7 @@ export function configureDownloads(next: AppSettings): void {
     if (changedFish && !loaded) fishModelChangedBeforeLoad = true;
     // A switch away and back can finish before the task snapshot or a
     // Consent answer arrives. Neither is permission to resume the old work.
+    if (changedFish) activationChanges.set('fish', Symbol());
     if (changedOpenRouter) activationChanges.set('openrouter', Symbol());
     for (const task of tasks) {
       if (task.state === 'done') continue;
@@ -1570,6 +1571,7 @@ function queueSelection(document: string, voice: OfflineVoice, chapters: string[
     // pending failure and start the same synthesis again (#492). Once its
     // window is empty it may be in the final progress read, so queue then.
     if (!task.writing?.length || !["preparing", "downloading"].includes(task.state)) task.state = "queued";
+    else scheduler.reselect(task, chapters);
     task.error = null;
   } else
     tasks.push({
@@ -1679,12 +1681,8 @@ async function reconcileStoppedDownloads(document?: string): Promise<void> {
 // Two deletions sharing a Clip must each see the other's committed ownership.
 let chapterDeletion: Promise<void> = Promise.resolve();
 export async function deleteDownloaded(document: string, voice: OfflineVoice, chapters: string[]): Promise<void> {
-  const deletion = chapterDeletion.then(() => deleteSelectedChapters(document, voice, chapters));
-  chapterDeletion = deletion.catch(() => {});
-  return deletion;
-}
-
-async function deleteSelectedChapters(document: string, voice: OfflineVoice, chapters: string[]): Promise<void> {
+  // Retire work at confirmation, before another deletion's file cleanup.
+  // A later selection owns its own requests even while this one waits (#896).
   if (!planOf(document)) return;
   const selected = new Set(chapters);
   const matches = (task: Pick<DownloadTask, 'document' | 'voice'>) => task.document === document && sameVoice(task.voice, voice);
@@ -1704,18 +1702,23 @@ async function deleteSelectedChapters(document: string, voice: OfflineVoice, cha
     task.paused = task.paused?.filter((id) => !selected.has(id));
     if (!task.chapters.length) finishSelection(task);
   }
-  await persist();
-  const repository = await offlineRepository();
-  const remaining = new Set<string>();
-  for (const task of tasks.filter(matches)) {
-    const active = new Set(task.chapters);
-    for (const id of ownedChapters(task)) {
-      if (!selected.has(id) || active.has(id)) remaining.add(id);
+  const deletion = chapterDeletion.then(async () => {
+    if (!planOf(document)) return;
+    await persist();
+    const repository = await offlineRepository();
+    const remaining = new Set<string>();
+    for (const task of tasks.filter(matches)) {
+      const active = new Set(task.chapters);
+      for (const id of ownedChapters(task)) {
+        if (!selected.has(id) || active.has(id)) remaining.add(id);
+      }
     }
-  }
-  await repository.deleteChapters(document, voice, chapters, [...remaining],
-    () => refresh(document), releaseOwnership(matches, selected));
-  await reconcileStoppedDownloads(document);
+    await repository.deleteChapters(document, voice, chapters, [...remaining],
+      () => refresh(document), releaseOwnership(matches, selected));
+    await reconcileStoppedDownloads(document);
+  });
+  chapterDeletion = deletion.catch(() => {});
+  return deletion;
 }
 
 /** Commit the new ownership with the deletion mark (#540), without holding

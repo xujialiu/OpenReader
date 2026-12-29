@@ -245,6 +245,30 @@ it('pauses only Downloads for the previous OpenRouter Model, keeps a late Clip a
   expect(restarted.downloadTasks('other')[0].state).toBe('paused');
 });
 
+it('retires Download selected if the Fish Audio Model changes away and back during the key read (#905)', async () => {
+  const { runtime } = await fixture(settings(paid.model));
+  await start(runtime);
+  const gate = Promise.withResolvers<void>();
+  const read = vi.spyOn(await import('../../src/keys/store'), 'readProviderKey').mockImplementationOnce(async () => {
+    await gate.promise;
+    return { outcome: 'found', secret: 'test-only' };
+  });
+  const pending = runtime.startDownload('book', paid, ['a']);
+  expect(read).toHaveBeenCalledOnce();
+  runtime.configureDownloads(settings());
+  runtime.configureDownloads(settings(paid.model));
+  gate.resolve();
+  const accepted = await pending;
+  if (accepted) await vi.waitFor(() => expect(runtime.downloadTasks('book')[0]?.state).toBe('done'));
+  expect(mock.synthesize).not.toHaveBeenCalled();
+  expect(accepted).toBe(false);
+  expect(runtime.downloadTasks('book')).toEqual([]);
+
+  expect(await runtime.startDownload('book', paid, ['a'])).toBe(true);
+  await vi.waitFor(() => expect(runtime.downloadTasks('book')[0]?.state).toBe('done'));
+  expect(mock.synthesize.mock.calls).toEqual([[paid.model, 'One.'], [paid.model, 'Two.']]);
+});
+
 it('keeps a switch-away-and-back paused even before saved tasks have loaded', async () => {
   const { runtime, catalog } = await fixture();
   await catalog.saveTasks([{ id: 'old', document: 'book', voice, chapters: ['a'], state: 'queued', error: null, failed: [] }]);

@@ -225,7 +225,9 @@ it.each([false, true])('exposes chapter progress and independent volume controls
   }
 });
 
-it.each([false, true])('pauses and resumes just the narrated introduction and folds it independently, with another chapter selectable=%s (#465)', async (selectable) => {
+it.each([
+  { manage: false, selectable: false }, { manage: false, selectable: true }, { manage: true, selectable: false },
+])('pauses and resumes just the introduction and folds it independently, Manage=$manage selectable=$selectable (#465, #920)', async ({ manage, selectable }) => {
   const voice: OfflineVoice = { provider: 'azure', voice: 'v', label: 'Voice' };
   mock.chapters = [
     { id: 'intro', title: 'Introduction', depth: 0, parent: null, texts: ['Introduction.'] },
@@ -238,7 +240,7 @@ it.each([false, true])('pauses and resumes just the narrated introduction and fo
   mock.toggleChapter.mockClear();
   let tree!: ReactTestRenderer;
   const render = () => createElement(DownloadContent, {
-    document: 'book', title: 'Book', voice, place: null, manage: false, onManage: vi.fn(), onSelectAll: vi.fn(),
+    document: 'book', title: 'Book', voice, place: null, manage, onManage: vi.fn(), onSelectAll: vi.fn(),
   });
   const chapter = (id: string) => tree.root.findByProps({ id });
   const button = (id: string, label: string) => chapter(id).find(n =>
