@@ -262,7 +262,7 @@ index 86d814d..40c38c3 100644
    const goPrevious = (0, _react.useCallback)(options => {
      webViewInjectFunctions.injectJavaScript(book, `
 diff --git a/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js b/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js
-index 89aee23..4641667 100644
+index 89aee23..de46030 100644
 --- a/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js
 +++ b/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js
 @@ -507,20 +507,12 @@ var _default = exports.default = `
@@ -461,7 +461,7 @@ index 89aee23..4641667 100644
            );
          }
          findCoverPath(t) {
-@@ -9906,6 +9942,14 @@ var _default = exports.default = `
+@@ -9906,8 +9942,17 @@ var _default = exports.default = `
              (this.metadata = void 0);
          }
        };
@@ -474,9 +474,13 @@ index 89aee23..4641667 100644
 +        return value.slice(first, end);
 +      }
        var S = class {
-           constructor(t, e = "") {
+-          constructor(t, e = "") {
++          constructor(t, e = "", packageHref = href => href) {
++            this.packageHref = packageHref;
              (this.toc = []),
-@@ -9972,9 +10016,27 @@ var _default = exports.default = `
+               (this.tocByHref = {}),
+               (this.tocById = {}),
+@@ -9972,9 +10017,27 @@ var _default = exports.default = `
              var e = Object(s.querySelectorByType)(t, "nav", "toc"),
                i = [];
              if (!e) return i;
@@ -504,7 +508,7 @@ index 89aee23..4641667 100644
            parseNavList(t, e) {
              const i = [];
              if (!t) return i;
-@@ -9985,16 +10047,33 @@ var _default = exports.default = `
+@@ -9985,16 +10048,34 @@ var _default = exports.default = `
              }
              return i;
            }
@@ -534,6 +538,7 @@ index 89aee23..4641667 100644
 +            if (base && r && !/^[a-z][a-z0-9+.-]*:/i.test(r) && !r.startsWith("//")) {
 +              if (r.startsWith("#")) o = base.path + r;
 +              else o = r.startsWith("/") ? r : base.directory + r;
++              o = this.packageHref(o);
 +            }
              i || (i = o);
 -            let a = n.textContent || "",
@@ -541,7 +546,7 @@ index 89aee23..4641667 100644
                h = [],
                l = Object(s.filterChildren)(t, "ol", !0);
              return (
-@@ -10028,22 +10107,27 @@ var _default = exports.default = `
+@@ -10028,22 +10109,27 @@ var _default = exports.default = `
              };
            }
            parseNcx(t) {
@@ -562,9 +567,9 @@ index 89aee23..4641667 100644
 +            for (const point of Object(s.qsa)(t, "navPoint")) {
 +              const item = this.ncxItem(point);
 +              // NCX links are relative to the NCX document, even if the package is elsewhere (#407).
-+              if (this.tocPath && this.tocPath.directory !== "/" && item.href &&
-+                  !/^(?:[a-z][a-z0-9+.-]*:|[/?#])/i.test(item.href)) {
-+                item.href = item.href.replace(/^[^?#]+/, path => this.tocPath.join(path));
++              if (this.tocPath && item.href && !/^(?:[a-z][a-z0-9+.-]*:|[/?#])/i.test(item.href)) {
++                const dir = this.tocPath.directory;
++                item.href = this.packageHref(dir === "/" ? item.href : dir + item.href);
 +              }
 +              const parent = entries.get(point.parentNode);
 +              if (parent) parent.subitems.push(item);
@@ -581,7 +586,7 @@ index 89aee23..4641667 100644
                r = Object(s.qs)(t, "navLabel"),
                o = r.textContent ? r.textContent : "",
                a = t.parentNode;
-@@ -10962,6 +11046,8 @@ var _default = exports.default = `
+@@ -10962,6 +11048,8 @@ var _default = exports.default = `
              t &&
                this.open(t, this.settings.openAs).catch((e) => {
                  var i = new Error("Cannot load book at " + t);
@@ -590,6 +595,61 @@ index 89aee23..4641667 100644
                  this.emit(m.c.BOOK.OPEN_FAILED, i);
                });
          }
+@@ -11136,6 +11224,45 @@ var _default = exports.default = `
+                   this.opening.resolve(this);
+                 });
+         }
++        // OpenReader (#1019): ../OPS/a can name a beside OPS/book.opf.
++        // Match both paths with the package directory still known, then
++        // give Contents the spine spelling and the untouched fragment.
++        navigationResolver() {
++          const parent = /(?:^|[/])(?:[.]|%2e){2}[/]/i;
++          const spine = this.spine.spineItems;
++          const checkAll = spine.some(item => item.href && parent.test(item.href));
++          const directory = this.path.directory.split("/").filter(Boolean);
++          const key = path => {
++            if (!path || /%2f|[?#]|(?:^|[/])(?:[.]|%2e){0,2}$/i.test(path)) return null;
++            try {
++              const parts = directory.map(decodeURIComponent);
++              for (const part of path.split("/")) {
++                const name = decodeURIComponent(part);
++                if (name === "..") {
++                  if (!parts.length) return null;
++                  parts.pop();
++                } else if (name !== ".") parts.push(name);
++              }
++              return parts.join("/");
++            } catch { return null; }
++          };
++          let byPath;
++          return href => {
++            if (!checkAll && !parent.test(href)) return href;
++            const path = href.split("#", 1)[0];
++            const target = key(path.startsWith("/") ? path.slice(1) : path);
++            if (!target) return href;
++            if (!byPath) {
++              byPath = new Map();
++              for (const item of spine) {
++                const name = key(item.href);
++                if (name && !byPath.has(name)) byPath.set(name, item.href);
++              }
++            }
++            const match = byPath.get(target);
++            return match ? match + href.slice(path.length) : href;
++          };
++        }
+         loadNavigation(t) {
+           let e = t.navPath || t.ncxPath,
+             i = t.toc;
+@@ -11148,7 +11275,7 @@ var _default = exports.default = `
+             : e
+               ? this.load(e, "xml").then(
+                   (t) => (
+-                    (this.navigation = new S(t, e)),
++                    (this.navigation = new S(t, e, this.navigationResolver())),
+                     (this.pageList = new C(t)),
+                     this.navigation
+                   ),
 diff --git a/node_modules/@epubjs-react-native/core/lib/commonjs/hooks/useInjectWebviewVariables.js b/node_modules/@epubjs-react-native/core/lib/commonjs/hooks/useInjectWebviewVariables.js
 index df6d66e..f75c2b6 100644
 --- a/node_modules/@epubjs-react-native/core/lib/commonjs/hooks/useInjectWebviewVariables.js
@@ -1013,7 +1073,7 @@ index 1d2825a..735a0b2 100644
    const goPrevious = useCallback(options => {
      webViewInjectFunctions.injectJavaScript(book, `
 diff --git a/node_modules/@epubjs-react-native/core/lib/module/epubjs.js b/node_modules/@epubjs-react-native/core/lib/module/epubjs.js
-index f6b746d..f3eaba7 100644
+index f6b746d..199d71b 100644
 --- a/node_modules/@epubjs-react-native/core/lib/module/epubjs.js
 +++ b/node_modules/@epubjs-react-native/core/lib/module/epubjs.js
 @@ -501,20 +501,12 @@ export default `
@@ -1212,7 +1272,7 @@ index f6b746d..f3eaba7 100644
            );
          }
          findCoverPath(t) {
-@@ -9900,6 +9936,14 @@ export default `
+@@ -9900,8 +9936,17 @@ export default `
              (this.metadata = void 0);
          }
        };
@@ -1225,9 +1285,13 @@ index f6b746d..f3eaba7 100644
 +        return value.slice(first, end);
 +      }
        var S = class {
-           constructor(t, e = "") {
+-          constructor(t, e = "") {
++          constructor(t, e = "", packageHref = href => href) {
++            this.packageHref = packageHref;
              (this.toc = []),
-@@ -9966,9 +10010,27 @@ export default `
+               (this.tocByHref = {}),
+               (this.tocById = {}),
+@@ -9966,9 +10011,27 @@ export default `
              var e = Object(s.querySelectorByType)(t, "nav", "toc"),
                i = [];
              if (!e) return i;
@@ -1255,7 +1319,7 @@ index f6b746d..f3eaba7 100644
            parseNavList(t, e) {
              const i = [];
              if (!t) return i;
-@@ -9979,16 +10041,33 @@ export default `
+@@ -9979,16 +10042,34 @@ export default `
              }
              return i;
            }
@@ -1285,6 +1349,7 @@ index f6b746d..f3eaba7 100644
 +            if (base && r && !/^[a-z][a-z0-9+.-]*:/i.test(r) && !r.startsWith("//")) {
 +              if (r.startsWith("#")) o = base.path + r;
 +              else o = r.startsWith("/") ? r : base.directory + r;
++              o = this.packageHref(o);
 +            }
              i || (i = o);
 -            let a = n.textContent || "",
@@ -1292,7 +1357,7 @@ index f6b746d..f3eaba7 100644
                h = [],
                l = Object(s.filterChildren)(t, "ol", !0);
              return (
-@@ -10022,22 +10101,27 @@ export default `
+@@ -10022,22 +10103,27 @@ export default `
              };
            }
            parseNcx(t) {
@@ -1313,9 +1378,9 @@ index f6b746d..f3eaba7 100644
 +            for (const point of Object(s.qsa)(t, "navPoint")) {
 +              const item = this.ncxItem(point);
 +              // NCX links are relative to the NCX document, even if the package is elsewhere (#407).
-+              if (this.tocPath && this.tocPath.directory !== "/" && item.href &&
-+                  !/^(?:[a-z][a-z0-9+.-]*:|[/?#])/i.test(item.href)) {
-+                item.href = item.href.replace(/^[^?#]+/, path => this.tocPath.join(path));
++              if (this.tocPath && item.href && !/^(?:[a-z][a-z0-9+.-]*:|[/?#])/i.test(item.href)) {
++                const dir = this.tocPath.directory;
++                item.href = this.packageHref(dir === "/" ? item.href : dir + item.href);
 +              }
 +              const parent = entries.get(point.parentNode);
 +              if (parent) parent.subitems.push(item);
@@ -1332,7 +1397,7 @@ index f6b746d..f3eaba7 100644
                r = Object(s.qs)(t, "navLabel"),
                o = r.textContent ? r.textContent : "",
                a = t.parentNode;
-@@ -10956,6 +11040,8 @@ export default `
+@@ -10956,6 +11042,8 @@ export default `
              t &&
                this.open(t, this.settings.openAs).catch((e) => {
                  var i = new Error("Cannot load book at " + t);
@@ -1341,6 +1406,61 @@ index f6b746d..f3eaba7 100644
                  this.emit(m.c.BOOK.OPEN_FAILED, i);
                });
          }
+@@ -11130,6 +11218,45 @@ export default `
+                   this.opening.resolve(this);
+                 });
+         }
++        // OpenReader (#1019): ../OPS/a can name a beside OPS/book.opf.
++        // Match both paths with the package directory still known, then
++        // give Contents the spine spelling and the untouched fragment.
++        navigationResolver() {
++          const parent = /(?:^|[/])(?:[.]|%2e){2}[/]/i;
++          const spine = this.spine.spineItems;
++          const checkAll = spine.some(item => item.href && parent.test(item.href));
++          const directory = this.path.directory.split("/").filter(Boolean);
++          const key = path => {
++            if (!path || /%2f|[?#]|(?:^|[/])(?:[.]|%2e){0,2}$/i.test(path)) return null;
++            try {
++              const parts = directory.map(decodeURIComponent);
++              for (const part of path.split("/")) {
++                const name = decodeURIComponent(part);
++                if (name === "..") {
++                  if (!parts.length) return null;
++                  parts.pop();
++                } else if (name !== ".") parts.push(name);
++              }
++              return parts.join("/");
++            } catch { return null; }
++          };
++          let byPath;
++          return href => {
++            if (!checkAll && !parent.test(href)) return href;
++            const path = href.split("#", 1)[0];
++            const target = key(path.startsWith("/") ? path.slice(1) : path);
++            if (!target) return href;
++            if (!byPath) {
++              byPath = new Map();
++              for (const item of spine) {
++                const name = key(item.href);
++                if (name && !byPath.has(name)) byPath.set(name, item.href);
++              }
++            }
++            const match = byPath.get(target);
++            return match ? match + href.slice(path.length) : href;
++          };
++        }
+         loadNavigation(t) {
+           let e = t.navPath || t.ncxPath,
+             i = t.toc;
+@@ -11142,7 +11269,7 @@ export default `
+             : e
+               ? this.load(e, "xml").then(
+                   (t) => (
+-                    (this.navigation = new S(t, e)),
++                    (this.navigation = new S(t, e, this.navigationResolver())),
+                     (this.pageList = new C(t)),
+                     this.navigation
+                   ),
 diff --git a/node_modules/@epubjs-react-native/core/lib/module/hooks/useInjectWebviewVariables.js b/node_modules/@epubjs-react-native/core/lib/module/hooks/useInjectWebviewVariables.js
 index 743ff8c..bc1a600 100644
 --- a/node_modules/@epubjs-react-native/core/lib/module/hooks/useInjectWebviewVariables.js

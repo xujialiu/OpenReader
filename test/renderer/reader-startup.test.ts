@@ -210,6 +210,68 @@ for (const build of BUILDS) describe(`the installed ${build} Reader startup (#21
     expect(rows.map(r => [r.label, r.target, r.fragment])).toEqual([['Here', 0, 'ok']]);
   });
 
+  it.each([
+    ['nav.xhtml', '', '../OPS/a.xhtml#ok', 0],
+    ['Nav/toc.xhtml', '', '../../OPS/Other/a.xhtml#ok', 1],
+    ['nav.xhtml', '', '%2e%2E/%4FPS/%61.xhtml#%6Fk', 0],
+    ['nav.xhtml', '../OPS/', 'a.xhtml#ok', 0],
+    ['nav.xhtml', '../OPS/a.xhtml', '#ok', 0],
+    ['toc.ncx', '', '../OPS/a.xhtml#ok', 0],
+    ['Nav/toc.ncx', '', '../../OPS/a.xhtml#ok', 0],
+    ['nav.xhtml', '', '../Other/a.xhtml#ok', null],
+    ['nav.xhtml', '', '../../OPS/a.xhtml#ok', null],
+    ['nav.xhtml', '', '../OPS/a.xhtml/folder/..#ok', null],
+    ['nav.xhtml', '', '../OPS/Other%2Fa.xhtml#ok', null],
+    ['nav.xhtml', '', 'Other//../a.xhtml#ok', 1],
+  ] as const)('resolves %s with base %j and link %j against the actual package directory (#1019)', async (source, base, href, target) => {
+    const ncx = source.endsWith('.ncx');
+    const type = ncx ? 'media-type="application/x-dtbncx+xml"' : 'properties="nav" media-type="application/xhtml+xml"';
+    const pack = opf('<itemref idref="c1"/><itemref idref="c2"/>')
+      .replace('ch1.xhtml', 'a.xhtml').replace('version="2.0"', ncx ? 'version="2.0"' : 'version="3.0"')
+      .replace('</manifest>', '<item id="c2" href="Other/a.xhtml" media-type="application/xhtml+xml"/>' +
+        `<item id="nav" href="${source}" ${type}/></manifest>`).replace('<spine>', ncx ? '<spine toc="nav">' : '<spine>');
+    const nav = ncx
+      ? `<ncx><navMap><navPoint><navLabel><text>Here</text></navLabel><content src="${href}"/></navPoint></navMap></ncx>`
+      : `<html xmlns:epub="http://www.idpf.org/2007/ops"><head><base href="${base}"/></head><body>
+           <nav epub:type="toc"><ol><li><a href="${href}">Here</a></li></ol></nav></body></html>`;
+    const file = archive({
+      'META-INF/container.xml': CONTAINER.replace('OEBPS', 'OPS'), 'OPS/content.opf': pack, [`OPS/${source}`]: nav,
+      'OPS/a.xhtml': CHAPTER.replace('<p>Hello.', '<p id="ok">One'),
+      'OPS/Other/a.xhtml': CHAPTER.replace('<p>Hello.', '<p id="ok">Two'),
+    });
+    const { book, posted } = await open(build, file);
+    const toc = posted.find(event => event.type === 'onNavigationLoaded')!.toc!;
+    const spine = Array.from(book.spine.spineItems, item => item.href);
+    const { rows } = contentsOf(toc, spine);
+    const { chapters } = readDocumentNavigation(bytesAsArchive(Buffer.from(file, 'base64')));
+    expect(chapters[0]).toMatchObject({ section: target, fragment: 'ok' });
+    expect(rows[0]).toMatchObject({ target, fragment: 'ok' });
+    if (target !== null) {
+      const section = book.spine.get(spine[target] + '#' + rows[0].fragment)!;
+      const chapter = await section.load(book.load.bind(book));
+      expect(chapter.ownerDocument!.getElementById('ok')?.textContent).toBe(target === 0 ? 'One' : 'Two');
+    }
+  });
+
+  it.each(['../OPS/a.xhtml', '../OPS/%61.xhtml', './../OPS/a.xhtml'])(
+    'keeps the original spine spelling %s when the manifest itself re-enters the package (#1019)', async href => {
+      const pack = opf('<itemref idref="c1"/>').replace('version="2.0"', 'version="3.0"').replace('ch1.xhtml', href)
+        .replace('</manifest>', '<item id="nav" href="nav.xhtml" properties="nav" media-type="application/xhtml+xml"/></manifest>');
+      const nav = '<html xmlns:epub="http://www.idpf.org/2007/ops"><nav epub:type="toc"><ol>' +
+        ['a.xhtml', '../OPS/a.xhtml', '../OPS/%61.xhtml'].map(path => `<li><a href="${path}#ok">Here</a></li>`).join('') +
+        '</ol></nav></html>';
+      const file = archive({
+        'META-INF/container.xml': CONTAINER.replace('OEBPS', 'OPS'), 'OPS/content.opf': pack, 'OPS/nav.xhtml': nav,
+        'OPS/a.xhtml': CHAPTER.replace('<p>Hello.', '<p id="ok">One'),
+      });
+      const { book, posted } = await open(build, file);
+      const toc = posted.find(event => event.type === 'onNavigationLoaded')!.toc!;
+      const spine = Array.from(book.spine.spineItems, item => item.href);
+      expect(spine).toEqual([href]);
+      expect(contentsOf(toc, spine).rows.map(row => row.target)).toEqual([0, 0, 0]);
+      expect(book.spine.get(href + '#ok')?.index).toBe(0);
+    });
+
   it('loads padded manifest and navigation paths while keeping encoded spaces (#842)', async () => {
     const pack = opf('<itemref idref="c1"/>').replace('version="2.0"', 'version="3.0"')
       .replace('href="ch1.xhtml"', 'href=" Ch%201.xhtml "')
