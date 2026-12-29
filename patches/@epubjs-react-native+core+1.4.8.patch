@@ -262,7 +262,7 @@ index 86d814d..40c38c3 100644
    const goPrevious = (0, _react.useCallback)(options => {
      webViewInjectFunctions.injectJavaScript(book, `
 diff --git a/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js b/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js
-index 89aee236..129d8058 100644
+index 89aee236..5fd454c4 100644
 --- a/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js
 +++ b/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js
 @@ -507,20 +507,12 @@ var _default = exports.default = `
@@ -380,13 +380,31 @@ index 89aee236..129d8058 100644
                this.display(e);
              });
          }
-@@ -9258,12 +9278,14 @@ var _default = exports.default = `
+@@ -9012,6 +9032,7 @@ var _default = exports.default = `
+             (this.index = t.index),
+             (this.href = t.href),
+             (this.url = t.url),
++            (this.requestType = t.requestType),
+             (this.canonical = t.canonical),
+             (this.next = t.next),
+             (this.prev = t.prev),
+@@ -9032,7 +9053,7 @@ var _default = exports.default = `
+           return (
+             this.contents
+               ? i.resolve(this.contents)
+-              : e(this.url)
++              : e(this.url, this.requestType)
+                   .then(
+                     function (t) {
+                       return (
+@@ -9258,12 +9279,15 @@ var _default = exports.default = `
                    )),
                    t.href &&
                      ((t.url = e(t.href, !0)), (t.canonical = i(t.href))),
 -                  s &&
 +                  s && this.hasSpineFile(s.href) &&
                      ((t.href = s.href),
++                    (t.requestType = s.type === "application/xhtml+xml" ? "xhtml" : s.type === "text/html" ? "html" : null),
                      (t.url = e(t.href, !0)),
                      (t.canonical = i(t.href)),
                      s.properties.length &&
@@ -396,7 +414,7 @@ index 89aee236..129d8058 100644
                    "yes" === t.linear
                      ? ((t.prev = function () {
                          let e = t.index;
-@@ -9304,18 +9326,32 @@ var _default = exports.default = `
+@@ -9304,18 +9328,32 @@ var _default = exports.default = `
                    ? (e = this.spineById[t.substring(1)])
                    : "string" == typeof t &&
                      ((t = t.split("#")[0]),
@@ -434,7 +452,7 @@ index 89aee236..129d8058 100644
                (this.spineById[t.idref] = e),
                e
              );
-@@ -9788,7 +9824,7 @@ var _default = exports.default = `
+@@ -9788,7 +9826,7 @@ var _default = exports.default = `
            return (
              Array.prototype.slice.call(i).forEach(function (t) {
                var i = t.getAttribute("id"),
@@ -443,7 +461,7 @@ index 89aee236..129d8058 100644
                  r = t.getAttribute("media-type") || "",
                  s = t.getAttribute("media-overlay") || "",
                  o = t.getAttribute("properties") || "";
-@@ -9834,19 +9870,18 @@ var _default = exports.default = `
+@@ -9834,19 +9872,18 @@ var _default = exports.default = `
              : "";
          }
          findNavPath(t) {
@@ -473,7 +491,7 @@ index 89aee236..129d8058 100644
          }
          findCoverPath(t) {
            Object(s.qs)(t, "package").getAttribute("version");
-@@ -9906,15 +9941,24 @@ var _default = exports.default = `
+@@ -9906,15 +9943,24 @@ var _default = exports.default = `
              (this.metadata = void 0);
          }
        };
@@ -500,7 +518,7 @@ index 89aee236..129d8058 100644
                t && this.parse(t);
            }
            parse(t) {
-@@ -9972,9 +10016,32 @@ var _default = exports.default = `
+@@ -9972,9 +10018,32 @@ var _default = exports.default = `
              var e = Object(s.querySelectorByType)(t, "nav", "toc"),
                i = [];
              if (!e) return i;
@@ -533,7 +551,7 @@ index 89aee236..129d8058 100644
            parseNavList(t, e) {
              const i = [];
              if (!t) return i;
-@@ -9985,22 +10052,37 @@ var _default = exports.default = `
+@@ -9985,22 +10054,37 @@ var _default = exports.default = `
              }
              return i;
            }
@@ -581,7 +599,7 @@ index 89aee236..129d8058 100644
            }
            parseLandmarks(t) {
              var e,
-@@ -10028,24 +10110,31 @@ var _default = exports.default = `
+@@ -10028,24 +10112,31 @@ var _default = exports.default = `
              };
            }
            parseNcx(t) {
@@ -627,7 +645,7 @@ index 89aee236..129d8058 100644
                a = t.parentNode;
              return (
                !a ||
-@@ -10242,9 +10331,8 @@ var _default = exports.default = `
+@@ -10242,9 +10333,8 @@ var _default = exports.default = `
          }
          process(t) {
            (this.manifest = t),
@@ -639,7 +657,7 @@ index 89aee236..129d8058 100644
              (this.replacementUrls = []),
              (this.html = []),
              (this.assets = []),
-@@ -10962,6 +11050,8 @@ var _default = exports.default = `
+@@ -10962,6 +11052,8 @@ var _default = exports.default = `
              t &&
                this.open(t, this.settings.openAs).catch((e) => {
                  var i = new Error("Cannot load book at " + t);
@@ -648,7 +666,36 @@ index 89aee236..129d8058 100644
                  this.emit(m.c.BOOK.OPEN_FAILED, i);
                });
          }
-@@ -11048,7 +11138,7 @@ var _default = exports.default = `
+@@ -11015,7 +11107,7 @@ var _default = exports.default = `
+         openPackaging(t) {
+           return (
+             (this.path = new a.a(t)),
+-            this.load(t).then(
++            this.load(t, "xml").then(
+               (t) => ((this.packaging = new E(t)), this.unpack(this.packaging)),
+             )
+           );
+@@ -11032,13 +11124,16 @@ var _default = exports.default = `
+             )
+           );
+         }
+-        load(t) {
++        load(t, documentType = null) {
+           var e = this.resolve(t);
++          // Preserve the loader's normal HTML and XML handling. When the
++          // suffix would yield plain text, use the declared type (#1125).
++          const type = /[.](?:xml|opf|ncx|html?|xhtml)$/.test(e) ? null : documentType;
+           return this.archived
+-            ? this.archive.request(e)
++            ? this.archive.request(e, type)
+             : this.request(
+                 e,
+-                null,
++                type,
+                 this.settings.requestCredentials,
+                 this.settings.requestHeaders,
+               );
+@@ -11048,7 +11143,7 @@ var _default = exports.default = `
              var i = t;
              return t.indexOf("://") > -1
                ? t
@@ -657,7 +704,7 @@ index 89aee236..129d8058 100644
                  0 != e && this.url && (i = this.url.resolve(i)),
                  i);
            }
-@@ -11078,7 +11168,17 @@ var _default = exports.default = `
+@@ -11078,7 +11173,17 @@ var _default = exports.default = `
                          : void 0
                    : W);
          }
@@ -675,7 +722,7 @@ index 89aee236..129d8058 100644
            (this.package = t),
              "" === this.packaging.metadata.layout
                ? this.load(
-@@ -11109,8 +11209,13 @@ var _default = exports.default = `
+@@ -11109,8 +11214,13 @@ var _default = exports.default = `
                  this.settings.replacements ||
                  (this.archived ? "blobUrl" : "base64"),
              })),
@@ -689,7 +736,7 @@ index 89aee236..129d8058 100644
              }),
              this.packaging.coverPath &&
                (this.cover = this.resolve(this.packaging.coverPath)),
-@@ -11136,6 +11241,50 @@ var _default = exports.default = `
+@@ -11136,6 +11246,50 @@ var _default = exports.default = `
                    this.opening.resolve(this);
                  });
          }
@@ -740,7 +787,7 @@ index 89aee236..129d8058 100644
          loadNavigation(t) {
            let e = t.navPath || t.ncxPath,
              i = t.toc;
-@@ -11148,7 +11297,7 @@ var _default = exports.default = `
+@@ -11148,7 +11302,7 @@ var _default = exports.default = `
              : e
                ? this.load(e, "xml").then(
                    (t) => (
@@ -1220,7 +1267,7 @@ index 1d2825a..735a0b2 100644
    const goPrevious = useCallback(options => {
      webViewInjectFunctions.injectJavaScript(book, `
 diff --git a/node_modules/@epubjs-react-native/core/lib/module/epubjs.js b/node_modules/@epubjs-react-native/core/lib/module/epubjs.js
-index f6b746dc..ec7d91fd 100644
+index f6b746dc..44648cf4 100644
 --- a/node_modules/@epubjs-react-native/core/lib/module/epubjs.js
 +++ b/node_modules/@epubjs-react-native/core/lib/module/epubjs.js
 @@ -501,20 +501,12 @@ export default `
@@ -1338,13 +1385,31 @@ index f6b746dc..ec7d91fd 100644
                this.display(e);
              });
          }
-@@ -9252,12 +9272,14 @@ export default `
+@@ -9006,6 +9026,7 @@ export default `
+             (this.index = t.index),
+             (this.href = t.href),
+             (this.url = t.url),
++            (this.requestType = t.requestType),
+             (this.canonical = t.canonical),
+             (this.next = t.next),
+             (this.prev = t.prev),
+@@ -9026,7 +9047,7 @@ export default `
+           return (
+             this.contents
+               ? i.resolve(this.contents)
+-              : e(this.url)
++              : e(this.url, this.requestType)
+                   .then(
+                     function (t) {
+                       return (
+@@ -9252,12 +9273,15 @@ export default `
                    )),
                    t.href &&
                      ((t.url = e(t.href, !0)), (t.canonical = i(t.href))),
 -                  s &&
 +                  s && this.hasSpineFile(s.href) &&
                      ((t.href = s.href),
++                    (t.requestType = s.type === "application/xhtml+xml" ? "xhtml" : s.type === "text/html" ? "html" : null),
                      (t.url = e(t.href, !0)),
                      (t.canonical = i(t.href)),
                      s.properties.length &&
@@ -1354,7 +1419,7 @@ index f6b746dc..ec7d91fd 100644
                    "yes" === t.linear
                      ? ((t.prev = function () {
                          let e = t.index;
-@@ -9298,18 +9320,32 @@ export default `
+@@ -9298,18 +9322,32 @@ export default `
                    ? (e = this.spineById[t.substring(1)])
                    : "string" == typeof t &&
                      ((t = t.split("#")[0]),
@@ -1392,7 +1457,7 @@ index f6b746dc..ec7d91fd 100644
                (this.spineById[t.idref] = e),
                e
              );
-@@ -9782,7 +9818,7 @@ export default `
+@@ -9782,7 +9820,7 @@ export default `
            return (
              Array.prototype.slice.call(i).forEach(function (t) {
                var i = t.getAttribute("id"),
@@ -1401,7 +1466,7 @@ index f6b746dc..ec7d91fd 100644
                  r = t.getAttribute("media-type") || "",
                  s = t.getAttribute("media-overlay") || "",
                  o = t.getAttribute("properties") || "";
-@@ -9828,19 +9864,18 @@ export default `
+@@ -9828,19 +9866,18 @@ export default `
              : "";
          }
          findNavPath(t) {
@@ -1431,7 +1496,7 @@ index f6b746dc..ec7d91fd 100644
          }
          findCoverPath(t) {
            Object(s.qs)(t, "package").getAttribute("version");
-@@ -9900,15 +9935,24 @@ export default `
+@@ -9900,15 +9937,24 @@ export default `
              (this.metadata = void 0);
          }
        };
@@ -1458,7 +1523,7 @@ index f6b746dc..ec7d91fd 100644
                t && this.parse(t);
            }
            parse(t) {
-@@ -9966,9 +10010,32 @@ export default `
+@@ -9966,9 +10012,32 @@ export default `
              var e = Object(s.querySelectorByType)(t, "nav", "toc"),
                i = [];
              if (!e) return i;
@@ -1491,7 +1556,7 @@ index f6b746dc..ec7d91fd 100644
            parseNavList(t, e) {
              const i = [];
              if (!t) return i;
-@@ -9979,22 +10046,37 @@ export default `
+@@ -9979,22 +10048,37 @@ export default `
              }
              return i;
            }
@@ -1539,7 +1604,7 @@ index f6b746dc..ec7d91fd 100644
            }
            parseLandmarks(t) {
              var e,
-@@ -10022,24 +10104,31 @@ export default `
+@@ -10022,24 +10106,31 @@ export default `
              };
            }
            parseNcx(t) {
@@ -1585,7 +1650,7 @@ index f6b746dc..ec7d91fd 100644
                a = t.parentNode;
              return (
                !a ||
-@@ -10236,9 +10325,8 @@ export default `
+@@ -10236,9 +10327,8 @@ export default `
          }
          process(t) {
            (this.manifest = t),
@@ -1597,7 +1662,7 @@ index f6b746dc..ec7d91fd 100644
              (this.replacementUrls = []),
              (this.html = []),
              (this.assets = []),
-@@ -10956,6 +11044,8 @@ export default `
+@@ -10956,6 +11046,8 @@ export default `
              t &&
                this.open(t, this.settings.openAs).catch((e) => {
                  var i = new Error("Cannot load book at " + t);
@@ -1606,7 +1671,36 @@ index f6b746dc..ec7d91fd 100644
                  this.emit(m.c.BOOK.OPEN_FAILED, i);
                });
          }
-@@ -11042,7 +11132,7 @@ export default `
+@@ -11009,7 +11101,7 @@ export default `
+         openPackaging(t) {
+           return (
+             (this.path = new a.a(t)),
+-            this.load(t).then(
++            this.load(t, "xml").then(
+               (t) => ((this.packaging = new E(t)), this.unpack(this.packaging)),
+             )
+           );
+@@ -11026,13 +11118,16 @@ export default `
+             )
+           );
+         }
+-        load(t) {
++        load(t, documentType = null) {
+           var e = this.resolve(t);
++          // Preserve the loader's normal HTML and XML handling. When the
++          // suffix would yield plain text, use the declared type (#1125).
++          const type = /[.](?:xml|opf|ncx|html?|xhtml)$/.test(e) ? null : documentType;
+           return this.archived
+-            ? this.archive.request(e)
++            ? this.archive.request(e, type)
+             : this.request(
+                 e,
+-                null,
++                type,
+                 this.settings.requestCredentials,
+                 this.settings.requestHeaders,
+               );
+@@ -11042,7 +11137,7 @@ export default `
              var i = t;
              return t.indexOf("://") > -1
                ? t
@@ -1615,7 +1709,7 @@ index f6b746dc..ec7d91fd 100644
                  0 != e && this.url && (i = this.url.resolve(i)),
                  i);
            }
-@@ -11072,7 +11162,17 @@ export default `
+@@ -11072,7 +11167,17 @@ export default `
                          : void 0
                    : W);
          }
@@ -1633,7 +1727,7 @@ index f6b746dc..ec7d91fd 100644
            (this.package = t),
              "" === this.packaging.metadata.layout
                ? this.load(
-@@ -11103,8 +11203,13 @@ export default `
+@@ -11103,8 +11208,13 @@ export default `
                  this.settings.replacements ||
                  (this.archived ? "blobUrl" : "base64"),
              })),
@@ -1647,7 +1741,7 @@ index f6b746dc..ec7d91fd 100644
              }),
              this.packaging.coverPath &&
                (this.cover = this.resolve(this.packaging.coverPath)),
-@@ -11130,6 +11235,50 @@ export default `
+@@ -11130,6 +11240,50 @@ export default `
                    this.opening.resolve(this);
                  });
          }
@@ -1698,7 +1792,7 @@ index f6b746dc..ec7d91fd 100644
          loadNavigation(t) {
            let e = t.navPath || t.ncxPath,
              i = t.toc;
-@@ -11142,7 +11291,7 @@ export default `
+@@ -11142,7 +11296,7 @@ export default `
              : e
                ? this.load(e, "xml").then(
                    (t) => (

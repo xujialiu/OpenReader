@@ -56,10 +56,26 @@ async function open(build: Build, file: string, packagePath?: string) {
   // The visible and offline pages sit beside the extracted publication (#397).
   const root = 'file:///cache/book/publication/';
   const members = packagePath && unzipSync(Buffer.from(file, 'base64'));
-  async function requestMethod(uri: string) {
-    const bytes = members && uri.startsWith(root) && members[decodeURIComponent(uri.slice(root.length))];
-    if (!bytes) throw new Error('Empty Response');
-    return new DOMParser().parseFromString(Buffer.from(bytes).toString(), 'application/xml');
+  // Let the installed loader parse the local response, including when the
+  // filename alone cannot tell it that it needs a document (#1125).
+  class LocalRequest {
+    static DONE = 4;
+    readyState = 0;
+    status = 0;
+    responseType = '';
+    responseXML = null;
+    response = '';
+    uri = '';
+    onreadystatechange = () => {};
+    open(_method: string, uri: string) { this.uri = uri; }
+    send() {
+      setImmediate(() => {
+        const bytes = members && this.uri.startsWith(root) && members[decodeURIComponent(this.uri.slice(root.length))];
+        this.response = bytes ? Buffer.from(bytes).toString() : '';
+        this.readyState = LocalRequest.DONE;
+        this.onreadystatechange();
+      });
+    }
   }
 
   // Use the Reader's local origin. Node serializes the file: origin as "null".
@@ -71,7 +87,7 @@ async function open(build: Build, file: string, packagePath?: string) {
     window, self: window, navigator: { userAgent: 'node' }, console,
     document: { createElement: () => ({ style: {}, setAttribute() {}, appendChild() {} }), documentElement: { style: {} }, addEventListener() {} },
     setTimeout, clearTimeout, setImmediate, Promise, Uint8Array, ArrayBuffer, Blob, URL: ReaderURL, atob, btoa, TextDecoder, TextEncoder,
-    XMLHttpRequest: function XMLHttpRequest() {}, DOMParser, requestAnimationFrame: (run: () => void) => setTimeout(run, 0),
+    XMLHttpRequest: LocalRequest, DOMParser, requestAnimationFrame: (run: () => void) => setTimeout(run, 0),
   });
   Object.assign(window, {
     navigator: context.navigator, document: context.document, URL: ReaderURL, Blob, setTimeout, clearTimeout,
@@ -101,7 +117,7 @@ async function open(build: Build, file: string, packagePath?: string) {
   const onUnhandled = (error: unknown) => { unhandled.push(error); finished(); };
   process.on('unhandledRejection', onUnhandled);
   const ePub = Object.assign((input: string, options: unknown) => {
-    book = make(input, packagePath ? { ...options as object, requestMethod } : options);
+    book = make(input, options);
     book.on('openFailed', () => { failures.push('openFailed'); finished(); });
     book.renderTo = () => ({
       ...events,
@@ -177,6 +193,42 @@ async function open(build: Build, file: string, packagePath?: string) {
 }
 
 for (const build of BUILDS) describe(`the installed ${build} Reader startup (#217)`, () => {
+  it.each([
+    ['content.OPF', 'nav.xhtml', 'ch1.xhtml'],
+    ['package', 'nav.xhtml', 'ch1.xhtml'],
+    ['content.opf', 'nav.XHTML', 'ch1.xhtml'],
+    ['content.opf', 'nav', 'ch1.xhtml'],
+    ['content.opf', 'map.NCX', 'ch1.xhtml'],
+    ['content.opf', 'map', 'ch1.xhtml'],
+    ['content.opf', 'nav.xhtml', 'CH1.XHTML'],
+    ['content.opf', 'nav.xhtml', 'CH1'],
+    ['content.opf', 'nav.xhtml', 'Ch1.%78html'],
+  ])('loads declared documents from %s, %s and %s (#1125)', async (packName, map, chapter) => {
+    const ncx = map.startsWith('map');
+    const type = ncx ? 'media-type="application/x-dtbncx+xml"' : 'properties="nav" media-type="application/xhtml+xml"';
+    const pack = opf('<itemref idref="c1"/>').replace('ch1.xhtml', chapter)
+      .replace('</manifest>', `<item id="nav" href="${map}" ${type}/></manifest>`);
+    const nav = ncx
+      ? `<ncx><navMap><navPoint><navLabel><text>Read</text></navLabel><content src="${chapter}#ok"/></navPoint></navMap></ncx>`
+      : `<html xmlns:epub="http://www.idpf.org/2007/ops"><nav epub:type="toc"><ol><li><a href="${chapter}#ok">Read</a></li></ol></nav></html>`;
+    const file = archive({
+      'META-INF/container.xml': CONTAINER.replace('content.opf', packName), ['OEBPS/' + packName]: pack,
+      ['OEBPS/' + map]: nav, ['OEBPS/' + decodeURIComponent(chapter)]: CHAPTER.replace('<p>', '<p id="ok">'),
+    });
+    const { chapters } = readDocumentNavigation(bytesAsArchive(Buffer.from(file, 'base64')));
+    expect(chapters[0]).toMatchObject({ title: 'Read', section: 0, fragment: 'ok' });
+    for (const path of ['OEBPS/' + packName, undefined]) {
+      const { book, posted, unhandled } = await open(build, file, path);
+      expect(posted.filter(e => e.type === 'onReady' || e.type === 'onDisplayError').map(e => e.type)).toEqual(['onReady']);
+      expect(unhandled).toEqual([]);
+      const toc = posted.find(event => event.type === 'onNavigationLoaded')!.toc!;
+      const spine = Array.from(book.spine.spineItems, item => item.href);
+      expect(contentsOf(toc, spine).rows[0]).toMatchObject({ label: 'Read', target: 0, fragment: 'ok' });
+      const section = await book.spine.get(chapter + '#ok')!.load(book.load.bind(book));
+      expect(section?.ownerDocument?.getElementById('ok')?.textContent).toBe('Hello.');
+    }
+  });
+
   it.each([
     ['missing label', '<navPoint><content src="ch1.xhtml#start"/></navPoint>'],
     ['missing target', '<navPoint><navLabel><text>Intro</text></navLabel></navPoint>'],
