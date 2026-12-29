@@ -178,6 +178,29 @@ it('Rechecks revision 26 bookmark coverage and reuses the saved Clips after the 
   } finally { store.close(); }
 });
 
+it('keeps an unmapped silent heading out of Download after reopening (#630)', async () => {
+  const data = {
+    pages: ['Introduction.', 'References', 'Appendix'].map(text => ({
+      text, width: 500, height: 600, label: '',
+      lines: [{ start: 0, end: text.length, x: 42, y: 110, width: 240, height: 10 }],
+    })),
+    outline: [{ title: 'References', page: 1, depth: 0 }],
+  };
+  const structure = JSON.parse(sdtFixture(data));
+  for (const i of [1, 2]) structure.content[i].type = 'heading';
+  data.pages[1].lines = [];
+  native.readForLayout.mockResolvedValue([JSON.stringify(data), 'stamp']);
+  native.readSdt.mockResolvedValue(JSON.stringify(structure));
+  const first = await (await import('../../src/app/pdf')).loadPdf(id);
+  native.readForLayout.mockResolvedValue([JSON.stringify(data), 'stamp', native.storePreparedPart.mock.calls[0][4]]);
+  vi.resetModules();
+  const reopened = await (await import('../../src/app/pdf')).loadPdf(id);
+  expect(native.readSdt).toHaveBeenCalledOnce();
+  for (const layout of [first, reopened]) {
+    expect.soft(pdfPlan(layout, pdfRanges).chapters.map(c => c.texts)).toEqual([['Introduction.'], [], ['Appendix']]);
+  }
+});
+
 it('restores the Contents destination for a silent bibliography heading', async () => {
   const lines = ['Introduction ends.', 'References', '1. Another report.'];
   let start = 0;

@@ -98,8 +98,8 @@ export interface PdfLayout {
   source: PdfSource;
   blocks: PdfBlock[];
   anchors: Map<string, number>;
-  /** Browsing targets with no associated speech or Download. */
-  silentHeadings?: Map<string, PdfRange>;
+  /** Browsing targets with no speech or Download. Null means only the page is verified. */
+  silentHeadings?: Map<string, PdfRange | null>;
   /** Distinct physical pages in reading order for each Block. */
   pages: number[][];
   /** Physical page membership in half-open UTF-16 offsets of each speech Block. */

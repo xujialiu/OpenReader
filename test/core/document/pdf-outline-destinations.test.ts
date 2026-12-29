@@ -182,6 +182,31 @@ describe('A full PDF heading and an inline prefix on one page', () => {
     },
   );
 
+  it('keeps a silent heading with uncertain geometry from targeting the next section (#630)', () => {
+    const page = pageOf(['Opening prose.', 'References', 'References', 'Appendix', 'Final words.']);
+    const source = { pages: [page], outline: ['Opening', 'References'].map(title => ({ title, page: 0, depth: 0 })) };
+    const layout = buildSdtPdfLayout(source, {
+      schemaVersion: '1.2.0', metadata: {}, catalog: { pages: [{ viewRect: [0, 0, 600, 800] }] },
+      content: [0, 1, 3, 4].map(i => {
+        const { start, end, y } = page.lines[i];
+        return { type: i === 1 || i === 3 ? 'heading' : 'paragraph',
+          anchor: { pageRects: [[0, 40, 800 - y - (i === 1 ? 42 : 12), 500, 800 - y]] },
+          content: [{ text: page.text.slice(start, end) }] };
+      }),
+    });
+    const reader = new PdfReader(), commands: unknown[] = [];
+    reader.attach({ command: async json => { commands.push(JSON.parse(json)); } },
+      layout, 0, () => {}, () => {}, () => {}, () => {});
+    reader.goToLocation('document.pdf#h1');
+    expect.soft(commands.at(-1)).toEqual({ kind: 'go', page: 0, ranges: [] });
+    reader.send({ kind: 'contentsPlace', request: 1 });
+    reader.event({ kind: 'place', request: 1, page: 0, bounds: { x: 0, y: 180, width: 600, height: 250 } });
+    expect(pdfPlan(layout, pdfRanges).chapters.map(c => [c.title, c.texts])).toEqual([
+      ['Opening', ['Opening prose.', 'Appendix', 'Final words.']],
+    ]);
+    reader.detach();
+  });
+
   it('assigns each SDT inline heading to its own Download chapter (#630)', () => {
     const data = pageOf(['Intro.', 'Field survey. The tide rose.', 'Results: We found shells.']);
     const layout = sdtTargets(data, ['Field survey', 'Results'], []);

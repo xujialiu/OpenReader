@@ -387,9 +387,10 @@ function anchorLayout(layout: PdfLayout, structure: PdfStructuredText, parts: Ph
     const anchor = 'h' + i;
     const target = best?.location ?? targets.get(best)?.location;
     layout.anchors.set(anchor, target?.block ?? (best?.part.silent ? layout.blocks.length : layout.anchors.get('p' + page)) ?? layout.blocks.length);
-    if (best?.part.silent && best.runs[0]) {
-      const { start, end } = best.runs[0];
-      (layout.silentHeadings ??= new Map()).set(anchor, { page, start, end });
+    if (best?.part.silent) {
+      // A missing range does not give the following prose to this chapter.
+      const run = best.runs[0];
+      (layout.silentHeadings ??= new Map()).set(anchor, run ? { page, start: run.start, end: run.end } : null);
     }
   });
 }
