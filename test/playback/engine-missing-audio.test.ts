@@ -149,6 +149,7 @@ const settle = async () => { for (let i = 0; i < 12; i++) await new Promise((res
 /** What a Provider sends for one sentence. */
 type Reply =
   | 'pcm' // 0.5 s of PCM
+  | 'timed' // Three words in the first sentence of THREE
   | 'short' // 0.1 s of PCM
   | 'mp3' // an MP3 that decodes
   | 'broken' // an MP3 that does not decode
@@ -162,7 +163,7 @@ function scripted(lines: readonly string[], id: 'compatible' | 'fish', replies: 
   const asked: number[] = [];
   const held = new Map<number, () => void>();
   const provider: ClipProvider = {
-    id, capabilities: { wordTimestamps: false }, listVoices: async () => [],
+    id, capabilities: { wordTimestamps: replies[0] === 'timed' }, listVoices: async () => [],
     async synthesize(text) {
       const index = lines.indexOf(text);
       asked.push(index);
@@ -170,6 +171,11 @@ function scripted(lines: readonly string[], id: 'compatible' | 'fish', replies: 
       const reply = replies[index] ?? 'pcm';
       if (reply === 'refuse') throw new Error('refused by the server');
       if (reply === 'empty') return { audio: 'pcm', samples: new Uint8Array(0), sampleRate: 24_000 };
+      if (reply === 'timed') return { ...pcm(), timestamps: [
+        { start: 0, end: 0.1, charStart: 0, charEnd: 5 },
+        { start: 0.12, end: 0.25, charStart: 6, charEnd: 9 },
+        { start: 0.26, end: 0.5, charStart: 10, charEnd: 14 },
+      ] };
       if (reply === 'short') return pcm(0.1);
       if (reply === 'pcm') return pcm();
       return { audio: 'encoded', mediaType: 'audio/mpeg', bytes: new Uint8Array([reply === 'broken' ? 0xff : 0x01, 2, 3, 4]) };
@@ -379,6 +385,48 @@ describe('a speakable sentence answered with no audio stops the Reading at it (#
     expect(r.errors, r.told()).toEqual([]);
     expect(r.old.asked, r.told()).toEqual([0, 2]);
     expect(r.notes, r.told()).toEqual(['out of text']);
+  });
+});
+
+describe('a Voice change requests only reachable speech (#953)', () => {
+  it.each(['untimed source', 'untimed target', 'last word'] as const)('starts at the next sentence with %s', async scenario => {
+    const r = reading(THREE, { replies: { 0: scenario === 'untimed source' ? 'pcm' : 'timed' } });
+    await r.run(scenario === 'last word' ? 0.18 : 0.05);
+    const next = scripted(THREE, 'fish', { 0: 'refuse' });
+    next.provider.capabilities.wordTimestamps = scenario !== 'untimed target';
+    const selected = vi.fn(), failed = vi.fn();
+    r.engine.switchVoice(next.provider, 'nova', selected, failed);
+    await settle();
+    expect(next.asked).toEqual([1]);
+    expect(selected).not.toHaveBeenCalled();
+    await r.run(0.6);
+    expect(failed).not.toHaveBeenCalled();
+    expect(selected).toHaveBeenCalledOnce();
+    expect(r.cues).toEqual([0, 1]);
+  });
+
+  it('sends nothing during an untimed final sentence', async () => {
+    const r = reading(ONE);
+    await r.run(0.05);
+    const next = scripted(ONE, 'fish');
+    r.engine.switchVoice(next.provider, 'nova', vi.fn(), vi.fn());
+    await r.run(1);
+    expect(next.asked).toEqual([]);
+    expect(r.notes).toEqual(['out of text']);
+  });
+
+  it('still hands over inside the current sentence at a shared word boundary', async () => {
+    const r = reading(THREE, { replies: { 0: 'timed' } });
+    await r.run(0.05);
+    const next = scripted(THREE, 'fish', { 0: 'timed' });
+    const selected = vi.fn();
+    r.engine.switchVoice(next.provider, 'nova', selected, vi.fn());
+    await settle();
+    expect(next.asked).toEqual([0, 1]);
+    expect(selected).not.toHaveBeenCalled();
+    await r.run(0.25);
+    expect(selected).toHaveBeenCalledOnce();
+    expect(r.cues).toEqual([0, 0]);
   });
 });
 
