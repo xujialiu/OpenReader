@@ -148,6 +148,21 @@ class DebugNoteScripts(unittest.TestCase):
         shown = [line.split(' [')[1].split(']')[0] for line in result.stdout.splitlines()]
         self.assertEqual(shown, ['debug-note', 'hx', 'reading', 'debug-note'])
 
+    def test_timeline_includes_the_ending_prefix_at_the_requested_precision(self):
+        for time, categories in [('14:03', ['debug-note', 'hx']), ('14:03:32', ['debug-note', 'hx']),
+                                 ('14:03:32.34', ['debug-note']), ('14:03:32.350', ['hx'])]:
+            with self.subTest(time=time):
+                stamp = '2026-10-20 ' + time
+                result = run(TIMELINE, self.log, '--from', stamp, '--to', stamp)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual([line.split(' [')[1].split(']')[0] for line in result.stdout.splitlines()], categories)
+
+    def test_timeline_refuses_invalid_dates_as_bad_input(self):
+        result = run(TIMELINE, self.log, '--around', '2026-10-32 15:53')
+        self.assertEqual(result.returncode, 2)
+        self.assertIn('YYYY-MM-DD HH:MM', result.stderr)
+        self.assertNotIn('Traceback', result.stderr)
+
     def test_timeline_refuses_an_around_that_is_not_a_time(self):
         result = run(TIMELINE, self.log, '--around', 'yesterday afternoon')
         self.assertEqual(result.returncode, 2)

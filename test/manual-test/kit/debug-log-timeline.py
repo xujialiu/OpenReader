@@ -69,7 +69,10 @@ def main():
     parser.add_argument('--after', type=float, default=2)
     args = parser.parse_args()
     if args.around:
-        span = window(args.around, args.before, args.after)
+        try:
+            span = window(args.around, args.before, args.after)
+        except (ValueError, OverflowError):
+            span = None
         if span is None:
             print(f'--around wants a time, YYYY-MM-DD HH:MM[:SS[.mmm]], as a Debug Note gives it; not {args.around!r}', file=sys.stderr)
             return 2
@@ -110,7 +113,8 @@ def main():
                     continue
                 if args.start and at < args.start:
                     continue
-                if args.end and at > args.end:
+                # Both limits include every timestamp matching their prefix.
+                if args.end and at[:len(args.end)] > args.end:
                     continue
                 text = f'{at} {state:<10} [{category}] {message}'
                 print(text if len(text) <= args.width else text[:args.width - 1] + '…')
