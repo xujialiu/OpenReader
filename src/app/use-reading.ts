@@ -1254,10 +1254,13 @@ export function useReading(
         bridgeRef.current?.browse(section, fragment);
         return;
       }
+      // The row chooses the start now, even when it is empty or still
+      // loading. Play must not wait for the superseded place first (#915).
+      abandonResume();
       bridgeRef.current?.goToSection(section, fragment);
       followRow(section, playIntent.current, fragment);
     },
-    [followRow, cancelPendingSkip],
+    [followRow, cancelPendingSkip, abandonResume],
   );
 
   /**

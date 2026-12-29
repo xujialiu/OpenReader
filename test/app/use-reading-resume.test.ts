@@ -1004,6 +1004,40 @@ describe('a Contents row only moves the page, paused (#52) or playing (#107)', (
     await m.down();
   });
 
+  it.each([true, false])('choosing an empty Contents start retires an unloaded opening place, Play first=%s (#915)', async playFirst => {
+    const m = mount({ settings: READY, resume: desktopPlace });
+    await m.up();
+    try {
+      await m.report([], 0);
+      await m.report(blocks(1, ['Chosen.']), 1);
+      if (playFirst) await m.press(r => r.play());
+      await m.press(r => r.goToSection(0));
+      if (!playFirst) await m.press(r => r.play());
+      await m.settle();
+      expect(engines.built[0]?.loads[0]?.from).toBe(0);
+      expect(m.reading.readingPosition()).toBeNull();
+    } finally { await m.down(); }
+  });
+
+  it('a newer Contents start survives a delayed adopted section (#915)', async () => {
+    const m = mount({ settings: READY });
+    await m.up();
+    try {
+      await m.report(CHAPTER_ONE, 0);
+      await m.press(r => r.resumeAt(desktopPlace));
+      await m.press(r => r.goToSection(1));
+      await m.press(r => r.play());
+      await m.report([...CHAPTER_ONE, ...CHAPTER_THREE], 2);
+      await m.settle();
+      expect(bridge.show).not.toHaveBeenCalled();
+      expect(engines.built).toHaveLength(0);
+      await m.report([...CHAPTER_ONE, ...blocks(1, ['Chosen.']), ...CHAPTER_THREE], 1);
+      await m.settle();
+      expect(engines.built[0]?.loads[0]?.from).toBe(CHAPTER_ONE.length);
+      expect(m.reading.readingPosition()).toBeNull();
+    } finally { await m.down(); }
+  });
+
   it('takes the reading to the chapter when a stored place has not been found yet, having no sentence to keep', async () => {
     // The place names spine item 4, which has not reported: nothing is highlighted
     // yet, so the row does what it did before and the place is given up on (#51).
