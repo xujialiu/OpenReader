@@ -24,6 +24,7 @@ export async function importMarkdownArchive(library: Library, source: File, opti
   const batch = selected.length > 1;
   const imported: ImportedManuscript[] = [];
   const notices: string[] = [];
+  const connect = () => connectManuscripts(imported, id => !!library.current(id));
   let added = 0;
   for (const path of selected) {
     try {
@@ -38,12 +39,17 @@ export async function importMarkdownArchive(library: Library, source: File, opti
       const manuscript = { ...await archive.prepare(path, images), bytes, path, encoding };
       const subfolders = batch ? [root, ...path.split('/').slice(0, -1)] : [];
       const result = await library.add(source, { ...options, move: false, folder, subfolders, manuscript });
-      if (!batch) return result;
+      if (result) imported.push({ id: result.entry.id, path, links });
+      if (!batch) {
+        // Even the only selected manuscript may address itself by filename.
+        const warnings = connect();
+        if (warnings.length) library.report(warnings.join('\n\n'), 'import');
+        return result;
+      }
       if (!result) {
         notices.push(`Skipped “${path}”.`);
         continue;
       }
-      imported.push({ id: result.entry.id, path, links });
       if (result.duplicate) notices.push(`Already in Library: ${path}`);
       else {
         added++;
@@ -55,7 +61,7 @@ export async function importMarkdownArchive(library: Library, source: File, opti
     }
   }
   if (batch) {
-    notices.push(...connectManuscripts(imported, id => !!library.current(id)));
+    notices.push(...connect());
     if (added) complete();
     if (notices.length) await new Promise<void>(resolve => {
       Alert.alert(`Imported ${added} of ${selected.length}`, notices.join('\n\n'),
