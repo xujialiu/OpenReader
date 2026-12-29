@@ -87,6 +87,9 @@ const show = (label, s) => {
 };
 
 (async () => {
+  const { simulatorName, targetUrl } = require('../kit/playback-target.cjs');
+  process.env.OPENREADER_DEVICE = simulatorName(udid);
+  await targetUrl(process.env.OPENREADER_DEVICE);
   // The log names this run's own signal file: an earlier run's log also says `LOCKPROBE waiting`.
   const lockLog = '/tmp/openreader-lock-device/lock-on.log';
   const waiting = () => existsSync(lockLog) && readFileSync(lockLog, 'utf8').includes(`LOCKPROBE waiting for ${signal}`);

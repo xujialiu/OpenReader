@@ -175,6 +175,29 @@ else: raise SystemExit(92)
                 self.assertIn('OpenReader', result.stderr)
                 self.assertFalse((self.home / 'Documents/harness.json').exists())
 
+    def test_download_and_player_probes_bind_metro_before_acting(self):
+        self.env.pop('OPENREADER_DEVICE', None)
+        self.env.update(FAKE_MODE='two-devices', FAKE_ROUTING='1')
+        (self.home / 'Documents').mkdir()
+        for script, args, event in [
+            ('downloads/download-away.cjs', ['home', DEVICE, 'id', 'fish', 'voice', '1', 'a'], 'ws://metro.invalid/1'),
+            ('downloads/download-lock-at.cjs', [DEVICE, 'id', 'fish', 'voice', '1', 'left:5', 'a'], 'start Fixture'),
+            ('downloads/download-lock-pause.cjs', [DEVICE, 'id', 'fish', 'voice', '1', '1', '1', 'a'], 'start Fixture'),
+            ('player-and-reading-held/player-opening.cjs', [DEVICE, self.home], 'ws://metro.invalid/1'),
+            ('player-and-reading-held/player-first-open.cjs', [DEVICE, self.home, 'sha256:id'], 'ws://metro.invalid/1'),
+        ]:
+            with self.subTest(script=script):
+                result, events = self.run_player(script, args, ['Other'])
+                self.assertEqual(events, [])
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('OpenReader', result.stderr)
+                self.assertFalse((self.home / 'Documents/harness.json').exists())
+                # A matching connection gets as far as the first simulated
+                # operation, which always fails before any app interaction.
+                result, events = self.run_player(script, args, ['Other', 'Fixture'])
+                self.assertEqual(events, [event], result.stderr)
+                self.assertNotEqual(result.returncode, 0)
+
     def test_pause_gap_rejects_another_container_before_changing_settings(self):
         self.env.pop('OPENREADER_DEVICE', None)
         other = self.home / 'other'

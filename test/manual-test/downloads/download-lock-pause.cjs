@@ -116,7 +116,11 @@ async function pauseReading() {
   return null;
 }
 
+let playRequested = false;
 (async () => {
+  const { simulatorName, targetUrl } = require('../kit/playback-target.cjs');
+  process.env.OPENREADER_DEVICE = simulatorName(udid);
+  await targetUrl(process.env.OPENREADER_DEVICE);
   sh('bash', join(__dirname, '..', 'kit', 'silence.sh'), 'set', udid);
   harness({ do: 'open', id: documentId });
   await delay(8000);
@@ -131,6 +135,7 @@ async function pauseReading() {
   // Set again just before the check: a boot or a new output device puts it back to 60 (Pitfalls).
   sh('bash', join(__dirname, '..', 'kit', 'silence.sh'), 'set', udid);
   sh('bash', join(__dirname, '..', 'kit', 'silence.sh'), 'check', udid);
+  playRequested = true;
   harness({ do: 'play' });
   for (let i = 0; i < 20 && !(await playing()); i++) await delay(500);
   if (!(await playing())) throw Error('The reading did not start');
@@ -171,6 +176,7 @@ async function pauseReading() {
 })().catch(async (error) => {
   console.error(error.message);
   process.exitCode = 1;
+  if (!playRequested) return;
   // Stop the Reading whatever failed: the harness if the app answers, otherwise open the device and try again.
   if (await pauseReading()) return;
   try { sh('bash', join(__dirname, '..', 'kit', 'lock-device.sh'), udid, 'unlock'); sh('xcrun', 'simctl', 'launch', udid, 'top.xujialiu.openreader'); } catch { /* reported below */ }

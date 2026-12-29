@@ -103,6 +103,9 @@ async function watch(seconds, label) {
 }
 
 (async () => {
+  const { simulatorName, targetUrl } = require('../kit/playback-target.cjs');
+  process.env.OPENREADER_DEVICE = simulatorName(udid);
+  await targetUrl(process.env.OPENREADER_DEVICE);
   if (mode.startsWith('play')) {
     sh('bash', join(__dirname, '..', 'kit', 'silence.sh'), 'set', udid);
     // The reader must be open before the download starts, so that the only change at `away` is Play.

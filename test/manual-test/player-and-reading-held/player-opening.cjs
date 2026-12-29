@@ -21,10 +21,8 @@ if (fs.readdirSync(path.join(directory, 'frames')).length) {
 const output=path.join(directory,'open.mp4');
 const sleep = ms => new Promise(r=>setTimeout(r, ms));
 (async()=>{
- const pages=await fetch(new URL('/json/list', process.env.OPENREADER_METRO ?? 'http://127.0.0.1:8081')).then(r=>r.json());
- const targets=pages.filter(p=>p.appId==='top.xujialiu.openreader' && (!process.env.OPENREADER_DEVICE || p.deviceName===process.env.OPENREADER_DEVICE));
- if(targets.length!==1) throw new Error('Need exactly one debug app');
- const url=new URL(targets[0].webSocketDebuggerUrl);
+ const {simulatorName,targetUrl}=require('../kit/playback-target.cjs');
+ const url=await targetUrl(simulatorName(sim));
  const ws=new WebSocket(url.href,{origin:`http://${url.host}`});
  await new Promise((res,rej)=>{ws.once('open',res);ws.once('error',rej)});
  let id=0; const pending=new Map();
