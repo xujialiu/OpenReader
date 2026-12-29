@@ -102,6 +102,27 @@ describe.runIf(process.platform === 'darwin')('PDFKit point selections and Share
     expect(result.boxes[1][0][3]).toBeCloseTo(34, 0);
   });
 
+  it('keeps a recovered horizontal line out of blank space in hits, paint and Share (#952)', () => {
+    const { source, check, text } = open(pdf([
+      'BT /F 10 Tf 20 20 Td (Last line) Tj 1 0 0 1 130 165 Tm (\\000) Tj ET ' +
+      'BT /F 10 Tf 20 90 Td (Middle line) Tj ET',
+    ], '/CropBox [0 0 300 200]', fonts, [], 'Courier'));
+    const page = source.pages[0];
+    const start = page.text.indexOf('Last line');
+    expect(page.lines.find(l => l.start === start)?.height).toBeCloseTo(10.2);
+    const marks = [0, 5, 8].map(offset => [{ page: 0, start: start + offset, end: start + 9 }]);
+    const result = check([[0, 23, 22], [0, 58, 22], [0, 71, 22], [0, 71, 51], [0, 23, 92]], marks, [[0, 2]]);
+    expect.soft(result.words.map(text)).toEqual(['Last', 'line', 'line', '', 'Middle']);
+    expect.soft(result.pending[3]).toBe(-1);
+    expect.soft(result.offsets[2]).toBe(start + 8);
+    expect.soft(result.selections[0]).toEqual(marks[0]);
+    for (const boxes of [result.boxes, result.annotations.map(a => a.quads)]) {
+      expect.soft(boxes).toEqual([20, 50, 68].map(x => [[expect.closeTo(x), expect.closeTo(17.54),
+        expect.closeTo(74 - x), expect.closeTo(10.2)]]));
+    }
+    expect(result.annotations.map(mark => mark.dy)).toEqual([0, 0, 0]);
+  });
+
   it('uses the split margin and body for points, painted ranges and outgoing quads (#654)', () => {
     const { source, order, text, check } = open(pdf([
       'BT /F 10 Tf 533 748 Td (Page) Tj ET BT /F 11 Tf 573 714 Td (123) Tj ET ' +
@@ -229,6 +250,27 @@ describe.runIf(process.platform === 'darwin')('PDFKit point selections and Share
       expect(mark.dy).toBeCloseTo(0);
       expect(mark.quads[0][0]).toBeCloseTo(50);
     }
+  });
+
+  it.each([0, 90, 180, 270])('keeps a one-letter word on its printed baseline at rotation %i (#694)', angle => {
+    const { check, order, text } = open(pdf(['BT /F 14 Tf 50 580 Td (Today I return.) Tj ET'],
+      '/Rotate ' + angle + ' /CropBox [29 53 407 721]'));
+    const word = [{ page: 0, start: 6, end: 7 }];
+    expect(text(word)).toBe('I');
+    const { boxes, annotations, words } = check([[0, 95, 583]], [word, order]);
+    expect(words[0]).toEqual(word);
+    expect(annotations[1].dx).toBeGreaterThan(60);
+    expect(annotations[0].dx).toBeCloseTo(boxes[0][0][2]);
+    expect(annotations[0].dy).toBeCloseTo(0);
+  });
+
+  it('uses the turned baseline of a one-letter word within a page (#694)', () => {
+    const { check, order } = open(pdf(['BT /F 14 Tf 0 1 -1 0 120 125 Tm (Today I return.) Tj ET'],
+      '/Rotate 180 /CropBox [29 53 407 721]'));
+    const { boxes, annotations } = check([], [[{ page: 0, start: 6, end: 7 }], order]);
+    expect(annotations[1].dy).toBeGreaterThan(60);
+    expect(annotations[0].dy).toBeCloseTo(boxes[0][0][3]);
+    expect(annotations[0].dx).toBeCloseTo(0);
   });
 
   it('preserves upright text turned inside a landscape page (#694)', () => {

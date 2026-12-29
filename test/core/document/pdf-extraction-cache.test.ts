@@ -104,11 +104,15 @@ if args[4] == "remove" {
     damaged[at] = 'X'.charCodeAt(0);
     const stale = Buffer.from(complete);
     stale[0] ^= 1;
-    for (const bad of [damaged, stale, complete.subarray(0, 20)]) {
+    // Revision 4 dropped explicit FitH coordinates from outline entries (#680).
+    const earlier = Buffer.from(complete);
+    const headerLength = earlier.write('OpenReader PDF source 4\n');
+    expect(earlier).not.toEqual(complete);
+    for (const bad of [damaged, stale, earlier, complete.subarray(0, 20)]) {
       writeFileSync(record, bad);
       expect(read()).toEqual(expected);
       expect(statSync(record).size).toBe(complete.length);
-      expect(readFileSync(record)[0]).toBe(complete[0]);
+      expect(readFileSync(record).subarray(0, headerLength)).toEqual(complete.subarray(0, headerLength));
     }
 
     writeFileSync(file, sheet('Other page.'));

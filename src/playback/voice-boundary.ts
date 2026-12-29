@@ -41,6 +41,28 @@ function separates(list: readonly Stamp[], char: number, time: number): boolean 
   });
 }
 
+/** Cuts the current Voice can offer before the replacement has been requested. */
+function* wordCuts(old: readonly Stamp[], tokens: readonly Span[], progress: number, oldDuration: number) {
+  for (const current of old) {
+    if (!current.span || current.end <= current.start || current.end <= progress || current.end > oldDuration) continue;
+    const following = tokens.find(token => token.start >= current.span!.end);
+    if (!following) continue;
+    // An unaligned gap at this cut is unsafe, though a later one is harmless.
+    const safe = old.some(t => t.span?.start === following.start && t.start + TIME_EPSILON >= current.end)
+      && separates(old, following.start, current.end);
+    yield { current, following, safe };
+  }
+}
+
+export function hasWordCut(text: string, times: readonly Timestamp[] | null, progress: number, duration: number): boolean {
+  if (!times?.length || progress >= duration) return false;
+  const tokens = tokenize(text);
+  const old = ordered(times, tokens, text.length);
+  if (!old) return false;
+  for (const cut of wordCuts(old, tokens, progress, duration)) if (cut.safe) return true;
+  return false;
+}
+
 /** Find the earliest provable shared text boundary, not a perfect timing map of the whole sentence. */
 export function inspectWordHandoff(text: string, oldTimes: ArrayLike<Timestamp> | null | undefined,
   newTimes: ArrayLike<Timestamp> | null | undefined, progress: number, oldDuration: number, newDuration: number,
@@ -54,15 +76,9 @@ export function inspectWordHandoff(text: string, oldTimes: ArrayLike<Timestamp> 
   const old = ordered(oldTimes, tokens, text.length), next = ordered(newTimes, tokens, text.length);
   if (!old || !next) return none('invalid-timing-order');
   let remaining = false;
-  for (const current of old) {
-    if (!current.span || current.end <= current.start || current.end <= progress || current.end > oldDuration) continue;
-    const following = tokens.find(token => token.start >= current.span!.end);
-    if (!following) continue;
+  for (const { current, following, safe } of wordCuts(old, tokens, progress, oldDuration)) {
     remaining = true;
-    // The old voice must actually locate the following token: an unaligned gap
-    // at this cut is unsafe, though an unrelated gap later is harmless.
-    if (!old.some(t => t.span?.start === following.start && t.start + TIME_EPSILON >= current.end)) continue;
-    if (!separates(old, following.start, current.end)) continue;
+    if (!safe) continue;
     for (const target of next) {
       if (target.span?.start !== following.start || target.start < 0 || target.start >= newDuration || target.end <= target.start) continue;
       if (!separates(next, following.start, target.start)) continue;

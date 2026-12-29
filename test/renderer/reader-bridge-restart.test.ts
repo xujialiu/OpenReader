@@ -219,6 +219,45 @@ describe('a Contents start across a page restart (#880)', () => {
     expect(page.displayed).toEqual(['s2.xhtml#heading', 's2.xhtml#heading']);
   });
 
+  it.each(['before', 'during'])('restores a Sync position requested %s replacement until its chapter reports (#950)', when => {
+    start();
+    bridge.show(0);
+    const target = THIRD[0].cfi;
+    if (when === 'before') bridge.goTo(target);
+    bridge.restart();
+    page.sent.length = page.displayed.length = 0;
+    if (when === 'during') bridge.goTo(target);
+    expect.soft(page.displayed).toEqual([]);
+    page.displayed.length = 0;
+    bridge.readerProps.onWebViewMessage(document);
+    report(FIRST); // Unchanged Blocks cannot trigger another request from the Reading.
+    bridge.readerProps.onWebViewMessage(document);
+    expect(page.displayed).toEqual([target]);
+    expect(kinds()).not.toContain('speak');
+    bridge.restart();
+    bridge.readerProps.onWebViewMessage(document);
+    report(THIRD);
+    bridge.restart();
+    bridge.readerProps.onWebViewMessage(document);
+    expect(page.displayed).toEqual([target, target]);
+  });
+
+  it('keeps only the latest destination when a pending Sync position is superseded (#950)', () => {
+    start();
+    bridge.goToSection(1);
+    bridge.restart();
+    page.displayed.length = 0;
+    bridge.goTo(SECOND[1].cfi);
+    bridge.goTo(THIRD[0].cfi);
+    bridge.readerProps.onWebViewMessage(document);
+    expect(page.displayed).toEqual([THIRD[0].cfi]);
+    report(FIRST);
+    bridge.show(0);
+    bridge.restart();
+    bridge.readerProps.onWebViewMessage(document);
+    expect(page.displayed).toEqual([THIRD[0].cfi]);
+  });
+
   it('does not display the chapter again when the Reading shows its sentence from onBlocks', () => {
     function Probe() {
       bridge = useReaderBridge({
@@ -266,6 +305,54 @@ describe('a Contents start across a page restart (#880)', () => {
     bridge.readerProps.onWebViewMessage(document);
     report(FIRST);
     expect(page.displayed).toEqual([]);
+  });
+});
+
+describe('Browsing while the EPUB page opens (#956)', () => {
+  const document = { type: DOCUMENT_MESSAGE, spine: 3, hrefs: ['s0.xhtml', 's1.xhtml', 's2.xhtml'] };
+
+  it('delivers the last Saved Highlight once when the first page installs', () => {
+    mount();
+    bridge.browse(0, '', 'epubcfi(/6/2!/4/2,/1:1,/1:3)');
+    bridge.browse(1, '', 'epubcfi(/6/4!/4/2[part:1],/1:10,/1:14)');
+    expect.soft(page.displayed).toEqual([]);
+    page.sent.length = page.displayed.length = 0;
+    bridge.readerProps.onWebViewMessage(document);
+    bridge.readerProps.onWebViewMessage(document);
+    expect(page.displayed).toEqual(['epubcfi(/6/4!/4/2,/1:10,/1:14)']);
+    expect(kinds().filter(kind => kind === 'browse')).toHaveLength(1);
+  });
+
+  it('keeps the new Contents choice when the old sentence reports on the replacement page', () => {
+    opened();
+    bridge.show(0);
+    bridge.restart();
+    bridge.browse(2, 'heading');
+    expect.soft(page.displayed).toEqual([]);
+    page.sent.length = page.displayed.length = 0;
+    bridge.readerProps.onWebViewMessage(document);
+    report(FIRST);
+    expect(page.displayed).toEqual(['s2.xhtml#heading']);
+    expect(kinds()).toContain('browse');
+    expect(page.sent.find(message => message.kind === 'speak')).toMatchObject({ utterance: 0, reveal: false });
+    bridge.restart();
+    bridge.readerProps.onWebViewMessage(document);
+    expect(page.displayed).toEqual(['s2.xhtml#heading']);
+  });
+
+  it.each(['return', 'seek'])('drops the queued choice on a newer %s', choice => {
+    opened();
+    bridge.show(0);
+    bridge.restart();
+    bridge.browse(2, 'heading');
+    if (choice === 'return') bridge.returnToReading(0);
+    else bridge.show(1);
+    page.sent.length = page.displayed.length = 0;
+    bridge.readerProps.onWebViewMessage(document);
+    report(FIRST);
+    expect(page.displayed).toEqual([]);
+    expect(kinds()).not.toContain('browse');
+    expect(page.sent.find(message => message.kind === 'speak')).toMatchObject({ reveal: true });
   });
 });
 
@@ -549,4 +636,20 @@ it.each([['part/1,2', ''], ['part:1', '/2'], ['part!1', '/2']])('browses to a Sa
   opened();
   bridge.browse(1, '', 'epubcfi(/6/4[chapter]!/4/2[' + id + ']' + child + ',/1:10,/1:14)');
   expect(page.displayed.at(-1)).toBe('epubcfi(/6/4[chapter]!/4/2' + child + ',/1:10,/1:14)');
+});
+
+it('keeps the spoken paragraph below an ID with a path delimiter through page replacement (#974)', () => {
+  mount();
+  const blocks = SECOND.map(block => ({ ...block, cfi: 'epubcfi(/6/4[chapter]!/4/2[part/one]/4)' }));
+  report(blocks);
+  bridge.setUtterances(segmentDocument(blocks, 'en'), blocks);
+  bridge.show(0);
+  const target = 'epubcfi(/6/4[chapter]!/4/2/4)';
+  expect.soft(bridge.restart()).toBe(target);
+  report(blocks);
+  bridge.clear();
+  bridge.restart();
+  report(FIRST);
+  bridge.show(0);
+  expect(page.displayed).toEqual([target]);
 });

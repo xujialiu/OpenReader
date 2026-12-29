@@ -277,11 +277,28 @@ enum ReaderPdfSource {
     guard let root = document.outlineRoot else { return [] }
     // A fixed-width title can end in NULs that survive whitespace trimming.
     let padding = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\0"))
+    func dictionary(_ parent: CGPDFDictionaryRef?, _ key: String) -> CGPDFDictionaryRef? {
+      var result: CGPDFDictionaryRef?
+      guard let parent, CGPDFDictionaryGetDictionary(parent, key, &result) else { return nil }
+      return result
+    }
     var entries: [Entry] = []
-    var pending = [(root, -1)]
-    while let (item, depth) = pending.popLast() {
+    var pending = [(root, -1, dictionary(document.documentRef?.catalog, "Outlines"))]
+    while let (item, depth, bookmark) = pending.popLast() {
+      // Match siblings before omitting any parents without a local destination.
+      var siblings: [CGPDFDictionaryRef] = []
+      var next = dictionary(bookmark, "First")
+      while let child = next, siblings.count < item.numberOfChildren {
+        siblings.append(child)
+        next = dictionary(child, "Next")
+      }
+      let paired = next == nil && siblings.count == item.numberOfChildren
       for i in (0..<item.numberOfChildren).reversed() {
-        if let child = item.child(at: i) { pending.append((child, depth + 1)) }
+        guard let child = item.child(at: i) else { continue }
+        var rawTitle: CGPDFStringRef?
+        let matches = paired && CGPDFDictionaryGetString(siblings[i], "Title", &rawTitle) &&
+          rawTitle.flatMap { CGPDFStringCopyTextString($0) as String? } == child.label
+        pending.append((child, depth + 1, matches ? siblings[i] : nil))
       }
       // destination also resolves local GoTo actions. Skip external links.
       guard depth >= 0, let title = item.label?.trimmingCharacters(in: padding),
@@ -289,7 +306,13 @@ enum ReaderPdfSource {
       let index = document.index(for: page)
       guard (0..<document.pageCount).contains(index) else { continue }
       let crop = Crop(page)
-      let y = destination.point.applying(crop.transform).y
+      var point = destination.point
+      if point.x == kPDFDestinationUnspecifiedValue, point.y == kPDFDestinationUnspecifiedValue,
+         let bookmark, let target = page.pageRef?.dictionary,
+         let fit = ReaderPdfDestination.fitPoint(bookmark, target: target, transform: crop.transform) {
+        point = fit
+      }
+      let y = point.applying(crop.transform).y
       entries.append(Entry(title: title, page: index, depth: depth, y: y >= 0 && y <= crop.size.height ? y : nil))
     }
     return entries
@@ -390,11 +413,11 @@ enum ReaderPdfSource {
       return string
     }()
     var omitted = IndexSet()
-    var result = lines(on: page, crop: crop, text: text, range: range) { group in
+    var result = lines(on: page, crop: crop, text: text, range: range, omit: { group in
       guard !origins.isEmpty, let styled, clipped(group, by: origins, crop: crop, styled: styled) else { return false }
       for line in group { omitted.insert(integersIn: line.start..<line.end) }
       return true
-    }
+    })
     // An empty list normally means that PDFKit could not supply bounds.
     // Only disable source-order recovery if every word was accounted for.
     if result.isEmpty {
@@ -690,7 +713,7 @@ enum ReaderPdfSource {
   private static let words = try! NSRegularExpression(pattern: #"\S+"#)
 
   private static func lines(on page: PDFPage, crop: Crop, text: String, range: NSRange,
-                            omit: ((ArraySlice<Line>) -> Bool)? = nil) -> [Line] {
+                            recovered: ((Line) -> Void)? = nil, omit: ((ArraySlice<Line>) -> Bool)? = nil) -> [Line] {
     guard range.length > 0, let selection = page.selection(for: range) else { return [] }
     var result: [Line] = []
     for line in selection.selectionsByLine() {
@@ -720,7 +743,9 @@ enum ReaderPdfSource {
         if !bounds.isNull {
           let span = NSRange(location: start, length: end - start)
           let rect = horizontalBounds(bounds, range: span, on: page, crop: crop, text: text)
-          result.append(Line(start, end, rect))
+          let measured = Line(start, end, rect)
+          if rect != bounds { recovered?(measured) }
+          result.append(measured)
         }
         if result.count > startIndex, omit?(result[startIndex...]) == true {
           result.removeSubrange(startIndex...)
@@ -768,6 +793,15 @@ enum ReaderPdfSource {
     }
   }
 
+  // An oversized suffix can occur again as a second native line in the
+  // same selection. Resolve a wholly corrected range before asking PDFKit
+  // to split it, even for a single character too short to recover alone.
+  static func correctedRect(_ span: NSRange, in lines: [SplitLine], pageSpace: Bool = false) -> CGRect? {
+    guard let line = lines.first(where: { NSIntersectionRange(span, $0.range) == span }),
+          let rect = line.rect(span) else { return nil }
+    return pageSpace ? rect.applying(line.transform.inverted()) : rect
+  }
+
   private static var splitKey: UInt8 = 0
   static func splitLines(on page: PDFPage) -> [SplitLine] {
     if let saved = objc_getAssociatedObject(page, &splitKey) as? [SplitLine] { return saved }
@@ -780,9 +814,26 @@ enum ReaderPdfSource {
             let box = $0.bounds(for: page).applying(crop.transform)
             return box.width > crop.size.width || box.height > crop.size.height * 0.08
           }),
-          let text = page.string, let styled = page.attributedString, styled.string.utf16.elementsEqual(text.utf16)
+          let text = page.string, text.utf16.count == range.length
     else { return [] }
-    let all = lines(on: page, crop: crop, text: text, range: range)
+    let all = lines(on: page, crop: crop, text: text, range: range, recovered: { line in
+      // The vertical bounds are damaged but the horizontal advances
+      // survived (#635). Stop at the printed edge before any null padding.
+      let span = NSRange(location: line.start, length: line.end - line.start)
+      let raw = text as NSString
+      let last = raw.rangeOfCharacter(from: CharacterSet.controlCharacters.inverted, options: .backwards, range: span)
+      guard last.location != NSNotFound else { return }
+      var edges = [line.x]
+      for index in (line.start + 1)..<NSMaxRange(last) {
+        let glyph = raw.rangeOfComposedCharacterSequence(at: index)
+        guard let box = page.selection(for: glyph)?.bounds(for: page).applying(crop.transform),
+              !box.isEmpty, box.minX >= edges.last!, box.minX < line.bounds.maxX else { return }
+        edges.append(box.minX)
+      }
+      edges += Array(repeating: line.bounds.maxX, count: span.length + 1 - edges.count)
+      result.append(SplitLine(range: span, bounds: line.bounds, edges: edges, transform: crop.transform))
+    })
+    guard let styled = page.attributedString, styled.string.utf16.elementsEqual(text.utf16) else { return result }
     for raw in all where raw.width > crop.size.width || raw.height > crop.size.height * 0.08 {
       guard let pair = separateTab(raw, among: all, on: page, crop: crop, styled: styled) ??
         separateTitle(raw, on: page, crop: crop, styled: styled) else { continue }
@@ -834,8 +885,23 @@ enum ReaderPdfSource {
     guard let text = page.string as NSString?, start >= 0, end > start, end <= text.length else { return .right }
     if splitLines(on: page).contains(where: { NSLocationInRange(start, $0.range) }) { return .right }
     let crop = Crop(page)
-    let first = text.rangeOfComposedCharacterSequence(at: start)
-    let last = text.rangeOfComposedCharacterSequence(at: end - 1)
+    var first = text.rangeOfComposedCharacterSequence(at: start)
+    var last = text.rangeOfComposedCharacterSequence(at: end - 1)
+    if first == last {
+      // A one-letter word has no second centre to measure. Borrow only the
+      // direction of its own line, keeping the selected rectangle intact.
+      guard let box = page.selection(for: first)?.bounds(for: page), !box.isEmpty,
+            let line = page.selectionForLine(at: CGPoint(x: box.midX, y: box.midY)),
+            line.numberOfTextRanges(on: page) == 1 else { return .right }
+      let span = line.range(at: 0, on: page)
+      guard NSIntersectionRange(span, first) == first, NSMaxRange(span) <= text.length else { return .right }
+      let ink = CharacterSet.whitespacesAndNewlines.inverted
+      let left = text.rangeOfCharacter(from: ink, options: [], range: span)
+      let right = text.rangeOfCharacter(from: ink, options: .backwards, range: span)
+      guard left.location != NSNotFound, right.location != NSNotFound else { return .right }
+      first = text.rangeOfComposedCharacterSequence(at: left.location)
+      last = text.rangeOfComposedCharacterSequence(at: right.location)
+    }
     guard first != last,
           let a = page.selection(for: first)?.bounds(for: page).applying(crop.transform),
           let b = page.selection(for: last)?.bounds(for: page).applying(crop.transform),
@@ -907,6 +973,10 @@ enum ReaderPdfSource {
       guard let indices = Range(range, in: text) else { throw Failure.mark }
       excerpt += text[indices]
       let split = splitLines(on: page)
+      if let rect = correctedRect(range, in: split), !rect.isEmpty {
+        byPage[span.page, default: []].append(Line(span.start, span.end, rect))
+        continue
+      }
       // A corrected ligature at either edge would otherwise be trimmed
       // from the quad as whitespace. Validate against the raw slice above.
       let slice = text[indices]
@@ -950,6 +1020,49 @@ enum ReaderPdfSource {
         }
       }
       page.addAnnotation(highlight)
+    }
+  }
+}
+
+// Local links and outline entries can encode the same explicit fit destination.
+// PDFKit resolves its page but may omit the point. Keep the page authoritative.
+enum ReaderPdfDestination {
+  private static func number(_ array: CGPDFArrayRef, _ index: Int) -> CGFloat? {
+    var value: CGFloat = 0
+    return CGPDFArrayGetNumber(array, index, &value) && value.isFinite ? value : nil
+  }
+
+  static func rectangle(_ array: CGPDFArrayRef, _ start: Int) -> CGRect? {
+    guard let x = number(array, start), let y = number(array, start + 1),
+          let right = number(array, start + 2), let top = number(array, start + 3),
+          right > x, top > y else { return nil }
+    return CGRect(x: x, y: y, width: right - x, height: top - y)
+  }
+
+  static func fitPoint(_ match: CGPDFDictionaryRef, target targetPage: CGPDFDictionaryRef,
+                       transform: CGAffineTransform) -> CGPoint? {
+    let origin = CGPoint.zero.applying(transform.inverted())
+    // PDFKit can synthesize the other form of the link using a name.
+    // Require the actual page dictionary in the original destination.
+    func verified(_ item: CGPDFDictionaryRef, _ key: String) -> CGPDFArrayRef? {
+      var array: CGPDFArrayRef?, referred: CGPDFDictionaryRef?
+      guard CGPDFDictionaryGetArray(item, key, &array), let array,
+            CGPDFArrayGetDictionary(array, 0, &referred), referred == targetPage else { return nil }
+      return array
+    }
+    var action: CGPDFDictionaryRef?, dest: CGPDFArrayRef?, name: UnsafePointer<CChar>?
+    if CGPDFDictionaryGetDictionary(match, "A", &action), let action {
+      guard CGPDFDictionaryGetName(action, "S", &name), let name, String(cString: name) == "GoTo" else { return nil }
+      dest = verified(action, "D")
+    }
+    guard let dest = dest ?? verified(match, "Dest"), CGPDFArrayGetName(dest, 1, &name), let name else { return nil }
+    switch String(cString: name) {
+    case "FitH", "FitBH": return number(dest, 2).map { CGPoint(x: origin.x, y: $0) }
+    case "FitV", "FitBV": return number(dest, 2).map { CGPoint(x: $0, y: origin.y) }
+    case "FitR":
+      guard let rect = rectangle(dest, 2) else { return nil }
+      return rect.applying(transform).origin.applying(transform.inverted())
+    default: return nil
     }
   }
 }
