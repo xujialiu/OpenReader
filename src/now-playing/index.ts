@@ -147,6 +147,15 @@ export function restateNowPlaying(): void {
   }, 400);
 }
 
+function clearNowPlaying(): void {
+  if (restating) clearTimeout(restating);
+  restating = null;
+  pushed = 0;
+  last = null;
+  if (shown) lockScreen().hide();
+  shown = false;
+}
+
 export function lockScreenPosition(position: number): void {
   pushed = position;
   if (!shown) return;
@@ -227,7 +236,10 @@ export function useNowPlaying({ title, chapter, cover, playing, isStarting, rate
   }, []);
 
   useEffect(() => {
-    if (!live || cover === undefined) return;
+    // A changed section can lose its current Utterance without unmounting
+    // the Reader. An ordinary Pause keeps the Utterance and its controls.
+    if (!live) return clearNowPlaying();
+    if (cover === undefined) return;
     last = { title, chapter, cover: cover ?? '', playing, rate };
     lockScreen().show({ ...last, position: pushed });
     shown = true;
@@ -239,13 +251,5 @@ export function useNowPlaying({ title, chapter, cover, playing, isStarting, rate
    * so that a chapter change does not tear the item down and build it again,
    * which on a lock screen is a visible flicker.
    */
-  useEffect(
-    () => () => {
-      shown = false;
-      pushed = 0;
-      last = null;
-      lockScreen().hide();
-    },
-    [],
-  );
+  useEffect(() => clearNowPlaying, []);
 }

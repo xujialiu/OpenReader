@@ -163,6 +163,7 @@ it.each(['ready', 'refused', 'paused', 'cancelled', 'queued then cancelled', 'sa
     }
     if (scenario === 'cancelled') await choose(freeVoice);
     await act(async () => wait.resolve());
+    if (scenario === 'ready') expect(audio.requests).toEqual([{ voice: paidVoice, text: 'Ending.' }]);
     if (scenario === 'queued then cancelled') {
       expect(audio.requests.some(request => request.voice === paidVoice)).toBe(true);
       await choose(freeVoice);
@@ -312,7 +313,7 @@ it.each(['disable', 'Model', 'Address', 'speed'] as const)('rechecks a pending V
     const source = audio.source!;
     const selected = vi.fn(() => { current = selectVoice(current, 'compatible', 'nova'); });
     await act(async () => { reading.chooseVoice('compatible', 'nova', selected); });
-    expect(audio.requests.filter(({ voice }) => voice === 'nova')).toHaveLength(2);
+    expect(audio.requests.filter(({ voice }) => voice === 'nova')).toEqual([{ voice: 'nova', text: 'Middle.' }]);
     expect(reading.status.pendingVoice?.voice).toBe('nova');
     audio.requests.length = 0;
     if (change === 'disable') current = { ...current, enabledProviders: ['local'] };
@@ -351,7 +352,7 @@ it.each(['Model', 'Address', 'neither'] as const)('a cancelled Voice is chosen a
     const source = audio.source!;
     const cancelled = vi.fn();
     await act(async () => { reading.chooseVoice('compatible', 'nova', cancelled); });
-    expect(audio.requests.filter(({ voice }) => voice === 'nova')).toHaveLength(2);
+    expect(audio.requests.filter(({ voice }) => voice === 'nova')).toEqual([{ voice: 'nova', text: 'Ending.' }]);
     await act(async () => { reading.chooseVoice('local', initial.voice, cancelled); });
 
     await act(async () => { tree.update(createElement(Reader, { current: { ...initial, enabledProviders: ['local'] } })); });
@@ -369,7 +370,7 @@ it.each(['Model', 'Address', 'neither'] as const)('a cancelled Voice is chosen a
     expect(cancelled).not.toHaveBeenCalled();
     expect(selected).toHaveBeenCalledOnce();
     expect(audio.frames.get(source.queue[0]!)).toBe(change === 'neither' ? 2400 : 4800);
-    expect(audio.requests.map(({ text }) => text)).toEqual(change === 'neither' ? [] : ['Opening.', 'Ending.']);
+    expect(audio.requests.map(({ text }) => text)).toEqual(change === 'neither' ? [] : ['Ending.']);
   } finally { await act(async () => { tree.unmount(); }); }
 });
 

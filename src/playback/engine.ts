@@ -42,7 +42,7 @@ import { atTheEar, clampRate, heardSeconds, NATURAL_PACE, scaleTimings } from '.
 import { enqueueCeiling, fetchWindow, hasRunOut, retryOnPlay, type UtteranceState } from './read-ahead';
 import type { ReaderClock } from './reader-clock';
 import { createTimeline, type QueuedClip, type TimelinePosition } from './timeline';
-import { wordHandoff } from './voice-boundary';
+import { hasWordCut, wordHandoff } from './voice-boundary';
 import { debugLog } from '../debug/debug-log';
 import { DEBUG_MODE } from '../debug/mode';
 
@@ -321,6 +321,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
   const audioByBuffer = new Map<string, DecodedClip>();
   type PendingSwitch = {
     id: number;
+    timed: boolean;
     fetcher: ReturnType<typeof createClipFetcher>;
     ready: Map<number, DecodedClip>;
     fetching: Set<number>;
@@ -483,7 +484,9 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
     if (!utterance) return;
     const mine = generation;
     inFlight.add(index);
-    const wanted = () => !disposed && !requestsPaused && mine === generation && index < queueLimit();
+    // A queued replacement holds old read-ahead, including requests that
+    // started looking up audio before the switch and have yet to be sent.
+    const wanted = () => !disposed && !requestsPaused && !pending?.armed && mine === generation && index < queueLimit();
     fetcher.fetch(index, utterance.text, utterance.speakable, undefined, wanted).then(
       (clip) => {
         // A Clip for a document that is no longer open, one a seek has left
@@ -885,6 +888,16 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
     }, 120_000);
   }
 
+  // An empty queue can take a whole sentence. Replacing one already in
+  // progress requires a shared word boundary, even after a wait for Consent.
+  function canReplace(target: PendingSwitch, at: number): boolean {
+    const front = timeline.front();
+    if (!front) return at >= nextToEnqueue;
+    if (at !== front.utterance) return at > front.utterance;
+    return target.timed && hasWordCut(utterances[at]!.text, front.words,
+      (front.offset ?? 0) + front.speech, front.duration ?? front.speech);
+  }
+
   function prepareSwitch() {
     const target = pending;
     // Waiting, the front of an empty queue is the sentence the owner has just left.
@@ -913,29 +926,37 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
     for (let at = index; at <= index + 1 && at < limit; at++) {
       const text = utterances[at];
       if (!text || target.ready.has(at) || target.fetching.has(at) || target.fetching.size >= 2) continue;
+      if (!canReplace(target, at)) continue;
       target.fetching.add(at);
       target.uncleared.add(at);
       const built = graph;
       void target.fetcher.fetch(at, text.text, text.speakable, () => {
         target.uncleared.delete(at);
         if (target.uncleared.size === 0) startDeadline(target);
-      }, () => pending === target && !target.armed && !disposed && !requestsPaused && at >= cursor && at < queueLimit()).then((clip) => {
+      }, () => pending === target && !target.armed && !disposed && !requestsPaused &&
+        at < queueLimit() && canReplace(target, at)).then((clip) => {
         if (pending !== target || disposed) return null;
         return built.prepare(clip);
       }).then((audio) => {
         if (pending !== target || disposed || !audio) return;
+        // Release the slot before looking for work. If the old queue has
+        // drained, no other event may arrive to prepare the next sentence.
+        target.fetching.delete(at);
         target.ready.set(at, audio);
         for (const key of target.ready.keys()) if (key < cursor) target.ready.delete(key);
         prepareSwitch();
       }).catch((error: unknown) => {
         if (pending !== target || disposed) return;
         if (error instanceof SupersededClip) {
+          target.fetching.delete(at);
           target.uncleared.delete(at);
+          // Catch up after Consent without retrying the withdrawn sentence.
+          if (!canReplace(target, at)) prepareSwitch();
           return;
         }
         abandonSwitch();
         target.failed(error);
-      }).finally(() => target.fetching.delete(at));
+      });
     }
   }
 
@@ -1016,6 +1037,9 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
       graph?.resume();
       const front = timeline.front();
       if (front) {
+        // A drained queue can refill during Pause. Play now owns that Clip,
+        // including for a stop recalculated before its first position report.
+        cursor = front.utterance;
         // Automatic resume has no Play handler to set the Reading's intent.
         // Publish first so the queued Clip is heard as a playing cue (#514).
         publish();
@@ -1086,7 +1110,8 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
 
     switchVoice(provider, voice, selected, failed) {
       const restored = cancelVoiceSwitch();
-      const target: PendingSwitch = { id: ++switchSerial, fetcher: createClipFetcher({ provider, voice, cache, timeoutMs: deps.synthesisTimeoutMs, brackets: deps.brackets }),
+      const target: PendingSwitch = { id: ++switchSerial, timed: provider.capabilities.wordTimestamps,
+        fetcher: createClipFetcher({ provider, voice, cache, timeoutMs: deps.synthesisTimeoutMs, brackets: deps.brackets }),
         ready: new Map(), fetching: new Set(), selected, failed, armed: null, deadline: null, uncleared: new Set() };
       pending = target;
       // A slow target must not chase a fast reading forever. Pausing still keeps

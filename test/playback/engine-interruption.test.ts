@@ -56,7 +56,7 @@ const audio = vi.hoisted(() => {
   }
   const AudioManager = {
     setAudioSessionOptions() {},
-    setAudioSessionActivity: async () => {},
+    setAudioSessionActivity: async (_active: boolean) => {},
     observeAudioInterruptions(enabled: boolean) { world.observing = enabled; },
     addSystemEventListener(name: string, listener: (event: unknown) => void) {
       const set = world.listeners.get(name) ?? new Set();
@@ -94,6 +94,7 @@ afterEach(async () => {
   audio.world.running = false;
   audio.world.observing = false;
   audio.world.listeners.clear();
+  vi.restoreAllMocks();
 });
 
 /** A Reading that is playing and sounding; `published()` is the last state the engine told the Reading. */
@@ -112,6 +113,58 @@ async function playing(onError: (error: unknown) => void = (error) => { throw er
   expect(audio.world.running).toBe(true);
   return { engine, published: () => state };
 }
+
+describe('the shared Reading session (#967)', () => {
+  it.each(['close', 'deactivation'] as const)('keeps the new Reading active after a delayed %s', async wait => {
+    const hold = Promise.withResolvers<void>();
+    const changes: boolean[] = [];
+    vi.spyOn(audio.module.AudioManager, 'setAudioSessionActivity').mockImplementation(async active => {
+      if (!active && wait === 'deactivation') await hold.promise;
+      changes.push(active);
+    });
+    if (wait === 'close') vi.spyOn(audio.module.AudioContext.prototype, 'close').mockReturnValueOnce(hold.promise);
+    const old = await playing();
+    const closing = old.engine.dispose();
+    await settle();
+    const current = createPlaybackEngine({
+      provider, voice: 'v', clock: { onClip() {}, onPosition() {} }, onError: error => { throw error; },
+    });
+    engines.push(current);
+    current.load(sentences);
+    current.play();
+    await settle();
+    hold.resolve();
+    await closing;
+    await settle();
+    expect(current.snapshot()).toMatchObject({ playing: true, queued: 4 });
+    expect(changes).toEqual(wait === 'close' ? [true, true] : [true, false, true]);
+    await current.dispose();
+    expect(changes.at(-1)).toBe(false);
+  });
+
+  it.each(['activation', 'source'] as const)('releases the session after Play recovers from failed %s setup', async step => {
+    const error = new Error('Graph unavailable');
+    const activity = vi.spyOn(audio.module.AudioManager, 'setAudioSessionActivity');
+    const close = vi.spyOn(audio.module.AudioContext.prototype, 'close');
+    if (step === 'activation') activity.mockRejectedValueOnce(error);
+    else vi.spyOn(audio.module.AudioContext.prototype, 'createBufferQueueSource').mockImplementationOnce(() => { throw error; });
+    const onError = vi.fn();
+    const engine = createPlaybackEngine({
+      provider, voice: 'v', clock: { onClip() {}, onPosition() {} }, onError,
+    });
+    engines.push(engine);
+    engine.load(sentences);
+    engine.play();
+    await settle();
+    expect(onError).toHaveBeenCalledWith(error);
+    engine.play();
+    await settle();
+    expect(engine.snapshot()).toMatchObject({ playing: true, queued: 4 });
+    await engine.dispose();
+    expect(activity.mock.calls).toEqual(step === 'activation' ? [[true], [true], [false]] : [[true], [false], [true], [false]]);
+    expect(close).toHaveBeenCalledTimes(step === 'activation' ? 1 : 2);
+  });
+});
 
 describe('iOS takes the audio away while the Reading plays (#303)', () => {
   it('waits for permitted resume before requesting the next section (#579)', async () => {
