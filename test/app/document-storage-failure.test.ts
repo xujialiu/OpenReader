@@ -19,6 +19,7 @@ import { useHandedOverDocuments, type HandedOverFile } from '../../src/app/opene
 import { createPositionsTransport } from '../../src/core/sync/transport';
 import { serializePositionsFile } from '../../src/core/sync/positions-file';
 import { openDocument, pickDocument } from '../../src/app/document';
+import { readHighlights, saveHighlight, saveHighlightNote } from '../../src/app/saved-highlight-store';
 import { sourceFormat } from '../../src/app/source-format';
 import { useLibrary, type Library } from '../../src/app/use-library';
 
@@ -225,6 +226,44 @@ it.each(['truncated', 'missing', 'misplaced', 'replacement refused', 'read refus
     expect((await mount()).library.entries).toEqual([row]);
     expectNoStaging();
   });
+
+it('keeps the Note and Sync identity when migration retries a repaired repack (#1025)', async () => {
+  const rule = 'file:///documents/library-id-rule';
+  disk.files.delete(rule);
+  const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
+  disk.identify.mockImplementation(identifyFile);
+  const incoming = new File(source);
+  const chapter = { name: 'EPUB/ch1.xhtml', data: utf8(sentence) };
+  const original = zip([chapter]);
+  incoming.writeSync(original);
+  const { identity } = await identifyFile(incoming);
+  const row = { ...entry, id: identity.id };
+  const kept = documentFile(row.id, 'epub');
+  kept.writeSync(original.slice(0, -30));
+  disk.files.set('file:///documents/library.json', serializeLibrary([row]));
+  const mark = saveHighlight(row.id, {
+    section: 0, cfi: 'epubcfi(/6/2!/4/4,/1:0,/1:4)', text: 'Keep', block: 0, offset: 0, endBlock: 0,
+  }, 'Chapter', '1');
+  const saved = saveHighlightNote(row.id, mark, 'Important', 10);
+
+  const first = await mount();
+  expect(disk.files.has(rule)).toBe(false);
+  const [item] = first.library.positionsItems();
+  incoming.writeSync(zip([{ name: 'EPUB/', data: new Uint8Array() }, chapter]));
+  await act(async () => {
+    expect(await first.library.add(incoming, { move: false })).toEqual({ duplicate: true, entry: row });
+  });
+
+  const retry = await mount();
+  expect(readHighlights(retry.library.entries[0].id)).toEqual([saved]);
+  expect(retry.library.positionsItems()).toEqual([item]);
+  expect(readLibrary().entries).toEqual([row]);
+  expect(disk.files.get(kept.uri)).toBe(disk.files.get(source));
+  expect(disk.files.get(rule)).toBe(DOCUMENT_ID_RULE);
+  const newer = { ...item, stamp: { at: 12, device: 'tablet' } };
+  await act(async () => { expect(retry.library.adopt([newer])).toEqual([row.id]); });
+  expect(retry.library.positionsItems()).toEqual([newer]);
+});
 
 it.each([false, true])('keeps a misplaced EPUB separate from the recorded Document, repaired = %s (#917)', async repaired => {
   const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');

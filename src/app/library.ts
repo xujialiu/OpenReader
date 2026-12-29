@@ -67,7 +67,6 @@ import { offlineNative } from '../../modules/open-reader-offline';
 
 import {
   DOCUMENT_ID_RULE,
-  documentIdOf,
   serializeLibrary,
   parseLibrary,
   type DocumentId,
@@ -76,6 +75,7 @@ import {
   type LibraryProblem,
 } from '../core/document';
 
+import { importIdsOf } from '../core/document/identity';
 import { migrationSentence, planIdMigration } from './document-ids';
 import { assertLibraryWritable } from './library-protection';
 import { readLocalRecord } from './local-record';
@@ -367,7 +367,7 @@ export function writeLibrary(entries: readonly LibraryEntry[], loaded: LoadedLib
  * for the same reason it is not a whole-file read: ADR 0004's amendment makes an
  * id 220,092 bytes of the owner's 34 MB novel rather than all of it.
  *
- * Null covers both a file that is not there and one `documentIdOf` **refuses** —
+ * Null covers both a file that is not there and one `importIdsOf` **refuses** —
  * a file that is not a ZIP, a ZIP64 archive, a short read. ADR 0004 refuses
  * rather than falling back, so a refusal is an answer: this entry is left exactly
  * as it is, and the plan says how many were.
@@ -378,13 +378,16 @@ function identifyStored(entry: LibraryEntry): DocumentId | null {
   if (!file.exists) return null;
   const handle = file.open(FileMode.ReadOnly);
   try {
-    return documentIdOf({
+    const { id, filesId } = importIdsOf({
       size: file.size,
       read: (offset, length) => {
         handle.offset = offset;
         return handle.readBytesSync(length);
       },
     });
+    // Repair can restore an EPUB with added ZIP directory records under
+    // its original files-only Id. Keep that key for Notes and Sync (#1025).
+    return entry.id === filesId ? entry.id : id;
   } catch {
     return null;
   } finally {
