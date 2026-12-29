@@ -642,6 +642,9 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
   // Invalidate it synchronously, before React can batch it with the close (#578).
   // The page's selection session alone can repeat after a restart or a missing CFI.
   const lookupGeneration = useRef(0);
+  // A replacement page starts its selection counter over. The Highlight
+  // editor can outlive that page and uses the session to recognize a drag.
+  const selectionSessions = useRef({ base: 0, next: 0 });
   const selectionCallback = useRef<((selection: SelectionMessage) => void) | null>(null);
   /** The open player's own height, sent beside the inset and re-sent with it; see `setOpenPlayer`. */
   const openPlayer = useRef(0);
@@ -1087,6 +1090,7 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
   const restart = useCallback((): string | null => {
     firstTap.current = null;
     lookupGeneration.current++;
+    selectionSessions.current.base = selectionSessions.current.next;
     if (pendingContents.current) contentsRequest.current++;
     const measurement = pendingHighlight.current;
     pendingHighlight.current = null;
@@ -1150,7 +1154,12 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
         if ((message.generation ?? 0) !== lookupGeneration.current) return;
         firstTap.current = null;
         if (lookupEnabled.current) {
-          selectionCallback.current?.(message);
+          const sessions = selectionSessions.current;
+          if (!pdf && message.session !== undefined) {
+            const session = sessions.base + message.session;
+            sessions.next = Math.max(sessions.next, session + 1);
+            selectionCallback.current?.({ ...message, session });
+          } else selectionCallback.current?.(message);
         }
         return;
       }

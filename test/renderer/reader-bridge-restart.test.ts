@@ -185,7 +185,32 @@ describe('selection delivery across a close, a hidden Reader or a replacement pa
     deliver(again);
     deliver(release);
     deliver(settled);
-    expect(selected.mock.calls.map(([m]) => m)).toEqual([again, settled]);
+    const session = selected.mock.calls[0][0].session;
+    if (boundary === 'restart') expect(session).not.toBe(start.session);
+    else expect(session).toBe(again.session);
+    expect(selected.mock.calls.map(([m]) => m)).toEqual([{ ...again, session }, { ...settled, session }]);
+  });
+
+  it('keeps handle changes in the new session through repeated page replacements (#1105)', () => {
+    mount();
+    const selected = vi.fn();
+    bridge.onSelection(selected);
+    bridge.setLookupEnabled(true);
+    const sessions = new Set<number>();
+    for (const generation of [0, 1, 2]) {
+      if (generation) bridge.restart();
+      const deliver = bridge.readerProps.onWebViewMessage;
+      deliver({ type: DOCUMENT_MESSAGE, spine: 1, hrefs: ['s0.xhtml'] });
+      for (const [session, text] of [[1, 'cloud'], [1, 'white cloud'], [2, 'soil']] as const) {
+        deliver({ type: SELECTION_MESSAGE, generation, text, multipleWords: text.includes(' '), selecting: false, session });
+      }
+      const [first, adjusted, next] = selected.mock.calls.map(([m]) => m.session);
+      expect(adjusted).toBe(first);
+      sessions.add(first);
+      sessions.add(next);
+      selected.mockClear();
+    }
+    expect(sessions.size).toBe(6);
   });
 });
 
