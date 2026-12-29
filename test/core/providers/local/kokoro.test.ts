@@ -459,3 +459,8 @@ it.each([[402, 1], [404, 2]])('stops at the first payment refusal with captioned
   });
   expect(fetch).toHaveBeenCalledTimes(requests);
 });
+
+it('keeps usable Kokoro Voices beside blank IDs and labels (#1049)', async () => {
+  const fetch = async () => Response.json({ voices: [' ', { id: ' ', name: 'Broken' }, { id: 'af_bella', name: ' ' }] });
+  await expect(provider(fetch).listVoices()).resolves.toEqual([{ id: 'af_bella', label: 'af_bella', locale: 'en-US' }]);
+});

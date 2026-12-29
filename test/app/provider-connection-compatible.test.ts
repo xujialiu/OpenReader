@@ -42,3 +42,22 @@ describe('OpenAI Compatible connection test where neither list is published', ()
     expect(voices.map((voice) => voice.id)).toContain('alloy');
   });
 });
+
+it.each(['models', 'voices'])('checks the OpenAI Compatible speech route after blank %s (#1049)', async list => {
+  const base = 'https://blank.example.com';
+  const requests: string[] = [];
+  globalThis.fetch = async (url, init) => {
+    requests.push(`${init?.method ?? 'GET'} ${url}`);
+    return String(url).endsWith('/' + list)
+      ? Response.json({ data: [' ', { id: '\t' }] })
+      : new Response(null, { status: 404 });
+  };
+  await expect(testProviderConnection(at(base), 'compatible')).rejects.toThrow(/HTTP 404/);
+  expect(requests).toEqual([`GET ${base}/v1/models`, `GET ${base}/v1/audio/voices`, `POST ${base}/v1/audio/speech`]);
+});
+
+it('cannot enable Kokoro FastAPI with only blank Voices (#1049)', async () => {
+  globalThis.fetch = async () => Response.json({ voices: [' ', { id: '\t', name: 'Empty' }] });
+  const local = { ...DEFAULT_SETTINGS.local, baseURL: 'https://blank.example.com' };
+  await expect(testProviderConnection({ ...DEFAULT_SETTINGS, local }, 'local')).rejects.toThrow('No voices returned.');
+});

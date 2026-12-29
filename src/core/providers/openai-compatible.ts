@@ -99,13 +99,13 @@ export function parseVoiceList(body: unknown): { id: string; label: string }[] {
   const out: { id: string; label: string }[] = [];
   for (const item of items) {
     if (typeof item === 'string') {
-      if (item) out.push({ id: item, label: item });
+      if (item.trim()) out.push({ id: item, label: item });
       continue;
     }
     const obj = item as { id?: unknown; voice_id?: unknown; name?: unknown } | null;
-    const id = [obj?.id, obj?.voice_id, obj?.name].find((v) => typeof v === 'string' && v) as string | undefined;
+    const id = [obj?.id, obj?.voice_id, obj?.name].find((v): v is string => typeof v === 'string' && !!v.trim());
     if (!id) continue;
-    const name = typeof obj?.name === 'string' && obj.name ? obj.name : id;
+    const name = typeof obj?.name === 'string' && obj.name.trim() ? obj.name : id;
     out.push({ id, label: name });
   }
   return out;
@@ -124,7 +124,7 @@ export function parseModelList(body: unknown): string[] {
   const out: string[] = [];
   for (const item of items) {
     const id = typeof item === 'string' ? item : (item as { id?: unknown } | null)?.id;
-    if (typeof id === 'string' && id && !out.includes(id)) out.push(id);
+    if (typeof id === 'string' && id.trim() && !out.includes(id)) out.push(id);
   }
   return out;
 }

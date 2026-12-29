@@ -206,9 +206,9 @@ function createKokoroProvider(rawBaseURL: string, deps: LocalEngineDeps): TTSPro
       const voices: VoiceInfo[] = [];
       for (const entry of entries) {
         const id = typeof entry === 'string' ? entry : (entry as { id?: unknown })?.id;
-        if (typeof id !== 'string' || !id) continue;
+        if (typeof id !== 'string' || !id.trim()) continue;
         const name = (entry as { name?: unknown })?.name;
-        voices.push({ id, label: typeof name === 'string' && name ? name : id, locale: localeForKokoroVoice(id) });
+        voices.push({ id, label: typeof name === 'string' && name.trim() ? name : id, locale: localeForKokoroVoice(id) });
       }
       return voices;
     },

@@ -827,3 +827,9 @@ it('reports the final fallback error and only remembers a successful format (#43
   await p.synthesize('Two', opts);
   expect(formatOf(fetchImpl, 4)).toBe('pcm');
 });
+
+it('skips blank identifiers and labels without changing published spelling (#1049)', () => {
+  expect(parseVoiceList([' ', { id: ' ', voice_id: 'a', name: 'A' }, { id: ' B ', name: '\t' }]))
+    .toEqual([{ id: 'a', label: 'A' }, { id: ' B ', label: ' B ' }]);
+  expect(parseModelList([' ', { id: '\n' }, ' X '])).toEqual([' X ']);
+});
