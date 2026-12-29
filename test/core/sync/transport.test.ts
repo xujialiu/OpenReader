@@ -428,6 +428,45 @@ describe('WebDAV filename transition', () => {
     expect(complete).not.toHaveBeenCalled();
   });
 
+  it.each([current, legacy, 'PUT'])('keeps the merge pending when %s redirects to a sign-in page (#1079)', async redirect => {
+    const a = item(A, 10), b = item(B, 20);
+    let stored = serializePositionsFile([a]);
+    let signedIn = false;
+    const complete = vi.fn();
+    const requests: string[] = [];
+    const client = createWebDAVClient(folder, { fetch: async (url, init) => {
+      const operation = init?.method === 'PUT' ? 'PUT' : String(url).endsWith(current) ? current : legacy;
+      requests.push(operation);
+      if (!signedIn && operation === redirect) {
+        const page = new Response('<html>Sign in</html>', { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+        return Object.defineProperties(page, {
+          redirected: { value: true }, url: { value: 'https://dav.example/login' },
+        });
+      }
+      if (operation === 'PUT') {
+        stored = String(init?.body);
+        return new Response(null, { status: 204 });
+      }
+      return new Response(operation === current ? stored : serializePositionsFile([b]));
+    } });
+    const h = harness(null, [], { client, pendingMerge: () => complete });
+    expect(await h.transport.flush('launch')).toMatchObject({ result: 'error', uploaded: false });
+    expect(complete).not.toHaveBeenCalled();
+    expect(stored).toBe(serializePositionsFile([a]));
+    if (redirect !== 'PUT') {
+      expect(requests).toEqual([current, legacy]);
+      expect(h.adopted).toEqual([]);
+    }
+
+    signedIn = true;
+    requests.length = 0;
+    b.stamp.at++;
+    expect(await h.transport.flush('retry')).toMatchObject({ result: 'ok', uploaded: true });
+    expect(requests).toEqual([current, legacy, 'PUT']);
+    expect(stored).toBe(serializePositionsFile([a, b]));
+    expect(complete).toHaveBeenCalledOnce();
+  });
+
   it.each([202, 207])('keeps both names eligible for retry after PUT %i (#597)', async status => {
     const complete = vi.fn();
     const puts: string[] = [];

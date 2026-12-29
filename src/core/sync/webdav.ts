@@ -145,6 +145,17 @@ function comparablePath(url: URL): string {
   });
 }
 
+// Fetch follows redirects. A 200 HTML page at another address can be a
+// sign-in page, even after a successful folder check. Keep DAV aliases
+// that preserve the filename and ordinary file repair separate (#1079).
+function redirectedPage(response: Response, target: string): boolean {
+  if (response.status !== 200 || !response.redirected || !response.url) return false;
+  const type = response.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase();
+  if (type !== 'text/html' && type !== 'application/xhtml+xml') return false;
+  const filename = (url: string) => comparablePath(new URL(url)).split('/').pop();
+  return filename(response.url) !== filename(target);
+}
+
 function answersAsCollection(xml: string, url: string): boolean {
   const children = (element: Element, name: string) => Array.from(element.children)
     .filter(child => child.namespaceURI === 'DAV:' && child.localName === name);
@@ -252,7 +263,10 @@ export function createWebDAVClient(cfg: WebDAVConfig, deps: { fetch: typeof fetc
 
     async upload(name, text) {
       const target = resourceAddress(url, name);
-      const put = () => request('PUT', target, (response) => response, { headers: { 'Content-Type': 'application/json' }, body: text });
+      const put = () => request('PUT', target, (response) => {
+        if (redirectedPage(response, target)) throw new WebDAVError('http', 'The upload was redirected to a web page.', response.status);
+        return response;
+      }, { headers: { 'Content-Type': 'application/json' }, body: text });
       let response = await put();
       // RFC 4918 answers 409 to a PUT whose parent collection is missing;
       // some servers say 404. Make the folder and write once more. A 405
@@ -270,11 +284,15 @@ export function createWebDAVClient(cfg: WebDAVConfig, deps: { fetch: typeof fetc
       const target = resourceAddress(url, name);
       // Expo fetch drops RequestInit.cache before the native URLSession request.
       // Revalidate even a fresh cached copy: another device may have just uploaded.
-      return request('GET', target, (response) => {
+      return request('GET', target, async (response) => {
         if (response.status === 404) throw new WebDAVError('not-found', `No backup on the server yet (${target} not found).`, 404);
         // Only a complete representation may enter the malformed-file repair path.
         if (response.status !== 200) throw failed('Download', response);
-        return response.text();
+        const text = await response.text();
+        if (redirectedPage(response, target) && !text.trimStart().startsWith('{')) {
+          throw new WebDAVError('http', 'The download was redirected to a web page.', response.status);
+        }
+        return text;
       }, { headers: { 'Cache-Control': 'no-cache' } });
     },
 
