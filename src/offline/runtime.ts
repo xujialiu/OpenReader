@@ -1296,11 +1296,7 @@ function ensurePreparedText(): Promise<void> {
         debugLog('offline', `revision change: ${pending.length} sections in ${new Set(pending.map((s) => s.document)).size} Documents with saved Clips await Recheck`);
       }
       debugLog('offline', `preparation revisions walk ${walk}→${BLOCK_WALK}, segmentation ${segmentation}→${SEGMENTATION}; pending Recheck, checks retained; ${tasks.filter((t) => pausing.GOES_ON.includes(t.state)).length} Downloads continue`);
-      for (const document of [...plans.keys()]) {
-        const plan = await repository.plan(document);
-        if (plan) plans.set(document, plan);
-        else plans.delete(document);
-      }
+      for (const document of [...plans.keys()]) await refreshPlan(document, repository);
       for (const item of progressVoices.values())
         requestProgress(item.document, item.voice);
       emit();
@@ -1968,6 +1964,17 @@ async function restoreFallbackPlans() {
   }
 }
 
+/** A refresh can outlive the plan it read. A removal leaves no plan to
+ * update, and a fresh opening owns its own lookup (#1056). */
+async function refreshPlan(document: string, repository: OfflineRepository) {
+  const previous = plans.get(document);
+  if (!previous) return;
+  const plan = await repository.plan(document);
+  if (plans.get(document) !== previous) return;
+  if (plan) plans.set(document, plan);
+  else plans.delete(document);
+}
+
 async function loadPlan(
   document: string,
   title?: string,
@@ -2096,8 +2103,7 @@ export function finishPreparation(token: number, chapters: Chapter[]): void {
       // Publish holds before the scheduler can observe new text. This is also
       // done for a late save completed after backgrounding/preemption.
       await refreshRecheckHolds(request.document);
-      const plan = await repository.plan(request.document);
-      if (plan) plans.set(request.document, plan);
+      await refreshPlan(request.document, repository);
       for (const item of progressVoices.values()) if (item.document === request.document)
         requestProgress(item.document, item.voice);
       if (preparation !== request) return;
