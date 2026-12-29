@@ -7,10 +7,12 @@ export function useStepRepeat<T extends number>(value: T, step: (value: T, direc
   onStep: (next: T) => void, repeat: boolean, active: boolean) {
   const latest = useRef({ value, step, onStep, active });
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const held = useRef<1 | -1 | null>(null);
   const repeated = useRef(false);
   const stop = useCallback(() => {
     if (timer.current !== null) clearTimeout(timer.current);
     timer.current = null;
+    held.current = null;
   }, []);
   useLayoutEffect(() => {
     latest.current = { value, step, onStep, active };
@@ -25,6 +27,7 @@ export function useStepRepeat<T extends number>(value: T, step: (value: T, direc
   return (direction: 1 | -1) => ({
     onPressIn: repeat ? () => {
       stop();
+      held.current = direction;
       repeated.current = false;
       const began = Date.now();
       const tick = () => {
@@ -39,7 +42,8 @@ export function useStepRepeat<T extends number>(value: T, step: (value: T, direc
       };
       if (latest.current.active) timer.current = setTimeout(tick, 400);
     } : undefined,
-    onPressOut: repeat ? stop : undefined,
+    // Pressability can deliver the opposite button's delayed release after this hold starts.
+    onPressOut: repeat ? () => { if (held.current === direction) stop(); } : undefined,
     onPress: () => {
       const now = latest.current;
       if (!now.active || (repeat && repeated.current)) return;
