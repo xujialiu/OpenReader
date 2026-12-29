@@ -42,7 +42,7 @@ import { StatusBar } from 'expo-status-bar';
 import { AudioManager } from 'react-native-audio-api';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { PortalProvider } from 'react-native-teleport';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Appearance, AppState, useColorScheme, useWindowDimensions } from 'react-native';
 
 
@@ -139,6 +139,9 @@ function useImportQueue() {
 }
 
 export function OpenReader() {
+  // Keep pending StoreKit transactions while a Provider upgrade replaces
+  // ReaderShell (#1118). Layout runs before its Download startup effect.
+  useLayoutEffect(() => startPurchases(), []);
   const [initial, setInitial] = useState(loadSettings);
   const imports = useImportQueue();
   // An import can finish after the retry. Its Library must still be the live one.
@@ -226,12 +229,6 @@ function ReaderShell({ initial, upgrade, library, imports }: {
     keep: (key) => setSettings((was) => was.consent.includes(key) ? was : { ...was, consent: [...was.consent, key] }),
     ask: askWithAlert,
   }), [setSettings]);
-  /**
-   * The Trial and the Unlock (#148, ADR 0075), configured before the downloads
-   * start for the reason Consent is: a download left queued may be about to
-   * speak, and nothing speaks until this has said whether it may.
-   */
-  useEffect(() => startPurchases(), []);
   useEffect(() => { configureDownloads(settings); }, [settings]);
   useEffect(() => startDownloads(), []);
   // The Debug Log names the Documents a continued task's Live Activity covers as the Library does (ADR 0053, #93).
