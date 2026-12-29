@@ -814,6 +814,18 @@ it('keeps the registered Document without navigating when removal of the picker 
   expect(app.library.note).toContain('Cleanup refused');
 });
 
+function coveredBook(title: string, picture?: Uint8Array, repack = false, text = 'Text.') {
+  return zip([
+    ...(repack ? [{ name: 'META-INF/', data: new Uint8Array() }] : []),
+    { name: 'META-INF/container.xml', data: utf8('<container><rootfile full-path="book.opf"/></container>') },
+    { name: 'book.opf', data: utf8('<package><metadata><title>' + title + '</title></metadata><manifest>' +
+      (picture ? '<item href="p.jpg" properties="cover-image" media-type="image/jpeg"/>' : '') +
+      '<item id="a" href="a.xhtml"/></manifest><spine><itemref idref="a"/></spine></package>') },
+    ...(picture ? [{ name: 'p.jpg', data: picture }] : []),
+    { name: 'a.xhtml', data: utf8('<html><head/><body><p>' + text + '</p><p>Read.</p></body></html>') },
+  ]);
+}
+
 it.each(['truncated', 'misplaced', 'no previous Cover', 'no restored Cover', 'cleanup refused', 'refused',
   'fresh import', 'fresh import without old Cover', 'same metadata', 'hidden Cover', 'fresh import with hidden Cover',
   'hidden Cover and no restored Cover', 'hidden index'])(
@@ -821,27 +833,18 @@ it.each(['truncated', 'misplaced', 'no previous Cover', 'no restored Cover', 'cl
     const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
     disk.identify.mockImplementation(identifyFile);
     const fresh = fault.startsWith('fresh import');
-    const archive = (picture?: Uint8Array, repack = false, text = 'Text.') => zip([
-      ...(repack ? [{ name: 'META-INF/', data: new Uint8Array() }] : []),
-      { name: 'META-INF/container.xml', data: utf8('<container><rootfile full-path="book.opf"/></container>') },
-      { name: 'book.opf', data: utf8('<package><metadata><title>' + fault + '</title></metadata><manifest>' +
-        (picture ? '<item href="p.jpg" properties="cover-image" media-type="image/jpeg"/>' : '') +
-        '<item id="a" href="a.xhtml"/></manifest><spine><itemref idref="a"/></spine></package>') },
-      ...(picture ? [{ name: 'p.jpg', data: picture }] : []),
-      { name: 'a.xhtml', data: utf8('<html><head/><body><p>' + text + '</p><p>Read.</p></body></html>') },
-    ]);
     const restored = fault.endsWith('no restored Cover') ? undefined : reportCover.bytes;
     const initial = fault === 'no previous Cover' || fault === 'fresh import without old Cover' ? undefined : scanCover.bytes;
-    new File(source).writeSync(archive(restored));
+    new File(source).writeSync(coveredBook(fault, restored));
     const { identity } = await identifyFile(new File(source));
     const position = readingPositionAt(createLocator('epub', 'epubcfi(/6/2!/4/4)'), 'Read.', 0, 5, entry.stamp);
     const catalogue = serializeLibrary([{ ...entry, ...identity, position }]);
     disk.files.set('file:///documents/library.json', catalogue);
-    if (fault === 'misplaced') new File(source).writeSync(archive(restored, true));
+    if (fault === 'misplaced') new File(source).writeSync(coveredBook(fault, restored, true));
     const kept = documentFile(identity.id, 'epub');
     // Spaces keep the byte count equal but change the index's non-space length.
     const sameSize = fault === 'same metadata' || fault === 'hidden index';
-    kept.writeSync(fault === 'truncated' ? 'TRUNCATED' : archive(initial, false, sameSize ? 'A    ' : 'Text.'));
+    kept.writeSync(fault === 'truncated' ? 'TRUNCATED' : coveredBook(fault, initial, false, sameSize ? 'A    ' : 'Text.'));
     let app!: Library;
     let result!: { cover?: string | null; percent: number | null };
     function Row({ book }: { book: LibraryEntry }) {
@@ -885,6 +888,60 @@ it.each(['truncated', 'misplaced', 'no previous Cover', 'no restored Cover', 'cl
       if (!fresh) expect(disk.files.get('file:///documents/library.json')).toBe(catalogue);
     } finally { vi.useRealTimers(); }
   });
+
+it('shows the winning EPUB after migration to a deleted entry’s Id (#1119)', async () => {
+  const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
+  const incoming = new File(source);
+  incoming.writeSync(coveredBook('Migration', reportCover.bytes));
+  const { identity } = await identifyFile(incoming);
+  const kept = documentFile(identity.id, 'epub');
+  kept.writeSync(coveredBook('Migration', scanCover.bytes, false, 'A    '));
+  expect(kept.size).toBe(incoming.size);
+  const position = readingPositionAt(createLocator('epub', 'epubcfi(/6/2!/4/4)'), 'Read.', 0, 5, entry.stamp);
+  const legacy = { ...entry, id: newId, title: 'Original', position };
+  disk.files.set('file:///documents/library.json', serializeLibrary([{ ...entry, ...identity, position }, legacy]));
+  disk.files.delete('file:///documents/library-id-rule');
+  // The annotation keeps the misplaced entry at its current Id (#1066).
+  saveHighlight(identity.id, {
+    section: 0, cfi: 'epubcfi(/6/2!/4/4,/1:0,/1:4)', text: 'Read', block: 0, offset: 0, endBlock: 0,
+  }, 'Chapter', '1');
+  let cover: string | null | undefined;
+  let percent: number | null = null;
+  function Row({ book }: { book: LibraryEntry }) {
+    cover = useDocumentCover(book);
+    percent = useReadingPercentage(book.id, book.position);
+    return null;
+  }
+  async function inspect(book: LibraryEntry) {
+    let view!: ReactTestRenderer;
+    await act(async () => { view = create(createElement(Row, { book })); });
+    await act(async () => { await vi.runAllTimersAsync(); });
+    await act(async () => { view.unmount(); });
+    return { picture: cover && disk.files.get(cover), percent };
+  }
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    const first = await mount();
+    expect(await inspect(first.library.current(identity.id)!)).toEqual({ picture: scanCover.stored, percent: 17 });
+    await act(async () => {
+      const folder = first.library.folders.create('Books', null);
+      first.library.folders.place(legacy.id, folder);
+      first.library.remove(identity.id);
+    });
+    incoming.copySync(documentFile(legacy.id, 'epub'));
+    const before = new Map(disk.files);
+    disk.failLibrary = true;
+    expect((await mount()).library.current(legacy.id)).toEqual(legacy);
+    expect(disk.files).toEqual(before);
+    disk.failLibrary = false;
+    const retry = await mount();
+    const winner = retry.library.current(identity.id)!;
+    expect(winner).toEqual({ ...legacy, ...identity });
+    expect(retry.library.folderSnapshot.tree.documents[winner.id]).toBe(first.library.folderSnapshot.tree.documents[legacy.id]);
+    expect(disk.files.get(kept.uri)).toBe(disk.files.get(source));
+    expect(await inspect(winner)).toEqual({ picture: reportCover.stored, percent: 50 });
+  } finally { vi.useRealTimers(); }
+});
 
 it('publishes a repaired duplicate without writing or changing its saved position (#448)', async () => {
   disk.files.delete(documentFile(id, 'epub').uri);
