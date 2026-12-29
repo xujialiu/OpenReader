@@ -103,7 +103,8 @@ vi.mock('../../modules/open-reader-offline', () => ({
 }));
 vi.mock('../../src/app/epub-publication', () => ({
   prepareEpubPublication: async (_id: string, file: File) => {
-    if (!['OLD EPUB', 'NEW EPUB'].includes(disk.files.get(file.uri) ?? '')) throw new Error('Lost saved archive');
+    const saved = disk.files.get(file.uri) ?? '';
+    if (!saved.startsWith('PK') && !['OLD EPUB', 'NEW EPUB'].includes(saved)) throw new Error('Lost saved archive');
     return 'file:///fixture/content.opf';
   },
 }));
@@ -856,6 +857,33 @@ describe('Markdown ZIP import (#903)', () => {
   }
   beforeEach(() => {
     disk.alert.mockImplementation((_title, _message, buttons) => buttons[0].onPress());
+  });
+
+  it('keeps the import result and duplicate prompt when ZIP cleanup fails (#904)', async () => {
+    const app = await mount();
+    pack({ 'A.md': linked });
+    disk.refusedCleanup = archive.uri;
+    const onSuccess = vi.fn();
+    const open = vi.fn();
+    await act(async () => importDocument(app.library, archive, { move: true, onSuccess }, open));
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+    expect(app.library.note).toContain('Cleanup refused');
+    const article = readLibrary().entries.find(row => row.title === 'A')!;
+    expect(disk.files.get(documentFile(article.id, 'md').uri)).toBe(linked);
+    disk.alert.mockImplementationOnce((_title, _message, buttons) => buttons[1].onPress());
+    await act(async () => importDocument(app.library, archive, { move: true }, open));
+    expect(open).toHaveBeenCalledWith(article.id);
+    expect(readLibrary().entries.filter(row => row.id === article.id)).toHaveLength(1);
+    expect(app.library.note).toContain('Cleanup refused');
+  });
+
+  it('retains the refusal reason when ZIP cleanup fails too (#904)', async () => {
+    const app = await mount();
+    pack({ 'other.txt': 'No manuscripts.' });
+    disk.refusedCleanup = archive.uri;
+    await expect(importDocument(app.library, archive, { move: true }, vi.fn()))
+      .rejects.toThrow(/no Markdown files.*Cleanup refused/);
+    expect(readLibrary().entries).toEqual([entry]);
   });
 
   it('accepts an external ZIP or a picker copy, and Cancel leaves nothing behind', async () => {
