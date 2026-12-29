@@ -17,9 +17,8 @@
 #   --stage-position  before the press, stage a Reading Position the documented
 #                     way: settings patch savePositionWhilePaused=true, a real
 #                     tap on a visible sentence (pointAt), the stored place
-#                     verified on the shelf; the setting is restored to false
-#                     at the end and the stored place is LEFT (recorded as a
-#                     mutation for restoration).
+#                     verified on the shelf; the setting is restored on exit
+#                     and the stored place is LEFT as a recorded mutation.
 # Plays nothing. Foreground; wrap in the shared guard. The Metro port is not
 # needed: every answer is read from the device's own Debug Log.
 set -uo pipefail
@@ -105,8 +104,13 @@ step "page alive: $ALIVE"
 echo "$ALIVE" > "$OUT/alive.json"
 
 # --- pre-press captures ---------------------------------------------------------
-OFF=$(log_offset); hx '{"do":"say"}' >/dev/null; sleep 2.5
-log_since "$OFF" | grep -m1 '\[hx\] playing=' > "$OUT/say-before.txt" || true
+capture_status() {
+  local off
+  off=$(log_offset) || return 1
+  hx '{"do":"say"}' >/dev/null || return 1
+  await_log "$off" '\[hx\] status playing=' 10 > "$OUT/$1.txt"
+}
+capture_status say-before || note_fail "no status before the press"
 step "say before: $(cat "$OUT/say-before.txt")"
 L0=$(ask_probe "$kit/probes/locations-state.js" 20) || L0=""
 step "locations t0: $L0"
@@ -129,9 +133,31 @@ EOF
 
 # --- optional staged Reading Position -------------------------------------------
 if [ "$STAGE" = 1 ]; then
-  OFF=$(log_offset)
-  hx '{"do":"settings","patch":{"savePositionWhilePaused":true}}' >/dev/null
-  await_log "$OFF" 'settings patched' 15 || note_fail "savePositionWhilePaused patch line missing"
+  save_choice=$(grep -oE '"savePositionWhilePaused":(true|false)' "$OUT/settings-before-line.txt")
+  patch_save_choice() {
+    local off
+    off=$(log_offset) || return 1
+    hx '{"do":"settings","patch":{"savePositionWhilePaused":'"$1"'}}' >/dev/null || return 1
+    await_log "$off" "\[hx\] settings patched \{\"savePositionWhilePaused\":$1\}" 15
+  }
+  restore_save_choice() {
+    local status=$?
+    trap - EXIT INT TERM
+    if ! patch_save_choice false; then
+      note_fail "could not confirm restoration of Save position while paused"
+      [ "$status" != 0 ] || status=65
+    fi
+    exit "$status"
+  }
+  case "$save_choice" in
+    '"savePositionWhilePaused":true') ;;
+    '"savePositionWhilePaused":false')
+      trap restore_save_choice EXIT
+      trap 'exit 130' INT
+      trap 'exit 143' TERM
+      patch_save_choice true || { note_fail "could not enable Save position while paused"; exit 65; } ;;
+    *) note_fail "original Save position while paused value missing"; exit 65 ;;
+  esac
   A=$(ask_probe "$kit/probes/passage-anchor.js" 20) || A=""
   step "anchor for the staging tap: $A"
   echo "$A" > "$OUT/stage-anchor.json"
@@ -162,12 +188,11 @@ print("%d %d %d" % (round(p["left"] + 40), round(p["visTop"] + p["hgt"] / 2), p[
     S=$(doc_place "$OFF")
     step "shelf after staging: $S"
     echo "$S" > "$OUT/shelf-staged.txt"
-    echo "$S" | grep -qv 'place=null' || note_fail "staging did not store a place"
+    [[ "$S" == *' place="'* ]] || note_fail "staging did not report a stored place"
     V=$(ask_probe "$kit/probes/view-geometry.js" 20) || V=""
     echo "$V" > "$OUT/views-after-staging.json"
     step "views after staging: $V"
-    OFF=$(log_offset); hx '{"do":"say"}' >/dev/null; sleep 2.5
-    log_since "$OFF" | grep -m1 '\[hx\] playing=' > "$OUT/say-after-staging.txt" || true
+    capture_status say-after-staging || note_fail "no status for say-after-staging"
     step "say after staging: $(cat "$OUT/say-after-staging.txt")"
   fi
 fi
@@ -261,8 +286,7 @@ sleep 12
 LP2=$(ask_probe "$kit/probes/locations-state.js" 20) || LP2=""
 step "locations after press +12: $LP2"
 echo "$LP2" > "$OUT/locations-after12.json"
-OFF=$(log_offset); hx '{"do":"say"}' >/dev/null; sleep 2.5
-log_since "$OFF" | grep -m1 '\[hx\] playing=' > "$OUT/say-after.txt" || true
+capture_status say-after || note_fail "no status for say-after"
 step "say after: $(cat "$OUT/say-after.txt")"
 OFF=$(log_offset); hx '{"do":"shelf"}' >/dev/null; sleep 3
 SHELF_AFTER=$(doc_place "$OFF")
@@ -270,11 +294,5 @@ step "shelf after: ${SHELF_AFTER:-<no shelf line>}"
 echo "$SHELF_AFTER" > "$OUT/shelf-after.txt"
 step "press latency from open: $(( $(date +%s) - OPEN_EPOCH )) s"
 
-if [ "$STAGE" = 1 ]; then
-  OFF=$(log_offset)
-  hx '{"do":"settings","patch":{"savePositionWhilePaused":false}}' >/dev/null
-  await_log "$OFF" 'settings patched' 15 || note_fail "settings restore line missing"
-  step "savePositionWhilePaused restored to false (the staged stored place is LEFT in place — a recorded mutation)"
-fi
 step "=== leg complete: failures=$FAIL ==="
 exit $([ "$FAIL" = 0 ] && echo 0 || echo 65)
