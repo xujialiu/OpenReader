@@ -7,3 +7,9 @@ export function decodeEpubText(bytes: Uint8Array, options?: TextDecoderOptions):
   if ((first === 0xfe && second === 0xff) || (first === 0 && second === 0x3c)) encoding = 'utf-16be';
   return new TextDecoder(encoding, options).decode(bytes);
 }
+
+// ZIP member names are literal UTF-8. A leading U+FEFF is part of the name (#987).
+const memberNames = new TextDecoder('utf-8', { ignoreBOM: true });
+export function decodeEpubMemberName(bytes: Uint8Array): string {
+  return memberNames.decode(bytes);
+}

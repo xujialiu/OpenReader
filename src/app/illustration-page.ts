@@ -72,7 +72,12 @@ export function illustrationScript(src: string, background = '#ffffff'): string 
 
 /** Only image data or a resource inside this Document's extracted publication. */
 export function illustrationSource(source: string, root: string): string | null {
-  if (/^data:image\/[\w.+-]+[;,]/i.test(source)) return source;
+  // Keep the viewer and PNG renderer on the same image type for padded data URLs (#1001).
+  const imageType = /^data:[\t\n\f\r ]*(image\/[\w.+-]+)[\t\n\f\r ]*(?=[;,])/i.exec(source);
+  if (imageType) {
+    const prefix = 'data:' + imageType[1];
+    return prefix === imageType[0] ? source : prefix + source.slice(imageType[0].length);
+  }
   try {
     const image = new URL(source);
     const directory = new URL(root + '/publication/');

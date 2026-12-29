@@ -140,6 +140,38 @@ it('offers a thousands-of-chapters catalogue without inspecting its body files',
  * leaves the archive.", with a Try again that failed the same way.
  */
 const OPF = '<package xmlns="http://www.idpf.org/2007/opf" version="2.0"><manifest><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/><item id="one" href="text/one.xhtml" media-type="application/xhtml+xml"/><item id="two" href="text/two.xhtml" media-type="application/xhtml+xml"/></manifest><spine toc="ncx"><itemref idref="one"/><itemref idref="two"/></spine></package>';
+const chapterNcx = '<ncx><navMap><navPoint><navLabel><text>Second</text></navLabel><content src="text/two.xhtml#start"/></navPoint></navMap></ncx>';
+it.each([
+  ['one', 'Opening'],
+  ['one', 'Q&A'],
+  ['empty', 'Opening'],
+])('uses the declared NCX when spine toc points at %j with chapter text %j (#1005)', (toc, text) => {
+  const pack = OPF.replace('toc="ncx"', `toc="${toc}"`).replace('</manifest>', '<item id="empty"/></manifest>');
+  const archive = bytesAsArchive(zip([
+    { name: 'META-INF/container.xml', data: utf8(container) },
+    { name: 'OPS/package.opf', data: utf8(pack) },
+    { name: 'OPS/toc.ncx', data: utf8(chapterNcx) },
+    { name: 'OPS/text/one.xhtml', data: utf8(`<html><body>${text}</body></html>`) },
+  ]));
+  const body = readZipDirectory(archive).find(m => new TextDecoder().decode(m.name) === 'OPS/text/one.xhtml')!;
+  const reads: number[] = [];
+  const plan = navigationPlan(readDocumentNavigation({ size: archive.size, read(offset, length) {
+    reads.push(offset);
+    return archive.read(offset, length);
+  } }));
+  expect(plan.chapters.find(c => c.id === 'nav.0')).toMatchObject({ title: 'Second', section: 1, fragment: 'start' });
+  expect(reads).not.toContain(body.offset);
+});
+
+it('keeps the explicit NCX reference when only the spine identifies it (#1005)', () => {
+  const bytes = zip([
+    { name: 'META-INF/container.xml', data: utf8(container) },
+    { name: 'OPS/package.opf', data: utf8(OPF.replace('application/x-dtbncx+xml', 'application/xml')) },
+    { name: 'OPS/toc.ncx', data: utf8(chapterNcx) },
+  ]);
+  expect(readDocumentNavigation(bytesAsArchive(bytes)).chapters[0]).toMatchObject({ title: 'Second', section: 1, fragment: 'start' });
+});
+
 const withSecondLink = (src: string) => bytesAsArchive(zip([
   { name: 'META-INF/container.xml', data: utf8('<container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>') },
   { name: 'OEBPS/content.opf', data: utf8(OPF) },
@@ -258,4 +290,28 @@ it('only uses a Contents link title when there is no label text (#503)', () => {
 it('continues to refuse entity declarations in navigation metadata', () => {
   const nav = '<!DOCTYPE html [<!ENTITY title "test">]><html/>';
   expect(() => readDocumentNavigation(bytesAsArchive(fixture(nav)))).toThrow('entity declaration');
+});
+
+it.each([
+  ['', 'sub//../a.xhtml', 1],
+  ['', 'sub//%2E./a.xhtml', 1],
+  ['', 'sub///../../a.xhtml', 1],
+  ['sub//', '../a.xhtml', 1],
+  ['', 'sub//a.xhtml', null],
+  ['', 'sub/../a.xhtml', 0],
+])('matches Contents for empty URL segments in base %j and link %j (#990)', (base, href, section) => {
+  const files = ['a.xhtml', 'sub/a.xhtml'];
+  const bytes = zip([
+    { name: 'META-INF/container.xml', data: utf8(container) },
+    { name: 'OPS/package.opf', data: utf8(`<package><manifest><item id="nav" href="nav.xhtml" properties="nav"/>
+      <item id="one" href="a.xhtml"/><item id="two" href="sub/a.xhtml"/>
+      </manifest><spine><itemref idref="one"/><itemref idref="two"/></spine></package>`) },
+    { name: 'OPS/nav.xhtml', data: utf8(`<html xmlns:epub="http://www.idpf.org/2007/ops"><head><base href="${base}"/></head>
+      <body><nav epub:type="toc"><ol><li><a href="${href}#start">Chapter</a></li></ol></nav></body></html>`) },
+  ]);
+  const { rows } = contentsOf([{ id: 'c', label: 'Chapter', href: `/${base}${href}#start` }], files);
+  expect(rows[0].target).toBe(section);
+  const plan = navigationPlan(readDocumentNavigation(bytesAsArchive(bytes)));
+  expect(plan.chapters.find(c => c.id === 'nav.0')).toMatchObject({ section, fragment: 'start' });
+  expect(plan.chapters.filter(c => c.id.startsWith('section-')).map(c => c.section)).toEqual([0, 1]);
 });
