@@ -65,6 +65,7 @@ import {
   TEXT_ERROR_MESSAGE,
   TAP_MESSAGE,
   ILLUSTRATION_MESSAGE,
+  EXPANSION_FAILED_MESSAGE,
   SELECTION_MESSAGE,
   type SelectionMessage,
   type CharactersBySize,
@@ -280,7 +281,7 @@ export interface ReaderBridge {
   releaseSelection(): void;
   setSavedHighlights(marks: readonly HighlightPaintMark[], upgrade?: (groups: HighlightGroup[]) => void): void;
   measureHighlight(passage: Passage, marks: readonly HighlightPaintMark[], receive: (group: HighlightGroup | null) => void): () => void;
-  expandSelection(from: string, to: string): void;
+  expandSelection(from: string, to: string, unavailable: () => void): void;
   onSelection(callback: (selection: SelectionMessage) => void): () => void;
   closeLookup(resumeFollow: boolean): void;
   /**
@@ -738,7 +739,22 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
     return () => { if (selectionCallback.current === callback) selectionCallback.current = null; };
   }, []);
   const releaseSelection = useCallback(() => send({ kind: 'lookup', selectionReleased: true }), [send]);
-  const expandSelection = useCallback((from: string, to: string) => send({ kind: 'lookup', expand: { from, to } }), [send]);
+  // The Drawer can outlive the page that held its selection (#1117).
+  const hasSelection = useRef(false);
+  const nextExpansion = useRef(0);
+  const expanding = useRef<{ request: number; unavailable(): void } | null>(null);
+  const loseSelection = useCallback(() => {
+    hasSelection.current = false;
+    const pending = expanding.current;
+    expanding.current = null;
+    pending?.unavailable();
+  }, []);
+  const expandSelection = useCallback((from: string, to: string, unavailable: () => void) => {
+    if (!pdf && !hasSelection.current) return unavailable();
+    const request = ++nextExpansion.current;
+    if (!pdf) expanding.current = { request, unavailable };
+    send({ kind: 'lookup', expand: { from, to, request } });
+  }, [pdf, send]);
   const prepareStart = useCallback(() => {
     const start = startBehindBrowse.current;
     if (!start || start.requested || !pageReady.current || !spine.current) return;
@@ -754,6 +770,8 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
   }, [send, prepareStart]);
   const closeLookup = useCallback((resumeFollow: boolean) => {
     lookupGeneration.current++;
+    expanding.current = null;
+    hasSelection.current = false;
     send({ kind: 'lookup', close: true, resumeFollow, generation: lookupGeneration.current });
   }, [send]);
 
@@ -1120,6 +1138,7 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
   const restart = useCallback((): string | null => {
     firstTap.current = null;
     lookupGeneration.current++;
+    loseSelection();
     selectionSessions.current.base = selectionSessions.current.next;
     if (pendingContents.current) contentsRequest.current++;
     const measurement = pendingHighlight.current;
@@ -1135,7 +1154,7 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
     awaiting.current = block ? block.sectionIndex : null;
     displayedFor.current = block?.cfi ? block.sectionIndex : null;
     return block?.cfi ? displayCfi(block.cfi) : null;
-  }, []);
+  }, [loseSelection]);
 
   const onWebViewMessage = useCallback(
     (event: unknown) => {
@@ -1182,10 +1201,16 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
         if (DEBUG_MODE) logFromPage(message);
         return;
       }
+      if (message.type === EXPANSION_FAILED_MESSAGE) {
+        if (expanding.current?.request === message.request) loseSelection();
+        return;
+      }
       if (message.type === SELECTION_MESSAGE) {
         if ((message.generation ?? 0) !== lookupGeneration.current) return;
         firstTap.current = null;
         if (lookupEnabled.current) {
+          expanding.current = null;
+          hasSelection.current = true;
           const sessions = selectionSessions.current;
           if (!pdf && message.session !== undefined) {
             const session = sessions.base + message.session;
@@ -1331,7 +1356,7 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
       // for the next open is the app's business, and nothing it does can cost them.
       if (decided !== null) latest.current.onBodyTextSize?.(decided);
     },
-    [send, paintAgain, resumePreparation, prepareStart, goTo, goToSection, browse, pdf],
+    [send, paintAgain, resumePreparation, prepareStart, goTo, goToSection, browse, pdf, loseSelection],
   );
 
   /**

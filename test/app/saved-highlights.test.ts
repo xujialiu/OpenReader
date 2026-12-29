@@ -12,16 +12,18 @@ import { useReaderBridge, type ReaderBridge } from '../../src/renderer/reader-br
 import { DOCUMENT_MESSAGE, SELECTION_MESSAGE } from '../../src/renderer/messages';
 import { DEFAULT_LOOKUP } from '../../src/translation/settings';
 
+const inject = vi.hoisted(() => vi.fn());
+const request = vi.hoisted(() => vi.fn(async () => ({ source: 'test', text: 'result' })));
 const alert = vi.hoisted(() => vi.fn());
 vi.mock('react-native', () => ({ Alert: { alert }, Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', View: 'View',
   AppState: { addEventListener: () => ({ remove() {} }) },
   StyleSheet: { create: (styles: unknown) => styles } }));
-vi.mock('@epubjs-react-native/core', () => ({ useReader: () => ({ injectJavascript() {}, goToLocation() {}, changeTheme() {} }) }));
+vi.mock('@epubjs-react-native/core', () => ({ useReader: () => ({ injectJavascript: inject, goToLocation() {}, changeTheme() {} }) }));
 vi.mock('../../src/app/consent', () => ({
   consent: { again() {}, ensure: async () => true }, lookupRecipient: () => ({ key: 'test' }),
 }));
 vi.mock('../../src/keys/store', () => ({}));
-vi.mock('../../src/translation/services', () => ({ lookup: async () => ({ source: 'test', text: 'result' }) }));
+vi.mock('../../src/translation/services', () => ({ lookup: request }));
 vi.mock('../../src/translation/pronunciation-audio', () => ({}));
 vi.mock('react-native-gesture-handler', () => ({ GestureDetector: 'GestureDetector' }));
 vi.mock('../../src/app/use-sweep', () => ({ useRowSweep: () => ({ list: {}, guard: (press: () => void) => press }) }));
@@ -73,6 +75,67 @@ it.each([true, false])('a new EPUB page cannot move the previous page’s Note (
   expect(lookup.selection?.highlight?.id).toBe(enabled ? undefined : null);
   expect(lookup.selection?.text).toBe('soil');
 });
+
+it.each(['trim', 'before restart', 'after restart', 'lookup off', 'live'] as const)(
+  'opens the full mark when expanding a word inside it (%s, #1117)', async when => {
+    const document = 'expand-' + when;
+    const whole = { section: 0, cfi: 'epubcfi(/6/2!/4/2,/1:0,/1:11)', text: 'white cloud', block: 0, offset: 0, endBlock: 0 };
+    const word = { ...whole, cfi: 'epubcfi(/6/2!/4/2,/1:6,/1:11)', text: 'cloud', offset: 6 };
+    const id = saveHighlight(document, whole, 'One', 'one', 'green');
+    saveHighlightNote(document, id, 'First thought', 100);
+    const before = readHighlights(document);
+    const enabled = when !== 'lookup off';
+    let bridge!: ReaderBridge, lookup!: LookupHandle, tab!: HighlightTab;
+    function Reader() {
+      bridge = useReaderBridge();
+      lookup = useLookup({ ...DEFAULT_LOOKUP, enabled, preferredMode: 'translation' }, {
+        bridge, pause() {}, play() {}, carryOn() {}, status: { playing: false },
+      }, true, () => {}, () => {});
+      return createElement(SavedHighlights, { document, lookup, bridge, contents: EMPTY_CONTENTS, anchors: new Map(),
+        listOpen: false, renderLookup: value => { tab = value; return null; } });
+    }
+    request.mockClear();
+    inject.mockClear();
+    await act(async () => { tree = create(createElement(Reader)); });
+    const post = bridge.readerProps.onWebViewMessage;
+    let generation = 0;
+    const install = () => post({ type: DOCUMENT_MESSAGE, spine: 1, hrefs: ['chapter.xhtml'] });
+    const restart = () => act(async () => { bridge.restart(); generation++; install(); });
+    const select = (passage: typeof word, session = 1, inside: number | null = id) => act(async () => {
+      post({ type: SELECTION_MESSAGE, generation, session, selecting: false, text: passage.text,
+        multipleWords: passage.text.includes(' '), location: { ...passage, inside, top: 40, bottom: 60 } });
+    });
+    install();
+    await select(word);
+    if (when === 'after restart') await restart();
+    if (enabled) await act(async () => tab.onHighlight());
+    if (when !== 'after restart') {
+      expect(lookup.selection?.highlight?.expandingTo).toBe(whole.cfi);
+      if (when === 'before restart') await restart();
+      else if (when === 'live') await select(whole);
+      else {
+        const call = inject.mock.calls.find(([code]) => code.includes('"expand"'))![0];
+        const { expand } = JSON.parse(call.slice(call.indexOf('{'), call.lastIndexOf('}') + 1));
+        await act(async () => post({ type: 'openreader:expansion-failed', request: expand.request + 1 }));
+        expect(lookup.selection?.highlight?.expandingTo).toBe(whole.cfi);
+        await act(async () => post({ type: 'openreader:expansion-failed', request: expand.request }));
+      }
+    }
+    expect(lookup.selection?.text).toBe(whole.text);
+    expect(lookup.selection?.highlight).toEqual({ id });
+    expect(tab.noteTarget?.note).toBe('First thought');
+    expect(request).toHaveBeenCalledTimes(enabled ? 1 : 0);
+    expect(readHighlights(document)).toEqual(before);
+    if (when === 'live') {
+      await select(word);
+      expect(readHighlights(document)).toMatchObject([{ ...word, note: 'First thought' }]);
+    } else {
+      await select({ ...word, cfi: 'other', text: 'soil' }, generation ? 1 : 2, null);
+      expect(lookup.selection?.text).toBe('soil');
+      expect(readHighlights(document)).toEqual(before);
+    }
+  },
+);
 
 async function highlightsList(document: string) {
   const publish = vi.fn<ReaderBridge['setSavedHighlights']>();

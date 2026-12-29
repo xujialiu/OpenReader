@@ -11,7 +11,7 @@ import { playPronunciation, watchAudioLoss } from '../translation/pronunciation-
 import type { LookupMode, LookupSettings } from '../translation/settings';
 import { consent, lookupRecipient } from './consent';
 
-import type { SavedHighlight, SelectionLocation } from '../core/document/saved-highlight';
+import type { Passage, SavedHighlight, SelectionLocation } from '../core/document/saved-highlight';
 
 export interface LookupSelection {
   directNote?: boolean;
@@ -26,7 +26,7 @@ export function useLookup(settings: LookupSettings, reading: {
   const [selection, setSelection] = useState<LookupSelection | null>(null);
   const [writingNote, setWritingNote] = useState<SavedHighlight | null>(null);
   const [result, setResult] = useState<{ answer: LookupResult; signal: AbortSignal } | null>(null);
-  const [requestError, setRequestError] = useState<{ message: string; signal: AbortSignal } | null>(null);
+  const [requestError, setRequestError] = useState<{ message: string; signal: AbortSignal; service: LookupSettings['service'] } | null>(null);
   const [audioError, setAudioError] = useState<string | null>(null);
   const [pronouncing, setPronouncing] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -34,7 +34,7 @@ export function useLookup(settings: LookupSettings, reading: {
   // event time, before a queued tab choice can act on the next tap (#1075).
   const activeSession = useRef<number | null | undefined>(null);
   // A key or Consent can arrive before React cleans up the old effect (#815).
-  const pending = useRef<{ selection: LookupSelection; controller: AbortController } | null>(null);
+  const pending = useRef<{ selection: LookupSelection; controller: AbortController; service: LookupSettings['service'] } | null>(null);
   const cancelRequest = useCallback(() => pending.current?.controller.abort(), []);
   const interrupted = useRef<{ resume(): void; unwatch(): void } | null>(null);
   const editingSession = useRef<number | undefined>(undefined);
@@ -147,7 +147,7 @@ export function useLookup(settings: LookupSettings, reading: {
     pronunciation.stop();
     if (!focused || !settings.enabled || !selection || selection.selecting || selection.highlight) { setLoading(false); return; }
     const abort = new AbortController();
-    pending.current = { selection, controller: abort };
+    pending.current = { selection, controller: abort, service: requestSettings.service };
     setLoading(true);
     const asked = `${selection.mode} by ${selection.mode === 'translation' ? requestSettings.service : 'dictionary'}, ${requestSettings.direction}`;
     const started = Date.now();
@@ -181,11 +181,22 @@ export function useLookup(settings: LookupSettings, reading: {
     })().catch((failure: unknown) => {
       debugLog('lookup', `${asked} failed after ${Date.now() - started} ms: ${failure instanceof Error ? failure.message : String(failure)}`);
       if (!abort.signal.aborted) setRequestError({
-        message: failure instanceof Error ? failure.message : 'The request failed. Try again.', signal: abort.signal,
+        message: failure instanceof Error ? failure.message : 'The request failed. Try again.',        signal: abort.signal, service: requestSettings.service,
       });
     }).finally(() => { if (!abort.signal.aborted) setLoading(false); });
-    return () => { pending.current = null; abort.abort(); };
-  }, [focused, settings.enabled, selection, requestSettings, pronunciation, close]);
+    return () => { cancelRequest(); pending.current = null; };
+  }, [focused, settings.enabled, selection, requestSettings, pronunciation, close, cancelRequest]);
+
+  const cancelForServiceChange = () => {
+    const current = pending.current;
+    if (!current || current.selection !== selection || current.service !== settings.service || current.controller.signal.aborted || result) return;
+    current.controller.abort();
+    // A refused edit publishes no new Service. Give Retry its own lifetime
+    // until the Service actually changes or the selection ends (#1121).
+    current.controller = new AbortController();
+    setLoading(false);
+    setRequestError({ message: requestError?.message ?? 'The request failed. Try again.', signal: current.controller.signal, service: current.service });
+  };
 
   const mode = (next: LookupMode) => {
     if (!selection || activeSession.current !== selection.session) return;
@@ -199,13 +210,21 @@ export function useLookup(settings: LookupSettings, reading: {
   };
   const from = selection?.location?.cfi;
   const session = selection?.session;
-  const editHighlight = useCallback((id: number | null, cfi?: string) => {
+  const editHighlight = useCallback((id: number | null, passage?: Passage) => {
     if (activeSession.current !== session) return;
     cancelRequest();
-    const expandingTo = from && cfi !== from ? cfi : undefined;
+    const expandingTo = from && passage?.cfi !== from ? passage?.cfi : undefined;
     editingSession.current = session;
     setSelection((was) => was ? { ...was, highlight: { id, expandingTo } } : null);
-    if (from && expandingTo) reading.bridge.expandSelection(from, expandingTo);
+    if (from && expandingTo && passage) reading.bridge.expandSelection(from, expandingTo, () => {
+      // Without handles, the committed range still owns Copy, colour and Note.
+      const { section, cfi, text, rangeText, block, endBlock, offset } = passage;
+      setSelection(was => {
+        if (was?.session !== session || !was?.location || was.highlight?.expandingTo !== cfi || was.highlight.id !== id) return was;
+        return { ...was, text, adjusted: false, highlight: { id },
+          location: { ...was.location, section, cfi, text, rangeText, block, endBlock, offset, inside: id } };
+      });
+    });
   }, [from, session, reading.bridge, cancelRequest]);
   const retry = () => {
     // A queued press belongs to the failed request, even across a Service
@@ -219,7 +238,8 @@ export function useLookup(settings: LookupSettings, reading: {
     setAudioError(null);
     void pronunciation.play(url);
   };
-  return { selection, writingNote, setWritingNote, highlightOnly: !settings.enabled, result: result?.answer ?? null, error: requestError?.message ?? null, audioError, loading,
-    pronouncing, close, mode, editHighlight, retry, pronounce, cancelAudio, cancelRequest };
+  return { selection, writingNote, setWritingNote, highlightOnly: !settings.enabled, result: result?.answer ?? null,
+    error: requestError?.service === settings.service ? requestError.message : null, audioError, loading,
+    pronouncing, close, mode, editHighlight, retry, pronounce, cancelAudio, cancelRequest: cancelForServiceChange };
 }
 export type LookupHandle = ReturnType<typeof useLookup>;

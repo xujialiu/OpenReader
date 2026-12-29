@@ -196,7 +196,7 @@ export function SavedHighlights({ document, pdf, lookup, bridge, contents, ancho
         });
         const editing = edited?.id;
         if (editing && group.members.some(member => member.id === editing)) {
-          lookup.editHighlight(joined.id, joined.cfi);
+          lookup.editHighlight(joined.id, joined);
         }
       }
     } catch (error) { Alert.alert('Could not change highlights', String(error)); }
@@ -230,7 +230,7 @@ export function SavedHighlights({ document, pdf, lookup, bridge, contents, ancho
   useEffect(() => {
     if (!highlightOnly || !hasSelection || selecting || edit) return;
     // Enter the palette without writing. Existing passages take their full range.
-    editHighlight(active?.id ?? null, active?.cfi);
+    editHighlight(active?.id ?? null, active);
   }, [highlightOnly, hasSelection, selecting, edit, active, editHighlight]);
   const pendingWrite = useRef<(() => void) | undefined>(undefined);
   useEffect(() => () => pendingWrite.current?.(), [document, location?.cfi, lookup.selection?.session, lookup.selection?.mode, edit?.id]);
@@ -260,7 +260,7 @@ export function SavedHighlights({ document, pdf, lookup, bridge, contents, ancho
           }
           publishJoin(group, joined);
           setRemoved(null);
-          editHighlight(joined.id, joined.cfi);
+          editHighlight(joined.id, joined);
         } catch (error) { Alert.alert('Could not change highlights', String(error)); }
       };
       if (others.some(row => sharesBlock(row, passage))) {
@@ -273,7 +273,7 @@ export function SavedHighlights({ document, pdf, lookup, bridge, contents, ancho
     if (!edited || edit?.expandingTo || selecting || !location || crossesChapter || edited.cfi === location.cfi) return;
     if (adjusted === false) {
       // Opening a mark is never a resize. Only the palette needs handles.
-      if (!directNote) editHighlight(edited.id, edited.cfi);
+      if (!directNote) editHighlight(edited.id, edited);
       return;
     }
     writeSelection(location, edited);
@@ -295,7 +295,7 @@ export function SavedHighlights({ document, pdf, lookup, bridge, contents, ancho
   const openHighlight = () => {
     if (selecting) return;
     if (active && !(lookup.selection?.adjusted && !exact)) {
-      lookup.editHighlight(active.id, active.cfi);
+      lookup.editHighlight(active.id, active);
     } else if (location && !crossesChapter) {
       writeSelection(location);
     } else {

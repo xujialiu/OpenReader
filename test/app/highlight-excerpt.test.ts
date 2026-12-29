@@ -66,7 +66,7 @@ it.each(['Highlight tab', 'colour swatch'])('keeps the selected excerpt through 
     });
     const [mark] = readHighlights(entry);
     expect(mark).toMatchObject({ cfi: 'whole', text: 'Red\n\nfox' });
-    expect(lookup.editHighlight).toHaveBeenCalledWith(mark.id, location.cfi);
+    expect(lookup.editHighlight).toHaveBeenCalledWith(mark.id, mark);
     expect(publish).toHaveBeenLastCalledWith([expect.objectContaining({ cfi: 'whole', text: 'Redfox' })], expect.any(Function));
 
     const adjusted = { ...location, cfi: 'shorter', text: 'Red\n\nfo', rangeText: 'Redfo' };
@@ -103,7 +103,7 @@ it.each([true, false])('opens and removes the visible Note before a legacy merge
   await act(async () => { view = create(render(false)); });
   try {
     if (!highlightOnly) await act(async () => tab.onHighlight());
-    expect(editHighlight).toHaveBeenLastCalledWith(visible, passage.cfi);
+    expect(editHighlight).toHaveBeenLastCalledWith(visible, expect.objectContaining(passage));
     await act(async () => view.update(render(true)));
     expect(tab.noteTarget?.note).toBe('Second note');
     await act(async () => view.root.findByProps({ accessibilityLabel: 'Remove green highlight' }).props.onPress());

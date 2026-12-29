@@ -575,6 +575,22 @@ describe('lookup resize restores only originally owned iframe focus (#350, #355)
   });
 });
 
+it('reports a lost expansion once without asking for another lookup after the chapter is trimmed (#1117)', () => {
+  const f = fixture(true);
+  f.choose(f.first, 5, 14);
+  const whole = f.messages().at(-1)!.location.cfi;
+  f.choose(f.first, 10, 14);
+  const word = f.messages().at(-1)!;
+  const count = f.messages().length;
+  f.page.manager.clear();
+  f.page.send({ kind: 'lookup', expand: { from: word.location.cfi, to: whole, request: 7 } });
+  f.flush();
+  expect(f.messages()).toHaveLength(count);
+  expect(f.page.posted.filter(m => m.type === 'openreader:expansion-failed').map(readWebViewMessage))
+    .toEqual([{ type: 'openreader:expansion-failed', request: 7 }]);
+  expect(f.problems()).toEqual([]);
+});
+
 it('expands the handles to a saved passage, keeps its session during drags and releases it for a new word', () => {
   const f = fixture(true);
   f.choose(f.first, 5, 14);
