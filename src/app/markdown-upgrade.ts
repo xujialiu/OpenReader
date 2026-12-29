@@ -18,9 +18,10 @@ function confirmUpdate(title: string): Promise<boolean> {
 }
 
 function openArchive(file: File) {
+  const size = file.size;
   const handle = file.open(FileMode.ReadOnly);
   return {
-    get size() { return file.size; },
+    size,
     read(offset: number, length: number) {
       handle.offset = offset;
       return handle.readBytesSync(length);

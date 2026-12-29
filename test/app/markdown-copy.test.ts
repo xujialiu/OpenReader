@@ -53,6 +53,8 @@ it('refuses an unverified, shifted, silent or ambiguous Reading Position', async
     await expect(verifyMarkdownUpdate(entry, [], copy(), after)).rejects.toThrow(/Reading Position/);
   }
   await expect(verifyMarkdownUpdate(entry, [], copy(body, '', sentence), copy(body, 'body'))).rejects.toThrow(/Reading Position/);
+  const stale = { ...entry.position!, anchor: { exact: sentence, prefix: 'Earlier text. ', suffix: '' } };
+  await expect(verifyMarkdownUpdate({ ...entry, position: stale }, [], copy(), copy(body, 'body'))).rejects.toThrow(/Reading Position/);
 });
 
 it('requires every highlight to agree on the exact DOM Range in both copies and rejects any duplicate', async () => {
@@ -62,6 +64,8 @@ it('requires every highlight to agree on the exact DOM Range in both copies and 
     await expect(verifyMarkdownUpdate({ ...entry, position: null }, [mark], before, after)).rejects.toThrow(/Saved Highlight/);
   }
   const candidate = copy(body, 'html');
+  const stale = { ...mark, cfi: mark.cfi.replace('[s1]', '[s23]') };
+  await expect(verifyMarkdownUpdate(entry, [stale], before, candidate)).rejects.toThrow(/Saved Highlight/);
   await expect(verifyMarkdownUpdate(entry, [mark, { ...mark, id: 2, section: 3 }], before, candidate)).rejects.toThrow(/Saved Highlight/);
   await expect(verifyMarkdownUpdate(entry, [mark], copy(body.replace('marked', 'broken')), candidate)).rejects.toThrow(/Saved Highlight/);
 });

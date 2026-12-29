@@ -38,7 +38,9 @@ export function markdownCopy(archive: ArchiveBytes, id: string) {
       if (at && !sections[at.section]) throw new Error(positionProblem);
       const bySection = new Map<number, SavedHighlight[]>();
       for (const mark of marks) {
-        if (!sections[mark.section]) throw new Error(markProblem);
+        const spine = /^epubcfi\(\/6\/(\d+)(?:\[(s\d+)\])?!/.exec(mark.cfi);
+        if (!sections[mark.section] || !spine || Number(spine[1]) !== 2 * (mark.section + 1) ||
+            (spine[2] && spine[2] !== 's' + (mark.section + 1))) throw new Error(markProblem);
         const group = bySection.get(mark.section) ?? [];
         group.push(mark);
         bySection.set(mark.section, group);
@@ -110,8 +112,10 @@ function verifyPosition(body: Element, path: string, position: ReadingPosition) 
     throw new Error(positionProblem);
   }
   const text = element.textContent ?? '';
-  const match = searchTextAnchor(position.anchor, text);
-  if (!match || match === 'uncertain' || match.ambiguous || match.agreement !== 'exact') throw new Error(positionProblem);
+  const match = searchTextAnchor(position.anchor, text, { approximate: false });
+  if (!match || match === 'uncertain' || match.ambiguous || match.agreement !== 'exact' ||
+      !text.slice(0, match.start).normalize('NFC').endsWith(position.anchor.prefix) ||
+      !text.slice(match.end).normalize('NFC').startsWith(position.anchor.suffix)) throw new Error(positionProblem);
   return text;
 }
 
