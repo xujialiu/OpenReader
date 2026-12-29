@@ -325,3 +325,28 @@ it('keeps illustrations, styled containers and named MOBI link targets in the sp
   expect(strFromU8(files['EPUB/part-1.xhtml'])).toContain('href="part-4.xhtml#end"');
   expect(strFromU8(files['EPUB/part-4.xhtml'])).toContain('id="end"');
 });
+
+it.each([
+  '<div hidden><div><mbp:pagebreak/>Note</div><pagebreak/>Also hidden</div>',
+  '<form><label><pagebreak></pagebreak>Note</label></form>',
+  '<template><mbp:pagebreak/>Note</template>',
+])('keeps MOBI separators inside %s from exposing text or shifting later links (#916)', async hidden => {
+  const before = '<html><body><p>海</p>' + hidden + '<a filepos="0000000000">N</a><mbp:pagebreak/>';
+  const html = before.replace('0000000000', String(Buffer.byteLength(before)).padStart(10, '0')) +
+    '<p>Visible.</p></body></html>';
+  const bytes = await generateKindleEpub(plainMobi(html), 'Notes', 'id');
+  const nav = readDocumentNavigation(bytesAsArchive(bytes));
+  expect(nav.chapters.map(ch => ch.section)).toEqual([0, 1]);
+  const files = unzipSync(bytes);
+  const [first, second] = nav.sections.map(section => new DOMParser()
+    .parseFromString(strFromU8(files[section!.path]), 'application/xml'));
+  const [part, id] = first.getElementsByTagName('a')[0].getAttribute('href')!.split('#');
+  expect(part).toBe('part-2.xhtml');
+  expect(second.getElementById(id)?.textContent).toBe('Visible.');
+  expect(second.getElementsByTagName('body')[0].textContent).toBe('Visible.');
+});
+
+it('rejects an entirely hidden MOBI even when a page marker separates the paragraphs (#916)', async () => {
+  const source = plainMobi('<body><div hidden><p>Test</p><mbp:pagebreak/><p>Second</p></div></body>');
+  await expect(generateKindleEpub(source, 'Hidden', 'id')).rejects.toThrow('no readable text');
+});

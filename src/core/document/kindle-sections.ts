@@ -33,18 +33,33 @@ function fixedLayout() {
   return new Error('This Kindle book has a fixed page layout. OpenReader can open reflowable Kindle books.');
 }
 
+const removed = new Set(['script', 'iframe', 'object', 'embed', 'form', 'base', 'mbp:pagebreak', 'pagebreak', 'guide', 'reference']);
+export const omitKindleElement = (name: string) => removed.has(name) || name.startsWith('mbp:');
+const nonReading = new Set(['head', 'title', 'template', 'noscript', 'style']);
+
+export function skipKindleText(name: string, attributes: Record<string, string>) {
+  return attributes.hidden !== undefined || nonReading.has(name) || omitKindleElement(name);
+}
+
 function mobiSections(raw: string): KindleSections {
   const starts = [0], ends: number[] = [];
   const isBreak = (name: string) => name === 'mbp:pagebreak' || name === 'pagebreak';
   // Tokenize the one-character-per-byte view so quoted attributes, comments
   // and script text cannot create page breaks or shift filepos targets.
+  let skipped = 0;
   const parser = new Parser({
-    onopentag(name) {
-      if (!isBreak(name)) return;
+    onopentag(name, attributes) {
+      // Splitting here would turn the rest of a hidden subtree into body text.
+      if (skipped) { skipped++; return; }
+      if (!isBreak(name)) {
+        if (skipKindleText(name, attributes)) skipped = 1;
+        return;
+      }
       ends.push(parser.startIndex);
       starts.push(parser.endIndex + 1);
     },
     onclosetag(name, implied) {
+      if (skipped) { skipped--; return; }
       // A paired marker ends after its closing tag. Byte zero of the next
       // section must address the note itself, including bare text (#600).
       if (!implied && isBreak(name) && !/[^ \t\r\n]/.test(raw.slice(starts.at(-1), parser.startIndex)))

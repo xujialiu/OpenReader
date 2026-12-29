@@ -2,7 +2,7 @@ import { strToU8 } from 'fflate';
 import { DomUtils, parseDocument } from 'htmlparser2';
 import type { KindleContents } from 'foliate-js/mobi.js';
 import { fragmentOf } from './contents';
-import { openKindle, kindleSections, type Destination } from './kindle-sections';
+import { openKindle, kindleSections, omitKindleElement, skipKindleText, type Destination } from './kindle-sections';
 import { KindleResources } from './kindle-resources';
 import { writeReadingCopy } from './reading-copy';
 import { xml, xmlCharacters } from './text-spine';
@@ -75,7 +75,7 @@ function sourceLink(el: Element): string {
 function hasFallbackContent(page: ReturnType<typeof sectionDom>) {
   function visible(node: Element['children'][number]): boolean {
     if (node.type === 'text') return !!node.data.trim();
-    if (node.type !== 'tag' || omitted(node) || nonReading.has(node.name) || node.attribs.hidden !== undefined) return false;
+    if (node.type !== 'tag' || skipKindleText(node.name, node.attribs)) return false;
     // A named anchor can still be a destination without being a chapter.
     // Preserve styled containers and visual elements such as images and rules.
     if (node.attribs.class || node.attribs.style || !/^(a|p|div|span|br|em|strong|b|i|pre|h[1-6])$/.test(node.name)) return true;
@@ -167,18 +167,15 @@ function attachTargets(page: ReturnType<typeof sectionDom>, targets: Target[], d
   return textIds;
 }
 
-const removed = new Set(['script', 'iframe', 'object', 'embed', 'form', 'base', 'mbp:pagebreak', 'pagebreak', 'guide', 'reference']);
-const omitted = (el: Element) => removed.has(el.name) || el.name.startsWith('mbp:');
-const nonReading = new Set(['head', 'title', 'template', 'noscript', 'style']);
 function hasReadingText(node: Element['children'][number]): boolean {
   if (node.type === 'text') return /\S/.test(node.data);
-  if (node.type !== 'tag' || omitted(node) || nonReading.has(node.name) || node.attribs.hidden !== undefined) return false;
+  if (node.type !== 'tag' || skipKindleText(node.name, node.attribs)) return false;
   return node.children.some(hasReadingText);
 }
 
 const legacyTags: Record<string, string> = { font: 'span', center: 'div', big: 'span', small: 'small', strike: 's', tt: 'code' };
 async function prepareElement(el: Element, resources: KindleResources, resolve: (key: string) => string | undefined, inSvg: boolean) {
-  if (omitted(el)) { DomUtils.removeElement(el); return; }
+  if (omitKindleElement(el.name)) { DomUtils.removeElement(el); return; }
   if (el.name === 'a') {
     const href = sourceLink(el);
     const resolved = resolve(href);
