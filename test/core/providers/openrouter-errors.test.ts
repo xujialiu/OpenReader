@@ -11,6 +11,16 @@ it.each([
   expect(posts()).toHaveLength(1);
 });
 
+it.each(['false', 'true', undefined])('honors X-Should-Retry %s on an OpenRouter 429 (#927)', async retry => {
+  const { provider, posts } = fixture([model()], () => new Response(null, {
+    status: 429, headers: retry ? { 'X-Should-Retry': retry } : undefined,
+  }));
+  await expect(provider().synthesize('Read', options())).rejects.toMatchObject({
+    retriable: retry !== 'false', message: expect.stringContaining('429'),
+  });
+  expect(posts()).toHaveLength(1);
+});
+
 it('recovers a cold OpenRouter route before sending speech once (#911)', async () => {
   const { provider, fetch, wait, posts } = fixture();
   fetch.mockResolvedValueOnce(new Response(null, { status: 503 }));

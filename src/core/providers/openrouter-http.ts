@@ -40,7 +40,8 @@ export async function openRouterRequest(fetcher: typeof fetch, request: Request,
     throw new SynthesisError('auth', `OpenRouter rejected the API key (HTTP ${status}).`);
   }
   if (status === 402) throw new SynthesisError('quota', 'OpenRouter reported insufficient credits (HTTP 402).');
-  throw new SynthesisError(status === 429 ? 'rate-limit' : 'unknown', message);
+  const temporaryLimit = status === 429 && reply.headers.get('X-Should-Retry')?.trim().toLowerCase() !== 'false';
+  throw new SynthesisError(temporaryLimit ? 'rate-limit' : 'unknown', message);
 }
 
 export async function openRouterJSON<T>(reply: Response, signal?: AbortSignal): Promise<T> {
