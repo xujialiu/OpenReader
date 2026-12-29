@@ -103,6 +103,10 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- **Verify an incoming ZIP in the Library (#903).** A successful `simctl openurl` of a staged file URL left the current Reader page visible. Match the newly prepared Document Id in the Debug Log to the Library entry and open that row.
+
+- **A colour choice also sets the last pen (#902).** The settings hash matched after restoring Long-press lookup, but the swatch also wrote the colour to the separate `pen` table in `saved-highlights.db`. Read that value before testing on a reused device and choose the same colour when the test allows it.
+
 - **Identify the illustrated edition by Document Id after Keep Both (#903).** Both Library rows truncated the long filename before the suffix. The first opened the standalone copy. Match the title and Id in `library.json` to the Debug Log’s opened Id, then check the picture in the Reader.
 
 - **Resolve On My iPhone through the Files app group list (#902, #903).** On Xcode 27, passing `group.com.apple.FileProvider.LocalStorage` directly to `simctl get_app_container UDID com.apple.DocumentsApp` printed usage and left the base path empty. Use `groups` as the last argument, match that exact identifier and verify its `File Provider Storage` directory before creating a fixture folder.
