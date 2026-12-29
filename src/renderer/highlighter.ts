@@ -1568,6 +1568,9 @@ ${constants}
   function walk(contents) {
     var win = contents.window;
     var markdown = markdownPage(contents.document);
+    // Several silent passages can share a Block. Keep their width in selection
+    // coordinates only, including before the first spoken text (#981).
+    var silentLengths = [];
     var found = [];
     var open = null;
     /* The items of this section, numbered as the walk enters them. */
@@ -1617,7 +1620,9 @@ ${constants}
       }
       // Text nodes keep their verbatim offsets. An element represents a
       // whole formula, even when its spoken form has a different length.
-      open.parts.push({ node: node, at: open.text.length, len: text.length });
+      var part = { node: node, at: open.text.length, len: text.length };
+      if (markdown && silentLengths[found.length]) part.silentBefore = silentLengths[found.length];
+      open.parts.push(part);
       open.text += text;
     }
 
@@ -1655,7 +1660,9 @@ ${constants}
         if (!inline) close();
         var previous = open || found[found.length - 1];
         var ordinal = open ? found.length : Math.max(0, found.length - 1);
-        silentPlaces.set(node, { block: contents.sectionIndex + '.' + ordinal, offset: previous ? previous.text.length : 0 });
+        var skipped = silentLengths[ordinal] || 0;
+        silentPlaces.set(node, { block: contents.sectionIndex + '.' + ordinal, offset: skipped + (previous ? previous.text.length : 0) });
+        silentLengths[ordinal] = skipped + node.textContent.length;
         return;
       }
       if (markdown && tag === 'SPAN' && node.hasAttribute('data-or-speech')) {
@@ -2060,7 +2067,7 @@ ${PARAGRAPH_SPACING_SOURCE}
      \`parts\` already holds the very nodes the Block's text was built from, a
      reverse map would be a second structure keyed by nodes in a document epub.js
      will replace, and this runs once per tap rather than once per frame. */
-  function blockOffsetOf(doc, node, within) {
+  function blockOffsetOf(doc, node, within, selection) {
     var map = maps.get(doc);
     if (!map) return null;
     var answer = null;
@@ -2069,7 +2076,7 @@ ${PARAGRAPH_SPACING_SOURCE}
       for (var i = 0; i < found.parts.length; i++) {
         var part = found.parts[i];
         if (part.node.nodeType === 1 && part.node.contains(node)) {
-          answer = { block: id, offset: part.at, element: found.element };
+          answer = { block: id, offset: part.at + (selection ? part.silentBefore || 0 : 0), element: found.element };
           return;
         }
         if (found.parts[i].node !== node) continue;
@@ -2077,6 +2084,7 @@ ${PARAGRAPH_SPACING_SOURCE}
            reports its length as the offset, which is one past the last character
            and belongs to the next part if there is one. */
         var at = within < found.parts[i].len ? within : found.parts[i].len;
+        if (selection) at += part.silentBefore || 0;
         answer = { block: id, offset: found.parts[i].at + at, element: found.element };
         return;
       }
@@ -2093,7 +2101,7 @@ ${PARAGRAPH_SPACING_SOURCE}
       before.setEnd(node, within);
       return { block: place.block, offset: place.offset + before.toString().length };
     }
-    return blockOffsetOf(doc, node, within);
+    return blockOffsetOf(doc, node, within, true);
   }
 
   /* Whether the tap actually landed **on** the Block it resolved to.

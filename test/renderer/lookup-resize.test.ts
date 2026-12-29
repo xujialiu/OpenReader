@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { HIGHLIGHT_PALETTE, highlightPaintMark } from '../../src/core/document/saved-highlight';
 import { moveHighlight, readHighlights, saveHighlight } from '../../src/app/saved-highlight-store';
 import { createDrawerTurns } from '../../src/app/drawer-turns';
-import { FOLLOWING_STATE_MESSAGE, HIGHLIGHT_GROUPS_MESSAGE, PROBLEM_MESSAGE, SELECTION_MESSAGE, readWebViewMessage } from '../../src/renderer/messages';
+import { FOLLOWING_STATE_MESSAGE, HIGHLIGHT_GROUPS_MESSAGE, PROBLEM_MESSAGE, SELECTION_MESSAGE, TAP_MESSAGE, readWebViewMessage } from '../../src/renderer/messages';
 import { type Section, standInPage } from './stand-in-page';
 
 /** The complete page program and installed epub.js CFI codec, manager.resize,
@@ -670,6 +670,40 @@ it('can save and recover the repeated value in the second cell of a silent table
   expect(rects).toHaveLength(1);
   expect(rects[0].getAttribute('x')).toBe('29');
   expect(f.problems()).toEqual([]);
+});
+
+it('orders Saved Highlights from successive silent tables before the first spoken paragraph (#981)', () => {
+  const table = (value: string) => '<div class="or-table-scroll"><table data-or-silent="true">' +
+    '<tbody><tr><td>Column</td><td>' + value + '</td></tr></tbody></table></div>';
+  const f = fixture(false, true, table('First') + table('Second') + '<p>Later.</p>', true);
+  const { doc, section, selection } = f.first;
+  const cells = doc.getElementsByTagName('td');
+  const name = 'leading tables #981';
+  // Save in reverse so neither creation time nor a shared offset can stand in for order.
+  for (const node of [doc.getElementsByTagName('p')[0], cells[3], cells[1]]) {
+    const text = node.firstChild;
+    selection.setBaseAndExtent(text, 0, text, text.length);
+    f.flush();
+    saveHighlight(name, f.messages().at(-1).location, 'Chapter', 'one');
+  }
+  expect(readHighlights(name).map(row => row.text)).toEqual(['First', 'Second', 'Later.']);
+  expect(f.page.blocks(section).map(block => block.text)).toEqual(['Later.']);
+});
+
+it('keeps a silent reference before following prose without moving speech or tap offsets (#981)', () => {
+  const f = fixture(false, true, '<p>Lee<sup data-or-silent="true">12</sup><b> reported.</b></p>', true);
+  const { doc, section, selection } = f.first;
+  const after = doc.getElementsByTagName('b')[0];
+  f.page.click(section, after);
+  const name = 'inline reference #981';
+  for (const text of [after.firstChild, doc.getElementsByTagName('sup')[0].firstChild]) {
+    selection.setBaseAndExtent(text, 1, text, text.length);
+    f.flush();
+    saveHighlight(name, f.messages().at(-1).location, 'Chapter', 'one');
+  }
+  expect(readHighlights(name).map(row => row.text)).toEqual(['2', 'reported.']);
+  expect(f.page.blocks(section)[0].text).toBe('Lee reported.');
+  expect(f.page.posted).toContainEqual({ type: TAP_MESSAGE, block: '6.0', offset: 4 });
 });
 
 it('moves and clips the Saved Highlight and Note fold with a sliding table (#902)', () => {
