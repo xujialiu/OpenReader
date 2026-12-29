@@ -225,12 +225,12 @@ async function persist(permission?: { task: DownloadTask; grant: RecheckGrant })
   try {
     await withTaskState(async () => {
       const repository = await offlineRepository();
-      if (!permission) return repository.catalog.saveTasks(tasks);
+      if (!permission) return repository.catalog.saveTasks(scheduler.forStorage(tasks));
       const { task, grant } = permission;
       // A selection is accepted synchronously in queueSelection. Persist its
       // grant with the same snapshot, never as a separate earlier write.
       try {
-        await repository.catalog.saveTasks(tasks, grant);
+        await repository.catalog.saveTasks(scheduler.forStorage(tasks), grant);
       } catch (error) {
         task.recheckHeld = [...new Set([...(task.recheckHeld ?? []), ...grant.chapters])];
         throw error;
@@ -1763,7 +1763,7 @@ function releaseOwnership(matches: (task: DownloadTask) => boolean, selected?: S
     });
   }
   return (mark) => withTaskState(async () => {
-    await mark(loaded ? remaining(true) : undefined);
+    await mark(loaded ? scheduler.forStorage(remaining(true)) : undefined);
     tasks = remaining(false);
     emit();
     continued.follow();

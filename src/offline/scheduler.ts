@@ -104,7 +104,10 @@ export function createScheduler(deps: SchedulerDeps) {
    * preparation ahead did: the chapters it prepared, and how many times each
    * chapter it could not prepare failed. Null between passes.
    */
-  interface Pass { task: DownloadTask; finished: Set<string>; prepared: Set<string>; failures: Map<string, number> }
+  interface Pass {
+    task: DownloadTask; finished: Set<string>; prepared: Set<string>; failures: Map<string, number>;
+    blocker?: () => { error: unknown } | undefined;
+  }
   let pass: Pass | null = null;
   /** Wakes the pass's window to look again: `run` was called during it. Null between passes. */
   let nudge: (() => void) | null = null;
@@ -194,6 +197,17 @@ export function createScheduler(deps: SchedulerDeps) {
   /** Failures that stop the whole download rather than one chapter: no chapter failed (#109). */
   const STOPS_ALL: readonly string[] = ['auth', 'no-key', 'quota', 'declined'];
   const blocks = (error: unknown) => !(error instanceof SynthesisError) || STOPS_ALL.includes(error.kind);
+  const message = (error: unknown) => error instanceof Error ? error.message : String(error);
+
+  // The live pass must still accept outstanding replies and withdrawals. A
+  // restart has neither, so save its current blocker on every task write,
+  // including expiration or deletion while another Clip is pending (#1116).
+  function forStorage(tasks: DownloadTask[]): DownloadTask[] {
+    const stop = pass?.blocker?.();
+    if (!pass || !stop) return tasks;
+    const id = pass.task.id;
+    return tasks.map(task => task.id === id ? { ...task, state: 'blocked', error: message(stop.error) } : task);
+  }
   /**
    * What happens to a task when a failure is met: a lost connection makes it
    * wait for the network, a key, quota, refusal or anything that is not a
@@ -204,7 +218,7 @@ export function createScheduler(deps: SchedulerDeps) {
     if (!deps.connected() && !blocks(error)) {
       task.state = 'waiting';
     } else {
-      task.error = error instanceof Error ? error.message : String(error);
+      task.error = message(error);
       if (blocks(error)) task.state = 'blocked';
       else if (!task.failed.includes(chapter)) task.failed.push(chapter);
     }
@@ -283,6 +297,8 @@ export function createScheduler(deps: SchedulerDeps) {
     const canRecord = (id: string, error: unknown) => selected(id) && (active(task) ||
       (blocks(error) && (task.state === 'waiting' || task.state === 'queued' || task.state === 'interrupted') &&
         deps.tasks().includes(task)));
+    walk.blocker = () => stops.find(stop => blocks(stop.error) && canRecord(stop.chapter, stop.error));
+    let checkpoint: { error: unknown } | undefined;
     // Pending credentials and Provider retries can outlast another request's
     // refusal. The task keeps its active state until the window drains (#1109).
     const maySend = () => !stops.length && !unreadable;
@@ -446,6 +462,12 @@ export function createScheduler(deps: SchedulerDeps) {
             continue;
           }
         }
+        const blocker = walk.blocker();
+        if (blocker && checkpoint !== blocker) {
+          checkpoint = blocker;
+          await deps.changed();
+          continue;
+        }
         if (going() && !beginning) {
           while (out < width()) {
             if (!deps.connected()) { task.state = 'waiting'; break; }
@@ -539,7 +561,7 @@ export function createScheduler(deps: SchedulerDeps) {
           // A manual pause or a deletion during the read still wins.
           if (deps.tasks().includes(task) && ['queued', 'preparing', 'downloading', 'blocked'].includes(task.state)) {
             task.state = 'blocked';
-            task.error = error instanceof Error ? error.message : String(error);
+            task.error = message(error);
             task.writing = [];
             await deps.changed();
           }
@@ -558,5 +580,5 @@ export function createScheduler(deps: SchedulerDeps) {
     if (pass?.task !== task) return;
     for (const id of chapters) pass.finished.delete(id);
   }
-  return { run, reselect };
+  return { run, reselect, forStorage };
 }
