@@ -89,6 +89,9 @@ let fishModelChangedBeforeLoad = false;
 const activationChanges = new Map<ProviderId, symbol>();
 // Delete can arrive before Download selected has a task to retire (#896).
 const pendingSelections = new Set<Pick<DownloadTask, 'document' | 'voice' | 'chapters'>>();
+// An active scheduler window can pick up a new selection before its task
+// save settles. Only the chapters releasing a Recheck hold wait here.
+const pendingGrants = new Set<{ task: DownloadTask; chapters: readonly string[]; saved: Promise<void> }>();
 let online = true;
 let foreground = AppState.currentState === "active";
 let expired = false;
@@ -785,13 +788,18 @@ const scheduler = createScheduler({
       chapter,
     ]);
     const epoch = deletionEpochs.get(key) ?? 0;
-    const speech = downloadSpeech(text, settings);
     const wanted = () => tasks.includes(task) && task.chapters.includes(chapter) &&
       !task.recheckHeld?.includes(chapter) && (deletionEpochs.get(key) ?? 0) === epoch;
     // A pause withdraws demand up to dispatch. Keep replies already out,
     // including a shared request another caller still needs (#594).
     const canSend = () => wanted() && (task.state === 'downloading' || task.state === 'preparing') &&
       !pausing.isPaused(task, chapter);
+    for (const pending of pendingGrants) {
+      if (pending.task !== task || !pending.chapters.includes(chapter)) continue;
+      await pending.saved;
+      if (!canSend()) throw new SupersededClip();
+    }
+    const speech = downloadSpeech(text, settings);
     const started = DEBUG_MODE ? Date.now() : 0;
     const clip = await synthesize(task.document, task.voice, speech, settings, { atOnce: atOnce(task.voice) }, canSend)
       .catch((problem: unknown) => {
@@ -1595,7 +1603,14 @@ function queueSelection(document: string, voice: OfflineVoice, chapters: string[
   const queued = tasks.find((t) => t.document === document && sameVoice(t.voice, voice))!;
   logDownload(task ? 'added to' : 'started', queued, `Download selected (${chapters.length} chosen)`);
   continueAway();
-  fire(persist(grant && { task: queued, grant }).then(kick));
+  const saved = persist(grant && { task: queued, grant });
+  if (grant?.chapters.length) {
+    const pending = { task: queued, chapters: grant.chapters, saved };
+    pendingGrants.add(pending);
+    const settled = () => pendingGrants.delete(pending);
+    void saved.then(settled, settled);
+  }
+  fire(saved.then(kick));
   return true;
 }
 /**
