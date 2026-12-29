@@ -292,3 +292,25 @@ it('keeps a marked space between inline words in an ordinary list item (#598)', 
   });
   expect(Array.from(doc.getElementsByTagName('span'), span => span.textContent)).toEqual(['A', ' ', 'B']);
 });
+
+it.each(['images/', '../notes.xhtml', 'parts/..', '../', 'other.xhtml', '#here'])(
+  'keeps a shared Note and its return link in the marked chapter under local base %s (#983)', async base => {
+    const files = unzipSync(book('3.0', chapter.replace('</head>', '<base target="_self"/><base href="' + base + '"/></head>')));
+    const member = 'OPS/本 #1.xhtml';
+    files[member] = files['OPS/c.xhtml'];
+    delete files['OPS/c.xhtml'];
+    files['OPS/content.opf'] = strToU8(strFromU8(files['OPS/content.opf']).replace('c.xhtml', '本%20%231.xhtml'));
+    const chunks: Uint8Array[] = [];
+    await writeAnnotatedEpub(archive(zipSync(files)), [{ ...mark, note: writing }], chunk => chunks.push(chunk));
+    const xml = strFromU8(unzipSync(Buffer.concat(chunks))[member]);
+    const doc = new DOMParser().parseFromString(xml, 'application/xhtml+xml');
+    expect(doc.getElementsByTagName('base')[1].getAttribute('href')).toBe(base);
+    expect(doc.getElementsByTagName('b')[0].parentElement!.getAttribute('href')).toBe('#next');
+    const chapterURL = new URL('OPS/本%20%231.xhtml', 'https://reader.test/book/');
+    const effective = new URL(base, chapterURL);
+    const ref = doc.getElementById('openreader-ref-1')!;
+    const note = doc.getElementById('openreader-note-1')!;
+    const back = note.getElementsByTagName('a')[0];
+    expect(new URL(ref.getAttribute('href')!, effective).href).toBe(chapterURL.href + '#openreader-note-1');
+    expect(new URL(back.getAttribute('href')!, effective).href).toBe(chapterURL.href + '#openreader-ref-1');
+  });

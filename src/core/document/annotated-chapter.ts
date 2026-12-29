@@ -1,4 +1,5 @@
 import { DOMParser, XMLSerializer, type Element, type Node, type Text } from '@xmldom/xmldom';
+import { resolveArchivePath, trimArchiveHref } from './cover';
 import { HIGHLIGHT_CFI_ASSERTION, HIGHLIGHT_PALETTE, type SavedHighlight } from './saved-highlight';
 
 const XHTML = 'http://www.w3.org/1999/xhtml';
@@ -126,12 +127,32 @@ function notePosition(body: Element, boundary: Element | undefined, last: number
   return { parent: body, before: null };
 }
 
+// A bare fragment resolves against the publisher's base, which may name
+// a different member or directory. Both Note links belong in this chapter.
+function noteLinkPrefix(root: Element, member: string): string {
+  const head = root.getElementsByTagNameNS('*', 'head')[0];
+  if (!head || !member) return '#';
+  const base = Array.from(head.getElementsByTagNameNS('*', 'base')).find(el => el.hasAttribute('href'));
+  const href = trimArchiveHref(base?.getAttribute('href') ?? '').split(/[?#]/, 1)[0];
+  if (!href) return '#';
+  let path: string;
+  try { path = resolveArchivePath(member, href); }
+  catch { return '#'; } // No archive-relative route from an external or invalid base.
+  if (path === member) return '#';
+  const from = path.split('/').slice(0, -1);
+  const to = member.split('/');
+  let same = 0;
+  while (same < from.length && same < to.length - 1 && from[same] === to[same]) same++;
+  return '../'.repeat(from.length - same) + to.slice(same).map(encodeURIComponent).join('/') + '#';
+}
+
 /** Resolve every CFI on the unmodified DOM before adding any inline elements. */
-export function annotateChapter(source: string, marks: SavedHighlight[], fragments: string[], epub3: boolean): string {
+export function annotateChapter(source: string, marks: SavedHighlight[], fragments: string[], epub3: boolean, member = ''): string {
   const doc = new DOMParser({ onError(level, message) { if (level !== 'warning') throw new Error(message); } })
     .parseFromString(source, 'application/xhtml+xml');
   const body = doc.getElementsByTagNameNS('*', 'body')[0];
   if (!body || !doc.documentElement) return unresolved();
+  const link = noteLinkPrefix(doc.documentElement, member);
   const texts: Text[] = [];
   const order = new Map<Node, number>();
   function index(node: Node) {
@@ -204,7 +225,7 @@ export function annotateChapter(source: string, marks: SavedHighlight[], fragmen
     aside.setAttribute('id', note.id);
     if (epub3) aside.setAttributeNS(EPUB, 'epub:type', 'footnote');
     const back = element('a');
-    back.setAttribute('href', '#' + note.reference);
+    back.setAttribute('href', link + note.reference);
     back.textContent = note.number + ' ↩';
     aside.appendChild(back);
     const writing = element('p');
@@ -237,7 +258,7 @@ export function annotateChapter(source: string, marks: SavedHighlight[], fragmen
       } else parent.insertBefore(text, node);
       for (const note of endings.get(node)?.get(end) ?? []) {
         const ref = element('a');
-        ref.setAttribute('href', '#' + note.id);
+        ref.setAttribute('href', link + note.id);
         if (epub3) ref.setAttributeNS(EPUB, 'epub:type', 'noteref');
         const sup = element('sup');
         sup.textContent = String(note.number);
