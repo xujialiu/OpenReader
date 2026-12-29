@@ -1427,7 +1427,11 @@ export function useReading(
         // A pending Skip holds its origin in atRef even before the first
         // highlight. Confirm that sentence and release the silenced engine
         // before the older section can move a paused Reading away (#910).
-        if (!playIntent.current && pendingSkipRef.current && at !== null) seekTo(at);
+        if (!playIntent.current && pendingSkipRef.current && at !== null) {
+          // Cancelling at a completed origin must not reopen it (#932).
+          if (completedRef.current) cancelPendingSkip();
+          else seekTo(at);
+        }
         reachedRef.current = { place, toWrite: null };
         onReachedRef.current?.(null);
         lateRef.current = null;
