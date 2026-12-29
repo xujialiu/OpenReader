@@ -55,6 +55,7 @@ class SweepController<T> {
     published: ReadonlySet<string>;
     /** The row the fingers are over, and their height in the list. */
     at: number; y: number;
+    geometryChanged?: boolean;
     last: number; timer: ReturnType<typeof setInterval>;
   } | null = null;
 
@@ -63,7 +64,9 @@ class SweepController<T> {
   // two-finger drag can become a native scroll before the selection pan starts.
   readonly nativeGesture = Gesture.Native().runOnJS(true).requireExternalGestureToFail(this.gesture);
 
-  private readonly Cell = recordingCell<T>(this.extents, () => this.touch());
+  private readonly Cell = recordingCell<T>(this.extents, () => this.touch(), () => {
+    if (this.active) this.active.geometryChanged = true;
+  });
 
   readonly list = {
     ref: (list: Pick<FlatList<T>, 'scrollToOffset'> & Partial<Pick<FlatList<T>, 'getNativeScrollRef'>> | null) => {
@@ -78,7 +81,11 @@ class SweepController<T> {
     },
     CellRendererComponent: this.Cell,
     scrollEventThrottle: 16,
-    onScroll: (event: NativeSyntheticEvent<NativeScrollEvent>) => { this.scrolled = event.nativeEvent.contentOffset.y; },
+    onScroll: (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const offset = event.nativeEvent.contentOffset.y;
+      if (this.active && this.scrolled !== offset) this.active.geometryChanged = true;
+      this.scrolled = offset;
+    },
     /**
      * The list's own frame only (#342). VirtualizedList hands its `onLayout`
      * the layout of the empty line too (`_onLayoutEmpty`): after a search with
@@ -136,6 +143,7 @@ class SweepController<T> {
   private follow(): void {
     const now = this.active;
     if (!now) return;
+    now.geometryChanged = false;
     const at = this.under(now.ids, now.y);
     if (at < 0 || at === now.at) return;
     now.at = at;
@@ -152,12 +160,17 @@ class SweepController<T> {
     const seconds = (time - now.last) / 1000;
     now.last = time;
     const speed = edgeSpeed(now.y, Math.max(0, this.viewport - (this.rows.bottomInset ?? 0)), EDGE_BAND, EDGE_FASTEST);
-    if (!speed) return;
-    const offset = Math.min(Math.max(0, this.content - this.viewport), Math.max(0, this.scrolled + speed * seconds));
-    if (offset === this.scrolled) return;
-    this.scrolled = offset;
-    this.flatList?.scrollToOffset({ offset, animated: false });
-    this.follow();
+    if (speed) {
+      const offset = Math.min(Math.max(0, this.content - this.viewport), Math.max(0, this.scrolled + speed * seconds));
+      if (offset !== this.scrolled) {
+        this.scrolled = offset;
+        this.flatList?.scrollToOffset({ offset, animated: false });
+        now.geometryChanged = true;
+      }
+    }
+    // The final cells can report after the list reaches its limit. Check
+    // all measurements together, even when the fingers stay still (#1100).
+    if (now.geometryChanged) this.follow();
   }
 
   end(): void {
@@ -195,12 +208,13 @@ class SweepController<T> {
  * that starts on its row bubbles through it on the way down, which is how the
  * controller learns that a finger came down (`guard`).
  */
-function recordingCell<T>(extents: Map<string, Extent>, touched: () => void) {
+function recordingCell<T>(extents: Map<string, Extent>, touched: () => void, measured: () => void) {
   return function RecordingCell({ item: _item, onLayout, cellKey, index: _index, ...cell }: ComponentProps<NonNullable<FlatListProps<T>['CellRendererComponent']>>) {
     // Retire the old geometry before a replacement cell reports the same key.
     useLayoutEffect(() => () => { extents.delete(cellKey); }, [cellKey]);
     return <View {...cell} onTouchStart={touched} onLayout={(event: LayoutChangeEvent) => {
       extents.set(cellKey, { top: event.nativeEvent.layout.y, height: event.nativeEvent.layout.height });
+      measured();
       onLayout?.(event);
     }} />;
   };
