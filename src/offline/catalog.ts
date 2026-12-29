@@ -1,4 +1,4 @@
-import { replaceFallback, retirePdfChapters } from './plan-upgrade';
+import { replaceFallback, retirePdfChapters, sameSpine } from './plan-upgrade';
 import { PDF_REVISION } from './pdf-plan';
 /** Offline metadata queries. Audio files and platform APIs stay outside this module. */
 import type {
@@ -668,6 +668,75 @@ export class OfflineCatalog {
       await recordSegmentation(tx, segmentation);
     });
   }
+  /** A process can die after the archive rename but before SQLite commits. Record
+   * the pending Recheck first, without storing any manuscript or Note text. */
+  async replaceMarkdownCopy(document: string, taskDocument: string, next: NarrationPlan, holds: RecheckGrant[], publish: () => void) {
+    const intent = 'markdown-update:' + document;
+    await this.write(tx => tx.runAsync('INSERT OR REPLACE INTO state SELECT ?,? WHERE EXISTS(SELECT 1 FROM plans WHERE document=?)',
+      intent, JSON.stringify({ taskDocument, holds }), document));
+    let switched = false;
+    try {
+      await this.commitMarkdownCopy(document, next, holds, () => { publish(); switched = true; });
+    } catch (error) {
+      // When COMMIT itself fails the file rollback is still pending. Leave
+      // recovery eligible until the next open can see which copy survived.
+      if (!switched) await this.write(tx => tx.runAsync('DELETE FROM state WHERE name=?', intent));
+      throw error;
+    }
+  }
+  async recoverMarkdownUpdates(current: (id: string) => Promise<NarrationPlan | null>) {
+    const pending = await this.db.getAllAsync<{ name: string; value: string }>(
+      "SELECT name,value FROM state WHERE name LIKE 'markdown-update:%'");
+    for (const { name, value } of pending) {
+      const { taskDocument, holds } = JSON.parse(value);
+      const next = await current(taskDocument);
+      if (next) await this.commitMarkdownCopy(name.slice('markdown-update:'.length), next, holds, () => {});
+      else await this.write(tx => tx.runAsync('DELETE FROM state WHERE name=?', name));
+    }
+  }
+  /** Keep the old memberships for Recheck's coverage comparison. Never infer a
+   * new chapter selection. Dequeue the intent atomically with the new holds. */
+  private async commitMarkdownCopy(document: string, next: NarrationPlan, holds: RecheckGrant[], publish: () => void) {
+    return this.write(async tx => {
+      const [plan] = await tx.getAllAsync<{ sections: string }>('SELECT sections FROM plans WHERE document=?', document);
+      if (plan) {
+        const chapters = await tx.getAllAsync<Pick<Chapter, 'id' | 'section' | 'fragment' | 'parent'>>(
+          'SELECT id,section,fragment,parent FROM chapters WHERE document=? ORDER BY ordinal', document);
+        const compatible = sameSpine(JSON.parse(plan.sections), next.sections) &&
+          chapters.length === next.chapters.length && chapters.every((chapter, i) => {
+            const target = next.chapters[i];
+            return chapter.id === target.id && chapter.section === target.section &&
+              chapter.fragment === target.fragment && chapter.parent === target.parent;
+          });
+        if (!compatible) {
+          // Opening Download can leave a plan even if nothing was ever selected.
+          // It can be rebuilt on the next visit only when nobody owns its IDs.
+          if (holds.length || (await tx.getAllAsync('SELECT 1 FROM clips WHERE document=? LIMIT 1', document)).length) {
+            throw new Error('The new Contents could not be matched to the saved Download chapters.');
+          }
+          for (const table of ['memberships', 'chapters', 'plans']) {
+            await tx.runAsync('DELETE FROM ' + table + ' WHERE document=?', document);
+          }
+        } else {
+          // A previously silent chapter can gain text. Make it selectable
+          // again even though it has no memberships to schedule for Recheck.
+          await tx.runAsync('UPDATE chapters SET prepared=text_count>0,recheck=text_count>0 ' +
+            'WHERE document=? AND prepared=1 AND section IS NOT NULL', document);
+          await tx.runAsync("UPDATE plans SET prepared_sections='[]' WHERE document=?", document);
+          await tx.runAsync("UPDATE chapters SET title=j.value->>'title' FROM json_each(?) j " +
+            "WHERE document=? AND chapters.id=j.value->>'id'", JSON.stringify(next.chapters), document);
+          // A paused or failed partial selection must not grant Resume all
+          // permission to synthesize replacements, even across a restart.
+          for (const grant of holds) {
+            await tx.runAsync('INSERT OR IGNORE INTO recheck_holds SELECT ?,?,value FROM json_each(?)',
+              document, grant.voice, JSON.stringify(grant.chapters));
+          }
+        }
+      } else if (holds.length) throw new Error('The saved Download chapters are unavailable.');
+      await tx.runAsync('DELETE FROM state WHERE name=?', 'markdown-update:' + document);
+      publish();
+    });
+  }
   /** Metadata only; one entry per section that has any saved audio, including partial chapters. */
   recheckSections(): Promise<{ document: string; section: number }[]> {
     return this.db.getAllAsync(`SELECT DISTINCT ch.document,ch.section FROM chapters ch
@@ -727,6 +796,7 @@ export class OfflineCatalog {
       for (const table of ["memberships", "chapters", "plans", "voices", "recheck_holds"])
         await tx.runAsync(`DELETE FROM ${table} WHERE document=?`, document);
       await tx.runAsync('DELETE FROM state WHERE name=?', `navigation-checked:${document}`);
+      await tx.runAsync('DELETE FROM state WHERE name=?', 'markdown-update:' + document);
       // The document's directory goes as one; per-clip removal is for chapters.
       await tx.runAsync("INSERT OR IGNORE INTO removals VALUES(?)", document);
     });
