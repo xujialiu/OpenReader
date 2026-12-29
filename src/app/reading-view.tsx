@@ -377,6 +377,7 @@ function ReadingPage({
   }, [playing, buffering, pendingVoice, voiceError, onState]);
   const voices = useVoiceLists(settings);
   const [displayError, setDisplayError] = useState<string | null>(null);
+  const pageUnavailable = !pdf && displayError !== null && reading.status.known === 0;
   // undefined means closed. An open Contents may have no identifiable page yet.
   const [visiblePlace, setVisiblePlace] = useState<ReadingSpineItem | null>();
   const contentsOpen = visiblePlace !== undefined;
@@ -768,6 +769,10 @@ function ReadingPage({
    * a press taken back during the wait starts nothing when the wait ends (#160).
    */
   const play = useCallback(() => {
+    if (pageUnavailable) {
+      restateNowPlaying();
+      return;
+    }
     lookup.cancelAudio();
     if (reading.isSpeaking()) return;
     const request = Symbol('play');
@@ -785,7 +790,7 @@ function ReadingPage({
     });
     // `reading` is a fresh object every render; its Reading callbacks are stable.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reading.play, reading.resumeAt, reading.isSpeaking, sync, library, document.identity.id, lookup.cancelAudio]);
+  }, [reading.play, reading.resumeAt, reading.isSpeaking, sync, library, document.identity.id, lookup.cancelAudio, pageUnavailable]);
 
   useLayoutEffect(() => {
     pauseRef.current = (carryOn) => {
@@ -1080,7 +1085,7 @@ function ReadingPage({
   }, [status, snapshot]);
 
 
-  const transportEnabled = (!pdf || (pdfLayout !== null && status.known > 0)) &&
+  const transportEnabled = !pageUnavailable && (!pdf || (pdfLayout !== null && status.known > 0)) &&
     (savedVoice || ready.ready || status.playing || awaitingSync || (settings.savedCompatible || !settings.enabledProviders.includes(settings.provider)) || !settings.voice.trim());
   const loggedPlay = useRef(false);
   useEffect(() => {
@@ -1116,7 +1121,13 @@ function ReadingPage({
             onReady={onReady}
             initialLocation={(page.generation > 0 ? page.at : browseHref ? null : resumeAt) ?? undefined}
             onContentProcessDidTerminate={onPageGone}
-            onDisplayError={setDisplayError}
+            onDisplayError={reason => {
+              if (page.generation !== liveGeneration.current) return;
+              setDisplayError(reason);
+              // A failed startup will never supply the first Blocks. A
+              // replacement page can still have a readable queue (#940).
+              if (!status.known) pause();
+            }}
             renderLoadingFileComponent={() => <Waiting words={`Reading ${document.title}…`} />}
             renderOpeningBookComponent={() => <Waiting words="Laying the document out…" />}
             // Safari's Web Inspector reaches the page in Debug Mode (ADR 0054).
