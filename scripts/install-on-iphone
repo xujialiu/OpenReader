@@ -62,11 +62,18 @@ def install(output):
 
     print('Checking dependencies and local OPF support…', flush=True)
     opf = ['npx', '--no-install', 'vitest', 'run', 'test/app/reader-file-system.test.ts', '-t', 'opens a local OPF']
-    repaired = run('npm', 'ls', '--depth=0', '--omit=dev', check=False) != 0 or run(*opf, check=False) != 0
+    # A merge can change native or JavaScript hunks without changing the
+    # dependency version. Check the installed files without applying edits.
+    checks = [['npm', 'ls', '--depth=0', '--omit=dev']]
+    patches = sorted((ROOT / 'patches').glob('*.patch'))
+    if patches:
+        checks.append(['git', 'apply', '--reverse', '--check', *patches])
+    checks.append(opf)
+    repaired = any(run(*command, check=False) != 0 for command in checks)
     if repaired:
         run('npm', 'ci')
-        run('npm', 'ls', '--depth=0', '--omit=dev')
-        run(*opf)
+        for command in checks:
+            run(*command)
 
     # Include uncommitted native inputs, deleted files and changes to pod source globs.
     paths = subprocess.check_output(['git', 'ls-files', '-coz', '--exclude-standard', '--',
