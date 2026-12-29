@@ -82,6 +82,9 @@ struct ReaderPdfRange: Decodable, Equatable {
     guard let selection = selection(in: document), let source = document.page(at: page) else { return [] }
     let span = NSRange(location: start, length: end - start)
     let split = ReaderPdfSource.splitLines(on: source)
+    if let rect = ReaderPdfSource.correctedRect(span, in: split, pageSpace: true) {
+      return rect.isEmpty ? [] : [rect]
+    }
     return selection.selectionsByLine().flatMap { native -> [CGRect] in
       if !split.isEmpty, native.numberOfTextRanges(on: source) == 1 {
         let part = NSIntersectionRange(native.range(at: 0, on: source), span)
@@ -212,12 +215,37 @@ struct ReaderPdfPage {
           let destination = (link.action as? PDFActionGoTo)?.destination ?? link.destination,
           let target = destination.page, target.document === document else { return nil }
     let number = document.index(for: target)
-    guard number >= 0, number < document.pageCount else { return nil }
-    let crop = target.bounds(for: .cropBox)
+    guard number >= 0, number < document.pageCount, let geometry = ReaderPdfPage(target) else { return nil }
+    // The displayed top left may be a different crop corner after rotation.
+    let origin = CGPoint.zero.applying(geometry.transform.inverted())
     var anchor = destination.point
-    if anchor.x == kPDFDestinationUnspecifiedValue { anchor.x = crop.minX }
-    if anchor.y == kPDFDestinationUnspecifiedValue { anchor.y = crop.maxY }
+    if anchor.x == kPDFDestinationUnspecifiedValue, anchor.y == kPDFDestinationUnspecifiedValue,
+       let fit = geometry.fitAnchor(for: link, on: page, target: target) {
+      return (number, fit)
+    }
+    if anchor.x == kPDFDestinationUnspecifiedValue { anchor.x = origin.x }
+    if anchor.y == kPDFDestinationUnspecifiedValue { anchor.y = origin.y }
     return (number, anchor)
+  }
+
+  // PDFKit resolves the page for FitH, FitV and FitR but drops their
+  // coordinates. Recover only an explicit destination of this same link.
+  private func fitAnchor(for link: PDFAnnotation, on page: PDFPage, target: PDFPage) -> CGPoint? {
+    var annotations: CGPDFArrayRef?
+    guard let dictionary = page.pageRef?.dictionary, let targetPage = target.pageRef?.dictionary,
+          CGPDFDictionaryGetArray(dictionary, "Annots", &annotations), let annotations,
+          CGPDFArrayGetCount(annotations) <= 2048 else { return nil }
+    var match: CGPDFDictionaryRef?
+    for i in 0..<CGPDFArrayGetCount(annotations) {
+      var item: CGPDFDictionaryRef?, type: UnsafePointer<CChar>?, rect: CGPDFArrayRef?
+      guard CGPDFArrayGetDictionary(annotations, i, &item), let item,
+            CGPDFDictionaryGetName(item, "Subtype", &type), let type, String(cString: type) == "Link",
+            CGPDFDictionaryGetArray(item, "Rect", &rect), let rect, ReaderPdfDestination.rectangle(rect, 0) == link.bounds else { continue }
+      if match != nil { return nil }
+      match = item
+    }
+    guard let match else { return nil }
+    return ReaderPdfDestination.fitPoint(match, target: targetPage, transform: transform)
   }
 }
 
@@ -282,12 +310,14 @@ struct ReaderPdfOrder {
     if let rect = page.selection(for: glyph)?.bounds(for: page), !rect.isEmpty {
       while glyph.location > lines[line].start {
         let prior = text.rangeOfComposedCharacterSequence(at: glyph.location - 1)
-        guard page.selection(for: prior)?.bounds(for: page) == rect else { break }
+        guard text.rangeOfCharacter(from: .controlCharacters, options: [], range: prior).location == NSNotFound,
+              page.selection(for: prior)?.bounds(for: page) == rect else { break }
         glyph = NSUnionRange(prior, glyph)
       }
       while NSMaxRange(glyph) < min(lines[line].end, text.length) {
         let next = text.rangeOfComposedCharacterSequence(at: NSMaxRange(glyph))
-        guard page.selection(for: next)?.bounds(for: page) == rect else { break }
+        guard text.rangeOfCharacter(from: .controlCharacters, options: [], range: next).location == NSNotFound,
+              page.selection(for: next)?.bounds(for: page) == rect else { break }
         glyph = NSUnionRange(glyph, next)
       }
     }

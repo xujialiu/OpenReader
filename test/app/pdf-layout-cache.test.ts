@@ -8,6 +8,8 @@ import { segmentNarration } from '../../src/core/segmenter/sentencex';
 import { SEGMENTATION } from '../../src/core/segmenter/revision';
 import { PDF_REVISION, pdfPlan } from '../../src/offline/pdf-plan';
 import { pdfReadingPercentage } from '../../src/app/pdf-progress';
+import { audioKey } from '../../src/offline/catalog-keys';
+import { testCatalog } from '../offline/sqlite';
 
 const native = vi.hoisted(() => ({ readForLayout: vi.fn(), readSdt: vi.fn(), forgetExtraction: vi.fn(), storePreparedPart: vi.fn() }));
 vi.mock('expo', () => ({ requireNativeModule: () => native }));
@@ -93,6 +95,59 @@ it.each([false, true])('restores the joined sentence, selection and Download wit
   expect(pdfPlan(restored, pdfRanges)).toEqual(pdfPlan(first, pdfRanges));
   expect(pdfNarration(restored.blocks, 'de')).toEqual(segmentNarration(first.blocks, 'de'));
   expect(segment).toHaveBeenCalledWith(restored.blocks, 'de');
+});
+
+it('Rechecks revision 26 bookmark coverage and reuses the saved Clips after the split (#680)', async () => {
+  const lines = ['Overview', 'First example.', 'Overview', 'Second example.'];
+  const text = lines.join('\n');
+  let start = 0;
+  const page = { text, width: 300, height: 200, label: '1', lines: lines.map((line, i) => {
+    const end = start + line.length;
+    const box = { start, end, x: 20, y: [40, 65, 135, 160][i], width: 120, height: 12 };
+    start = end + 1;
+    return box;
+  }) };
+  const outline = [40, 135].map(y => ({ title: 'Overview', page: 0, depth: 1, y }));
+  const data = { pages: [page], outline };
+  const structure = JSON.parse(sdtFixture(data));
+  for (const i of [0, 2]) Object.assign(structure.content[i], { type: 'heading', level: 1 });
+  native.readSdt.mockResolvedValue(JSON.stringify(structure));
+  const old = { pages: [page], outline: outline.map(({ title, page, depth }) => ({ title, page, depth })) };
+  native.readForLayout.mockResolvedValue([JSON.stringify(old), 'stamp']);
+  const previous = pdfPlan(await (await import('../../src/app/pdf')).loadPdf(id), pdfRanges);
+  expect(previous.chapters.map(c => c.texts)).toEqual([[], lines]);
+  previous.sections![0]!.pdfRevision = 26;
+  const cached = JSON.parse(native.storePreparedPart.mock.calls[0][4]);
+  cached.revision = [1, 26, SEGMENTATION].join('/');
+
+  const store = testCatalog();
+  const { catalog } = store;
+  const save = (plan: typeof previous, replacing: boolean) => catalog.saveSection('book', 0,
+    plan.chapters.map(c => ({ ...c, keys: c.texts.map(audioKey) })), { sections: plan.sections, replacing });
+  try {
+    await catalog.initialize();
+    await catalog.recordSegmentation(SEGMENTATION);
+    await save(previous, false);
+    for (const text of new Set(lines)) {
+      const key = audioKey(text);
+      await catalog.beginWrite('book', 'A', key);
+      await catalog.commitWrite({ document: 'book', voice: 'A', key, path: key, format: 'encoded', size: 1 });
+    }
+    await catalog.initialize();
+    expect.soft(await catalog.recheckSections()).toEqual([{ document: 'book', section: 0 }]);
+
+    // Exercise the JS revision check independently of native source invalidation.
+    vi.resetModules();
+    native.readForLayout.mockResolvedValue([JSON.stringify(data), 'stamp', JSON.stringify(cached)]);
+    const next = await (await import('../../src/offline/pdf-plan')).readPdfPlan(id, previous);
+    expect(next.chapters.map(c => c.texts)).toEqual([lines.slice(0, 2), lines.slice(2)]);
+    await save(next, true);
+    await catalog.initialize();
+    expect(await catalog.recheckSections()).toEqual([]);
+    expect(await catalog.progress('book', 'A')).toEqual([
+      { id: 'pdf:h0', complete: true, count: 2 }, { id: 'pdf:h1', complete: true, count: 2 },
+    ]);
+  } finally { store.close(); }
 });
 
 it('restores the Contents destination for a silent bibliography heading', async () => {

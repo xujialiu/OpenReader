@@ -299,11 +299,23 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate {
   }
 
   @objc private func tapped(_ tap: UITapGestureRecognizer) {
+    // PDFKit lookup and a busy JS thread can delay delivery independently.
+    let tappedAtMs = ProcessInfo.processInfo.systemUptime * 1000
     if handles.clear() { return }
     guard let canvas else { return }
     let location = tap.location(in: canvas)
     let index = canvas.page(at: location.y)
-    guard canvas.frames[index].contains(location), let page = canvas.book.document.page(at: index) else { return }
+    func report(_ offset: Int) {
+      let position = tap.location(in: self)
+      onPdfEvent(["kind": "tap", "page": index, "offset": offset, "x": position.x, "y": position.y,
+                  "tappedAtMs": tappedAtMs])
+    }
+    // A miss interrupts two otherwise consecutive taps. No text or Saved
+    // Highlight can have a negative source offset.
+    guard canvas.frames[index].contains(location), let page = canvas.book.document.page(at: index) else {
+      report(-1)
+      return
+    }
     let point = location.applying(canvas.transform(index).inverted())
     let hit = handles.order.hit(on: page, at: point)
     if hit.map({ linksAsText || canvas.marked(index, $0.offset) }) != true,
@@ -312,17 +324,21 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate {
       following = nil
       onPdfEvent(["kind": "browse"])
       let anchor = destination.point.applying(canvas.transform(number))
-      if canvas.frames[number].contains(anchor) {
-        let box = CGRect(origin: anchor, size: CGSize(width: 1, height: 1))
+      // A coordinate can fall in the cropped margin while the other
+      // still locates the passage. Keep the target inside the page.
+      let frame = canvas.frames[number]
+      if anchor.x.isFinite && anchor.y.isFinite {
+        let size = CGSize(width: min(1, frame.width), height: min(1, frame.height))
+        let origin = CGPoint(x: max(frame.minX, min(anchor.x, frame.maxX - size.width)),
+                             y: max(frame.minY, min(anchor.y, frame.maxY - size.height)))
+        let box = CGRect(origin: origin, size: size)
         goToDestination(number, box: box, position: 0)
       } else {
         goToPage(number)
       }
       return
     }
-    guard let hit else { return }
-    let position = tap.location(in: self)
-    onPdfEvent(["kind": "tap", "page": index, "offset": hit.offset, "x": position.x, "y": position.y])
+    report(hit?.offset ?? -1)
   }
 
   func viewForZooming(in scrollView: UIScrollView) -> UIView? { canvas }
