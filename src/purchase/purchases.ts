@@ -95,9 +95,9 @@ function revokedBy(item: StoreEntitlement, refunds: readonly StoreTransaction[],
     && (item.transactionId ? item.transactionId === refund.transactionId : item.purchaseDate === refund.purchaseDate));
 }
 
-/** An earlier purchase can be refunded after its replacement is already known (#818). */
-function refundsEarlierPurchase(update: StoreTransaction, current?: StoreEntitlement): boolean {
-  return update.revoked && !!current?.transactionId && !!update.transactionId
+/** Both the approval and refund of a replaced purchase can arrive late (#818, #977). */
+function isEarlierPurchase(update: StoreTransaction, current?: StoreEntitlement): boolean {
+  return !!current?.transactionId && !!update.transactionId
     && current.transactionId !== update.transactionId && update.purchaseDate < current.purchaseDate;
 }
 
@@ -120,6 +120,13 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
   let record: PurchaseRecord = EMPTY_RECORD;
   let source: PurchaseSource | null = null;
   const livePurchases = new Map<string, StoreEntitlement>();
+  // A listener can deliver a transaction after a snapshot has already seen
+  // its refund (#949). Keep only identified conflicts, never in the backup.
+  let observedRefunds: StoreTransaction[] = [];
+  function noteRefund(transaction: StoreTransaction): void {
+    if (transaction.revoked && transaction.source && transaction.transactionId && !revokedBy(transaction, observedRefunds))
+      observedRefunds.push(transaction);
+  }
   let verificationFailure: 'unknown' | 'trial-only' | null = null;
   let revision = 0;
   let stopped = false;
@@ -176,6 +183,10 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
     if (nextSource) for (const item of verified) livePurchases.set(item.productId, item);
     if (!next.unlocked) livePurchases.delete(UNLOCK_PRODUCT);
     if (next.trialStartedAt === null) livePurchases.delete(TRIAL_PRODUCT);
+    observedRefunds = observedRefunds.filter(refund => {
+      const current = livePurchases.get(refund.productId);
+      return !current?.transactionId || !revokedBy(current, [refund], nextSource);
+    });
     record = next;
     source = nextSource;
     verificationFailure = null;
@@ -213,11 +224,30 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
         () => new Error('Purchase verification did not respond.'));
       if (stopped || turn !== revision) return;
       const nextSource = parseSource(answer.source);
+      const refunds = answer.revokedTransactions ?? [];
+      checkoutRefunds?.push(...refunds);
+      refunds.forEach(noteRefund);
+      // A live-only reply cannot supply a fallback, but its identified
+      // refund can still revoke an exact transaction we already hold (#965).
+      if (!nextSource && source) {
+        let remaining = record;
+        for (const refund of refunds) {
+          const current = livePurchases.get(refund.productId);
+          if (current?.transactionId && revokedBy(current, [refund], source)) {
+            remaining = applyTransaction(remaining, refund);
+            updatesDuringRead?.delete(refund.productId);
+          }
+        }
+        if (!sameRecord(remaining, record)) {
+          // The other live product may still allow a Download to continue.
+          beginChecking();
+          read = false;
+          keep(remaining, source);
+        }
+      }
       // A newer Unlock decision already identified the source. Only the
       // independent Trial from that same source can still add information.
       if (updatesDuringRead?.has(UNLOCK_PRODUCT) && !sameSource(source, nextSource)) return;
-      const refunds = answer.revokedTransactions ?? [];
-      checkoutRefunds?.push(...refunds);
       const owned = answer.owned.filter(item => PRODUCTS.some(id => id === item.productId)
         && Number.isFinite(item.purchaseDate) && !revokedBy(item, refunds, nextSource));
       // Only a verified source resolves pending events. A failed or unscoped
@@ -245,13 +275,14 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       }
       // A verified live entitlement can authorize this run even if no app identity
       // is available. Nothing from such an unscoped read is persisted or inherited.
-      if (!nextSource && !owned.length && (awaitingSource.length || cached || record.unlocked || record.trialStartedAt !== null)) return unavailable();
+      if (!nextSource && !owned.length && (awaitingSource.length || pendingFacts.length || cached ||
+          record.unlocked || record.trialStartedAt !== null)) return unavailable();
       let next = reconcile(prior(nextSource));
       const verified = [...earlier, ...owned];
       // Each intervening transaction supersedes only its own product (#460, #535).
       for (const update of updatesDuringRead?.values() ?? []) {
         // A later refund of this exact transaction also supersedes the approval.
-        if (refundsEarlierPurchase(update, owned.find(item => item.productId === update.productId))) continue;
+        if (isEarlierPurchase(update, owned.find(item => item.productId === update.productId))) continue;
         if (sameSource(nextSource, update.source) && !revokedBy(update, refunds)) {
           next = applyTransaction(next, update);
           verified.push(update);
@@ -323,9 +354,11 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
     settleVerification(turn);
   }
 
-  /** The products, loaded once and kept; asked for again only after a failure. */
-  function loadProducts(): Promise<StoreProduct[] | null> {
-    if (products) return Promise.resolve(products);
+  const hasTrial = (loaded: StoreProduct[] | null) => loaded?.some(product => product.id === TRIAL_PRODUCT);
+
+  /** An Unlock is usable on its own. Retry a missing Trial when it is needed (#970). */
+  function loadProducts(needTrial = false): Promise<StoreProduct[] | null> {
+    if (products && (!needTrial || hasTrial(products))) return Promise.resolve(products);
     if (loading) return loading;
     const timeout = deps.productTimeoutMs ?? DEFAULT_PRODUCT_TIMEOUT_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -333,10 +366,10 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       store.products(PRODUCTS),
       new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`no answer in ${timeout} ms`)), timeout); }),
     ]).then((loaded) => {
-      if (!loaded.some((product) => product.id === UNLOCK_PRODUCT) || !loaded.some((product) => product.id === TRIAL_PRODUCT))
+      if (!loaded.some((product) => product.id === UNLOCK_PRODUCT))
         throw new Error(`the App Store has ${loaded.length ? loaded.map((product) => product.id).join(', ') : 'none of the products'}`);
       products = loaded;
-      failedProducts = false;
+      failedProducts = !hasTrial(loaded);
       log(`products: ${loaded.map((product) => `${product.id} ${product.displayPrice}`).join(', ')}`);
       return loaded;
     }).catch((problem: unknown) => {
@@ -373,7 +406,8 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
     if (stopped) return false;
     log(`purchase of ${id}: ${result.outcome}`);
     if (result.outcome !== 'purchased') return false;
-    if (revokedBy(result.transaction, refunds)) return canStartSpeech();
+    if (revokedBy(result.transaction, refunds) ||
+        (sameSource(source, result.transaction.source) && isEarlierPurchase(result.transaction, livePurchases.get(id)))) return canStartSpeech();
     bought(result.transaction);
     return speaks(access());
   }
@@ -413,7 +447,8 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       return false;
     }
     if (speaks(access())) return true;
-    const price = unlockPrice(await loadProducts());
+    const loaded = await loadProducts(access().kind === 'not-started');
+    const price = unlockPrice(loaded);
     await waitForVerification();
     if (stopped) return false;
     const now = access();
@@ -423,7 +458,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       await ask.unavailable('verification');
       return false;
     }
-    if (!price) {
+    if (!price || (now.kind === 'not-started' && !hasTrial(loaded))) {
       await ask.unavailable();
       return false;
     }
@@ -468,11 +503,20 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       stopListening = store.listen((transaction) => {
         if (stopped || !PRODUCTS.some((id) => id === transaction.productId)) return;
         log(`transaction: ${transaction.productId} ${transaction.revoked ? 'revoked' : 'owned'}`);
-        if (transaction.revoked) checkoutRefunds?.push(transaction);
+        if (transaction.revoked) {
+          checkoutRefunds?.push(transaction);
+          noteRefund(transaction);
+        }
         const incoming = parseSource(transaction.source);
         const selected = sameSource(source, incoming);
-        if (selected && refundsEarlierPurchase(transaction, livePurchases.get(transaction.productId))) {
+        if (selected && isEarlierPurchase(transaction, livePurchases.get(transaction.productId))) {
           if (verificationFailure === 'unknown') void refresh();
+          return;
+        }
+        if (!transaction.revoked && transaction.transactionId && revokedBy(transaction, observedRefunds)) {
+          // An older approval cannot undo a refund. A current entitlement
+          // can confirm that the store has reinstated this transaction.
+          void refresh();
           return;
         }
         if (verificationFailure !== 'unknown' && selected) bought(transaction);
@@ -481,7 +525,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
           if (incoming) {
             const index = awaitingSource.findIndex(item => item.productId === transaction.productId && sameSource(item.source, incoming));
             if (index < 0) awaitingSource.push(transaction);
-            else if (!refundsEarlierPurchase(transaction, awaitingSource[index])) awaitingSource[index] = transaction;
+            else if (!isEarlierPurchase(transaction, awaitingSource[index])) awaitingSource[index] = transaction;
           }
           void refresh();
         }

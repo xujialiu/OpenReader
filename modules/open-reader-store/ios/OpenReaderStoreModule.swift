@@ -55,15 +55,21 @@ public final class OpenReaderStoreModule: Module {
     }
 
     AsyncFunction("snapshot") { (ids: [String]) async throws -> [String: Any] in
-      let before = await OpenReaderStoreModule.appSource()
+      let before = await OpenReaderStoreModule.appTransaction()
       var owned: [[String: Any]] = []
       var sources: [[String: String]] = []
+      var environments = Set<String>()
+      var unscoped: [UInt64: String] = [:]
       for await result in StoreKit.Transaction.currentEntitlements {
         guard case .verified(let transaction) = result,
               ids.contains(transaction.productID), transaction.revocationDate == nil else { continue }
         owned.append(OpenReaderStoreModule.describe(transaction))
-        if let source = OpenReaderStoreModule.source(transaction.environment, transaction.appTransactionID),
-           !sources.contains(source) { sources.append(source) }
+        environments.insert(transaction.environment.rawValue)
+        if let source = OpenReaderStoreModule.source(transaction.environment, transaction.appTransactionID) {
+          if !sources.contains(source) { sources.append(source) }
+        } else {
+          unscoped[transaction.id] = transaction.productID
+        }
       }
       var refunds: [StoreKit.Transaction] = []
       for id in ids {
@@ -71,19 +77,24 @@ public final class OpenReaderStoreModule: Module {
           refunds.append(transaction)
         }
       }
-      let after = await OpenReaderStoreModule.appSource()
-      guard sources.count <= 1, before == nil || after == nil || before == after else {
+      let after = await OpenReaderStoreModule.appTransaction()
+      // Even without a reusable appTransactionID the verified environment
+      // must agree across the app and both live products (#957).
+      let apps = [before, after].compactMap { $0 }
+      environments.formUnion(apps.map { $0.environment.rawValue })
+      let appSources = apps.compactMap { OpenReaderStoreModule.source($0.environment, $0.appTransactionID) }
+      guard environments.count <= 1, sources.count <= 1, appSources.first == appSources.last else {
         throw Exception(name: "PurchaseSourceChanged", description: "The purchase source changed while it was being read. Try again.")
       }
       // A live entitlement is authoritative. With none, the verified app transaction
       // can still identify an empty read's source (including when an IAP is omitted).
-      let app = after ?? before
-      let source = sources.first ?? app
-      if let live = sources.first, let app, live["environment"] != app["environment"] {
-        throw Exception(name: "PurchaseSourceChanged", description: "The purchase and app environments do not agree. Try again.")
-      }
-      let revoked = refunds.filter {
-        OpenReaderStoreModule.source($0.environment, $0.appTransactionID) == source
+      let source = sources.first ?? appSources.last
+      let revoked = refunds.filter { refund in
+        guard environments.isEmpty || environments.contains(refund.environment.rawValue) else { return false }
+        let origin = OpenReaderStoreModule.source(refund.environment, refund.appTransactionID)
+        // A different product or the app may supply the snapshot source.
+        // An unscoped entitlement still has its own transaction ID (#961).
+        return origin == source || (origin == nil && unscoped[refund.id] == refund.productID)
       }
       return [
         "source": source as Any? ?? NSNull(), "owned": owned,
@@ -123,6 +134,8 @@ public final class OpenReaderStoreModule: Module {
   /// From iOS 18.2 StoreKit wants the scene the sheet belongs to.
   @MainActor
   private static func buy(_ product: Product) async throws -> Product.PurchaseResult {
+    // The app can leave the foreground during the native product lookup (#955).
+    guard UIApplication.shared.applicationState == .active else { return .userCancelled }
     if #available(iOS 18.2, *),
        let scene = UIApplication.shared.connectedScenes
          .first(where: { $0.activationState == .foregroundActive }) as? UIWindowScene {
@@ -143,10 +156,10 @@ public final class OpenReaderStoreModule: Module {
     return ["environment": name, "appTransactionId": appTransactionID]
   }
 
-  private static func appSource() async -> [String: String]? {
+  private static func appTransaction() async -> AppTransaction? {
     guard let result = try? await AppTransaction.shared,
           case .verified(let app) = result else { return nil }
-    return source(app.environment, app.appTransactionID)
+    return app
   }
 
   private static func describe(_ transaction: StoreKit.Transaction) -> [String: Any] {
