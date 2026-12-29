@@ -920,6 +920,43 @@ describe('synthesize', () => {
     expect(await speaker(tagged).synthesize('Hi', NARRATOR)).toMatchObject({ audio: 'encoded', mediaType: 'audio/mpeg' });
   });
 
+  it.each([
+    ['Reading', 'a server error'], ['Download', 'a server error'],
+    ['Reading', 'a truncated field'], ['Download', 'a truncated field'],
+  ])('rejects partial audio during %s after %s (#934)', async (mode, failure) => {
+    const tail = failure === 'a server error' ? 'event: error\r\ndata: upstream failure\r\n\r\n' : 'data: {"audio_base64":"AQ';
+    const first = `event: message\r\ndata: ${event(MP3_A, null)}\r\n\r\n`;
+    const failed = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const part of [first, tail.slice(0, 8), tail.slice(8)]) controller.enqueue(new TextEncoder().encode(part));
+        controller.close();
+      },
+    });
+    const fetch = vi.fn().mockResolvedValueOnce(new Response(failed, { headers: { 'Content-Type': 'text/event-stream' } }))
+      .mockResolvedValueOnce(stream(event(MP3_A, null), event(MP3_B, null)));
+    const p = speaker(fetch);
+    const options = { ...NARRATOR, onAudioProgress: mode === 'Download' ? vi.fn() : undefined };
+    const result = p.synthesize('Read', options);
+    await expect(result).rejects.toMatchObject({ kind: 'decode-failed', retriable: false });
+    await expect(result).rejects.not.toThrow(/upstream failure/);
+    expect(fetch).toHaveBeenCalledOnce();
+    if (options.onAudioProgress) expect(options.onAudioProgress).toHaveBeenCalledOnce();
+    await expect(p.synthesize('Read', options)).resolves.toMatchObject({ bytes: new Uint8Array([...MP3_A, ...MP3_B]) });
+  });
+
+  it('releases a still-open Download stream when Fish Audio reports an error (#934)', async () => {
+    const cancel = vi.fn();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new TextEncoder().encode('event:error\n')); },
+      cancel,
+    });
+    const fetch = vi.fn(async () => new Response(body, { headers: { 'Content-Type': 'text/event-stream' } }));
+    const result = speaker(fetch).synthesize('Read', { ...NARRATOR, onAudioProgress: vi.fn() });
+    await expect(result).rejects.toMatchObject({ kind: 'decode-failed' });
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(body.locked).toBe(false);
+  });
+
   it('is an error when the stream carried no audio', async () => {
     const fetchImpl = vi.fn(async () => stream(event(null, [['Hello', 0, 0.4]])));
     await expect(speaker(fetchImpl).synthesize('Hello', NARRATOR)).rejects.toMatchObject({ kind: 'unknown', message: expect.stringContaining('no audio') });
