@@ -26,6 +26,7 @@ export interface HighlightTab {
   onHighlight(): void;
   highlightContent: React.ReactNode;
   noteTarget?: SavedHighlight;
+  writingTarget?: SavedHighlight;
   onSaveNote(id: number, text: string, createdAt: number): boolean;
 }
 
@@ -46,11 +47,12 @@ export interface HighlightTab {
  * centred where a title goes (the owner's Q51), in place of the switch the
  * app drew under a title. "Lookup" is what VoiceOver calls the control.
  */
-export function LookupDrawer({ lookup, service, onService, onHighlight, highlightContent, noteTarget, onSaveNote, onScreenChange }: HighlightTab & {
+export function LookupDrawer({ lookup, service, onService, onHighlight, highlightContent, noteTarget, writingTarget, onSaveNote, onScreenChange }: HighlightTab & {
   lookup: LookupHandle; service: TranslationService; onService(service: TranslationService): void;
   onScreenChange?(shown: boolean): void;
 }) {
-  const { selection, writingNote: writing, setWritingNote: setWriting } = lookup;
+  const { selection, setWritingNote: setWriting } = lookup;
+  const writing = writingTarget ?? lookup.writingNote;
   // An unconfirmed request can have isPresented=true with no sheet. Give the
   // next gesture a fresh native anchor. Once shown, keep the same sheet through
   // handle adjustments, new words, results, and its entire dismissal (#578).
@@ -80,7 +82,7 @@ export function LookupDrawer({ lookup, service, onService, onHighlight, highligh
       onNote={() => { if (noteTarget) setWriting(noteTarget); }} /> : null}
     {writing ? <NoteEditor key={writing.id} mark={writing} onSave={(text, createdAt) => {
       const saved = onSaveNote(writing.id, text, createdAt);
-      if (saved && !writing.note) close();
+      if (saved && !lookup.writingNote?.note) close();
       return saved;
     }}
       onDismiss={() => setWriting(null)} /> : null}

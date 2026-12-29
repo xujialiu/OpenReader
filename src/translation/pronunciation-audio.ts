@@ -76,16 +76,17 @@ export async function playPronunciation(url: string, signal: AbortSignal, onAudi
     });
     if (timedOut) throw new Error('Pronunciation timed out.');
   } finally {
-    clearTimeout(timeout);
-    signal.removeEventListener('abort', stop);
     try {
       if (source) { source.onEnded = null; source = undefined; }
       const closing = context?.close();
-      // A queued close must not extend the deadline or replace cancellation.
+      // Stop can also arrive after playback or decoding finished. Bound the
+      // close wait without replacing that outcome with a late error (#991).
       if (abort.signal.aborted) void closing?.catch(() => {});
-      else await closing;
+      else if (closing) await Promise.race([closing, new Promise<void>(resolve => { end = resolve; })]);
     } finally {
       // The controller can still resume the Reading until this wait ends (#829).
+      clearTimeout(timeout);
+      signal.removeEventListener('abort', stop);
       unwatch();
     }
   }

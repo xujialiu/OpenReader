@@ -38,7 +38,7 @@ export async function writeAnnotatedEpub(archive: ArchiveBytes, marks: SavedHigh
       const source = decodeEpubText(bytes, { fatal: true })
         .replace(/^(<\?xml\s+[^?]*?encoding\s*=\s*["'])[^"']+/i, '$1UTF-8');
       const fragments = chapters.filter(c => c.section === selected[0].section && c.fragment).map(c => c.fragment);
-      const changed = annotateChapter(source, selected, fragments, epub3);
+      const changed = annotateChapter(source, selected, fragments, epub3, name);
       const entry = new ZipDeflate(name);
       zip.add(entry);
       entry.push(strToU8(changed), true);

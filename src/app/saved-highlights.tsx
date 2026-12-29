@@ -154,7 +154,20 @@ export function SavedHighlights({ document, pdf, lookup, bridge, contents, ancho
     } catch (error) { Alert.alert('Could not read highlights', String(error)); }
   }, [document, pdf, listOpen]);
   const publish = bridge.setSavedHighlights;
-  const writing = lookup.selection?.directNote ? lookup.selection.highlight?.id : lookup.writingNote?.id;
+  // A tap from the previous paint can arrive after a chapter joins its
+  // marks. Each automatic join keeps the newest (highest) ID in the group.
+  const [absorbed, setAbsorbed] = useState<ReadonlyMap<number, number>>(() => new Map());
+  function currentMark(id?: number | null) {
+    if (id == null) return;
+    while (absorbed.has(id)) id = absorbed.get(id)!;
+    return marks.find(mark => mark.id === id);
+  }
+  const edit = lookup.selection?.highlight;
+  const edited = currentMark(edit?.id);
+  // A chapter can join passages in the same update as the editor opens.
+  const writingTarget = currentMark(lookup.writingNote?.id);
+  const directNote = lookup.selection?.directNote;
+  const writing = directNote ? edited?.id : writingTarget?.id;
   // A later failed read or another group's failed transaction must never
   // leave the old Note editable after its row has absorbed other writing.
   const publishJoin = useCallback((group: HighlightGroup, joined: SavedHighlight) => {
@@ -176,7 +189,12 @@ export function SavedHighlights({ document, pdf, lookup, bridge, contents, ancho
         const joined = joinHighlights(document, group, { kind: 'upgrade' });
         if (!joined) continue;
         publishJoin(group, joined);
-        const editing = lookup.selection?.highlight?.id;
+        setAbsorbed(previous => {
+          const next = new Map(previous);
+          for (const { id } of group.members) if (id !== joined.id) next.set(id, joined.id);
+          return next;
+        });
+        const editing = edited?.id;
         if (editing && group.members.some(member => member.id === editing)) {
           lookup.editHighlight(joined.id, joined.cfi);
         }
@@ -199,15 +217,13 @@ export function SavedHighlights({ document, pdf, lookup, bridge, contents, ancho
   }, [removed]);
   const location = lookup.selection?.location;
   const exact = location && marks.find((mark) => mark.cfi === location.cfi);
-  const active = (location && marks.find((mark) => mark.id === location.inside)) || exact;
+  const active = currentMark(location?.inside) ?? exact;
   const rowAt = (section: number, block: number) => currentRow(contents, { sectionIndex: section, block, anchorsBySection: anchors })?.row;
   const pdfPage = location?.cfi.match(/^pdf-selection:1:(\d+)\./)?.[1];
   const first = location && pdfPage === undefined ? rowAt(location.section, location.block) : undefined;
   const crossesChapter = !!location && pdfPage === undefined && first !== rowAt(location.section, location.endBlock);
   const chapter = first === undefined ? `Section ${(location?.section ?? 0) + 1}` : contents.rows[first].label;
   const chapterKey = first === undefined ? `section-${location?.section}` : `chapter-${first}`;
-  const edit = lookup.selection?.highlight;
-  const edited = edit && marks.find((mark) => mark.id === edit.id);
   const selecting = lookup.selection?.selecting;
   const { highlightOnly, editHighlight } = lookup;
   const hasSelection = !!lookup.selection;
@@ -252,11 +268,17 @@ export function SavedHighlights({ document, pdf, lookup, bridge, contents, ancho
       } else finish({ passage, members: [] });
     } catch (error) { Alert.alert('Could not change highlights', String(error)); }
   }, [document, measure, chapter, chapterKey, editHighlight, publishJoin]);
+  const adjusted = lookup.selection?.adjusted;
   useEffect(() => {
     if (!edited || edit?.expandingTo || selecting || !location || crossesChapter || edited.cfi === location.cfi) return;
+    if (adjusted === false) {
+      // Opening a mark is never a resize. Only the palette needs handles.
+      if (!directNote) editHighlight(edited.id, edited.cfi);
+      return;
+    }
     writeSelection(location, edited);
     return () => pendingWrite.current?.();
-  }, [edited, edit?.expandingTo, selecting, location, crossesChapter, writeSelection]);
+  }, [edited, edit?.expandingTo, selecting, location, crossesChapter, adjusted, directNote, editHighlight, writeSelection]);
   const publishEdit = (updated: SavedHighlight) =>
     setMarks(current => current.map(row => row.id === updated.id ? updated : row));
   const change = <T,>(write: () => T, update: (result: T) => void) => {
@@ -280,7 +302,7 @@ export function SavedHighlights({ document, pdf, lookup, bridge, contents, ancho
       lookup.editHighlight(null);
     }
   };
-  const settling = !!(edited && edited.cfi !== location?.cfi);
+  const settling = !!(edited && !directNote && edited.cfi !== location?.cfi);
   const chooseInlineColour = (colour: HighlightColour) => {
     if (!location || crossesChapter || selecting || settling || edit?.expandingTo) return;
     if (!edited) {
@@ -314,7 +336,7 @@ export function SavedHighlights({ document, pdf, lookup, bridge, contents, ancho
     {/* The callbacks read pendingWrite only when a press invokes them. */}
     {/* eslint-disable-next-line react-hooks/refs */}
     {renderLookup({
-      onHighlight: openHighlight,
+      onHighlight: openHighlight, writingTarget,
       noteTarget: location && !crossesChapter && !selecting && !settling && !edit?.expandingTo ? edited : undefined,
       onSaveNote: (id, text, createdAt) => change(() => saveHighlightNote(document, id, text, createdAt), publishEdit),
       highlightContent: <ScrollView contentContainerStyle={styles.highlightTab}>

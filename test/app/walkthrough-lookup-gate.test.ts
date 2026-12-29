@@ -592,6 +592,41 @@ it.each(['missing key', 'long selection'] as const)(
     expect(handle.result?.text).toBe('hello');
   });
 
+it.each(['dragging', 'released', 'service'])('keeps an old Retry off a new Microsoft translation during %s (#986)', async stage => {
+  const network = vi.fn<typeof fetch>(async () => Response.json([{ translations: [{ text: 'complete' }] }]))
+    .mockResolvedValueOnce(new Response('', { status: 503 }));
+  globalThis.fetch = network;
+  await mount();
+  const { readTranslationKey } = await import('../../src/keys/store');
+  const read = vi.mocked(readTranslationKey).mockResolvedValue({ outcome: 'found', secret: 'synthetic' });
+  onTestFinished(() => { read.mockReset(); });
+  const passage = (text: string, selecting: boolean) =>
+    select({ type: 'openreader:selection', text, multipleWords: true, selecting });
+  if (stage === 'service') await act(async () => passage('give up hope', false));
+  else {
+    settings = { ...settings, service: 'microsoft' };
+    await act(async () => { tree!.update(createElement(Probe, { width: 900 })); });
+    await selected('give');
+  }
+  expect(handle.error).toContain('503');
+  const retry = handle.retry;
+  if (stage === 'service') {
+    handle.cancelRequest();
+    settings = { ...settings, service: 'microsoft' };
+    await act(async () => { tree!.update(createElement(Probe, { width: 900 })); });
+  }
+  if (stage === 'dragging') {
+    await act(async () => { passage('give up', true); retry(); });
+    expect.soft(network).toHaveBeenCalledOnce();
+    expect.soft(handle.selection?.selecting).toBe(true);
+  }
+  if (stage !== 'service') await act(async () => passage('give up hope', false));
+  if (stage !== 'dragging') await act(async () => retry());
+  expect(network.mock.calls.slice(1).map(([, init]) => JSON.parse(String(init?.body))))
+    .toEqual([[{ Text: 'give up hope' }]]);
+  expect(handle.result?.text).toBe('complete');
+});
+
 it.each(['extend', 'close', 'Dictionary'] as const)(
   'waits for the actual release after a mode change during selection, then %s (#832)', async action => {
     const network = vi.fn<typeof fetch>(async (_url, init) => init?.method === 'POST'

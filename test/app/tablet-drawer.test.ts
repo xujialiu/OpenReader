@@ -280,7 +280,7 @@ async function mountHighlights(document: string, listOpen = false) {
   const press = (label: string) => act(async () => {
     view().root.findByProps({ accessibilityLabel: label }).props.onPress();
   });
-  return { bridge, publish, openList, closeList, selectMark, selectNew, press };
+  return { bridge, publish, openList, closeList, selectMark, selectNew, press, deliver: (event: SelectionMessage) => select(event) };
 }
 
 it('returns to the same Highlight after an interrupted Edit note (#553)', async () => {
@@ -369,6 +369,68 @@ it.each([true, false])('edits the complete joined Note despite a failed list ref
   await press('Done');
   expect(readHighlights(document).map(row => row.note)).toEqual(['Outer\n\nKeep!']);
   expect(publish.mock.lastCall![0].map(mark => mark.id)).toEqual([outer]);
+});
+
+it.each([
+  ['before', 'Edit note', true], ['after', 'Edit note', true],
+  ['before', 'Edit note', false], ['after', 'Add note', false],
+] as const)('keeps both contributions when a chapter joins just %s %s (survives=%s, #980)', async (order, action, survives) => {
+  const document = 'join-opening-' + order + action + survives;
+  const whole = { section: 0, cfi: 'whole', text: 'white cloud', block: 1, offset: 0, endBlock: 1 };
+  const inner = saveHighlight(document, { ...whole, cfi: 'part', text: 'cloud', offset: 6 }, 'One', 'one');
+  const outer = saveHighlight(document, whole, 'One', 'one');
+  if (action === 'Edit note') saveHighlightNote(document, inner, 'Keep', 100);
+  saveHighlightNote(document, outer, 'Outer', 200);
+  const expected = action === 'Edit note' ? 'Outer\n\nKeep' : 'Outer';
+  const { publish, selectMark, press } = await mountHighlights(document);
+  await selectMark(survives ? outer : inner);
+  const [members, receive] = publish.mock.lastCall!;
+  const join = () => receive!([{ passage: whole, members: [...members] }]);
+  const edit = view().root.findByProps({ accessibilityLabel: action }).props.onPress;
+  await act(async () => {
+    if (order === 'before') join();
+    edit();
+    if (order === 'after') join();
+  });
+  expect(readHighlights(document).map(row => row.note)).toEqual([expected]);
+  const field = view().root.findByProps({ accessibilityLabel: 'Note text' });
+  expect(field.props.defaultValue).toBe(expected);
+  await act(async () => field.props.onChangeText(field.props.defaultValue + '!'));
+  await press('Done');
+  expect(readHighlights(document)).toMatchObject([{ id: outer, note: expected + '!' }]);
+  expect(view().root.findAll(node => String(node.type) === 'BottomSheet' && node.props.isPresented))
+    .toHaveLength(action === 'Add note' ? 0 : 1);
+});
+
+it.each([
+  ['note', true], ['note', false], ['highlight', true], ['highlight', false],
+] as const)('keeps the joined range when a stale %s tap arrives (survives=%s, #995)', async (tappedMark, survives) => {
+  const document = 'join-tap-' + tappedMark + survives;
+  const whole = { section: 0, cfi: 'whole', text: 'white cloud soil', block: 1, offset: 0, endBlock: 1 };
+  const left = saveHighlight(document, { ...whole, cfi: 'left', text: 'white cloud' }, 'One', 'one');
+  const right = saveHighlight(document, { ...whole, cfi: 'right', text: 'cloud soil', offset: 6 }, 'One', 'one');
+  if (tappedMark === 'note') {
+    saveHighlightNote(document, left, 'First', 100);
+    saveHighlightNote(document, right, 'Second', 200);
+  }
+  const { bridge, publish, deliver } = await mountHighlights(document);
+  const painted = readHighlights(document)[survives ? 1 : 0];
+  const [members, receive] = publish.mock.lastCall!;
+  await act(async () => receive!([{ passage: whole, members: [...members] }]));
+  const joined = readHighlights(document);
+  expect(joined).toMatchObject([{ id: right, cfi: whole.cfi }]);
+  await act(async () => deliver({ type: SELECTION_MESSAGE, session: 1, text: painted.text, multipleWords: true,
+    selecting: false, tappedMark, location: { ...painted, inside: painted.id, top: 0, bottom: 20 } }));
+  expect(readHighlights(document)).toEqual(joined);
+  if (tappedMark === 'note') {
+    expect(view().root.findByProps({ accessibilityLabel: 'Note text' }).props.defaultValue).toBe('First\n\nSecond');
+  } else {
+    expect(bridge.expandSelection).toHaveBeenCalledWith(painted.cfi, whole.cfi);
+    await act(async () => deliver({ type: SELECTION_MESSAGE, session: 1, text: whole.text, multipleWords: true,
+      selecting: false, location: { ...whole, inside: right, top: 0, bottom: 20 } }));
+    expect(view().root.findByProps({ accessibilityLabel: 'Add note' }).props.disabled).toBe(false);
+    expect(readHighlights(document)).toEqual(joined);
+  }
 });
 
 it.each(['Highlights', 'save'])('recovers a failed first read on the next %s (#822)', async action => {

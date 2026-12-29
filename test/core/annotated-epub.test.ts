@@ -187,12 +187,14 @@ it.each([
   ['<svg xmlns="http://www.w3.org/2000/svg"><text>B</text></svg>', 'B'],
   ['<svg xmlns="http://www.w3.org/2000/svg"><style>.r{fill:red}</style><rect class="r" width="5" height="5"/></svg>', '.r{fill:red}'],
   ['<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>B</mi></math>', 'B'],
-])('keeps the graphic intact when sharing a passage across %s (#592)', async (graphic, content) => {
-  const body = '<p>A</p>' + graphic + '<p>C</p>';
+  ['<script xmlns="' + xhtml + '" type="application/json">{"name":"B"}</script>', '{"name":"B"}'],
+  ['<style xmlns="' + xhtml + '">.a{color:red}</style>', '.a{color:red}'],
+])('keeps intervening markup intact when sharing a passage across %s (#592, #999)', async (markup, content) => {
+  const body = '<p>A</p>' + markup + '<p>C</p>';
   const selection = { cfi: 'epubcfi(/6/2[c]!/4,/2/1:0,/6/1:1)', text: 'A\nC', rangeText: 'A' + content + 'C', note: writing };
   const doc = await sharedChapter(body, selection);
   expect(Array.from(doc.getElementsByTagName('span'), span => span.textContent)).toEqual(['A', 'C']);
-  expect(doc.getElementsByTagName('p')[0].nextSibling?.toString()).toBe(graphic);
+  expect(doc.getElementsByTagName('p')[0].nextSibling?.toString()).toBe(markup);
   const ref = doc.getElementById('openreader-ref-1')!;
   expect(ref.previousSibling?.textContent).toBe('C');
   expect(doc.getElementById(ref.getAttribute('href')!.slice(1))!.getElementsByTagName('p')[0].textContent).toBe(writing);
@@ -292,3 +294,25 @@ it('keeps a marked space between inline words in an ordinary list item (#598)', 
   });
   expect(Array.from(doc.getElementsByTagName('span'), span => span.textContent)).toEqual(['A', ' ', 'B']);
 });
+
+it.each(['images/', '../notes.xhtml', 'parts/..', '../', 'other.xhtml', '#here'])(
+  'keeps a shared Note and its return link in the marked chapter under local base %s (#983)', async base => {
+    const files = unzipSync(book('3.0', chapter.replace('</head>', '<base target="_self"/><base href="' + base + '"/></head>')));
+    const member = 'OPS/本 #1.xhtml';
+    files[member] = files['OPS/c.xhtml'];
+    delete files['OPS/c.xhtml'];
+    files['OPS/content.opf'] = strToU8(strFromU8(files['OPS/content.opf']).replace('c.xhtml', '本%20%231.xhtml'));
+    const chunks: Uint8Array[] = [];
+    await writeAnnotatedEpub(archive(zipSync(files)), [{ ...mark, note: writing }], chunk => chunks.push(chunk));
+    const xml = strFromU8(unzipSync(Buffer.concat(chunks))[member]);
+    const doc = new DOMParser().parseFromString(xml, 'application/xhtml+xml');
+    expect(doc.getElementsByTagName('base')[1].getAttribute('href')).toBe(base);
+    expect(doc.getElementsByTagName('b')[0].parentElement!.getAttribute('href')).toBe('#next');
+    const chapterURL = new URL('OPS/本%20%231.xhtml', 'https://reader.test/book/');
+    const effective = new URL(base, chapterURL);
+    const ref = doc.getElementById('openreader-ref-1')!;
+    const note = doc.getElementById('openreader-note-1')!;
+    const back = note.getElementsByTagName('a')[0];
+    expect(new URL(ref.getAttribute('href')!, effective).href).toBe(chapterURL.href + '#openreader-note-1');
+    expect(new URL(back.getAttribute('href')!, effective).href).toBe(chapterURL.href + '#openreader-ref-1');
+  });

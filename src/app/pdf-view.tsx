@@ -7,6 +7,7 @@ import { DEBUG_MODE } from '../debug/mode';
 import type { PdfLayout, PdfSource } from '../core/document/pdf';
 import type { PdfEvent, PdfInsets, PdfReader, PdfViewHandle } from '../renderer/pdf-reader';
 import { loadPdf, openPdfPageWriter, readPdfPage } from './pdf';
+import { nativePdf } from './pdf-native';
 
 type NativePdfEvent = PdfEvent & { tappedAtMs?: number };
 
@@ -86,7 +87,10 @@ export default function PdfView({ id, uri, hasPosition, reader, receive, opened,
   }
 
   const bind = useCallback((handle: PdfViewHandle | null) => {
-    view.current = handle;
+    view.current = handle && {
+      command: json => handle.command(json),
+      multipleLookupWords: text => nativePdf().multipleLookupWords?.(text),
+    };
     if (!handle) reader.detach();
   }, [reader]);
 

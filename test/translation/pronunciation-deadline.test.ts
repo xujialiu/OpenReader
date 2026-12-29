@@ -180,3 +180,32 @@ it('restarting releases a pending decode without a failure or an early resume', 
   expect(audio.context.close).toHaveBeenCalledTimes(2);
   expect(vi.getTimerCount()).toBe(0);
 });
+
+it.each(['ended', 'failed', 'cancelled'] as const)(
+  'releases an unfinished native close after Pronunciation %s (#991)', async outcome => {
+    const close = Promise.withResolvers<void>();
+    audio.context.close.mockReturnValueOnce(close.promise);
+    if (outcome === 'failed') {
+      audio.context.decodeAudioData.mockImplementationOnce(() =>
+        new Promise((_, reject) => setTimeout(() => reject(new Error('No frames')), 14900)));
+    }
+    const t = reader();
+    const playing = t.controller.play(url);
+    await vi.advanceTimersByTimeAsync(14900);
+    if (outcome !== 'failed') audio.source.onEnded?.();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(audio.context.close).toHaveBeenCalledOnce();
+    expect(t.resume).not.toHaveBeenCalled();
+    if (outcome === 'cancelled') t.controller.stop(false);
+    await vi.advanceTimersByTimeAsync(outcome === 'cancelled' ? 0 : 99);
+    expect(t.changed).toHaveBeenLastCalledWith(false);
+    expect(t.failed).toHaveBeenCalledTimes(outcome === 'failed' ? 1 : 0);
+    expect(t.resume).toHaveBeenCalledTimes(outcome === 'cancelled' ? 0 : 1);
+    expect(audio.listeners.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+    close.reject(new Error('Late close failure'));
+    await playing;
+    expect(audio.context.close).toHaveBeenCalledOnce();
+    expect(t.failed).toHaveBeenCalledTimes(outcome === 'failed' ? 1 : 0);
+    expect(t.resume).toHaveBeenCalledTimes(outcome === 'cancelled' ? 0 : 1);
+  });

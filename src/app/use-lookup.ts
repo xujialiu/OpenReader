@@ -26,7 +26,7 @@ export function useLookup(settings: LookupSettings, reading: {
   const [selection, setSelection] = useState<LookupSelection | null>(null);
   const [writingNote, setWritingNote] = useState<SavedHighlight | null>(null);
   const [result, setResult] = useState<LookupResult | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [requestError, setRequestError] = useState<{ message: string; signal: AbortSignal } | null>(null);
   const [audioError, setAudioError] = useState<string | null>(null);
   const [pronouncing, setPronouncing] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -73,7 +73,7 @@ export function useLookup(settings: LookupSettings, reading: {
     opened.current = false;
     editingSession.current = undefined;
     setWritingNote(null);
-    setSelection(null); setResult(null); setError(null); setAudioError(null);
+    setSelection(null); setResult(null); setRequestError(null); setAudioError(null);
     latest.current.reading.bridge.closeLookup(resumeAudio && latest.current.reading.status.playing);
     // Clear the page selection before the first resumed cue asks to reveal it.
     if (resumeAudio) resume?.();
@@ -140,7 +140,7 @@ export function useLookup(settings: LookupSettings, reading: {
   useEffect(() => {
     // Clear the previous network response as the subscribed selection changes.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setResult(null); setError(null); setAudioError(null);
+    setResult(null); setRequestError(null); setAudioError(null);
     pronunciation.stop();
     if (!focused || !settings.enabled || !selection || selection.selecting || selection.highlight) { setLoading(false); return; }
     const abort = new AbortController();
@@ -177,7 +177,9 @@ export function useLookup(settings: LookupSettings, reading: {
       if (!abort.signal.aborted) setResult(answer);
     })().catch((failure: unknown) => {
       debugLog('lookup', `${asked} failed after ${Date.now() - started} ms: ${failure instanceof Error ? failure.message : String(failure)}`);
-      if (!abort.signal.aborted) setError(failure instanceof Error ? failure.message : 'The request failed. Try again.');
+      if (!abort.signal.aborted) setRequestError({
+        message: failure instanceof Error ? failure.message : 'The request failed. Try again.', signal: abort.signal,
+      });
     }).finally(() => { if (!abort.signal.aborted) setLoading(false); });
     return () => { pending.current = null; abort.abort(); };
   }, [focused, settings.enabled, selection, requestSettings, pronunciation, close]);
@@ -202,9 +204,14 @@ export function useLookup(settings: LookupSettings, reading: {
     setSelection((was) => was ? { ...was, highlight: { id, expandingTo } } : null);
     if (from && expandingTo) reading.bridge.expandSelection(from, expandingTo);
   }, [from, session, reading.bridge, cancelRequest]);
-  const retry = () => setSelection((was) => was ? { ...was, selecting: false, attempt: was.attempt + 1 } : null);
+  const retry = () => {
+    // A queued press belongs to the failed request, even across a Service
+    // change on the same selection. Only the page can release a drag.
+    if (!requestError || requestError.signal.aborted) return;
+    setSelection(was => was && was === selection && !was.selecting ? { ...was, attempt: was.attempt + 1 } : was);
+  };
   const pronounce = (url: string) => { setAudioError(null); void pronunciation.play(url); };
-  return { selection, writingNote, setWritingNote, highlightOnly: !settings.enabled, result, error, audioError, loading,
+  return { selection, writingNote, setWritingNote, highlightOnly: !settings.enabled, result, error: requestError?.message ?? null, audioError, loading,
     pronouncing, close, mode, editHighlight, retry, pronounce, cancelAudio, cancelRequest };
 }
 export type LookupHandle = ReturnType<typeof useLookup>;
