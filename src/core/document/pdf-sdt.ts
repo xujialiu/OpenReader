@@ -2,6 +2,7 @@ import { continuesSentence, endsMidSentence } from '../segmenter/rejoin';
 import type { PdfLayout, PdfRange, PdfRun, PdfSource } from './pdf';
 import { expandPdfGlyphs } from './pdf-glyphs';
 import { documentSpellings, hyphenBreak } from './pdf-hyphens';
+import { numberedHeadingKey } from './pdf-layout-order';
 import { citationNodes, physicalParts, plain, type PhysicalPart } from './pdf-sdt-flow';
 import { displayRect, mappedText, type Box, type PdfStructuredText, type SdtNode, type TextPiece } from './pdf-sdt-geometry';
 import { pageAlignment, spokenFragment } from './pdf-sdt-ranges';
@@ -295,7 +296,12 @@ function anchorLayout(layout: PdfLayout, structure: PdfStructuredText, parts: Ph
     group.push(i);
     groups.set(id, group);
     const refs = catalog.get(name)?.filter(f => f.page === page);
-    return refs?.length ? refs : headings.get(name)?.filter(f => f.page === page) ?? [];
+    if (refs?.length) return refs;
+    const exact = headings.get(name)?.filter(f => f.page === page);
+    if (exact?.length) return exact;
+    const numbered = numberedHeadingKey(name);
+    return numbered ? byPage[page]?.filter(f => f.part.node.type === 'heading' &&
+      numberedHeadingKey(key(f.text)) === numbered) ?? [] : [];
   });
 
   // Page-only bookmarks can be aliases. Assign successive occurrences only

@@ -114,8 +114,17 @@ export function pageLines(page: PdfPage, index: number, titles?: Set<string>): L
 
 // Compare the printed words with the outline only. The trademark and
 // original punctuation stay in Reading and in selectable source ranges.
-export function numberedTitleText(text: string) {
+function numberedTitleText(text: string) {
   return text.replace(/[\s™]+/gu, '').replace(/&#x201[0-3];|[‐‑‒–]/gu, '-');
+}
+
+// Retain every component of the number. A final stop or vertical bar
+// before the title can appear in only one of the two text sources.
+export function numberedHeadingKey(text: string) {
+  const parts = /^(\d+(?:\.\d+)*)\.?(?:\s*\|\s*|\s+)(.+)$/u.exec(text);
+  if (!parts || !/\p{L}/u.test(parts[2])) return;
+  const words = numberedTitleText(parts[2]);
+  return parts[1] + ' ' + words;
 }
 
 // A narrow stack of numbered headings can look like a separate column.
