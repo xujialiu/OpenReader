@@ -186,6 +186,23 @@ describe('A full PDF heading and an inline prefix on one page', () => {
 });
 
 describe('Outline spellings and one-unit PDF ligatures', () => {
+  it('matches a complete SDT heading with a verified private glyph in its own font (#1040)', () => {
+    const raw = 'The \ue01fat';
+    const page = pageOf(['Opening prose.', raw, 'Later prose.', raw, 'Closing words.']);
+    const [first, second] = [page.lines[1].start, page.lines[3].start];
+    page.expansions = [{ at: first + 4, text: 'fi' }, { at: second + 4, text: 'fl' }];
+    const titles = ['The fiat', 'The flat'];
+    const layout = sdtTargets(page, titles, [1, 3]);
+    expect(destinations(layout)).toEqual([first, second]);
+    expect(pdfPlan(layout, pdfRanges).chapters.map(row => row.texts)).toEqual([
+      ['Opening prose.'], ['The fiat', 'Later prose.'], ['The flat', 'Closing words.'],
+    ]);
+    expect(destinations(sdtTargets(page, [raw], [1, 3]))).toEqual([first]);
+    expect(destinations(sdtTargets(page, ['The fiats'], [1, 3]))).toEqual([0]);
+    expect(destinations(sdtTargets(page, [titles[0]], [1, 3], [], [{ title: titles[0], ref: [3] }]))).toEqual([second]);
+    expect(destinations(sdtTargets({ ...page, expansions: [] }, titles, [1, 3]))).toEqual([0, 0]);
+  });
+
   it.each([
     ['Fieldwork in the ﬁeld', 'Fieldwork in the field'],
     ['1. The oﬃce', '1 The office'],

@@ -302,7 +302,16 @@ function anchorLayout(layout: PdfLayout, structure: PdfStructuredText, parts: Ph
     const name = key(title), known = named.get(name) ?? [];
     named.set(name, known.concat(fs));
   };
-  for (const part of parts) if (part.node.type === 'heading') add(headings, plain(part.node), fragments.get(part)!);
+  for (const part of parts) if (part.node.type === 'heading') {
+    const title = plain(part.node), fs = fragments.get(part)!;
+    add(headings, title, fs);
+    // The same private code can have different expansions even on one
+    // page. Only the aligned fragments know this heading's spelling.
+    if (/[\ue000-\uf8ff]/u.test(title)) {
+      const printed = fs.map(f => f.text).join('');
+      if (key(printed) !== key(title)) add(headings, printed, fs);
+    }
+  }
   function outline(entries: NonNullable<PdfStructuredText['catalog']['outline']>) {
     for (const entry of entries) {
       const fs = entry.ref && byRef.get(entry.ref.join('.'));
