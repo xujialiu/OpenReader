@@ -78,7 +78,7 @@ import {
 import { importIdsOf } from '../core/document/identity';
 import { migrationSentence, planIdMigration } from './document-ids';
 import { assertLibraryWritable } from './library-protection';
-import { readLocalRecord } from './local-record';
+import { listedInParent, readLocalRecord } from './local-record';
 import { restorePdfPercentages } from './pdf-progress-cache';
 
 /** The Library itself. One file, rewritten whole (ADR 0019). */
@@ -157,7 +157,7 @@ export { removePdfCover } from './pdf-cover';
 
 export function removeDocumentFile(id: DocumentId, format: StoredFormat): void {
   const file = documentFile(id, format);
-  if (file.exists) file.delete();
+  if (file.exists || listedInParent(file)) file.delete();
 }
 
 export interface KeepOptions {
@@ -240,9 +240,14 @@ export function keepDocument(id: DocumentId, format: StoredFormat, source: File 
   // A new entry can reattach previously unlisted bytes. Keep those bytes until
   // the Folder and Library both accept the entry (#309). A duplicate already
   // has an entry and takes the usual atomic replacement path.
-  const previous = register && destination.exists ? new File(staging, `previous.${format}`) : null;
+  let previous: File | null = null;
   try {
-    if (previous) destination.copySync(previous);
+    // A negative existence check can still hide a file (#1042). Refuse
+    // before replacing it if listing or backing it up fails.
+    if (register && (destination.exists || listedInParent(destination))) {
+      previous = new File(staging, `previous.${format}`);
+      destination.copySync(previous);
+    }
     // Even a move keeps its source until the new file has been committed.
     if (source instanceof Uint8Array) pending.writeSync(source);
     else if (source !== pending) source.copySync(pending);
@@ -457,7 +462,10 @@ export function migrateDocumentIds(loaded: LoadedLibrary): IdMigration {
     for (const rename of plan.renames) {
       if (!rename.superseded) {
         const target = documentFile(rename.to, rename.format);
-        if (!target.exists) newFiles.push(target);
+        if (!target.exists) {
+          if (listedInParent(target)) throw new Error('The destination book file is inaccessible.');
+          newFiles.push(target);
+        }
         keepDocument(rename.to, rename.format, documentFile(rename.from, rename.format), { move: false });
       }
     }
@@ -465,7 +473,7 @@ export function migrateDocumentIds(loaded: LoadedLibrary): IdMigration {
   } catch (problem) {
     let note = `The book files could not be updated: ${describe(problem)}. OpenReader will try again at the next launch.`;
     for (const file of newFiles) {
-      try { if (file.exists) file.delete(); }
+      try { if (file.exists || listedInParent(file)) file.delete(); }
       catch (cleanup) { note += ` A temporary copy could not be removed: ${describe(cleanup)}.`; }
     }
     return { entries: loaded.entries, note };

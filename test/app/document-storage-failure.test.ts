@@ -645,16 +645,23 @@ describe('files after import cancellation or refusal (#265, #309)', () => {
     expectNoStaging();
   });
 
-  it('restores a pre-existing unlisted file when registration fails', async () => {
+  it.each(['visible', 'hidden', 'listing refused'])('preserves a prior unlisted file on refused registration, %s (#1042)', async fault => {
     identifyNew('Another book');
     const target = documentFile(newId, 'epub');
     disk.files.set(target.uri, 'PREVIOUS CONTENTS');
     const app = await mount();
     disk.failLibrary = true;
-    await act(async () => {
-      await expect(app.library.add(new File(source), { move: false })).rejects.toThrow('Library write refused');
-    });
+    if (fault !== 'visible') disk.inaccessible = target.uri;
+    const listing = vi.spyOn(File.prototype, 'parentDirectory', 'get');
+    if (fault === 'listing refused') listing.mockImplementationOnce(() => { throw new Error('Listing refused'); });
+    try {
+      await act(async () => {
+        await expect(app.library.add(new File(source), { move: false })).rejects.toThrow(
+          fault === 'listing refused' ? 'Listing refused' : 'Library write refused');
+      });
+    } finally { listing.mockRestore(); }
     expect(disk.files.get(target.uri)).toBe('PREVIOUS CONTENTS');
+    expect(disk.files.get(source)).toBe('NEW EPUB');
     expectNoStaging();
   });
 
@@ -851,6 +858,24 @@ it.each(['missing', 'different', 'different with write refusal'])('protects both
   expect(disk.files.get(target.uri)).toBe(packed('First'));
 });
 
+it.each(['existing', 'new'])('protects a hidden %s migration destination on catalogue refusal (#1042)', async mode => {
+  disk.files.delete('file:///documents/library-id-rule');
+  const legacy = documentFile(entry.id, 'epub');
+  legacy.writeSync(zip([{ name: 'one.xhtml', data: utf8('Earlier edition') }]));
+  const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
+  const { identity } = await identifyFile(legacy);
+  const target = documentFile(identity.id, 'epub');
+  if (mode === 'existing') target.writeSync('Earlier unlisted copy');
+  disk.inaccessible = target.uri;
+  disk.failLibrary = true;
+  const before = new Map(disk.files);
+  const app = await mount();
+  expect(app.library.current(entry.id)).toEqual(entry);
+  expect(app.library.note).toContain('could not be updated');
+  expect(disk.files).toEqual(before);
+  expectNoStaging();
+});
+
 it.each(['second EPUB', 'catalogue'])('a refused %s keeps every original readable across an import and a retry (#446)', async (fault) => {
   const other = { ...entry, id: asDocumentId('sha256:' + 'd'.repeat(64))!, title: 'Second old book' };
   const originals = [entry, other];
@@ -928,7 +953,7 @@ it.each(['txt', 'md', 'mobi', 'azw', 'azw3'] as const)('keeps the exact %s sourc
   expect(book.exists).toBe(true);
 });
 
-it.each(['highlights', 'source', 'both', 'catalogue'])('continues independent cleanup after a %s failure (#787)', async fault => {
+it.each(['highlights', 'source', 'hidden source', 'both', 'catalogue'])('continues independent cleanup after a %s failure (#787)', async fault => {
   const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
   disk.identify.mockImplementation(identifyFile);
   const input = new File('file:///fixture.txt');
@@ -942,7 +967,8 @@ it.each(['highlights', 'source', 'both', 'catalogue'])('continues independent cl
   const held = documentFile(identity.id, 'txt');
   const generated = documentFile(identity.id, 'epub');
   const highlights = fault === 'highlights' || fault === 'both';
-  const sourceFailure = fault === 'source' || fault === 'both';
+  const sourceFailure = fault === 'source' || fault === 'hidden source' || fault === 'both';
+  if (fault === 'hidden source') disk.inaccessible = held.uri;
   disk.failLibrary = fault === 'catalogue';
   if (sourceFailure) disk.refusedCleanup = held.uri;
   const spy = highlights ? vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementationOnce(() => {
@@ -954,6 +980,7 @@ it.each(['highlights', 'source', 'both', 'catalogue'])('continues independent cl
     await act(async () => { expect(() => app.library.remove(identity.id)).toThrow(message); });
   } finally {
     spy?.mockRestore();
+    disk.inaccessible = '';
     disk.refusedCleanup = '';
     disk.failLibrary = false;
   }
@@ -1260,6 +1287,38 @@ describe('Markdown ZIP import (#903)', () => {
     expect(app.library.entries.filter(row => row.title === 'A')).toHaveLength(1);
     await act(async () => app.library.remove(a.id));
     expect(documentFile(a.id, 'md-links.json').exists).toBe(false);
+    expectNoStaging();
+  });
+
+  it.each(['allowed', 'refused'])('does not inherit hidden links when cleanup is %s (#1042)', async fault => {
+    const { readMarkdownLinks } = await import('../../src/app/markdown-links');
+    const app = await mount();
+    pack(members);
+    await act(async () => select(app.library, ['A.md', 'notes/B.markdown']));
+    const a = app.library.entries.find(row => row.title === 'A')!;
+    const links = documentFile(a.id, 'md-links.json');
+    expect(readMarkdownLinks(a.id).size).toBe(1);
+    disk.inaccessible = links.uri;
+    if (fault === 'refused') disk.refusedCleanup = links.uri;
+    await act(async () => {
+      if (fault === 'refused') expect(() => app.library.remove(a.id)).toThrow('Cleanup refused');
+      else app.library.remove(a.id);
+    });
+    expect(app.library.current(a.id)).toBeNull();
+    expect(documentFile(a.id, 'md').exists).toBe(false);
+    expect(documentFile(a.id, 'epub').exists).toBe(false);
+    pack({ 'A.md': linked });
+    if (fault === 'refused') {
+      await act(async () => {
+        await expect(importDocument(app.library, archive, { move: false }, vi.fn())).rejects.toThrow('Cleanup refused');
+      });
+      expect(app.library.current(a.id)).toBeNull();
+      disk.refusedCleanup = '';
+    }
+    await act(async () => importDocument(app.library, archive, { move: false }, vi.fn()));
+    disk.inaccessible = '';
+    expect(app.library.current(a.id)).not.toBeNull();
+    expect(readMarkdownLinks(a.id).size).toBe(0);
     expectNoStaging();
   });
 
