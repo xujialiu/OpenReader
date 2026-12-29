@@ -74,6 +74,9 @@ vi.mock('../../src/offline/runtime', () => ({
   chapterProgress: () => new Map(), releaseProgress() {}, requestProgress() {},
   offlineProvider: () => ({ capabilities: { wordTimestamps: false } }),
 }));
+// Vitest uses the raw import specifier while the ZIP importer is on a
+// separate branch, and the resolved module after integration.
+vi.mock('./markdown-links', () => ({ readMarkdownLinks: host.links }));
 vi.mock('../../src/app/markdown-links', () => ({ readMarkdownLinks: host.links }));
 vi.mock('../../src/app/document', () => ({
   openDocument: async (entry: LibraryEntry) => ({ identity: entry, title: entry.title, packageUri: 'file:///fixture/content.opf' }),
