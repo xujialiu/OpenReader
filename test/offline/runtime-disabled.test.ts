@@ -312,6 +312,65 @@ it.each(['Resume all', 'ring'])('retires a %s waiting for permission across disa
   }
 });
 
+it.each(['payment', 'credentials', 'storage', 'shared Reading'])(
+  'checks a pending Download key read after a task-wide stop, %s (#1109)', async reason => {
+    runtime.configureDownloads({ ...settings, sentencesAtOnce: { ...settings.sentencesAtOnce, compatible: 2 } });
+    const key = Promise.withResolvers<void>();
+    const first = Promise.withResolvers<Response>();
+    const sent = () => transport.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).input);
+    host.key.mockResolvedValueOnce({ outcome: 'found', secret: 'fixture' }) // Download selected
+      .mockResolvedValueOnce({ outcome: 'found', secret: 'fixture' }) // a.
+      .mockImplementationOnce(async () => {
+        await key.promise;
+        return { outcome: 'found', secret: 'fixture' };
+      });
+    transport.mockReturnValueOnce(first.promise);
+    if (reason === 'storage') save.mockRejectedValueOnce(new Error('Storage unavailable'));
+    await runtime.startDownload('book', voice, ['a', 'b']);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(host.key).toHaveBeenCalledTimes(3);
+    expect(sent()).toEqual(['a.']);
+    first.resolve(reason === 'storage' ? pcm() : new Response(null, { status: reason === 'credentials' ? 401 : 402 }));
+    await vi.advanceTimersByTimeAsync(10);
+    const reading = reason === 'shared Reading' ? read('b.') : null;
+    await vi.advanceTimersByTimeAsync(10);
+    key.resolve();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(task()).toMatchObject({ state: 'blocked', failed: [] });
+    if (reading) {
+      await expect(reading).resolves.toMatchObject({ audio: 'pcm' });
+      expect(sent()).toEqual(['a.', 'b.']);
+      expect(save.mock.calls.map(([, , text]) => text)).toEqual(['b.']);
+      return;
+    }
+    expect(sent()).toEqual(['a.']);
+    runtime.toggleTask(task());
+    await vi.advanceTimersByTimeAsync(10);
+    expect(task().state).toBe('done');
+    expect(sent()).toEqual(reason === 'storage' ? ['a.', 'b.'] : ['a.', 'a.', 'b.']);
+  });
+
+it.each(['retry', 'reply', 'shared retry'])('keeps only authorized work after a sibling payment refusal, %s (#1109)', async phase => {
+  runtime.configureDownloads({ ...settings, sentencesAtOnce: { ...settings.sentencesAtOnce, compatible: 2 } });
+  const first = Promise.withResolvers<Response>();
+  const second = Promise.withResolvers<Response>();
+  transport.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+  await runtime.startDownload('book', voice, ['a', 'b']);
+  await vi.advanceTimersByTimeAsync(10);
+  expect(transport).toHaveBeenCalledTimes(2);
+  if (phase !== 'reply') second.resolve(new Response(null, { status: 503 }));
+  const reading = phase === 'shared retry' ? read('b.') : null;
+  await vi.advanceTimersByTimeAsync(10);
+  first.resolve(new Response(null, { status: 402 }));
+  await vi.advanceTimersByTimeAsync(10);
+  if (phase === 'reply') second.resolve(pcm());
+  await vi.advanceTimersByTimeAsync(1000);
+  if (reading) await expect(reading).resolves.toMatchObject({ audio: 'pcm' });
+  expect(task()).toMatchObject({ state: 'blocked', failed: [] });
+  expect(transport).toHaveBeenCalledTimes(reading ? 3 : 2);
+  expect(save.mock.calls.map(([, , text]) => text)).toEqual(phase === 'retry' ? [] : ['b.']);
+});
+
 it.each(['off', 'new Address', 'new Model', 'other Provider'])('checks a pending key read after %s (#799)', async change => {
   const key = Promise.withResolvers<void>();
   host.key.mockImplementationOnce(async () => {

@@ -18,7 +18,7 @@ export interface SchedulerDeps {
   connected(): boolean;
   allowed(): boolean;
   exists(task: DownloadTask, text: string): boolean | Promise<boolean>;
-  fetch(task: DownloadTask, text: string, chapter: string, sentence: DownloadSentence): Promise<void>;
+  fetch(task: DownloadTask, text: string, chapter: string, sentence: DownloadSentence, maySend: () => boolean): Promise<void>;
   load?(task: DownloadTask, chapter: Chapter): Promise<Chapter>;
   /** One chapter's text, from the hidden rendering, which answers one request at a time; the scheduler never has two out. */
   prepare?(task: DownloadTask, chapter: Chapter): Promise<Chapter>;
@@ -283,7 +283,10 @@ export function createScheduler(deps: SchedulerDeps) {
     const canRecord = (id: string, error: unknown) => selected(id) && (active(task) ||
       (blocks(error) && (task.state === 'waiting' || task.state === 'queued' || task.state === 'interrupted') &&
         deps.tasks().includes(task)));
-    const going = () => active(task) && deps.allowed() && !stops.length && !unreadable;
+    // Pending credentials and Provider retries can outlast another request's
+    // refusal. The task keeps its active state until the window drains (#1109).
+    const maySend = () => !stops.length && !unreadable;
+    const going = () => active(task) && deps.allowed() && maySend();
     const width = () => Math.max(1, Math.floor(deps.concurrency?.(task) ?? 1) || 1);
     /** Every chapter being written, for the drawer and the Live Activity; replaced, never changed in place. */
     const publish = () => { task.writing = begun.map((b) => b.id); };
@@ -325,7 +328,7 @@ export function createScheduler(deps: SchedulerDeps) {
           if (!here(b.id) || !going() || b.stopped) { b.stopped = true; return; }
           if (!deps.connected()) { b.stopped = true; task.state = 'waiting'; return; }
           for (;;) {
-            try { await deps.fetch(task, text, b.id, request); break; }
+            try { await deps.fetch(task, text, b.id, request, maySend); break; }
             catch (error) {
               if (!here(b.id) || !deps.connected() || !(error instanceof SynthesisError) || !error.retriable || request.attempt >= 3) throw error;
               const delay = 1000 * request.attempt;

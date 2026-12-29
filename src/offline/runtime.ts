@@ -577,8 +577,8 @@ async function synthesize(
   voice: OfflineVoice,
   text: string,
   current: AppSettings,
-  /** A Download's own Sentences at once; absent for a Reading. */
-  download?: { atOnce: number },
+  /** A Download's window and its live dispatch permission. Absent for a Reading. */
+  download?: { atOnce: number; maySend: () => boolean },
   wanted?: () => boolean,
 ): Promise<SynthesisResult> {
   // The request owns its Model, even if Settings changes while it is out.
@@ -601,14 +601,18 @@ async function synthesize(
     if (flights.get(key) === flight) flights.delete(key);
     flight = flights.get(key);
   }
-  if (flight) flight.demand.add(wanted);
+  // A pause keeps the normal retries of a sentence already sent (ADR 0084).
+  // A task-wide stop withdraws even retries, unless another caller needs them.
+  const caller = (request: SpeechRequest) => () =>
+    (request.sent || !wanted || wanted()) && (!download || download.maySend());
+  if (flight) flight.demand.add(caller(flight.request));
   else {
-    const demand = new SynthesisDemand(wanted);
     const controller = new AbortController();
     const request: SpeechRequest = {
       provider: speechProvider(current, voice.provider), openRouterModel: openRouterPair(voice)?.model,
       controller, sent: false, withdrawn: false,
     };
+    const demand = new SynthesisDemand(caller(request));
     const check = () => {
       if (request.withdrawn) throw new SupersededClip();
       demand.check();
@@ -645,8 +649,7 @@ async function synthesize(
         { ...configuration, speechify },
         providerDepsFor(download ? null : configured.provider, () => {
           // The queue, warm-up or socket may have outlasted every caller.
-          // After the first send, Pause keeps the normal retries (ADR 0084).
-          if (!request.sent && !demand.wanted()) {
+          if (!demand.wanted()) {
             request.withdrawn = true;
             controller.abort();
           }
@@ -780,7 +783,7 @@ const scheduler = createScheduler({
     if (!task.chapters.includes(chapter.id)) return chapter;
     return planOf(task.document)!.chapters.find((c) => c.id === chapter.id)!;
   },
-  fetch: async (task, text, chapter, sentence) => {
+  fetch: async (task, text, chapter, sentence, maySend) => {
     if (task.recheckHeld?.includes(chapter)) return;
     const key = JSON.stringify([
       task.document,
@@ -801,7 +804,7 @@ const scheduler = createScheduler({
     }
     const speech = downloadSpeech(text, settings);
     const started = DEBUG_MODE ? Date.now() : 0;
-    const clip = await synthesize(task.document, task.voice, speech, settings, { atOnce: atOnce(task.voice) }, canSend)
+    const clip = await synthesize(task.document, task.voice, speech, settings, { atOnce: atOnce(task.voice), maySend }, canSend)
       .catch((problem: unknown) => {
         if (DEBUG_MODE && !(problem instanceof SupersededClip))
           debugLog("download", ...downloadFailureLine(task, chapter, sentence, speech, Date.now() - started, problem));
