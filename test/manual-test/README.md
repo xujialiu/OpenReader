@@ -103,6 +103,10 @@ and what is committed is what was measured, never their text.
 
 ## Pitfalls
 
+- **Resolve On My iPhone through the Files app group list (#902, #903).** On Xcode 27, passing `group.com.apple.FileProvider.LocalStorage` directly to `simctl get_app_container UDID com.apple.DocumentsApp` printed usage and left the base path empty. Use `groups` as the last argument, match that exact identifier and verify its `File Provider Storage` directory before creating a fixture folder.
+
+- **Wait for Library actions to settle before touching Import file (#903).** On the 402 pt iPhone, the row moved from y 566 to 535 while the Drawer opened. A touch at the earlier centre opened Create folder. Cancel it, read the settled frame and verify Files displays the expected folder before choosing an item.
+
 - **Expo's response tag is `[object Response]` (#900).** The first stream control received all 3,000 bytes but failed its identity check because Expo sets `Symbol.toStringTag` to `Response`. In the Debug app, verify `constructor.name === 'FetchResponse'` and the presence of `startStreaming` before testing failures.
 
 - **Check the Settings Version before filtering accessibility output (#900).** Filtering for `Version 1.3` discarded the standalone build string and the installer check exited 1. Match the expected string against the full snapshot or verify the visible Settings screenshot with OCR. Check the digits and role suffix even if OCR inserts spaces around the Build Number.
