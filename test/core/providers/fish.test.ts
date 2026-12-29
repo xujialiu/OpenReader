@@ -977,11 +977,11 @@ describe('synthesize', () => {
     expect(waits).toEqual([2000, 2000, 2000]);
   });
 
-  it('does not wait out a 429 that is really the credit', async () => {
+  it.each([429, 502, 503])('does not retry HTTP %i when the gateway reports insufficient balance (#924)', async status => {
     waits = [];
-    const fetchImpl = vi.fn(async () => refusal(429, 'no credit', { 'x-fish-error-code': 'insufficient_balance' }));
+    const fetchImpl = vi.fn(async () => refusal(status, 'no credit', { 'x-fish-error-code': 'insufficient_balance' }));
     await expect(speaker(fetchImpl).synthesize('Hi', NARRATOR)).rejects.toMatchObject({ kind: 'quota' });
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(fetchImpl).toHaveBeenCalledOnce();
     expect(waits).toEqual([]);
   });
 

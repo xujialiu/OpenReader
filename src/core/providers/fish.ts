@@ -553,7 +553,8 @@ function fishClient(cfg: FishConfig, deps: FishDeps, anonymous: boolean): TTSPro
         return { response, note: `${serverErrorNote(retried)}${waited}` };
       }
       const body = await responseErrorText(response, what, init.signal ?? undefined);
-      if (response.status === 429 && waits < RATE_LIMIT_RETRIES && !isQuota(429, response.headers)) {
+      if (isQuota(response.status, response.headers)) throw refusal(response, body, what);
+      if (response.status === 429 && waits < RATE_LIMIT_RETRIES) {
         waits++;
         const waitMs = retryAfterMs(response);
         const remaining = deadline - Date.now();
