@@ -207,6 +207,14 @@ describe('createOpenAICompatibleProvider', () => {
     expect((fetchImpl as any).mock.calls[0][0]).toBe('http://localhost:8880/v1/audio/speech');
   });
 
+  it.each(['speech', 'chat', 'fallback'] as const)('classifies HTTP 402 as a quota refusal on %s (#918)', async path => {
+    const fetch = vi.fn(async () => Response.json({ error: { message: 'Insufficient credits' } }, { status: 402 }));
+    if (path === 'fallback') fetch.mockResolvedValueOnce(new Response(null, { status: 422 }));
+    await expect(provider(fetch, { route: path === 'chat' ? 'chat' : 'speech' }).synthesize('Read', opts))
+      .rejects.toMatchObject({ kind: 'quota', retriable: false, message: /HTTP 402.*Insufficient credits/ });
+    expect(fetch).toHaveBeenCalledTimes(path === 'fallback' ? 2 : 1);
+  });
+
   it('puts discovery, speech and its fallback before the unchanged query (#500)', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>()
       .mockResolvedValueOnce(notFound())
