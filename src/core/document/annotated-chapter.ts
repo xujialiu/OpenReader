@@ -196,6 +196,8 @@ export function annotateChapter(source: string, marks: SavedHighlight[], fragmen
       // span inside a label, formula or stylesheet can break the graphic.
       const parent = node.parentElement;
       if (!parent || parent.namespaceURI !== body.namespaceURI) continue;
+      // Scripts and styles also contribute to Range text but accept no markup.
+      if (parent.localName === 'script' || parent.localName === 'style') continue;
       if (structuralContainers.has(parent.localName ?? '') ||
           (parent.localName === 'div' && parent.parentElement?.localName === 'dl')) continue;
       // A span beside a Contents link would itself become the entry's label.
