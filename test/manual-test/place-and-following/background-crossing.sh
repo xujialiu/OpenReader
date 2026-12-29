@@ -76,21 +76,39 @@ echo "the window's lines: $OUT/window.txt"
 python3 - "$ENTER" "$WAIT" "$OUT/window.txt" <<'PY'
 import datetime as dt, re, sys
 enter, wait, path = int(sys.argv[1]), float(sys.argv[2]), sys.argv[3]
-stamp = lambda line: dt.datetime.strptime(line[:23], '%Y-%m-%d %H:%M:%S.%f')
-state, entered, rendered, where, then = 'active', None, None, None, None
+record = re.compile(r'^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} [+-]\d\d:\d\d) \[(app|renderer)\] (.*)$')
+crossing = re.compile(rf'^renderAhead: .*the voice is in section {enter}\b')
+state, entered, rendered = None, None, None
+early = returned = False
 for line in open(path, encoding='utf-8'):
-    found = re.search(r'\[app\] app (\w+)', line)
-    if found: state = found.group(1)
-    if entered is None and f'the voice is in section {enter}' in line:
-        entered, where = stamp(line), state
-    if rendered is None and (f'renderAhead: section {enter + 1} done' in line or f'view {enter + 1} displayed in' in line):
-        rendered, then = stamp(line), state
+    found = record.match(line)
+    if not found:
+        continue
+    stamp, category, message = found.groups()
+    if category == 'app':
+        if message.startswith('app '):
+            state = message[4:]
+            if entered and state != 'background':
+                returned = True
+        continue
+    if entered is None and crossing.match(message):
+        if state != 'background':
+            print(f'VOID: entered section {enter} outside the background interval'); sys.exit(3)
+        entered = dt.datetime.strptime(stamp, '%Y-%m-%d %H:%M:%S.%f %z')
+    if message.startswith((f'renderAhead: section {enter + 1} done in ', f'view {enter + 1} displayed in ')):
+        if entered is None:
+            early = True
+            continue
+        rendered = dt.datetime.strptime(stamp, '%Y-%m-%d %H:%M:%S.%f %z')
+        break
 if entered is None:
     print(f'VOID: the reading never entered section {enter}'); sys.exit(3)
 if rendered is None:
-    print(f'RED: entered {enter} at {entered:%H:%M:%S} ({where}), {enter + 1} never rendered'); sys.exit(1)
+    if early:
+        print(f'VOID: section {enter + 1} rendered only before the crossing'); sys.exit(3)
+    print(f'RED: entered {enter} at {entered:%H:%M:%S} (background), {enter + 1} never rendered'); sys.exit(1)
 gap = (rendered - entered).total_seconds()
-verdict = 'RED' if gap > wait or then != where else 'GREEN'
-print(f'{verdict}: entered {enter} at {entered:%H:%M:%S} ({where}), {enter + 1} rendered {gap:.1f} s later ({then})')
+verdict = 'GREEN' if 0 <= gap <= wait and not returned else 'RED'
+print(f'{verdict}: entered {enter} at {entered:%H:%M:%S} (background), {enter + 1} rendered {gap:.1f} s later ({state})')
 sys.exit(1 if verdict == 'RED' else 0)
 PY
