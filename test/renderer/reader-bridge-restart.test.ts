@@ -219,6 +219,45 @@ describe('a Contents start across a page restart (#880)', () => {
     expect(page.displayed).toEqual(['s2.xhtml#heading', 's2.xhtml#heading']);
   });
 
+  it.each(['before', 'during'])('restores a Sync position requested %s replacement until its chapter reports (#950)', when => {
+    start();
+    bridge.show(0);
+    const target = THIRD[0].cfi;
+    if (when === 'before') bridge.goTo(target);
+    bridge.restart();
+    page.sent.length = page.displayed.length = 0;
+    if (when === 'during') bridge.goTo(target);
+    expect.soft(page.displayed).toEqual([]);
+    page.displayed.length = 0;
+    bridge.readerProps.onWebViewMessage(document);
+    report(FIRST); // Unchanged Blocks cannot trigger another request from the Reading.
+    bridge.readerProps.onWebViewMessage(document);
+    expect(page.displayed).toEqual([target]);
+    expect(kinds()).not.toContain('speak');
+    bridge.restart();
+    bridge.readerProps.onWebViewMessage(document);
+    report(THIRD);
+    bridge.restart();
+    bridge.readerProps.onWebViewMessage(document);
+    expect(page.displayed).toEqual([target, target]);
+  });
+
+  it('keeps only the latest destination when a pending Sync position is superseded (#950)', () => {
+    start();
+    bridge.goToSection(1);
+    bridge.restart();
+    page.displayed.length = 0;
+    bridge.goTo(SECOND[1].cfi);
+    bridge.goTo(THIRD[0].cfi);
+    bridge.readerProps.onWebViewMessage(document);
+    expect(page.displayed).toEqual([THIRD[0].cfi]);
+    report(FIRST);
+    bridge.show(0);
+    bridge.restart();
+    bridge.readerProps.onWebViewMessage(document);
+    expect(page.displayed).toEqual([THIRD[0].cfi]);
+  });
+
   it('does not display the chapter again when the Reading shows its sentence from onBlocks', () => {
     function Probe() {
       bridge = useReaderBridge({

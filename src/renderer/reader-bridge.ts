@@ -38,7 +38,7 @@ import type { ClipCue, PositionCorrection, ReaderClock } from '../playback/reade
 import { blockIds, EMPTY_BLOCKS, withSection, type BlockIndex } from './blocks';
 import { countPage, PLAIN_BODY_TEXT_SIZE } from './body-text';
 import { BAKED_LINE_POSITION, BAKED_SCROLLING } from './glide';
-import { correctMessage, speakMessage, utteranceAt } from './cursor';
+import { correctMessage, speakMessage, spineIndexOf, utteranceAt } from './cursor';
 import { EMPTY_LOCATIONS } from './reader-locations';
 import {
   appearanceCss,
@@ -594,9 +594,9 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
   const reportedSince = useRef<Set<number>>(new Set());
   const restarted = useRef(false);
   const pageReady = useRef(true);
-  // A Contents start can precede its chapter's first report (#623). The
-  // Reading still waits for that chapter if the page is replaced (#880).
-  const pendingStart = useRef<{ index: number; fragment: string } | null>(null);
+  // Play still needs the unreported chapter of a Contents start (#880)
+  // or an adopted Reading Position (#950) if the page is replaced.
+  const pendingStart = useRef<{ index: number; fragment: string } | { index: number; cfi: string } | null>(null);
   const restoring = useRef(false);
   const following = useRef(true);
   /** Includes the initialLocation already requested by the newly mounted Reader. */
@@ -961,8 +961,10 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
     (cfi: string) => {
       // The page's own `display` line says only "injected code" of every
       // display the library's goToLocation asks for; this says which (#113).
+      const index = spineIndexOf(cfi);
+      pendingStart.current = index !== null && !blocks.current.sections.has(index) ? { index, cfi } : null;
+      if (!pageReady.current && pendingStart.current) return;
       debugLog('renderer', `the app asks epub.js to display ${cutText(cfi)} (goTo)`);
-      pendingStart.current = null;
       goToLocation(cfi);
     },
     [goToLocation],
@@ -1161,12 +1163,13 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
         // And a Tap Lock it missed (#325): a new page would otherwise act on taps.
         if (tapLock.current) send({ kind: 'tapLock', on: true });
         latest.current.onDocument?.({ spine: message.spine, hrefs: message.hrefs, language: message.language });
-        if (start) {
+        if (start && start === pendingStart.current) {
           // An older cue must not reveal the previous row over this choice.
           restoring.current = false;
           awaiting.current = null;
           displayedFor.current = null;
-          goToSection(start.index, start.fragment);
+          if ('cfi' in start) goTo(start.cfi);
+          else goToSection(start.index, start.fragment);
         } else if (awaiting.current !== null) paintAgain();
         return;
       }
@@ -1240,7 +1243,7 @@ export function useReaderBridge(options: ReaderBridgeOptions = {}): ReaderBridge
       // for the next open is the app's business, and nothing it does can cost them.
       if (decided !== null) latest.current.onBodyTextSize?.(decided);
     },
-    [send, paintAgain, resumePreparation, goToSection, pdf],
+    [send, paintAgain, resumePreparation, goTo, goToSection, pdf],
   );
 
   /**
