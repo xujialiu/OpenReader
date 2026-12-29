@@ -11,6 +11,25 @@ it.each([
   expect(posts()).toHaveLength(1);
 });
 
+it.each(['openrouter_workspace_budget', 'openrouter_guardrail_budget', 'openrouter_key_limit'])(
+  'recognizes a 403 from %s without quoting upstream details (#929)', async limit_source => {
+    const { provider, posts } = fixture([model()], () => Response.json({
+      error: { message: 'test-key secret text', metadata: { limit_source } },
+    }, { status: 403 }));
+    const result = provider().synthesize('secret text', options());
+    await expect(result).rejects.toMatchObject({ kind: 'quota', retriable: false, message: expect.stringMatching(/budget.*403/) });
+    await expect(result).rejects.not.toThrow(/test-key|secret text|rejected the API key/);
+    expect(posts()).toHaveLength(1);
+  },
+);
+
+it.each(['not JSON', 'null', '{"error":{"metadata":{"limit_source":"other"}}}'])(
+  'retains the 403 credential refusal without a recognized budget in %s (#929)', async body => {
+    const { provider } = fixture([model()], () => new Response(body, { status: 403 }));
+    await expect(provider().synthesize('Read', options())).rejects.toMatchObject({ kind: 'auth', retriable: false });
+  },
+);
+
 it.each(['false', 'true', undefined])('honors X-Should-Retry %s on an OpenRouter 429 (#927)', async retry => {
   const { provider, posts } = fixture([model()], () => new Response(null, {
     status: 429, headers: retry ? { 'X-Should-Retry': retry } : undefined,
