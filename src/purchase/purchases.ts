@@ -119,9 +119,16 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
   }
   let record: PurchaseRecord = EMPTY_RECORD;
   let source: PurchaseSource | null = null;
-  // Transaction identities belong to the last verified backup. Live-only
-  // checks neither inherit these purchases nor erase the IDs needed for refunds.
+  // Keep transaction identities for each verified source, even across a read
+  // outage or a return to that source (#1094). They never grant access alone.
   const livePurchases = new Map<string, StoreEntitlement>();
+  function purchaseKey(origin: PurchaseSource, product: string): string {
+    return JSON.stringify([origin.environment, origin.appTransactionId, product]);
+  }
+  function knownPurchase(transaction: StoreTransaction): StoreEntitlement | undefined {
+    const origin = parseSource(transaction.source);
+    return origin ? livePurchases.get(purchaseKey(origin, transaction.productId)) : undefined;
+  }
   // A listener can deliver a transaction after a snapshot has already seen
   // its refund (#949). Keep only identified conflicts, never in the backup.
   let observedRefunds: StoreTransaction[] = [];
@@ -158,8 +165,23 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
     return { kind: 'unavailable' };
   }
 
-  function rememberForRecovery(nextSource: PurchaseSource, live: PurchaseRecord, reported: string[]): void {
+  function trackPurchases(origin: PurchaseSource, next: PurchaseRecord, verified: readonly StoreEntitlement[],
+    reported: readonly string[] = PRODUCTS): void {
+    for (const item of verified) livePurchases.set(purchaseKey(origin, item.productId), item);
+    // During a read outage the unreported half of the record is unknown.
+    if (reported.includes(UNLOCK_PRODUCT) && !next.unlocked) livePurchases.delete(purchaseKey(origin, UNLOCK_PRODUCT));
+    if (reported.includes(TRIAL_PRODUCT) && next.trialStartedAt === null) livePurchases.delete(purchaseKey(origin, TRIAL_PRODUCT));
+    observedRefunds = observedRefunds.filter(refund => {
+      const current = livePurchases.get(purchaseKey(origin, refund.productId));
+      return !current?.transactionId || !revokedBy(current, [refund], origin);
+    });
+  }
+
+  function rememberForRecovery(nextSource: PurchaseSource, live: PurchaseRecord,
+    verified: readonly StoreEntitlement[], revoked: readonly string[]): void {
+    const reported = [...verified.map(item => item.productId), ...revoked];
     if (!reported.length) return;
+    trackPurchases(nextSource, live, verified, reported);
     let facts = pendingFacts.find(entry => sameSource(entry.source, nextSource));
     if (!facts) {
       facts = { source: nextSource };
@@ -173,6 +195,10 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
     if (sameSource(source, nextSource)) return record;
     const kept = nextSource ? deps.record.load(nextSource) : null;
     const previous = kept && sameSource(kept.source, nextSource) ? kept.record : EMPTY_RECORD;
+    return nextSource ? recover(nextSource, previous) : previous;
+  }
+
+  function recover(nextSource: PurchaseSource, previous: PurchaseRecord): PurchaseRecord {
     const index = pendingFacts.findIndex(entry => sameSource(entry.source, nextSource));
     if (index < 0) return previous;
     const [facts] = pendingFacts.splice(index, 1);
@@ -180,14 +206,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
   }
 
   function keepBackup(next: PurchaseRecord, nextSource: PurchaseSource, verified: readonly StoreEntitlement[] = []): void {
-    if (!sameSource(cached?.source ?? null, nextSource)) livePurchases.clear();
-    for (const item of verified) livePurchases.set(item.productId, item);
-    if (!next.unlocked) livePurchases.delete(UNLOCK_PRODUCT);
-    if (next.trialStartedAt === null) livePurchases.delete(TRIAL_PRODUCT);
-    observedRefunds = observedRefunds.filter(refund => {
-      const current = livePurchases.get(refund.productId);
-      return !current?.transactionId || !revokedBy(current, [refund], nextSource);
-    });
+    trackPurchases(nextSource, next, verified);
     if (savePending || pendingFacts.length || !cached || !sameSource(cached.source, nextSource) || !sameRecord(cached.record, next)) {
       cached = purchaseCache(nextSource, next);
       try {
@@ -241,21 +260,25 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       }
       // A live-only reply cannot supply a fallback, but its identified
       // refund can still revoke an exact transaction we already hold (#965).
-      if (!nextSource && cached) {
-        let remaining = cached.record;
+      if (!nextSource && refunds.length) {
+        let matched = false;
         for (const refund of refunds) {
-          const current = livePurchases.get(refund.productId);
-          if (current?.transactionId && revokedBy(current, [refund], cached.source)) {
-            remaining = applyTransaction(remaining, refund);
-            updatesDuringRead?.delete(refund.productId);
-          }
+          if (!refund.source) continue;
+          const current = knownPurchase(refund);
+          if (!current?.transactionId || !revokedBy(current, [refund], refund.source)) continue;
+          rememberForRecovery(refund.source, EMPTY_RECORD, [], [refund.productId]);
+          if (sameSource(source, refund.source)) updatesDuringRead?.delete(refund.productId);
+          matched = true;
         }
-        if (!sameRecord(remaining, cached.record)) {
-          // The other live product may still allow a Download to continue.
-          beginChecking();
-          read = false;
-          if (source) keep(remaining, source);
-          else keepBackup(remaining, cached.source);
+        if (matched && cached) {
+          // Save the other sources' refunds too, without selecting a new source.
+          const remaining = recover(cached.source, cached.record);
+          if (source && !sameRecord(remaining, cached.record)) {
+            // The other live product may still allow a Download to continue.
+            beginChecking();
+            read = false;
+            keep(remaining, source);
+          } else keepBackup(remaining, cached.source);
         }
       }
       // A newer Unlock decision already identified the source. Only the
@@ -280,7 +303,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
           // A verified live entitlement can still authorize this session. The
           // full source record must be readable before any backup is replaced.
           const live = reconcile(EMPTY_RECORD);
-          if (nextSource) rememberForRecovery(nextSource, live, [...owned, ...earlier].map(item => item.productId).concat(answer.revoked));
+          if (nextSource) rememberForRecovery(nextSource, live, [...earlier, ...owned], answer.revoked);
           if (!speaks(accessOf({ ...live, lockOn: true, now: deps.now() }))) throw problem;
           keep(live, null);
           return;
@@ -420,7 +443,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
     log(`purchase of ${id}: ${result.outcome}`);
     if (result.outcome !== 'purchased') return false;
     if (revokedBy(result.transaction, refunds) ||
-        (sameSource(source, result.transaction.source) && isEarlierPurchase(result.transaction, livePurchases.get(id)))) return canStartSpeech();
+        (sameSource(source, result.transaction.source) && isEarlierPurchase(result.transaction, knownPurchase(result.transaction)))) return canStartSpeech();
     bought(result.transaction);
     return speaks(access());
   }
@@ -522,7 +545,7 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
         }
         const incoming = parseSource(transaction.source);
         const selected = sameSource(source, incoming);
-        if (sameSource(cached?.source ?? null, incoming) && isEarlierPurchase(transaction, livePurchases.get(transaction.productId))) {
+        if (isEarlierPurchase(transaction, knownPurchase(transaction))) {
           if (!selected || verificationFailure === 'unknown') void refresh();
           return;
         }
