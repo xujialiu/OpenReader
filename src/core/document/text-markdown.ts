@@ -166,7 +166,6 @@ export function markdownSpine(text: string, spine: TextSpine, images?: MarkdownI
       case 'paragraph_open':
       case 'blockquote_open':
       case 'bullet_list_open':
-      case 'tr_open':
         spine.block();
         spine.open(token.tag);
         break;
@@ -198,8 +197,9 @@ export function markdownSpine(text: string, spine: TextSpine, images?: MarkdownI
         spine.open('div', '<div class="or-table-scroll">');
         spine.open('table', '<table data-or-silent="true">');
         break;
-      case 'thead_open':
-      case 'tbody_open': spine.open(token.tag); break;
+      case 'thead_open': spine.tableHead(); break;
+      case 'tbody_open': spine.tableBody(); break;
+      case 'tr_open': spine.tableRow(); break;
       case 'th_open':
       case 'td_open': {
         const style = String(token.attrGet('style') ?? '');
@@ -207,10 +207,7 @@ export function markdownSpine(text: string, spine: TextSpine, images?: MarkdownI
         spine.open(token.tag, `<${token.tag}${align}>`);
         break;
       }
-      case 'table_close':
-        spine.close();
-        spine.close();
-        break;
+      case 'table_close': spine.endTable(); break;
       case 'heading_close':
       case 'paragraph_close':
       case 'blockquote_close':

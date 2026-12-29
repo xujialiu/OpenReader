@@ -56,6 +56,7 @@ export class TextSpine {
   private targets = new Map<string, string>();
   private canonicalTargets?: Map<string, string | undefined>;
   private suffixes = new Map<string, number>();
+  private table?: { start: number; header?: Markup[]; hasRow: boolean; hasMath: boolean };
 
   // Materialize ancestors only when they actually have content on this page. A continued list,
   // quotation or formatted paragraph thus reopens around its first child in the next file.
@@ -98,6 +99,41 @@ export class TextSpine {
     this.stack.push({ tag, start, resume });
   }
 
+  tableHead() {
+    // Materialize the wrapper before recording the reusable header. Keep
+    // deferred links intact until heading destinations have been assigned.
+    this.append('');
+    this.table = { start: this.section.markup.length, hasRow: false, hasMath: false };
+    this.open('thead');
+  }
+
+  tableBody() {
+    const table = this.table!;
+    table.header = this.section.markup.slice(table.start);
+    this.open('tbody');
+  }
+
+  tableRow() {
+    const table = this.table!;
+    // Never cut a row into partial cells or strand a header without data.
+    if (table.header && table.hasRow && this.size >= SECTION_SIZE && !this.decorationOnly) {
+      this.close(); // tbody
+      this.split();
+      this.append('');
+      this.section.markup = this.section.markup.concat(table.header);
+      this.section.hasMath ||= table.hasMath;
+      this.open('tbody');
+    }
+    if (table.header) table.hasRow = true;
+    this.open('tr');
+  }
+
+  endTable() {
+    this.table = undefined;
+    this.close(); // table
+    this.close(); // scroll wrapper
+  }
+
   orderedList(start: number) {
     this.stack.push({ tag: 'ol', start: '<ol>', ordinal: start });
   }
@@ -128,19 +164,24 @@ export class TextSpine {
 
   // Generated presentation MathML must stay intact across section breaks.
   math(mathml: string) {
-    if (this.size >= SECTION_SIZE * 2) this.split();
+    if (!this.table && this.size >= SECTION_SIZE * 2) this.split();
     this.section.hasReadingText = true;
+    if (this.table && !this.table.header) this.table.hasMath = true;
     this.section.hasMath = true;
     this.append(mathml);
   }
 
+  private appendText(value: string) {
+    this.section.hasReadingText ||= /\S/u.test(value);
+    this.append(xml(value));
+  }
+
   text(value: string) {
+    if (this.table) return this.appendText(value);
     let at = 0;
     for (const end of chunkEnds(value)) {
       if (at || this.size >= SECTION_SIZE * 2 || (end < value.length && this.size >= SECTION_SIZE)) this.split();
-      const text = value.slice(at, end);
-      this.section.hasReadingText ||= /\S/u.test(text);
-      this.append(xml(text));
+      this.appendText(value.slice(at, end));
       at = end;
     }
   }

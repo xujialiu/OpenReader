@@ -205,3 +205,45 @@ it('keeps the original destination when a ZIP manuscript extension contains esca
   const { bodies: [body] } = convert(source);
   expect(Array.from(body.getElementsByTagName('span'), span => span.getAttribute('data-or-link'))).toEqual(links);
 });
+
+it('keeps Markdown table headings with the first data row near a section break (#909)', () => {
+  const { bodies } = convert('a'.repeat(49140) + '\n\n| Label | Rank |\n|---|---|\n| Alice | 2 |\n| Bob | 3 |\n\nAfter.');
+  for (const body of bodies) for (const table of Array.from(body.getElementsByTagName('table'))) {
+    expect(Array.from(table.getElementsByTagName('th'), node => node.textContent)).toEqual(['Label', 'Rank']);
+    expect(table.getElementsByTagName('td').length).toBeGreaterThan(0);
+  }
+  expect(bodies.flatMap(body => Array.from(body.getElementsByTagName('td'), node => node.textContent)))
+    .toEqual(['Alice', '2', 'Bob', '3']);
+  expect(bodies.at(-1)?.textContent).toMatch(/After\.$/);
+});
+
+it('keeps a long middle cell in its column and resumes the next Markdown row with its header (#909)', () => {
+  const note = 'x'.repeat(98305);
+  const { bodies, pack } = convert([
+    '| [Name](#end) | Notes | $x$ |', '|---|---|---|', '| Alice | ' + note + ' | $2$ |', '| Bob | small | 3 |',
+    '', '## End',
+  ].join('\n'));
+  const tables = bodies.flatMap(body => Array.from(body.getElementsByTagName('table')));
+  expect(tables).toHaveLength(2);
+  expect(tables.map(table => Array.from(table.getElementsByTagName('td'), node => node.textContent?.length)))
+    .toEqual([[5, note.length, 1], [3, 5, 1]]);
+  for (const [i, table] of tables.entries()) {
+    expect(table.getAttribute('data-or-silent')).toBe('true');
+    expect(Array.from(table.getElementsByTagName('th'), node => node.textContent)).toEqual(['Name', 'Notes', 'x']);
+    expect(table.getElementsByTagName('a')[0].getAttribute('href')).toBe('part-3.xhtml#h-1');
+    expect(pack.getElementById('s' + (i + 1))?.getAttribute('properties')).toBe('mathml');
+  }
+  expect(pack.getElementById('s3')?.hasAttribute('properties')).toBe(false);
+});
+
+it('keeps every data row in order across long Markdown table continuations (#909)', () => {
+  const rows = Array.from({ length: 1250 }, (_, i) => [String(i), 'test'.repeat(24)]);
+  const { bodies } = convert(['> Name | Observation', '> ---|---', ...rows.map(row => '> ' + row.join(' | '))].join('\n'));
+  expect(bodies.length).toBeGreaterThan(2);
+  const values = bodies.flatMap(body => {
+    const table = body.getElementsByTagName('blockquote')[0].getElementsByTagName('table')[0];
+    expect(Array.from(table.getElementsByTagName('th'), node => node.textContent)).toEqual(['Name', 'Observation']);
+    return Array.from(table.getElementsByTagName('td'), node => node.textContent);
+  });
+  expect(values).toEqual(rows.flat());
+});
