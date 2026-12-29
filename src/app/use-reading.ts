@@ -408,6 +408,7 @@ export function useReading(
   onPointed?: (place: ReadingPlace) => void,
   onIllustration?: (src: string, background: string) => void,
   pdf?: PdfReader,
+  links?: { onDocumentLink(href: string, origin: string): void },
 ): Reading {
   const dialect = pdf ? 'pdf' : 'epub';
   const { hasKey, writtenAt } = credentials;
@@ -1604,6 +1605,7 @@ export function useReading(
 
   const bridge = useReaderBridge({
     pdf,
+    ...links,
     // Fixed at mount, because the program is installed once: the owner's current
     // choice is what a book opens laid out in, and every change after that is a
     // message (`setAppearance`).

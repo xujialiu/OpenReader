@@ -66,6 +66,7 @@ import { resolveMargins } from '../renderer/margins';
 import { ContentsSheet } from './contents-sheet';
 import { INK } from './controls';
 import type { OpenDocument } from './document';
+import { documentLinkPrompt } from './document-link';
 import { useDocumentCover } from './document-cover';
 import { downloadedRows } from './download-rows';
 import { Player } from './player';
@@ -336,7 +337,10 @@ function ReadingPage({
     setSkipped(held => [...new Set([...held, ...pages])].sort((a,b) => a-b)), []);
   useEffect(() => { pdf?.setColours(settings.appearance.highlight); }, [pdf, settings.appearance.highlight]);
   const hasKey = keyPresence.state === 'refused' || keyPresence.state === 'unknown' ? null : keyPresence.state === 'held';
-  const reading = useReading(settings, { hasKey, writtenAt: credentialsWrittenAt }, position, document.identity.id, onStopped, onSpeech, onSlept, onPointed, showIllustration, pdf);
+  const linkHandler = useRef<((href: string, origin: string) => void) | null>(null);
+  const onDocumentLink = useCallback((href: string, origin: string) => linkHandler.current?.(href, origin), []);
+  const reading = useReading(settings, { hasKey, writtenAt: credentialsWrittenAt }, position, document.identity.id,
+    onStopped, onSpeech, onSlept, onPointed, showIllustration, pdf, pdf ? undefined : { onDocumentLink });
   /** Set beside Play, which also owns the pre-Play sync wait. */
   const pauseRef = useRef<typeof reading.pauseForSelection>(() => undefined);
   const pauseForLookup = useCallback((carryOn: () => void) => pauseRef.current(carryOn), []);
@@ -447,6 +451,10 @@ function ReadingPage({
   });
   // Invalidate callbacks and Debug probes immediately, before React mounts the replacement.
   const liveGeneration = useRef(0);
+  const receive = reading.bridge.readerProps.onWebViewMessage;
+  const onWebViewMessage = useCallback((event: unknown) => {
+    if (page.generation === liveGeneration.current) receive(event);
+  }, [page.generation, receive]);
   const restarts = useRef<number[]>([]);
   const restartBridge = reading.bridge.restart;
   const shownAt = currentLocation?.start?.cfi || null;
@@ -877,6 +885,18 @@ function ReadingPage({
   // A swipe follows the transport. A link follows the existing Tap Lock rule.
   const followOnly = !chrome && (status.playing || awaitingSync);
   const linksAsText = !chrome && !tapLock;
+  // The renderer decides which taps are links (#191, #590). A queued tap
+  // or an alert's Open button can outlive that page or that visit.
+  useLayoutEffect(() => {
+    if (!shown || linksAsText || pdf) return;
+    let active = true;
+    const current = () => active && page.generation === liveGeneration.current && AppState.currentState === 'active';
+    linkHandler.current = documentLinkPrompt(current);
+    return () => {
+      active = false;
+      linkHandler.current = null;
+    };
+  }, [shown, linksAsText, pdf, page.generation]);
   useEffect(() => {
     reading.bridge.setFollowOnly(followOnly, linksAsText);
   }, [reading.bridge, followOnly, linksAsText]);
@@ -1072,6 +1092,7 @@ function ReadingPage({
              * either of them on this element would split it in half.
              */
             {...reading.bridge.readerProps}
+            onWebViewMessage={onWebViewMessage}
           />
         ) : (
           <Waiting words={`Opening ${document.title}…`} />
