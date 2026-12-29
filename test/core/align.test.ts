@@ -92,6 +92,39 @@ describe('alignWordsToText', () => {
     }
   });
 
+  it('keeps both decimal timings when the first has a direction mark (#1018)', () => {
+    const text = '3.\u200e14 3.14';
+    expect(alignWordsToText(spoken(['3.14', '3.14']), text)).toEqual([
+      { start: 0, end: 0.1, charStart: 0, charEnd: 5 },
+      { start: 0.1, end: 0.2, charStart: 6, charEnd: 10 },
+    ]);
+    expect(tokenize(text).map(t => t.key)).toEqual(['3', '14', '3.14']);
+  });
+
+  it.each([
+    ['עב\u200fרית', 'עברית'],
+    ['الع\u061cربية', 'العربية'],
+    ['1\u200e,\u200f000', '1,000'],
+    ['3.\u200e14', '3.14'],
+    ['a\u2066b\u2069c', 'abc'],
+    ['don\u200c’t', "don't"],
+  ])('pairs the visible spelling of %s in both directions (#1018)', (marked, visible) => {
+    for (const [text, word] of [[marked, visible], [visible, marked]]) {
+      const source = '😀 ' + text;
+      expect(alignWordsToText(spoken([word]), source)).toEqual([
+        { start: 0, end: 0.1, charStart: 3, charEnd: source.length },
+      ]);
+    }
+  });
+
+  it('preserves split times, outer controls and actual word breaks (#1018)', () => {
+    const text = 'a\u200fb';
+    expect(slices(text, alignWordsToText(spoken(['a', 'b']), text))).toEqual(['a', 'b']);
+    const wrapped = '\u2067' + text + '\u2069';
+    expect(slices(wrapped, alignWordsToText(spoken(['ab']), wrapped))).toEqual([text]);
+    expect(alignWordsToText(spoken(['ab']), 'a\u200f\u200bb')).toEqual([]);
+  });
+
   it('bridges a word the source spells differently onto the text between its neighbors', () => {
     const out = alignWordsToText(
       [
@@ -302,11 +335,30 @@ describe('alignWords on a server that rewrites the text before speaking it (issu
     expect(slices(text, result.timestamps)).toEqual(expected);
   });
 
+  it('keeps each do at its own time when a comma comes back with the contraction (#601)', () => {
+    const text = 'I don’t, do I?';
+    const result = alignWords(spoken(['I', 'do', "n't,", 'do', 'I?']), text);
+    expect(result.timestamps.map(t => [t.start, t.charStart, t.charEnd])).toEqual([
+      [0, 0, 1], [0.1, 2, 4], [0.2, 4, 7], [0.3, 9, 11], [0.4, 12, 13],
+    ]);
+  });
+
+  it.each([
+    ['don’t.', ['do', "n't."], ['do', 'n’t']],
+    ['“I’ll,”', ['“I', '’ll,”'], ['I', '’ll']],
+    ['«l’homme»', ["«l'", 'homme»'], ['l’', 'homme']],
+    ['‘don’t’', ['‘do', 'n’t’'], ['do', 'n’t’']],
+  ] as const)('ignores only the outside punctuation of the timed parts of %s (#601)', (text, words, expected) => {
+    expect(slices(text, alignWordsToText(spoken([...words]), text))).toEqual(expected);
+  });
+
   it('keeps intact words and refuses partial matches inside a contraction (#601)', () => {
     expect(tokenize('don’t')).toEqual([{ key: 'dont', start: 0, end: 5 }]);
     expect(slices('don’t', alignWordsToText(spoken(["don't"]), 'don’t'))).toEqual(['don’t']);
     expect(alignWordsToText(spoken(['do', "n't"]), 'don’tcare')).toEqual([]);
     expect(alignWordsToText(spoken(['do', "n't"]), 'dont')).toEqual([]);
+    expect(alignWordsToText(spoken(['do,', "n't"]), 'don’t')).toEqual([]);
+    expect(alignWordsToText(spoken(['do', "n'ts."]), 'don’t')).toEqual([]);
     expect(alignWordsToText(spoken(['e', "\u0301's"]), "e\u0301's")).toEqual([]);
   });
 
@@ -370,6 +422,60 @@ describe('alignWords on a server that rewrites the text before speaking it (issu
     const result = alignWords(spoken(['cooperate', '3.14']), text);
     expect(result).toMatchObject({ paired: 2, bridged: 0, dropped: 0 });
     expect(slices(text, result.timestamps)).toEqual(['co\u00adoperate', '３．１４']);
+  });
+
+  it.each([
+    ['3kg 3 kg', ['3', 'kg', '3', 'kg'], ['3', 'kg', '3', 'kg']],
+    ['B12 B 12', ['B', '12', 'B', '12'], ['B', '12', 'B', '12']],
+    ['3.14kg', ['3.14', 'kg'], ['3.14', 'kg']],
+    ['𝟛kg, 𝟛kg', ['3', 'kg,', '3kg'], ['𝟛', 'kg', '𝟛kg']],
+  ] as const)('keeps separate letter and number times at the right occurrence in %s (#1006)', (text, parts, expected) => {
+    const words = spoken([...parts]);
+    const result = alignWords(words, text);
+    expect(slices(text, result.timestamps)).toEqual(expected);
+    expect(result.timestamps.map(t => t.start)).toEqual(words.map(w => w.start));
+  });
+
+  it('preserves whole quantity timings and rejects incomplete splits (#1006)', () => {
+    expect(tokenize('3kg').map(t => t.key)).toEqual(['3kg']);
+    expect(slices('3kg', alignWordsToText(spoken(['3kg']), '3kg'))).toEqual(['3kg']);
+    expect(alignWordsToText(spoken(['3', 'kg']), '3kgs')).toEqual([]);
+    expect(alignWordsToText(spoken(['3', 'kg']), '13kg')).toEqual([]);
+    expect(alignWordsToText(spoken(['3', 'kg']), '3kg and more')).toEqual([]);
+  });
+
+  it('keeps both times inside a decimal before a repeated number (#984)', () => {
+    const text = '3.14 > 3';
+    expect(alignWordsToText(spoken(['3', '14', '3']), text)).toEqual([
+      { start: 0, end: 0.1, charStart: 0, charEnd: 1 },
+      { start: 0.1, end: 0.2, charStart: 2, charEnd: 4 },
+      { start: 0.2, end: 0.3, charStart: 7, charEnd: 8 },
+    ]);
+  });
+
+  it('respects whole and split numbers in the same reply, with original offsets (#984)', () => {
+    const text = '3.14, 3.14, 𝟙,𝟘𝟘𝟘.𝟝';
+    const words = spoken(['3.14', '3', '.', '14', '1', '000', '5']);
+    const result = alignWords(words, text);
+    expect(result).toMatchObject({ paired: 6, dropped: 0, bridged: 0 });
+    expect(slices(text, result.timestamps)).toEqual(['3.14', '3', '14', '𝟙', '𝟘𝟘𝟘', '𝟝']);
+    expect(result.timestamps[1]).toMatchObject({ start: 0.1, end: 0.3 });
+  });
+
+  it.each([
+    ['1,000.50', ['1,000', '50'], ['1,000', '50']],
+    ['1,000.50', ['1', '000.50'], ['1', '000.50']],
+    ['𝟙,𝟘𝟘𝟘.𝟝𝟘', ['1,000', '50'], ['𝟙,𝟘𝟘𝟘', '𝟝𝟘']],
+    ['1,000.50', ['1.000', '50'], []],
+  ] as const)('matches only intact groups within %s against %j (#984)', (text, words, expected) => {
+    expect(slices(text, alignWordsToText(spoken([...words]), text))).toEqual(expected);
+  });
+
+  it('keeps partial matches out of numbers and preserves Text Anchor keys (#984)', () => {
+    for (const words of [['3'], ['14'], ['3', 'and', '14'], ['3', '15']]) {
+      expect(alignWordsToText(spoken(words), '3.14')).toEqual([]);
+    }
+    expect(tokenize('3.14 1,000').map(t => t.key)).toEqual(['3.14', '1,000']);
   });
 
   it('keeps a number with a thousands separator or a decimal point as one word', () => {

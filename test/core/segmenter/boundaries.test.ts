@@ -104,6 +104,13 @@ const germanQuotations: Example[] = [
   ['de', '„Ich komme.“ Er stand auf.', ['„Ich komme.“', 'Er stand auf.']],
   ['de', '»Sie rief ›Los!‹«, sagte er.', ['»Sie rief ›Los!‹«, sagte er.']],
 ];
+const protectedRanges: Example[] = [
+  ['en', '[Note.] Text. “Go.” End. Ada.Name@Lab.Example. Next.', ['[Note.] Text.', '“Go.” End.', 'Ada.Name@Lab.Example.', 'Next.']],
+  ['en', 'One.[1][2] Next. [A. B.] Then. “Next. Last.” Done.', ['One.[1][2]', 'Next.', '[A. B.] Then.', '“Next. Last.” Done.']],
+  // In overlapping ranges the quote wins, even when the bracket starts first.
+  ['de', '[Er sagte »Ja.« Dann ging er.] Ende.', ['[Er sagte »Ja.«', 'Dann ging er.]', 'Ende.']],
+  ['de', '»Er las [Ja.] und ging.« Ende.', ['»Er las [Ja.] und ging.«', 'Ende.']],
+];
 const email: Example[] = [
   ['en', '😀 Ada.Lovelace+abc@Lab.Example. Next.', ['😀 Ada.Lovelace+abc@Lab.Example.', 'Next.']],
   ['en', 'Ada.Lovelace@localhost. Next.', ['Ada.', 'Lovelace@localhost.', 'Next.']],
@@ -141,7 +148,7 @@ for (const [name, split] of Object.entries({ Reading: reading, Download: downloa
   describe(name, () => {
     for (const [issue, examples] of [
       ['#240', cjk], ['#245', english], ['#241', ellipses], ['#183', bracketGroups], ['#244', openersOfTheirOwnKind],
-      ['#243', notQuotationMarks], ['#243 quotations', quotations], ['#475', germanQuotations], ['#814', email], ['controls', controls],
+      ['#243', notQuotationMarks], ['#243 quotations', quotations], ['#475', germanQuotations], ['#248', protectedRanges], ['#814', email], ['controls', controls],
     ] as const) {
       describe(issue, () => {
         it.each(examples)('%s: %s', (language, text, expected) => expect(split(language, text)).toEqual(expected));
@@ -156,6 +163,14 @@ for (const [name, split] of Object.entries({ Reading: reading, Download: downloa
     });
   });
 }
+
+it.each([['ESM', esmSegment], ['CJS', cjsSegment], ['source', sourceSegment]] as const)(
+  '#248 %s starts a new range search in each paragraph', (_name, split) => {
+    expect(split('en', 'One.[12] “A. B.” Then.\n\n[One.] Two. Three.')).toEqual([
+      'One.[12]', '“A. B.” Then.', '\n\n', '[One.] Two.', 'Three.',
+    ]);
+  },
+);
 
 describe('a paragraph ending inside a quotation or bracket group (#550)', () => {
   it.each([

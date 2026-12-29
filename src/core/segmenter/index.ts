@@ -191,8 +191,18 @@ export function segmentBlock(text: string, language: string, options: SegmenterO
 /** A span of a run's text as spans of the Blocks it came from — more than one only where the span crosses a join. */
 function spansIn(run: BlockRun, blocks: readonly Block[], span: Span): UtteranceSpan[] {
   const spans: UtteranceSpan[] = [];
-  for (let member = 0; member < run.blocks.length; member++) {
+  // A converted book may have one Block per printed line. Start at the
+  // last Block beginning at or before this sentence, even in a long run.
+  let first = 0;
+  let limit = run.offsets.length;
+  while (first + 1 < limit) {
+    const mid = (first + limit) >> 1;
+    if (run.offsets[mid] <= span.start) first = mid;
+    else limit = mid;
+  }
+  for (let member = first; member < run.blocks.length; member++) {
     const at = run.offsets[member];
+    if (at >= span.end) break;
     const block = run.blocks[member];
     const from = Math.max(span.start, at);
     const to = Math.min(span.end, at + blocks[block].text.length);

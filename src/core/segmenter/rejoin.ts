@@ -280,7 +280,9 @@ const ENDS_BLANK = /\s$/u;
 const STARTS_BLANK = /^\s/u;
 
 function runOf(blocks: readonly Block[], members: readonly number[]): BlockRun {
-  let text = '';
+  if (members.length === 1) return { blocks: [...members], text: blocks[members[0]].text, offsets: [0] };
+  const parts: string[] = [];
+  let length = 0;
   const offsets: number[] = [];
   for (const member of members) {
     const own = blocks[member].text;
@@ -288,9 +290,14 @@ function runOf(blocks: readonly Block[], members: readonly number[]): BlockRun {
     // which separates words. Nothing is inserted where either side already
     // brought its own space, so the offsets of a Block whose text already ends
     // in one are untouched.
-    if (text && !ENDS_BLANK.test(text) && !STARTS_BLANK.test(own)) text += ' ';
-    offsets.push(text.length);
-    text += own;
+    // Checking the whole growing string can copy it at every join (#1010).
+    if (parts.length && !ENDS_BLANK.test(parts[parts.length - 1]) && !STARTS_BLANK.test(own)) {
+      parts.push(' ');
+      length++;
+    }
+    offsets.push(length);
+    parts.push(own);
+    length += own.length;
   }
-  return { blocks: [...members], text, offsets };
+  return { blocks: [...members], text: parts.join(''), offsets };
 }

@@ -80,7 +80,7 @@ import { locate, type SplitSentences } from './sentences';
  */
 export const splitWithSentencex: SplitSentences = (language, text) => {
   const rule = sentencexLanguage(language);
-  const pieces = segment(rule, text);
+  const pieces = rule === 'el' && text.includes('\u037e') ? greekQuestions(text) : segment(rule, text);
   const title = (piece: string) => rule === 'en' && PREFIXED_TITLE.test(piece);
   if (pieces.length < 2 || !pieces.some(piece => title(piece) || DECIMAL_POINT.test(piece))) return pieces;
 
@@ -93,7 +93,7 @@ export const splitWithSentencex: SplitSentences = (language, text) => {
     if (i) {
       const previous = pieces[i - 1];
       const following = text.slice(spans[i].start, spans[i].end);
-      if ((title(previous) && /^[ \t\u00a0]+\p{Lu}\p{Ll}/u.test(following)) ||
+      if ((title(previous) && nameAfterTitle(following)) ||
           (DECIMAL_POINT.test(previous) && /^\p{Nd}/u.test(following))) {
         result[result.length - 1] += following;
         continue;
@@ -103,6 +103,26 @@ export const splitWithSentencex: SplitSentences = (language, text) => {
   }
   return result;
 };
+
+// Greek sentencex recognizes U+003B but misses its equivalent U+037E
+// (#994). Both take one UTF-16 unit. Borrow only the boundaries and take
+// each piece from the original, excluding any spaces dropped by the splitter.
+function greekQuestions(text: string): string[] {
+  const sample = text.replace(/\u037e/g, ';');
+  const pieces = segment('el', sample).filter(Boolean);
+  const spans = locate(sample, pieces);
+  if (!spans) return segment('el', text);
+  return spans.map(({ end }, i) => text.slice(end - pieces[i].length, end));
+}
+
+// Keep one source line wrap inside the name, but never cross a blank
+// line. Include initials and names such as D’Arcy and A + acute + lvarez.
+function nameAfterTitle(following: string): boolean {
+  const name = following.trimStart();
+  const gap = following.slice(0, following.length - name.length);
+  return gap.length > 0 && /^[\t\p{Zs}]*(?:(?:\r\n?|\n)[\t\p{Zs}]*)?$/u.test(gap) &&
+    /^(?:\p{Lu}\.[\t\p{Zs}]+)*(?:\p{Lu}['’])?\p{Lu}\p{M}*\p{Ll}/u.test(name);
+}
 
 const DECIMAL_POINT = /\p{Nd}[.．﹒]$/u;
 const PREFIXED_TITLE = /[‘“'"—](?:Mr|Mrs|Ms|Dr|Prof)\.$/u;

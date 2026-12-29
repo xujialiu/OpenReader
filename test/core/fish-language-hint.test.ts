@@ -46,6 +46,33 @@ describe('countWords', () => {
     },
   );
 
+  it.each([
+    ['ja', '時々雨だ', '[Speak in Japanese] '],
+    ['ja', '人々の声', '[Speak in Japanese] '],
+    ['ja', 'いすゞ川', '[Speak in Japanese] '],
+    ['ja', 'カヽキク', '[Speak in Japanese] '],
+    ['th', 'มากๆ', '[Speak in Thai] '],
+  ])('keeps the %s hint when a modifier follows a letter in %s (#989)', (locale, text, hint) => {
+    expect(countWords(text, HINT_WORDS)).toBe(3);
+    expect(fishLanguageHint(text, locale)).toBe(hint);
+    expect(fishLanguageHint(text + ' 1', locale)).toBe('');
+  });
+
+  it('keeps modifiers with a letter bearing combining marks (#989)', () => {
+    for (const text of ['バーガー', 'バーガー'.normalize('NFD')]) {
+      expect(countWords(text)).toBe(2);
+      expect(fishLanguageHint(text, 'ja')).toBe('[Speak in Japanese] ');
+    }
+    expect(countWords('ดีๆ')).toBe(1);
+  });
+
+  it('still counts separate letters and standalone modifiers (#989)', () => {
+    expect(countWords('時時')).toBe(2);
+    expect(countWords('時 々')).toBe(2);
+    expect(countWords('๑ๆ')).toBe(2);
+    expect(countWords('カーテン')).toBe(3);
+  });
+
   it('still counts every letter beside a number (#794)', () => {
     expect(countWords('第１２章')).toBe(3);
     expect(countWords('ก๑๒ข')).toBe(3);

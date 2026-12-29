@@ -29,6 +29,15 @@ it.each([['ESM', esm], ['CJS', cjs]] as const)('#248 %s splitting work grows nea
 });
 
 for (const [name, split] of [['ESM', esm], ['CJS', cjs]] as const) {
+  it(`#248 ${name} advances past earlier quotes, brackets and addresses in one Block`, () => {
+    const sample = (count: number) => '[Note.] Text. “Go.” End. Ada.Name@Lab.Example. Next. '.repeat(count).trimEnd();
+    split('en', sample(100));
+    const small = medianCpu(split, sample(256), 4 * 256);
+    const large = medianCpu(split, sample(2048), 4 * 2048);
+    // Eight times as much text used to require scanning each earlier range again.
+    expect(large).toBeLessThan(16 * small + 10_000);
+  });
+
   it.each(['', '@localhost'])(`#814 ${name} handles a long unbroken run ending in %j with near-linear work`, suffix => {
     const sample = (length: number) => 'a'.repeat(length) + suffix;
     split('en', sample(256));
