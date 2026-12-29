@@ -318,7 +318,10 @@ it.each(['delete', 'bracket change'])('accepts a fresh selection after a %s remo
   expect((await shown()).downloaded).toEqual(['old', 'next']);
 });
 
-it.each(['added', 'resumed'])('picks up a chapter %s during the final progress read without resuming other work (#492, #603)', async action => {
+it.each([
+  { action: 'added', during: 'Clip save' }, { action: 'resumed', during: 'Clip save' },
+  { action: 'added', during: 'progress read' }, { action: 'resumed', during: 'progress read' },
+])('picks up a chapter $action during the final $during without resuming other work (#492, #603, #936)', async ({ action, during }) => {
   await open([
     { id: 'one', texts: ['First.'] }, { id: 'paused', texts: ['Paused.'] }, { id: 'added', texts: ['Added.'] },
   ], async (_repository, catalog) => {
@@ -330,25 +333,34 @@ it.each(['added', 'resumed'])('picks up a chapter %s during the final progress r
   await vi.waitFor(() => expect(mock.held.has('First.')).toBe(true));
   const [task] = runtime.downloadTasks('book');
   const repository = mock.repository as OfflineRepository;
-  const progress = repository.progress.bind(repository);
-  const finalRead = Promise.withResolvers<void>();
+  const atBoundary = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
-  const read = vi.spyOn(repository, 'progress').mockImplementation(async (...args) => {
-    const snapshot = await progress(...args);
-    if (task.state === 'downloading' && !task.writing?.length) {
-      finalRead.resolve();
+  const { catalog } = repository;
+  const save = catalog.saveTasks.bind(catalog);
+  const progress = repository.progress.bind(repository);
+  const held = during === 'Clip save'
+    ? vi.spyOn(catalog, 'saveTasks').mockImplementationOnce(async (...args) => {
+      await save(...args);
+      atBoundary.resolve();
       await release.promise;
-    }
-    return snapshot;
-  });
+    })
+    : vi.spyOn(repository, 'progress').mockImplementation(async (...args) => {
+      const snapshot = await progress(...args);
+      if (task.state === 'downloading' && !task.writing?.length) {
+        atBoundary.resolve();
+        await release.promise;
+      }
+      return snapshot;
+    });
   try {
     mock.hold = false;
     answerAll();
-    await finalRead.promise;
+    await atBoundary.promise;
+    expect(task.writing).toEqual(during === 'Clip save' ? ['one'] : []);
     if (action === 'resumed') runtime.toggleChapter(task, 'added');
-    else await runtime.startDownload('book', voice, ['added']);
+    else expect(await runtime.startDownload('book', voice, ['added'])).toBe(true);
   } finally {
-    read.mockRestore();
+    held.mockRestore();
     release.resolve();
   }
   await vi.waitFor(() => expect(task.state).toBe('paused'));
