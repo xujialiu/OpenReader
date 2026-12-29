@@ -57,7 +57,11 @@ export function playingChanged(state: SleepTimerState, playing: boolean, now: nu
   if (!playing && state.expired) return OFF;
   if (typeof state.choice !== 'number' || state.expired) return state;
   if (playing && state.since === null) return { ...state, since: now };
-  if (!playing && state.since !== null) return { ...state, left: leftAt(state, now), since: null };
+  if (!playing && state.since !== null) {
+    // Pause can beat the scheduled callback even after the deadline (#935).
+    const left = leftAt(state, now);
+    return left === 0 ? OFF : { ...state, left, since: null };
+  }
   return state;
 }
 

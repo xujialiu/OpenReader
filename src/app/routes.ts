@@ -122,6 +122,8 @@ export interface Shell {
    * life, so an effect may depend on it.
    */
   sync: SyncHandle;
+  /** Route events can precede the first Clip and its audio graph. */
+  watchAudioRoute?(onRoute: (reason: string) => void): () => void;
   /** What the last sync did, for the Sync screen's status line. Changes after every completed run: never a dependency of anything that pokes. */
   syncLast: SyncOutcome | null;
 }

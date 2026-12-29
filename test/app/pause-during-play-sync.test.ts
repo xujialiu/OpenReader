@@ -41,6 +41,9 @@ const world = vi.hoisted(() => ({
   page: null as null | ReaderBridgeOptions,
   /** What the audio graph was last told: whether sound is coming out. */
   sounding: false,
+  onRoute: null as null | ((reason: string) => void),
+  graphLoss: null as null | (() => void),
+  firstClip: null as null | Promise<void>,
   rate: 0,
   spokenVoice: '',
   voiceSheet: null as null | { onChoose(provider: string, voice: string): void },
@@ -97,7 +100,8 @@ vi.mock('../../src/renderer', async () => {
 });
 // The native audio graph: it records when the engine starts and stops the sound.
 vi.mock('../../src/playback/audio-graph', () => ({
-  createAudioGraph: async () => {
+  createAudioGraph: async (_first: unknown, handlers: { onOutputLost(): void }) => {
+    world.graphLoss = handlers.onOutputLost;
     let serial = 0;
     return {
       sampleRate: 24000,
@@ -118,6 +122,7 @@ vi.mock('../../src/offline/runtime', () => ({
     id: 'local', capabilities: { wordTimestamps: false }, listVoices: async () => [],
     synthesize: async (_text: string, options: { voice: string }) => {
       world.spokenVoice = options.voice;
+      if (world.firstClip) await world.firstClip;
       return { audio: 'pcm' as const, samples: new Uint8Array(4800), sampleRate: 24000 };
     },
   }),
@@ -220,13 +225,26 @@ function Open() {
   return null;
 }
 /** What `shell.tsx` holds for every screen: the Library, the sync transport and the settings, in the real context. */
+function watchAudioRoute(onRoute: (reason: string) => void) {
+  world.onRoute = onRoute;
+  return () => { world.onRoute = null; };
+}
+
+async function disconnect() {
+  await act(async () => {
+    world.graphLoss?.();
+    world.onRoute?.('OldDeviceUnavailable');
+  });
+  await act(async () => { vi.advanceTimersByTime(400); });
+}
+
 function ShellProbe() {
   const library = useLibrary();
   const [settings, setSettings] = useState(SETTINGS);
   const { sync, last } = useSync(settings, library, WEBDAV);
   useEffect(() => { world.sync = sync; }, [sync]);
   const value = useMemo<Shell>(
-    () => ({ settings, setSettings, library, secretsWritten: 0, secretRevisions: {}, noteSecretWritten() {}, sync, syncLast: last }),
+    () => ({ settings, setSettings, library, watchAudioRoute, secretsWritten: 0, secretRevisions: {}, noteSecretWritten() {}, sync, syncLast: last }),
     [settings, library, sync, last],
   );
   return createElement(ShellContext.Provider, { value }, createElement(ReadingHost, null, createElement(Open)));
@@ -274,6 +292,7 @@ beforeEach(() => {
   world.disk.folders.clear();
   world.nowPlaying.covers.length = 0;
   world.page = null; world.player = null; world.sounding = false;
+  world.graphLoss = null; world.onRoute = null; world.firstClip = null;
   world.nowPlaying.claimed = false; world.nowPlaying.listener = null; world.nowPlaying.playing = null;
   world.disk.entries = [{
     id: DOCUMENT, format: 'epub', publicationId: null, publicationIdSource: 'none', title: 'A novel', position: null,
@@ -290,7 +309,7 @@ afterEach(async () => {
 });
 
 describe('remote commands while the existing Unlock is being verified (#537)', () => {
-  it.each(['pause', 'toggle', 'continue', 'play again'] as const)('honours the latest intent: %s', async (action) => {
+  it.each(['pause', 'toggle', 'continue', 'play again', 'disconnect'] as const)('honours the latest intent: %s', async (action) => {
     const store = createFakeStore(FAKE_UNLOCKED, { now: Date.now });
     const controller = createPurchases({
       lockOn: true, store, record: { load: () => null, save() {} }, ask: alertAsker, now: Date.now, log() {},
@@ -307,13 +326,58 @@ describe('remote commands while the existing Unlock is being verified (#537)', (
       const checked = controller.refresh();
       await press('play');
       expect(reading()).toEqual(PAUSED);
-      if (action !== 'continue') await press(action === 'toggle' ? 'toggle' : 'pause');
+      if (action === 'disconnect') await disconnect();
+      else if (action !== 'continue') await press(action === 'toggle' ? 'toggle' : 'pause');
       if (action === 'play again') await press('play');
       await act(async () => { release(); await checked; });
       await settle();
       expect(reading()).toEqual(action === 'continue' || action === 'play again' ? PLAYING : PAUSED);
       expect(store.calls.purchase).toBe(0);
     } finally { configurePurchases(null); }
+  });
+});
+
+describe('output loss during a pending Play (#922)', () => {
+  it.each(['reply', 'timeout'])('retires Play before a Sync %s and accepts a fresh press', async outcome => {
+    await pausedWithSlowFolder();
+    await press('play');
+    expect(reading()).toEqual(STARTING);
+    await disconnect();
+    if (outcome === 'timeout') await act(async () => { vi.advanceTimersByTime(WAIT_MS); });
+    await folderAnswers();
+    expect(reading()).toEqual(PAUSED);
+    await press('play');
+    expect(reading()).toEqual(PLAYING);
+  });
+
+  it('holds the first Clip when no graph exists yet', async () => {
+    let finish!: () => void;
+    world.firstClip = new Promise<void>(resolve => { finish = resolve; });
+    await act(async () => { tree = create(createElement(ShellProbe)); });
+    await act(async () => { vi.advanceTimersByTime(0); });
+    await settle();
+    await act(async () => { world.page!.onBlocks!([SENTENCE], { index: 0, href: 's0.xhtml', spine: 1 }); });
+    await act(async () => { world.player!.onPlay(); });
+    await settle();
+    expect(world.spokenVoice).toBe(SETTINGS.voice);
+    expect(world.graphLoss).toBeNull();
+    await disconnect();
+    finish();
+    await settle();
+    expect(world.sounding).toBe(false);
+    expect(world.player!.playing).toBe(false);
+  });
+
+  it('ignores other route changes and releases the listener with the Reading', async () => {
+    await pausedWithSlowFolder();
+    await press('play');
+    expect(world.onRoute).not.toBeNull();
+    await act(async () => { world.onRoute?.('NewDeviceAvailable'); });
+    await folderAnswers();
+    expect(reading()).toEqual(PLAYING);
+    await act(async () => { tree?.unmount(); });
+    tree = null;
+    expect(world.onRoute).toBeNull();
   });
 });
 

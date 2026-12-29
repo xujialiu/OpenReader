@@ -59,7 +59,7 @@ vi.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'View', useSafe
 vi.mock('react-native-teleport', () => ({ Portal: ({ children }: { children: unknown }) => children, PortalHost: () => null }));
 vi.mock('@epubjs-react-native/core', async () => ({
   ReaderProvider: (await import('react')).Fragment,
-  Reader: () => null,
+  Reader: 'WebView',
   useReader: () => ({ getMeta: () => ({}), toc: [], injectJavascript() {}, currentLocation: null }),
 }));
 // The page: the WebView bridge. The test reports a section's Blocks, and taps a sentence, as the page would.
@@ -218,6 +218,56 @@ async function openReading(spine = 1, blocks = BLOCKS) {
     changeProvider: (disabled: boolean) => press(() => tree.update(createElement(ShellProbe, { revision: 1, disabled }))),
   };
 }
+
+async function openingPage() {
+  let tree!: ReactTestRenderer;
+  await act(async () => { tree = create(createElement(ShellProbe)); });
+  await settle();
+  const viewport = tree.root.find(n => String(n.type) === 'View' && typeof n.props.onLayout === 'function');
+  await press(() => viewport.props.onLayout({ nativeEvent: { layout: { width: 400, height: 800 } } }));
+  return {
+    page: () => tree.root.find(n => String(n.type) === 'WebView').props,
+    down: () => act(async () => { tree.unmount(); }),
+  };
+}
+
+describe('a terminal Reader startup failure (#940)', () => {
+  it.each([false, true])('leaves no playing Reading behind after Back, Play pending=%s', async pending => {
+    const book = await openingPage();
+    try {
+      if (pending) {
+        await press(() => world.player!.onPlay());
+        expect(world.held?.playing).toBe(true);
+      }
+      await press(() => book.page().onDisplayError('Page write failed'));
+      expect(shown().note).toContain('Page write failed');
+      expect.soft(world.held?.playing).toBe(false);
+      expect.soft(world.player!.enabled).toBe(false);
+      await press(() => world.remote!.press('play'));
+      expect(shown()).toMatchObject({ button: 'Play', asked: 0 });
+      await press(() => world.leave!());
+      expect(world.held).toBeNull();
+    } finally { await book.down(); }
+  });
+
+  it('ignores a stale error and keeps speaking known text when the replacement fails', async () => {
+    const book = await openingPage();
+    try {
+      const old = book.page();
+      await press(() => old.onContentProcessDidTerminate());
+      await press(() => old.onDisplayError('Old failure'));
+      expect(shown().note).toBeNull();
+      await press(() => book.page().onReady());
+      await press(() => world.page!.onBlocks!(BLOCKS, { index: 0, href: 's0.xhtml', spine: 1 }));
+      await press(() => world.player!.onPlay());
+      await press(() => book.page().onContentProcessDidTerminate());
+      await press(() => book.page().onDisplayError('Replacement failed'));
+      expect(shown().note).toContain('Replacement failed');
+      expect(shown()).toMatchObject({ button: 'Pause', audioRunning: true });
+      expect(world.player!.enabled).toBe(true);
+    } finally { await book.down(); }
+  });
+});
 
 async function atTheEnd(spine = 1) {
   const reading = await openReading(spine);

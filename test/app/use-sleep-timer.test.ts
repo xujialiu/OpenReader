@@ -71,6 +71,19 @@ describe('a length', () => {
     expect({ choice: t.timer().choice, asked: t.asked.at(-1) }).toEqual({ choice: null, asked: null });
   });
 
+  it.each([-1, 0, 10])('pauses %i ms from expiry before the timeout callback runs (#935)', async offset => {
+    const t = await mounted(true);
+    await t.choose(5);
+    await t.pass(5 * MINUTE - 1);
+    // Advance the clock without delivering the pending callback.
+    vi.setSystemTime(Date.now() + 1 + offset);
+    await t.play(false);
+    expect.soft(t.timer().choice).toBe(offset < 0 ? 5 : null);
+    await t.play(true);
+    await t.pass(1);
+    expect(t.asked.at(-1)).toEqual(offset < 0 ? { kind: 'sentence' } : null);
+  });
+
   it('chosen again starts again from the length', async () => {
     const t = await mounted(true);
     await t.choose(10);

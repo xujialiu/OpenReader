@@ -732,7 +732,17 @@ export function useReading(
   const cancelPendingSkip = useCallback(() => {
     if (!pendingSkipRef.current) return;
     pendingSkipRef.current = null;
-    engineRef.current?.seek(atRef.current ?? 0);
+    const engine = engineRef.current;
+    if (!engine) return;
+    const at = atRef.current ?? 0;
+    const completed = completedRef.current;
+    // Only seek releases silence, but it also reopens the finished Clip.
+    // Restore completion before restarting playback or read-ahead (#932).
+    const resume = completed && engine.snapshot().playing;
+    if (resume) engine.pause();
+    engine.seek(at);
+    if (completed) engine.load(loadedRef.current, at, { completed: true, quiet: true });
+    if (resume) engine.play();
   }, []);
 
   /**
@@ -807,8 +817,12 @@ export function useReading(
           const place = placeAt(cue.utterance);
           const late = lateRef.current;
           if (place && late) {
-            if (late.at === null) late.at = place;
-            else if (!samePlace(late.at, place, dialect)) lateRef.current = null;
+            if (late.at === null) {
+              // Sync beat the first Clip. This sentence establishes the
+              // baseline, but only advancing beyond it can replace Sync (#907).
+              late.at = place;
+              reachedRef.current = { place, toWrite: null };
+            } else if (!samePlace(late.at, place, dialect)) lateRef.current = null;
           }
           const reached = reachedRef.current;
           if (place && (!reached.place || !samePlace(reached.place, place, dialect))) {
@@ -1250,10 +1264,13 @@ export function useReading(
         bridgeRef.current?.browse(section, fragment);
         return;
       }
+      // The row chooses the start now, even when it is empty or still
+      // loading. Play must not wait for the superseded place first (#915).
+      abandonResume();
       bridgeRef.current?.goToSection(section, fragment);
       followRow(section, playIntent.current, fragment);
     },
-    [followRow, cancelPendingSkip],
+    [followRow, cancelPendingSkip, abandonResume],
   );
 
   /**
@@ -1407,6 +1424,10 @@ export function useReading(
       const at = atRef.current;
       const here = resumeRef.current === null && at !== null ? placeAt(at) : null;
       if (here && samePlace(here, place, dialect)) {
+        // A pending Skip holds its origin in atRef even before the first
+        // highlight. Confirm that sentence and release the silenced engine
+        // before the older section can move a paused Reading away (#910).
+        if (!playIntent.current && pendingSkipRef.current && at !== null) seekTo(at);
         reachedRef.current = { place, toWrite: null };
         onReachedRef.current?.(null);
         lateRef.current = null;
@@ -1440,7 +1461,7 @@ export function useReading(
       stopWaitingIfArrived();
       return true;
     },
-    [tryResume, revealPendingPlace, stopWaitingIfArrived, placeAt, cancelPendingSkip, dialect],
+    [tryResume, revealPendingPlace, stopWaitingIfArrived, placeAt, cancelPendingSkip, dialect, seekTo],
   );
 
   /** The Blocks of every section rendered so far, as Utterances — for the renderer, which draws them, and for the engine, which speaks them. */
