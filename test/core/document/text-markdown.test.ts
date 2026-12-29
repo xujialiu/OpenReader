@@ -1,6 +1,7 @@
 import { DOMParser } from '@xmldom/xmldom';
 import { strFromU8, strToU8, unzipSync } from 'fflate';
 import { expect, it } from 'vitest';
+import { markdownTarget } from '../../../src/core/document/markdown-archive';
 import { markdownReferences, type MarkdownImages } from '../../../src/core/document/text-markdown';
 import { generateTextEpub } from '../../../src/core/document/text-publication';
 
@@ -189,4 +190,18 @@ it('keeps a long run of math intact and declares MathML in every continued secti
     expect(pack.getElementById('s' + (i + 1))?.getAttribute('properties')).toBe('mathml');
     expect(Array.from(body.getElementsByTagName('span')).every(s => s.textContent === '3±2')).toBe(true);
   }
+});
+
+it('keeps the original destination when a ZIP manuscript extension contains escapes (#906)', () => {
+  const links = ['book%2Emd#here', 'book.m%64', '../part%23two.MARK%44OWN?q=1#end'];
+  const ignored = ['other%252Emd', 'other.txt#book%2Emd', 'https://example.org/book%2Emd', 'bad%FF%2Emd'];
+  const source = [...links, ...ignored].map((href, i) => '[label' + i + '](' + href + ')').join(' ');
+  const references = markdownReferences(source).links;
+  expect(references).toEqual(links);
+  expect(references.map(href => markdownTarget('dir/A.md', href))).toEqual([
+    { path: 'dir/book.md', fragment: 'here' }, { path: 'dir/book.md', fragment: '' },
+    { path: 'part#two.MARKDOWN', fragment: 'end' },
+  ]);
+  const { bodies: [body] } = convert(source);
+  expect(Array.from(body.getElementsByTagName('span'), span => span.getAttribute('data-or-link'))).toEqual(links);
 });

@@ -60,7 +60,11 @@ function relative(destination: string) {
 }
 
 function manuscript(destination: string) {
-  return relative(destination) && /\.(?:md|markdown)$/i.test(destination.split(/[?#]/, 1)[0]);
+  if (!relative(destination)) return false;
+  // Match the ZIP member name, but keep the encoded href as the routing key.
+  try {
+    return /\.(?:md|markdown)$/i.test(decodeURIComponent(destination.split(/[?#]/, 1)[0]));
+  } catch { return false; }
 }
 
 /** Walk the same tokens as conversion. Image descriptions are text, so links
