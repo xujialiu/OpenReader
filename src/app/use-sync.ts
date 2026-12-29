@@ -38,6 +38,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
+import type { DocumentId } from '../core/document/identity';
 import { sha256Hex } from '../core/document/sha256';
 import { withTimeout } from '../core/timeout';
 import { createPositionsTransport, inSyncRetryWindow, syncWarning, type PositionsTransport, type SyncOutcome } from '../core/sync/transport';
@@ -84,6 +85,8 @@ export interface SyncHandle {
   /**
    * One run, waited for up to `WAIT_MS`. Resolves with the outcome, null when
    * sync is off, or `'late'` when the bound ran out first — the run goes on.
+   * For Play, `adopted` also includes any positions a preceding run took
+   * that the Reader has yet to receive. The status still counts each run alone.
    * Also `'late'`, at once, when the server has just been found unreachable
    * (`noWaitReason`); the run is still started and goes on behind it.
    */
@@ -153,6 +156,15 @@ export function useSync(settings: AppSettings, library: Library, deps: SyncDeps 
     depsRef.current = deps;
   }, [settings, library, deps]);
 
+  // A queued Play can finish before React delivers the opening run's
+  // adoption. Keep each Id until the Reader has seen its event (#1090).
+  const pendingForPlay = useRef(new Map<DocumentId, number | undefined>());
+  useEffect(() => {
+    for (const [id, before] of pendingForPlay.current) {
+      if (library.adoptedAt[id] !== before) pendingForPlay.current.delete(id);
+    }
+  }, [library.adoptedAt]);
+
   // Switching off and back on can point at the very same folder with a new
   // password. A late response from the old activation still belongs to it.
   const activation = useRef<AbortController | null>(null);
@@ -160,6 +172,7 @@ export function useSync(settings: AppSettings, library: Library, deps: SyncDeps 
   useLayoutEffect(() => {
     const controller = new AbortController();
     activation.current = controller;
+    pendingForPlay.current.clear();
     // Neither a stalled request nor its retry history should keep Play from
     // waiting for the newly enabled folder (#771).
     transportRef.current = null;
@@ -184,7 +197,12 @@ export function useSync(settings: AppSettings, library: Library, deps: SyncDeps 
           return { ...platform.client(folder, password, signal), completeLegacyMerge: platform.pendingLegacyMerge?.(folder) };
         },
         local: () => libraryRef.current.positionsItems(),
-        adopt: (items) => libraryRef.current.adopt(items),
+        adopt: (items) => {
+          const shelf = libraryRef.current;
+          const adopted = shelf.adopt(items);
+          for (const id of adopted) pendingForPlay.current.set(id, shelf.adoptedAt[id]);
+          return adopted;
+        },
         now: () => depsRef.current.now(),
         // The status line says it; there is no second channel, and a sentence in
         // a box over the book would be the interruption design 0026 removed.
@@ -247,7 +265,9 @@ export function useSync(settings: AppSettings, library: Library, deps: SyncDeps 
         return 'late';
       }
       try {
-        return await withTimeout(runs.flush(trigger), WAIT_MS, () => new Error('late'));
+        const outcome = await withTimeout(runs.flush(trigger), WAIT_MS, () => new Error('late'));
+        if (trigger !== 'play' || !outcome || !pendingForPlay.current.size || runs !== transportRef.current) return outcome;
+        return { ...outcome, adopted: [...new Set([...outcome.adopted, ...pendingForPlay.current.keys()])] };
       } catch {
         return 'late';
       }

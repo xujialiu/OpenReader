@@ -55,7 +55,7 @@ async function open(remote: string | null, {
   let text = remote;
   const uploads: string[] = [];
   let migrated = false;
-  const library = { device: 'phone', positionsItems: () => local, adopt } as unknown as Library;
+  const library = { device: 'phone', positionsItems: () => local, adopt, adoptedAt: {} } as unknown as Library;
   const deps: SyncDeps = {
     now: () => 1_000_000,
     pendingLegacyMerge: () => legacy === undefined || migrated ? undefined : () => { migrated = true; },
