@@ -801,6 +801,23 @@ describe('listVoices', () => {
     await expect(provider(fetchImpl).listVoices()).rejects.toMatchObject({ kind: 'unknown', message: expect.stringContaining('model list') });
   });
 
+  it.each(['official', 'manual'])('reports a refusal without waiting for another caller’s %s Voice (#1064)', async source => {
+    const slow = deferred<Response>();
+    const cache = new FishVoiceCache();
+    const manual = source === 'manual';
+    const fetch = vi.fn(async (url: string) =>
+      url.includes('self=true') || url.endsWith(ID_A) ? refusal(401, 'no permission') : slow.promise);
+    const options = { includeOfficial: !manual, includeManual: manual, includeOwn: !manual, voices: ID_A + ' ' + ID_B };
+    const first = provider(fetch, options, { cache }).listVoices().catch(error => error);
+    const other = provider(fetch, { ...options, includeOwn: false, voices: ID_B }, { cache }).listVoices();
+    const outcome = await Promise.race([first, new Promise(resolve => setImmediate(() => resolve('waiting')))]);
+    const voice = model(ID_B, 'Shared');
+    slow.resolve(manual ? Response.json(voice) : publicPage([voice]));
+    await expect(other).resolves.toEqual([{ id: `en/${ID_B}`, label: 'Shared', locale: 'en' }]);
+    expect(outcome).toMatchObject({ kind: 'auth' });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
   it('rejects a refused key even when the other source answered', async () => {
     const fetchImpl = vi.fn(async (url: string) => {
       if (url.includes('self=true')) return new Response('No permission -- see authorization schemes', { status: 401 });

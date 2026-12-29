@@ -899,11 +899,12 @@ function fishClient(cfg: FishConfig, deps: FishDeps, anonymous: boolean): TTSPro
 
   type Attempt<T> = { value?: T; error?: unknown };
 
-  /** A shared load's result either way: it already carries the listing bound, so only the caller's own signal is added. */
+  /** A refusal ends the listing immediately. Other failures still allow partial results. */
   async function attemptShared<T>(promise: Promise<T>, signal: AbortSignal | undefined, what: string): Promise<Attempt<T>> {
     try {
       return { value: await forCaller(promise, signal, () => abortedError(what)) };
     } catch (error) {
+      if (authFailure(error)) throw error;
       return { error };
     }
   }
@@ -948,23 +949,22 @@ function fishClient(cfg: FishConfig, deps: FishDeps, anonymous: boolean): TTSPro
         ? cached(cache.official, account, (loadDeadline, loadSignal) => officialVoices(loadSignal, account, loadDeadline), OFFICIAL_WHAT, deadline)
         : null;
       const ownLoad = includeOwn ? cached(cache.own, account, (loadDeadline, loadSignal) => ownVoices(loadSignal, account, loadDeadline), OWN_WHAT, deadline) : null;
+
+      // A refusal can finish this caller before the shared official list settles.
+      // Release only its own empty snapshot on failure (#789, #1045, #1064).
+      const releaseEmptyOfficial = (voices: VoiceInfo[]) => {
+        if (!voices.length && cache.official.get(account)?.value === voices) cache.official.delete(account);
+      };
+      const fail = (error: unknown): never => {
+        void officialLoad?.then(releaseEmptyOfficial, () => {});
+        throw error;
+      };
       const [official, own] = await Promise.all([
         officialLoad ? attemptShared(officialLoad, signal, OFFICIAL_WHAT) : nothing(),
         ownLoad ? attemptShared(ownLoad, signal, OWN_WHAT) : nothing(),
-      ]);
+      ]).catch(fail);
 
-      // Empty and failed catalogues are both retried on the next open (#789, #1045).
-      // A slower caller must never evict a newer snapshot for this account.
-      const releaseEmptyOfficial = () => {
-        if (official.value?.length === 0 && cache.official.get(account)?.value === official.value) cache.official.delete(account);
-      };
-      const fail = (error: unknown): never => {
-        releaseEmptyOfficial();
-        throw error;
-      };
       const failures: unknown[] = [official.error, own.error].filter((error) => error !== undefined);
-      const authError = failures.find(authFailure);
-      if (authError) fail(authError);
       if (signal?.aborted) fail(abortedError(OWN_WHAT));
 
       const officialList = official.value ?? [];
@@ -975,14 +975,11 @@ function fishClient(cfg: FishConfig, deps: FishDeps, anonymous: boolean): TTSPro
       // millisecond early. Keep known IDs, but do not start a fresh request.
       const expired = failures.some(error => error instanceof ListingTimeout && error.deadline >= deadline);
       const pastedResults = await Promise.all(ids.map((id) =>
-        attemptShared(sharedPastedRequest(id, expired ? null : deadline), signal, `Fish Audio voice ${id}`)));
+        attemptShared(sharedPastedRequest(id, expired ? null : deadline), signal, `Fish Audio voice ${id}`))).catch(fail);
       const pastedList: VoiceInfo[] = [];
       for (const result of pastedResults) {
         if (result.value) pastedList.push(result.value);
-        if (result.error !== undefined) {
-          if (authFailure(result.error)) fail(result.error);
-          failures.push(result.error);
-        }
+        if (result.error !== undefined) failures.push(result.error);
       }
       if (signal?.aborted) fail(abortedError(OWN_WHAT));
 
@@ -994,7 +991,7 @@ function fishClient(cfg: FishConfig, deps: FishDeps, anonymous: boolean): TTSPro
       // models of its own. Disabling that source hides it without changing its id.
       const defaults: VoiceInfo[] = includeOwn ? [{ id: `${MULTILINGUAL}/${DEFAULT_VOICE}`, label: DEFAULT_VOICE_LABEL, locale: MULTILINGUAL }] : [];
       const voices = mergeVoices(officialList, ownList, pastedList, defaults);
-      if (!voices.length) releaseEmptyOfficial();
+      if (!voices.length) releaseEmptyOfficial(officialList);
       return voices;
     },
 

@@ -207,3 +207,27 @@ describe('the app: the start-up listing, then the Voice list opened once the ser
     expect(opened).toEqual({ asked: false, shown: [...COMPATIBLE_DEFAULT_VOICES], note: null });
   });
 });
+
+it('reports a Fish Audio Voice refusal before Test connection expires on a stalled source (#1064)', async () => {
+  vi.useFakeTimers();
+  const previous = globalThis.fetch;
+  try {
+    keys.readProviderKey.mockResolvedValueOnce({ outcome: 'found', secret: 'fixture-refused-source' });
+    globalThis.fetch = async input => {
+      const url = String(input);
+      if (url.endsWith('page_size=1')) {
+        await new Promise(resolve => setTimeout(resolve, 5000));
+        return Response.json({ items: [] });
+      }
+      if (url.includes('author_id=')) return new Promise<Response>(() => {});
+      return new Response('no permission', { status: 401 });
+    };
+    const settings = { ...DEFAULT_SETTINGS, fish: { ...DEFAULT_SETTINGS.fish, includeOwn: true } };
+    const result = testProviderConnection(settings, 'fish').catch(error => error);
+    await vi.advanceTimersByTimeAsync(16000);
+    expect(await result).toMatchObject({ kind: 'auth', message: expect.stringContaining('401') });
+  } finally {
+    globalThis.fetch = previous;
+    vi.useRealTimers();
+  }
+});
