@@ -1810,6 +1810,8 @@ export async function removeDownloads(document: string): Promise<void> {
     detachPlanJobs(document);
     inventories.delete(document);
     savedVoiceSnapshots.delete(document);
+    // A read already in progress may hold the old bytes and Voice list.
+    if (inventoryJobs.has(document)) inventoryDirty.add(document);
     retainedFallback.delete(document);
     emit();
   }, commit);
@@ -1983,6 +1985,7 @@ async function loadPlan(
         } catch (error) {
           // The previous plan remains usable, including its normal Recheck if
           // an old walk produced different text. Reopen or relaunch to retry.
+          if (!currentJob()) return null;
           retainedFallback.add(document);
           debugLog('offline', `Retained Download navigation for ${shortId(document)}: ${describeProblem(error)}`);
           plan = await repository.plan(document);
@@ -1992,6 +1995,8 @@ async function loadPlan(
         await repository.savePlan(document, plan, true);
         plan = await repository.plan(document);
       }
+      // A navigation check or a plan save can outlast Document removal.
+      if (!currentJob()) return null;
       if (plan) plans.set(document, plan);
       return plan;
     })();

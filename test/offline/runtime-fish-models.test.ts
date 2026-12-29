@@ -405,6 +405,31 @@ it('keeps old free addresses through a real SQLite upgrade, scopes chapter delet
   expect(await repository.inventory('book')).toEqual([]);
 });
 
+it('does not publish a pre-deletion inventory after a delayed Voice lookup (#1056)', async () => {
+  const { runtime, repository, catalog } = await fixture();
+  await start(runtime);
+  await repository.saveClip('book', voice, 'One.', clip(FREE), () => true);
+  const gate = Promise.withResolvers<void>();
+  const read = Promise.withResolvers<void>();
+  const voices = catalog.savedVoices.bind(catalog);
+  vi.spyOn(catalog, 'savedVoices').mockImplementationOnce(async key => {
+    const result = await voices(key);
+    read.resolve();
+    await gate.promise;
+    return result;
+  });
+  const pending = runtime.requestInventory('book');
+  await read.promise;
+  await runtime.removeDownloads('book');
+  gate.resolve();
+  await pending;
+  await runtime.requestInventory('book');
+  expect(await repository.inventory('book')).toEqual([]);
+  expect(runtime.occupied('book')).toBe(0);
+  expect(runtime.savedVoices('book')).toEqual([]);
+  expect(runtime.hasSavedVoice('book', voice.provider, voice.voice)).toBe(false);
+});
+
 it('makes a new Model selectable while the old Model is still checking its files (#584)', async () => {
   const { runtime, repository, files } = await fixture();
   const current = { ...voice, model: 's3-pro-free' };
