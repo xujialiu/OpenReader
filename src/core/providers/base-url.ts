@@ -6,8 +6,10 @@
  * `http://localhost:8880/v1/v1/audio/speech`.
  */
 export function normalizeBaseURL(url: string): string {
-  return url
-    .trim()
+  const base = url.trim();
+  // Only a path can carry the SDK suffix. A local host can itself be named v1.
+  const authority = /^[a-z][a-z0-9+.-]*:\/\/[^/]+/i.exec(base)?.[0] ?? '';
+  return authority + base.slice(authority.length)
     .replace(/\/+$/, '')
     .replace(/\/v1$/i, '')
     .replace(/\/+$/, '');

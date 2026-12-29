@@ -53,3 +53,29 @@ it('normalizes just the path and keeps query values off the displayed base (#500
   expect(address.endpoint('/v1/models')).toBe('https://fixture.invalid/proxy/v1/models?a=1&a=%23+?&path=/v1');
   expect(providerAddress('https://fixture.invalid#note?x=1').endpoint('/v1/models')).toBe('https://fixture.invalid/v1/models');
 });
+
+it.each([
+  ['http://v1', 'http://v1', ''],
+  ['https://V1/?region=local#note', 'https://V1', '?region=local'],
+  ['http://v1/v1/', 'http://v1', ''],
+])('keeps the hostname when building Provider routes at %s (#1069)', async (baseURL, host, query) => {
+  const requests: string[] = [];
+  const fetch: typeof globalThis.fetch = async input => {
+    const url = String(input);
+    requests.push(url);
+    if (url.includes('/audio/voices')) return Response.json({ voices: ['af_bella'] });
+    if (url.includes('/dev/')) return Response.json({ audio: 'AQI=' });
+    return new Response(Uint8Array.of(1, 2));
+  };
+  const options = { signal: new AbortController().signal, voice: 'af_bella' };
+  const compatible = createCompatibleProvider({ baseURL, apiKey: '', model: 'fixture' }, { fetch });
+  const kokoro = kokoroAdapter.create(baseURL, { fetch });
+  for (const provider of [compatible, kokoro]) {
+    await provider.listVoices();
+    await provider.synthesize('Hi', options);
+  }
+  expect(requests).toEqual([
+    host + '/v1/audio/voices' + query, host + '/v1/audio/speech' + query,
+    host + '/v1/audio/voices' + query, host + '/dev/captioned_speech' + query,
+  ]);
+});
