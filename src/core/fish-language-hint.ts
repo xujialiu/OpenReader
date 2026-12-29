@@ -89,6 +89,13 @@ export function countWords(text: string, limit = Number.POSITIVE_INFINITY): numb
   let inWord = false;
   for (let i = 0; i < chars.length; i++) {
     const ch = chars[i];
+    // Some modifiers (々, ゝ, ๆ) share their base letter's script.
+    // Check them before counting that script one letter at a time (#989).
+    if (/\p{Lm}/u.test(ch)) {
+      let base = i - 1;
+      while (base >= 0 && MARK.test(chars[base])) base--;
+      if (base >= 0 && PER_LETTER.test(chars[base]) && LETTER.test(chars[base])) continue;
+    }
     // Thai digits and other script-specific numbers still form numeric runs (#794).
     if (PER_LETTER.test(ch) && !/\p{N}/u.test(ch)) {
       inWord = false;
@@ -98,8 +105,8 @@ export function countWords(text: string, limit = Number.POSITIVE_INFINITY): numb
     if (WORD.test(ch) || CONNECTOR.test(ch)) {
       if (!inWord) {
         // A variation selector on a symbol is a mark, as is an accent.
-        // Neither starts a word. A modifier can belong to a preceding letter.
-        if (MARK.test(ch) || (/\p{Lm}/u.test(ch) && i > 0 && PER_LETTER.test(chars[i - 1]))) continue;
+        // Neither starts a word.
+        if (MARK.test(ch)) continue;
         // The reference counts a run of connectors, but skips a lone one.
         if (CONNECTOR.test(ch)) {
           let next = i + 1;
