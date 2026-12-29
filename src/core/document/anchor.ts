@@ -207,6 +207,10 @@ function originalSpan(text: string, match: AnchorMatch): AnchorEvidence {
 
 function searchNormalized(anchor: TextAnchor, text: string, startsBefore: number, approximate: boolean): AnchorEvidence {
   const tokens = tokenize(text);
+  // Treat wide and Arabic number separators like their ASCII equivalents
+  // for word edges only. Each replacement preserves the original offsets.
+  const narrowed = text.replace(/[．﹒٫]/g, '.').replace(/[，﹐٬]/g, ',').replace(/＇/g, "'");
+  const boundaries = narrowed === text ? tokens : tokenize(narrowed);
 
   const prefixKeys = tokenize(anchor.prefix).map((token) => token.key);
   const suffixKeys = tokenize(anchor.suffix).map((token) => token.key);
@@ -223,7 +227,7 @@ function searchNormalized(anchor: TextAnchor, text: string, startsBefore: number
       // quotation starting there belongs to that later Block instead (#682).
       if (span.start >= startsBefore) continue;
       if (best && span.matched < best.matched) continue;
-      if (!quotationEdgesAgree(anchor, text, tokens, span)) continue;
+      if (!quotationEdgesAgree(anchor, text, boundaries, span)) continue;
       if (best && equallyRanked) return { ...best, ambiguous: true };
       const context = contextScore(tokens, prefixKeys, suffixKeys, span,
         agreement === 'exact' && prefixCut && text.endsWith(anchor.prefix, span.start),
@@ -295,6 +299,7 @@ function characterSpans(text: string, exact: string): Span[] {
 }
 
 const WORD_START = /^[\p{L}\p{M}\p{N}]/u;
+const WORD_CONTROL = /[\u00ad\u200c\u200d\u2060\ufeff]/u;
 const WORD_END = /[\p{L}\p{M}\p{N}]$/u;
 
 /**
@@ -312,8 +317,13 @@ function quotationEdgesAgree(anchor: TextAnchor, text: string, tokens: readonly 
   }
   const before = Array.from(text.slice(Math.max(0, span.start - 2), span.start)).at(-1) ?? '';
   const after = text.slice(span.end, span.end + 2);
-  const left = WORD_END.test(before) && WORD_START.test(text.slice(span.start, span.start + 2));
-  const right = WORD_END.test(text.slice(Math.max(0, span.end - 2), span.end)) && WORD_START.test(after);
+  // A soft hyphen or joiner between letters does not end the word.
+  // Compare the actual adjacent characters with the saved context below.
+  let from = span.start, to = span.end;
+  while (from > 0 && WORD_CONTROL.test(text[from - 1])) from--;
+  while (to < text.length && WORD_CONTROL.test(text[to])) to++;
+  const left = WORD_END.test(text.slice(Math.max(0, from - 2), from)) && WORD_START.test(text.slice(span.start, span.start + 2));
+  const right = WORD_END.test(text.slice(Math.max(0, span.end - 2), span.end)) && WORD_START.test(text.slice(to, to + 2));
   if (!anchor.prefix.endsWith(before) && (left || insideToken(span.start))) return false;
   if (!anchor.suffix.startsWith(Array.from(after)[0] ?? '') && (right || insideToken(span.end))) return false;
   return true;
