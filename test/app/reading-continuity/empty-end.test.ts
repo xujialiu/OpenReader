@@ -319,6 +319,45 @@ describe('Play before the chosen Contents start arrives (#623)', () => {
   });
 });
 
+it.each(['browse', 'failure', 'pause', 'browse during Play'] as const)('preserves a completed sentence after a pending Skip ends via %s (#932)', async how => {
+  const book = await open(2);
+  try {
+    const here = blocks(1, ['Here.', 'Next.']);
+    await book.report(here, 1);
+    await book.press(r => r.stopAt({ kind: 'sentence' }));
+    await book.play();
+    await book.hearAll();
+    expect(book.status).toMatchObject({ utterance: 0, playing: false });
+    await book.press(r => r.skip('previous-sentence'));
+    expect(world.prepareSection).toHaveBeenCalledWith(0);
+    if (how === 'failure') await book.press(() => world.onTextError!(0, 'timeout'));
+    if (how === 'browse') await book.press(r => r.goToSection(1));
+    if (how === 'pause') { await book.play(); await book.pause(); }
+    if (how === 'browse during Play') {
+      await book.play();
+      await book.press(r => r.goToSection(1));
+    } else await book.play();
+    expect(book.status).toMatchObject({ utterance: 1, playing: true });
+    expect(world.nodes.at(-1)?.queue).toHaveLength(1);
+  } finally { await book.close(); }
+});
+
+it('keeps the Document end after Previous fails (#932)', async () => {
+  const book = await open(2);
+  try {
+    await book.report(blocks(1, ['Final.']), 1);
+    await book.play();
+    await book.hearAll();
+    expect(book.status.note).toContain(ENDED);
+    await book.press(r => r.skip('previous-sentence'));
+    await book.press(() => world.onTextError!(0, 'timeout'));
+    await book.play();
+    expect(book.status).toMatchObject({ playing: false, buffering: false });
+    expect(book.status.note).toContain(ENDED);
+    expect(world.nodes.at(-1)?.queue).toHaveLength(0);
+  } finally { await book.close(); }
+});
+
 describe('completed text survives a Reading reload (#788)', () => {
   it('waits for Previous after a Voice rebuild at the end', async () => {
     const book = await open(2);

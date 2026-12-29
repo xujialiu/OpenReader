@@ -732,7 +732,17 @@ export function useReading(
   const cancelPendingSkip = useCallback(() => {
     if (!pendingSkipRef.current) return;
     pendingSkipRef.current = null;
-    engineRef.current?.seek(atRef.current ?? 0);
+    const engine = engineRef.current;
+    if (!engine) return;
+    const at = atRef.current ?? 0;
+    if (!completedRef.current) return engine.seek(at);
+    // Only seek releases silence, but it also reopens the finished Clip.
+    // Restore completion before restarting playback or read-ahead (#932).
+    const playing = engine.snapshot().playing;
+    if (playing) engine.pause();
+    engine.seek(at);
+    engine.load(loadedRef.current, at, { completed: true, quiet: true });
+    if (playing) engine.play();
   }, []);
 
   /**
