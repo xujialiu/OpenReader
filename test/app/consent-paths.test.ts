@@ -95,8 +95,8 @@ describe('a selection reaches a lookup service only through the gate', () => {
  * question sat inside the clip fetcher's 60 s clock, and a Voice switch's
  * 120 s deadline was running from the choice. So an alert left open read as a
  * Provider that had stopped answering. The owner's answer is taken before
- * either clock now. These pin where, because the engine that holds the second
- * clock cannot run under Node (`engine.ts`).
+ * either clock now. These pin the dispatch and clearance paths. The engine's
+ * two-request and queued cases run in engine-missing-audio.test.ts.
  */
 describe('the owner\'s answer is taken before any clock starts (#109)', () => {
   it('asks in the clip fetcher before its timed synthesis, inside the job every Utterance wanting the text shares', () => {
@@ -131,7 +131,14 @@ describe('the owner\'s answer is taken before any clock starts (#109)', () => {
     expect(choosing).not.toMatch(/setTimeout\s*\(/);
     const starting = between(engine, 'function startDeadline(target: PendingSwitch)', 'function prepareSwitch()', 'src/playback/engine.ts');
     pin(starting, '}, 120_000);', 'startDeadline() in src/playback/engine.ts');
-    pin(engine, 'if (target.uncleared.size === 0) startDeadline(target);', 'src/playback/engine.ts');
+    pin(starting, 'if (pending !== target || target.armed || target.deadline || disposed) return;', 'startDeadline()');
+    const preparing = between(engine, 'function prepareSwitch()', 'const engine: PlaybackEngine = {', 'src/playback/engine.ts');
+    pin(preparing, 'const request = { index: at, cleared: false };', 'prepareSwitch()');
+    pin(preparing, 'const current = () => pending === target && !disposed && target.fetching.get(request.index) === request;', 'prepareSwitch()');
+    const cleared = between(preparing, 'void target.fetcher.fetch(at, text.text, text.speakable, () => {',
+      '}, () => current() && !target.armed', 'prepareSwitch()');
+    pin(cleared, 'if (!current()) return;\n        request.cleared = true;', 'the active request’s clearance callback');
+    pin(cleared, 'if ([...target.fetching.values()].every(r => r.cleared)) startDeadline(target);', 'the Voice deadline');
     expect(engine.match(/\bstartDeadline\(/g)).toHaveLength(2);
   });
 });
