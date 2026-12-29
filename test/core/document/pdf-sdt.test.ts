@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { pdfReadingPercentage } from '../../../src/app/pdf-progress';
 import type { PdfPage, PdfSource } from '../../../src/core/document/pdf';
 import { pdfHit, pdfRanges } from '../../../src/core/document/pdf-layout';
 import { pdfNarration } from '../../../src/core/document/pdf-narration';
@@ -84,6 +85,38 @@ it.each([['   First body sentence.', 1], ['——', 2]] as const)('resumes beyon
   expect(resume(nodes)).toBe(expected);
   expect(resume(nodes.slice(0, 2))).toBe(-1);
 });
+
+it.each([
+  ['A smalbag.', 'A small bag.', 6, 'l '],
+  ['A smallbag.', 'A small bag.', 7, ' '],
+  ['A \ue01feld.', 'A field.', 2, 'fi'],
+] as const)('resumes after the verified silent row “%s” before searching for earlier prose (#937)',
+  (raw, printed, offset, text) => {
+    const after = 'The tide fell.';
+    const page = sheet([[printed, 10, 20, 180], [raw, 10, 60, 180], [after, 10, 100, 180]]);
+    const source = { pages: [page], outline: [] };
+    const { start } = page.lines[1];
+    const correction = [{ at: start + offset, text }];
+    if (text === 'fi') page.expansions = correction;
+    else page.insertions = correction;
+    const read = (type: string) => project(source, [
+      node('paragraph', printed, 0, 10, 20, 180), node(type, printed, 0, 10, 60, 180),
+      node('paragraph', after, 0, 10, 100, 180),
+    ]);
+    const old = read('paragraph'), layout = read('table');
+    const saved = pdfReadingPlace(pdfNarration(old.blocks, 'en')[1], old.blocks)!;
+    const current = pdfNarration(layout.blocks, 'en');
+    const next = pdfReadingPlace(current[1], layout.blocks)!;
+    expect(pdfReadingPercentage(layout, saved)).toBe(pdfReadingPercentage(layout, next));
+    const resume = (exact: string, prefix = '') => pdfSilentResume(layout,
+      { ...saved, anchor: { ...saved.anchor, exact, prefix } }, current);
+    expect(resume(printed)).toEqual({ page: 0, utterance: 1 });
+    expect(resume(raw)).toEqual({ page: 0, utterance: 1 });
+    expect(resume(printed, 'Different prefix')).toBeNull();
+    expect(resume('A different row.')).toBeNull();
+    page.expansions = page.insertions = undefined;
+    expect(resume(printed)).toBeNull();
+  });
 
 it.each(['Table 3. Lake depth', 'Lake depth'])('skips the caption “%s” and keeps independent and detached prose', title => {
   const values = [title, 'Depth in metres', 'Shallow 12 8 6', 'a Depth at low tide.',
