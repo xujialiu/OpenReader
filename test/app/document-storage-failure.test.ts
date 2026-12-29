@@ -53,6 +53,8 @@ vi.mock('expo-file-system', () => {
     }
     get exists() { return this.uri !== disk.inaccessible && disk.files.has(this.uri); }
     textSync() { return disk.files.get(this.uri); }
+    get modificationTime() { return 1000; }
+    async text() { return this.textSync(); }
     async bytes() { return Uint8Array.from(Buffer.from(disk.files.get(this.uri)!, 'latin1')); }
     async base64() { return disk.files.get(this.uri); }
     writeSync(data: string | Uint8Array) { disk.files.set(this.uri, typeof data === 'string' ? data : Buffer.from(data).toString('latin1')); }
@@ -700,21 +702,23 @@ it('keeps the registered Document without navigating when removal of the picker 
   expect(app.library.note).toContain('Cleanup refused');
 });
 
-it.each(['truncated', 'misplaced', 'no previous Cover', 'no restored Cover', 'cleanup refused', 'refused'])(
-  'refreshes Cover and Reading Progress after EPUB repair, %s (#938, #1029)', async fault => {
+it.each(['truncated', 'misplaced', 'no previous Cover', 'no restored Cover', 'cleanup refused', 'refused',
+  'fresh import', 'fresh import without old Cover', 'same metadata'])(
+  'refreshes Cover and Reading Progress after EPUB repair, %s (#938, #1029, #1046)', async fault => {
     const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
     disk.identify.mockImplementation(identifyFile);
-    const archive = (picture?: Uint8Array, repack = false) => zip([
+    const fresh = fault.startsWith('fresh import');
+    const archive = (picture?: Uint8Array, repack = false, text = 'Text.') => zip([
       ...(repack ? [{ name: 'META-INF/', data: new Uint8Array() }] : []),
       { name: 'META-INF/container.xml', data: utf8('<container><rootfile full-path="book.opf"/></container>') },
       { name: 'book.opf', data: utf8('<package><metadata><title>' + fault + '</title></metadata><manifest>' +
         (picture ? '<item href="p.jpg" properties="cover-image" media-type="image/jpeg"/>' : '') +
         '<item id="a" href="a.xhtml"/></manifest><spine><itemref idref="a"/></spine></package>') },
       ...(picture ? [{ name: 'p.jpg', data: picture }] : []),
-      { name: 'a.xhtml', data: utf8('<html><head/><body><p>Text.</p><p>Read.</p></body></html>') },
+      { name: 'a.xhtml', data: utf8('<html><head/><body><p>' + text + '</p><p>Read.</p></body></html>') },
     ]);
     const restored = fault === 'no restored Cover' ? undefined : reportCover.bytes;
-    const initial = fault === 'no previous Cover' ? undefined : scanCover.bytes;
+    const initial = fault === 'no previous Cover' || fault === 'fresh import without old Cover' ? undefined : scanCover.bytes;
     new File(source).writeSync(archive(restored));
     const { identity } = await identifyFile(new File(source));
     const position = readingPositionAt(createLocator('epub', 'epubcfi(/6/2!/4/4)'), 'Read.', 0, 5, entry.stamp);
@@ -722,7 +726,8 @@ it.each(['truncated', 'misplaced', 'no previous Cover', 'no restored Cover', 'cl
     disk.files.set('file:///documents/library.json', catalogue);
     if (fault === 'misplaced') new File(source).writeSync(archive(restored, true));
     const kept = documentFile(identity.id, 'epub');
-    kept.writeSync(fault === 'truncated' ? 'TRUNCATED' : archive(initial));
+    // Spaces keep the byte count equal but change the index's non-space length.
+    kept.writeSync(fault === 'truncated' ? 'TRUNCATED' : archive(initial, false, fault === 'same metadata' ? 'A    ' : 'Text.'));
     let app!: Library;
     let result!: { cover?: string | null; percent: number | null };
     function Row({ book }: { book: LibraryEntry }) {
@@ -741,17 +746,23 @@ it.each(['truncated', 'misplaced', 'no previous Cover', 'no restored Cover', 'cl
       const picture = () => result.cover ? disk.files.get(result.cover) : result.cover;
       if (fault === 'truncated') expect(result).toEqual({ cover: null, percent: null });
       else expect(picture()).toBe(initial ? scanCover.stored : null);
+      if (fault === 'same metadata') {
+        expect(kept.size).toBe(new File(source).size);
+        expect(result.percent).toBe(17);
+      }
+      if (fresh) await act(async () => app.remove(identity.id));
       if (fault === 'refused') disk.failure = 'replace';
       if (fault === 'cleanup refused') disk.refusedCleanup = result.cover!;
       await act(async () => {
         const adding = app.add(new File(source), { move: false });
         if (disk.failure) await expect(adding).rejects.toThrow('Replacement refused');
-        else expect((await adding)?.duplicate).toBe(true);
+        else expect((await adding)?.duplicate).toBe(!fresh);
+        if (fresh) app.reached(identity.id, position);
       });
       await settle();
       expect(result.percent).toBe(50);
       expect(picture()).toBe(disk.failure ? scanCover.stored : restored ? reportCover.stored : null);
-      expect(disk.files.get('file:///documents/library.json')).toBe(catalogue);
+      if (!fresh) expect(disk.files.get('file:///documents/library.json')).toBe(catalogue);
     } finally { vi.useRealTimers(); }
   });
 

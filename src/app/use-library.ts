@@ -40,7 +40,7 @@ import { openFolderStore } from './folder-storage';
 
 import { APP_NAME } from '../build/app-name';
 import { nextStamp, stampPlace, type DocumentId, type LibraryEntry, type ReadingPlace } from '../core/document';
-import { needsReadingCopy } from '../core/document/identity';
+import { isKindleFormat, needsReadingCopy } from '../core/document/identity';
 import type { PositionsItem } from '../core/sync/positions-file';
 
 import { prepareReadingCopy, type EncodingChoice } from './text-import';
@@ -160,6 +160,14 @@ export interface AddOptions {
 }
 
 const byNewestFirst = (a: LibraryEntry, b: LibraryEntry): number => b.stamp.at - a.stamp.at;
+
+// A new registration can reuse an old key after Delete (#1046). Only
+// retire cached results once the replacement has committed.
+function refreshPublication({ id, format }: LibraryEntry) {
+  if (format === 'pdf') return;
+  if (format === 'epub' || isKindleFormat(format)) forgetEpubCover(id);
+  refreshReadingProgress(id);
+}
 
 const NOTHING_READ: LoadedLibrary = {
   entries: [], problems: [], ignored: [], frozen: true, note: 'The Library has not been read. Nothing was written.',
@@ -287,12 +295,7 @@ export function useLibrary(): Library {
           keepFile({ ...added, identity: exact }, source, keepOptions);
           if (exact.format === 'epub') importContents.current.set(exact.id, added.filesId);
         } else keepRepackedFile(kept, added.filesId, source, keepOptions);
-        // The replaced archive may have been a different readable EPUB.
-        // Retire its picture before asking mounted rows to look again.
-        if (kept.format === 'epub') {
-          forgetEpubCover(kept.id);
-          refreshReadingProgress(kept.id);
-        }
+        if (kept.format === 'epub' || added.readingCopy) refreshPublication(kept);
         setEntries([...entries]);
         return { entry: kept, duplicate: true };
       };
@@ -354,6 +357,7 @@ export function useLibrary(): Library {
         }
       });
       if (entry.format === 'epub') importContents.current.set(entry.id, added.filesId);
+      refreshPublication(entry);
       return { entry, duplicate: false };
     },
     [commit, stamp, folders],

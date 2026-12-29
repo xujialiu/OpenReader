@@ -29,6 +29,8 @@ function workSlice() {
 const building = new Map<DocumentId, Promise<SectionLength[]>>();
 const revisions = new Map<DocumentId, number>();
 const watchers = new Set<() => void>();
+const stale = new Set<DocumentId>();
+const indexDirectory = () => new Directory(Paths.cache, 'reading-lengths-v5');
 function subscribe(listener: () => void) {
   watchers.add(listener);
   return () => { watchers.delete(listener); };
@@ -43,15 +45,23 @@ export function usePublicationRevision(id: DocumentId) {
 export function refreshReadingProgress(id: DocumentId) {
   revisions.set(id, (revisions.get(id) ?? 0) + 1);
   building.delete(id);
+  // The replacement can have the same size and modification time (#1046).
+  // Bypass the old index until fresh lengths have been written.
+  stale.add(id);
+  try {
+    const file = new File(indexDirectory(), id + '.json');
+    if (file.exists) file.delete();
+  } catch { /* A refused cache deletion cannot undo an import. */ }
   for (const notify of watchers) notify();
 }
 
 async function loadIndex(id: DocumentId) {
   const archive = documentFile(id, 'epub');
   const source = [archive.size, archive.modificationTime].join('/');
-  const directory = new Directory(Paths.cache, 'reading-lengths-v5');
+  const revision = revisions.get(id);
+  const directory = indexDirectory();
   const file = new File(directory, id + '.json');
-  if (file.exists) {
+  if (!stale.has(id) && file.exists) {
     try {
       const cached = JSON.parse(await file.text());
       const lengths: unknown = cached?.lengths;
@@ -61,8 +71,12 @@ async function loadIndex(id: DocumentId) {
   }
   const lengths = await withBook(id, (archive) => indexReadingText(archive, workSlice()));
   try {
+    // A scan can still hold the old archive. Publish the finished index
+    // without yielding between the revision check and the cache write.
+    if (revisions.get(id) !== revision) return lengths;
     directory.create({ intermediates: true, idempotent: true });
-    await file.write(JSON.stringify({ source, lengths }));
+    file.writeSync(JSON.stringify({ source, lengths }));
+    stale.delete(id);
   } catch { /* These lengths still serve this request when the cache cannot be written. */ }
   return lengths;
 }
