@@ -123,6 +123,8 @@ public final class OpenReaderStoreModule: Module {
   /// From iOS 18.2 StoreKit wants the scene the sheet belongs to.
   @MainActor
   private static func buy(_ product: Product) async throws -> Product.PurchaseResult {
+    // The app can leave the foreground during the native product lookup (#955).
+    guard UIApplication.shared.applicationState == .active else { return .userCancelled }
     if #available(iOS 18.2, *),
        let scene = UIApplication.shared.connectedScenes
          .first(where: { $0.activationState == .foregroundActive }) as? UIWindowScene {
