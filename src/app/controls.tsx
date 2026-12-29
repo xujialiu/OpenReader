@@ -18,7 +18,7 @@
 
 import { Button, Host, Image as SymbolImage, Menu, RNHostView, Toggle, type ToggleProps } from '@expo/ui/swift-ui';
 import {
-  accessibilityAddTraits, accessibilityElement, accessibilityLabel, buttonStyle, contentShape,
+  accessibilityAddTraits, accessibilityElement, accessibilityLabel, accessibilityValue, buttonStyle, contentShape,
   disabled as nativeDisabled, font, frame, glassEffect, menuOrder, shapes,
 } from '@expo/ui/swift-ui/modifiers';
 import { Children, createContext, isValidElement, useContext, useMemo, useState, type ReactNode } from 'react';
@@ -588,8 +588,8 @@ export interface Choice<T extends string | number> {
  * replaces them starts with no traits at all — measured, XCTest saw it as an
  * `Other` until `isButton` was added back.
  */
-export function ChoiceMenu<T extends string | number>({ label, choices, chosen, onChoose, children, disabled = false }: {
-  label: string; choices: readonly Choice<T>[]; chosen: T; onChoose(next: T): void; children: ReactNode; disabled?: boolean;
+export function ChoiceMenu<T extends string | number>({ label, choices, chosen, onChoose, children, disabled = false, busy = false }: {
+  label: string; choices: readonly Choice<T>[]; chosen: T; onChoose(next: T): void; children: ReactNode; disabled?: boolean; busy?: boolean;
 }) {
   const current = choices.find((choice) => choice.value === chosen)?.label ?? '';
   const { fontScale } = useWindowDimensions();
@@ -607,7 +607,9 @@ export function ChoiceMenu<T extends string | number>({ label, choices, chosen, 
       <Host ignoreSafeArea="all" style={[StyleSheet.absoluteFill, { height }]}>
       <Menu
         label={<RNHostView><View style={styles.menuRow} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">{children}</View></RNHostView>}
-        modifiers={[nativeDisabled(disabled), menuOrder('fixed'), accessibilityElement('ignore'), accessibilityLabel(current ? `${label}, ${current}` : label), accessibilityAddTraits(['isButton'])]}
+        modifiers={[nativeDisabled(disabled), menuOrder('fixed'), accessibilityElement('ignore'),
+          accessibilityLabel(current ? `${label}, ${current}` : label), accessibilityAddTraits(['isButton']),
+          ...(busy ? [accessibilityValue('Pending')] : [])]}
       >
         {choices.map((choice) => (
           <Toggle key={choice.value} label={choice.label} systemImage={choice.icon} isOn={choice.value === chosen}
@@ -689,14 +691,20 @@ export function HeaderButton({ label, icon, title, onPress, disabled }: {
 export function DocumentRow({ title, progress, cover, wholePage, onPress, onLongPress, onActions, disabled, selected }: {
   title: string; progress: string; cover?: string | null; wholePage?: boolean; onPress(event: GestureResponderEvent): void; onLongPress?(): void; onActions(): void; disabled?: boolean; selected?: boolean;
 }) {
-  const [failed, setFailed] = useState<string | null>(null);
-  const image = cover && failed !== cover ? cover : null;
   return <LibraryRow title={title} summary={progress} label={progress ? `${title}, ${progress}` : title} actionsLabel={`Actions for ${title}`}
     onPress={onPress} onLongPress={onLongPress} onActions={onActions} disabled={disabled} selected={selected}
-    illustration={<View style={[styles.cover, !(wholePage && image) && styles.roundedCover]}>
-      {image ? <Image source={{ uri: image }} style={styles.coverImage}
-        resizeMode="contain" onError={() => setFailed(image)} /> : <Icon name="book" color={INK.quiet} size={28} />}
-    </View>} />;
+    illustration={<DocumentCover key={cover ?? ''} uri={cover} wholePage={wholePage} />} />;
+}
+
+// A fresh lookup can restore the same URI. Keep any load error with the
+// mounted picture so it retires when the source changes or goes away (#992).
+function DocumentCover({ uri, wholePage }: { uri?: string | null; wholePage?: boolean }) {
+  const [failed, setFailed] = useState(false);
+  const image = uri && !failed;
+  return <View style={[styles.cover, !(wholePage && image) && styles.roundedCover]}>
+    {image ? <Image source={{ uri }} style={styles.coverImage}
+      resizeMode="contain" onError={() => setFailed(true)} /> : <Icon name="book" color={INK.quiet} size={28} />}
+  </View>;
 }
 
 export function FolderRow({ title, summary, onPress, onActions, disabled, selected }: {
