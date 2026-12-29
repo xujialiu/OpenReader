@@ -189,6 +189,8 @@ interface Options {
   replies?: Record<number, Reply>;
   slow?: number[];
   from?: number;
+  stopLineAt?(from: number): number | null;
+  onStopLine?(at: number): void;
 }
 
 /** A Reading of `lines` from `from`, already playing. */
@@ -213,6 +215,7 @@ function reading(lines: readonly string[], options: Options = {}) {
       wasPlaying = state.playing;
     },
     onOutOfText: () => notes.push('out of text'),
+    stopLineAt: options.stopLineAt, onStopLine: options.onStopLine,
   });
   engines.push(engine);
   engine.load(utterances, options.from ?? 0);
@@ -231,6 +234,33 @@ function reading(lines: readonly string[], options: Options = {}) {
 
 const ONE = ['Only one sentence here.'];
 const THREE = ['First one here.', 'Second one here.', 'Third one here.'];
+
+it('finishes the resumed sentence when a section reports after the Sleep Timer expires (#978)', async () => {
+  const stopped: number[] = [];
+  let expired = false;
+  const r = reading(THREE.slice(0, 2), {
+    slow: [1], stopLineAt: from => expired ? from : null, onStopLine: at => stopped.push(at),
+  });
+  await r.run(0.7);
+  expect(r.engine.snapshot().queued).toBe(0);
+  r.engine.pause();
+  r.old.release(1);
+  await settle();
+  expect(r.engine.snapshot()).toMatchObject({ playing: false, utterance: 0, queued: 1 });
+
+  r.engine.play();
+  await r.run(0.1);
+  expect(r.cues.at(-1)).toBe(1);
+  expired = true;
+  r.engine.stopAfter(1);
+  r.engine.extend(segmentDocument(THREE.map(text => ({ text, role: 'paragraph' as const })), 'en'));
+  expect(stopped).toEqual([]);
+  expect(r.engine.snapshot()).toMatchObject({ playing: true, utterance: 1, queued: 1 });
+  await r.run(1);
+  expect(stopped).toEqual([1]);
+  expect(r.engine.snapshot()).toMatchObject({ playing: false, utterance: 1, queued: 0 });
+  expect(r.old.asked).toEqual([0, 1]);
+});
 
 describe('a Clip that cannot be played stops the Reading at it, whatever else is out at the Provider (#276)', () => {
   it.each(['refuse', 'broken'] as const)('reports the failure at the blocked sentence (%s) after queued audio despite a later failure (#532)', async (failure) => {

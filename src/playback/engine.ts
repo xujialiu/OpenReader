@@ -1037,6 +1037,9 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
       graph?.resume();
       const front = timeline.front();
       if (front) {
+        // A drained queue can refill during Pause. Play now owns that Clip,
+        // including for a stop recalculated before its first position report.
+        cursor = front.utterance;
         // Automatic resume has no Play handler to set the Reading's intent.
         // Publish first so the queued Clip is heard as a playing cue (#514).
         publish();
