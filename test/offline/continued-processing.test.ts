@@ -509,3 +509,38 @@ it('does not count a task being submitted as running, only one the phone accepte
   expect(await started).toBe(true);
   expect(continued.running()).toBe(true);
 });
+
+it('does not apply a finishing task’s expiration to the next batch awaiting submission (#1060)', async () => {
+  const tasks = [download()];
+  const report = Promise.withResolvers<void>();
+  const { continued, native } = harness(tasks, { update: () => report.promise });
+  await continued.start();
+  tasks[0].state = 'done';
+  continued.follow();
+  await vi.waitFor(() => expect(native.updateContinued).toHaveBeenCalled());
+  tasks.push(download({ document: 'next', state: 'queued' }));
+  const next = continued.start();
+  const affected = continued.expired();
+  report.resolve();
+  expect(affected).toEqual([]);
+  expect(await next).toBe(true);
+  expect(native.submitContinued).toHaveBeenCalledTimes(2);
+  expect(continued.expired()).toEqual([tasks[1]]);
+});
+
+it('ignores the late submission result of an expired batch after another start (#1060)', async () => {
+  const tasks = [download()];
+  const old = Promise.withResolvers<boolean>();
+  const { continued, native } = harness(tasks, { submit: () => old.promise });
+  const pending = continued.start();
+  await vi.waitFor(() => expect(native.submitContinued).toHaveBeenCalledOnce());
+  expect(continued.expired()).toEqual([tasks[0]]);
+  tasks[0].state = 'paused';
+  tasks.push(download({ document: 'next', state: 'queued' }));
+  const next = continued.start();
+  old.resolve(true);
+  expect(await pending).toBe(false);
+  expect(await next).toBe(true);
+  expect(native.submitContinued).toHaveBeenCalledTimes(2);
+  expect(continued.running()).toBe(true);
+});
