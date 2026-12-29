@@ -94,6 +94,8 @@ export interface PlaybackEngineDeps {
   clock: ReaderClock;
   /** Reported, never thrown. A synthesis that failed, a decode that failed, a session that would not activate. */
   onError(error: unknown): void;
+  /** A seek, retry or handover superseded these Clip failures (#1062). */
+  onRefusalsCleared?(errors: readonly unknown[]): void;
   onState?(state: { playing: boolean; buffering: boolean }): void;
   /**
    * Everything the engine was given has been spoken and the queue is empty.
@@ -487,6 +489,11 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
     deps.onOutOfText?.({ known: utterances.length, unspoken: failed.size, refusal: lastRefusal });
   }
 
+  function retireRefusals(): void {
+    // Snapshot before clearing the map. The Reading may process the update later.
+    if (failed.size) deps.onRefusalsCleared?.([...failed.values()]);
+  }
+
   function recordFailure(index: number, error: unknown): void {
     failed.set(index, error);
     lastRefusal = error;
@@ -788,6 +795,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
     cursor = Math.min(Math.max(0, from), Math.max(0, utterances.length - 1));
     nextToEnqueue = cursor;
     prepared.clear();
+    retireRefusals();
     failed.clear();
     lastRefusal = null;
     cued = null;
@@ -856,6 +864,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
     generation++;
     inFlight.clear();
     prepared.clear();
+    retireRefusals();
     failed.clear();
     lastRefusal = null;
     fetcher = target.fetcher;
@@ -1029,6 +1038,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
       // The refusal it answers goes with them, so a stop after this press names
       // a failure that happened after it.
       const retry = retryOnPlay({ cursor, nextToEnqueue, failed });
+      retireRefusals();
       failed = retry.failed;
       nextToEnqueue = retry.nextToEnqueue;
       lastRefusal = null;
@@ -1150,6 +1160,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
       if (chapterPause) clearTimeout(chapterPause.timer);
       chapterPause = null;
       disposed = true;
+      retireRefusals();
       playing = false;
       if (pending?.deadline) clearTimeout(pending.deadline);
       pending = null;

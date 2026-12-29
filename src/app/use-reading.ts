@@ -1780,6 +1780,12 @@ export function useReading(
       voice: settings.voice,
       clock,
       onError: report,
+      onRefusalsCleared(errors) {
+        if (endedRef.current) return;
+        // A later page or audio-session diagnostic has its own lifetime.
+        const notes = errors.map(problem => problem instanceof Error ? problem : describe(problem));
+        setStatus(was => was.note !== null && notes.includes(was.note) ? { ...was, note: null } : was);
+      },
       onState: (state) => {
         if (generation !== engineGeneration.current) return;
         if (!buildingRef.current) {
