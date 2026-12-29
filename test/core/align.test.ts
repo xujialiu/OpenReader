@@ -302,11 +302,30 @@ describe('alignWords on a server that rewrites the text before speaking it (issu
     expect(slices(text, result.timestamps)).toEqual(expected);
   });
 
+  it('keeps each do at its own time when a comma comes back with the contraction (#601)', () => {
+    const text = 'I don’t, do I?';
+    const result = alignWords(spoken(['I', 'do', "n't,", 'do', 'I?']), text);
+    expect(result.timestamps.map(t => [t.start, t.charStart, t.charEnd])).toEqual([
+      [0, 0, 1], [0.1, 2, 4], [0.2, 4, 7], [0.3, 9, 11], [0.4, 12, 13],
+    ]);
+  });
+
+  it.each([
+    ['don’t.', ['do', "n't."], ['do', 'n’t']],
+    ['“I’ll,”', ['“I', '’ll,”'], ['I', '’ll']],
+    ['«l’homme»', ["«l'", 'homme»'], ['l’', 'homme']],
+    ['‘don’t’', ['‘do', 'n’t’'], ['do', 'n’t’']],
+  ] as const)('ignores only the outside punctuation of the timed parts of %s (#601)', (text, words, expected) => {
+    expect(slices(text, alignWordsToText(spoken([...words]), text))).toEqual(expected);
+  });
+
   it('keeps intact words and refuses partial matches inside a contraction (#601)', () => {
     expect(tokenize('don’t')).toEqual([{ key: 'dont', start: 0, end: 5 }]);
     expect(slices('don’t', alignWordsToText(spoken(["don't"]), 'don’t'))).toEqual(['don’t']);
     expect(alignWordsToText(spoken(['do', "n't"]), 'don’tcare')).toEqual([]);
     expect(alignWordsToText(spoken(['do', "n't"]), 'dont')).toEqual([]);
+    expect(alignWordsToText(spoken(['do,', "n't"]), 'don’t')).toEqual([]);
+    expect(alignWordsToText(spoken(['do', "n'ts."]), 'don’t')).toEqual([]);
     expect(alignWordsToText(spoken(['e', "\u0301's"]), "e\u0301's")).toEqual([]);
   });
 

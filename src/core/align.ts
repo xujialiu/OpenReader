@@ -349,10 +349,14 @@ function splitContractions(
     const second = server[split.length + 1];
     if (!second || second.word !== first.word + 1) return source;
     const whole = text.slice(token.start, token.end);
-    const left = words[first.word].text.trim();
+    // A timed piece can carry the opening quote or final comma. Keep
+    // apostrophes inside the token, including a closing single quote.
+    const left = words[first.word].text.trim().replace(/^\p{P}+/u, '');
     const right = words[second.word].text.trim();
-    if (!APOSTROPHE.test(whole) || left.length + right.length !== whole.length) return source;
-    if (spelling(left + right) !== spelling(whole)) return source;
+    const length = whole.length - left.length;
+    if (!APOSTROPHE.test(whole) || length <= 0 || length > right.length) return source;
+    if (length < right.length && !/^\p{P}+$/u.test(right.slice(length))) return source;
+    if (spelling(left + right.slice(0, length)) !== spelling(whole)) return source;
     if (keyOf(whole.slice(0, left.length)) !== first.key || keyOf(whole.slice(left.length)) !== second.key) return source;
     if (![...graphemeSegments(whole)].some(g => g.index === left.length)) return source;
     const cut = token.start + left.length;
