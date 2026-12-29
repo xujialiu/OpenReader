@@ -73,11 +73,15 @@ function sourceLink(el: Element): string {
 // A trailing MOBI separator can leave only whitespace and empty anchors (#524).
 // Keep the page in the spine, but do not invent a chapter for it.
 function hasFallbackContent(page: ReturnType<typeof sectionDom>) {
-  return page.nodes.some(node => {
+  function visible(node: Element['children'][number]): boolean {
     if (node.type === 'text') return !!node.data.trim();
-    if (node.type !== 'tag') return false;
-    return node.name !== 'a' || node.children.length > 0 || Object.keys(node.attribs).length > 0;
-  });
+    if (node.type !== 'tag' || omitted(node) || nonReading.has(node.name) || node.attribs.hidden !== undefined) return false;
+    // A named anchor can still be a destination without being a chapter.
+    // Preserve styled containers and visual elements such as images and rules.
+    if (node.attribs.class || node.attribs.style || !/^(a|p|div|span|br|em|strong|b|i|pre|h[1-6])$/.test(node.name)) return true;
+    return node.children.some(visible);
+  }
+  return page.nodes.some(visible);
 }
 
 function contentsLabel(el: Element) {

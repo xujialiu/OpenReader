@@ -232,7 +232,10 @@ it.each(['', '<mbp:pagebreak/>'])('keeps a MOBI link to direct body text after %
   expect(parse(part).getElementById(id)?.textContent).toBe('Note & more.');
 });
 
-it.each(['', '<a ></a> <a ></a> <a ></a>'])(
+it.each([
+  '', '<a ></a> <a ></a> <a ></a>', '<a name="end"></a>', '<a id="at-end"> </a>', '<p>&nbsp;</p>',
+  '<div><p><br/><span><a name="tail"></a></span></p></div>', '<div hidden>Hidden</div>',
+])(
   'keeps a MOBI separator and its empty tail %s out of synthesized Contents (#524)', async tail => {
     const html = '<html><body><p>Start</p><mbp:pagebreak/><svg width="12" height="12"><circle cx="6" cy="6" r="5"/></svg>' +
       '<mbp:pagebreak/>' + tail + '</body></html>';
@@ -310,4 +313,15 @@ it('rejects DRM, fixed layout and unrelated content before producing a reading c
   }
   await expect(generateKindleEpub(bytes, 'Picture book', 'id')).rejects.toThrow(/fixed page layout/);
   await expect(generateKindleEpub(new Uint8Array(120), 'Wrong type', 'id')).rejects.toThrow(/invalid/i);
+});
+
+it('keeps illustrations, styled containers and named MOBI link targets in the spine (#524)', async () => {
+  const html = ['<p><a href="#end">Start</a></p>', '<p><a><img alt="" src="cover.jpg"/></a></p>',
+    '<div style="background:blue;height:1em"></div>', '<p><a name="end"></a></p>'].join('<mbp:pagebreak/>');
+  const bytes = await generateKindleEpub(plainMobi(html), 'Short', 'id');
+  const nav = readDocumentNavigation(bytesAsArchive(bytes));
+  expect(nav.chapters.map(ch => ch.section)).toEqual([0, 1, 2]);
+  const files = unzipSync(bytes);
+  expect(strFromU8(files['EPUB/part-1.xhtml'])).toContain('href="part-4.xhtml#end"');
+  expect(strFromU8(files['EPUB/part-4.xhtml'])).toContain('id="end"');
 });
