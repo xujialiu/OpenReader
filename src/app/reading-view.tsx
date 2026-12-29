@@ -57,7 +57,8 @@ import { MULTILINGUAL, type ProviderId } from '../core/providers/types';
 import { cutText, debugLog, shortId } from '../debug/debug-log';
 import { onDebugNote } from '../debug/debug-note';
 import { DEBUG_MODE } from '../debug/mode';
-import { chapterOf, useNowPlaying } from '../now-playing';
+import { chapterOf, restateNowPlaying, useNowPlaying } from '../now-playing';
+import { playRequested } from '../now-playing/play-intent';
 import type { OfflineVoice } from '../offline/model';
 import { recordingProvider } from '../core/providers/recording';
 import { narrationLabel, withFishModel } from '../offline/narration-voice';
@@ -287,7 +288,7 @@ function ReadingPage({
   PdfView,
 }: ReadingViewProps) {
   const fileSystem = useReaderFileSystem('visible', document.identity.id);
-  const { sync, library, setSettings } = useShell();
+  const { sync, library, setSettings, watchAudioRoute } = useShell();
   /**
    * `toc` as well as `getMeta` now. The library's own template already posts the
    * whole navigation at load and stores it here; nothing in `src/` had read it. It
@@ -739,6 +740,16 @@ function ReadingPage({
     // `reading` is a fresh object every render; its `pause` is the stable callback.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reading.pause, lookup.cancelAudio]);
+
+  // The graph handles a sounding Reading. While Play waits for Sync,
+  // permission, text or a first Clip, it can be paused or absent (#922).
+  const routeChanged = useEffectEvent((reason: string) => {
+    if (reason !== 'OldDeviceUnavailable' || reading.isSpeaking()) return;
+    if (!playRequestRef.current && !playRequested()) return;
+    pause();
+    if (!status.playing) restateNowPlaying();
+  });
+  useEffect(() => watchAudioRoute?.(reason => routeChanged(reason)), [watchAudioRoute]);
 
   /**
    * Play, after one look at the folder (issue #20): a place from another device

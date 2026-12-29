@@ -39,6 +39,7 @@ import { readProviderKey, saveProviderKey } from '../keys/store';
 import { CommonActions, DarkTheme, DefaultTheme, NavigationContainer, type InitialState } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { StatusBar } from 'expo-status-bar';
+import { AudioManager } from 'react-native-audio-api';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { PortalProvider } from 'react-native-teleport';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -101,6 +102,11 @@ function loadSettings(): AppSettings | null | 'upgrade' {
     Alert.alert('Settings could not be loaded', 'The settings file could not be read. Check device storage before editing settings.');
     return null;
   }
+}
+
+function watchAudioRoute(onRoute: (reason: string) => void) {
+  const subscription = AudioManager.addSystemEventListener('routeChange', event => onRoute(event.reason));
+  return () => subscription?.remove();
 }
 
 export function OpenReader() {
@@ -219,7 +225,7 @@ function ReaderShell({ initial, upgrade }: { initial: AppSettings | null; upgrad
     if (provider) setSecretRevisions((was) => ({ ...was, [provider]: (was[provider] ?? 0) + 1 }));
   }, []);
   const shell = useMemo<Shell>(
-    () => ({ settings, setSettings, retrySettingsRead, library, secretsWritten, secretRevisions, noteSecretWritten, sync, syncLast }),
+    () => ({ settings, setSettings, retrySettingsRead, library, secretsWritten, secretRevisions, noteSecretWritten, sync, syncLast, watchAudioRoute }),
     [settings, setSettings, retrySettingsRead, library, secretsWritten, secretRevisions, noteSecretWritten, sync, syncLast],
   );
 

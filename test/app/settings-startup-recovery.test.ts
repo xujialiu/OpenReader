@@ -55,6 +55,8 @@ vi.mock('../../src/app/routes', () => ({
   } },
   navigationRef: {},
 }));
+const audioRoute = vi.hoisted(() => ({ subscribe: vi.fn() }));
+vi.mock('react-native-audio-api', () => ({ AudioManager: { addSystemEventListener: audioRoute.subscribe } }));
 const alert = vi.hoisted(() => vi.fn());
 vi.mock('react-native', () => ({
   Alert: { alert }, Appearance: { setColorScheme() {} }, AppState: { addEventListener: () => ({ remove() {} }) },
@@ -129,6 +131,19 @@ beforeEach(() => {
   writeSettings(saved);
 });
 afterEach(async () => { await act(async () => tree?.unmount()); tree = undefined; });
+
+it('forwards audio route changes before playback starts and releases the listener (#922)', async () => {
+  await launch();
+  const remove = vi.fn();
+  audioRoute.subscribe.mockReturnValueOnce({ remove });
+  const onRoute = vi.fn();
+  const stop = shell.watchAudioRoute!(onRoute);
+  expect(audioRoute.subscribe).toHaveBeenCalledWith('routeChange', expect.any(Function));
+  audioRoute.subscribe.mock.calls[0][1]({ reason: 'OldDeviceUnavailable' });
+  expect(onRoute).toHaveBeenCalledWith('OldDeviceUnavailable');
+  stop();
+  expect(remove).toHaveBeenCalledOnce();
+});
 
 it('applies the drawer edit to the recovered settings, including when choosing the displayed default', async () => {
   await launch();
