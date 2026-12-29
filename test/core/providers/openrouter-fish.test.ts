@@ -97,3 +97,14 @@ it('offers no Fish default or personal selection, even when the summary publishe
   }
   expect(posts()).toEqual([]);
 });
+
+it('recovers empty Official voices when a Manual voices lookup keeps failing (#1045)', async () => {
+  let pages = 0;
+  const { provider } = fixture([model(free, [])], url => url.includes('author_id=')
+    ? Response.json({ items: ++pages === 1 ? [] : [info(first, 'Recovered')] })
+    : new Response(null, { status: 503 }));
+  const p = provider({ ...source, voices: manual });
+  await expect(p.listVoices()).rejects.toThrow(/503/);
+  await expect(p.listVoices()).resolves.toEqual([{ id: openRouterVoiceId(free, first), label: 'Recovered', locale: 'zh' }]);
+  expect(pages).toBe(2);
+});

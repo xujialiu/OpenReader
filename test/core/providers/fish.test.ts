@@ -561,6 +561,19 @@ describe('listVoices', () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
+  it.each([401, 503])('recovers Official voices after a failed combined listing (manual HTTP %i, #1045)', async status => {
+    const cache = new FishVoiceCache();
+    let pages = 0;
+    const fetch = vi.fn(async (url: string) => url.includes('author_id=')
+      ? publicPage(++pages === 1 ? [] : [model(ID_A, 'Recovered')])
+      : refusal(status, 'failed lookup'));
+    const list = (includeManual: boolean) => provider(fetch, { includeOwn: false, includeManual, voices: ID_B }, { cache }).listVoices();
+    await expect(list(true)).rejects.toMatchObject({ kind: status === 401 ? 'auth' : 'unknown' });
+    // Removing a refused source must also recover the listing for the same account.
+    await expect(list(status !== 401)).resolves.toEqual([{ id: `en/${ID_A}`, label: 'Recovered', locale: 'en' }]);
+    expect(pages).toBe(2);
+  });
+
   it('shares one listing between providers built without a cache of their own', async () => {
     // Why Fish needed nothing added to `ProviderDeps`: the session cache lives
     // in the module, the way `speechify.ts` keeps its serial queue there. The

@@ -948,10 +948,19 @@ function fishClient(cfg: FishConfig, deps: FishDeps, anonymous: boolean): TTSPro
         ownLoad ? attemptShared(ownLoad, signal, OWN_WHAT) : nothing(),
       ]);
 
+      // Empty and failed catalogues are both retried on the next open (#789, #1045).
+      // A slower caller must never evict a newer snapshot for this account.
+      const releaseEmptyOfficial = () => {
+        if (official.value?.length === 0 && cache.official.get(account)?.value === official.value) cache.official.delete(account);
+      };
+      const fail = (error: unknown): never => {
+        releaseEmptyOfficial();
+        throw error;
+      };
       const failures: unknown[] = [official.error, own.error].filter((error) => error !== undefined);
       const authError = failures.find(authFailure);
-      if (authError) throw authError;
-      if (signal?.aborted) throw abortedError(OWN_WHAT);
+      if (authError) fail(authError);
+      if (signal?.aborted) fail(abortedError(OWN_WHAT));
 
       const officialList = official.value ?? [];
       const ownList = own.value ?? [];
@@ -966,23 +975,21 @@ function fishClient(cfg: FishConfig, deps: FishDeps, anonymous: boolean): TTSPro
       for (const result of pastedResults) {
         if (result.value) pastedList.push(result.value);
         if (result.error !== undefined) {
-          if (authFailure(result.error)) throw result.error;
+          if (authFailure(result.error)) fail(result.error);
           failures.push(result.error);
         }
       }
-      if (signal?.aborted) throw abortedError(OWN_WHAT);
+      if (signal?.aborted) fail(abortedError(OWN_WHAT));
 
       if (!officialList.length && !ownList.length && !pastedList.length && failures.length) {
         const first = failures[0];
-        throw first instanceof Error ? first : new SynthesisError('unknown', `${OWN_WHAT}: ${String(first)}`);
+        fail(first instanceof Error ? first : new SynthesisError('unknown', `${OWN_WHAT}: ${String(first)}`));
       }
       // Default is a local entry in Your voices, including an account with no
       // models of its own. Disabling that source hides it without changing its id.
       const defaults: VoiceInfo[] = includeOwn ? [{ id: `${MULTILINGUAL}/${DEFAULT_VOICE}`, label: DEFAULT_VOICE_LABEL, locale: MULTILINGUAL }] : [];
       const voices = mergeVoices(officialList, ownList, pastedList, defaults);
-      // An empty catalogue is retried on the next open (#554). A slower caller
-      // sharing this snapshot must not evict a newer listing for the account.
-      if (!voices.length && cache.official.get(account)?.value === officialList) cache.official.delete(account);
+      if (!voices.length) releaseEmptyOfficial();
       return voices;
     },
 
