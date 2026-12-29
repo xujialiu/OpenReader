@@ -58,7 +58,7 @@ async function open(build: Build, file: string, packagePath?: string) {
   const members = packagePath && unzipSync(Buffer.from(file, 'base64'));
   async function requestMethod(uri: string) {
     const bytes = members && uri.startsWith(root) && members[decodeURIComponent(uri.slice(root.length))];
-    if (!bytes) throw new Error('Missing member ' + uri);
+    if (!bytes) throw new Error('Empty Response');
     return new DOMParser().parseFromString(Buffer.from(bytes).toString(), 'application/xml');
   }
 
@@ -521,6 +521,21 @@ for (const build of BUILDS) describe(`the installed ${build} Reader startup (#21
     expect(result.failures).toEqual([]);
     expect(result.unhandled).toEqual([]);
   });
+  it.each([
+    ['toc.xhtml', 'ZIP'], ['toc.xhtml', 'OPF'],
+    ['toc.ncx', 'ZIP'], ['toc.ncx', 'OPF'],
+  ] as const)('reports a missing %s once when opening %s (#1087)', async (path, mode) => {
+    const ncx = path.endsWith('.ncx');
+    const type = ncx ? 'media-type="application/x-dtbncx+xml"' : 'properties="nav" media-type="application/xhtml+xml"';
+    const pack = opf('<itemref idref="c1"/>').replace('version="2.0"', ncx ? 'version="2.0"' : 'version="3.0"')
+      .replace('</manifest>', `<item id="nav" href="${path}" ${type}/></manifest>`).replace('<spine>', ncx ? '<spine toc="nav">' : '<spine>');
+    const file = archive({ 'META-INF/container.xml': CONTAINER, 'OEBPS/content.opf': pack, 'OEBPS/ch1.xhtml': CHAPTER });
+    const { posted, unhandled } = await open(build, file, mode === 'OPF' ? 'OEBPS/content.opf' : undefined);
+    expect(posted.map(event => event.type)).toEqual(['onStarted', 'onDisplayError']);
+    expect(posted[1].reason).toContain(path);
+    expect(unhandled).toEqual([]);
+  });
+
   for (const [name, file] of Object.entries(DOCUMENTS).filter(([name]) => name !== 'valid')) {
     it(`reports ${name} once instead of waiting forever`, async () => {
       const result = await open(build, file);

@@ -262,7 +262,7 @@ index 86d814d..40c38c3 100644
    const goPrevious = (0, _react.useCallback)(options => {
      webViewInjectFunctions.injectJavaScript(book, `
 diff --git a/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js b/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js
-index 89aee236..d0fcf1f0 100644
+index 89aee236..0ea2abdc 100644
 --- a/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js
 +++ b/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js
 @@ -507,20 +507,12 @@ var _default = exports.default = `
@@ -634,7 +634,21 @@ index 89aee236..d0fcf1f0 100644
            (this.package = t),
              "" === this.packaging.metadata.layout
                ? this.load(
-@@ -11136,6 +11238,50 @@ var _default = exports.default = `
+@@ -11109,8 +11211,13 @@ var _default = exports.default = `
+                 this.settings.replacements ||
+                 (this.archived ? "blobUrl" : "base64"),
+             })),
++            // book.ready awaits this deferred even when a declared file is missing (#1087).
+             this.loadNavigation(this.packaging).then(() => {
+               this.loading.navigation.resolve(this.navigation);
++            }, error => {
++              const path = t.navPath || t.ncxPath;
++              const reason = String(error?.message || "Could not load EPUB navigation");
++              this.loading.navigation.reject(new Error(reason.includes(path) ? reason : path + ": " + reason));
+             }),
+             this.packaging.coverPath &&
+               (this.cover = this.resolve(this.packaging.coverPath)),
+@@ -11136,6 +11243,50 @@ var _default = exports.default = `
                    this.opening.resolve(this);
                  });
          }
@@ -685,7 +699,7 @@ index 89aee236..d0fcf1f0 100644
          loadNavigation(t) {
            let e = t.navPath || t.ncxPath,
              i = t.toc;
-@@ -11148,7 +11294,7 @@ var _default = exports.default = `
+@@ -11148,7 +11299,7 @@ var _default = exports.default = `
              : e
                ? this.load(e, "xml").then(
                    (t) => (
@@ -1117,7 +1131,7 @@ index 1d2825a..735a0b2 100644
    const goPrevious = useCallback(options => {
      webViewInjectFunctions.injectJavaScript(book, `
 diff --git a/node_modules/@epubjs-react-native/core/lib/module/epubjs.js b/node_modules/@epubjs-react-native/core/lib/module/epubjs.js
-index f6b746dc..b69e13ca 100644
+index f6b746dc..233ae9f5 100644
 --- a/node_modules/@epubjs-react-native/core/lib/module/epubjs.js
 +++ b/node_modules/@epubjs-react-native/core/lib/module/epubjs.js
 @@ -501,20 +501,12 @@ export default `
@@ -1489,7 +1503,21 @@ index f6b746dc..b69e13ca 100644
            (this.package = t),
              "" === this.packaging.metadata.layout
                ? this.load(
-@@ -11130,6 +11232,50 @@ export default `
+@@ -11103,8 +11205,13 @@ export default `
+                 this.settings.replacements ||
+                 (this.archived ? "blobUrl" : "base64"),
+             })),
++            // book.ready awaits this deferred even when a declared file is missing (#1087).
+             this.loadNavigation(this.packaging).then(() => {
+               this.loading.navigation.resolve(this.navigation);
++            }, error => {
++              const path = t.navPath || t.ncxPath;
++              const reason = String(error?.message || "Could not load EPUB navigation");
++              this.loading.navigation.reject(new Error(reason.includes(path) ? reason : path + ": " + reason));
+             }),
+             this.packaging.coverPath &&
+               (this.cover = this.resolve(this.packaging.coverPath)),
+@@ -11130,6 +11237,50 @@ export default `
                    this.opening.resolve(this);
                  });
          }
@@ -1540,7 +1568,7 @@ index f6b746dc..b69e13ca 100644
          loadNavigation(t) {
            let e = t.navPath || t.ncxPath,
              i = t.toc;
-@@ -11142,7 +11288,7 @@ export default `
+@@ -11142,7 +11293,7 @@ export default `
              : e
                ? this.load(e, "xml").then(
                    (t) => (
