@@ -459,6 +459,33 @@ describe('a Voice change while a chosen section is still being prepared (#618)',
   });
 });
 
+it.each([
+  ['next-sentence', true], ['next-sentence', false],
+  ['previous-paragraph', true], ['previous-paragraph', false],
+] as const)('Sync retires an older %s at the same sentence, Play before report=%s (#910)', async (target, playFirst) => {
+  const book = await open(2);
+  try {
+    const from = target === 'next-sentence' ? 0 : 1;
+    const here = blocks(from, ['Desktop.']);
+    const other = blocks(1 - from, ['Stale.']);
+    const adopted = readingPlaceAt(createLocator('epub', here[0].cfi), here[0].text, 0, here[0].text.length);
+    await book.report(here, from);
+    await book.press(r => r.skip(target));
+    expect(world.prepareSection).toHaveBeenCalledWith(1 - from);
+    await book.press(r => r.resumeAt(adopted));
+    expect(book.reading.status.section).toBe(from);
+    if (playFirst) {
+      await book.play();
+      expect(world.synthesize.mock.calls[0]?.[0]).toBe('Desktop.');
+    }
+    await book.report(from ? [...other, ...here] : [...here, ...other], 1 - from);
+    expect(book.reading.readingPosition()).toBeNull();
+    if (!playFirst) await book.play();
+    expect(book.reading.status.section).toBe(from);
+    expect(world.synthesize.mock.calls[0]?.[0]).toBe('Desktop.');
+  } finally { await book.close(); }
+});
+
 describe('manual Previous at a section boundary (#488)', () => {
   it.each([
     ['previous-sentence', 'Ending.'],

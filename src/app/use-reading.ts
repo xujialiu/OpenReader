@@ -1411,6 +1411,10 @@ export function useReading(
       const at = atRef.current;
       const here = resumeRef.current === null && at !== null ? placeAt(at) : null;
       if (here && samePlace(here, place, dialect)) {
+        // A pending Skip holds its origin in atRef even before the first
+        // highlight. Confirm that sentence and release the silenced engine
+        // before the older section can move a paused Reading away (#910).
+        if (!playIntent.current && pendingSkipRef.current && at !== null) seekTo(at);
         reachedRef.current = { place, toWrite: null };
         onReachedRef.current?.(null);
         lateRef.current = null;
@@ -1444,7 +1448,7 @@ export function useReading(
       stopWaitingIfArrived();
       return true;
     },
-    [tryResume, revealPendingPlace, stopWaitingIfArrived, placeAt, cancelPendingSkip, dialect],
+    [tryResume, revealPendingPlace, stopWaitingIfArrived, placeAt, cancelPendingSkip, dialect, seekTo],
   );
 
   /** The Blocks of every section rendered so far, as Utterances — for the renderer, which draws them, and for the engine, which speaks them. */
