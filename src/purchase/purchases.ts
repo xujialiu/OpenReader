@@ -281,11 +281,20 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
           } else keepBackup(remaining, cached.source);
         }
       }
-      // A newer Unlock decision already identified the source. Only the
-      // independent Trial from that same source can still add information.
-      if (updatesDuringRead?.has(UNLOCK_PRODUCT) && !sameSource(source, nextSource)) return;
       const owned = answer.owned.filter(item => PRODUCTS.some(id => id === item.productId)
         && Number.isFinite(item.purchaseDate) && !revokedBy(item, refunds, nextSource));
+      const unlock = updatesDuringRead?.get(UNLOCK_PRODUCT);
+      if (unlock && !sameSource(source, nextSource)) {
+        // A newer approval or a conflicting source wins. After a refund, an
+        // independent live-only Trial can still settle this session (#1102).
+        if (!unlock.revoked || nextSource || updatesDuringRead?.has(TRIAL_PRODUCT) ||
+            (answer.liveOnlySource && !sameSource(source, answer.liveOnlySource))) return;
+        const independent = owned.filter(item => item.productId === TRIAL_PRODUCT
+          ? !item.source || sameSource(source, item.source)
+          : sameSource(source, item.source ?? null) && isEarlierPurchase(unlock, item));
+        if (independent.length) keep(mergeRecord(EMPTY_RECORD, independent, []), null);
+        return;
+      }
       // Only a verified source resolves pending events. A failed or unscoped
       // check must leave them available for the next retry (#546).
       const earlier = nextSource

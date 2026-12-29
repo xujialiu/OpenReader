@@ -535,6 +535,23 @@ it.each(['purchase', 'refund'])('keeps a verified %s on disk when another source
   expect((await launch('production')).access()?.kind).toBe('ended');
 });
 
+it.each(['internal', 'other'])('checks the source of an overlapping live-only Trial (%s, #1102)', async account => {
+  const source = { environment: 'production', appTransactionId: 'internal' } as const;
+  const unlock = { productId: UNLOCK, transactionId: 'first', purchaseDate: START };
+  phone.owned = [unlock];
+  const app = await launch('production');
+  phone.account = account;
+  phone.owned = [{ productId: TRIAL, purchaseDate: START, source: null }];
+  const restore = app.restore();
+  await Promise.resolve();
+  expect(phone.nativeReads).toBe(2);
+  phone.transaction!({ ...unlock, source, revoked: true });
+  await restore;
+  expect(app.access()?.kind).toBe(account === 'internal' ? 'trial' : 'not-started');
+  phone.owned = [];
+  expect((await launch('production')).access()?.kind).toBe('not-started');
+});
+
 it.each(['before refund', 'after refund', 'another source', 'other transaction', 'reinstated'])(
   'matches a live-only refund to the Unlock awaiting file recovery (%s, #1094)', async scenario => {
     const source = { environment: 'production', appTransactionId: 'internal' } as const;
