@@ -1,9 +1,19 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-// Execute the real native constructor while typing against its published API;
-// importing its source type graph also type-checks unrelated upstream globals.
-const { default: AudioContext } = await vi.importActual<{
-  default: typeof import('react-native-audio-api').AudioContext;
-}>('../../node_modules/react-native-audio-api/src/core/AudioContext');
+import { AudioContext } from 'react-native-audio-api';
+import { readClip } from '../../src/core/providers/audio';
+import { createAudioGraph } from '../../src/playback/audio-graph';
+import { prepareClip } from '../../src/playback/clips';
+
+// Keep the real constructor's rate checks while doubling its native dependencies.
+vi.mock('react-native-audio-api', async () => ({
+  AudioContext: (await vi.importActual<{ default: typeof AudioContext }>(
+    '../../node_modules/react-native-audio-api/src/core/AudioContext',
+  )).default,
+  AudioManager: {
+    setAudioSessionOptions() {}, async setAudioSessionActivity() {},
+    observeAudioInterruptions() {}, addSystemEventListener() {},
+  },
+}));
 
 const native = vi.hoisted(() => ({
   worker: {}, createAudioRuntime: vi.fn(), createAudioContext: vi.fn(),
@@ -12,14 +22,18 @@ const native = vi.hoisted(() => ({
 vi.mock('../../node_modules/react-native-audio-api/src/AudioAPIModule', () => ({ default: { createAudioRuntime: native.createAudioRuntime } }));
 vi.mock('../../node_modules/react-native-audio-api/src/system', () => ({ default: { getDevicePreferredSampleRate: () => 48000 } }));
 vi.mock('../../node_modules/react-native-audio-api/src/core/BaseAudioContext', () => ({ default: class {
-  constructor(readonly context: unknown) {}
+  constructor(readonly context: { sampleRate: number }) {}
+  get sampleRate() { return this.context.sampleRate; }
+  createBufferQueueSource() { return { connect() {}, disconnect() {}, stop() {} }; }
 } }));
 vi.mock('../../node_modules/react-native-audio-api/src/core/MediaElementAudioSourceNode', () => ({ default: class {} }));
 
 beforeEach(() => {
   vi.clearAllMocks();
   native.createAudioRuntime.mockReturnValue(native.worker);
-  native.createAudioContext.mockReturnValue({ close: native.close, resume: native.resume, suspend: native.suspend });
+  native.createAudioContext.mockImplementation((sampleRate: number) => ({
+    sampleRate, close: native.close, resume: native.resume, suspend: native.suspend,
+  }));
   vi.stubGlobal('createAudioContext', native.createAudioContext);
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -36,6 +50,22 @@ it('the actual patched constructor can create and close native-only contexts wit
   expect(native.resume).toHaveBeenCalledTimes(10);
   expect(native.suspend).toHaveBeenCalledTimes(10);
   expect(native.close).toHaveBeenCalledTimes(10);
+});
+
+it.each([24_000, 96_000, 192_000])('prepares a one-second first Clip at %i Hz (#948)', async hz => {
+  const clip = prepareClip(0, readClip(new Uint8Array(2 * hz), `audio/pcm;rate=${hz}`));
+  const graph = await createAudioGraph(clip, {
+    onPosition() {}, onBufferEnded() {}, onOutputLost() {}, onInterrupted() {}, onInterruptionEnded() {},
+    onError(error) { throw error; },
+  });
+  try {
+    const audio = await graph.prepare(clip);
+    expect(graph.sampleRate).toBe(Math.min(hz, 96_000));
+    expect(audio.samples.length).toBe(graph.sampleRate);
+    expect(audio.duration).toBe(1);
+  } finally {
+    await graph.dispose();
+  }
 });
 
 it('keeps upstream worker-enabled defaults and sample-rate validation unchanged', () => {

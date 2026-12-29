@@ -116,8 +116,8 @@ export interface AudioGraph {
  * that buffer's **own** rate, and `QueueBufferProcessor` applies no resampling
  * factor at all. A buffer at any other rate therefore plays at the wrong speed
  * and corrupts the position. So the context is created at the rate the Provider
- * actually sent — every Provider on ADR 0013's list sends 24 kHz — and
- * `pcm.ts`'s resampler catches the Clip that later disagrees.
+ * actually sent, up to AudioContext's 96 kHz ceiling. The same resampler
+ * handles higher rates and later Clips that differ from the first.
  *
  * An encoded first Clip has no rate to read, so the context takes the device's
  * preferred rate and `decodeAudioData` resamples into it, which it does anyway.
@@ -166,7 +166,7 @@ export async function createAudioGraph(first: PreparedClip, handlers: AudioGraph
    */
   AudioManager.observeAudioInterruptions(true);
 
-  const sampleRate = first.audio === 'samples' ? first.sampleRate : AudioManager.getDevicePreferredSampleRate();
+  const sampleRate = first.audio === 'samples' ? Math.min(first.sampleRate, 96_000) : AudioManager.getDevicePreferredSampleRate();
   const context = createNativeAudioContext(sampleRate);
 
   /**
