@@ -178,6 +178,36 @@ async function open(build: Build, file: string, packagePath?: string) {
 
 for (const build of BUILDS) describe(`the installed ${build} Reader startup (#217)`, () => {
   it.each([
+    ['missing href', '<item id="first" media-type="application/x-dtbncx+xml"/>', 'application/x-dtbncx+xml', 'Map'],
+    ['blank NCX', '<item id="first" href="   " media-type="application/x-dtbncx+xml"/>', 'application/xml', 'Map'],
+    ['literal ID', '', 'application/xml', 'Map'],
+    ['no map', '<item id="first" href="   " media-type="application/x-dtbncx+xml"/>', '', ''],
+    ['nav first', '<item id="nav" href="nav.xhtml" properties="svg nav" media-type="application/xhtml+xml"/>', 'application/x-dtbncx+xml', 'Nav'],
+  ])('uses the same navigation source as Download with %s (#1122)', async (_scenario, first, type, title) => {
+    const map = type ? `<item id="map.ncx" href="map.ncx" media-type="${type}"/>` : '';
+    const pack = opf('<itemref idref="c1"/>').replace('</manifest>', first + map + '</manifest>')
+      .replace('<spine>', '<spine toc="map.ncx">');
+    const file = archive({
+      'META-INF/container.xml': CONTAINER, 'OEBPS/content.opf': pack, 'OEBPS/ch1.xhtml': CHAPTER,
+      'OEBPS/map.ncx': '<ncx><navMap><navPoint><navLabel><text>Map</text></navLabel>' +
+        '<content src="ch1.xhtml#ok"/></navPoint></navMap></ncx>',
+      'OEBPS/nav.xhtml': '<html xmlns:epub="http://www.idpf.org/2007/ops"><nav epub:type="toc"><ol>' +
+        '<li><a href="ch1.xhtml#ok">Nav</a></li></ol></nav></html>',
+    });
+    const { chapters } = readDocumentNavigation(bytesAsArchive(Buffer.from(file, 'base64')));
+    const expected = chapters.map(c => [c.title, c.section, c.fragment]);
+    expect(expected).toEqual(title ? [[title, 0, 'ok']] : []);
+    for (const path of ['OEBPS/content.opf', undefined]) {
+      const { book, posted, unhandled } = await open(build, file, path);
+      const toc = posted.find(event => event.type === 'onNavigationLoaded')?.toc;
+      expect.soft(posted.filter(event => event.type === 'onReady')).toHaveLength(1);
+      expect.soft(unhandled).toEqual([]);
+      const spine = Array.from(book.spine.spineItems, item => item.href);
+      expect.soft(toc && contentsOf(toc, spine).rows.map(row => [row.label, row.target, row.fragment])).toEqual(expected);
+    }
+  });
+
+  it.each([
     [' sub/ ', ' ch1.xhtml#x%20 ', 1],
     ['sub/guide.xhtml', 'ch1.xhtml#x%20', 1],
     ['sub/ch1.xhtml', ' #x%20 ', 1],

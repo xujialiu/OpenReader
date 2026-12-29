@@ -262,7 +262,7 @@ index 86d814d..40c38c3 100644
    const goPrevious = (0, _react.useCallback)(options => {
      webViewInjectFunctions.injectJavaScript(book, `
 diff --git a/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js b/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js
-index 89aee236..0ea2abdc 100644
+index 89aee236..d7f2f2e0 100644
 --- a/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js
 +++ b/node_modules/@epubjs-react-native/core/lib/commonjs/epubjs.js
 @@ -507,20 +507,12 @@ var _default = exports.default = `
@@ -443,25 +443,37 @@ index 89aee236..0ea2abdc 100644
                  r = t.getAttribute("media-type") || "",
                  s = t.getAttribute("media-overlay") || "",
                  o = t.getAttribute("properties") || "";
-@@ -9835,7 +9871,7 @@ var _default = exports.default = `
+@@ -9834,19 +9870,18 @@ var _default = exports.default = `
+             : "";
          }
          findNavPath(t) {
-           var e = Object(s.qsp)(t, "item", { properties: "nav" });
+-          var e = Object(s.qsp)(t, "item", { properties: "nav" });
 -          return !!e && e.getAttribute("href");
-+          return !!e && epubHref(e);
++          const nav = Array.from(Object(s.qsa)(t, "item")).find(item =>
++            (item.getAttribute("properties") || "").split(/\\s+/).includes("nav"));
++          return !!nav && epubHref(nav);
          }
          findNcxPath(t, e) {
-           var i,
-@@ -9845,7 +9881,7 @@ var _default = exports.default = `
-           return (
-             n ||
-               ((i = e.getAttribute("toc")) && (n = t.querySelector("#" + i))),
+-          var i,
+-            n = Object(s.qsp)(t, "item", {
+-              "media-type": "application/x-dtbncx+xml",
+-            });
+-          return (
+-            n ||
+-              ((i = e.getAttribute("toc")) && (n = t.querySelector("#" + i))),
 -            !!n && n.getAttribute("href")
-+            !!n && epubHref(n)
-           );
+-          );
++          // OpenReader (#1122): skip blank declarations and match the literal
++          // fallback ID, which can contain dots. Keep Download's order (#1005).
++          const items = Array.from(Object(s.qsa)(t, "item"));
++          const toc = e.getAttribute("toc");
++          const ncx = items.find(item => item.getAttribute("media-type") === "application/x-dtbncx+xml" && epubHref(item))
++            || (toc && items.find(item => item.getAttribute("id") === toc));
++          return !!ncx && epubHref(ncx);
          }
          findCoverPath(t) {
-@@ -9906,15 +9942,24 @@ var _default = exports.default = `
+           Object(s.qs)(t, "package").getAttribute("version");
+@@ -9906,15 +9941,24 @@ var _default = exports.default = `
              (this.metadata = void 0);
          }
        };
@@ -488,7 +500,7 @@ index 89aee236..0ea2abdc 100644
                t && this.parse(t);
            }
            parse(t) {
-@@ -9972,9 +10017,32 @@ var _default = exports.default = `
+@@ -9972,9 +10016,32 @@ var _default = exports.default = `
              var e = Object(s.querySelectorByType)(t, "nav", "toc"),
                i = [];
              if (!e) return i;
@@ -521,7 +533,7 @@ index 89aee236..0ea2abdc 100644
            parseNavList(t, e) {
              const i = [];
              if (!t) return i;
-@@ -9985,16 +10053,34 @@ var _default = exports.default = `
+@@ -9985,16 +10052,34 @@ var _default = exports.default = `
              }
              return i;
            }
@@ -559,7 +571,7 @@ index 89aee236..0ea2abdc 100644
                h = [],
                l = Object(s.filterChildren)(t, "ol", !0);
              return (
-@@ -10028,22 +10114,26 @@ var _default = exports.default = `
+@@ -10028,22 +10113,26 @@ var _default = exports.default = `
              };
            }
            parseNcx(t) {
@@ -598,7 +610,19 @@ index 89aee236..0ea2abdc 100644
                r = Object(s.qs)(t, "navLabel"),
                o = r.textContent ? r.textContent : "",
                a = t.parentNode;
-@@ -10962,6 +11052,8 @@ var _default = exports.default = `
+@@ -10242,9 +10331,8 @@ var _default = exports.default = `
+         }
+         process(t) {
+           (this.manifest = t),
+-            (this.resources = Object.keys(t).map(function (e) {
+-              return t[e];
+-            })),
++            // Empty hrefs have no resource to replace in a ZIP (#1122).
++            (this.resources = Object.values(t).filter(item => item.href)),
+             (this.replacementUrls = []),
+             (this.html = []),
+             (this.assets = []),
+@@ -10962,6 +11050,8 @@ var _default = exports.default = `
              t &&
                this.open(t, this.settings.openAs).catch((e) => {
                  var i = new Error("Cannot load book at " + t);
@@ -607,7 +631,7 @@ index 89aee236..0ea2abdc 100644
                  this.emit(m.c.BOOK.OPEN_FAILED, i);
                });
          }
-@@ -11048,7 +11140,7 @@ var _default = exports.default = `
+@@ -11048,7 +11138,7 @@ var _default = exports.default = `
              var i = t;
              return t.indexOf("://") > -1
                ? t
@@ -616,7 +640,7 @@ index 89aee236..0ea2abdc 100644
                  0 != e && this.url && (i = this.url.resolve(i)),
                  i);
            }
-@@ -11078,7 +11170,17 @@ var _default = exports.default = `
+@@ -11078,7 +11168,17 @@ var _default = exports.default = `
                          : void 0
                    : W);
          }
@@ -634,7 +658,7 @@ index 89aee236..0ea2abdc 100644
            (this.package = t),
              "" === this.packaging.metadata.layout
                ? this.load(
-@@ -11109,8 +11211,13 @@ var _default = exports.default = `
+@@ -11109,8 +11209,13 @@ var _default = exports.default = `
                  this.settings.replacements ||
                  (this.archived ? "blobUrl" : "base64"),
              })),
@@ -648,7 +672,7 @@ index 89aee236..0ea2abdc 100644
              }),
              this.packaging.coverPath &&
                (this.cover = this.resolve(this.packaging.coverPath)),
-@@ -11136,6 +11243,50 @@ var _default = exports.default = `
+@@ -11136,6 +11241,50 @@ var _default = exports.default = `
                    this.opening.resolve(this);
                  });
          }
@@ -699,7 +723,7 @@ index 89aee236..0ea2abdc 100644
          loadNavigation(t) {
            let e = t.navPath || t.ncxPath,
              i = t.toc;
-@@ -11148,7 +11299,7 @@ var _default = exports.default = `
+@@ -11148,7 +11297,7 @@ var _default = exports.default = `
              : e
                ? this.load(e, "xml").then(
                    (t) => (
@@ -1179,7 +1203,7 @@ index 1d2825a..735a0b2 100644
    const goPrevious = useCallback(options => {
      webViewInjectFunctions.injectJavaScript(book, `
 diff --git a/node_modules/@epubjs-react-native/core/lib/module/epubjs.js b/node_modules/@epubjs-react-native/core/lib/module/epubjs.js
-index f6b746dc..233ae9f5 100644
+index f6b746dc..f0febb17 100644
 --- a/node_modules/@epubjs-react-native/core/lib/module/epubjs.js
 +++ b/node_modules/@epubjs-react-native/core/lib/module/epubjs.js
 @@ -501,20 +501,12 @@ export default `
@@ -1360,25 +1384,37 @@ index f6b746dc..233ae9f5 100644
                  r = t.getAttribute("media-type") || "",
                  s = t.getAttribute("media-overlay") || "",
                  o = t.getAttribute("properties") || "";
-@@ -9829,7 +9865,7 @@ export default `
+@@ -9828,19 +9864,18 @@ export default `
+             : "";
          }
          findNavPath(t) {
-           var e = Object(s.qsp)(t, "item", { properties: "nav" });
+-          var e = Object(s.qsp)(t, "item", { properties: "nav" });
 -          return !!e && e.getAttribute("href");
-+          return !!e && epubHref(e);
++          const nav = Array.from(Object(s.qsa)(t, "item")).find(item =>
++            (item.getAttribute("properties") || "").split(/\\s+/).includes("nav"));
++          return !!nav && epubHref(nav);
          }
          findNcxPath(t, e) {
-           var i,
-@@ -9839,7 +9875,7 @@ export default `
-           return (
-             n ||
-               ((i = e.getAttribute("toc")) && (n = t.querySelector("#" + i))),
+-          var i,
+-            n = Object(s.qsp)(t, "item", {
+-              "media-type": "application/x-dtbncx+xml",
+-            });
+-          return (
+-            n ||
+-              ((i = e.getAttribute("toc")) && (n = t.querySelector("#" + i))),
 -            !!n && n.getAttribute("href")
-+            !!n && epubHref(n)
-           );
+-          );
++          // OpenReader (#1122): skip blank declarations and match the literal
++          // fallback ID, which can contain dots. Keep Download's order (#1005).
++          const items = Array.from(Object(s.qsa)(t, "item"));
++          const toc = e.getAttribute("toc");
++          const ncx = items.find(item => item.getAttribute("media-type") === "application/x-dtbncx+xml" && epubHref(item))
++            || (toc && items.find(item => item.getAttribute("id") === toc));
++          return !!ncx && epubHref(ncx);
          }
          findCoverPath(t) {
-@@ -9900,15 +9936,24 @@ export default `
+           Object(s.qs)(t, "package").getAttribute("version");
+@@ -9900,15 +9935,24 @@ export default `
              (this.metadata = void 0);
          }
        };
@@ -1405,7 +1441,7 @@ index f6b746dc..233ae9f5 100644
                t && this.parse(t);
            }
            parse(t) {
-@@ -9966,9 +10011,32 @@ export default `
+@@ -9966,9 +10010,32 @@ export default `
              var e = Object(s.querySelectorByType)(t, "nav", "toc"),
                i = [];
              if (!e) return i;
@@ -1438,7 +1474,7 @@ index f6b746dc..233ae9f5 100644
            parseNavList(t, e) {
              const i = [];
              if (!t) return i;
-@@ -9979,16 +10047,34 @@ export default `
+@@ -9979,16 +10046,34 @@ export default `
              }
              return i;
            }
@@ -1476,7 +1512,7 @@ index f6b746dc..233ae9f5 100644
                h = [],
                l = Object(s.filterChildren)(t, "ol", !0);
              return (
-@@ -10022,22 +10108,26 @@ export default `
+@@ -10022,22 +10107,26 @@ export default `
              };
            }
            parseNcx(t) {
@@ -1515,7 +1551,19 @@ index f6b746dc..233ae9f5 100644
                r = Object(s.qs)(t, "navLabel"),
                o = r.textContent ? r.textContent : "",
                a = t.parentNode;
-@@ -10956,6 +11046,8 @@ export default `
+@@ -10236,9 +10325,8 @@ export default `
+         }
+         process(t) {
+           (this.manifest = t),
+-            (this.resources = Object.keys(t).map(function (e) {
+-              return t[e];
+-            })),
++            // Empty hrefs have no resource to replace in a ZIP (#1122).
++            (this.resources = Object.values(t).filter(item => item.href)),
+             (this.replacementUrls = []),
+             (this.html = []),
+             (this.assets = []),
+@@ -10956,6 +11044,8 @@ export default `
              t &&
                this.open(t, this.settings.openAs).catch((e) => {
                  var i = new Error("Cannot load book at " + t);
@@ -1524,7 +1572,7 @@ index f6b746dc..233ae9f5 100644
                  this.emit(m.c.BOOK.OPEN_FAILED, i);
                });
          }
-@@ -11042,7 +11134,7 @@ export default `
+@@ -11042,7 +11132,7 @@ export default `
              var i = t;
              return t.indexOf("://") > -1
                ? t
@@ -1533,7 +1581,7 @@ index f6b746dc..233ae9f5 100644
                  0 != e && this.url && (i = this.url.resolve(i)),
                  i);
            }
-@@ -11072,7 +11164,17 @@ export default `
+@@ -11072,7 +11162,17 @@ export default `
                          : void 0
                    : W);
          }
@@ -1551,7 +1599,7 @@ index f6b746dc..233ae9f5 100644
            (this.package = t),
              "" === this.packaging.metadata.layout
                ? this.load(
-@@ -11103,8 +11205,13 @@ export default `
+@@ -11103,8 +11203,13 @@ export default `
                  this.settings.replacements ||
                  (this.archived ? "blobUrl" : "base64"),
              })),
@@ -1565,7 +1613,7 @@ index f6b746dc..233ae9f5 100644
              }),
              this.packaging.coverPath &&
                (this.cover = this.resolve(this.packaging.coverPath)),
-@@ -11130,6 +11237,50 @@ export default `
+@@ -11130,6 +11235,50 @@ export default `
                    this.opening.resolve(this);
                  });
          }
@@ -1616,7 +1664,7 @@ index f6b746dc..233ae9f5 100644
          loadNavigation(t) {
            let e = t.navPath || t.ncxPath,
              i = t.toc;
-@@ -11142,7 +11293,7 @@ export default `
+@@ -11142,7 +11291,7 @@ export default `
              : e
                ? this.load(e, "xml").then(
                    (t) => (
