@@ -32,9 +32,11 @@ function probe() {
   const bridge = window.ReactNativeWebView;
   if (!bridge || typeof bridge.postMessage !== 'function') return 'ReactNativeWebView.postMessage missing';
   const target = 4;
-  const send = bridge.postMessage.bind(bridge);
+  const original = bridge.postMessage;
+  const send = original.bind(bridge);
   const gate = { bridge, send, target, held: [], releasedAt: null };
-  bridge.postMessage = function (raw) {
+  function intercept(raw) {
+    if (gate.releasedAt !== null) return send(raw);
     let message = null;
     try {
       message = JSON.parse(raw);
@@ -53,7 +55,12 @@ function probe() {
       return;
     }
     return send(raw);
+  }
+  gate.detach = () => {
+    gate.releasedAt = Date.now();
+    if (bridge.postMessage === intercept) bridge.postMessage = original;
   };
+  bridge.postMessage = intercept;
   globalThis.__openreader271ReportGate = gate;
   const views = rendition && rendition.manager && rendition.manager.views
     ? rendition.manager.views._views.map((view) => view.section && view.section.index)

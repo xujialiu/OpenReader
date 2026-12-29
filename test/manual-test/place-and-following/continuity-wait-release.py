@@ -92,12 +92,34 @@ play_requested = False
 
 @atexit.register
 def cleanup():
-    try:
-        if play_requested:
-            hx({'do': 'pause'})
-    finally:
-        if gate_command_written and not release_command_written:
-            hx({}, code_file=RELEASE_PROBE)
+    release = gate_command_written and not release_command_written
+    if play_requested:
+        # The 250 ms harness poll reads only the last command. Replacing Pause
+        # immediately with the gate release can resume an unattended Reading.
+        try:
+            marker = position(debug_dir) if release else None
+        except (OSError, ValueError):
+            marker = None
+        hx({'do': 'pause'})
+        if not release:
+            return
+        deadline = time.monotonic() + 4  # Includes the Debug Log's 2 s flush.
+        confirmed = False
+        while marker and time.monotonic() < deadline:
+            try:
+                events = new_lines(*marker)
+            except (OSError, ValueError):
+                break
+            if any(re.match(r'^\d{4}-\d\d-\d\d \S+ [+-]\d\d:\d\d \[reading\] pause at utterance ', line)
+                   for line in events):
+                confirmed = True
+                break
+            time.sleep(0.1)
+        if not confirmed:
+            print('Pause unconfirmed. Leaving Pause pending and the section gate unreleased.', file=sys.stderr)
+            return
+    if release:
+        hx({}, code_file=RELEASE_PROBE)
 
 def fail(reason):
     records.append('failure=' + reason)
