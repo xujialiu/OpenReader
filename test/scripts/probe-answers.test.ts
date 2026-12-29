@@ -52,10 +52,28 @@ it('refuses a different log and a missing intermediate file (#874)', () => {
   expect(collect().status).toBe(2);
 });
 
+it.each(['pdf-open 1234abcd attached page=1', 'pdf-resume 1234abcd closed elapsedMs=52'])(
+  'distinguishes PDF timings from page answers (%s)', diagnostic => {
+    const { file, capture, collect, report } = fixture();
+    writeFileSync(file(1), '');
+    capture();
+    appendFileSync(file(1), probe(diagnostic));
+    expect(collect().status).toBe(2);
+    const missing = report();
+
+    const answer = probe(JSON.stringify(diagnostic));
+    appendFileSync(file(1), answer);
+    expect(collect().status).toBe(0);
+    expect(report()).toMatchObject({ answers: [diagnostic], raw: [answer.trim()], error: null });
+    expect(missing).toMatchObject({ answers: [], raw: [], error: expect.stringContaining('only 0') });
+  },
+);
+
 it.each([
   stamp + '[debug-note] embedded [probe] 1\n',
   probe('1') + probe('2').trimEnd(),
   probe('NaN'),
+  probe('pdf-opened') + probe('1'),
   probe('1') + probe('2'),
   probe('{'),
 ])('requires exactly the complete JSON probe records after capture (%j)', tail => {

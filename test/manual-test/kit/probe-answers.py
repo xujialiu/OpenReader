@@ -116,6 +116,9 @@ def collect(log_path, offset, expect, timeout):
                 record = RECORD.match(line)
                 if not record or record[1] != 'probe':
                     continue
+                # PDF attachment and deferred search also use [probe] (#1080).
+                if record[2].startswith(('pdf-open ', 'pdf-resume ')):
+                    continue
                 kept_lines.append(line)
                 parsed.append(json.loads(record[2], parse_constant=invalid_number))
             if len(parsed) > expect:
