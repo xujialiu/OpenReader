@@ -149,11 +149,14 @@ export function ProviderScreen({ route, navigation }: ScreenProps<'Provider'>) {
           if (protectedAddress || locked) return;
           // An input event can still hold the pre-save answer (#843).
           if (id === 'compatible' && settings.compatible.migratedOpenAI && latestProviderEdit(id) !== checkedEdit) return;
-          editConfiguration((previous) => id === 'compatible'
-            ? { ...previous, savedCompatible: undefined, compatible: { baseURL, model: previous.compatible.model },
-                ...(previous.compatible.migratedOpenAI && previous.provider === 'compatible' && !previous.savedCompatible
-                  ? { provider: 'openai-official' as const } : {}) }
-            : { ...previous, local: { ...previous.local, baseURL } });
+          editConfiguration((previous) => {
+            if (id === 'local') return { ...previous, local: { ...previous.local, baseURL } };
+            // providerSettings trims this field. Keep the recording catalogue for an unchanged Address (#964).
+            if (previous.compatible.migratedOpenAI && baseURL.trim() === previous.compatible.baseURL) return previous;
+            return { ...previous, savedCompatible: undefined, compatible: { baseURL, model: previous.compatible.model },
+              ...(previous.compatible.migratedOpenAI && previous.provider === 'compatible' && !previous.savedCompatible
+                ? { provider: 'openai-official' as const } : {}) };
+          });
         }}
         editable={!locked && !protectedAddress} keyboard="url" placeholder="https://" /> : null}
       {id === 'cloudflare' ? <FieldRow label="Account ID" value={settings.cloudflare.accountId} editable={!locked}

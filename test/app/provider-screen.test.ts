@@ -3,9 +3,10 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi, type MockInstance } from 'vitest';
 import { ProviderScreen } from '../../src/app/provider-screen';
 import type { ScreenProps } from '../../src/app/routes';
-import { DEFAULT_SETTINGS, type AppSettings } from '../../src/app/settings';
+import { DEFAULT_SETTINGS, providerSettings, type AppSettings } from '../../src/app/settings';
 import { sharedFishModels, type FishSpeechModel } from '../../src/core/providers/fish-models';
 import * as openrouter from '../../src/core/providers/openrouter';
+import { OPENAI_ADDRESS, recordingProvider, speechProvider } from '../../src/core/providers/recording';
 import type { ProviderId } from '../../src/core/providers/types';
 
 const mock = vi.hoisted(() => ({ settings: null as unknown as AppSettings, busy: false, key: 'absent' }));
@@ -315,4 +316,21 @@ it('binds an upgraded key to the original Address and keeps the old Voice local 
   field().props.onChangeText('https://different.invalid');
   expect(mock.settings.compatible).toEqual({ baseURL: 'https://different.invalid', model: 'tts-1' });
   expect(mock.settings.provider).toBe('openai-official');
+});
+
+it('keeps the migrated Voice and recordings when pasting the same Address with whitespace (#964)', async () => {
+  const migrated: AppSettings = { ...DEFAULT_SETTINGS, provider: 'compatible', voice: 'nova',
+    compatible: { baseURL: OPENAI_ADDRESS, model: 'tts-1', migratedOpenAI: true } };
+  mock.settings = migrated;
+  await show('compatible');
+  expect(row('Address').props.editable).toBe(true);
+  await act(async () => row('Address').props.onChangeText(' ' + OPENAI_ADDRESS + ' '));
+  expect(providerSettings(mock.settings, { key: '', headers: '' }).compatible.baseURL).toBe(OPENAI_ADDRESS);
+  expect(speechProvider(mock.settings, 'openai-official')).toBe('compatible');
+  expect(recordingProvider(mock.settings, 'compatible')).toBe('openai-official');
+  expect(mock.settings).toEqual(migrated);
+  await show('compatible');
+  await act(async () => row('Address').props.onChangeText('https://different.invalid'));
+  expect(speechProvider(mock.settings, 'openai-official')).toBeNull();
+  expect(mock.settings).toMatchObject({ provider: 'openai-official', voice: 'nova' });
 });
