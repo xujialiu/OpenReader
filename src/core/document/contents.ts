@@ -15,14 +15,11 @@
  * `View.js:258-268`), as a tree of `{ id, href, label, parent?, subitems }`. Two
  * things about that shape are measured rather than assumed, and both are traps:
  *
- * - **The two navigation formats arrive differently.** NCX `src` is raw,
- *   relative to the NCX file. The bundled EPUB 3 `navItem` instead joins each
- *   href to the navigation path, rooted at the package directory, adding `/`
- *   even when the navigation and package are siblings (#125). The spine's hrefs
- *   are package-relative. The lookup matches both spellings after resolving local
- *   dot segments (#403): `Other/chapter.xhtml` must not match `Text/chapter.xhtml`.
- *   NCX in another directory still needs its own base to resolve correctly;
- *   `unreachable` reports unmatched rows rather than quietly choosing a file.
+ * - **The same slash can mean two things.** Older EPUB 3 navigation messages
+ *   add a leading slash to package-relative links (#125). The patched Reader
+ *   resolves both EPUB 3 and NCX links against their own source and returns
+ *   the original manifest spelling for archive-root links (#1078). A real
+ *   rooted entry wins over a synthetic alias of a package sibling.
  * - **`id` is not always a string.** epub.js's `ncxItem` computes it as
  *   `getAttribute('id') || false`, so a `navPoint` with no `id` yields the boolean
  *   `false`; a navigation document's `navItem` falls back to the href, so two
@@ -56,7 +53,7 @@
 export interface NavigationEntry {
   /** Whatever the document called it. `false` for an `ncx` `navPoint` with no `id` — hence the runtime check, not the type. */
   id: string;
-  /** NCX's raw `src`, or EPUB 3's package-rooted href, possibly carrying a fragment. */
+  /** A navigation destination, possibly carrying a fragment. */
   href: string;
   /** The label as the document wrote it, untrimmed. */
   label: string;
@@ -273,11 +270,6 @@ function spineLookup(spine: readonly string[]): Map<string, number> {
     if (typeof href !== 'string' || href === '') continue;
     const key = hrefKey(href);
     if (!byHref.has(key)) byHref.set(key, index);
-    // EPUB 3 navItem's tocPath.join roots a package-relative path (#125).
-    if (key.startsWith('./')) {
-      const rooted = '/' + key;
-      if (!byHref.has(rooted)) byHref.set(rooted, index);
-    }
   }
   return byHref;
 }
@@ -299,8 +291,9 @@ function targetOf(byHref: Map<string, number>, href: string): number | null {
   const hash = href.indexOf('#');
   const bare = hash === -1 ? href : href.slice(0, hash);
   if (bare === '') return null;
-  const index = byHref.get(hrefKey(bare));
-  return index === undefined ? null : index;
+  const key = hrefKey(bare);
+  // Fall back to the synthetic EPUB 3 slash (#125) only after an exact miss.
+  return byHref.get(key) ?? (key.startsWith('/./') ? byHref.get(key.slice(1)) : undefined) ?? null;
 }
 
 /**

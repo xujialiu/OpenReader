@@ -31,7 +31,7 @@ export function storeKitStore(): Store {
         if (!source) liveOnly = true;
         else if (!sameSource(source, snapshot.source)) throw new Error('The purchase sources do not agree.');
       }
-      return liveOnly ? { ...snapshot, source: null } : snapshot;
+      return liveOnly ? { ...snapshot, source: null, liveOnlySource: snapshot.source } : snapshot;
     },
     sync: () => native.sync(),
     listen(listener) {

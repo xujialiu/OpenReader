@@ -36,6 +36,8 @@ export interface StoreTransaction extends StoreEntitlement {
 
 /** A current read. A missing source is never permission to reuse a cached record. */
 export interface StoreSnapshot {
+  /** Can rule out an overlapping transaction, never authorize a fallback (#1102). */
+  readonly liveOnlySource?: PurchaseSource | null;
   readonly source: PurchaseSource | null;
   readonly owned: readonly StoreEntitlement[];
   readonly revoked: readonly string[];

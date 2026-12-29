@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { PurchaseCache } from '../../src/purchase/cache';
 import type { StoreEntitlement, StoreTransaction } from '../../src/purchase/store';
 
 const START = Date.UTC(2026, 9, 17, 12);
@@ -19,6 +20,7 @@ const phone = vi.hoisted(() => ({
   revoked: [] as string[],
   revokedTransactions: [] as StoreTransaction[],
   alerts: [] as string[], nativeReads: 0,
+  transaction: null as ((event: StoreTransaction) => void) | null,
 }));
 
 function save(path: string, text: string, atomic: boolean) {
@@ -90,7 +92,10 @@ vi.mock('../../modules/open-reader-store', () => ({ storeNative: {
   },
   environment: async () => phone.sourceKnown ? phone.environment : 'unavailable',
   sync: async () => 'restored',
-  addListener: () => ({ remove() {} }),
+  addListener: (_name: string, listener: (event: StoreTransaction) => void) => {
+    phone.transaction = listener;
+    return { remove() { phone.transaction = null; } };
+  },
 } }));
 vi.mock('../../src/purchase/mode', () => ({ PURCHASE_LOCK: true }));
 vi.mock('../../src/debug/mode', () => ({ DEBUG_MODE: false }));
@@ -529,6 +534,116 @@ it.each(['purchase', 'refund'])('keeps a verified %s on disk when another source
   phone.revoked = [UNLOCK];
   expect((await launch('production')).access()?.kind).toBe('ended');
 });
+
+it.each(['internal', 'other'])('checks the source of an overlapping live-only Trial (%s, #1102)', async account => {
+  const source = { environment: 'production', appTransactionId: 'internal' } as const;
+  const unlock = { productId: UNLOCK, transactionId: 'first', purchaseDate: START };
+  phone.owned = [unlock];
+  const app = await launch('production');
+  phone.account = account;
+  phone.owned = [{ productId: TRIAL, purchaseDate: START, source: null }];
+  const restore = app.restore();
+  await Promise.resolve();
+  expect(phone.nativeReads).toBe(2);
+  phone.transaction!({ ...unlock, source, revoked: true });
+  await restore;
+  expect(app.access()?.kind).toBe(account === 'internal' ? 'trial' : 'not-started');
+  phone.owned = [];
+  expect((await launch('production')).access()?.kind).toBe('not-started');
+});
+
+it.each(['before refund', 'after refund', 'another source', 'other transaction', 'reinstated'])(
+  'matches a live-only refund to the Unlock awaiting file recovery (%s, #1094)', async scenario => {
+    const source = { environment: 'production', appTransactionId: 'internal' } as const;
+    const unlock = { productId: UNLOCK, transactionId: 'current', purchaseDate: START };
+    const trial = { productId: TRIAL, purchaseDate: START - 40 * 86400000 };
+    phone.owned = [trial];
+    await launch('production');
+    phone.refusedReads = Infinity;
+    phone.owned = [unlock];
+    const app = await launch('production');
+    expect(app.access()?.kind).toBe('unlocked');
+
+    if (scenario === 'before refund') phone.refusedReads = 0;
+    phone.owned = [{ ...trial, purchaseDate: START - 50 * 86400000, source: null }];
+    phone.revoked = [UNLOCK];
+    phone.revokedTransactions = [{ ...unlock, revoked: true, source,
+      transactionId: scenario === 'other transaction' ? 'previous' : unlock.transactionId }];
+    await app.restore();
+    expect(app.canStartSpeech()).toBe(false);
+
+    phone.refusedReads = 0;
+    phone.owned = scenario === 'reinstated' ? [unlock] : [];
+    phone.revoked = [];
+    phone.revokedTransactions = [];
+    if (scenario === 'another source') phone.account = 'other';
+    await app.restore();
+    const owned = scenario === 'other transaction' || scenario === 'reinstated';
+    expect(app.canStartSpeech()).toBe(owned);
+    phone.owned = [];
+    expect((await launch('production')).access()?.kind).toBe(owned ? 'unlocked' : 'ended');
+    const stored: PurchaseCache[] = JSON.parse(phone.files.get(RECORD)!).records;
+    expect(stored.find(entry => entry.source.appTransactionId === 'internal')?.record)
+      .toEqual({ unlocked: owned, trialStartedAt: trial.purchaseDate });
+    expect(phone.files.get(RECORD)).not.toContain('current');
+  },
+);
+
+it('saves an exact refund before restart even after another source became current (#1094)', async () => {
+  const source = { environment: 'production', appTransactionId: 'internal' } as const;
+  const unlock = { productId: UNLOCK, transactionId: 'first', purchaseDate: START };
+  phone.owned = [unlock];
+  const app = await launch('production');
+  phone.account = 'other';
+  phone.owned = [{ ...unlock, transactionId: 'second' }, { productId: TRIAL, purchaseDate: START }];
+  expect(await app.restore()).toBe(true);
+
+  phone.account = 'internal';
+  phone.owned = [{ productId: TRIAL, purchaseDate: START - 40 * 86400000, source: null }];
+  phone.revoked = [UNLOCK];
+  phone.revokedTransactions = [{ ...unlock, revoked: true, source }];
+  await app.restore();
+  expect(app.access()?.kind).toBe('ended');
+  phone.owned = [];
+  phone.revoked = [];
+  phone.revokedTransactions = [];
+  expect((await launch('production')).access()?.kind).toBe('not-started');
+  expect((await launch('production', 'other')).access()?.kind).toBe('unlocked');
+  phone.revoked = [UNLOCK];
+  expect((await launch('production', 'other')).access()?.kind).toBe('trial');
+});
+
+it.each(['unreadable', 'recovered', 'source switch'])(
+  'ignores a late refund of the earlier purchase while preserving the verified repurchase (%s, #1094)', async scenario => {
+    const source = { environment: 'production', appTransactionId: 'internal' } as const;
+    const current = { source, productId: UNLOCK, transactionId: 'new', purchaseDate: START };
+    const previous = { ...current, transactionId: 'old', purchaseDate: START - 1000, revoked: true };
+    phone.directories.add('Container/Library/Application Support');
+    phone.refuseListing = scenario !== 'source switch';
+    phone.owned = [current];
+    const app = await launch('production');
+    expect(app.access()?.kind).toBe('unlocked');
+    phone.owned = [];
+    if (scenario === 'unreadable') {
+      phone.transaction!(previous);
+      await app.ready();
+    }
+    phone.refuseListing = false;
+    if (scenario === 'source switch') {
+      phone.account = 'other';
+      await app.restore();
+      expect(app.canStartSpeech()).toBe(false);
+      phone.account = 'internal';
+    }
+    await app.restore();
+    if (scenario !== 'unreadable') phone.transaction!(previous);
+    expect(app.access()?.kind).toBe('unlocked');
+    expect(await app.restore()).toBe(true);
+    phone.transaction!({ ...current, revoked: true });
+    expect(app.canStartSpeech()).toBe(false);
+    expect((await launch('production')).canStartSpeech()).toBe(false);
+  },
+);
 
 it.each(['internal', 'other'])('waits for a source after storage recovers with an expired Trial pending (%s, #973)', async account => {
   phone.directories.add('Container/Library/Application Support');

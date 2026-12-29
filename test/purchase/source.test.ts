@@ -267,6 +267,53 @@ it.each([
   expect(saved()?.record).toEqual({ unlocked: false, trialStartedAt: started });
 });
 
+it.each([
+  { scenario: 'active Trial', expected: 'trial' },
+  { scenario: 'expired Trial', expected: 'ended' },
+  { scenario: 'refund in both replies', expected: 'trial' },
+  { scenario: 'later Trial refund', expected: 'not-started' },
+  { scenario: 'later Unlock approval', expected: 'unlocked' },
+  { scenario: 'different source', expected: 'not-started' },
+  { scenario: 'newer repurchase', expected: 'unlocked' },
+])('retains an independent live-only Trial after an Unlock refund ($scenario, #1102)', async ({ scenario, expected }) => {
+  const unlock = { productId: UNLOCK_PRODUCT, transactionId: 'first', purchaseDate: NOW - 1000, source: SOURCE };
+  const refund = { ...unlock, revoked: true };
+  const repurchase = { ...unlock, transactionId: 'new', purchaseDate: NOW, revoked: false };
+  const check = Promise.withResolvers<StoreSnapshot>();
+  let answer = Promise.resolve<StoreSnapshot>({ ...EMPTY, owned: [unlock] });
+  const { controller, event, saved } = setup({ snapshot: () => answer });
+  await controller.ready();
+  answer = check.promise;
+  const locks: string[] = [];
+  controller.subscribe(() => {
+    if (controller.settled() && !controller.allowsSpeech()) locks.push(controller.access().kind);
+  });
+  const reading = controller.refresh();
+  event(refund);
+  expect(controller.canStartSpeech()).toBe(false);
+  const trial = { productId: TRIAL_PRODUCT, transactionId: 'trial', source: null,
+    purchaseDate: scenario === 'expired Trial' ? NOW - TRIAL_MS : NOW };
+  if (scenario === 'later Trial refund') event({ ...trial, source: SOURCE, revoked: true });
+  if (scenario === 'later Unlock approval') event(repurchase);
+  const refunds = scenario === 'refund in both replies' ? [refund] : [];
+  check.resolve({
+    source: scenario === 'different source' ? FAKE_SOURCE : null,
+    owned: scenario === 'different source' ? [{ ...trial, source: FAKE_SOURCE }]
+      : [trial, scenario === 'newer repurchase' ? repurchase : unlock],
+    revoked: refunds.map(item => item.productId), revokedTransactions: refunds,
+  });
+  await reading;
+  await new Promise(resolve => setImmediate(resolve));
+  expect(controller.access().kind).toBe(expected);
+  expect(controller.canStartSpeech()).toBe(expected === 'trial' || expected === 'unlocked');
+  if (expected !== 'not-started') expect(locks).not.toContain('not-started');
+  const kept = scenario === 'later Unlock approval';
+  expect(saved()?.record).toEqual({ unlocked: kept, trialStartedAt: null });
+  answer = Promise.resolve(EMPTY);
+  await controller.refresh();
+  expect(controller.canStartSpeech()).toBe(kept);
+});
+
 it('a Trial found by Restore survives a concurrent Unlock approval and later refund (#535)', async () => {
   let answer!: (value: StoreSnapshot) => void;
   const { controller, event, asked } = setup({ snapshot: () => new Promise(resolve => { answer = resolve; }) });
