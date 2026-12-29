@@ -179,7 +179,7 @@ export interface LoadOptions {
   quiet?: boolean;
   /** This sentence finished before the reload. Keep its place, but queue only what follows. */
   completed?: boolean;
-  /** Locate the same refused sentence across a renumbering of this Reading. */
+  /** Locate the same pending or refused sentence across a renumbering of this Reading. */
   carryFailure?(previous: number): number | null;
 }
 
@@ -289,11 +289,13 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
   let cursor = 0;
   /** The next Utterance to put on the queue. Buffers go on in reading order however the fetches finish. */
   let nextToEnqueue = 0;
-  /** Bumped by `load`, so a fetch for the previous document cannot land in the new one's window. */
+  /** A decode or chapter pause belongs to the queue that started it. */
   let generation = 0;
 
   const prepared = new Map<number, PreparedClip>();
-  const inFlight = new Set<number>();
+  // The queue restarts on a renumbering. An outstanding request can move
+  // with its occurrence, even while the Reading is paused (#1072).
+  let inFlight = new Map<number, { index: number }>();
   /** Replaced whole by a press of Play (`retryOnPlay`), cleared by anything that restarts. */
   let failed = new Map<number, unknown>();
   /**
@@ -331,14 +333,13 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
     timed: boolean;
     fetcher: ReturnType<typeof createClipFetcher>;
     ready: Map<number, DecodedClip>;
-    fetching: Set<number>;
+    /** A handover waits for Consent before starting its deadline (#109). */
+    fetching: Map<number, { index: number; cleared: boolean }>;
     selected(): void;
     failed(error: unknown): void;
     armed: { cut: string | null; removed: { clip: QueuedClip; audio: DecodedClip }[] } | null;
     /** Started once nothing the switch has asked for waits on the owner (`startDeadline`), and never before. */
     deadline: ReturnType<typeof setTimeout> | null;
-    /** The sentences being fetched that are not yet cleared: each may be waiting on the owner's answer (#109). */
-    uncleared: Set<number>;
   };
   let pending: PendingSwitch | null = null;
   /** Set by `silence` and cleared by `seek`: nothing is fetched, queued or switched while it holds. */
@@ -369,7 +370,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
    * miss startFetch stops before Consent. Its completion returns to the
    * ordinary pump, so it cannot repeat this lookup until another move. */
   function reusePausedCursor(): void {
-    if (requestsPaused && !disposed && !waiting && !failed.has(cursor) && cursor < queueLimit()) startFetch(cursor);
+    if (requestsPaused && !disposed && !waiting && stateOf(cursor) === 'absent' && cursor < queueLimit()) startFetch(cursor);
   }
 
   function pump(): void {
@@ -507,15 +508,16 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
     if (index === Math.min(...failed.keys())) deps.onError(error);
   }
 
-  function startFetch(index: number): void {
-    const utterance = utterances[index];
+  function startFetch(from: number): void {
+    const utterance = utterances[from];
     if (!utterance) return;
-    const mine = generation;
-    inFlight.add(index);
+    const request = { index: from };
+    inFlight.set(from, request);
+    const current = () => inFlight.get(request.index) === request;
     // A queued replacement holds old read-ahead, including requests that
     // started looking up audio before the switch and have yet to be sent.
-    const wanted = () => !disposed && !requestsPaused && !pending?.armed && mine === generation && index < queueLimit();
-    fetcher.fetch(index, utterance.text, utterance.speakable, undefined, wanted).then(
+    const wanted = () => !disposed && !requestsPaused && !pending?.armed && current() && request.index < queueLimit();
+    fetcher.fetch(from, utterance.text, utterance.speakable, undefined, wanted).then(
       (clip) => {
         // A Clip for a document that is no longer open, one a seek has left
         // behind, or one whose sentence is already on the queue is dropped rather
@@ -523,13 +525,17 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
         // nothing and nobody is billed twice. `drain` takes `prepared` only from
         // `nextToEnqueue` on, so a Clip kept behind it would stay until the next
         // restart (#49).
-        if (mine === generation && index >= nextToEnqueue && index <= enqueueCeiling(cursor)) prepared.set(index, clip);
+        const { index } = request;
+        if (current() && index >= nextToEnqueue && index <= enqueueCeiling(cursor)) {
+          prepared.set(index, index === from ? clip : { ...clip, utterance: index });
+        }
       },
       (error) => {
-        if (mine === generation && !disposed && !(error instanceof SupersededClip)) recordFailure(index, error);
+        const { index } = request;
+        if (current() && !disposed && !(error instanceof SupersededClip)) recordFailure(index, error);
       },
     ).finally(() => {
-      if (mine === generation) inFlight.delete(index);
+      if (current()) inFlight.delete(request.index);
       pump();
     });
   }
@@ -793,23 +799,57 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
     });
   }
 
+  function audioAt(audio: DecodedClip, utterance: number): DecodedClip {
+    return audio.clip.utterance === utterance ? audio : { ...audio, clip: { ...audio.clip, utterance } };
+  }
+
   function restart(from: number, carryFailure?: LoadOptions['carryFailure']): void {
-    cancelVoiceSwitch();
+    if (!carryFailure) cancelVoiceSwitch();
     generation++;
-    inFlight.clear();
     cursor = Math.min(Math.max(0, from), Math.max(0, utterances.length - 1));
     nextToEnqueue = cursor;
     prepared.clear();
     // A section arriving above the Reading is not permission to repeat a
     // failed speech request. Keep only exact occurrences still ahead (#1072).
-    const retained = new Map<number, unknown>();
-    if (carryFailure) {
-      for (const [previous, error] of failed) {
-        const at = carryFailure(previous);
-        if (at === null || at < cursor || at >= availableThrough()) continue;
-        retained.set(at, error);
-        failed.delete(previous);
+    const locate = (previous: number) => {
+      const at = carryFailure?.(previous);
+      return at != null && at >= cursor && at < availableThrough() ? at : null;
+    };
+    function moveRequests<T extends { index: number }>(requests: Map<number, T>) {
+      const moved = new Map<number, T>();
+      for (const [previous, request] of requests) {
+        const at = locate(previous);
+        if (at === null) continue;
+        request.index = at;
+        moved.set(at, request);
       }
+      return moved;
+    }
+    inFlight = moveRequests(inFlight);
+    if (pending) {
+      // The graph is about to clear its queue. Recalculate the cut on the
+      // new one without detaching the Voice's still outstanding replies.
+      // A replacement already queued had finished preparation. A long
+      // pause cannot turn its old catch-up deadline back on (ADR 0026).
+      if (pending.armed && pending.deadline) {
+        clearTimeout(pending.deadline);
+        pending.deadline = null;
+      }
+      pending.armed = null;
+      pending.fetching = moveRequests(pending.fetching);
+      const ready = pending.ready;
+      pending.ready = new Map();
+      for (const [previous, audio] of ready) {
+        const at = locate(previous);
+        if (at !== null) pending.ready.set(at, audioAt(audio, at));
+      }
+    }
+    const retained = new Map<number, unknown>();
+    for (const [previous, error] of failed) {
+      const at = locate(previous);
+      if (at === null) continue;
+      retained.set(at, error);
+      failed.delete(previous);
     }
     retireRefusals();
     failed.clear();
@@ -978,31 +1018,33 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
       const text = utterances[at];
       if (!text || target.ready.has(at) || target.fetching.has(at) || target.fetching.size >= 2) continue;
       if (!canReplace(target, at)) continue;
-      target.fetching.add(at);
-      target.uncleared.add(at);
+      const request = { index: at, cleared: false };
+      target.fetching.set(at, request);
+      const current = () => pending === target && !disposed && target.fetching.get(request.index) === request;
       const built = graph;
       void target.fetcher.fetch(at, text.text, text.speakable, () => {
-        target.uncleared.delete(at);
-        if (target.uncleared.size === 0) startDeadline(target);
-      }, () => pending === target && !target.armed && !disposed && !requestsPaused &&
-        at < queueLimit() && canReplace(target, at)).then((clip) => {
-        if (pending !== target || disposed) return null;
+        if (!current()) return;
+        request.cleared = true;
+        if ([...target.fetching.values()].every(r => r.cleared)) startDeadline(target);
+      }, () => current() && !target.armed && !requestsPaused &&
+        request.index < queueLimit() && canReplace(target, request.index)).then((clip) => {
+        if (!current()) return null;
         return built.prepare(clip);
       }).then((audio) => {
-        if (pending !== target || disposed || !audio) return;
+        if (!current() || !audio) return;
         // Release the slot before looking for work. If the old queue has
         // drained, no other event may arrive to prepare the next sentence.
-        target.fetching.delete(at);
-        target.ready.set(at, audio);
+        const { index } = request;
+        target.fetching.delete(index);
+        target.ready.set(index, audioAt(audio, index));
         for (const key of target.ready.keys()) if (key < cursor) target.ready.delete(key);
         prepareSwitch();
       }).catch((error: unknown) => {
-        if (pending !== target || disposed) return;
+        if (!current()) return;
         if (error instanceof SupersededClip) {
-          target.fetching.delete(at);
-          target.uncleared.delete(at);
+          target.fetching.delete(request.index);
           // Catch up after Consent without retrying the withdrawn sentence.
-          if (!canReplace(target, at)) prepareSwitch();
+          if (!canReplace(target, request.index)) prepareSwitch();
           return;
         }
         abandonSwitch();
@@ -1169,7 +1211,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
       const restored = cancelVoiceSwitch();
       const target: PendingSwitch = { id: ++switchSerial, timed: provider.capabilities.wordTimestamps,
         fetcher: createClipFetcher({ provider, voice, cache, timeoutMs: deps.synthesisTimeoutMs, brackets: deps.brackets }),
-        ready: new Map(), fetching: new Set(), selected, failed, armed: null, deadline: null, uncleared: new Set() };
+        ready: new Map(), fetching: new Map(), selected, failed, armed: null, deadline: null };
       pending = target;
       // A slow target must not chase a fast reading forever. Pausing still keeps
       // downloads alive; the deadline bounds preparation, not how long a pause
@@ -1190,6 +1232,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
       if (chapterPause) clearTimeout(chapterPause.timer);
       chapterPause = null;
       disposed = true;
+      inFlight.clear();
       retireRefusals();
       playing = false;
       if (pending?.deadline) clearTimeout(pending.deadline);

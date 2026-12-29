@@ -315,6 +315,75 @@ it.each(['Word Lookup', 'earlier section', 'changed text'])('preserves only the 
   } finally { await book.close(); }
 });
 
+it.each(['refusal', 'success', 'changed text'])('tracks a late %s across a renumbering during Word Lookup (#1072)', async result => {
+  const book = await open(2);
+  const reply = Promise.withResolvers<Awaited<ReturnType<typeof world.synthesize>>>();
+  const clip = { audio: 'pcm', samples: new Uint8Array(4800), sampleRate: 24000 };
+  try {
+    const here = blocks(1, ['First.', 'Missing.']);
+    world.synthesize.mockResolvedValueOnce(clip).mockImplementationOnce(() => reply.promise);
+    await book.report(here, 1);
+    await book.play();
+    let resume: (() => void) | undefined;
+    await book.press(r => { resume = r.pauseForSelection(r.carryOn); });
+    const next = result === 'changed text' ? blocks(1, ['First.', 'Replacement.']) : here;
+    await book.report([...blocks(0, ['Earlier.']), ...next], 0);
+    await book.press(() => {
+      if (result === 'success') reply.resolve(clip);
+      else reply.reject(new Error('Missing response.'));
+    });
+    const requests = () => world.synthesize.mock.calls.map(([text]) => text);
+    expect(requests()).toEqual(['First.', 'Missing.']);
+    await book.press(() => resume!());
+    expect(requests()).toEqual(result === 'changed text' ? ['First.', 'Missing.', 'Replacement.'] : ['First.', 'Missing.']);
+    expect(book.status).toMatchObject({ playing: true, utterance: 1, note: result === 'refusal' ? 'Missing response.' : null });
+    await book.hearAll();
+    if (result === 'refusal') {
+      expect(book.status).toEqual({ playing: false, buffering: false, utterance: 2, note: 'Missing response.' });
+      await book.play();
+      expect(requests()).toEqual(['First.', 'Missing.', 'Missing.']);
+      expect(book.status).toEqual({ playing: true, buffering: false, utterance: 2, note: null });
+    } else expect(book.status).toMatchObject({ playing: false, utterance: 2, note: expect.stringContaining(ENDED) });
+  } finally { await book.close(); }
+});
+
+it.each(['refusal', 'success', 'cancel', 'changed text', 'already queued'])('tracks a pending Voice through Word Lookup and a renumbering, %s (#1072)', async result => {
+  const book = await open(2);
+  const selected = vi.fn();
+  const reply = Promise.withResolvers<Awaited<ReturnType<typeof world.synthesize>>>();
+  const requests = () => world.synthesize.mock.calls.filter(([, options]) => options.voice === 'replacement').map(([text]) => text);
+  try {
+    const here = blocks(1, ['First.', 'Following.']);
+    await book.report(here, 1);
+    await book.play();
+    if (result === 'already queued') vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    else world.synthesize.mockImplementationOnce(() => reply.promise);
+    await book.press(r => r.chooseVoice('local', 'replacement', selected));
+    expect(requests()).toEqual(['Following.']);
+    let resume: (() => void) | undefined;
+    await book.press(r => { resume = r.pauseForSelection(r.carryOn); });
+    const next = result === 'changed text' ? blocks(1, ['First.', 'Revised.']) : here;
+    await book.report([...blocks(0, ['Earlier.']), ...next], 0);
+    if (result === 'cancel') await book.press(r => r.chooseVoice('local', READY.voice, selected));
+    if (result === 'already queued') {
+      await book.press(() => vi.advanceTimersByTime(121_000));
+      vi.useRealTimers();
+    } else await book.press(() => {
+      if (result === 'success') reply.resolve({ audio: 'pcm', samples: new Uint8Array(4800), sampleRate: 24000 });
+      else reply.reject(new Error('Payment required.'));
+    });
+    expect(book.status.playing).toBe(false);
+    await book.press(() => resume!());
+    expect(requests()).toEqual(result === 'changed text' ? ['Following.', 'Revised.'] : ['Following.']);
+    expect(book.reading.status.voiceError).toBe(result === 'refusal' ? 'Payment required.' : null);
+    expect(selected).not.toHaveBeenCalled();
+    await book.hearAll();
+    expect(book.reading.status.pendingVoice).toBeNull();
+    expect(selected).toHaveBeenCalledTimes(result === 'refusal' || result === 'cancel' ? 0 : 1);
+    expect(book.status).toMatchObject({ playing: false, utterance: 2, note: expect.stringContaining(ENDED) });
+  } finally { vi.useRealTimers(); await book.close(); }
+});
+
 it('stays stopped if the first Clip fails during Word Lookup (#1072)', async () => {
   const book = await open(1);
   const first = Promise.withResolvers<never>();

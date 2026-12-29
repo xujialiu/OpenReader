@@ -13,6 +13,7 @@ import { type AudioFiles, OfflineRepository } from '../../src/offline/repository
 import { testCatalog } from './sqlite';
 
 const host = vi.hoisted(() => ({
+  expired: () => {},
   connectivity: (_event: { connected: boolean }) => {},
   repo: null as OfflineRepository | null,
   send: vi.fn<(text: string) => Promise<SynthesisResult>>(),
@@ -24,7 +25,8 @@ vi.mock('react-native', () => ({
 }));
 vi.mock('expo-file-system', () => ({ FileMode: { ReadOnly: 'r' } }));
 vi.mock('../../modules/open-reader-offline', () => ({ offlineNative: {
-  addListener(name: string, listener: typeof host.connectivity) {
+  addListener(name: string, listener: typeof host.connectivity & typeof host.expired) {
+    if (name === 'expired') host.expired = listener;
     if (name === 'connectivity') host.connectivity = listener;
     return { remove() {} };
   },
@@ -359,6 +361,58 @@ it.each([
   expect(sent()).toEqual(failure === 'write' ? [missing] : [missing, missing]);
   expect((await host.repo!.progress(id, voice))[0].complete).toBe(true);
 });
+
+it.each(['quota', 'auth after expiration', 'quota before expiration', 'write', 'interruption', 'withdrawn', 'other page deleted'])(
+  'restarts from the saved Download while another reply is pending, %s (#1116)', async reason => {
+    await open(2);
+    const { SynthesisError } = await import('../../src/core/providers/errors');
+    const refusal = Promise.withResolvers<never>();
+    const pending = Promise.withResolvers<SynthesisResult>();
+    const withdrawal = reason === 'withdrawn';
+    const blocked = !withdrawal && reason !== 'interruption';
+    if (reason === 'other page deleted') {
+      await runtime.startDownload(id, voice, ['pdf:p2']);
+      await until(() => expect(task().state).toBe('done'));
+      host.send.mockClear();
+    }
+    if (withdrawal) await host.repo!.saveClip(id, voice, 'It was calm.', clip, () => true);
+    if (reason === 'write') {
+      write.mockReturnValueOnce(refusal.promise);
+      host.send.mockResolvedValueOnce(clip);
+    } else host.send.mockReturnValueOnce(refusal.promise);
+    host.send.mockReturnValueOnce(pending.promise);
+    await runtime.startDownload(id, voice, withdrawal ? [first, second] : [first]);
+    const original = withdrawal ? [missing, 'We left.'] : ['It was calm.', missing];
+    await until(() => expect(sent()).toEqual(original));
+    if (reason === 'auth after expiration' || reason === 'interruption') host.expired();
+    if (reason === 'write') refusal.reject(new Error('Write refused'));
+    else refusal.reject(new SynthesisError(reason === 'interruption' ? 'network' :
+      reason === 'auth after expiration' ? 'auth' : 'quota', 'Account refused'));
+    await setImmediate();
+    if (reason === 'quota before expiration') host.expired();
+    if (withdrawal) runtime.toggleChapter(task(), first);
+    if (reason === 'other page deleted') await runtime.deleteDownloaded(id, voice, ['pdf:p2']);
+    await setImmediate();
+    // Freeze the on-disk checkpoint while the other request is outstanding.
+    // Drain the original runtime separately so its timers and writes end here.
+    const saved = new Set(payloads);
+    const copy = join(folder, 'checkpoint.sqlite');
+    await store.connection.runAsync('VACUUM INTO ?', copy);
+    pending.resolve(clip);
+    await until(() => expect(task().writing).toEqual([]));
+    await close();
+    payloads.clear();
+    saved.forEach(key => payloads.add(key));
+    renameSync(copy, join(folder, 'catalog.sqlite'));
+    await open(2);
+    if (blocked) {
+      expect(sent()).toEqual(original);
+      expect(task()).toMatchObject({ state: 'blocked', error: reason === 'write' ? 'Write refused' : 'Account refused' });
+      runtime.toggleTask(task());
+    }
+    await until(() => expect(task().state).toBe(withdrawal ? 'paused' : 'done'));
+    expect(sent()).toEqual([...original, ...(withdrawal ? ['We left.'] : original)]);
+  });
 
 it.each(['lookup', 'cleanTemporary', 'still denied', 'absent'] as const)(
   'Recheck accounts for deferred Clip recovery before reconnect, %s (#889)', async failure => {

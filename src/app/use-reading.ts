@@ -965,8 +965,6 @@ export function useReading(
     // (react-native-audio-api 0.13.5 advances its position dispatcher only while
     // `isPlaying()`), and `play()` cues the front before it corrects.
     engine?.load(next, at ?? 0, { quiet: !playIntent.current, completed: completedRef.current, carryFailure: carry });
-    // The reload retired the queued audio. Prepare the same choice at the new indices.
-    if (engine && !pointed) pendingChoice.current?.prepare();
     if (at === null) return;
     setStatus((was) => ({ ...was, utterance: at, ...placeOf(at) }));
   }, [placeOf, cancelPendingSkip]);
