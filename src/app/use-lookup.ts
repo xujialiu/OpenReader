@@ -25,12 +25,14 @@ export function useLookup(settings: LookupSettings, reading: {
 }, focused: boolean, pause: (carryOn: () => void) => void | (() => void), rememberMode: (mode: LookupMode) => void) {
   const [selection, setSelection] = useState<LookupSelection | null>(null);
   const [writingNote, setWritingNote] = useState<SavedHighlight | null>(null);
-  const [result, setResult] = useState<LookupResult | null>(null);
+  const [result, setResult] = useState<{ answer: LookupResult; signal: AbortSignal } | null>(null);
   const [requestError, setRequestError] = useState<{ message: string; signal: AbortSignal } | null>(null);
   const [audioError, setAudioError] = useState<string | null>(null);
   const [pronouncing, setPronouncing] = useState(false);
   const [loading, setLoading] = useState(false);
-  const opened = useRef(false);
+  // Renderer sessions span handle adjustments. Publish the active session at
+  // event time, before a queued tab choice can act on the next tap (#1075).
+  const activeSession = useRef<number | null | undefined>(null);
   // A key or Consent can arrive before React cleans up the old effect (#815).
   const pending = useRef<{ selection: LookupSelection; controller: AbortController } | null>(null);
   const cancelRequest = useCallback(() => pending.current?.controller.abort(), []);
@@ -70,7 +72,7 @@ export function useLookup(settings: LookupSettings, reading: {
     cancelRequest();
     const resume = takeResume();
     pronunciation.stop(resumeAudio && !resume);
-    opened.current = false;
+    activeSession.current = null;
     editingSession.current = undefined;
     setWritingNote(null);
     setSelection(null); setResult(null); setRequestError(null); setAudioError(null);
@@ -94,8 +96,9 @@ export function useLookup(settings: LookupSettings, reading: {
       if (message.tappedMark) editingSession.current = message.session;
       const editing = message.session !== undefined && message.session === editingSession.current;
       if (!editing) editingSession.current = undefined;
-      if (!opened.current) {
-        opened.current = true;
+      const opening = activeSession.current === null;
+      activeSession.current = message.session;
+      if (opening) {
         if (latest.current.settings.pauseReading) {
           const resume = latest.current.pause(() => latest.current.reading.carryOn());
           if (resume) interrupted.current = { resume, unwatch: watchAudioLoss(cancelAudio) };
@@ -174,7 +177,7 @@ export function useLookup(settings: LookupSettings, reading: {
         fetch: loggedFetch('lookup', selection.mode, (url, init) => fetch(url, init)), signal: abort.signal,
       });
       debugLog('lookup', `${asked} answered in ${Date.now() - started} ms from ${answer.source}: `, { documentText: answer.text });
-      if (!abort.signal.aborted) setResult(answer);
+      if (!abort.signal.aborted) setResult({ answer, signal: abort.signal });
     })().catch((failure: unknown) => {
       debugLog('lookup', `${asked} failed after ${Date.now() - started} ms: ${failure instanceof Error ? failure.message : String(failure)}`);
       if (!abort.signal.aborted) setRequestError({
@@ -185,7 +188,7 @@ export function useLookup(settings: LookupSettings, reading: {
   }, [focused, settings.enabled, selection, requestSettings, pronunciation, close]);
 
   const mode = (next: LookupMode) => {
-    if (!selection) return;
+    if (!selection || activeSession.current !== selection.session) return;
     cancelRequest();
     // Also update the event-time preference before React publishes settings.
     preferred.current = next;
@@ -197,7 +200,7 @@ export function useLookup(settings: LookupSettings, reading: {
   const from = selection?.location?.cfi;
   const session = selection?.session;
   const editHighlight = useCallback((id: number | null, cfi?: string) => {
-    if (!opened.current) return;
+    if (activeSession.current !== session) return;
     cancelRequest();
     const expandingTo = from && cfi !== from ? cfi : undefined;
     editingSession.current = session;
@@ -210,8 +213,13 @@ export function useLookup(settings: LookupSettings, reading: {
     if (!requestError || requestError.signal.aborted) return;
     setSelection(was => was && was === selection && !was.selecting ? { ...was, attempt: was.attempt + 1 } : was);
   };
-  const pronounce = (url: string) => { setAudioError(null); void pronunciation.play(url); };
-  return { selection, writingNote, setWritingNote, highlightOnly: !settings.enabled, result, error: requestError?.message ?? null, audioError, loading,
+  const pronounce = (url: string) => {
+    // A queued press can arrive after the example's lookup was retired (#1096).
+    if (!result || result.signal.aborted) return;
+    setAudioError(null);
+    void pronunciation.play(url);
+  };
+  return { selection, writingNote, setWritingNote, highlightOnly: !settings.enabled, result: result?.answer ?? null, error: requestError?.message ?? null, audioError, loading,
     pronouncing, close, mode, editHighlight, retry, pronounce, cancelAudio, cancelRequest };
 }
 export type LookupHandle = ReturnType<typeof useLookup>;

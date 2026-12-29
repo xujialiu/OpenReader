@@ -21,5 +21,11 @@
  * 14: resume the length guard after an oversized grapheme (#803).
  * 15: recognize both spellings of the Greek question mark (#994).
  * 16: keep wrapped and initialed English names with their titles (#662).
+ * 17: keep decimal and title repairs with trailing spaces (#1085).
+ * 18: keep nonterminal supplementary characters in their sentence (#1086).
+ * 19: recognize halfwidth and small CJK stops before digits and Latin (#240).
+ * 20: keep decimal digits together across direction marks (#1092).
+ * 21: treat spaced ellipses as one punctuation run (#241).
+ * 22: recognize both Greek question marks under the Pontic fallback (#994).
  */
-export const SEGMENTATION = 16;
+export const SEGMENTATION = 22;

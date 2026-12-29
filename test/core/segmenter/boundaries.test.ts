@@ -193,10 +193,79 @@ describe('a paragraph ending inside a quotation or bracket group (#550)', () => 
   });
 });
 
+describe('horizontal spaces inside an ellipsis (#241)', () => {
+  it.each([
+    ['en', 'I thought.\u00a0.\u00a0. maybe not.', 'Next.'],
+    ['fr', 'Je pensais.\u202f.\u202f. être là.', 'Alors.'],
+    ['en', 'I thought.\u2009.\u2009.', 'Then I left.'],
+    ['el', 'Σκέφτηκα. . . ίσως.', 'Ναι;'],
+  ])('keeps the %s ellipsis in the first Utterance', (language, first, last) => {
+    const text = first + ' ' + last;
+    const utterances = segmentDocument([{ text }], language);
+    expect(utterances.map(u => u.text)).toEqual([first, last]);
+    expect(utterances.map(u => [u.spans[0].start, u.spans[0].end])).toEqual([
+      [0, first.length], [first.length + 1, text.length],
+    ]);
+    expect(download(language, text)).toEqual([first, last]);
+  });
+
+  it('does not turn separate lines or two stops into an ellipsis', () => {
+    expect(reading('en', 'Think.\n.\n. maybe.')).toEqual(['Think.', '.', '.', 'maybe.']);
+    expect(reading('en', 'Think.\u00a0. end.')).toEqual(['Think.', '.', 'end.']);
+  });
+});
+
+describe('width variants of CJK sentence stops (#240)', () => {
+  it.each([
+    ['ja', 'ｱﾒﾀﾞ｡3月だ｡', ['ｱﾒﾀﾞ｡', '3月だ｡']],
+    ['zh-CN', '你好﹗3个人。', ['你好﹗', '3个人。']],
+    ['zh', '好吗﹖iPhone呢？', ['好吗﹖', 'iPhone呢？']],
+    ['ja', '３．１４円｡3月｡3月｡', ['３．１４円｡', '3月｡', '3月｡']],
+    ['zh', '他说：“甲｡1｡”然后走了｡', ['他说：“甲｡1｡”然后走了｡']],
+  ] as const)('keeps the original %s stops and spans in %s', (language, text, expected) => {
+    const utterances = segmentDocument([{ text }], language);
+    expect(utterances.map(u => u.text)).toEqual(expected);
+    expect(download(language, text)).toEqual(expected);
+    let offset = 0;
+    for (const [i, { spans }] of utterances.entries()) {
+      const end = offset + expected[i].length;
+      expect(spans).toEqual([{ block: 0, start: offset, end, textOffset: 0 }]);
+      offset = end;
+    }
+  });
+});
+
+describe('empty pieces from trailing spaces (#1085)', () => {
+  it.each([
+    ['hi', 'वह ३.१४ है। ', ['वह ३.१४ है।']],
+    ['zh', '我有３．１４元。５人。   ', ['我有３．１４元。', '５人。']],
+    ['en', '  ‘Dr.  Bell came.  Then 𝟛.𝟙𝟜. ', ['‘Dr.  Bell came.', 'Then 𝟛.𝟙𝟜.']],
+    ['en', '‘Dr.\nBell came.   ', ['‘Dr.\nBell came.']],
+    ['en', '‘Dr.\n\nBell came.  ', ['‘Dr.', 'Bell came.']],
+  ] as const)('keeps %s cuts and original spans in %j', (language, text, expected) => {
+    const utterances = segmentDocument([{ text }], language);
+    expect(utterances.map(u => u.text)).toEqual(expected);
+    expect(download(language, text)).toEqual(expected);
+    expect(splitWithSentencex(language, text).map(s => s.trim()).filter(Boolean)).toEqual(expected);
+    for (const [i, { spans: [span] }] of utterances.entries()) {
+      expect(text.slice(span.start, span.end)).toBe(expected[i]);
+    }
+  });
+});
+
 describe('decimal points between Unicode digits (#797)', () => {
   it.each([
     ['hi', 'वह ३.१४ है। वह 3.14 है।', ['वह ३.१४ है।', 'वह 3.14 है।']],
     ['ar', '٣.١٤', ['٣.١٤']],
+    // Invisible direction or joining controls are part of the number (#1092).
+    ['ar', 'القيمة ٣.\u200e١٤ اليوم.', ['القيمة ٣.\u200e١٤ اليوم.']],
+    ['en', '3.\u200e14', ['3.\u200e14']],
+    ['hi', '३\u200e.१४ है।', ['३\u200e.१४ है।']],
+    ['ar', '٣\u061c.\u200f١٤', ['٣\u061c.\u200f١٤']],
+    ['zh', '值３．\u2060１４元。3人。', ['值３．\u2060１４元。', '3人。']],
+    ['en', '3.\u200e 14', ['3.', '\u200e 14']],
+    ['en', '3.\u200b14', ['3.', '\u200b14']],
+    ['en', '3.\u200eNext.', ['3.', '\u200eNext.']],
     ['zh', '我有３．１４元。５人。', ['我有３．１４元。', '５人。']],
     ['ja', '３．１４円。２円。', ['３．１４円。', '２円。']],
     ['en', '‘Dr. Vale wrote 2.𝟙.𝟛. Then 2.𝟙.𝟛.', ['‘Dr. Vale wrote 2.𝟙.𝟛.', 'Then 2.𝟙.𝟛.']],
