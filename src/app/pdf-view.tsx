@@ -8,13 +8,15 @@ import type { PdfLayout, PdfSource } from '../core/document/pdf';
 import type { PdfEvent, PdfInsets, PdfReader, PdfViewHandle } from '../renderer/pdf-reader';
 import { loadPdf, openPdfPageWriter, readPdfPage } from './pdf';
 
+type NativePdfEvent = PdfEvent & { tappedAtMs?: number };
+
 interface PdfProps extends ViewProps {
   uri: string;
   measureOpeningTiles?: boolean;
   initialPage: number;
   initialInsets: PdfInsets;
   ref: Ref<PdfViewHandle>;
-  onPdfEvent(event: NativeSyntheticEvent<PdfEvent | {
+  onPdfEvent(event: NativeSyntheticEvent<NativePdfEvent | {
     kind: 'openingTiles'; page: number; pages?: number[]; images?: number; complete: boolean;
     lastImageAtMs?: number; dragAtMs: number;
   } | { kind: 'openingMovement'; deltaY: number; movedAtMs: number }>): void;
@@ -44,6 +46,7 @@ export default function PdfView({ id, uri, hasPosition, reader, receive, opened,
   const openingPage = useRef<number | null>(null);
   const installed = useRef(false);
   const browsed = useRef(false);
+  const missedTap = useRef<Extract<NativePdfEvent, { kind: 'tap' }> | null>(null);
   const active = useRef(true);
   const current = useRef<number | null>(null);
   const save = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -149,7 +152,17 @@ export default function PdfView({ id, uri, hasPosition, reader, receive, opened,
         if (nativeEvent.kind === 'page') changed(nativeEvent.page);
         if (nativeEvent.kind === 'browse' && current.current === null) changed(openingPage.current);
       }
-      reader.event(nativeEvent);
+      if (nativeEvent.kind === 'tap') {
+        // A miss breaks a pair only if another tap follows. It must never
+        // displace a completed choice still waiting for text extraction.
+        if (nativeEvent.offset < 0) {
+          missedTap.current = nativeEvent;
+          return;
+        }
+        if (missedTap.current) reader.event(missedTap.current, missedTap.current.tappedAtMs);
+        missedTap.current = null;
+      }
+      reader.event(nativeEvent, nativeEvent.tappedAtMs);
     }
   }} />
   </>;

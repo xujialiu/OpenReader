@@ -299,11 +299,23 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate {
   }
 
   @objc private func tapped(_ tap: UITapGestureRecognizer) {
+    // PDFKit lookup and a busy JS thread can delay delivery independently.
+    let tappedAtMs = ProcessInfo.processInfo.systemUptime * 1000
     if handles.clear() { return }
     guard let canvas else { return }
     let location = tap.location(in: canvas)
     let index = canvas.page(at: location.y)
-    guard canvas.frames[index].contains(location), let page = canvas.book.document.page(at: index) else { return }
+    func report(_ offset: Int) {
+      let position = tap.location(in: self)
+      onPdfEvent(["kind": "tap", "page": index, "offset": offset, "x": position.x, "y": position.y,
+                  "tappedAtMs": tappedAtMs])
+    }
+    // A miss interrupts two otherwise consecutive taps. No text or Saved
+    // Highlight can have a negative source offset.
+    guard canvas.frames[index].contains(location), let page = canvas.book.document.page(at: index) else {
+      report(-1)
+      return
+    }
     let point = location.applying(canvas.transform(index).inverted())
     let hit = handles.order.hit(on: page, at: point)
     if hit.map({ linksAsText || canvas.marked(index, $0.offset) }) != true,
@@ -320,9 +332,7 @@ final class ReaderPdfView: ExpoView, UIScrollViewDelegate {
       }
       return
     }
-    guard let hit else { return }
-    let position = tap.location(in: self)
-    onPdfEvent(["kind": "tap", "page": index, "offset": hit.offset, "x": position.x, "y": position.y])
+    report(hit?.offset ?? -1)
   }
 
   func viewForZooming(in scrollView: UIScrollView) -> UIView? { canvas }
