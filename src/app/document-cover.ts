@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { LibraryEntry } from '../core/document';
 import { readDocumentCover } from '../core/document/cover';
 import { documentFile } from './library';
+import { usePublicationRevision } from './document-progress';
 import { lookupPdfCover, pdfCoverRevision } from './pdf-cover';
 import { nativePdf } from './pdf-native';
 
@@ -48,7 +49,8 @@ async function coverOf(entry: Pick<LibraryEntry, 'id' | 'format'>): Promise<stri
  */
 export function useDocumentCover({ id, format }: Pick<LibraryEntry, 'id' | 'format'>, present = true): string | null | undefined {
   const available = format !== 'pdf' || present;
-  const revision = format === 'pdf' ? pdfCoverRevision(id) : undefined;
+  const publication = usePublicationRevision(id);
+  const revision = format === 'pdf' ? pdfCoverRevision(id) : publication;
   // Missing EPUBs can still have a cached Cover. Retry an uncached lookup when reimport restores the file.
   const request = useMemo(() => ({ id, format, available, present, revision }), [id, format, available, present, revision]);
   const [found, setFound] = useState<{ request: typeof request; cover: string | null } | null>(null);
