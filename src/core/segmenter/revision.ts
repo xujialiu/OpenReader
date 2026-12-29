@@ -24,5 +24,6 @@
  * 17: keep decimal and title repairs with trailing spaces (#1085).
  * 18: keep nonterminal supplementary characters in their sentence (#1086).
  * 19: recognize halfwidth and small CJK stops before digits and Latin (#240).
+ * 20: keep decimal digits together across direction marks (#1092).
  */
-export const SEGMENTATION = 19;
+export const SEGMENTATION = 20;

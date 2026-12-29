@@ -94,7 +94,7 @@ export const splitWithSentencex: SplitSentences = (language, text) => {
       const previous = pieces[i - 1];
       const following = text.slice(spans[i].start, spans[i].end);
       if ((title(previous) && nameAfterTitle(following)) ||
-          (DECIMAL_POINT.test(previous) && /^\p{Nd}/u.test(following))) {
+          (DECIMAL_POINT.test(previous) && FRACTION.test(following))) {
         result[result.length - 1] += following;
         continue;
       }
@@ -141,7 +141,10 @@ function nameAfterTitle(following: string): boolean {
     /^(?:\p{Lu}\.[\t\p{Zs}]+)*(?:\p{Lu}['’])?\p{Lu}\p{M}*\p{Ll}/u.test(name);
 }
 
-const DECIMAL_POINT = /\p{Nd}[.．﹒]$/u;
+// Direction and joining controls do not separate digits from their decimal
+// point (#1092). A space or a zero-width word separator still does.
+const DECIMAL_POINT = /\p{Nd}[\u061c\u200c-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]*[.．﹒]$/u;
+const FRACTION = /^[\u061c\u200c-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]*\p{Nd}/u;
 const PREFIXED_TITLE = /[‘“'"—](?:Mr|Mrs|Ms|Dr|Prof)\.$/u;
 
 /**
