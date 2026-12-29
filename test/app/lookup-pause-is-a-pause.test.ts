@@ -125,6 +125,7 @@ vi.mock('../../src/now-playing', () => ({
   useNowPlaying: (now: { onIntent(intent: 'play' | 'pause'): void }) => { world.remote = now.onIntent; },
 }));
 // The Library's disk.
+vi.mock('../../src/app/document-progress', () => ({ refreshReadingProgress() {} }));
 vi.mock('../../src/app/library', () => ({
   thisDevice: () => 'iPhone-test0001',
   readLibrary: () => ({ entries: world.disk.entries, problems: [], ignored: [], frozen: false, note: null }),
