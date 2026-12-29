@@ -409,6 +409,15 @@ describe('alignWords on a server that rewrites the text before speaking it (issu
     expect(result.timestamps[1]).toMatchObject({ start: 0.1, end: 0.3 });
   });
 
+  it.each([
+    ['1,000.50', ['1,000', '50'], ['1,000', '50']],
+    ['1,000.50', ['1', '000.50'], ['1', '000.50']],
+    ['𝟙,𝟘𝟘𝟘.𝟝𝟘', ['1,000', '50'], ['𝟙,𝟘𝟘𝟘', '𝟝𝟘']],
+    ['1,000.50', ['1.000', '50'], []],
+  ] as const)('matches only intact groups within %s against %j (#984)', (text, words, expected) => {
+    expect(slices(text, alignWordsToText(spoken([...words]), text))).toEqual(expected);
+  });
+
   it('keeps partial matches out of numbers and preserves Text Anchor keys (#984)', () => {
     for (const words of [['3'], ['14'], ['3', 'and', '14'], ['3', '15']]) {
       expect(alignWordsToText(spoken(words), '3.14')).toEqual([]);

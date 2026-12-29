@@ -319,11 +319,19 @@ function splitTimedNumbers(source: Token[], text: string, server: { key: string 
     }
     const whole = text.slice(token.start, token.end);
     if (!NUMBER.test(whole)) return source;
-    for (const part of whole.matchAll(/\p{Nd}+/gu)) {
-      const key = keyOf(part[0]);
-      if (server[next++]?.key !== key) return source;
-      const start = token.start + part.index;
-      split.push({ key, start, end: start + part[0].length });
+    // A timed part may itself be grouped (1,000 and 50 for 1,000.50).
+    // Count groups, since a source digit can take two UTF-16 units.
+    const groups = [...whole.matchAll(/\p{Nd}+/gu)];
+    for (let i = 0; i < groups.length;) {
+      const key = server[next++]?.key;
+      if (!key || !NUMBER.test(key)) return source;
+      const start = groups[i].index;
+      i += key.split(/[.,]/).length;
+      if (i > groups.length) return source;
+      const last = groups[i - 1];
+      const end = last.index + last[0].length;
+      if (keyOf(whole.slice(start, end)) !== key) return source;
+      split.push({ key, start: token.start + start, end: token.start + end });
     }
   }
   return server.slice(next).some(t => NUMBER.test(t.key ?? '')) ? source : split;
