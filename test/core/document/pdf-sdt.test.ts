@@ -6,6 +6,7 @@ import { pdfNarration } from '../../../src/core/document/pdf-narration';
 import { passageFor, selectionRanges } from '../../../src/core/document/pdf-passage';
 import { pdfPlaces, pdfReadingPlace, pdfSilentResume } from '../../../src/core/document/pdf-position';
 import { buildSdtPdfLayout, type PdfStructuredText } from '../../../src/core/document/pdf-sdt';
+import { resolveResume } from '../../../src/renderer/cursor';
 import { pdfPlan } from '../../../src/offline/pdf-plan';
 
 type Node = PdfStructuredText['content'][number];
@@ -747,6 +748,51 @@ it.each(['(1)', '(1, 2)', '[1]–[2]', '(1)-(2)', '[1–2]'])(
     }
   });
 
+it.each(['(1)', '(1, 2)', '[1]–[2]'])('resumes the cited occurrence after %s becomes silent (#1028)', marker => {
+  const before = 'We saw birds', after = ' today. More arrived.', raw = before + marker + after;
+  const rows: Row[] = [[raw, 10, 10, 240], [raw, 10, 40, 240], ['1. Gray.', 10, 80, 90], ['2. White.', 10, 100, 90]];
+  const source = { pages: [sheet(rows)], outline: [] };
+  const nodes = rows.map(([text, x, y, w], i) => node(i < 2 ? 'paragraph' : 'listitem', text, 0, x, y, w, { reference: i >= 2 }));
+  // Before #912 the linked citation was part of the second quotation.
+  const earlier = project(source, nodes);
+  const old = pdfNarration(earlier.blocks, 'en');
+  const saved = pdfReadingPlace(old[2], earlier.blocks)!;
+  const following = pdfReadingPlace(old[3], earlier.blocks)!;
+  nodes[1].content = [{ text: before }, ...Array.from(marker, text => ({ text, refs: [[2], [3]] })), { text: after }];
+  const layout = project(source, nodes);
+  const current = pdfNarration(layout.blocks, 'en');
+  const resume = (place: typeof saved) => resolveResume(place, current, layout.blocks, { spine: 1, reported: new Set([0]) });
+  expect(current[2].text).toBe('We saw birds today.');
+  expect(resume(saved)).toMatchObject({ outcome: 'resumed', utterance: 2, moved: null, agreement: 'exact' });
+  expect(resume(following)).toMatchObject({ outcome: 'resumed', utterance: 3, moved: null });
+  expect(pdfReadingPercentage(layout, saved)).toBe(pdfReadingPercentage(layout, pdfReadingPlace(current[2], layout.blocks)!));
+  expect(resume({ ...saved, anchor: { ...saved.anchor, exact: before + '(9) today.' } })).toMatchObject({ outcome: 'lost' });
+  const start = source.pages[0].lines[1].start + before.length;
+  expect(passageFor(layout, [{ page: 0, start, end: start + marker.length }])?.text).toBe(marker);
+});
+
+it('retains both earlier PDF spellings when a ligature precedes a silent citation (#1028)', () => {
+  const raw = 'The o\ue010ce(1) was open. We left.';
+  const page = sheet([[raw, 10, 40, 240]]);
+  page.expansions = [{ at: 5, text: 'ffi' }];
+  const source = { pages: [page], outline: [] };
+  const body = node('paragraph', raw, 0, 10, 40, 240);
+  const earlier = project(source, [body]);
+  const old = pdfNarration(earlier.blocks, 'en');
+  body.content = [{ text: 'The o\ue010ce' }, { text: '(1)', refs: [[1]] }, { text: ' was open. We left.' }];
+  const layout = project(source, [body, { type: 'note' }]);
+  const current = pdfNarration(layout.blocks, 'en');
+  expect(current[0].text).toBe('The office was open.');
+  for (const [i, u] of old.entries()) {
+    const saved = pdfReadingPlace(u, earlier.blocks)!;
+    expect(pdfReadingPlace(current[i], layout.blocks, 'original')).toEqual(saved);
+    expect(resolveResume(saved, current, layout.blocks, { spine: 1, reported: new Set([0]) }))
+      .toMatchObject({ outcome: 'resumed', utterance: i, moved: null });
+  }
+  const legacy = pdfReadingPlace(old[0], earlier.blocks, 'original')!;
+  expect(pdfReadingPercentage(layout, legacy)).toBe(0);
+});
+
 it('keeps amounts, years, prose and uncertain SDT citation targets (#912)', () => {
   for (const [text, refs] of [
     ['(12)', []], ['(2024)', [[1]]], ['(3.5 mg)', [[1]]], ['(see page 1)', [[1]]],
@@ -772,6 +818,10 @@ it.each(['1', '[1]'])('separates prose words divided by a verified SDT marker %s
     return project({ pages: [page], outline: [] }, [body, node('note', '1. Details.', 0, 10, 80, 100)]);
   }
   const layout = read(before, after);
+  // Before #726 the verified marker was already silent but supplied no gap.
+  const earlier = [{ ...layout.blocks[0], text: before + after }];
+  const saved = pdfReadingPlace(pdfNarration(earlier, 'en')[0], earlier)!;
+  expect(pdfReadingPercentage(layout, saved)).toBe(0);
   const joined = before + ' ' + after;
   expect(pdfNarration(layout.blocks, 'en').map(u => u.text)).toEqual([joined]);
   expect(pdfPlan(layout, pdfRanges).chapters[0].texts).toEqual([joined]);

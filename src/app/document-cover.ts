@@ -1,44 +1,18 @@
 /** Rebuildable device-local thumbnails; the shared Library format stays unchanged. */
-import { Directory, File, FileMode, Paths } from 'expo-file-system';
 import { useEffect, useMemo, useState } from 'react';
 import type { LibraryEntry } from '../core/document';
-import { readDocumentCover } from '../core/document/cover';
+import { lookupEpubCover } from './document-cover-cache';
 import { documentFile } from './library';
 import { usePublicationRevision } from './document-progress';
 import { lookupPdfCover, pdfCoverRevision } from './pdf-cover';
 import { nativePdf } from './pdf-native';
-
-const directory = () => new Directory(Paths.cache, 'document-covers');
-const remembered = new Map<string, string | null>();
 
 async function coverOf(entry: Pick<LibraryEntry, 'id' | 'format'>): Promise<string | null> {
   if (entry.format === 'pdf') {
     return lookupPdfCover(entry.id, documentFile(entry.id, 'pdf'), uri => nativePdf().cover(uri));
   }
   if (entry.format === 'txt' || entry.format === 'md') return null;
-  const previous = remembered.get(entry.id);
-  if (previous && new File(previous).exists) return previous;
-  if (previous === null) return null;
-  const dir = directory();
-  dir.create({ intermediates: true, idempotent: true });
-  for (const extension of ['jpg', 'png', 'webp', 'gif']) {
-    const file = new File(dir, `${entry.id}.${extension}`);
-    if (file.exists) { remembered.set(entry.id, file.uri); return file.uri; }
-  }
-  const file = documentFile(entry.id, 'epub');
-  if (!file.exists) return null; // A later import can restore the file.
-  const handle = file.open(FileMode.ReadOnly);
-  try {
-    const cover = readDocumentCover({ size: file.size, read: (offset, length) => {
-      handle.offset = offset;
-      return handle.readBytesSync(length);
-    } });
-    if (!cover) { remembered.set(entry.id, null); return null; }
-    const target = new File(dir, `${entry.id}.${cover.extension}`);
-    target.writeSync(cover.bytes);
-    remembered.set(entry.id, target.uri);
-    return target.uri;
-  } finally { handle.close(); }
+  return lookupEpubCover(entry.id);
 }
 
 /**

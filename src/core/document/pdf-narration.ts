@@ -14,6 +14,12 @@ const published = new WeakMap<readonly Block[], { value?: PdfNarration; cache?: 
 export function publishPdfBlocks(blocks: PdfLayout['blocks'], cache?: PdfCacheEntry<PdfNarration>) {
   for (const block of blocks) {
     if (block.pdfExtraOffsets) Object.freeze(block.pdfExtraOffsets);
+    if (block.pdfOmittedOffsets) Object.freeze(block.pdfOmittedOffsets);
+    if (block.pdfLegacy) {
+      Object.freeze(block.pdfLegacy.pdfExtraOffsets);
+      Object.freeze(block.pdfLegacy.pdfOmittedOffsets);
+      Object.freeze(block.pdfLegacy);
+    }
     if (block.lineBreaks) Object.freeze(block.lineBreaks);
     Object.freeze(block);
   }

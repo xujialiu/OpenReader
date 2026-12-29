@@ -104,7 +104,7 @@ export function adjacent(a: number[], b: number[]) {
 }
 
 export interface TextPiece {
-  omit?: boolean;
+  omit?: 'citation' | 'previously silent';
   /** Horizontal glyph advances, optionally preceded by a positioning delta. */
   widths?: (number | [number, number])[];
   text: string;

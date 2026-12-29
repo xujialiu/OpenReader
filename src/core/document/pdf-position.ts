@@ -1,6 +1,6 @@
 import type { Utterance } from '../segmenter';
-import { compareMatches, createTextAnchor, normalizeAnchorText, searchTextAnchor, type TextAnchor } from './anchor';
-import type { PdfLayout, PdfRange } from './pdf';
+import { compareMatches, createTextAnchor, normalizeAnchorText, searchTextAnchor, type AnchorEvidence, type TextAnchor } from './anchor';
+import type { PdfLayout, PdfRange, PdfSpelling } from './pdf';
 import { selectionText } from './pdf-excerpt';
 import { createLocator, readingPlaceAt, readLocator, type Place, type PlaceReader, type ReadingPlace } from './position';
 
@@ -85,21 +85,31 @@ function matchesFormerText(text: string, anchor: TextAnchor) {
   return anchor.exact === stored.exact && anchor.prefix === stored.prefix && anchor.suffix === stored.suffix;
 }
 
-type PositionBlock = Pick<PdfLayout['blocks'][number], 'text' | 'pdfOriginalText' | 'pdfExtraOffsets' | 'cfi' | 'id'>;
-type Quotation = Pick<PositionBlock, 'text' | 'pdfOriginalText' | 'pdfExtraOffsets'>;
+type Quotation = PdfSpelling & { text: string; pdfLegacy?: PdfSpelling };
+type PositionBlock = Pick<PdfLayout['blocks'][number], 'cfi' | 'id'> & Quotation;
 
-// Each additional letter is visible in the new spelling only. Project
-// both ends of an old match back into the current Utterance coordinates.
-export function pdfOriginalOffset(quote: Quotation, offset: number) {
+// Map through the units shared by both spellings. Expanded letters are
+// indexed in the current text and omitted markers in the earlier one.
+export function pdfOriginalOffset(quote: PdfSpelling, offset: number) {
+  if (!offset) return 0;
   let original = offset;
   for (const at of quote.pdfExtraOffsets ?? []) {
     if (at >= offset) break;
     original--;
   }
+  for (const at of quote.pdfOmittedOffsets ?? []) {
+    if (at > original) break;
+    original++;
+  }
   return original;
 }
 
-function printedOffset(quote: Quotation, offset: number) {
+function printedOffset(quote: PdfSpelling, offset: number) {
+  const original = offset;
+  for (const at of quote.pdfOmittedOffsets ?? []) {
+    if (at >= original) break;
+    offset--;
+  }
   for (const at of quote.pdfExtraOffsets ?? []) {
     if (at > offset) break;
     offset++;
@@ -109,16 +119,27 @@ function printedOffset(quote: Quotation, offset: number) {
 
 /** Keep offsets in the opening Block. Only the actual Utterance can extend
  * its text past that boundary, followed by context from the ending Block. */
-function joinedText(utterance: Utterance, blocks: readonly PositionBlock[]): Quotation | null {
+function joinedText(utterance: Utterance, blocks: readonly PositionBlock[], legacy = false): Quotation | null {
   const first = utterance.spans[0];
   const last = utterance.spans.at(-1)!;
-  const extra: number[] = [];
+  // A citation in a continuation may follow expanded glyphs in the
+  // opening Block. Recreate each edition consistently across the join.
+  const cited = !legacy && utterance.spans.some(s => blocks[s.block]?.pdfOmittedOffsets);
+  const extra: number[] = [], omitted: number[] = [];
   let original = '', from = 0;
   function earlier(block: PositionBlock, start: number, end: number, at: number) {
-    for (const offset of block.pdfExtraOffsets ?? []) {
+    if (cited && !block.pdfOmittedOffsets) return block.text.slice(start, end);
+    const spelling = legacy && block.pdfLegacy ? block.pdfLegacy : block;
+    const begin = pdfOriginalOffset(spelling, start);
+    const stop = pdfOriginalOffset(spelling, end);
+    const before = at - extra.length + omitted.length;
+    for (const offset of spelling.pdfOmittedOffsets ?? []) {
+      if (offset >= begin && offset < stop) omitted.push(before + offset - begin);
+    }
+    for (const offset of spelling.pdfExtraOffsets ?? []) {
       if (offset >= start && offset < end) extra.push(at + offset - start);
     }
-    return (block.pdfOriginalText ?? block.text).slice(pdfOriginalOffset(block, start), pdfOriginalOffset(block, end));
+    return (spelling.pdfOriginalText ?? block.text).slice(begin, stop);
   }
   const opening = blocks[first.block], ending = blocks[last.block];
   if (!opening || !ending) return null;
@@ -137,7 +158,12 @@ function joinedText(utterance: Utterance, blocks: readonly PositionBlock[]): Quo
   if (!from) return { text };
   const pdfOriginalText = prefix + original + utterance.text.slice(from) +
     earlier(ending, last.end, ending.text.length, first.start + utterance.text.length);
-  return { text, pdfOriginalText, pdfExtraOffsets: extra };
+  const quote: Quotation = { text, pdfOriginalText, pdfExtraOffsets: extra, pdfOmittedOffsets: omitted };
+  if (cited && utterance.spans.some(({ block }) => blocks[block].pdfLegacy ||
+      (blocks[block].pdfOriginalText && !blocks[block].pdfOmittedOffsets))) {
+    quote.pdfLegacy = joinedText(utterance, blocks, true) ?? undefined;
+  }
+  return quote;
 }
 
 export function pdfReadingPlace(utterance: Utterance, blocks: readonly PositionBlock[], spelling: 'printed' | 'original' = 'printed') {
@@ -157,16 +183,22 @@ export function pdfReadingPlace(utterance: Utterance, blocks: readonly PositionB
 
 function matchQuotation(anchor: TextAnchor, quote: Quotation, startsBefore: number) {
   // Require consecutive words, including any continuation (#682). Rank
-  // both spellings together so a literal copy cannot mask an earlier one.
-  const options = { startsBefore, approximate: false };
-  const printed = searchTextAnchor(anchor, quote.text, options);
+  // all spellings together so a literal copy cannot mask an earlier one.
+  const printed = searchTextAnchor(anchor, quote.text, { startsBefore, approximate: false });
+  const best = compareEarlier(printed, anchor, quote, startsBefore);
+  return quote.pdfLegacy ? compareEarlier(best, anchor, quote.pdfLegacy, startsBefore) : best;
+}
+
+function compareEarlier(printed: AnchorEvidence, anchor: TextAnchor, quote: PdfSpelling, startsBefore: number) {
   if (!quote.pdfOriginalText) return printed;
   const raw = searchTextAnchor(anchor, quote.pdfOriginalText, {
-    ...options, startsBefore: pdfOriginalOffset(quote, startsBefore),
+    approximate: false, startsBefore: pdfOriginalOffset(quote, startsBefore),
   });
   const earlier = raw && raw !== 'uncertain' ? {
     ...raw, start: printedOffset(quote, raw.start), end: printedOffset(quote, raw.end),
   } : raw;
+  // A marker alone has no spoken destination.
+  if (earlier && earlier !== 'uncertain' && earlier.start === earlier.end) return printed;
   if (!printed || earlier === 'uncertain') return earlier;
   if (!earlier || printed === 'uncertain') return printed;
   const order = compareMatches(printed, earlier);
@@ -209,7 +241,8 @@ export function pdfPlaces(utterances: readonly Utterance[], blocks: readonly Pos
       for (const [index, block] of blocks.entries()) {
         const quote = joined.get(index) ?? block;
         const possible = normalizeAnchorText(quote.text).includes(literal) ||
-          (quote.pdfOriginalText && normalizeAnchorText(quote.pdfOriginalText).includes(literal));
+          (quote.pdfOriginalText && normalizeAnchorText(quote.pdfOriginalText).includes(literal)) ||
+          (quote.pdfLegacy?.pdfOriginalText && normalizeAnchorText(quote.pdfLegacy.pdfOriginalText).includes(literal));
         yield possible && pdfLocator(block.cfi) ? place(block, quote) : null;
       }
     },

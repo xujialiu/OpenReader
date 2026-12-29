@@ -46,6 +46,7 @@ import type { PositionsItem } from '../core/sync/positions-file';
 import { prepareReadingCopy, type EncodingChoice } from './text-import';
 import { hasReadingCopy, identifyFile, identifyManuscript, indexImportContents, keepFile, keepRepackedFile, type MarkdownManuscript } from './document';
 import { displayNames, forgetDisplayName, saveDisplayName } from './display-names';
+import { forgetEpubCover } from './document-cover-cache';
 import { refreshReadingProgress } from './document-progress';
 import { migrateDocumentIds, readLibrary, removeDocumentFile, removePdfCover, thisDevice, withImportSnapshot, writeLibrary, type KeepOptions, type LoadedLibrary } from './library';
 import { assertLibraryWritable } from './library-protection';
@@ -286,9 +287,12 @@ export function useLibrary(): Library {
           keepFile({ ...added, identity: exact }, source, keepOptions);
           if (exact.format === 'epub') importContents.current.set(exact.id, added.filesId);
         } else keepRepackedFile(kept, added.filesId, source, keepOptions);
-        // A truncated EPUB was present throughout. Refresh its Cover and
-        // Reading Progress as well as file presence, keeping the saved place.
-        if (kept.format === 'epub') refreshReadingProgress(kept.id);
+        // The replaced archive may have been a different readable EPUB.
+        // Retire its picture before asking mounted rows to look again.
+        if (kept.format === 'epub') {
+          forgetEpubCover(kept.id);
+          refreshReadingProgress(kept.id);
+        }
         setEntries([...entries]);
         return { entry: kept, duplicate: true };
       };
