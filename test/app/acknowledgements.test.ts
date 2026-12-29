@@ -82,7 +82,7 @@ describe('#111: the line under a licence', () => {
   });
 
   it('names multiple shipped versions in the plural (#281)', () => {
-    expect(aboutLine(acknowledgement('entities')!)).toBe('Versions 3.0.1, 4.5.0, 7.0.1.');
+    expect(aboutLine(acknowledgement('entities')!)).toBe('Versions 4.5.0, 7.0.1, 8.1.0.');
   });
 
   it('leaves out what it does not know', () => {

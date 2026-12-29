@@ -16,7 +16,7 @@ export async function prepareReadingCopy(added: AddedDocument, choose?: (choices
     added.readingCopy = await generateKindleEpub(sourceBytes, added.title, id);
     return true;
   }
-  const choices = textEncodingChoices(sourceBytes);
+  const choices = added.manuscript ? [{ encoding: added.manuscript.encoding, preview: '' }] : textEncodingChoices(sourceBytes);
   let encoding: string | null;
   if (choices.length === 1) encoding = choices[0].encoding;
   else {
@@ -24,6 +24,6 @@ export async function prepareReadingCopy(added: AddedDocument, choose?: (choices
     encoding = await choose(choices);
   }
   if (encoding === null) return false;
-  added.readingCopy = await generateTextEpub(sourceBytes, format, encoding, added.title, id);
+  added.readingCopy = generateTextEpub(sourceBytes, format, encoding, added.title, id, added.manuscript?.images);
   return true;
 }

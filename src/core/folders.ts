@@ -291,6 +291,34 @@ export function createFolderStore(io: { read(): string | null; write(text: strin
     rename(id: FolderId, name: string) { writable(); save(putFolder(snapshot.tree, { ...folderAt(snapshot.tree, id), name })); },
     moveFolder(id: FolderId, parent: FolderId | null) { writable(); save(putFolder(snapshot.tree, { ...folderAt(snapshot.tree, id), parent })); },
     place(document: string, parent: FolderId | null) { writable(); save(placeDocument(snapshot.tree, document, parent)); },
+    /** Plan all missing levels without publishing empty Folders during conversion or a prompt. */
+    planImport(parent: FolderId | null, path: readonly string[]) {
+      writable();
+      const before = snapshot.tree;
+      let tree = before;
+      for (const name of path) {
+        const existing = tree.folders.find(folder => folder.parent === parent && nameKey(folder.name) === nameKey(name));
+        const id = existing?.id ?? io.id();
+        if (!existing) {
+          if (!id || tree.folders.some(folder => folder.id === id)) throw new Error('Could not create a unique folder. Try again.');
+          tree = putFolder(tree, { parent, name, id });
+        }
+        parent = id;
+      }
+      return { tree, parent, commit(document: string, register: () => void) {
+        writable();
+        if (snapshot.tree !== before) throw new Error('The folder changed during import. Try again.');
+        const next = placeDocument(tree, document, parent);
+        io.write(JSON.stringify(next));
+        try { register(); }
+        catch (problem) {
+          io.write(JSON.stringify(before));
+          throw problem;
+        }
+        snapshot = { ...snapshot, tree: next };
+        emit();
+      } };
+    },
     moveEntries(targets: readonly LibraryTarget[], documents: readonly string[], parent: FolderId | null, titles?: Readonly<Record<string, string>>, scope: SelectionScope = 'folder') {
       writable();
       save(moveSelection(snapshot.tree, targets, documents, parent, titles, scope));

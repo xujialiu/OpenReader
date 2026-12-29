@@ -1,6 +1,6 @@
 # Reading Markdown with illustrations, tables and mathematics
 
-This design extends [Reading TXT and Markdown](0097-reading-txt-and-markdown.md). Work on [the reading copy](https://github.com/xujialiu/OpenReader/issues/902) and [ZIP import](https://github.com/xujialiu/OpenReader/issues/903) is pending.
+This design extends [Reading TXT and Markdown](0097-reading-txt-and-markdown.md). The two issues cover [the reading copy](https://github.com/xujialiu/OpenReader/issues/902) and [ZIP import](https://github.com/xujialiu/OpenReader/issues/903).
 
 ## Reading an article
 
@@ -28,7 +28,7 @@ Each selected manuscript becomes a separate Document named after its file, with 
 
 In a batch, a Document already in the Library keeps its entry and location. If a different Document has the same name in the destination, the existing [Keep Both choice](0069-documents-have-one-place-in-nested-folders.md#two-documents-in-one-place-are-not-called-alike) applies. One failed import leaves the successful ones in place. Skipped and failed files are reported together at the end.
 
-Each reading copy includes the local pictures its manuscript refers to inside the ZIP. They remain available offline. A missing or remote picture contributes its alternative text. Opening a standalone Markdown file still requires only that file and uses the same alternative text when the picture is unavailable.
+Each reading copy includes the local JPEG, PNG, GIF and WebP pictures its manuscript refers to inside the ZIP. They remain available offline. A missing, unsupported or remote picture contributes its alternative text. Opening a standalone Markdown file still requires only that file and uses the same alternative text when the picture is unavailable.
 
 ## Moving between manuscripts
 

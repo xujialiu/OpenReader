@@ -1,12 +1,13 @@
 import type { File } from 'expo-file-system';
 import { Alert } from 'react-native';
-import type { DocumentId } from '../core/document';
+import type { DocumentId, LibraryEntry } from '../core/document';
 import { folderPath, type FolderId } from '../core/folders';
 import { debugLog, shortId } from '../debug/debug-log';
 import { openDocument } from './document';
 import { isInboxFile } from './opened-document';
 import type { EncodingChoice } from './text-import';
-import type { Library } from './use-library';
+import { isMarkdownArchive } from './source-format';
+import type { AddOptions, Library } from './use-library';
 
 function chooseEncoding(choices: EncodingChoice[]): Promise<string | null> {
   const previews = choices.map(({ encoding, preview }) => `${encoding.toUpperCase()}\n${preview}`);
@@ -41,12 +42,42 @@ export async function importDocument(library: Library, source: File,
   const discardInboxCopy = () => {
     if (options.move && source.exists && isInboxFile(source)) source.delete();
   };
-  const added = await library.add(source, { ...placement, chooseEncoding, nameTaken: ({ name, free, folder }) => new Promise<boolean>((resolve) => {
-    Alert.alert('Name already exists', `“${name}”\nLocation: ${folderPath(library.folders.getSnapshot().tree, folder)}\nKeep Both adds this one as “${free}”.`, [
-      { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
-      { text: 'Keep Both', onPress: () => resolve(true) },
-    ], { cancelable: true, onDismiss: () => resolve(false) });
-  }) }).catch((problem: unknown) => {
+  const prepare = (entry: LibraryEntry) => {
+    // A tap or a Download can join the same EPUB preparation.
+    debugLog('document', `preparing imported ${shortId(entry.id)}`);
+    void openDocument(entry, entry.title).catch((error: unknown) => {
+      debugLog('document', `preparation failed for ${shortId(entry.id)}: ${String(error)}`);
+      const current = library.current(entry.id);
+      if (current) library.report(`“${current.title}” was saved. Open it to retry preparation.`, 'import');
+    });
+  };
+  const addOptions: AddOptions = { ...placement, chooseEncoding,
+    async onMarkdownDuplicate(entry, makeCopy) {
+      const { offerMarkdownUpgrade } = await import('./markdown-upgrade');
+      if (await offerMarkdownUpgrade(library, entry, makeCopy)) {
+        const { refreshReadingProgress } = await import('./document-progress');
+        refreshReadingProgress(entry.id);
+        prepare(entry);
+      }
+    },
+    nameTaken: ({ name, free, folder }) => new Promise<boolean>((resolve) => {
+      Alert.alert('Name already exists', `“${name}”\nLocation: ${folderPath(library.folders.getSnapshot().tree, folder)}\nKeep Both adds this one as “${free}”.`, [
+        { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
+        { text: 'Keep Both', onPress: () => resolve(true) },
+      ], { cancelable: true, onDismiss: () => resolve(false) });
+    }),
+  };
+  const add = async () => {
+    if (!isMarkdownArchive(source.name)) return library.add(source, addOptions);
+    try {
+      const { importMarkdownArchive } = await import('./markdown-import');
+      return await importMarkdownArchive(library, source, addOptions, prepare, complete);
+    } finally {
+      // Both the picker and Inbox supply private copies. In-place external files stay intact.
+      if (options.move && source.exists) source.delete();
+    }
+  };
+  const added = await add().catch((problem: unknown) => {
     try {
       discardInboxCopy();
     } catch (cleanup) {
@@ -68,13 +99,7 @@ export async function importDocument(library: Library, source: File,
       });
       return;
     }
-    // A tap or a Download can join the same EPUB preparation.
-    debugLog('document', `preparing imported ${shortId(entry.id)}`);
-    void openDocument(entry, entry.title).catch((error: unknown) => {
-      debugLog('document', `preparation failed for ${shortId(entry.id)}: ${String(error)}`);
-      const current = library.current(entry.id);
-      if (current) library.report(`“${current.title}” was saved. Open it to retry preparation.`, 'import');
-    });
+    prepare(entry);
     return;
   }
   const tree = library.folders.getSnapshot().tree;

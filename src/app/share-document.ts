@@ -25,7 +25,6 @@ import { needsReadingCopy } from '../core/document/identity';
 import type { SavedHighlight } from '../core/document/saved-highlight';
 import { debugLog, describeProblem, shortId } from '../debug/debug-log';
 import { documentFile } from './library';
-import { markdownZipFile } from './markdown-files';
 import { readHighlights } from './saved-highlight-store';
 import { sharedFileName, type ShareFormat } from './share-name';
 import { MEDIA_TYPE } from './source-format';
@@ -35,7 +34,7 @@ const SHARE_DIRECTORY = 'share';
 let sharing = false;
 
 export function hasMarkdownZip(id: DocumentId): boolean {
-  return markdownZipFile(id).exists;
+  return documentFile(id, 'zip').exists;
 }
 
 /**
@@ -51,7 +50,7 @@ export async function shareDocument(entry: Pick<LibraryEntry, 'id' | 'format' | 
       !(format === 'zip' && entry.format === 'md')) {
     throw new Error('This document cannot be shared in that format.');
   }
-  const kept = format === 'zip' ? markdownZipFile(entry.id) : documentFile(entry.id, format);
+  const kept = documentFile(entry.id, format);
   if (!kept.exists) {
     debugLog('document', `share ${shortId(entry.id)}: no file`);
     throw new Error('The requested file for this book is no longer on this device. Add the book again to share it.');

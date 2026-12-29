@@ -38,7 +38,7 @@ import { prioritizeRecheck, setReadingPlays } from '../offline/runtime';
 
 import { loadPdfViewComponent } from './pdf-view-module';
 import { openDocument, type OpenDocument } from './document';
-import { readMarkdownLinks } from './markdown-links';
+import type { readMarkdownLinks } from './markdown-links';
 import { PhoneLandscape } from './reader-landscape';
 import { ReadingView, type ReadingViewProps, type SamplePage } from './reading-view';
 import { type ReaderVisit, useShell } from './routes';
@@ -222,7 +222,7 @@ export function ReadingHost({ children, landscapeEdge = null }: {
     const started = Date.now();
     debugLog('document', `opening ${shortId(heldId)} `, { documentText: entry.title });
     openDocument(entry, entry.title)
-      .then((document) => {
+      .then(async (document) => {
         debugLog('document', `opened ${shortId(heldId)} in ${Date.now() - started} ms`);
         if (!alive) return;
         const PdfView = document.identity.format === 'pdf' ? loadPdfViewComponent() : null;
@@ -230,7 +230,11 @@ export function ReadingHost({ children, landscapeEdge = null }: {
         if (entry.format === 'md') {
           // Unavailable bindings leave their labels readable. A storage
           // exception may include an address and must not reach the Debug Log.
-          try { markdownLinks = readMarkdownLinks(heldId); } catch { markdownLinks = undefined; }
+          try {
+            const links = await import('./markdown-links');
+            if (alive) markdownLinks = links.readMarkdownLinks(heldId);
+          } catch { /* Keep the current page readable without cross-Document links. */ }
+          if (!alive) return;
         }
         const opened = { document, PdfView, position: entry.position, adoptedAt, markdownLinks };
         setHeld((was) => (was?.request === request ? { ...was, opened } : was));

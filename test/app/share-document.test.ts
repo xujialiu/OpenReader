@@ -49,11 +49,6 @@ vi.mock('../../src/app/library', async () => {
   const { File } = await import('expo-file-system');
   return { documentFile: (id: string, format: string) => new File('library', id + '.' + format) };
 });
-vi.mock('../../src/app/markdown-files', async () => {
-  const { File } = await import('expo-file-system');
-  return { markdownZipFile: (id: string) => new File('illustrated', id + '.zip') };
-});
-
 const id = asDocumentId('sha256:' + 'a'.repeat(64))!;
 const title = 'Renamed / manuscript';
 const entry = { id, title };
@@ -90,7 +85,7 @@ it.each([true, false])('shares only the illustrated manuscript ZIP under its Lib
   const picture = Uint8Array.of(0xff, 0xd8, 0xff, 0xd9);
   const input = zipSync({ 'article.md': manuscript, 'fig/a.jpg': picture, 'other.md': source.md });
   const { id, shareZip } = await openMarkdownArchive(input).prepare('article.md', ['fig/a.jpg']);
-  const kept = 'illustrated/' + id + '.zip';
+  const kept = 'library/' + id + '.zip';
   disk.set(kept, shareZip!);
   disk.set('library/' + id + '.md', manuscript);
   expect(hasMarkdownZip(id)).toBe(true);
@@ -107,7 +102,7 @@ it.each([true, false])('shares only the illustrated manuscript ZIP under its Lib
 it('refuses a missing ZIP or a ZIP requested for a different format', async () => {
   expect(hasMarkdownZip(id)).toBe(false);
   await expect(shareDocument({ ...entry, format: 'md' }, false, 'zip')).rejects.toThrow('no longer on this device');
-  disk.set('illustrated/' + id + '.zip', readingCopy);
+  disk.set('library/' + id + '.zip', readingCopy);
   await expect(shareDocument({ ...entry, format: 'txt' }, true, 'zip')).rejects.toThrow('cannot be shared in that format');
   expect(sheet).not.toHaveBeenCalled();
   expect(readHighlights).not.toHaveBeenCalled();

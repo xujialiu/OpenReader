@@ -2029,7 +2029,10 @@ describe('A or M, and M bringing the page back (#71, #53, ADR 0050)', () => {
     pin(returning, 'show(utterance);', 'reader-bridge.ts, returnToReading');
     const reading = appCode('use-reading.ts');
     const start = reading.indexOf('const returnToReading = useCallback(');
-    const hook = reading.slice(start, reading.indexOf('}, []);', start));
+    const end = reading.indexOf('}, [leaveLinkedPage]);', start);
+    expect(end).toBeGreaterThan(start);
+    const hook = reading.slice(start, end);
+    pin(hook, 'leaveLinkedPage();', 'use-reading.ts, returnToReading');
     pin(hook, 'bridgeRef.current?.returnToReading(atRef.current);', 'use-reading.ts, returnToReading');
     // M moves the page and nothing else: no seek, no engine, no Play.
     expect(hook).not.toMatch(/engineRef|seekTo|pointAt|play\(|playIntent/);

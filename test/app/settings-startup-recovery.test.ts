@@ -81,6 +81,7 @@ vi.mock('../../src/app/use-voices', () => ({ voiceLists: { prefetch() {} } }));
 vi.mock('../../src/app/consent-alert', () => ({ askWithAlert: vi.fn() }));
 vi.mock('../../src/app/opened-document', () => ({ useHandedOverDocuments() {} }));
 vi.mock('../../src/app/import-document', () => ({ importDocument: vi.fn() }));
+vi.mock('../../src/app/markdown-selection', () => ({ MarkdownSelection: () => null }));
 vi.mock('../../src/app/walkthrough-harness', () => ({ useHarnessCommands() {} }));
 vi.mock('../../src/app/walkthrough-download', () => ({ walkthroughDownload() {} }));
 vi.mock('../../src/keys/store', () => ({

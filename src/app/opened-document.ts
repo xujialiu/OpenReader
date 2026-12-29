@@ -33,7 +33,7 @@ import { File, Paths } from 'expo-file-system';
 import { useEffect, useRef } from 'react';
 import { Linking } from 'react-native';
 
-import { sourceFormat } from './source-format';
+import { isMarkdownArchive, sourceFormat } from './source-format';
 
 /** A file another app has handed over, and whether it is ours to move. */
 export interface HandedOverFile {
@@ -106,7 +106,7 @@ function handedOver(url: string): HandedOverFile | null {
   const file = new File(url);
   // Check access inside the import queue so a refusal reaches the reader (#733).
   // The extension distinguishes the source formats even when iOS offers a generic MIME type.
-  if (!sourceFormat(file.name, file.type)) return null;
+  if (!isMarkdownArchive(file.name) && !sourceFormat(file.name, file.type)) return null;
 
   return { file, move: isInboxFile(file) };
 }

@@ -51,6 +51,7 @@ import { folderPageNames, folderRoutes, reconcileFolderStack } from './folder-st
 import { GeneralScreen } from './general-screen';
 import { LibraryScreen } from './library-screen';
 import { importDocument } from './import-document';
+import { MarkdownSelection } from './markdown-selection';
 import { useHandedOverDocuments, type HandedOverFile } from './opened-document';
 import { ProviderScreen } from './provider-screen';
 import { ProvidersScreen } from './providers-screen';
@@ -478,6 +479,7 @@ function ReaderShell({ initial, upgrade }: { initial: AppSettings | null; upgrad
               <Stack.Screen name="Acknowledgement" component={AcknowledgementScreen} options={settingsScreen} />
             </Stack.Navigator>
           </NavigationContainer>
+          <MarkdownSelection />
           </ReadingHost>
           </PortalProvider>
           </SafeAreaProvider>

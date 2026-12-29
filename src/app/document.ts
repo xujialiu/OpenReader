@@ -67,6 +67,24 @@ export interface AddedDocument {
   readingCopy?: Uint8Array;
   identity: DocumentIdentity;
   title: string;
+  manuscript?: MarkdownManuscript;
+}
+
+/** A selected ZIP member has already been decoded to locate its referenced images. */
+export interface MarkdownManuscript {
+  path: string;
+  bytes: Uint8Array;
+  encoding: string;
+  id: DocumentId;
+  images: ReadonlyMap<string, { bytes: Uint8Array; type: string }>;
+  shareZip?: Uint8Array;
+}
+
+export function identifyManuscript(manuscript: MarkdownManuscript): AddedDocument {
+  const { id, bytes, path } = manuscript;
+  const title = titleFromFileName(path.slice(path.lastIndexOf('/') + 1));
+  return { filesId: id, title, manuscript, sourceBytes: bytes,
+    identity: { id, format: 'md', publicationId: null, publicationIdSource: 'none' } };
 }
 
 /**
@@ -114,7 +132,7 @@ export async function identifyFile(source: File): Promise<AddedDocument> {
    */
   const named = titleFromFileName(source.name);
   const format = sourceFormat(source.name, source.type);
-  if (!format) throw new Error('Choose an EPUB, PDF, TXT, Markdown, MOBI, AZW or AZW3 file.');
+  if (!format) throw new Error('Choose an EPUB, PDF, TXT, Markdown, Markdown ZIP, MOBI, AZW or AZW3 file.');
   if (format === 'pdf') {
     const { inspectPdf } = await import('./pdf');
     const id = await inspectPdf(source.uri);
@@ -206,11 +224,16 @@ export function keepFile(added: AddedDocument, source: File, options: KeepOption
   if (!added.sourceBytes) throw new Error('The original file is missing. Add the document again.');
   const readingCopy = added.readingCopy;
   keepDocument(id, format, added.sourceBytes, options, () => {
-    // A concurrent import may have registered its own decoding while this
-    // one was choosing an encoding. Only duplicates keep that live copy.
-    if (!register && documentFile(id, 'epub').exists) return;
-    if (!readingCopy) throw new Error('The reading copy was removed during import. Add the document again.');
-    keepDocument(id, 'epub', readingCopy, options, register);
+    const installReadingCopy = () => {
+      // A concurrent import may have registered its own decoding while this
+      // one was choosing an encoding. Only duplicates keep that live copy.
+      if (!register && documentFile(id, 'epub').exists) return;
+      if (!readingCopy) throw new Error('The reading copy was removed during import. Add the document again.');
+      keepDocument(id, 'epub', readingCopy, options, register);
+    };
+    const images = added.manuscript?.shareZip;
+    if (images) keepDocument(id, 'zip', images, options, installReadingCopy);
+    else installReadingCopy();
   });
   if (options.move && source.uri !== documentFile(id, format).uri) removeImportCopy(source, options);
 }
@@ -235,7 +258,7 @@ export async function openDocument(identity: DocumentIdentity, title: string): P
 }
 
 /** The file's name without its extension: what a Document is called until the owner renames it (#226). */
-function titleFromFileName(name: string): string {
+export function titleFromFileName(name: string): string {
   const dot = name.lastIndexOf('.');
   return dot > 0 ? name.slice(0, dot) : name;
 }

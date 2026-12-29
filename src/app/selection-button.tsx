@@ -7,14 +7,15 @@ import { TEXT } from './text-styles';
 // Measured at the sheet, including when it grows without a window resize.
 export const CompactSelection = createContext(false);
 
-type SelectionAction = { action: 'Copy'; copied: boolean } | { action: 'Add note' | 'Edit note' } | { action: 'Delete' | 'Download'; count: number };
+type SelectionAction = { action: 'Copy'; copied: boolean } | { action: 'Add note' | 'Edit note' } | { action: 'Delete' | 'Download' | 'Import'; count: number };
 
 export function SelectionButton(props: SelectionAction & { disabled?: boolean; style?: StyleProp<ViewStyle>; onPress(): void }) {
   const compact = useContext(CompactSelection);
   const inactive = !!props.disabled || ('count' in props && props.count === 0);
   let label: string = props.action;
   if (props.action === 'Copy') label = props.copied ? 'Copied' : 'Copy selected';
-  if ('count' in props) label = `${props.action} selected (${props.count})`;
+  if (props.action === 'Import') label = `Import (${props.count})`;
+  else if ('count' in props) label = `${props.action} selected (${props.count})`;
   const deleting = props.action === 'Delete';
   return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: inactive }}
     disabled={inactive} onPress={props.onPress} style={({ pressed }) => [

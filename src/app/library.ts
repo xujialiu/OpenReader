@@ -120,7 +120,9 @@ const ID_RULE_FILE = 'library-id-rule';
  * is displayed as a slash by Finder and by the Files app, which is a confusion
  * with nothing to gain.
  */
-function fileNameOf(id: DocumentId, format: DocumentFormat): string {
+type StoredFormat = DocumentFormat | 'zip' | 'md-links.json';
+
+function fileNameOf(id: DocumentId, format: StoredFormat): string {
   return `${id.replace(':', '-')}.${format}`;
 }
 
@@ -131,13 +133,13 @@ function booksDirectory(): Directory {
 }
 
 /** Where this Document's bytes are kept. A pure function of its identity, which is what keeps the Library file free of paths. */
-export function documentFile(id: DocumentId, format: DocumentFormat): File {
+export function documentFile(id: DocumentId, format: StoredFormat): File {
   return new File(booksDirectory(), fileNameOf(id, format));
 }
 
 export { removePdfCover } from './pdf-cover';
 
-export function removeDocumentFile(id: DocumentId, format: DocumentFormat): void {
+export function removeDocumentFile(id: DocumentId, format: StoredFormat): void {
   const file = documentFile(id, format);
   if (file.exists) file.delete();
 }
@@ -208,7 +210,7 @@ function discardFailedImport(staging: Directory, problem: unknown): never {
  * Expo's overwrite copy/move deletes the destination before copying (#261):
  * stage a complete copy on this filesystem, then commit it with native rename.
  */
-export function keepDocument(id: DocumentId, format: DocumentFormat, source: File | Uint8Array, options: KeepOptions, register?: () => void): File {
+export function keepDocument(id: DocumentId, format: StoredFormat, source: File | Uint8Array, options: KeepOptions, register?: () => void): File {
   const destination = documentFile(id, format);
   if (!(source instanceof Uint8Array) && source.uri === destination.uri) {
     register?.();

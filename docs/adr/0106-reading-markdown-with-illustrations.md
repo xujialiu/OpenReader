@@ -4,11 +4,13 @@ status: accepted
 
 # Identify each Markdown manuscript with its referenced pictures
 
-The [product design](../design/0106-reading-markdown-with-illustrations.md) extends [ADR 0097](0097-reading-txt-and-markdown.md). The implementation is pending in [#902](https://github.com/xujialiu/OpenReader/issues/902) and [#903](https://github.com/xujialiu/OpenReader/issues/903).
+The [product design](../design/0106-reading-markdown-with-illustrations.md) extends [ADR 0097](0097-reading-txt-and-markdown.md). [#902](https://github.com/xujialiu/OpenReader/issues/902) and [#903](https://github.com/xujialiu/OpenReader/issues/903) track implementation and verification.
 
 ## The ZIP is an import source
 
 Keep the source format `md` for each selected manuscript. Its original bytes and the local pictures it references belong to one Document. Store enough information to reproduce those relative references when sharing the single manuscript as ZIP. A picture can belong to several Documents. Removing one Document must leave the others readable and shareable.
+
+Import indexes at most 10,000 members in a ZIP of at most 128 MiB. Only selected manuscripts and their local JPEG, PNG, GIF and WebP references need decompression. The in-memory limits are 8 MiB per manuscript, 16 MiB per picture and 32 MiB across its picture references. Verify sizes and CRCs before using the bytes. Storing the shareable subset alongside the Markdown and EPUB costs an extra copy of the pictures, but allows each Document to be deleted or shared independently.
 
 The sample ZIP contains one 50,490-byte manuscript identical to the standalone input and a referenced 75,261-byte JPEG. A live duplicate currently reuses its stored EPUB. Identifying the illustrated manuscript by the text alone would keep the picture out of the reading copy after a standalone import. Identifying it by the entire archive would change its Reading Position whenever a sibling article changed. Sharing the input archive would also disclose unrelated files.
 

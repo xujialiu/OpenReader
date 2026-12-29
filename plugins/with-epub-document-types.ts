@@ -38,14 +38,15 @@ const kindle = [
   UTTypeTagSpecification: { 'public.filename-extension': [ext], 'public.mime-type': mime },
 }));
 const kindleTypes = [...textTypes, ...kindle.map(type => viewer(type.UTTypeDescription, type.UTTypeIdentifier))];
-const types = [...kindleTypes, viewer('PDF', 'com.adobe.pdf')];
+const pdfTypes = [...kindleTypes, viewer('PDF', 'com.adobe.pdf')];
+const types = [...pdfTypes, viewer('Markdown ZIP', 'public.zip-archive')];
 
 const withEpubDocumentTypes: ConfigPlugin = (config) =>
   withInfoPlist(config, (infoPlistConfig) => {
     const plist = infoPlistConfig.modResults;
 
     const existing = structuredClone(plist.CFBundleDocumentTypes);
-    if (existing !== undefined && ![[epub], textTypes, kindleTypes, types].some(known => isDeepStrictEqual(existing, known))) {
+    if (existing !== undefined && ![[epub], textTypes, kindleTypes, pdfTypes, types].some(known => isDeepStrictEqual(existing, known))) {
       throw new Error('[with-epub-document-types] Info.plist already contains CFBundleDocumentTypes with a different declaration.');
     }
     const imported = structuredClone(plist.UTImportedTypeDeclarations ?? []);

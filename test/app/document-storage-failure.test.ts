@@ -10,6 +10,7 @@ import { zip, utf8 } from '../core/document/zip-fixture';
 import { DOCUMENT_ID_RULE, asDocumentId, createLocator, readingPositionAt, serializeLibrary, type LibraryEntry } from '../../src/core/document';
 import { createFolderStore } from '../../src/core/folders';
 import { documentFile, keepDocument, readLibrary } from '../../src/app/library';
+import { currentChoice } from '../../src/app/markdown-choice';
 import { importDocument } from '../../src/app/import-document';
 import { useHandedOverDocuments, type HandedOverFile } from '../../src/app/opened-document';
 import { createPositionsTransport } from '../../src/core/sync/transport';
@@ -20,7 +21,7 @@ import { useLibrary, type Library } from '../../src/app/use-library';
 
 const disk = vi.hoisted(() => ({
   files: new Map<string, string>(), directories: new Set<string>(),
-  inspectPdf: vi.fn(), pick: vi.fn(), initialURL: vi.fn(), listen: vi.fn(), inaccessible: '',
+  nextFolder: 0, inspectPdf: vi.fn(), pick: vi.fn(), initialURL: vi.fn(), listen: vi.fn(), inaccessible: '',
   refusedSource: '', refusedCleanup: '', failure: null as 'copy' | 'replace' | null, nativeAvailable: true, identify: vi.fn(), alert: vi.fn(), failFolders: false, failLibrary: false,
 }));
 vi.mock('react-native', () => ({
@@ -41,6 +42,10 @@ vi.mock('expo-file-system', () => {
       return { offset: 0, readBytesSync(length: number) { return bytes.subarray(this.offset, this.offset + length); }, close() {} };
     }
     get name() { return this.uri.split('/').pop()!; }
+    get parentDirectory() {
+      const prefix = this.uri.slice(0, this.uri.lastIndexOf('/') + 1);
+      return { list: () => [...disk.files.keys()].filter(uri => uri.startsWith(prefix)).map(uri => new File(uri)) };
+    }
     get exists() { return this.uri !== disk.inaccessible && disk.files.has(this.uri); }
     textSync() { return disk.files.get(this.uri); }
     async bytes() { return Uint8Array.from(Buffer.from(disk.files.get(this.uri)!, 'latin1')); }
@@ -108,7 +113,7 @@ vi.mock('../../src/app/document', async () => ({
 }));
 vi.mock('../../src/app/display-names', () => ({ displayNames: () => ({}), forgetDisplayName() {}, saveDisplayName() {} }));
 vi.mock('../../src/app/folder-storage', () => ({ openFolderStore: () => createFolderStore({
-  read: () => null, write: () => { if (disk.failFolders) throw new Error('Folder write refused'); }, id: () => 'folder',
+  read: () => null, write: () => { if (disk.failFolders) throw new Error('Folder write refused'); }, id: () => 'folder-' + disk.nextFolder++,
 }) }));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -830,4 +835,122 @@ it('cancels ambiguous text decoding before adding any files or opening the reade
   expect(fixture.exists).toBe(false);
   expect(readLibrary().entries).toEqual([entry]);
   expectNoStaging();
+});
+
+describe('Markdown ZIP import (#903)', () => {
+  const archive = new File('file:///documents/Inbox/Research.ZIP');
+  const linked = '# Start\n\n[go](notes/B.markdown#results)\n';
+  const members = { 'A.md': linked, 'notes/B.markdown': '# Methods\n\nIntro.\n\n## Results\n\nDetails.', 'extras/C.md': '# Third' };
+  function pack(entries: Record<string, string | Uint8Array>) {
+    const data = zip(Object.entries(entries).map(([name, body]) => ({ name, data: typeof body === 'string' ? utf8(body) : body })));
+    disk.files.set(archive.uri, Buffer.from(data).toString('latin1'));
+  }
+  async function select(library: Library, paths: string[]) {
+    const pending = importDocument(library, archive, { move: true }, vi.fn());
+    await vi.waitFor(() => expect(currentChoice()).toBeDefined());
+    const choice = currentChoice()!;
+    expect(new Set(choice.paths).size).toBe(choice.paths.length);
+    expect(paths.every(path => choice.paths.includes(path))).toBe(true);
+    choice.finish(paths);
+    await pending;
+  }
+  beforeEach(() => {
+    disk.alert.mockImplementation((_title, _message, buttons) => buttons[0].onPress());
+  });
+
+  it('accepts an external ZIP or a picker copy, and Cancel leaves nothing behind', async () => {
+    const app = await mount();
+    const handed: HandedOverFile[] = [];
+    function Probe() { useHandedOverDocuments(file => handed.push(file)); return null; }
+    disk.initialURL.mockResolvedValueOnce(archive.uri);
+    disk.listen.mockReturnValueOnce({ remove: vi.fn() });
+    await act(async () => { trees.push(create(createElement(Probe))); });
+    expect(handed[0].file.uri).toBe(archive.uri);
+    expect(handed[0].move).toBe(true);
+    disk.pick.mockResolvedValueOnce({ canceled: false, result: archive });
+    await pickDocument();
+    expect(disk.pick).toHaveBeenCalledWith({ mimeTypes: expect.arrayContaining(['application/zip']) });
+    const before = new Map(disk.files);
+    pack(members);
+    await act(async () => select(app.library, []));
+    expect(disk.files).toEqual(before);
+    expect(app.library.folderSnapshot.tree.folders).toEqual([]);
+    expectNoStaging();
+  });
+
+  it('opens the only manuscript without a chooser and keeps a ZIP containing only its resources', async () => {
+    const app = await mount();
+    const source = '# Paper\n\n![Fig. 1](../images/chart.png)';
+    const picture = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'));
+    pack({ 'notes/Paper.md': source, 'images/chart.png': picture, 'other.txt': 'private' });
+    await act(async () => importDocument(app.library, archive, { move: false }, vi.fn()));
+    expect(archive.exists).toBe(true);
+    expect(currentChoice()).toBeUndefined();
+    const article = app.library.entries.find(row => row.title === 'Paper')!;
+    expect(article.format).toBe('md');
+    expect(disk.files.get(documentFile(article.id, 'md').uri)).toBe(source);
+    const readZip = (format: 'zip' | 'epub') => unzipSync(Buffer.from(disk.files.get(documentFile(article.id, format).uri)!, 'latin1'));
+    expect(Object.keys(readZip('zip')).sort()).toEqual(['images/chart.png', 'notes/Paper.md']);
+    const epub = readZip('epub');
+    expect(strFromU8(epub['EPUB/part-1.xhtml'])).toContain('<img');
+    expect(Object.values(epub)).toContainEqual(picture);
+    expect(app.library.folderSnapshot.tree.folders).toEqual([]);
+    await act(async () => app.library.remove(article.id));
+    expect(documentFile(article.id, 'zip').exists).toBe(false);
+    expect(archive.exists).toBe(true);
+  });
+
+  it('adds only selected files, preserves folders and fills a missing link without redirecting old links', async () => {
+    const { readMarkdownLinks } = await import('../../src/app/markdown-links');
+    const app = await mount();
+    pack(members);
+    await act(async () => select(app.library, ['A.md']));
+    const a = app.library.entries.find(row => row.title === 'A')!;
+    expect(app.library.folderSnapshot.tree.folders).toEqual([]);
+    expect(readMarkdownLinks(a.id).size).toBe(0);
+    pack(members);
+    await act(async () => select(app.library, ['A.md', 'notes/B.markdown']));
+    const b = app.library.entries.find(row => row.title === 'B')!;
+    const { folders, documents } = app.library.folderSnapshot.tree;
+    expect(folders.map(folder => folder.name)).toEqual(['Research', 'notes']);
+    expect(documents[b.id]).toBe(folders[1].id);
+    expect(documents[a.id]).toBeUndefined();
+    const href = 'notes/B.markdown#results';
+    expect(readMarkdownLinks(a.id).get(href)).toEqual({ id: b.id, href: 'part-2.xhtml#h-2' });
+    expect(app.library.entries.some(row => row.title === 'C')).toBe(false);
+    await act(async () => {
+      app.library.rename(b.id, 'Renamed');
+      app.library.folders.place(b.id, null);
+    });
+    pack({ ...members, 'notes/B.markdown': '# Results\n\nDifferent.' });
+    await act(async () => select(app.library, ['A.md', 'notes/B.markdown']));
+    expect(app.library.folderSnapshot.tree.folders).toEqual(folders);
+    expect(readMarkdownLinks(a.id).get(href)?.id).toBe(b.id);
+    expect(disk.alert.mock.calls.at(-1)?.[1]).toContain('kept its earlier link');
+    expect(app.library.entries.filter(row => row.title === 'A')).toHaveLength(1);
+    await act(async () => app.library.remove(a.id));
+    expect(documentFile(a.id, 'md-links.json').exists).toBe(false);
+    expectNoStaging();
+  });
+
+  it('keeps a good file when another fails and leaves no empty subfolder', async () => {
+    const app = await mount();
+    pack({ 'good/A.md': linked, 'bad/B.md': '\x00\x00' });
+    await act(async () => select(app.library, ['bad/B.md', 'good/A.md']));
+    expect(app.library.entries.filter(row => row.format === 'md').map(row => row.title)).toEqual(['A']);
+    expect(app.library.folderSnapshot.tree.folders.map(item => item.name)).toEqual(['Research', 'good']);
+    expect(disk.alert.mock.calls.at(-1)?.[1]).toContain('bad/B.md');
+    expectNoStaging();
+  });
+
+  it('rolls back the proposed folders and all three files when registration fails', async () => {
+    const app = await mount();
+    const before = new Map(disk.files);
+    pack(members);
+    disk.failLibrary = true;
+    await act(async () => select(app.library, ['A.md', 'notes/B.markdown']));
+    expect(app.library.folderSnapshot.tree.folders).toHaveLength(0);
+    expect(disk.files).toEqual(before);
+    expectNoStaging();
+  });
 });

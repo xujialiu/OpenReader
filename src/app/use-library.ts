@@ -44,7 +44,7 @@ import { needsReadingCopy } from '../core/document/identity';
 import type { PositionsItem } from '../core/sync/positions-file';
 
 import { prepareReadingCopy, type EncodingChoice } from './text-import';
-import { identifyFile, indexImportContents, keepFile, keepRepackedFile } from './document';
+import { identifyFile, identifyManuscript, indexImportContents, keepFile, keepRepackedFile, type MarkdownManuscript } from './document';
 import { displayNames, forgetDisplayName, saveDisplayName } from './display-names';
 import { documentFile, migrateDocumentIds, readLibrary, removeDocumentFile, removePdfCover, thisDevice, withImportSnapshot, writeLibrary, type KeepOptions, type LoadedLibrary } from './library';
 import { assertLibraryWritable } from './library-protection';
@@ -151,6 +151,9 @@ export interface AddOptions {
   chooseEncoding?(choices: EncodingChoice[]): Promise<string | null>;
   move: boolean;
   folder?: FolderId | null;
+  manuscript?: MarkdownManuscript;
+  subfolders?: readonly string[];
+  onMarkdownDuplicate?(entry: LibraryEntry, makeCopy: () => Promise<Uint8Array | null>): Promise<void>;
   nameTaken?(taken: { name: string; free: string; folder: FolderId | null }): Promise<boolean>;
 }
 
@@ -252,7 +255,7 @@ export function useLibrary(): Library {
 
   const register = useCallback(
     async (source: File, options: AddOptions, keepOptions: KeepOptions, destination: FolderId | null): Promise<{ entry: LibraryEntry; duplicate: boolean } | null> => {
-      const added = await identifyFile(source);
+      const added = options.manuscript ? identifyManuscript(options.manuscript) : await identifyFile(source);
       if (added.sourceBytes) {
         // Only a live Document owns its previous decoding. A failed deletion
         // can leave an unlisted reading copy at exactly the same path (#792).
@@ -287,25 +290,38 @@ export function useLibrary(): Library {
       };
       folders.writable();
       const held = duplicate();
-      if (held) return held;
+      if (held) {
+        if (held.entry.format === 'md' && !added.readingCopy && options.onMarkdownDuplicate) {
+          await options.onMarkdownDuplicate(held.entry, async () => {
+            if (!await prepareReadingCopy(added, options.chooseEncoding)) return null;
+            return added.readingCopy ?? null;
+          });
+        }
+        return held;
+      }
       /**
        * Two Documents in one Folder are not called alike (#227). The owner is
        * asked before a second of the name appears there, and Keep Both gives the
        * new one the first free "name 2", "name 3"…. The Library can change while
        * the alert is up, so everything is decided again after the answer.
        */
-      let tree = folders.getSnapshot().tree;
-      const taken = documentNameProblem(tree, entriesRef.current, added.title, parentOf(tree));
+      const plan = () => {
+        const tree = folders.getSnapshot().tree;
+        const parent = parentOf(tree);
+        return options.subfolders?.length ? folders.planImport(parent, options.subfolders) : { tree, parent, commit: null };
+      };
+      let location = plan();
+      const taken = documentNameProblem(location.tree, entriesRef.current, added.title, location.parent);
       if (taken) {
         if (!options.nameTaken) throw new Error(`“${added.title}”: ${taken}`);
-        const parent = parentOf(tree);
+        const { tree, parent } = location;
         if (!await options.nameTaken({ name: added.title, free: freeDocumentName(tree, entriesRef.current, added.title, parent), folder: parent })) return null;
         folders.writable();
         const meanwhile = duplicate();
         if (meanwhile) return meanwhile;
-        tree = folders.getSnapshot().tree;
+        location = plan();
       }
-      const parent = parentOf(tree);
+      const { tree, parent } = location;
       const title = freeDocumentName(tree, entriesRef.current, added.title, parent);
       /**
        * A name given to this Document before it was deleted is not its name now
@@ -321,8 +337,13 @@ export function useLibrary(): Library {
       // mapping, but can never expose a successfully imported book in the wrong folder.
       keepFile(added, source, keepOptions, () => {
         clearDocumentHighlights(entry.id);
-        folders.place(entry.id, parent);
-        commit((was) => [...was, entry], true);
+        if (entry.format === 'md') removeDocumentFile(entry.id, 'md-links.json');
+        const save = () => commit((was) => [...was, entry], true);
+        if (location.commit) location.commit(entry.id, save);
+        else {
+          folders.place(entry.id, parent);
+          save();
+        }
       });
       if (entry.format === 'epub') importContents.current.set(entry.id, added.filesId);
       return { entry, duplicate: false };
@@ -344,6 +365,7 @@ export function useLibrary(): Library {
         operation: 'import',
       }),
     };
+    if (options.manuscript) return place(source, { ...keepOptions, move: false });
     const format = sourceFormat(source.name, source.type);
     if (format === 'pdf' || format === 'epub') {
       return withImportSnapshot(source, keepOptions, place);
@@ -441,6 +463,10 @@ export function useLibrary(): Library {
       try { remove(); } catch (error) { failures.push(error); }
     };
     if (removed?.format === 'pdf') cleanup(() => removePdfCover(id));
+    if (removed?.format === 'md') {
+      cleanup(() => removeDocumentFile(id, 'zip'));
+      cleanup(() => removeDocumentFile(id, 'md-links.json'));
+    }
     cleanup(() => clearDocumentHighlights(id));
     if (removed && removed.format !== 'epub') {
       cleanup(() => removeDocumentFile(id, removed.format));

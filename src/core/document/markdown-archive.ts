@@ -6,6 +6,7 @@ import { sha256Hex } from './sha256';
 import { bytesAsArchive, iterateZipDirectory, type LocatedZipMember } from './zip';
 
 const MiB = 1024 * 1024;
+export const MARKDOWN_ARCHIVE_LIMIT = 128 * MiB;
 const manuscriptExtension = /\.(?:md|markdown)$/i;
 const imageExtension = /\.(?:jpe?g|jfif|png|gif|webp)$/i;
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
@@ -80,7 +81,7 @@ async function illustratedId(source: DocumentId, images: Map<string, Picture>): 
 /** Index names only. Unselected manuscripts and unrelated files are never
  * inflated. Each prepared Document owns its own copy of any shared pictures. */
 export function openMarkdownArchive(bytes: Uint8Array) {
-  if (bytes.length > 128 * MiB) throw new Error('This ZIP is too large to import.');
+  if (bytes.length > MARKDOWN_ARCHIVE_LIMIT) throw new Error('This ZIP is too large to import.');
   const archive = bytesAsArchive(bytes);
   const members = new Map<string, LocatedZipMember | null>();
   let count = 0, names = 0;
