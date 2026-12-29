@@ -428,12 +428,14 @@ describe('WebDAV filename transition', () => {
     expect(complete).toHaveBeenCalledOnce();
   });
 
-  it.each([current, legacy])('freezes both copies when %s uses a newer layout (#392)', async (future) => {
+  it.each([
+    [current, ''], [legacy, ''], [current, '\uFEFF'], [legacy, '\uFEFF'],
+  ])('freezes both copies when %s uses a newer layout with prefix %j (#392)', async (future, prefix) => {
     const upload = vi.fn();
     const complete = vi.fn();
     const h = harness(null, [item(A, 10)], { client: {
       download: async name => name === future
-        ? JSON.stringify({ format: 'xujialiu-positions', version: 2, items: { remoteOnly: {} } })
+        ? prefix + JSON.stringify({ format: 'xujialiu-positions', version: 2, items: { remoteOnly: {} } })
         : serializePositionsFile([item(B, 20)]),
       upload,
     }, pendingMerge: () => complete });
@@ -441,6 +443,21 @@ describe('WebDAV filename transition', () => {
     expect(h.adopted).toEqual([]);
     expect(upload).not.toHaveBeenCalled();
     expect(complete).not.toHaveBeenCalled();
+  });
+
+  it.each([current, legacy])('merges all positions from %s with a leading byte-order mark (#392)', async name => {
+    const upload = vi.fn();
+    const complete = vi.fn();
+    const local = item(A, 10);
+    const remote = item(B, 20);
+    remote.anchor.exact = 'The\uFEFF sentence.';
+    const h = harness(null, [local], { client: {
+      download: async file => file === name ? '\uFEFF' + serializePositionsFile([remote]) : serializePositionsFile([]),
+      upload,
+    }, pendingMerge: () => complete });
+    expect(await h.transport.flush('launch')).toMatchObject({ result: 'ok', adopted: [B], remote: 1, warning: null });
+    expect(upload).toHaveBeenCalledExactlyOnceWith(current, serializePositionsFile([local, remote]));
+    expect(complete).toHaveBeenCalledOnce();
   });
 
   it('prefers local then current-name items on equal stamps and carries unknown formats through the final merge', async () => {

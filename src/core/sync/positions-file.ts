@@ -112,7 +112,9 @@ function parseItem(raw: unknown): FileItem | null {
 export function parsePositionsFile(text: string): PositionsParse {
   let file: unknown;
   try {
-    file = JSON.parse(text);
+    // Expo's native UTF-8 decoder can retain the byte-order mark. Let the
+    // version guard see the file before considering a repair (#392).
+    file = JSON.parse(text.replace(/^\uFEFF/, ''));
   } catch {
     return { ok: false, reason: 'malformed', why: 'not JSON' };
   }
