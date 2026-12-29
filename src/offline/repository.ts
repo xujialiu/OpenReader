@@ -396,10 +396,13 @@ export class OfflineRepository {
       prepared.push({ ...chapter, keys });
     }
     const key = documentKey(document);
-    // A recovered payload can be the only evidence that corrected PDF
-    // speech needs Download selected. Resolve it before Recheck replaces
-    // the old memberships, or keep those memberships for a retry (#889).
-    if (pdf?.replacing && this.deferredWrites.size) await this.retryWrites(key);
+    // Recovery can establish full EPUB coverage or a replaced PDF Clip.
+    // Keep the old memberships until Recheck has that evidence (#889).
+    if (this.deferredWrites.size && [...this.deferredWrites.values()].some(a => a.document === key)) {
+      const replacing = pdf ? pdf.replacing :
+        (await this.catalog.plan(key))?.chapters.some(c => c.section === section && c.recheck);
+      if (replacing) await this.retryWrites(key);
+    }
     await this.catalog.saveSection(key, section, prepared, pdf);
   }
   /**

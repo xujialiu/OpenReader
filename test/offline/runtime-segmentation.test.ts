@@ -121,13 +121,14 @@ afterEach(async () => {
   store.close();
 });
 
-async function launch() {
+async function launch(offline = false) {
   stop?.();
   vi.resetModules();
   runtime = await import('../../src/offline/runtime');
   (await import('../../src/app/consent')).configureConsent({ kept: () => true, keep: () => {}, ask: async () => true });
   runtime.configureDownloads(settings);
   stop = runtime.startDownloads();
+  if (offline) mock.connectivity(false);
   await flush();
 }
 async function shown() {
@@ -228,6 +229,45 @@ it.each(['queued', 'downloading', 'waiting', 'interrupted'] as const)('an unfini
   await flush(); await flush();
   expect(runtime.downloadTasks('book')[0].state).not.toBe('paused');
   expect(mock.asked).toEqual([]);
+});
+it.each(['recoverable', 'missing', 'still denied'])('checks interrupted EPUB coverage before Recheck with a %s Clip (#889)', async state => {
+  const present = state !== 'missing';
+  const address = audioAddress('book', voice, text);
+  await store.catalog.finishDelete(address.document, address.voice, address.key);
+  await store.catalog.beginWrite(address.document, address.voice, address.key);
+  if (!present) disk.delete(key(address));
+  await store.catalog.saveTasks([task('waiting')]);
+  const lookup = vi.spyOn(files, 'lookup').mockRejectedValue(new Error('Temporarily unavailable'));
+  try {
+    repository = new OfflineRepository(store.catalog, files);
+    await repository.recover();
+    mock.repository = repository;
+    await launch(true); await ready();
+    await vi.waitFor(() => expect(runtime.preparationRequest()).not.toBeNull(), { interval: 1 });
+    expect(await store.catalog.pendingWrites()).toHaveLength(1);
+    // A longer refusal leaves this section eligible for a later Recheck.
+    if (state === 'still denied') {
+      runtime.finishPreparation(runtime.preparationRequest()!.token, [chapter('section-0', ['Changed.'])]);
+      await vi.waitFor(() => expect(runtime.preparationRequest()).toBeNull(), { interval: 1 });
+      expect((await repository.chapter('book', 'section-0'))?.texts).toEqual([text, unchanged]);
+      expect(await store.catalog.pendingWrites()).toHaveLength(1);
+      changeState('background'); changeState('active');
+    }
+  } finally { lookup.mockRestore(); }
+
+  await recheck();
+  mock.connectivity(true);
+  await vi.waitFor(() => expect(runtime.downloadTasks('book')[0].state).toBe('done'), { interval: 1 });
+  expect(await store.catalog.pendingWrites()).toEqual([]);
+  const replacements = ['这是第一句。', '2024年发生了很多事。'];
+  expect(mock.asked).toEqual(present ? [] : replacements);
+  if (present) {
+    expect(await store.catalog.recheckHolds(address.document, address.voice)).toEqual(['section-0']);
+    expect((await repository.readClip('book', voice, text)).clip).toEqual(clip);
+    await runtime.startDownload('book', voice, ['section-0']);
+    await vi.waitFor(() => expect(runtime.downloadTasks('book')[0].state).toBe('done'), { interval: 1 });
+    expect(mock.asked).toEqual(replacements);
+  }
 });
 it('a partly saved Download is cut again before sending, and may finish its authorized work', async () => {
   await repository.saveSection('book', 0, [chapter('section-0', [text, unchanged, 'Not yet saved.'])]);
