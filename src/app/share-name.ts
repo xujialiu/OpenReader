@@ -2,6 +2,9 @@ import { graphemeSegments } from 'unicode-segmenter/grapheme';
 
 import type { DocumentFormat } from '../core/document';
 
+/** ZIP is a Share choice for illustrated Markdown. The Document stays Markdown. */
+export type ShareFormat = DocumentFormat | 'zip';
+
 /**
  * The name a shared Document's file carries (#95, ADR 0059).
  *
@@ -21,7 +24,7 @@ import type { DocumentFormat } from '../core/document';
  * - APFS takes 255 bytes of UTF-8 per name. A cut falls between grapheme
  *   clusters, not inside one, the rule `core/segmenter/graphemes.ts` explains.
  */
-export function sharedFileName(title: string, format: DocumentFormat): string {
+export function sharedFileName(title: string, format: ShareFormat): string {
   const extension = `.${format}`;
   const cleaned = title
     .replace(/[\u0000-\u001f\u007f]+/g, ' ')

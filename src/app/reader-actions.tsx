@@ -1,7 +1,7 @@
 import * as Clipboard from 'expo-clipboard';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { Alert } from 'react-native';
-import { readLocator, type DocumentFormat, type DocumentId, type ReadingPosition, type ReadingSpineItem } from '../core/document';
+import { readLocator, type DocumentId, type ReadingPosition, type ReadingSpineItem } from '../core/document';
 import { needsReadingCopy, type ConvertedFormat } from '../core/document/identity';
 import { documentNameProblem } from '../core/folders';
 import { localStamp } from '../debug/debug-log';
@@ -19,7 +19,8 @@ import { RenameAlert } from './rename-alert';
 import { useMovePage } from './folder-actions';
 import { useShell } from './routes';
 import { PROVIDER_LABELS } from './settings';
-import { shareDocument } from './share-document';
+import { hasMarkdownZip, shareDocument } from './share-document';
+import type { ShareFormat } from './share-name';
 import { knownVoice } from './voice-catalog';
 
 /** The drawer's pages, and the page each goes back to. The menu is the first, and goes back to nothing. */
@@ -28,11 +29,12 @@ type Page = keyof typeof BACK;
 /** Move's header is its own (`useMovePage`). */
 const TITLES: Record<Exclude<Page, 'menu' | 'move'>, string> = { appearance: 'Appearance', fonts: 'Fonts', highlight: 'Highlight', download: 'Download', manage: 'Manage' };
 
-function chooseShareFormat(source: ConvertedFormat): Promise<DocumentFormat | null> {
+function chooseShareFormat(source: ConvertedFormat, id: DocumentId): Promise<ShareFormat | null> {
   return new Promise(resolve => {
     Alert.alert('Share as', undefined, [
       { text: source === 'md' ? 'Markdown' : source.toUpperCase(), onPress: () => resolve(source) },
       { text: 'EPUB', onPress: () => resolve('epub') },
+      ...(source === 'md' && hasMarkdownZip(id) ? [{ text: 'ZIP', onPress: () => resolve('zip') }] : []),
       { text: 'Cancel', style: 'cancel', onPress: () => resolve(null) },
     ], { cancelable: true, onDismiss: () => resolve(null) });
   });
@@ -56,7 +58,8 @@ function chooseShareFormat(source: ConvertedFormat): Promise<DocumentFormat | nu
  * **Share** (#95) is the icon beside the Document's name (#97), on the menu
  * page only: the other pages are titled with their own names, and the button
  * shares the book the title names. Both the Library and the reader offer the
- * source format or EPUB for converted imports (#478). EPUB and PDF open the
+ * source format or EPUB for converted imports (#478), plus ZIP for Markdown
+ * with local pictures (#903). EPUB and PDF open the
  * system share sheet directly. Cancelling returns to the open drawer. A sharing
  * failure appears there under the rows.
  *
@@ -134,7 +137,7 @@ export function ReaderActions({ document, onClose, onDelete, onSelect, onHighlig
     setSharing(true);
     setFailure(null);
     try {
-      const format = needsReadingCopy(entry.format) ? await chooseShareFormat(entry.format) : entry.format;
+      const format = needsReadingCopy(entry.format) ? await chooseShareFormat(entry.format, entry.id) : entry.format;
       if (format && !request.signal.aborted) await shareDocument(entry, settings.shareHighlights, format, request.signal);
     } catch (problem) {
       if (!request.signal.aborted) setFailure(problem instanceof Error ? problem.message : String(problem));

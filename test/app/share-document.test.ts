@@ -3,7 +3,8 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { beforeEach, expect, it, vi } from 'vitest';
 
 import { asDocumentId } from '../../src/core/document';
-import { shareDocument } from '../../src/app/share-document';
+import { openMarkdownArchive } from '../../src/core/document/markdown-archive';
+import { hasMarkdownZip, shareDocument } from '../../src/app/share-document';
 import { readHighlights } from '../../src/app/saved-highlight-store';
 
 const disk = vi.hoisted(() => new Map<string, Uint8Array>());
@@ -48,6 +49,10 @@ vi.mock('../../src/app/library', async () => {
   const { File } = await import('expo-file-system');
   return { documentFile: (id: string, format: string) => new File('library', id + '.' + format) };
 });
+vi.mock('../../src/app/markdown-files', async () => {
+  const { File } = await import('expo-file-system');
+  return { markdownZipFile: (id: string) => new File('illustrated', id + '.zip') };
+});
 
 const id = asDocumentId('sha256:' + 'a'.repeat(64))!;
 const title = 'Renamed / manuscript';
@@ -78,6 +83,48 @@ beforeEach(() => {
     id: 1, section: 0, block: 0, endBlock: 0, offset: 0, text: 'Keep', colour: 'yellow',
     chapter: 'Chapter', chapterKey: 'c', cfi: 'epubcfi(/6/2[c]!/4/2,/1:0,/1:4)', note: 'My note', noteCreatedAt: 1,
   }]);
+});
+
+it.each([true, false])('shares only the illustrated manuscript ZIP under its Library name (highlights %s)', async include => {
+  const manuscript = strToU8('![A](fig/a.jpg) [Next](other.md#next)');
+  const picture = Uint8Array.of(0xff, 0xd8, 0xff, 0xd9);
+  const input = zipSync({ 'article.md': manuscript, 'fig/a.jpg': picture, 'other.md': source.md });
+  const { id, shareZip } = await openMarkdownArchive(input).prepare('article.md', ['fig/a.jpg']);
+  const kept = 'illustrated/' + id + '.zip';
+  disk.set(kept, shareZip!);
+  disk.set('library/' + id + '.md', manuscript);
+  expect(hasMarkdownZip(id)).toBe(true);
+  await shareDocument({ id, title, format: 'md' }, include, 'zip');
+  expect(sheet).toHaveBeenCalledExactlyOnceWith(outbox + 'zip', { mimeType: 'application/zip', dialogTitle: title });
+  expect(unzipSync(disk.get(outbox + 'zip')!)).toEqual({ 'article.md': manuscript, 'fig/a.jpg': picture });
+  expect(disk.get(kept)).toEqual(shareZip);
+  expect(readHighlights).not.toHaveBeenCalled();
+  await shareDocument({ id, title, format: 'md' }, include, 'md');
+  expect(disk.get(outbox + 'md')).toEqual(manuscript);
+  expect(disk.get(kept)).toEqual(shareZip);
+});
+
+it('refuses a missing ZIP or a ZIP requested for a different format', async () => {
+  expect(hasMarkdownZip(id)).toBe(false);
+  await expect(shareDocument({ ...entry, format: 'md' }, false, 'zip')).rejects.toThrow('no longer on this device');
+  disk.set('illustrated/' + id + '.zip', readingCopy);
+  await expect(shareDocument({ ...entry, format: 'txt' }, true, 'zip')).rejects.toThrow('cannot be shared in that format');
+  expect(sheet).not.toHaveBeenCalled();
+  expect(readHighlights).not.toHaveBeenCalled();
+});
+
+it.each([true, false])('keeps sibling labels inert in a shared Markdown reading copy (highlights %s)', async include => {
+  const files = unzipSync(readingCopy);
+  files['c.xhtml'] = strToU8(strFromU8(files['c.xhtml']).replace('</p>',
+    ' <span data-or-link="two.md#intro">Next</span> <a href="#first">Here</a> <a href="https://example.org/">Web</a></p>'));
+  disk.set('library/' + id + '.epub', zipSync(files));
+  await shareDocument({ ...entry, format: 'md' }, include, 'epub');
+  const chapter = strFromU8(unzipSync(disk.get(outbox + 'epub')!)['c.xhtml']);
+  expect(chapter).toContain('>Next</span>');
+  expect(chapter).not.toContain('href="two.md');
+  expect(chapter).toContain('href="#first"');
+  expect(chapter).toContain('href="https://example.org/"');
+  expect(chapter.includes('My note')).toBe(include);
 });
 
 it.each([['txt', 'text/plain'], ['md', 'text/markdown'], ['mobi', 'application/x-mobipocket-ebook'], ['azw', 'application/vnd.amazon.ebook'], ['azw3', 'application/vnd.amazon.mobi8-ebook']] as const)('shares exact imported %s bytes under the Library name with annotations enabled', async (format, mimeType) => {

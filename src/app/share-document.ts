@@ -3,7 +3,8 @@
  * person through the phone's own share sheet (#95, ADR 0059).
  *
  * EPUB and PDF copies can include Saved Highlights and Notes. Sharing any
- * other format always hands over a copy of the original bytes.
+ * other format hands over the original bytes. A Markdown ZIP contains only
+ * the selected manuscript and its pictures (ADR 0106).
  *
  * ## Why a copy
  *
@@ -18,19 +19,24 @@
 import { Directory, File, FileMode, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 
-import type { LibraryEntry } from '../core/document';
+import type { DocumentId, LibraryEntry } from '../core/document';
 import { writeAnnotatedEpub } from '../core/document/annotated-epub';
 import { needsReadingCopy } from '../core/document/identity';
 import type { SavedHighlight } from '../core/document/saved-highlight';
 import { debugLog, describeProblem, shortId } from '../debug/debug-log';
 import { documentFile } from './library';
+import { markdownZipFile } from './markdown-files';
 import { readHighlights } from './saved-highlight-store';
-import { sharedFileName } from './share-name';
+import { sharedFileName, type ShareFormat } from './share-name';
 import { MEDIA_TYPE } from './source-format';
 
 /** The cache folder the named copy is made in. */
 const SHARE_DIRECTORY = 'share';
 let sharing = false;
+
+export function hasMarkdownZip(id: DocumentId): boolean {
+  return markdownZipFile(id).exists;
+}
 
 /**
  * Open the share sheet for this Document, and settle when the sheet has gone.
@@ -39,12 +45,13 @@ let sharing = false;
  * is (Q6 on #95), so it names what went wrong in their words.
  */
 export async function shareDocument(entry: Pick<LibraryEntry, 'id' | 'format' | 'title'>, includeHighlights: boolean,
-  format = entry.format, signal?: AbortSignal): Promise<void> {
+  format: ShareFormat = entry.format, signal?: AbortSignal): Promise<void> {
   if (signal?.aborted) return;
-  if (format !== entry.format && !(format === 'epub' && needsReadingCopy(entry.format))) {
+  if (format !== entry.format && !(format === 'epub' && needsReadingCopy(entry.format)) &&
+      !(format === 'zip' && entry.format === 'md')) {
     throw new Error('This document cannot be shared in that format.');
   }
-  const kept = documentFile(entry.id, format);
+  const kept = format === 'zip' ? markdownZipFile(entry.id) : documentFile(entry.id, format);
   if (!kept.exists) {
     debugLog('document', `share ${shortId(entry.id)}: no file`);
     throw new Error('The requested file for this book is no longer on this device. Add the book again to share it.');
@@ -79,7 +86,8 @@ export async function shareDocument(entry: Pick<LibraryEntry, 'id' | 'format' | 
       return;
     }
     debugLog('document', `share ${shortId(entry.id)} as `, { documentText: copy.name }, `: copied in ${Date.now() - started} ms`);
-    await Sharing.shareAsync(copy.uri, { mimeType: MEDIA_TYPE[format], dialogTitle: entry.title });
+    const mimeType = format === 'zip' ? 'application/zip' : MEDIA_TYPE[format];
+    await Sharing.shareAsync(copy.uri, { mimeType, dialogTitle: entry.title });
     debugLog('document', `share ${shortId(entry.id)}: sheet closed after ${Date.now() - started} ms`);
   } catch (problem) {
     debugLog('document', `share ${shortId(entry.id)} failed: ${describeProblem(problem)}`);

@@ -4,11 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Alert } from 'react-native';
 import { asDocumentId } from '../../src/core/document';
 import { ReaderActions } from '../../src/app/reader-actions';
-import { shareDocument } from '../../src/app/share-document';
+import { hasMarkdownZip, shareDocument } from '../../src/app/share-document';
 
 vi.mock('react-native', () => ({ Alert: { alert: vi.fn() } }));
 vi.mock('expo-clipboard', () => ({ setStringAsync: vi.fn() }));
-vi.mock('../../src/app/share-document', () => ({ shareDocument: vi.fn() }));
+vi.mock('../../src/app/share-document', () => ({ shareDocument: vi.fn(), hasMarkdownZip: vi.fn() }));
 vi.mock('../../src/app/routes', () => ({ useShell: () => shell }));
 vi.mock('../../src/app/reading-host', () => ({ useHeldReading: () => ({ current: null }) }));
 vi.mock('../../src/app/folder-actions', () => ({ useMovePage: () => ({ restart() {} }) }));
@@ -32,6 +32,7 @@ let view: ReactTestRenderer;
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(shareDocument).mockResolvedValue(undefined);
+  vi.mocked(hasMarkdownZip).mockReturnValue(false);
   shell.settings.shareHighlights = true;
 });
 afterEach(async () => { await act(async () => view.unmount()); });
@@ -56,6 +57,20 @@ function picker() {
 }
 
 describe.each(['Library', 'reader'] as const)('Share from the %s', entrance => {
+  it('offers ZIP only while the illustrated Markdown source is available', async () => {
+    vi.mocked(hasMarkdownZip).mockReturnValueOnce(true);
+    await open(entrance, 'md');
+    await pressShare();
+    expect(hasMarkdownZip).toHaveBeenCalledExactlyOnceWith(book.id);
+    expect(picker().labels).toEqual(['Markdown', 'EPUB', 'ZIP', 'Cancel']);
+    await picker().choose('ZIP');
+    expect(shareDocument).toHaveBeenCalledExactlyOnceWith(book, true, 'zip', expect.objectContaining({ aborted: false }));
+    await pressShare();
+    expect(picker().labels).toEqual(['Markdown', 'EPUB', 'Cancel']);
+    await picker().choose('Cancel');
+    expect(shareDocument).toHaveBeenCalledOnce();
+  });
+
   it.each([['txt', 'TXT'], ['md', 'Markdown'], ['mobi', 'MOBI'], ['azw', 'AZW'], ['azw3', 'AZW3']] as const)('offers the original %s first, then EPUB, before opening the share sheet', async (format, label) => {
     await open(entrance, format);
     await pressShare();
