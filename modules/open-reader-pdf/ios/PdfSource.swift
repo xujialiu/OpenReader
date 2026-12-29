@@ -70,7 +70,7 @@ enum ReaderPdfSource {
   private struct Entry: Encodable {
     let title: String
     let page, depth: Int
-    let y: CGFloat?
+    let x, y: CGFloat?
   }
 
   private struct Page: Encodable {
@@ -312,8 +312,12 @@ enum ReaderPdfSource {
          let fit = ReaderPdfDestination.fitPoint(bookmark, target: target, transform: crop.transform) {
         point = fit
       }
-      let y = point.applying(crop.transform).y
-      entries.append(Entry(title: title, page: index, depth: depth, y: y >= 0 && y <= crop.size.height ? y : nil))
+      // A quarter turn puts the height from a FitH bookmark on the
+      // horizontal axis. Keep both displayed coordinates independently.
+      let displayed = point.applying(crop.transform)
+      entries.append(Entry(title: title, page: index, depth: depth,
+                           x: (0...crop.size.width).contains(displayed.x) ? displayed.x : nil,
+                           y: (0...crop.size.height).contains(displayed.y) ? displayed.y : nil))
     }
     return entries
   }

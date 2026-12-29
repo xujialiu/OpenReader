@@ -83,34 +83,61 @@ if CommandLine.arguments.count > 2 {
     return JSON.parse(execFileSync(join(tmp, 'read'), [join(tmp, 'test.pdf'), text], { encoding: 'utf8' }));
   }
 
+  function overview(first: string, second: string, rotation = 0) {
+    writePdf([
+      '<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Rotate ' + rotation + ' /Resources << ' + fonts + ' >> /Contents 5 0 R >>',
+      face, stream('BT /F 15 Tf 20 150 Td (Overview) Tj /F 10 Tf 0 -25 Td (First example.) Tj ' +
+        '/F 15 Tf 0 -70 Td (Overview) Tj /F 10 Tf 0 -25 Td (Second example.) Tj ET'),
+      '<< /Type /Outlines /Count 3 /First 7 0 R /Last 7 0 R >>',
+      '<< /Title (Sections) /Parent 6 0 R /First 8 0 R /Last 9 0 R /Count 2 >>',
+      '<< /Title (Overview) /Parent 7 0 R /Next 9 0 R /Dest [3 0 R ' + first + '] >>',
+      '<< /Title (Overview) /Parent 7 0 R /Prev 8 0 R /A << /S /GoTo /D [3 0 R ' + second + '] >> >>',
+    ]);
+    const source = extract();
+    // SDT rectangles remain in the original, unrotated PDF user space.
+    const structure = JSON.parse(sdtFixture(source));
+    const boxes = [[20, 147, 83, 162], [20, 123, 83, 133], [20, 52, 83, 67], [20, 28, 98, 38]];
+    for (const [i, box] of boxes.entries()) {
+      const item = structure.content[i];
+      item.anchor.pageRects = [[0, ...box]];
+      delete item.content[0].anchor;
+      if (i % 2 === 0) Object.assign(item, { type: 'heading', level: 1 });
+    }
+    const layout = buildSdtPdfLayout(source, structure);
+    return { source, layout };
+  }
+
   it.each([
     { second: '/FitH 65', y: 135 }, { second: '/FitBH 65', y: 135 },
     { second: '/FitR 20 40 200 65', y: 135 }, { second: '/XYZ 20 65 null', y: 135 },
     { second: '/FitH 160', y: 40 }, { second: '/Fit', y: undefined },
   ])('keeps explicit coordinates for repeated nested headings at $second (#680)', ({ second, y }) => {
-    writePdf([
-      '<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R >>',
-      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Resources << ' + fonts + ' >> /Contents 5 0 R >>',
-      face, stream('BT /F 15 Tf 20 150 Td (Overview) Tj /F 10 Tf 0 -25 Td (First example.) Tj ' +
-        '/F 15 Tf 0 -70 Td (Overview) Tj /F 10 Tf 0 -25 Td (Second example.) Tj ET'),
-      '<< /Type /Outlines /Count 3 /First 7 0 R /Last 7 0 R >>',
-      '<< /Title (Sections) /Parent 6 0 R /First 8 0 R /Last 9 0 R /Count 2 >>',
-      '<< /Title (Overview) /Parent 7 0 R /Next 9 0 R /Dest [3 0 R /FitH 160] >>',
-      '<< /Title (Overview) /Parent 7 0 R /Prev 8 0 R /A << /S /GoTo /D [3 0 R ' + second + '] >> >>',
-    ]);
-    const source = extract();
+    const { source, layout } = overview('/FitH 160', second);
     expect.soft(source.outline.map(entry => [entry.title, entry.depth, entry.y])).toEqual([
       ['Overview', 1, 40], ['Overview', 1, y],
     ]);
-    const structure = JSON.parse(sdtFixture(source));
-    for (const i of [0, 2]) Object.assign(structure.content[i], { type: 'heading', level: 1 });
-    const layout = buildSdtPdfLayout(source, structure);
     expect(layout.anchors.get('h0')).toBe(0);
     expect(layout.anchors.get('h1')).toBe(y === 135 ? 2 : 0);
     if (y === 135) expect(pdfPlan(layout, pdfRanges).chapters.map(c => c.texts)).toEqual([
       ['Overview', 'First example.'], ['Overview', 'Second example.'],
     ]);
+  });
+
+  it.each([90, 270])('distinguishes adjacent Overview bookmarks after a %i degree turn (#680)', angle => {
+    for (const [first, second] of [['/FitH 160', '/FitH 65'], ['/XYZ 20 160 null', '/XYZ 20 65 null']]) {
+      const { source, layout } = overview(first, second, angle);
+      const starts = source.outline.map((_, i) => pdfRanges(layout, layout.anchors.get('h' + i)!, 0, 1)[0]?.start);
+      expect.soft(starts).toEqual([0, source.pages[0].text.lastIndexOf('Overview')]);
+      expect.soft(pdfPlan(layout, pdfRanges).chapters.map(c => c.texts)).toEqual([
+        ['Overview', 'First example.'], ['Overview', 'Second example.'],
+      ]);
+      const reverse = overview(second, first, angle).layout;
+      expect.soft(['h0', 'h1'].map(id => reverse.anchors.get(id))).toEqual([2, 0]);
+      const alias = overview(second, second, angle).layout;
+      expect.soft(['h0', 'h1'].map(id => alias.anchors.get(id))).toEqual([2, 2]);
+    }
   });
 
   it('joins the prose across tagged figures and tables while leaving their text selectable (#743)', () => {

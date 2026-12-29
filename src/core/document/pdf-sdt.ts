@@ -352,7 +352,8 @@ function anchorLayout(layout: PdfLayout, structure: PdfStructuredText, parts: Ph
   const resolved = candidates.slice();
   for (const indices of groups.values()) {
     const matches = candidates[indices[0]];
-    if (indices.length < 2 || matches.length !== indices.length || indices.some(i => entries[i].y)) continue;
+    if (indices.length < 2 || matches.length !== indices.length || indices.some(i => entries[i].y ||
+        entries[i].x !== entries[indices[0]].x)) continue;
     const page = byPage[entries[indices[0]].page];
     const ordered = indices.every((i, n) => {
       if (!n) return true;
@@ -365,12 +366,22 @@ function anchorLayout(layout: PdfLayout, structure: PdfStructuredText, parts: Ph
     });
     if (ordered) indices.forEach((i, n) => { resolved[i] = [matches[n]]; });
   }
-  entries.forEach(({ page, y }, i) => {
+  entries.forEach(({ page, x, y }, i) => {
     const possible = resolved[i].length ? resolved[i] : y ? byPage[page]?.filter(f => f.location) ?? [] : [];
     let best = possible[0];
-    if (y !== undefined && y > 0) {
-      const distance = (f: Fragment) => Math.min(...f.boxes.map(b => Math.abs(y - b.top)));
-      for (const f of possible) if (distance(f) < distance(best)) best = f;
+    // Quarter-turned headings can share the same displayed height. A
+    // horizontal bookmark coordinate can distinguish their printed columns.
+    if (possible.length > 1 && (y || x)) {
+      let vertical = Infinity, horizontal = Infinity;
+      for (const f of possible) for (const b of f.boxes) {
+        const dy = y ? Math.abs(y - b.top) : 0;
+        const dx = x ? Math.max(b.left - x, x - b.right, 0) : 0;
+        if (dy < vertical || (dy === vertical && dx < horizontal)) {
+          best = f;
+          vertical = dy;
+          horizontal = dx;
+        }
+      }
     }
     const anchor = 'h' + i;
     const target = best?.location ?? targets.get(best)?.location;

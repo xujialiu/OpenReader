@@ -69,6 +69,7 @@ export interface PdfOutline {
   title: string;
   page: number;
   depth: number;
+  x?: number;
   y?: number;
 }
 
