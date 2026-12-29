@@ -886,11 +886,38 @@ it('keeps a Saved Highlight out of sentence choices when a single click follows 
   expect(page.posted.some(m => m.type === 'openreader:tap')).toBe(false);
 });
 
+it('returns to a trimmed chapter by section when the spine ID prevents CFI generation (#985)', () => {
+  const page = standInPage();
+  function chapter() {
+    const section = page.addSection(6, '<p>First.</p><p>Second.</p>');
+    rangeDocument(section.document, false);
+    section.document.selectionRect = { top: 100, bottom: 118, left: 20, right: 60, width: 40, height: 18 };
+    Object.assign(page.rendition.getContents()[0], { cfiBase: '/6/14[text/ch1]', cfiFromNode: codec.cfiFromNode });
+    page.sweep();
+    return section;
+  }
+  const section = chapter();
+  const block = page.blocks(section)[1];
+  expect(block.cfi).toBe('');
+  page.send({ kind: 'speak', utterance: 1, durationMs: 0, words: null, reveal: true,
+    utteranceRanges: [{ block: block.id, start: 0, end: block.text.length, text: block.text }] });
+  page.send({ kind: 'browse' });
+  page.destroy(section);
+  expect(page.displays).toEqual([]);
+  page.send({ kind: 'return' });
+  expect(page.displays).toEqual([6]);
+  const restored = chapter();
+  const ranges = restored.document.defaultView.CSS.highlights.get('openreader-utterance');
+  expect([...ranges].map(String)).toEqual(['Second.']);
+  expect(page.posted.filter(message => message.type === PROBLEM_MESSAGE)).toEqual([]);
+});
+
 it.each(['plain', 'part:1', 'part!1', 'p,1', 'part/one'])('returns to the spoken paragraph after trimming its section under ID %s (#974)', id => {
   const page = standInPage();
   function chapter() {
     const section = page.addSection(6, '<div id="' + id + '"><p>Same words.</p><p>Same words.</p></div>');
     rangeDocument(section.document, false);
+    section.document.selectionRect = { top: 100, bottom: 118, left: 20, right: 60, width: 40, height: 18 };
     const contents = page.rendition.getContents()[0];
     Object.assign(contents, { cfiBase: '/6/14', cfiFromNode: codec.cfiFromNode, range: codec.range });
     page.sweep();

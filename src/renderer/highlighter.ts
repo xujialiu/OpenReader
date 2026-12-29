@@ -3668,7 +3668,7 @@ ${PARAGRAPH_SPACING_SOURCE}
       return;
     }
     var record = blocks.get(state.utteranceRanges[0].block);
-    if (!record || !record.cfi) return;
+    if (!record) return;
     /* attach() places this section on the frame after it arrives rather than
        at once, because this display is not finished when it arrives: see there.
        Not on the display's promise, which says nothing about arriving: it is
@@ -3683,7 +3683,10 @@ ${PARAGRAPH_SPACING_SOURCE}
          which is why it is the second case and not the first: it is what to do
          when there is no other way to reach the text, and nothing to do when the
          text is already on the page. */
-      rendition.display(record.cfi);
+      // A malformed spine ID can prevent epub.js from creating a CFI.
+      // The returning section still has the sentence's Block ID (#985).
+      if (record.cfi) rendition.display(record.cfi);
+      else rendition.display(record.section);
     } catch (error) {
       report('could not bring the Block into view: ' + error);
     }
