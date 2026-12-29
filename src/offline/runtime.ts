@@ -1680,12 +1680,8 @@ async function reconcileStoppedDownloads(document?: string): Promise<void> {
 // Two deletions sharing a Clip must each see the other's committed ownership.
 let chapterDeletion: Promise<void> = Promise.resolve();
 export async function deleteDownloaded(document: string, voice: OfflineVoice, chapters: string[]): Promise<void> {
-  const deletion = chapterDeletion.then(() => deleteSelectedChapters(document, voice, chapters));
-  chapterDeletion = deletion.catch(() => {});
-  return deletion;
-}
-
-async function deleteSelectedChapters(document: string, voice: OfflineVoice, chapters: string[]): Promise<void> {
+  // Retire work at confirmation, before another deletion's file cleanup.
+  // A later selection owns its own requests even while this one waits (#896).
   if (!planOf(document)) return;
   const selected = new Set(chapters);
   const matches = (task: Pick<DownloadTask, 'document' | 'voice'>) => task.document === document && sameVoice(task.voice, voice);
@@ -1705,18 +1701,23 @@ async function deleteSelectedChapters(document: string, voice: OfflineVoice, cha
     task.paused = task.paused?.filter((id) => !selected.has(id));
     if (!task.chapters.length) finishSelection(task);
   }
-  await persist();
-  const repository = await offlineRepository();
-  const remaining = new Set<string>();
-  for (const task of tasks.filter(matches)) {
-    const active = new Set(task.chapters);
-    for (const id of ownedChapters(task)) {
-      if (!selected.has(id) || active.has(id)) remaining.add(id);
+  const deletion = chapterDeletion.then(async () => {
+    if (!planOf(document)) return;
+    await persist();
+    const repository = await offlineRepository();
+    const remaining = new Set<string>();
+    for (const task of tasks.filter(matches)) {
+      const active = new Set(task.chapters);
+      for (const id of ownedChapters(task)) {
+        if (!selected.has(id) || active.has(id)) remaining.add(id);
+      }
     }
-  }
-  await repository.deleteChapters(document, voice, chapters, [...remaining],
-    () => refresh(document), releaseOwnership(matches, selected));
-  await reconcileStoppedDownloads(document);
+    await repository.deleteChapters(document, voice, chapters, [...remaining],
+      () => refresh(document), releaseOwnership(matches, selected));
+    await reconcileStoppedDownloads(document);
+  });
+  chapterDeletion = deletion.catch(() => {});
+  return deletion;
 }
 
 /** Commit the new ownership with the deletion mark (#540), without holding

@@ -749,6 +749,56 @@ it.each(['chapter', 'mixed', 'voice', 'kept Voice', 'document'])(
   },
 );
 
+it.each(['before', 'after while cleaning', 'after'])('orders Download selected by confirmation time around a queued deletion, %s (#896)', async timing => {
+  await open([{ id: 'a', texts: ['First.'] }, { id: 'b', texts: ['Saved.', 'Missing.'] }], async (repository, catalog) => {
+    const audio: SynthesisResult = { audio: 'encoded', bytes: Uint8Array.of(1, 2, 3), mediaType: 'audio/mp4' };
+    for (const text of ['First.', 'Saved.']) await repository.saveClip('book', voice, text, audio, () => true);
+    await catalog.saveTasks([{
+      id: 'partial', document: 'book', voice, chapters: ['a', 'b'], state: 'done', failed: ['b'], error: null,
+    }]);
+  });
+  await vi.waitFor(() => expect(runtime.chapterProgress('book', voice).get('b')?.count).toBe(1));
+  const cleaning = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const remove = files.remove.bind(files);
+  const cleanup = vi.spyOn(files, 'remove').mockImplementationOnce(async address => {
+    cleaning.resolve();
+    await release.promise;
+    await remove(address);
+  });
+  const gate = Promise.withResolvers<void>();
+  const read = vi.spyOn(await import('../../src/keys/store'), 'readProviderKey').mockImplementationOnce(async () => {
+    await gate.promise;
+    return { outcome: 'found', secret: 'fixture' };
+  });
+  try {
+    const first = runtime.deleteDownloaded('book', voice, ['a']);
+    await cleaning.promise;
+    const start = () => runtime.startDownload('book', voice, ['b']);
+    const earlier = timing === 'before' ? start() : undefined;
+    const second = runtime.deleteDownloaded('book', voice, ['b']);
+    const selection = earlier ?? start();
+    expect(read).toHaveBeenCalledOnce();
+    if (timing !== 'after') {
+      gate.resolve();
+      if (await selection) await vi.waitFor(() => expect(mock.asked).toContain('Missing.'));
+    }
+    release.resolve();
+    await Promise.all([first, second]);
+    gate.resolve();
+    const accepted = await selection;
+    if (accepted) await vi.waitFor(() => expect(runtime.downloadTasks('book').every(t => t.state === 'done')).toBe(true));
+    const expected = timing === 'after' ? ['Saved.', 'Missing.'] : ['Missing.'];
+    expect(mock.asked).toEqual(earlier ? [] : expected);
+    expect(accepted).toBe(!earlier);
+    expect(await savedOf('b')).toBe(earlier ? 0 : 2);
+    expect((await (mock.repository as OfflineRepository).tasks()).flatMap(t => t.chapters)).toEqual(earlier ? [] : ['b']);
+  } finally {
+    gate.resolve(); release.resolve();
+    cleanup.mockRestore(); read.mockRestore();
+  }
+});
+
 it('keeps the managed Voice downloading and removes the other Voice including stranded Clips (#586)', async () => {
   await open([{ id: 'one', texts: lines('One', 4) }, { id: 'two', texts: lines('Two', 4) }]);
   // Audio saved under an old bracket setting: no chapter names it, yet it is the Voice's.
