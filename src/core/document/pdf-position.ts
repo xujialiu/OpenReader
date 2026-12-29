@@ -55,10 +55,12 @@ export function pdfSilentResume(layout: PdfLayout, position: ReadingPlace, utter
   if (!formerText || !matchesFormerText(formerText, position.anchor)) {
     const text = page.text.slice(loc.start, end);
     if (!matchesRegion(text, position.anchor)) {
-      // The old quotation can include verified letters and gaps absent
-      // from PDFPage.string. Recheck only this same original interval.
+      // Recheck the same interval with native corrections and with the
+      // original PDFKit spelling from before a blank was repaired (#696).
       const printed = selectionText(layout.source, [{ page: loc.page, start: loc.start, end }]);
-      if (printed === text || !matchesRegion(printed, position.anchor)) return null;
+      const original = page.originalText?.slice(loc.start, end);
+      const verified = [printed, original].some(s => s && s !== text && matchesRegion(s, position.anchor));
+      if (!verified) return null;
     }
   }
   // A continuation can start inside an Utterance. Its first source unit
@@ -69,6 +71,14 @@ export function pdfSilentResume(layout: PdfLayout, position: ReadingPlace, utter
 }
 
 function matchesRegion(text: string, anchor: TextAnchor) {
+  if (matchesRegionSpelling(text, anchor)) return true;
+  // SDT expands Latin ligatures even when PDFKit has one UTF-16 unit.
+  // Match only the same glyphs as pageAlignment, keeping other symbols exact.
+  const expanded = text.replace(/[ﬀ-ﬆ]/gu, glyph => glyph.normalize('NFKD'));
+  return expanded !== text && matchesRegionSpelling(expanded, anchor);
+}
+
+function matchesRegionSpelling(text: string, anchor: TextAnchor) {
   const match = searchTextAnchor(anchor, text, { approximate: false });
   if (!match || match === 'uncertain' || match.ambiguous) return false;
   const normalize = (s: string) => s.normalize('NFC').replace(/\s+/gu, ' ').trim();

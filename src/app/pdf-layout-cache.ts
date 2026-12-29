@@ -16,7 +16,7 @@ export async function readForPdfLayout(uri: string, id: DocumentId): Promise<str
 
 interface StoredLayout extends Pick<PdfLayout, 'blocks' | 'runs' | 'pages' | 'language' | 'pageSpans' | 'silentRegions'> {
   anchors: [string, number][];
-  silentHeadings?: [string, PdfRange][];
+  silentHeadings?: [string, PdfRange | null][];
 }
 
 function entry<T>(id: DocumentId, stamp: string, part: 'layout' | 'narration' | 'selection', saved?: string): PdfCacheEntry<T> {

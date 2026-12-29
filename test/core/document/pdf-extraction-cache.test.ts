@@ -104,9 +104,9 @@ if args[4] == "remove" {
     damaged[at] = 'X'.charCodeAt(0);
     const stale = Buffer.from(complete);
     stale[0] ^= 1;
-    // Revision 4 dropped explicit FitH coordinates from outline entries (#680).
+    // Revision 6 discarded the geometry of proven clipped ranges (#665).
     const earlier = Buffer.from(complete);
-    const headerLength = earlier.write('OpenReader PDF source 4\n');
+    const headerLength = earlier.write('OpenReader PDF source 6\n');
     expect(earlier).not.toEqual(complete);
     for (const bad of [damaged, stale, earlier, complete.subarray(0, 20)]) {
       writeFileSync(record, bad);

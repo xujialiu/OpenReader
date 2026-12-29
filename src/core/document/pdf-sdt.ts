@@ -5,7 +5,7 @@ import { documentSpellings, hyphenBreak } from './pdf-hyphens';
 import { numberedHeadingKey } from './pdf-layout-order';
 import { citationNodes, physicalParts, plain, type PhysicalPart } from './pdf-sdt-flow';
 import { displayRect, mappedText, type Box, type PdfStructuredText, type SdtNode, type TextPiece } from './pdf-sdt-geometry';
-import { pageAlignment, spokenFragment } from './pdf-sdt-ranges';
+import { pageAlignment, spokenFragment, visiblePieces } from './pdf-sdt-ranges';
 
 export type { PdfStructuredText } from './pdf-sdt-geometry';
 
@@ -138,7 +138,8 @@ function alignParts(source: PdfSource, structure: PdfStructuredText, parts: Phys
     const physical: Fragment[] = [];
     for (const { page, pieces } of groups) {
       const alignment = alignments[page];
-      const spoken = spokenFragment(pieces, alignment);
+      const visible = visiblePieces(source.pages[page], alignment.transform, pieces);
+      const spoken = spokenFragment(visible, alignment);
       if (!spoken.text.trim()) continue;
       const transform = alignment.transform;
       const boxes = transform ? part.rects.filter(r => r[0] === page).map(r => displayRect(r, transform)) : [];
@@ -302,7 +303,16 @@ function anchorLayout(layout: PdfLayout, structure: PdfStructuredText, parts: Ph
     const name = key(title), known = named.get(name) ?? [];
     named.set(name, known.concat(fs));
   };
-  for (const part of parts) if (part.node.type === 'heading') add(headings, plain(part.node), fragments.get(part)!);
+  for (const part of parts) if (part.node.type === 'heading') {
+    const title = plain(part.node), fs = fragments.get(part)!;
+    add(headings, title, fs);
+    // The same private code can have different expansions even on one
+    // page. Only the aligned fragments know this heading's spelling.
+    if (/[\ue000-\uf8ff]/u.test(title)) {
+      const printed = fs.map(f => f.text).join('');
+      if (key(printed) !== key(title)) add(headings, printed, fs);
+    }
+  }
   function outline(entries: NonNullable<PdfStructuredText['catalog']['outline']>) {
     for (const entry of entries) {
       const fs = entry.ref && byRef.get(entry.ref.join('.'));
@@ -343,7 +353,8 @@ function anchorLayout(layout: PdfLayout, structure: PdfStructuredText, parts: Ph
   const resolved = candidates.slice();
   for (const indices of groups.values()) {
     const matches = candidates[indices[0]];
-    if (indices.length < 2 || matches.length !== indices.length || indices.some(i => entries[i].y)) continue;
+    if (indices.length < 2 || matches.length !== indices.length || indices.some(i => entries[i].y ||
+        entries[i].x !== entries[indices[0]].x)) continue;
     const page = byPage[entries[indices[0]].page];
     const ordered = indices.every((i, n) => {
       if (!n) return true;
@@ -356,19 +367,30 @@ function anchorLayout(layout: PdfLayout, structure: PdfStructuredText, parts: Ph
     });
     if (ordered) indices.forEach((i, n) => { resolved[i] = [matches[n]]; });
   }
-  entries.forEach(({ page, y }, i) => {
+  entries.forEach(({ page, x, y }, i) => {
     const possible = resolved[i].length ? resolved[i] : y ? byPage[page]?.filter(f => f.location) ?? [] : [];
     let best = possible[0];
-    if (y !== undefined && y > 0) {
-      const distance = (f: Fragment) => Math.min(...f.boxes.map(b => Math.abs(y - b.top)));
-      for (const f of possible) if (distance(f) < distance(best)) best = f;
+    // Quarter-turned headings can share the same displayed height. A
+    // horizontal bookmark coordinate can distinguish their printed columns.
+    if (possible.length > 1 && (y || x)) {
+      let vertical = Infinity, horizontal = Infinity;
+      for (const f of possible) for (const b of f.boxes) {
+        const dy = y ? Math.abs(y - b.top) : 0;
+        const dx = x ? Math.max(b.left - x, x - b.right, 0) : 0;
+        if (dy < vertical || (dy === vertical && dx < horizontal)) {
+          best = f;
+          vertical = dy;
+          horizontal = dx;
+        }
+      }
     }
     const anchor = 'h' + i;
     const target = best?.location ?? targets.get(best)?.location;
     layout.anchors.set(anchor, target?.block ?? (best?.part.silent ? layout.blocks.length : layout.anchors.get('p' + page)) ?? layout.blocks.length);
-    if (best?.part.silent && best.runs[0]) {
-      const { start, end } = best.runs[0];
-      (layout.silentHeadings ??= new Map()).set(anchor, { page, start, end });
+    if (best?.part.silent) {
+      // A missing range does not give the following prose to this chapter.
+      const run = best.runs[0];
+      (layout.silentHeadings ??= new Map()).set(anchor, run ? { page, start: run.start, end: run.end } : null);
     }
   });
 }

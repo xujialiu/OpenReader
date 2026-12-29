@@ -149,6 +149,64 @@ describe('A full PDF heading and an inline prefix on one page', () => {
   const page = pageOf(['Field survey. The morning was calm.', 'More examples.', 'Field survey', 'Birds arrived.']);
   page.lines[2].height = 17;
 
+  it.each(['  Field survey', '  Field survey. The tide rose.'])(
+    'targets the first printed letter of “%s” before and after SDT is ready (#1043)', title => {
+      const data = pageOf(['Opening prose.', title, 'Later prose.']);
+      const layout = sdtTargets(data, ['Field survey'], title.includes('.') ? [] : [1]);
+      const reader = new PdfReader(), jumps: unknown[] = [];
+      const view = { command: async (json: string) => {
+        const command = JSON.parse(json);
+        if (command.kind === 'go') jumps.push(command);
+      } };
+      const attach = (ready: boolean) => reader.attach(view, ready ? layout : {
+        ...layout, blocks: [], pages: [], runs: [], anchors: new Map(),
+      }, 0, () => {}, () => {}, () => {}, () => {}, true, 0, !ready);
+      const choose = () => {
+        reader.send({ kind: 'browse' });
+        reader.goToLocation('document.pdf#h0');
+      };
+      attach(false);
+      choose();
+      attach(true);
+      choose();
+      const start = data.text.indexOf('Field');
+      const fallback = { kind: 'go', page: 0, ranges: [] };
+      const heading = { ...fallback, ranges: [{ page: 0, start, end: start + 1 }] };
+      expect(jumps).toEqual([fallback, heading, heading]);
+      // The first actual letter is uncertain. A later word cannot replace it.
+      layout.runs[1][0].offset++;
+      layout.runs[1][0].start++;
+      choose();
+      expect(jumps.at(-1)).toEqual(fallback);
+      reader.detach();
+    },
+  );
+
+  it('keeps a silent heading with uncertain geometry from targeting the next section (#630)', () => {
+    const page = pageOf(['Opening prose.', 'References', 'References', 'Appendix', 'Final words.']);
+    const source = { pages: [page], outline: ['Opening', 'References'].map(title => ({ title, page: 0, depth: 0 })) };
+    const layout = buildSdtPdfLayout(source, {
+      schemaVersion: '1.2.0', metadata: {}, catalog: { pages: [{ viewRect: [0, 0, 600, 800] }] },
+      content: [0, 1, 3, 4].map(i => {
+        const { start, end, y } = page.lines[i];
+        return { type: i === 1 || i === 3 ? 'heading' : 'paragraph',
+          anchor: { pageRects: [[0, 40, 800 - y - (i === 1 ? 42 : 12), 500, 800 - y]] },
+          content: [{ text: page.text.slice(start, end) }] };
+      }),
+    });
+    const reader = new PdfReader(), commands: unknown[] = [];
+    reader.attach({ command: async json => { commands.push(JSON.parse(json)); } },
+      layout, 0, () => {}, () => {}, () => {}, () => {});
+    reader.goToLocation('document.pdf#h1');
+    expect.soft(commands.at(-1)).toEqual({ kind: 'go', page: 0, ranges: [] });
+    reader.send({ kind: 'contentsPlace', request: 1 });
+    reader.event({ kind: 'place', request: 1, page: 0, bounds: { x: 0, y: 180, width: 600, height: 250 } });
+    expect(pdfPlan(layout, pdfRanges).chapters.map(c => [c.title, c.texts])).toEqual([
+      ['Opening', ['Opening prose.', 'Appendix', 'Final words.']],
+    ]);
+    reader.detach();
+  });
+
   it('assigns each SDT inline heading to its own Download chapter (#630)', () => {
     const data = pageOf(['Intro.', 'Field survey. The tide rose.', 'Results: We found shells.']);
     const layout = sdtTargets(data, ['Field survey', 'Results'], []);
@@ -186,6 +244,23 @@ describe('A full PDF heading and an inline prefix on one page', () => {
 });
 
 describe('Outline spellings and one-unit PDF ligatures', () => {
+  it('matches a complete SDT heading with a verified private glyph in its own font (#1040)', () => {
+    const raw = 'The \ue01fat';
+    const page = pageOf(['Opening prose.', raw, 'Later prose.', raw, 'Closing words.']);
+    const [first, second] = [page.lines[1].start, page.lines[3].start];
+    page.expansions = [{ at: first + 4, text: 'fi' }, { at: second + 4, text: 'fl' }];
+    const titles = ['The fiat', 'The flat'];
+    const layout = sdtTargets(page, titles, [1, 3]);
+    expect(destinations(layout)).toEqual([first, second]);
+    expect(pdfPlan(layout, pdfRanges).chapters.map(row => row.texts)).toEqual([
+      ['Opening prose.'], ['The fiat', 'Later prose.'], ['The flat', 'Closing words.'],
+    ]);
+    expect(destinations(sdtTargets(page, [raw], [1, 3]))).toEqual([first]);
+    expect(destinations(sdtTargets(page, ['The fiats'], [1, 3]))).toEqual([0]);
+    expect(destinations(sdtTargets(page, [titles[0]], [1, 3], [], [{ title: titles[0], ref: [3] }]))).toEqual([second]);
+    expect(destinations(sdtTargets({ ...page, expansions: [] }, titles, [1, 3]))).toEqual([0, 0]);
+  });
+
   it.each([
     ['Fieldwork in the ﬁeld', 'Fieldwork in the field'],
     ['1. The oﬃce', '1 The office'],

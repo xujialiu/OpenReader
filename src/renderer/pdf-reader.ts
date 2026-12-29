@@ -93,6 +93,7 @@ function visibleBlock(layout: PdfLayout, page: number, bounds?: PageBounds) {
     visible.some(line => line.start < range.end && line.end > range.start);
   let first: number | undefined;
   for (const [key, range] of layout.silentHeadings ?? []) {
+    if (!range) continue;
     const block = layout.anchors.get(key);
     if (block !== undefined && (first === undefined || block < first) && inView(range)) first = block;
   }
@@ -501,7 +502,12 @@ export class PdfReader {
     this.pendingBrowse = this.sourceOnly && outline ? target : undefined;
     const anchor = this.layout.anchors.get(fragment);
     if (outline && anchor !== undefined) {
-      const line = this.layout.silentHeadings?.get(fragment) ?? pdfRanges(this.layout, anchor, 0, 1)[0];
+      // SDT can keep leading whitespace without any corresponding PDFKit
+      // range. Require a verified opening character after that padding.
+      const first = /\S/u.exec(this.layout.blocks[anchor]?.text ?? '');
+      const silent = this.layout.silentHeadings?.get(fragment);
+      const line = silent !== undefined ? silent :
+        first && pdfRanges(this.layout, anchor, first.index, first.index + first[0].length)[0];
       if (line?.page === page) ranges.push(line);
     }
     if (pending && !ranges.length) return;

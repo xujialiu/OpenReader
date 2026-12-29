@@ -31,6 +31,47 @@ function project(source: PdfSource, content: Node[], outline?: PdfStructuredText
   }, content });
 }
 
+it('omits only confirmed clipped SDT lines across a page continuation (#665)', () => {
+  const first = 'The river flows', last = 'into the sea.', hidden = 'Hidden example.';
+  const middle = sheet([[hidden, 10, 40, 150]]);
+  const page = { ...middle, lines: [], clippedLines: middle.lines, allTextClipped: true };
+  const source = { pages: [sheet([[first, 10, 40, 150]]), page, sheet([[last, 10, 40, 150]])], outline: [] };
+  const layout = project(source, [
+    node('paragraph', first, 0, 10, 40, 150, { nextPart: [2] }),
+    node('paragraph', hidden, 1, 10, 40, 150),
+    node('paragraph', last, 2, 10, 40, 150, { previousPart: [0] }),
+  ]);
+  const sentence = first + ' ' + last;
+  expect(pdfNarration(layout.blocks, 'en').map(u => u.text)).toEqual([sentence]);
+  expect(pdfPlan(layout, pdfRanges).chapters.map(c => c.texts)).toEqual([[sentence], [], [sentence]]);
+  expect(pdfHit(layout, 1, 0)).toBeNull();
+  expect(pdfHit(layout, 2, 0)).toEqual({ block: 1, offset: 0 });
+});
+
+it('keeps printed SDT text beside a clipped run and declines unverified omissions (#665)', () => {
+  const raw = 'Hidden example.', visible = 'Printed example.';
+  const page = sheet([[raw, 10, 40, 150], [visible, 10, 60, 150]]);
+  const source = { pages: [{ ...page, clippedLines: [page.lines[0]], lines: [page.lines[1]] }], outline: [] };
+  const read = (text: string, top = 40) => project(source, [
+    node('paragraph', '', 0, 10, 40, 150, { content: [
+      { text, anchor: { pageRects: [[0, 10, 590 - top, 160, 600 - top]] } },
+      { text: ' ' + visible, anchor: { pageRects: [[0, 10, 530, 160, 540]] } },
+    ] }),
+  ]);
+  const current = read(raw);
+  const split = project(source, [node('paragraph', '', 0, 10, 40, 150, { content: [
+    { text: 'Hidden', anchor: { pageRects: [[0, 10, 550, 67, 560]] } },
+    { text: ' example.', style: { bold: true }, anchor: { pageRects: [[0, 70, 550, 160, 560]] } },
+  ] })]);
+  expect(split.blocks).toEqual([]);
+  expect(pdfPlan(current, pdfRanges).chapters[0].texts).toEqual([visible]);
+  expect(pdfHit(current, 0, page.lines[1].start)).toEqual({ block: 0, offset: 0 });
+  expect(read('Other words.').blocks[0].text).toBe('Other words. ' + visible);
+  expect(read(raw, 90).blocks[0].text).toBe(raw + ' ' + visible);
+  source.pages[0].lines.unshift(page.lines[0]);
+  expect(read(raw).blocks[0].text).toBe(raw + ' ' + visible);
+});
+
 it('rejoins the explicit page continuation past a figure and embedded table title for Reading and Download', () => {
   const opening = 'See Figure 1 and Table 2. The tidal pools contain';
   const ending = 'three shells. Another sentence follows.';
@@ -85,6 +126,38 @@ it.each([['   First body sentence.', 1], ['——', 2]] as const)('resumes beyon
   nodes[1].type = 'table';
   expect(resume(nodes)).toBe(expected);
   expect(resume(nodes.slice(0, 2))).toBe(-1);
+});
+
+it.each([
+  ['A proﬁle is printed.', 'A profile is printed.'],
+  ['An oﬃce.', 'An office.'],
+  ['The ﬂowers opened.', 'The flowers opened.'],
+])('verifies earlier spellings at the original silent PDF row “%s” (#937)', (aligned, spoken) => {
+  const after = 'The tide fell.';
+  const page = sheet([[aligned, 10, 40, 200]]);
+  const raw = aligned.replace(/[ﬁﬃﬂ]/u, ' ');
+  page.originalText = raw + '\n';
+  const source = { pages: [sheet([[spoken, 10, 40, 200]]), page, sheet([[after, 10, 40, 200]])], outline: [] };
+  const read = (type: string) => project(source, [
+    node('paragraph', spoken, 0, 10, 40, 200), node(type, spoken, 1, 10, 40, 200),
+    node('paragraph', after, 2, 10, 40, 200),
+  ]);
+  const old = read('paragraph'), layout = read('table');
+  const saved = pdfReadingPlace(pdfNarration(old.blocks, 'en')[1], old.blocks)!;
+  const current = pdfNarration(layout.blocks, 'en');
+  const progress = pdfReadingPercentage(layout, pdfReadingPlace(current[1], layout.blocks)!);
+  expect(progress).toBeGreaterThan(0);
+  for (const exact of [aligned, spoken, raw]) {
+    const place = { ...saved, anchor: { ...saved.anchor, exact } };
+    expect.soft(pdfReadingPercentage(layout, place)).toBe(progress);
+    expect.soft(pdfSilentResume(layout, place, current)).toEqual({ page: 1, utterance: 1 });
+    expect(pdfSilentResume(layout, { ...place, anchor: { ...place.anchor, prefix: 'Other.' } }, current)).toBeNull();
+  }
+  for (const text of [raw, aligned.replace(/[ﬁﬃﬂ]/u, 'ﬀ'), aligned.replace('e', 'ｅ')]) {
+    const changed = { ...layout, source: { ...source, pages: [...source.pages] } };
+    changed.source.pages[1] = sheet([[text, 10, 40, 200]]);
+    expect(pdfSilentResume(changed, saved, current)).toBeNull();
+  }
 });
 
 it.each([
@@ -646,6 +719,34 @@ it('maps a second dropped letter at a recovered word boundary in the same SDT li
   expect(pdfRanges(layout, 0, 15, 20)).toEqual([{ page: 0, start: 12, end: 16 }]);
   expect(pdfHit(layout, 0, 16)).toEqual({ block: 0, offset: 21 });
   expect(pdfPlan(layout, pdfRanges).chapters[0].texts).toEqual([printed]);
+});
+
+it.each([
+  ['Al the \ue01felds.', 'All the \ue01felds.', 'All the fields.'],
+  ['Al the \ue01felds to our le\ue01f.', 'All the fields to our le\ue01f.', 'All the fields to our left.'],
+  ['Al the \ue01felds to our le\ue01f.', 'All the \ue01felds to our left.', 'All the fields to our left.'],
+])('maps a verified repeated letter with private glyphs in “%s” (#1030)', (raw, earlier, printed) => {
+  const page = sheet([[raw, 10, 10, 160], [raw, 210, 10, 160]]);
+  const source = { pages: [page], outline: [] };
+  const read = (text = earlier, width = 160) => project(source, [node('paragraph', text, 0, 10, 10, width)]);
+  page.expansions = [...page.text.matchAll(/\ue01f/gu)].map(m => ({
+    at: m.index, text: page.text[m.index + 1] === '.' ? 'ft' : 'fi',
+  }));
+  const old = read();
+  const place = pdfReadingPlace(pdfNarration(old.blocks, 'en')[0], old.blocks)!;
+  expect(old.runs[0]).toEqual([]);
+  page.insertions = page.lines.map(line => ({ at: line.start + 2, text: 'l' }));
+  const layout = read();
+  expect(pdfPlan(layout, pdfRanges).chapters[0].texts).toEqual([printed]);
+  expect(pdfRanges(layout, 0, 0, printed.length)).toEqual([{ page: 0, start: 0, end: raw.length }]);
+  expect(pdfHit(layout, 0, 0)).toEqual({ block: 0, offset: 0 });
+  expect(pdfHit(layout, 0, 7)).toEqual({ block: 0, offset: 8 });
+  expect(pdfRanges(layout, 0, 2, 3)).toEqual([{ page: 0, start: 1, end: 2 }]);
+  expect(passageFor(layout, [{ page: 0, start: 0, end: raw.length }])?.text).toBe(printed);
+  expect(layout.blocks[0].pdfOriginalText).toBe(earlier);
+  expect(pdfReadingPercentage(layout, place)).toBe(0);
+  expect(read(earlier, 360).runs[0]).toEqual([]);
+  expect(read(earlier.replace('All', 'Alt')).runs[0]).toEqual([]);
 });
 
 it('maps both units of a decomposed SDT accent without changing the spoken spelling (#807)', () => {

@@ -2,7 +2,7 @@ import type { Block, BlockRole } from '../segmenter';
 
 /** Raise when PDF reading order, selection, exclusions or coverage change. Shared
  * sentence rules have their own SEGMENTATION revision. */
-export const PDF_REVISION = 28;
+export const PDF_REVISION = 29;
 
 export interface PdfSpelling {
   /** Earlier PDFKit or SDT spelling, used only when checking a saved position. */
@@ -59,6 +59,8 @@ export interface PdfPage {
   lines: PdfLine[];
   /** Every non-whitespace source unit was measured outside its form clip. */
   allTextClipped?: boolean;
+  /** Measured original intervals confirmed outside their own form clip. */
+  clippedLines?: PdfLine[];
   /** Text recovered from printed spacing, inserted before this original offset. */
   insertions?: { at: number; text: string }[];
   /** Each spelling replaces one private glyph at an original UTF-16 offset. */
@@ -69,6 +71,7 @@ export interface PdfOutline {
   title: string;
   page: number;
   depth: number;
+  x?: number;
   y?: number;
 }
 
@@ -95,8 +98,8 @@ export interface PdfLayout {
   source: PdfSource;
   blocks: PdfBlock[];
   anchors: Map<string, number>;
-  /** Browsing targets with no associated speech or Download. */
-  silentHeadings?: Map<string, PdfRange>;
+  /** Browsing targets with no speech or Download. Null means only the page is verified. */
+  silentHeadings?: Map<string, PdfRange | null>;
   /** Distinct physical pages in reading order for each Block. */
   pages: number[][];
   /** Physical page membership in half-open UTF-16 offsets of each speech Block. */
