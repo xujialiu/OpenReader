@@ -185,7 +185,32 @@ describe('selection delivery across a close, a hidden Reader or a replacement pa
     deliver(again);
     deliver(release);
     deliver(settled);
-    expect(selected.mock.calls.map(([m]) => m)).toEqual([again, settled]);
+    const session = selected.mock.calls[0][0].session;
+    if (boundary === 'restart') expect(session).not.toBe(start.session);
+    else expect(session).toBe(again.session);
+    expect(selected.mock.calls.map(([m]) => m)).toEqual([{ ...again, session }, { ...settled, session }]);
+  });
+
+  it('keeps handle changes in the new session through repeated page replacements (#1105)', () => {
+    mount();
+    const selected = vi.fn();
+    bridge.onSelection(selected);
+    bridge.setLookupEnabled(true);
+    const sessions = new Set<number>();
+    for (const generation of [0, 1, 2]) {
+      if (generation) bridge.restart();
+      const deliver = bridge.readerProps.onWebViewMessage;
+      deliver({ type: DOCUMENT_MESSAGE, spine: 1, hrefs: ['s0.xhtml'] });
+      for (const [session, text] of [[1, 'cloud'], [1, 'white cloud'], [2, 'soil']] as const) {
+        deliver({ type: SELECTION_MESSAGE, generation, text, multipleWords: text.includes(' '), selecting: false, session });
+      }
+      const [first, adjusted, next] = selected.mock.calls.map(([m]) => m.session);
+      expect(adjusted).toBe(first);
+      sessions.add(first);
+      sessions.add(next);
+      selected.mockClear();
+    }
+    expect(sessions.size).toBe(6);
   });
 });
 
@@ -258,6 +283,74 @@ describe('a Contents start across a page restart (#880)', () => {
     expect(page.displayed).toEqual([THIRD[0].cfi]);
   });
 
+  it.each(['Sync', 'Contents'])('prepares a pending %s start behind a Saved Highlight on the new page (#950)', kind => {
+    function Probe() {
+      bridge = useReaderBridge({
+        onBlocks(blocks, section) {
+          bridge.setUtterances(segmentDocument(blocks, 'en'), blocks);
+          if (section.index === 0) bridge.show(0);
+          // The Reading retries a pending adoption on changed reports.
+          if (section.index === 1 && kind === 'Sync') bridge.goTo(THIRD[0].cfi);
+          if (section.index === 2) bridge.show(blocks.length - 1);
+        },
+      });
+      return null;
+    }
+    act(() => { renderer = create(createElement(Probe)); });
+    const install = () => bridge.readerProps.onWebViewMessage(document);
+    install();
+    report(FIRST);
+    if (kind === 'Sync') bridge.goTo(THIRD[0].cfi);
+    else bridge.goToSection(2, 'heading');
+    bridge.restart();
+    page.sent.length = page.displayed.length = 0;
+    const excerpt = 'epubcfi(/6/4!/4/2,/1:1,/1:4)';
+    bridge.browse(1, '', excerpt);
+    install();
+    report(FIRST);
+    expect.soft(page.sent.filter(m => m.kind === 'prepare').map(m => m.section)).toEqual([2]);
+    report(SECOND);
+    report(THIRD);
+    expect.soft(page.displayed).toEqual([excerpt]);
+    expect(page.sent.filter(m => m.kind === 'speak').at(-1)).toMatchObject({ utterance: 4, reveal: false });
+    bridge.returnToReading(4);
+    expect(kinds().at(-1)).toBe('return');
+    page.sent.length = 0;
+    bridge.restart();
+    install();
+    expect(kinds()).not.toContain('prepare');
+  });
+
+  it('retries a displaced position on Play after offscreen preparation failed (#950)', () => {
+    start();
+    bridge.goTo(THIRD[0].cfi);
+    bridge.browse(1);
+    page.sent.length = page.displayed.length = 0;
+    bridge.restart();
+    bridge.readerProps.onWebViewMessage(document);
+    expect.soft(page.sent.filter(m => m.kind === 'prepare').map(m => m.section)).toEqual([2]);
+    bridge.readerProps.onWebViewMessage({ type: TEXT_ERROR_MESSAGE, sectionIndex: 2, detail: 'Unavailable' });
+    bridge.resumeFollowing();
+    expect(page.sent.filter(m => m.kind === 'prepare').map(m => m.section)).toEqual([2, 2]);
+  });
+
+  it.each(['return', 'seek'])('keeps only the required text when a %s replaces the browse (#950)', action => {
+    start();
+    bridge.show(0);
+    bridge.goTo(THIRD[0].cfi);
+    if (action === 'return') bridge.restart();
+    bridge.browse(1);
+    if (action === 'return') bridge.returnToReading(0);
+    else {
+      bridge.show(1);
+      bridge.restart();
+    }
+    page.sent.length = page.displayed.length = 0;
+    bridge.readerProps.onWebViewMessage(document);
+    expect(page.displayed).toEqual([]);
+    expect(page.sent.filter(m => m.kind === 'prepare').map(m => m.section)).toEqual(action === 'return' ? [2] : []);
+  });
+
   it('does not display the chapter again when the Reading shows its sentence from onBlocks', () => {
     function Probe() {
       bridge = useReaderBridge({
@@ -311,6 +404,60 @@ describe('a Contents start across a page restart (#880)', () => {
 describe('Browsing while the EPUB page opens (#956)', () => {
   const document = { type: DOCUMENT_MESSAGE, spine: 3, hrefs: ['s0.xhtml', 's1.xhtml', 's2.xhtml'] };
 
+  it.each(['before', 'after', 'new start'])('respects the latest destination when the opening position lands (%s)', when => {
+    function Probe() {
+      bridge = useReaderBridge({
+        onBlocks(blocks) {
+          bridge.setUtterances(segmentDocument(blocks, 'en'), blocks);
+          // A stored Reading Position lands synchronously during onBlocks.
+          bridge.show(0);
+        },
+      });
+      return null;
+    }
+    act(() => { renderer = create(createElement(Probe)); });
+    const mark = 'epubcfi(/6/6!/4/2,/1:0,/1:7)';
+    if (when === 'before') bridge.browse(2, '', mark);
+    bridge.readerProps.onWebViewMessage(document);
+    if (when !== 'before') bridge.browse(2, '', mark);
+    if (when === 'new start') bridge.goToSection(0);
+    report(FIRST);
+    expect(page.displayed[0]).toBe(mark);
+    expect(page.sent.find(m => m.kind === 'speak')).toMatchObject({ utterance: 0, reveal: when === 'new start' });
+    bridge.returnToReading(0);
+    expect(kinds().at(-1)).toBe('return');
+    bridge.browse(2, '', mark);
+    bridge.show(1);
+    expect(page.sent.at(-1)).toMatchObject({ kind: 'speak', utterance: 1, reveal: true });
+  });
+
+  it.each(['excerpt', 'drag'])('keeps an intervening %s when the first Clip arrives, until another Play', action => {
+    opened();
+    bridge.show(0);
+    bridge.resumeFollowing();
+    if (action === 'excerpt') bridge.browse(2, '', 'epubcfi(/6/6!/4/2,/1:0,/1:7)');
+    else bridge.readerProps.onWebViewMessage({ type: FOLLOWING_STATE_MESSAGE, following: false });
+    const clip = { utterance: 0, words: null, duration: 2, rate: 1 };
+    bridge.clock.onClip(clip, { reveal: true });
+    expect(page.sent.at(-1)).toMatchObject({ kind: 'speak', utterance: 0, reveal: false, recover: true });
+    bridge.resumeFollowing();
+    bridge.clock.onClip(clip, { reveal: true });
+    expect(page.sent.at(-1)).toMatchObject({ kind: 'speak', utterance: 0, reveal: true });
+  });
+
+  it('lets a newer Play supersede a queued excerpt even when the Clip arrives after installation', () => {
+    opened();
+    bridge.show(0);
+    bridge.restart();
+    bridge.browse(2, '', 'epubcfi(/6/6!/4/2,/1:0,/1:7)');
+    bridge.resumeFollowing();
+    bridge.readerProps.onWebViewMessage(document);
+    report(FIRST);
+    bridge.clock.onClip({ utterance: 0, words: null, duration: 2, rate: 1 }, { reveal: true });
+    expect.soft(page.displayed).toEqual([]);
+    expect(page.sent.at(-1)).toMatchObject({ kind: 'speak', utterance: 0, reveal: true });
+  });
+
   it('delivers the last Saved Highlight once when the first page installs', () => {
     mount();
     bridge.browse(0, '', 'epubcfi(/6/2!/4/2,/1:1,/1:3)');
@@ -353,6 +500,52 @@ describe('Browsing while the EPUB page opens (#956)', () => {
     expect(page.displayed).toEqual([]);
     expect(kinds()).not.toContain('browse');
     expect(page.sent.find(message => message.kind === 'speak')).toMatchObject({ reveal: true });
+  });
+});
+
+describe('the visible chapter while the page opens (#1081)', () => {
+  const document = { type: DOCUMENT_MESSAGE, spine: 3, hrefs: ['s0.xhtml', 's1.xhtml', 's2.xhtml'] };
+  const requests = () => page.sent.filter(m => m.kind === 'contentsPlace').map(m => m.request);
+  const reply = (request: unknown, block: number) => bridge.readerProps.onWebViewMessage({
+    type: 'openreader:contents-place', request, place: { sectionIndex: 1, block },
+  });
+
+  it.each(['initial', 'replacement'])('samples once for the latest opening on the %s page', which => {
+    mount();
+    const install = () => bridge.readerProps.onWebViewMessage(document);
+    if (which === 'replacement') {
+      install();
+      bridge.restart();
+    }
+    const old = vi.fn(), current = vi.fn();
+    bridge.contentsPlace(old);
+    bridge.contentsPlace(current);
+    expect.soft(requests()).toEqual([]);
+    page.sent.length = 0;
+    install();
+    install();
+    expect(requests()).toHaveLength(1);
+    reply(requests()[0], 3);
+    reply(requests()[0], 4);
+    expect(old).not.toHaveBeenCalled();
+    expect(current).toHaveBeenCalledExactlyOnceWith({ sectionIndex: 1, block: 3 });
+    bridge.restart();
+    install();
+    expect(requests()).toHaveLength(1);
+  });
+
+  it('replaces an unanswered measurement and ignores the retired page’s reply', () => {
+    opened();
+    const current = vi.fn();
+    bridge.contentsPlace(current);
+    expect(requests()).toHaveLength(1);
+    bridge.restart();
+    reply(requests()[0], 0);
+    expect.soft(current).not.toHaveBeenCalled();
+    bridge.readerProps.onWebViewMessage(document);
+    expect(requests()).toHaveLength(2);
+    reply(requests()[1], 2);
+    expect(current).toHaveBeenCalledExactlyOnceWith({ sectionIndex: 1, block: 2 });
   });
 });
 

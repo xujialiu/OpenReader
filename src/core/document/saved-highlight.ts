@@ -5,8 +5,9 @@ export type HighlightColour = keyof typeof HIGHLIGHT_PALETTE;
 export const NOTE_FOLD = { maxSize: 8, lineHeightFraction: 0.4 } as const;
 
 // epub.js writes IDs verbatim, even when they contain a comma, slash or
-// closing bracket. The assertion ends at the step boundary (#517, #607).
-export const HIGHLIGHT_CFI_ASSERTION = /\[(.*?)\](?=\/\d|!\/|,\/|\)$)/g;
+// closing bracket. Even a step-like suffix can be part of the ID, as in
+// x[1]/2. A later ] before the next [ still belongs to this ID (#531).
+export const HIGHLIGHT_CFI_ASSERTION = /\[(.*?)\](?=\/\d|!\/|,\/|\)$|$)(?![^[\]]*\])/g;
 
 export interface Passage {
   section: number;

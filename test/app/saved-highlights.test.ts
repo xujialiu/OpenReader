@@ -4,14 +4,25 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { readHighlights, saveHighlight, saveHighlightNote } from '../../src/app/saved-highlight-store';
 import * as store from '../../src/app/saved-highlight-store';
 import { SavedHighlights } from '../../src/app/saved-highlights';
-import type { LookupHandle } from '../../src/app/use-lookup';
+import { useLookup, type LookupHandle } from '../../src/app/use-lookup';
+import type { HighlightTab } from '../../src/app/lookup-drawer';
 import { EMPTY_CONTENTS } from '../../src/core/document/contents';
 import type { SavedHighlight } from '../../src/core/document/saved-highlight';
-import type { ReaderBridge } from '../../src/renderer/reader-bridge';
+import { useReaderBridge, type ReaderBridge } from '../../src/renderer/reader-bridge';
+import { DOCUMENT_MESSAGE, SELECTION_MESSAGE } from '../../src/renderer/messages';
+import { DEFAULT_LOOKUP } from '../../src/translation/settings';
 
 const alert = vi.hoisted(() => vi.fn());
 vi.mock('react-native', () => ({ Alert: { alert }, Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', View: 'View',
+  AppState: { addEventListener: () => ({ remove() {} }) },
   StyleSheet: { create: (styles: unknown) => styles } }));
+vi.mock('@epubjs-react-native/core', () => ({ useReader: () => ({ injectJavascript() {}, goToLocation() {}, changeTheme() {} }) }));
+vi.mock('../../src/app/consent', () => ({
+  consent: { again() {}, ensure: async () => true }, lookupRecipient: () => ({ key: 'test' }),
+}));
+vi.mock('../../src/keys/store', () => ({}));
+vi.mock('../../src/translation/services', () => ({ lookup: async () => ({ source: 'test', text: 'result' }) }));
+vi.mock('../../src/translation/pronunciation-audio', () => ({}));
 vi.mock('react-native-gesture-handler', () => ({ GestureDetector: 'GestureDetector' }));
 vi.mock('../../src/app/use-sweep', () => ({ useRowSweep: () => ({ list: {}, guard: (press: () => void) => press }) }));
 vi.mock('../../src/app/icon', () => ({ Icon: 'Icon' }));
@@ -24,6 +35,44 @@ vi.mock('../../src/app/drawer', () => ({
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 let tree: ReactTestRenderer;
 afterEach(async () => { await act(async () => tree.unmount()); alert.mockClear(); vi.useRealTimers(); });
+
+it.each([true, false])('a new EPUB page cannot move the previous page’s Note (lookup=%s) (#1105)', async enabled => {
+  const document = 'restart-' + enabled;
+  const old = { section: 0, cfi: 'epubcfi(/6/2!/4/2,/1:0,/1:5)', text: 'cloud', block: 0, offset: 0, endBlock: 0 };
+  const fresh = { ...old, cfi: 'epubcfi(/6/2!/4/4,/1:0,/1:4)', text: 'soil', block: 1, endBlock: 1 };
+  const id = saveHighlight(document, old, 'One', 'one', 'green');
+  saveHighlightNote(document, id, 'First thought', 100);
+  let bridge!: ReaderBridge, lookup!: LookupHandle, tab!: HighlightTab;
+  function Reader() {
+    bridge = useReaderBridge();
+    lookup = useLookup({ ...DEFAULT_LOOKUP, enabled }, {
+      bridge, pause() {}, play() {}, carryOn() {}, status: { playing: false },
+    }, true, () => {}, () => {});
+    return createElement(SavedHighlights, { document, lookup, bridge, contents: EMPTY_CONTENTS, anchors: new Map(),
+      listOpen: false, renderLookup: value => { tab = value; return null; } });
+  }
+  await act(async () => { tree = create(createElement(Reader)); });
+  const install = () => bridge.readerProps.onWebViewMessage({ type: DOCUMENT_MESSAGE, spine: 1, hrefs: ['chapter.xhtml'] });
+  const press = async (generation: number, passage: typeof old, inside: number | null) => {
+    for (const selecting of [true, false]) await act(async () => {
+      bridge.readerProps.onWebViewMessage({ type: SELECTION_MESSAGE, generation, session: 1, selecting,
+        text: passage.text, multipleWords: false, location: { ...passage, inside, top: 40, bottom: 60 } });
+    });
+  };
+  install();
+  await press(0, old, id);
+  if (enabled) await act(async () => tab.onHighlight());
+  expect(lookup.selection?.highlight?.id).toBe(id);
+  const session = lookup.selection?.session;
+  const before = readHighlights(document);
+  bridge.restart();
+  install();
+  await press(1, fresh, null);
+  expect(readHighlights(document)).toEqual(before);
+  expect(lookup.selection?.session).not.toBe(session);
+  expect(lookup.selection?.highlight?.id).toBe(enabled ? undefined : null);
+  expect(lookup.selection?.text).toBe('soil');
+});
 
 async function highlightsList(document: string) {
   const publish = vi.fn<ReaderBridge['setSavedHighlights']>();

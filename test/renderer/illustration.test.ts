@@ -77,6 +77,31 @@ describe('opening an illustration', () => {
 
   it('keeps an ordinary embedded raster in its original format', () => {
     expect(tapSvg(raster)).toEqual([{ type: ILLUSTRATION_MESSAGE, src: strip, background: '#ffffff' }]);
+    expect(tapSvg(raster, 'viewBox="0 0 2 1"')[0].src).toBe(strip);
+  });
+
+  it.each([
+    ['right panel', raster, 'viewBox="1 0 1 1"'],
+    ['left panel', raster, 'viewBox="0 0 1 1"'],
+    ['shifted image', raster.replace('<image ', '<image x="-1" '), 'viewBox="0 0 2 1"'],
+    ['slice', raster.replace('width="2"', 'width="1" preserveAspectRatio="xMinYMin slice"'), 'viewBox="0 0 1 1"'],
+  ])('preserves the selected part of an embedded strip for %s (#979)', (_, picture, view) => {
+    const [message] = tapSvg(picture, view);
+    expect(message.src).toMatch(/^data:image\/svg\+xml/);
+    const source = decodeURIComponent(message.src);
+    expect(source).toContain(view);
+    expect(source).toContain(strip);
+    if (picture.includes('slice')) expect(source).toContain('xMinYMin slice');
+  });
+
+  it.each(['transparent', 'composite'])('keeps padded image data URLs inside a %s figure (#979, #1001)', kind => {
+    const padded = raster.replace('data:image/', 'data: image/');
+    const picture = kind === 'transparent' ? padded.replace('<image ', '<image opacity="0.2" ') : padded + raster.replace('left', 'right');
+    const [message] = tapSvg(picture, 'viewBox="0 0 2 1"');
+    expect(message?.src).toMatch(/^data:image\/svg\+xml/);
+    const source = decodeURIComponent(message.src);
+    expect(source).toContain('data: image/png');
+    expect(source).toContain(kind === 'transparent' ? 'opacity="0.2"' : 'id="right"');
   });
 
   it.each([
@@ -109,6 +134,9 @@ describe('opening an illustration', () => {
     ['image', 'opacity="0.4"'],
     ['image', 'style="opacity:0.4"'],
     ['image', 'style="clip-path:inset(0 50% 0 0)"'],
+    ['image', 'style="mask-image:linear-gradient(black 50%,transparent 50%)"'],
+    ['group', 'style="-webkit-mask:linear-gradient(black 50%,transparent 50%)"'],
+    ['root', 'style="mask:linear-gradient(black 50%,transparent 50%)"'],
     ['group', 'clip-path="inset(0 50% 0 0)"'],
     ['root', 'opacity="0.4"'],
     ['root', 'style="clip-path:inset(0 50% 0 0)"'],

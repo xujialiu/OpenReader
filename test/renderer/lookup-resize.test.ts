@@ -936,7 +936,7 @@ it.each(['plain', 'part:1', 'part!1', 'p,1', 'part/one'])('returns to the spoken
   expect(contents.range(target).startContainer === contents.document.getElementsByTagName('p')[1]).toBe(true);
 });
 
-it.each(['p,1', 'part/1', 'a[1]'])('recovers the second occurrence under ID %s across paint, measurement and resize (#607)', id => {
+it.each(['p,1', 'part/1', 'a[1]', 'x[1]/2'])('recovers the second occurrence under ID %s across paint, measurement and resize (#607)', id => {
   const f = fixture(true, true, '<p id="' + id + '">hope then hope</p>');
   f.choose();
   const passage = f.messages().at(-1)!.location;

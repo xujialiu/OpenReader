@@ -226,6 +226,40 @@ describe('Double-tap to choose a sentence (#555)', () => {
     expect(choices).toEqual([0]);
   });
 
+  it.each([
+    { dx: 50, dy: 0, collapsed: false, tap: false },
+    { dx: 0, dy: 50, collapsed: true, tap: false },
+    { dx: 8, dy: 8, collapsed: false, tap: false },
+    { dx: 6, dy: 8, collapsed: false, tap: true },
+  ])('checks the full contact before counting a returning finger $dx,$dy as a tap (#1073)', ({ dx, dy, collapsed, tap }) => {
+    const { bridge, choices } = reader();
+    const page = standInPage();
+    const section = page.addSection(0, '<p id="line">Read this line. Read this line.</p>');
+    page.sweep();
+    page.send({ kind: 'doubleTap', on: true });
+    if (collapsed) page.send({ kind: 'followOnly', on: true, linksAsText: true });
+    const target = section.document.getElementById('line');
+    page.contact(section, target, 0, 60);
+    const point = { target, identifier: 100, screenX: 20, screenY: 10, clientX: 20, clientY: 10 };
+    const moved = { ...point, screenX: 20 + dx, screenY: 10 + dy, clientX: 20 + dx, clientY: 10 + dy };
+    for (const [type, timeStamp, finger] of [
+      ['touchstart', 100, point], ['touchmove', 132, moved], ['touchmove', 145, point], ['touchend', 160, point],
+    ] as const) {
+      for (const { fn } of section.listeners.get(type) ?? []) {
+        fn({ type, timeStamp, target, currentTarget: section.document, touches: type === 'touchend' ? [] : [finger], changedTouches: [finger] });
+      }
+    }
+    for (const message of page.posted.splice(0)) arrive(bridge, message);
+    expect(choices).toEqual(tap ? [0] : []);
+    if (tap) return;
+    page.contact(section, target, 200, 240);
+    for (const message of page.posted.splice(0)) arrive(bridge, message);
+    expect(choices).toEqual([]);
+    page.contact(section, target, 270, 310);
+    for (const message of page.posted) arrive(bridge, message);
+    expect(choices).toEqual([0]);
+  });
+
   it('counts actual contacts in the page, including a drag and a tap on blank space that send no sentence', () => {
     const { bridge, choices } = reader();
     const page = standInPage();

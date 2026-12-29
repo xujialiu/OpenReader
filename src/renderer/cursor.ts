@@ -55,6 +55,7 @@ import { pdfLocator, pdfPlaces } from '../core/document/pdf-position';
 import type { AnchorAgreement, LocatorProblem, Place, PlaceReader, ReadingPlace, SearchProblem } from '../core/document';
 import { createLocator, readLocator } from '../core/document';
 import { resolvePositionSteps, type PositionResolution } from '../core/document/position';
+import { HIGHLIGHT_CFI_ASSERTION } from '../core/document/saved-highlight';
 import type { Timestamp } from '../core/providers/types';
 import type { Utterance } from '../core/segmenter';
 import type { ClipCue, PositionCorrection } from '../playback/reader-clock';
@@ -366,9 +367,7 @@ export function reportedPlaces(blocks: readonly ReportedBlock[]): PlaceReader<Pl
  * finished (ADR 0077).
  */
 export function canonicalCfi(cfi: string): string {
-  // epub.js writes IDs such as x[1] verbatim. Only the bracket at the
-  // end of a step closes the assertion, including before the spine break.
-  return cfi.replace(/\[.*?\](?=\/|!|:|,|\)$|$)/g, '');
+  return cfi.replace(HIGHLIGHT_CFI_ASSERTION, '');
 }
 
 /**

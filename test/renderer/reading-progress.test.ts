@@ -15,6 +15,33 @@ const saved = (step: string, text: string, start = 0) =>
   readingPlaceAt(createLocator('epub', `epubcfi(/6/4[b]!/4/${step})`), text, start, text.length);
 
 describe('Reading Progress', () => {
+  it.each([
+    ['Other<hr/>More', 'More', 13, 69],
+    ['Other<div>different</div>More', 'More', 22, 82],
+    ['Other<div>More</div>More', 'More', 17, 76],
+    ['Other<div>More</div>End', 'More', 16, null],
+    ['Other. <div>More</div> End', 'More', 17, null],
+    ['More<hr/>More', 'More', 12, null],
+    ['Other<span class="new">different</span>More', 'More', 22, 82],
+    ['Other<img style="display:block" alt="illustration"/>More', 'More', 13, 69],
+    ['Other<hr hidden=""/>More', 'OtherMore', 13, 31],
+    ['Other<div style="display:inline">M</div>ore', 'OtherMore', 13, 31],
+    ['Other<div style="display:inline">M</div>ore', 'More', 13, null],
+    ['Other<hr/>Let <img aria-label=" " alt="x sub i"/> be given.', 'Let x sub i be given.', 20, 45],
+    ['Let <img aria-label=" " alt="x sub i"/> be given.', 'Let x sub i be given.', 15, 27],
+    ['Let <img alt="x sub i"/><img alt="dir/a/b/c/d/e/f/g.png"/> be given.', 'Let x sub i be given.', 15, 27],
+  ] as const)('matches only the saved element’s own runs in %s for %s (#1099)', async (body, quote, length, percent) => {
+    const book = bytesAsArchive(zip([
+      { name: 'META-INF/container.xml', data: utf8('<container><rootfile full-path="book.opf"/></container>') },
+      { name: 'book.opf', data: utf8('<package><manifest><item id="a" href="a.xhtml"/></manifest><spine><itemref idref="a"/></spine></package>') },
+      { name: 'a.xhtml', data: utf8('<html><head><style>.new{display:block}</style></head><body><p>One.</p><div>' + body + '</div></body></html>') },
+    ]));
+    const lengths = await indexReadingText(book, yieldNow);
+    expect(lengths[0].length).toBe(length);
+    const place = readingPlaceAt(createLocator('epub', 'epubcfi(/6/2!/4/4)'), quote, 0, quote.length);
+    expect(await readingPercentage(book, lengths, place, yieldNow)).toBe(percent);
+  });
+
   it.each([false, true])('preserves U+FEFF in a saved section path, prefixed member first: %s (#987)', async first => {
     const chapters = [
       { name: 'a.xhtml', data: utf8('<html><head/><body><p>First</p></body></html>') },

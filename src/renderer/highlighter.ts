@@ -2128,13 +2128,16 @@ ${PARAGRAPH_SPACING_SOURCE}
   /* WebKit delivered two touches 66 ms apart followed by just one click on
      iOS 27 (#555). In double-tap mode locate each short contact at release.
      Leave the click for links, pictures and Saved Highlights. */
+  function movedFromTap(start, point) {
+    return !point || point.identifier !== start.id ||
+      Math.hypot(point.screenX - start.x, point.screenY - start.y) > DRAG_PX;
+  }
   function finishSentenceTouch(event) {
     var start = sentenceTouch;
     sentenceTouch = null;
     if (event.isTrusted === false || event.type !== 'touchend' || event.touches.length || event.timeStamp - start.time > ${DOUBLE_TAP_MS}) return;
     var point = event.changedTouches && event.changedTouches[0];
-    if (!point || point.identifier !== start.id ||
-        Math.hypot(point.screenX - start.x, point.screenY - start.y) > DRAG_PX) return;
+    if (movedFromTap(start, point)) return;
     var target = point.target;
     if (!target || (target.closest && target.closest('img, svg')) || (!linksAsText && linkOf(target))) return;
     if (lookupEnabled && (selected(event.currentTarget) || tappedHighlight(event.currentTarget, point))) return;
@@ -2278,6 +2281,25 @@ ${PARAGRAPH_SPACING_SOURCE}
     }
   }
 
+  function embeddedPicture(href) {
+    return /^data:[\\t\\n\\f\\r ]*image\\//i.test(href.trim());
+  }
+
+  // A single raster can hold several panels. Keep the SVG if its viewport
+  // cuts out part of the image, even when there is no explicit clip-path.
+  function croppedPicture(svg, image) {
+    if (/\\bslice\\b/.test(image.getAttribute('preserveAspectRatio') || '')) return true;
+    var box = (svg.getAttribute('viewBox') || '').trim().split(/[\\s,]+/).map(Number);
+    if (box.length !== 4 || !(box[2] > 0 && box[3] > 0)) return false;
+    function length(name) {
+      var raw = image.getAttribute(name) || '0';
+      // SVG animated lengths resolve percentages and physical units.
+      return isFinite(raw) ? Number(raw) : image[name].baseVal.value;
+    }
+    var x = length('x'), y = length('y');
+    return x < box[0] || y < box[1] || x + length('width') > box[0] + box[2] || y + length('height') > box[1] + box[3];
+  }
+
   function openIllustration(event) {
     var node = event.target;
     if (!node || !node.closest || lookupHeld || Date.now() < suppressTapUntil) return;
@@ -2294,19 +2316,19 @@ ${PARAGRAPH_SPACING_SOURCE}
         var raster = images[0].href.baseVal;
         // Keep rotation, colour and transparency with the embedded raster
         // even when the SVG draws no other shape (#562, #620, #979).
-        var keepWrapper = raster.toLowerCase().startsWith('data:image/') &&
-          (picture.hasAttribute('transform') || picture.hasAttribute('filter') ||
-           picture.hasAttribute('opacity') || picture.hasAttribute('clip-path') ||
-           /transform|filter|opacity|clip-path/i.test(picture.getAttribute('style') || '') ||
-           picture.querySelector('style, [transform], [filter], [opacity], [clip-path], ' +
-             '[style*="transform" i], [style*="filter" i], [style*="opacity" i], [style*="clip-path" i]'));
+        var keepWrapper = embeddedPicture(raster) &&
+          (croppedPicture(picture, images[0]) || picture.hasAttribute('transform') || picture.hasAttribute('filter') ||
+           picture.hasAttribute('opacity') || picture.hasAttribute('clip-path') || picture.hasAttribute('mask') ||
+           /transform|filter|opacity|clip-path|mask/i.test(picture.getAttribute('style') || '') ||
+           picture.querySelector('style, [transform], [filter], [opacity], [clip-path], [mask], ' +
+             '[style*="transform" i], [style*="filter" i], [style*="opacity" i], [style*="clip-path" i], [style*="mask" i]'));
         if (!keepWrapper) src = new URL(raster, picture.baseURI).href;
       }
       if (!src) {
         // A serialized SVG has no access to other files in the publication.
         var selfContained = Array.from(picture.querySelectorAll('image, use, feImage')).every(function (part) {
           var href = part.href.baseVal;
-          return href.startsWith('#') || href.toLowerCase().startsWith('data:image/');
+          return href.startsWith('#') || embeddedPicture(href);
         });
         if (selfContained) {
           src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(picture));
@@ -2445,6 +2467,9 @@ ${PARAGRAPH_SPACING_SOURCE}
      perfectly still, under which the rest of one glide — at most 250 ms — still
      plays out. */
   function dragged(event) {
+    // A finger can return to its starting point even when the page
+    // cannot scroll. Once it leaves the tap radius it stays a drag.
+    if (sentenceTouch && (event.touches.length !== 1 || movedFromTap(sentenceTouch, event.touches[0]))) sentenceTouch = null;
     if (tableGesture && slidingTable(event)) return;
     if (lookupHeld) return;
     /* A page that only follows (the player collapsed, #71) cannot be taken by a
