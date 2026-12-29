@@ -52,7 +52,7 @@ import { AppState, type LayoutChangeEvent, StyleSheet, Text, View } from 'react-
 import { documentSafeEdges } from './layout-widths';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { type ReadingPlace, type ReadingPosition, readLocator } from '../core/document';
-import { anchoredStart, contentsOf, currentRow, type NavigationEntry, type ReadingSpineItem } from '../core/document/contents';
+import { anchoredStart, contentsOf, currentRow, fragmentOf, type NavigationEntry, type ReadingSpineItem } from '../core/document/contents';
 import { MULTILINGUAL, type ProviderId } from '../core/providers/types';
 import { cutText, debugLog, shortId } from '../debug/debug-log';
 import { onDebugNote } from '../debug/debug-note';
@@ -66,11 +66,13 @@ import { resolveMargins } from '../renderer/margins';
 import { ContentsSheet } from './contents-sheet';
 import { INK } from './controls';
 import type { OpenDocument } from './document';
+import { documentLinkPrompt } from './document-link';
 import { useDocumentCover } from './document-cover';
 import { downloadedRows } from './download-rows';
 import { Player } from './player';
 import { prepareIllustrationPage, useReaderFileSystem } from './reader-file-system';
-import { useShell } from './routes';
+import type { readMarkdownLinks } from './markdown-links';
+import { type ReaderVisit, useShell } from './routes';
 import { type AppSettings, NO_PROVIDER_SENTENCE, PROVIDER_LABELS, readiness, readinessNote } from './settings';
 import { TEXT } from './text-styles';
 import type { SecretPresence } from './use-provider-secrets';
@@ -118,6 +120,8 @@ export interface ReadingViewProps {
   closeHighlights?(): void;
   /** The held Reading can live above the navigator while its page is hidden. */
   shown: boolean;
+  visit?: ReaderVisit;
+  markdownLinks?: ReturnType<typeof readMarkdownLinks>;
   document: OpenDocument;
   settings: AppSettings;
   /**
@@ -265,7 +269,7 @@ export function ReadingView(props: ReadingViewProps) {
 }
 
 function ReadingPage({
-  landscapeEdge, voicesOpen, setVoicesOpen, highlightList, closeHighlights, shown,
+  landscapeEdge, voicesOpen, setVoicesOpen, highlightList, closeHighlights, shown, visit, markdownLinks,
   document,
   settings,
   keyPresence,
@@ -336,7 +340,19 @@ function ReadingPage({
     setSkipped(held => [...new Set([...held, ...pages])].sort((a,b) => a-b)), []);
   useEffect(() => { pdf?.setColours(settings.appearance.highlight); }, [pdf, settings.appearance.highlight]);
   const hasKey = keyPresence.state === 'refused' || keyPresence.state === 'unknown' ? null : keyPresence.state === 'held';
-  const reading = useReading(settings, { hasKey, writtenAt: credentialsWrittenAt }, position, document.identity.id, onStopped, onSpeech, onSlept, onPointed, showIllustration, pdf);
+  const { current: currentEntry } = library;
+  // Only the raw, bound hrefs go into the page. It never chooses a Document Id.
+  const activeLinks = useMemo(() => markdownLinks && [...markdownLinks]
+    .filter(([, target]) => currentEntry(target.id)?.format === 'md')
+    .map(([href]) => href), [markdownLinks, currentEntry]);
+  const browseHref = document.identity.format === 'md' ? visit?.browseHref : undefined;
+  const linkHandler = useRef<((href: string, origin: string) => void) | null>(null);
+  const onDocumentLink = useCallback((href: string, origin: string) => {
+    if (shown && (!visit || visit.current())) linkHandler.current?.(href, origin);
+  }, [shown, visit]);
+  const reading = useReading(settings, { hasKey, writtenAt: credentialsWrittenAt }, position, document.identity.id,
+    onStopped, onSpeech, onSlept, onPointed, showIllustration, pdf,
+    pdf ? undefined : { onDocumentLink, markdownLinks: activeLinks }, browseHref);
   /** Set beside Play, which also owns the pre-Play sync wait. */
   const pauseRef = useRef<typeof reading.pauseForSelection>(() => undefined);
   const pauseForLookup = useCallback((carryOn: () => void) => pauseRef.current(carryOn), []);
@@ -447,6 +463,10 @@ function ReadingPage({
   });
   // Invalidate callbacks and Debug probes immediately, before React mounts the replacement.
   const liveGeneration = useRef(0);
+  const receive = reading.bridge.readerProps.onWebViewMessage;
+  const onWebViewMessage = useCallback((event: unknown) => {
+    if (page.generation === liveGeneration.current) receive(event);
+  }, [page.generation, receive]);
   const restarts = useRef<number[]>([]);
   const restartBridge = reading.bridge.restart;
   const shownAt = currentLocation?.start?.cfi || null;
@@ -877,6 +897,32 @@ function ReadingPage({
   // A swipe follows the transport. A link follows the existing Tap Lock rule.
   const followOnly = !chrome && (status.playing || awaitingSync);
   const linksAsText = !chrome && !tapLock;
+  const browse = reading.bridge.browse;
+  // The renderer decides which taps are links (#191, #590). A queued tap
+  // or an alert's Open button can outlive that page or that visit.
+  useLayoutEffect(() => {
+    if (!shown || linksAsText || pdf) return;
+    let active = true;
+    const current = () => active && page.generation === liveGeneration.current && AppState.currentState === 'active' &&
+      (!visit || visit.current()) && !!currentEntry(document.identity.id);
+    const confirm = documentLinkPrompt(current);
+    linkHandler.current = (href, origin) => {
+      if (!current()) return;
+      const target = markdownLinks?.get(href);
+      if (!target) return confirm(href);
+      if (!origin || !status.spineHrefs.includes(origin.split('#')[0]) || currentEntry(target.id)?.format !== 'md') return;
+      if (target.id === document.identity.id) {
+        const index = status.spineHrefs.indexOf(target.href.split('#')[0]);
+        if (index !== -1) browse(index, fragmentOf(target.href));
+      } else {
+        visit?.open(target, origin);
+      }
+    };
+    return () => {
+      active = false;
+      linkHandler.current = null;
+    };
+  }, [shown, linksAsText, pdf, page.generation, visit, currentEntry, document.identity.id, markdownLinks, status.spineHrefs, browse]);
   useEffect(() => {
     reading.bridge.setFollowOnly(followOnly, linksAsText);
   }, [reading.bridge, followOnly, linksAsText]);
@@ -1057,7 +1103,7 @@ function ReadingPage({
             height={size.height}
             enableSwipe={page.ready}
             onReady={onReady}
-            initialLocation={(page.generation > 0 ? page.at : resumeAt) ?? undefined}
+            initialLocation={(page.generation > 0 ? page.at : browseHref ? null : resumeAt) ?? undefined}
             onContentProcessDidTerminate={onPageGone}
             onDisplayError={setDisplayError}
             renderLoadingFileComponent={() => <Waiting words={`Reading ${document.title}…`} />}
@@ -1072,6 +1118,7 @@ function ReadingPage({
              * either of them on this element would split it in half.
              */
             {...reading.bridge.readerProps}
+            onWebViewMessage={onWebViewMessage}
           />
         ) : (
           <Waiting words={`Opening ${document.title}…`} />

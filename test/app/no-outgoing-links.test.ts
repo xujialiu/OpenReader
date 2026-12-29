@@ -22,6 +22,9 @@ import { describe, expect, it } from 'vitest';
  * an email to the Author (guideline 1.5). The ban it guards is unchanged: a
  * Provider's page is not among them.
  *
+ * #902 allows a second module to open a destination supplied by an imported
+ * Document after confirmation. Only the Reader can request that prompt.
+ *
  * Each of those is one tap from the app, so the pages behind them are held to
  * the same rule (#129): the README, which is the first thing the repository
  * shows, and the project's site. Every address either one names must be on a
@@ -44,8 +47,10 @@ import { describe, expect, it } from 'vitest';
 
 const SOURCE = join(__dirname, '..', '..', 'src');
 
-/** The one module that may open a URL: the project's own pages (#110). */
+/** The only module that may open an address chosen by the app (#110). */
 const OWN_SITE = join(SOURCE, 'app', 'own-site.ts');
+const DOCUMENT_LINK = join(SOURCE, 'app', 'document-link.ts');
+const READING_VIEW = join(SOURCE, 'app', 'reading-view.tsx');
 
 /** Where the project's own pages are: GitHub Pages, from `site/` in this repository. */
 const SITE = 'https://xujialiu.github.io/OpenReader/';
@@ -110,12 +115,23 @@ describe('ADR 0017: no provider links in the binary', () => {
   it('finds source to check, so an empty sweep cannot pass for a clean one', () => {
     expect(files.length).toBeGreaterThan(20);
     expect(files).toContain(OWN_SITE);
+    expect(files).toContain(DOCUMENT_LINK);
   });
 
-  it.each(FORBIDDEN)('never calls %s anywhere under src/ but the module for the project\'s own pages', (call) => {
+  it.each(FORBIDDEN)('restricts %s to the approved URL modules', (call) => {
     const pattern = calls(call);
-    const offenders = files.filter((path) => path !== OWN_SITE && pattern.test(readFileSync(path, 'utf8')));
+    const offenders = files.filter((path) => path !== OWN_SITE &&
+      !(path === DOCUMENT_LINK && call === 'openURL') && pattern.test(readFileSync(path, 'utf8')));
     expect(offenders.map((path) => path.slice(SOURCE.length + 1))).toEqual([]);
+  });
+
+  it('allows only the Reader to ask about the imported href and only that address to open (#902)', () => {
+    const text = readFileSync(DOCUMENT_LINK, 'utf8');
+    expect(addressesIn(text)).toEqual([]);
+    expect([...text.matchAll(/\bopenURL\s*\(([^)]*)\)/g)].map(match => match[1])).toEqual(['href']);
+    expect(text).toContain("Alert.alert('Open link?', href,");
+    expect(files.filter(path => path !== DOCUMENT_LINK && /\bdocumentLinkPrompt\b/.test(readFileSync(path, 'utf8'))))
+      .toEqual([READING_VIEW]);
   });
 
   it('opens only the privacy policy, the repository and an email to the Author from that module (#110, #129)', () => {

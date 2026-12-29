@@ -1,9 +1,8 @@
 /**
  * The **Reader**: a screen you arrive at and leave (ADR 0019).
  *
- * It takes a **Document Id** and nothing else, which is what makes the route
- * survivable: a route param is serialised, a content hash still names the same
- * book tomorrow, and a path does not (ADR 0004).
+ * The route names a **Document Id** and optionally a place to browse within
+ * that Document. Each route keeps its own return page for Back (ADR 0106).
  *
  * It does not own the Reading any more (#68, ADR 0049). The shell does
  * (`reading-host.tsx`), and this screen is where the Reading is shown: it asks
@@ -28,8 +27,8 @@
  */
 
 import { useHeaderHeight } from '@react-navigation/elements';
-import { useTheme } from '@react-navigation/native';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { useIsFocused, useTheme } from '@react-navigation/native';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { type LayoutChangeEvent, type NativeSyntheticEvent, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PortalHost } from 'react-native-teleport';
@@ -48,7 +47,8 @@ import { TEXT } from './text-styles';
 import { type HarnessCommand, useHarnessCommands } from './walkthrough-harness';
 
 export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
-  const { id } = route.params;
+  const { id, browseHref } = route.params;
+  const focused = useIsFocused();
   const { settings, setSettings, library } = useShell();
   const { colors } = useTheme();
   const reading = useHeldReading();
@@ -91,11 +91,31 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
    */
   const { show, left } = reading;
   const present = entry !== null;
+  const { push, isFocused } = navigation;
+  const returnPage = useRef<{ id: typeof id; href: string } | null>(null);
   useEffect(() => {
-    if (!present) return;
-    show(id);
-    return () => left(id);
-  }, [id, present, show, left]);
+    if (!present || !focused) return;
+    // A pushed Reader leaves this screen mounted. On Back, reopen the source
+    // at the link, even if its Reading was following a different sentence.
+    const back = returnPage.current;
+    returnPage.current = null;
+    let active = true;
+    show(id, {
+      key: route.key,
+      browseHref: back?.id === id ? back.href : browseHref,
+      current: () => active && isFocused(),
+      open(target, origin) {
+        if (!active || !isFocused()) return;
+        active = false;
+        returnPage.current = { id, href: origin };
+        push('Reader', { id: target.id, browseHref: target.href });
+      },
+    });
+    return () => {
+      active = false;
+      left(id, route.key);
+    };
+  }, [id, present, focused, route.key, browseHref, show, left, push, isFocused]);
 
   useLayoutEffect(() => {
     navigation.setOptions({
@@ -119,7 +139,7 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
     });
   }, [navigation, title, verticalBar, landscapeEdge, colors.background]);
 
-  const mine = reading.current?.id === id ? reading.current : null;
+  const mine = focused && reading.current?.id === id ? reading.current : null;
 
   /**
    * The navigation bar comes and goes with the player (#67, ADR 0048), and it
@@ -151,10 +171,10 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
   useEffect(() => {
     // ReadingHost keeps the last positive measurement through collapse,
     // landscape and time spent behind Library (#750).
-    if (landscapeEdge || (!chrome && !verticalBar)) return;
+    if (!focused || landscapeEdge || (!chrome && !verticalBar)) return;
     const height = verticalBar ? titleHeight : shownBar;
     if (height > 0) setBarHeight(height);
-  }, [landscapeEdge, chrome, shownBar, verticalBar, titleHeight, setBarHeight]);
+  }, [focused, landscapeEdge, chrome, shownBar, verticalBar, titleHeight, setBarHeight]);
 
   // WALKTHROUGH-HARNESS
   useHarnessCommands((command: HarnessCommand) => {
@@ -169,7 +189,7 @@ export function ReaderScreen({ route, navigation }: ScreenProps<'Reader'>) {
     <View style={[styles.screen, { paddingTop: landscapeEdge ? 0 : insets.top }]}>
       <View style={styles.slot}>
         {/* Where the page is moved to while this screen shows it (`reading-host.tsx`). */}
-        <PortalHost name={readerSlot(id)} style={styles.slot} />
+        <PortalHost name={readerSlot(id, route.key)} style={styles.slot} />
         {waiting ? (
           <ScrollView key={id} alwaysBounceVertical={false}
             style={[StyleSheet.absoluteFill, styles.waiting, { marginLeft: insets.left, marginRight: insets.right }]}
