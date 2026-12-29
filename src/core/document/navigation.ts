@@ -142,7 +142,9 @@ export function readDocumentNavigation(archive: ArchiveBytes, publication = read
     walk(toc ? children(toc, 'ol')[0] : undefined, null, 0, 'nav');
   } else {
     const tocId = elements(pack, 'spine')[0]?.getAttribute('toc');
-    const ncx = manifest.get(tocId ?? '') ?? [...manifest.values()].find((item) => item.getAttribute('media-type') === 'application/x-dtbncx+xml');
+    // Match the Reader's NCX discovery order. A stale toc ID can name a chapter body (#1005).
+    const ncx = [...manifest.values()].find(item => item.getAttribute('media-type') === 'application/x-dtbncx+xml'
+      && trimArchiveHref(item.getAttribute('href') ?? '')) ?? manifest.get(tocId ?? '');
     if (ncx?.getAttribute('href')) {
       const path = resolveArchivePath(packPath, ncx.getAttribute('href')!);
       const doc = read(path);

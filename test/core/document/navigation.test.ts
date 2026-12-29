@@ -140,6 +140,38 @@ it('offers a thousands-of-chapters catalogue without inspecting its body files',
  * leaves the archive.", with a Try again that failed the same way.
  */
 const OPF = '<package xmlns="http://www.idpf.org/2007/opf" version="2.0"><manifest><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/><item id="one" href="text/one.xhtml" media-type="application/xhtml+xml"/><item id="two" href="text/two.xhtml" media-type="application/xhtml+xml"/></manifest><spine toc="ncx"><itemref idref="one"/><itemref idref="two"/></spine></package>';
+const chapterNcx = '<ncx><navMap><navPoint><navLabel><text>Second</text></navLabel><content src="text/two.xhtml#start"/></navPoint></navMap></ncx>';
+it.each([
+  ['one', 'Opening'],
+  ['one', 'Q&A'],
+  ['empty', 'Opening'],
+])('uses the declared NCX when spine toc points at %j with chapter text %j (#1005)', (toc, text) => {
+  const pack = OPF.replace('toc="ncx"', `toc="${toc}"`).replace('</manifest>', '<item id="empty"/></manifest>');
+  const archive = bytesAsArchive(zip([
+    { name: 'META-INF/container.xml', data: utf8(container) },
+    { name: 'OPS/package.opf', data: utf8(pack) },
+    { name: 'OPS/toc.ncx', data: utf8(chapterNcx) },
+    { name: 'OPS/text/one.xhtml', data: utf8(`<html><body>${text}</body></html>`) },
+  ]));
+  const body = readZipDirectory(archive).find(m => new TextDecoder().decode(m.name) === 'OPS/text/one.xhtml')!;
+  const reads: number[] = [];
+  const plan = navigationPlan(readDocumentNavigation({ size: archive.size, read(offset, length) {
+    reads.push(offset);
+    return archive.read(offset, length);
+  } }));
+  expect(plan.chapters.find(c => c.id === 'nav.0')).toMatchObject({ title: 'Second', section: 1, fragment: 'start' });
+  expect(reads).not.toContain(body.offset);
+});
+
+it('keeps the explicit NCX reference when only the spine identifies it (#1005)', () => {
+  const bytes = zip([
+    { name: 'META-INF/container.xml', data: utf8(container) },
+    { name: 'OPS/package.opf', data: utf8(OPF.replace('application/x-dtbncx+xml', 'application/xml')) },
+    { name: 'OPS/toc.ncx', data: utf8(chapterNcx) },
+  ]);
+  expect(readDocumentNavigation(bytesAsArchive(bytes)).chapters[0]).toMatchObject({ title: 'Second', section: 1, fragment: 'start' });
+});
+
 const withSecondLink = (src: string) => bytesAsArchive(zip([
   { name: 'META-INF/container.xml', data: utf8('<container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>') },
   { name: 'OEBPS/content.opf', data: utf8(OPF) },
