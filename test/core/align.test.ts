@@ -92,6 +92,39 @@ describe('alignWordsToText', () => {
     }
   });
 
+  it('keeps both decimal timings when the first has a direction mark (#1018)', () => {
+    const text = '3.\u200e14 3.14';
+    expect(alignWordsToText(spoken(['3.14', '3.14']), text)).toEqual([
+      { start: 0, end: 0.1, charStart: 0, charEnd: 5 },
+      { start: 0.1, end: 0.2, charStart: 6, charEnd: 10 },
+    ]);
+    expect(tokenize(text).map(t => t.key)).toEqual(['3', '14', '3.14']);
+  });
+
+  it.each([
+    ['עב\u200fרית', 'עברית'],
+    ['الع\u061cربية', 'العربية'],
+    ['1\u200e,\u200f000', '1,000'],
+    ['3.\u200e14', '3.14'],
+    ['a\u2066b\u2069c', 'abc'],
+    ['don\u200c’t', "don't"],
+  ])('pairs the visible spelling of %s in both directions (#1018)', (marked, visible) => {
+    for (const [text, word] of [[marked, visible], [visible, marked]]) {
+      const source = '😀 ' + text;
+      expect(alignWordsToText(spoken([word]), source)).toEqual([
+        { start: 0, end: 0.1, charStart: 3, charEnd: source.length },
+      ]);
+    }
+  });
+
+  it('preserves split times, outer controls and actual word breaks (#1018)', () => {
+    const text = 'a\u200fb';
+    expect(slices(text, alignWordsToText(spoken(['a', 'b']), text))).toEqual(['a', 'b']);
+    const wrapped = '\u2067' + text + '\u2069';
+    expect(slices(wrapped, alignWordsToText(spoken(['ab']), wrapped))).toEqual([text]);
+    expect(alignWordsToText(spoken(['ab']), 'a\u200f\u200bb')).toEqual([]);
+  });
+
   it('bridges a word the source spells differently onto the text between its neighbors', () => {
     const out = alignWordsToText(
       [

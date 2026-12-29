@@ -80,7 +80,8 @@ const SPACELESS = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Scrip
 const SOUTHEAST_ASIAN_SCRIPT = /[\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
 const LETTER_OR_MARK = /[\p{L}\p{M}]/u;
 const APOSTROPHE = /['’‘ʼ′]/u;
-const WORD_CONTROL = /[\u00ad\u200c\u200d\u2060\ufeff]/u;
+// Joining and direction controls, excluding the U+200B word separator.
+const WORD_CONTROL = /[\u00ad\u061c\u200c-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/u;
 
 /**
  * Lowercase per code point (not the whole string: 'ΑΣ' would fold to 'ας'
@@ -109,7 +110,7 @@ function keyOf(token: string): string {
  * it whole or splits it.
  */
 export function tokenize(text: string): Token[] {
-  return tokensOf(Array.from(text), false);
+  return tokensOf(Array.from(text));
 }
 
 // A Hangul syllable or voiced kana can span several code points. Keep those
@@ -125,7 +126,24 @@ function speechCharacters(text: string): string[] {
   return chars;
 }
 
-function tokensOf(chars: string[], joinAcrossControls: boolean): Token[] {
+// Check punctuation against its visible neighbors in the alternate pass
+// (#1018). Map back by UTF-16 unit, including internal controls in the
+// original span while leaving leading and trailing controls outside it.
+function speechTokens(text: string, joinAcrossControls: boolean): Token[] {
+  if (!joinAcrossControls || !WORD_CONTROL.test(text)) return tokensOf(speechCharacters(text));
+  let visible = '';
+  const offsets: number[] = [];
+  for (let i = 0; i < text.length; i++) {
+    if (WORD_CONTROL.test(text[i])) continue;
+    offsets.push(i);
+    visible += text[i];
+  }
+  return tokensOf(speechCharacters(visible)).map(({ key, start, end }) => ({
+    key, start: offsets[start], end: offsets[end - 1] + 1,
+  }));
+}
+
+function tokensOf(chars: string[]): Token[] {
   const tokens: Token[] = [];
   let i = 0;
   let runStart = -1;
@@ -139,11 +157,6 @@ function tokensOf(chars: string[], joinAcrossControls: boolean): Token[] {
   for (let c = 0; c < chars.length; c++) {
     const ch = chars[c];
     const next = chars[c + 1] ?? '';
-    if (joinAcrossControls && runStart >= 0 && WORD_CONTROL.test(ch) && (WORD_CHAR.test(next) || WORD_CONTROL.test(next))) {
-      // Advance the original offset but omit the control from the comparison key.
-      i += ch.length;
-      continue;
-    }
     if (SPACELESS.test(ch) || (SOUTHEAST_ASIAN_SCRIPT.test(ch) && LETTER_OR_MARK.test(ch))) {
       flush();
       tokens.push({ key: keyOf(ch), start: i, end: i + ch.length });
@@ -397,7 +410,7 @@ function alignTokens(words: TimedWord[], sourceText: string, joinAcrossControls:
   const items: Item[] = [];
   const wordsWithTokens = new Set<number>();
   words.forEach((word, w) => {
-    const keys = tokensOf(speechCharacters(word.text), joinAcrossControls).map((t) => t.key);
+    const keys = speechTokens(word.text, joinAcrossControls).map((t) => t.key);
     if (!keys.length) {
       items.push({ word: w, key: null, start: word.start, end: word.end });
       return;
@@ -406,7 +419,7 @@ function alignTokens(words: TimedWord[], sourceText: string, joinAcrossControls:
     for (const key of keys) items.push({ word: w, key, start: word.start, end: word.end });
   });
   const tokenItems = items.filter((item) => item.key !== null);
-  const tokens = tokensOf(speechCharacters(sourceText), joinAcrossControls);
+  const tokens = speechTokens(sourceText, joinAcrossControls);
   const numbers = splitTimedNumbers(tokens, sourceText, tokenItems);
   const source = splitTimedPairs(numbers, sourceText, words, tokenItems);
   // Lowercasing alone leaves ς/σ and ß/ss distinct. Fold the comparison
