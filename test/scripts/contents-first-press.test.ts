@@ -71,3 +71,42 @@ it('stops before staging if the starting setting was not recorded', () => {
   expect(writes).toEqual([]);
   expect(result.status).toBe(65);
 });
+
+it('passes the complete ax.py path as a single argument from a spaced checkout', () => {
+  const assignment = script.match(/^AXPY=.*$/m)?.[0];
+  const helper = script.match(/^tree_grabbers\(\).*$/m)?.[0];
+  expect(assignment && helper).toBeTruthy();
+  const check = String.raw`
+    REPO='/fixture checkout'
+    kit="$REPO/test/manual-test/kit"
+    UDID=fixture
+    python3() { [[ "$1" == "$kit/ax.py" && "$2" == fixture && "$3" == tree ]] && echo 'Sheet Grabber'; }
+  `;
+  const result = spawnSync('bash', ['-uc', [check, assignment, helper, 'tree_grabbers'].join('\n')], { encoding: 'utf8' });
+  expect(result.stdout.trim()).toBe('1');
+});
+
+it.each([false, true])('checks the selected AXe swipe before looking for the row again (failure=%s)', fail => {
+  const dir = mkdtempSync(join(tmpdir(), 'swipe-'));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const selection = script.match(/^AXE=.*$/m)?.[0];
+  const fallback = script.match(/^R1=\$\(pick\)[\s\S]+?^fi$/m)?.[0];
+  expect(selection && fallback).toBeTruthy();
+  const check = String.raw`
+    set -uo pipefail
+    AXE=fixture_swipe; UDID=fixture; ROW_PREFIX=Chapter
+    ls() { echo another_tool; }
+    step() { :; }
+    note_fail() { :; }
+    sleep() { :; }
+    pick() { echo picked >> "$OUT/events"; }
+    fixture_swipe() { echo "$*" >> "$OUT/events"; [[ "$fail" == false ]]; }
+  `;
+  const result = spawnSync('bash', ['-c', [check, selection, fallback].join('\n')], {
+    env: { ...process.env, OUT: dir, HOME: dir, fail: String(fail) }, encoding: 'utf8',
+  });
+  const calls = readFileSync(join(dir, 'events'), 'utf8').trim().split('\n');
+  expect(calls[1]).toBe('swipe --udid fixture --start-x 200 --start-y 640 --end-x 200 --end-y 480 --delta 4 --duration 0.3');
+  expect(calls.filter(c => c === 'picked')).toHaveLength(fail ? 1 : 2);
+  expect(result.status).toBe(fail ? 65 : 0);
+});

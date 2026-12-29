@@ -35,8 +35,8 @@ exec > >(tee "$OUT/leg.log") 2>&1
 FAIL=0
 step() { echo "[$(date '+%H:%M:%S')] $*"; }
 note_fail() { step "FAIL: $*"; FAIL=$((FAIL + 1)); }
-AXPY="python3 $REPO/test/manual-test/kit/ax.py $UDID"
-AXE=$(ls -t "$HOME"/.npm/_npx/*/node_modules/mobilebuildmcp/bundled/axe 2>/dev/null | head -1)
+AXPY=(python3 "$kit/ax.py" "$UDID")
+AXE=${AXE:-$(ls -t "$HOME"/.npm/_npx/*/node_modules/mobilebuildmcp/bundled/axe 2>/dev/null | head -1)}
 container=$(xcrun simctl get_app_container "$UDID" top.xujialiu.openreader data) || exit 2
 logdir="$container/Library/Application Support/debug-log"
 log_offset() { python3 -B "$kit/debug_log_tail.py" "$logdir"; }
@@ -63,7 +63,7 @@ await_log() {
   echo "(no line matching '$pattern' in ${deadline}s)" >&2; return 1
 }
 doc_place() { log_since "$1" | grep "\[hx\] shelf ${DOC_ID:7:8}" | tail -1; }
-tree_grabbers() { $AXPY tree 2>/dev/null | grep -c 'Sheet Grabber' || true; }
+tree_grabbers() { "${AXPY[@]}" tree 2>/dev/null | grep -c 'Sheet Grabber' || true; }
 touch_once() { "$AXE" touch --udid "$UDID" -x "$1" -y "$2" --down --up --delay "${3:-0.2}" >> "$OUT/touches.log" 2>&1; }
 
 step "=== leg start: doc=$DOC_ID row=$ROW_PREFIX stage-position=$STAGE ==="
@@ -198,12 +198,12 @@ print("%d %d %d" % (round(p["left"] + 40), round(p["visTop"] + p["hgt"] / 2), p[
 fi
 
 # --- Contents sheet + the first real row press -----------------------------------
-$AXPY touch 'Contents' >> "$OUT/touches.log" 2>&1
+"${AXPY[@]}" touch 'Contents' >> "$OUT/touches.log" 2>&1
 sleep 2.5
 G1=$(tree_grabbers)
 if [ "$G1" = 0 ]; then
   step "first Contents touch lost; retrying"
-  $AXPY touch 'Contents' >> "$OUT/touches.log" 2>&1
+  "${AXPY[@]}" touch 'Contents' >> "$OUT/touches.log" 2>&1
   sleep 2.5
   G1=$(tree_grabbers)
 fi
@@ -212,7 +212,7 @@ G2=$(tree_grabbers)
 [ "$G1" -ge 1 ] && [ "$G2" -ge 1 ] || { note_fail "sheet not open (grabbers $G1/$G2)"; exit 65; }
 step "sheet open and settled (grabbers $G1/$G2)"
 pick() {
-  $AXPY tree 2>/dev/null | python3 -c '
+  "${AXPY[@]}" tree 2>/dev/null | python3 -c '
 import sys, re
 want = sys.argv[1]
 pat = re.compile(r"^\s*Button \| (Chapter [0-9]+[^|]*)\|[^|]*\| ([0-9.]+),([0-9.]+) ([0-9]+)x([0-9]+)\s*$")
@@ -232,7 +232,8 @@ if best: print("%s %d %d" % (best[1], best[2], best[3]))
 R1=$(pick)
 if [ -z "$R1" ]; then
   step "$ROW_PREFIX row not in band; small sheet scroll up"
-  "$AXE" swipe --udid "$UDID" --start-x 200 --start-y 640 --end-x 200 --end-y 480 --steps 8 --duration 0.3 >> "$OUT/touches.log" 2>&1
+  "$AXE" swipe --udid "$UDID" --start-x 200 --start-y 640 --end-x 200 --end-y 480 --delta 4 --duration 0.3 >> "$OUT/touches.log" 2>&1 ||
+    { note_fail "Contents swipe failed"; exit 65; }
   sleep 2
   R1=$(pick)
 fi
@@ -249,12 +250,12 @@ else
 fi
 echo "$L1" > "$OUT/pressed-row-label.txt"
 OFF=$(log_offset)
-$AXPY touch "$L1" >> "$OUT/touches.log" 2>&1
+"${AXPY[@]}" touch "$L1" >> "$OUT/touches.log" 2>&1
 sleep 3
 DISP=$(log_since "$OFF" | grep -m1 -E 'goToSection|display finished|display section' || true)
 if [ -z "$DISP" ]; then
   step "first row touch lost; retrying ONCE (still the first trial: the retry only recovers a lost synthetic touch, it does not re-press a delivered one)"
-  $AXPY touch "$L1" >> "$OUT/touches.log" 2>&1
+  "${AXPY[@]}" touch "$L1" >> "$OUT/touches.log" 2>&1
   sleep 3
   DISP=$(log_since "$OFF" | grep -m1 -E 'goToSection|display finished|display section' || true)
 fi
