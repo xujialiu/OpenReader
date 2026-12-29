@@ -79,8 +79,8 @@ function originalSpellings(layout: PdfLayout, alreadyExpanded: Set<number>[]) {
     for (const run of layout.runs[i]) {
       const page = layout.source.pages[run.page];
       if (!run.expandedLength && page.originalText === undefined) continue;
-      // The old SDT position used both spellings on a mixed line. Undo
-      // only the expansions that changed its quotation.
+      // Keep recovered pairs and already expanded private glyphs in the
+      // earlier SDT quotation. Undo only corrections that changed speech.
       if (run.expandedLength && alreadyExpanded[run.page].has(run.start)) continue;
       const raw = (page.originalText ?? page.text).slice(run.start, run.end);
       const length = run.expandedLength ?? run.end - run.start;

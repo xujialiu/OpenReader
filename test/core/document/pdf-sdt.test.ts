@@ -554,6 +554,43 @@ it('leaves unresolved private glyphs alone when occurrences compete or native ev
   }
 });
 
+it('maps both letters of a verified collapsed pair to their original PDFKit position (#928)', () => {
+  const raw = 'Al daywas rain', printed = 'All day was rain';
+  const page = sheet([[raw, 10, 10, 160], [printed, 200, 10, 160]]);
+  const source = { pages: [page], outline: [] };
+  const read = (text: string, width = 160) => project(source, [node('paragraph', text, 0, 10, 10, width)]);
+  expect(read(printed).runs[0]).toEqual([]);
+  page.insertions = [{ at: 2, text: 'l' }, { at: 6, text: ' ' }];
+  const layout = read(printed);
+  expect(pdfHit(layout, 0, 0)).toEqual({ block: 0, offset: 0 });
+  expect(pdfHit(layout, 0, 1)).toEqual({ block: 0, offset: 1 });
+  for (const i of [1, 2]) expect(pdfRanges(layout, 0, i, i + 1)).toEqual([{ page: 0, start: 1, end: 2 }]);
+  expect(pdfHit(layout, 0, 6)).toEqual({ block: 0, offset: 8 });
+  expect(pdfRanges(layout, 0, 0, printed.length)).toEqual([
+    { page: 0, start: 0, end: 6 }, { page: 0, start: 6, end: raw.length },
+  ]);
+  expect(passageFor(layout, [{ page: 0, start: 0, end: 2 }])?.text).toBe('All');
+  expect(pdfPlan(layout, pdfRanges).chapters[0].texts).toEqual([printed]);
+  expect(layout.blocks[0].pdfOriginalText).toBeUndefined();
+  expect(read(printed, 350).runs[0]).toEqual([]);
+  expect(read('Alt day was rain').runs[0]).toEqual([]);
+  expect(pdfHit(read(raw), 0, 6)).toEqual({ block: 0, offset: 6 });
+});
+
+it('maps a second dropped letter at a recovered word boundary in the same SDT line (#928)', () => {
+  const raw = 'sumermorninggrasbesidehome', printed = 'summer morning grass beside home';
+  const page = sheet([[raw, 10, 10, 200]]);
+  page.insertions = [
+    { at: 3, text: 'm' }, { at: 5, text: ' ' }, { at: 12, text: ' ' },
+    { at: 16, text: 's ' }, { at: 22, text: ' ' },
+  ];
+  const layout = project({ pages: [page], outline: [] }, [node('paragraph', printed, 0, 10, 10, 200)]);
+  expect(pdfRanges(layout, 0, 0, 6)).toEqual([{ page: 0, start: 0, end: 5 }]);
+  expect(pdfRanges(layout, 0, 15, 20)).toEqual([{ page: 0, start: 12, end: 16 }]);
+  expect(pdfHit(layout, 0, 16)).toEqual({ block: 0, offset: 21 });
+  expect(pdfPlan(layout, pdfRanges).chapters[0].texts).toEqual([printed]);
+});
+
 it('maps both units of a decomposed SDT accent without changing the spoken spelling (#807)', () => {
   const raw = 'Café noir', spoken = 'Cafe\u0301 noir';
   const page = sheet([[raw, 20, 10, 90], [spoken, 170, 10, 90]]);
