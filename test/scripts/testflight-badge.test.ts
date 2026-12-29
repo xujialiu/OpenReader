@@ -226,6 +226,15 @@ describe('#150: the published build feed and the README share the public link', 
     expect(workflow).toContain('site/testflight.json');
   });
 
+  it('restricts both Pages jobs to the upstream repository even when the feed job was skipped', () => {
+    const upstream = "github.repository == 'xujialiu/OpenReader'";
+    const conditions = [...workflow.matchAll(/^    if: (.+)$/gm)].map(match => match[1]);
+    expect(conditions).toEqual([
+      upstream,
+      "${{ " + upstream + " && !cancelled() && (github.event_name != 'schedule' || needs.testflight.outputs.changed == 'true') }}",
+    ]);
+  });
+
   it('asks about the link the README gives', () => {
     expect(readme).toContain(PUBLIC_LINK);
   });
