@@ -265,6 +265,60 @@ it('keeps the Note and Sync identity when migration retries a repaired repack (#
   expect(retry.library.positionsItems()).toEqual([newer]);
 });
 
+it.each(['complete', 'pending', 'write refused'])('keeps a verified repack without its former ZIP directories, migration %s (#1033)', async mode => {
+  const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
+  disk.identify.mockImplementation(identifyFile);
+  const incoming = new File(source);
+  const chapter = { name: 'EPUB/ch1.xhtml', data: utf8(sentence) };
+  incoming.writeSync(zip([{ name: 'EPUB/', data: new Uint8Array() }, chapter]));
+  const first = await mount();
+  const { identity, filesId } = await identifyFile(incoming);
+  expect(identity.id).not.toBe(filesId);
+  const kept = documentFile(identity.id, 'epub');
+  await act(async () => {
+    await first.library.add(incoming, { move: false });
+    first.library.reached(identity.id, entry.position!);
+  });
+  const row = first.library.current(identity.id)!;
+  const items = first.library.positionsItems();
+  const mark = saveHighlight(row.id, {
+    section: 0, cfi: 'epubcfi(/6/2!/4/4,/1:0,/1:4)', text: 'Keep', block: 0, offset: 0, endBlock: 0,
+  }, 'Chapter', '1');
+  const saved = saveHighlightNote(row.id, mark, 'Repack', 10);
+  kept.delete();
+  incoming.writeSync(zip([chapter]));
+  await act(async () => {
+    if (mode === 'write refused') {
+      disk.failLibrary = true;
+      await expect(first.library.add(incoming, { move: true })).rejects.toThrow('write refused');
+      disk.failLibrary = false;
+      expect(kept.exists).toBe(false);
+      expect(incoming.exists).toBe(true);
+    }
+    expect(await first.library.add(incoming, { move: false })).toEqual({ duplicate: true, entry: row });
+  });
+  if (mode === 'pending') disk.files.delete('file:///documents/library-id-rule');
+  const retry = await mount();
+  expect(retry.library.current(row.id)).toEqual(row);
+  expect(readHighlights(row.id)).toEqual([saved]);
+  expect(retry.library.positionsItems()).toEqual(items);
+  expect(disk.files.get(kept.uri)).toBe(disk.files.get(source));
+  await act(async () => {
+    expect(await retry.library.add(incoming, { move: false, nameTaken: async () => true })).toEqual({ duplicate: true, entry: row });
+  });
+  expect(readLibrary().entries).toHaveLength(2);
+  // An unrelated publication misplaced later is still a different Document.
+  const other = new File('file:///other.epub');
+  other.writeSync(zip([{ ...chapter, data: utf8('Other.') }]));
+  kept.delete();
+  other.copySync(kept);
+  const reopened = await mount();
+  await act(async () => {
+    expect(await reopened.library.add(other, { move: false })).toMatchObject({ duplicate: false });
+  });
+  expectNoStaging();
+});
+
 it.each([false, true])('keeps a misplaced EPUB separate from the recorded Document, repaired = %s (#917)', async repaired => {
   const { identifyFile } = await vi.importActual<typeof import('../../src/app/document')>('../../src/app/document');
   disk.identify.mockImplementation(identifyFile);

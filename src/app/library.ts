@@ -120,7 +120,7 @@ const ID_RULE_FILE = 'library-id-rule';
  * is displayed as a slash by Finder and by the Files app, which is a confusion
  * with nothing to gain.
  */
-type StoredFormat = DocumentFormat | 'zip' | 'md-links.json';
+type StoredFormat = DocumentFormat | 'zip' | 'md-links.json' | 'epub-files-id.json';
 
 function fileNameOf(id: DocumentId, format: StoredFormat): string {
   return `${id.replace(':', '-')}.${format}`;
@@ -135,6 +135,22 @@ function booksDirectory(): Directory {
 /** Where this Document's bytes are kept. A pure function of its identity, which is what keeps the Library file free of paths. */
 export function documentFile(id: DocumentId, format: StoredFormat): File {
   return new File(booksDirectory(), fileNameOf(id, format));
+}
+
+// A verified repair may remove ZIP directories that contributed to the
+// original Id (#1033). Save its files-only Id before replacing the archive.
+// This fact about the original survives a refused placement, but cannot
+// vouch for an unrelated publication later found at the same path (#917).
+export function rememberRepack(id: DocumentId, filesId: DocumentId): void {
+  if (!offlineNative) throw new Error('Atomic document storage is unavailable. The document was not added.');
+  offlineNative.writeJson(documentFile(id, 'epub-files-id.json').uri, JSON.stringify(filesId));
+}
+
+export function storedEpubId(recorded: DocumentId, id: DocumentId, filesId: DocumentId): DocumentId | null {
+  if (recorded === id || recorded === filesId) return recorded;
+  const proof = readLocalRecord(documentFile(recorded, 'epub-files-id.json'));
+  if (proof === null) return id; // A legacy archive can still need migration.
+  return JSON.parse(proof) === filesId ? recorded : null;
 }
 
 export { removePdfCover } from './pdf-cover';
@@ -385,9 +401,9 @@ function identifyStored(entry: LibraryEntry): DocumentId | null {
         return handle.readBytesSync(length);
       },
     });
-    // Repair can restore an EPUB with added ZIP directory records under
-    // its original files-only Id. Keep that key for Notes and Sync (#1025).
-    return entry.id === filesId ? entry.id : id;
+    // A repair can add or remove ZIP directories. Keep the verified
+    // original key for Notes and Sync (#1025, #1033).
+    return storedEpubId(entry.id, id, filesId);
   } catch {
     return null;
   } finally {
