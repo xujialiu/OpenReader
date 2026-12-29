@@ -83,6 +83,36 @@ describe('Margins taps and held buttons (#344)', () => {
       expect(p.values).toEqual([6]);
     } finally { await p.unmount(); }
   });
+  it.each([
+    { field: 'margins', second: 'Increase', expected: 7 },
+    { field: 'margins', second: 'Decrease', expected: 5 },
+    { field: 'font size', second: 'Increase', expected: 28 },
+    { field: 'font size', second: 'Decrease', expected: 24 },
+  ])('applies a second $second press to the latest $field before rendering (#1076)', async ({ field, second, expected }) => {
+    let saved = DEFAULT_APPEARANCE;
+    let tree!: ReactTestRenderer;
+    function Screen() {
+      const [appearance, show] = useState(saved);
+      return createElement(AppearanceSheet, { visible: true, document: 'Book', onClose() {}, appearance,
+        onChange: edit => { saved = edit(saved); show(saved); } });
+    }
+    await act(async () => { tree = create(createElement(Screen)); });
+    const press = (direction: string) => {
+      const button = tree.root.findByProps({ accessibilityLabel: `${direction} ${field}` }).props;
+      button.onPressIn?.();
+      button.onPressOut?.();
+      button.onPress();
+    };
+    try {
+      await act(async () => { press('Increase'); press(second); });
+      expect(field === 'margins' ? saved.margins : saved.size).toBe(expected);
+      const limit = field === 'margins' ? 25 : 32;
+      await act(async () => { for (let i = 0; i < 25; i++) press('Increase'); });
+      expect(field === 'margins' ? saved.margins : saved.size).toBe(limit);
+      expect(tree.root.findByProps({ accessibilityLabel: `Increase ${field}` }).props.disabled).toBe(true);
+    } finally { await act(async () => tree.unmount()); }
+  });
+
   it('keeps repeating when the opposite button finishes a quick tap late (#982)', async () => {
     const p = await panel();
     try {

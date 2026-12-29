@@ -4,7 +4,7 @@ import { AppState } from 'react-native';
 /** Hold cadence, not step size, accelerates. Ordinary presses commit on release,
  * so a gesture cancelled before the hold threshold changes nothing. */
 export function useStepRepeat<T extends number>(value: T, step: (value: T, direction: 1 | -1) => T | null,
-  onStep: (next: T) => void, repeat: boolean, active: boolean) {
+  onStep: (direction: 1 | -1) => void, repeat: boolean, active: boolean) {
   const latest = useRef({ value, step, onStep, active });
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const held = useRef<1 | -1 | null>(null);
@@ -37,7 +37,7 @@ export function useStepRepeat<T extends number>(value: T, step: (value: T, direc
         const next = now.step(now.value, direction);
         if (next === null) return;
         repeated.current = true;
-        now.onStep(next);
+        now.onStep(direction);
         if (now.step(next, direction) !== null) timer.current = setTimeout(tick, Date.now() - began < 1200 ? 200 : 75);
       };
       if (latest.current.active) timer.current = setTimeout(tick, 400);
@@ -47,8 +47,7 @@ export function useStepRepeat<T extends number>(value: T, step: (value: T, direc
     onPress: () => {
       const now = latest.current;
       if (!now.active || (repeat && repeated.current)) return;
-      const next = now.step(now.value, direction);
-      if (next !== null) now.onStep(next);
+      if (now.step(now.value, direction) !== null) now.onStep(direction);
     },
   });
 }
