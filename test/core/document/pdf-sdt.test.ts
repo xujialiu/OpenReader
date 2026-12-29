@@ -633,6 +633,42 @@ it('applies the native affine transform and maps a specific occurrence in PDFKit
   expect(pdfHit(layout, 0, offset)).toEqual({ block: 0, offset: speech });
 });
 
+it.each(['(1)', '(1, 2)', '[1]–[2]', '(1)-(2)', '[1–2]'])(
+  'omits verified numeric citations across SDT styles: %s (#912)', marker => {
+    const before = 'We saw birds', after = ' today.', raw = before + marker + after;
+    const page = sheet([[raw, 10, 40, 200], ['1. Gray.', 10, 80, 100], ['2. White.', 10, 100, 100]]);
+    const source = { pages: [page], outline: [] };
+    const first = node('listitem', '1. Gray.', 0, 10, 80, 100, { reference: true });
+    const second = node('listitem', '2. White.', 0, 10, 100, 100, { reference: true });
+    for (const parts of [[marker], [marker.slice(0, 1), marker.slice(1, -1), marker.slice(-1)]]) {
+      const body = node('paragraph', raw, 0, 10, 40, 200);
+      body.content = [{ text: before }, ...parts.map((text, i) =>
+        ({ text, refs: marker === '(1)' ? [[1]] : [[1], [2]], style: { italic: i === 1 } })), { text: after }];
+      const layout = project(source, [body, first, second]);
+      expect(pdfNarration(layout.blocks, 'en').map(u => u.text)).toEqual([before + after]);
+      expect(pdfPlan(layout, pdfRanges).chapters[0].texts).toEqual([before + after]);
+      const start = before.length, end = start + marker.length;
+      expect(passageFor(layout, [{ page: 0, start, end }])?.text).toBe(marker);
+      expect(pdfHit(layout, 0, start + 1)).toBeNull();
+      expect(pdfHit(layout, 0, end + 1)).toEqual({ block: 0, offset: start + 1 });
+    }
+  });
+
+it('keeps amounts, years, prose and uncertain SDT citation targets (#912)', () => {
+  for (const [text, refs] of [
+    ['(12)', []], ['(2024)', [[1]]], ['(3.5 mg)', [[1]]], ['(see page 1)', [[1]]],
+    ['(1)', [[2]]], ['(1)', [[1], [2]]], ['(1)', [[3]]], ['1', [[1]]],
+  ] as const) {
+    const raw = 'See ' + text + ' here.';
+    const body = node('paragraph', raw, 0, 10, 40, 200);
+    body.content = [{ text: 'See ' }, { text, refs: refs.map(r => [...r]) }, { text: ' here.' }];
+    const layout = project({ pages: [sheet([[raw, 10, 40, 200]])], outline: [] }, [
+      body, { type: 'listitem', reference: true }, { type: 'math' },
+    ]);
+    expect(layout.blocks[0].text).toBe(raw);
+  }
+});
+
 it('retains SDT bibliography, note and citation exclusions and navigates to the first following spoken heading', () => {
   const rows: Row[] = ['We observed birds1.', 'References', '1. A bibliography entry.', 'Note text.',
     'Appendix', 'The index 2 is ordinary.'].map((t, i) => [t, 10, 40 + i * 20, 200]);

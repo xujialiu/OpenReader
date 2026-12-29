@@ -332,10 +332,37 @@ export function physicalParts(doc: PdfStructuredText) {
   return { parts, chains };
 }
 
-export function isCitation(doc: PdfStructuredText, node: SdtNode) {
+function linkedMarker(doc: PdfStructuredText, node: SdtNode) {
   return !!node.refs?.length && node.refs.every(ref => {
     const target = resolve(doc, ref);
     return target?.reference || target?.type === 'note';
-  }) && (node.style?.sup || /^\s*\[/.test(node.text!)) &&
-    /^\s*\[?\s*\d+(?:\s*[,–—-]\s*\d+)*\s*\]?\s*$/u.test(node.text!);
+  }) && /^[\s\d()[\],–—-]+$/u.test(node.text ?? '');
+}
+
+function numericCitation(nodes: SdtNode[]) {
+  const text = nodes.map(n => n.text).join('').trim();
+  if (text.startsWith('(') && /\d{4}/u.test(text)) return false;
+  if (/^\[\s*\d+\s*\]\s*[–—-]\s*\[\s*\d+\s*\]$/u.test(text) ||
+      /^\(\s*\d+\s*\)\s*[–—-]\s*\(\s*\d+\s*\)$/u.test(text)) return true;
+  const square = text.startsWith('[') && text.endsWith(']');
+  const round = text.startsWith('(') && text.endsWith(')');
+  if (!square && !round && !nodes.every(n => n.style?.sup)) return false;
+  const numbers = square || round ? text.slice(1, -1).trim() : text;
+  return /^\d+(?:\s*[,–—-]\s*\d+)*$/u.test(numbers);
+}
+
+// A style change can split the brackets, digits and dash among linked
+// leaves. Require a verified destination on each leaf, including the ends.
+export function citationNodes(doc: PdfStructuredText, nodes: SdtNode[]) {
+  if (!nodes.some(n => n.refs?.length)) return;
+  const omit = new Set<SdtNode>();
+  for (let i = 0; i < nodes.length; i++) {
+    if (!linkedMarker(doc, nodes[i])) continue;
+    const start = i;
+    while (i + 1 < nodes.length && linkedMarker(doc, nodes[i + 1])) i++;
+    const group = nodes.slice(start, i + 1);
+    if (numericCitation(group)) group.forEach(n => omit.add(n));
+    else if (group.length > 1) for (const n of group) if (numericCitation([n])) omit.add(n);
+  }
+  return omit;
 }

@@ -2,7 +2,7 @@ import { continuesSentence, endsMidSentence } from '../segmenter/rejoin';
 import type { PdfLayout, PdfRange, PdfRun, PdfSource } from './pdf';
 import { expandPdfGlyphs } from './pdf-glyphs';
 import { documentSpellings, hyphenBreak } from './pdf-hyphens';
-import { isCitation, physicalParts, plain, type PhysicalPart } from './pdf-sdt-flow';
+import { citationNodes, physicalParts, plain, type PhysicalPart } from './pdf-sdt-flow';
 import { displayRect, mappedText, type Box, type PdfStructuredText, type SdtNode, type TextPiece } from './pdf-sdt-geometry';
 import { pageAlignment, spokenFragment } from './pdf-sdt-ranges';
 
@@ -109,9 +109,11 @@ function alignParts(source: PdfSource, structure: PdfStructuredText, parts: Phys
   for (const part of parts) {
     const groups: { page: number; pieces: TextPiece[] }[] = [];
     let pending = '';
-    for (const child of part.node.content ?? []) {
+    const children = part.node.content ?? [];
+    const citations = part.silent ? undefined : citationNodes(structure, children);
+    for (const child of children) {
       if (child.text === undefined) continue;
-      const omit = !part.silent && isCitation(structure, child);
+      const omit = citations?.has(child);
       for (const piece of mappedText(child, part.rects)) {
         const pages = [...new Set(piece.rects.map(r => r[0]))];
         if (!piece.text.trim() && pages.length !== 1) {
