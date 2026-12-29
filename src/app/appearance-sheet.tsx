@@ -47,7 +47,7 @@ function StepperRow<T extends number>({ label, name, value, step, onStep, suffix
   value: T;
   step(value: T, direction: 1 | -1): T | null;
   /** Several presses can share a render. Step inside the settings edit (#1076). */
-  onStep(direction: 1 | -1): void;
+  onStep(edit: (previous: T) => T): void;
   suffix?: string;
   repeat?: boolean;
   active?: boolean;
@@ -89,20 +89,15 @@ export function AppearanceControls({ appearance, onChange, onFonts, onHighlight,
       {largeText && <DrawerRowText style={styles.fontValue}>{chosen}</DrawerRowText>}
     </DrawerRow>
     <StepperRow label="Font Size" name="font size" value={appearance.size} step={stepFontSize}
-      onStep={(direction) => onChange((previous) => {
-        const size = stepFontSize(previous.size, direction);
-        return size === null ? previous : { ...previous, size };
-      })} />
+      onStep={(edit) => onChange((previous) => ({ ...previous, size: edit(previous.size) }))} />
     <DrawerMenuRow label="Line Spacing" choices={LINE_SPACING_CHOICES} chosen={appearance.lineSpacing}
       onChoose={(lineSpacing) => onChange((previous) => ({ ...previous, lineSpacing }))} />
     {/* Above Alignment, where the owner put it (#84). */}
     <StepperRow label="Margins" name="margins" value={appearance.margins} step={stepMargins}
       suffix={appearance.marginsUnit === 'points' ? ' pt' : '%'} repeat active={active && appearance.marginsUnit !== 'points'}
-      onStep={(direction) => onChange((previous) => {
-        // A recovered legacy value is in points. Step the displayed percentage instead (#427).
-        const margins = stepMargins(previous.marginsUnit === 'points' ? appearance.margins : previous.margins, direction);
-        return margins === null ? previous : { ...previous, margins, marginsUnit: 'percent' };
-      })} />
+      onStep={(edit) => onChange((previous) => ({
+        ...previous, margins: edit(previous.marginsUnit === 'points' ? appearance.margins : previous.margins), marginsUnit: 'percent',
+      }))} />
     <DrawerRow accessory={<Switch accessibilityLabel="Remove book indents" value={appearance.removeBookIndents}
       onValueChange={(removeBookIndents) => onChange((previous) => ({ ...previous, removeBookIndents }))} />}>
       <DrawerRowText>Remove book indents</DrawerRowText>

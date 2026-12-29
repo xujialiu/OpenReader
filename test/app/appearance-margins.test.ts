@@ -199,17 +199,24 @@ it('places the live Remove book indents switch directly after Margins', async ()
   } finally { await act(async () => tree.unmount()); }
 });
 
-it('applies a margins tap from the fallback Appearance to the recovered preferences (#427)', async () => {
-  const recovered: Appearance = { ...DEFAULT_APPEARANCE, font: 'georgia', margins: 24, marginsUnit: 'points' };
+it.each(['points', 'percent'] as const)('steps from the displayed Appearance when recovering %s (#427, #1076)', async marginsUnit => {
+  const recovered: Appearance = { ...DEFAULT_APPEARANCE, font: 'georgia', size: 32, margins: 24, marginsUnit };
   let applied = recovered;
   let tree!: ReactTestRenderer;
   await act(async () => {
     tree = create(createElement(AppearanceSheet, { visible: true, document: 'Book', onClose() {},
-      appearance: DEFAULT_APPEARANCE, onChange: (edit) => { applied = edit(recovered); } }));
+      appearance: DEFAULT_APPEARANCE, onChange: (edit) => { applied = edit(applied); } }));
   });
   try {
-    const plus = tree.root.findByProps({ accessibilityLabel: 'Increase margins' });
-    await act(async () => plus.props.onPress());
-    expect(applied).toEqual({ ...recovered, margins: 6, marginsUnit: 'percent' });
+    const press = (label: string) => tree.root.findByProps({ accessibilityLabel: label }).props.onPress();
+    await act(async () => {
+      press('Increase margins');
+      expect(applied).toEqual({ ...recovered, margins: 6, marginsUnit: 'percent' });
+      press('Increase margins');
+      press('Increase font size');
+      expect(applied).toEqual({ ...recovered, margins: 7, marginsUnit: 'percent', size: 26 });
+      press('Decrease font size');
+    });
+    expect(applied).toEqual({ ...recovered, margins: 7, marginsUnit: 'percent', size: 24 });
   } finally { await act(async () => tree.unmount()); }
 });
