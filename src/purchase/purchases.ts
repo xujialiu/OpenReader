@@ -119,6 +119,8 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
   }
   let record: PurchaseRecord = EMPTY_RECORD;
   let source: PurchaseSource | null = null;
+  // Transaction identities belong to the last verified backup. Live-only
+  // checks neither inherit these purchases nor erase the IDs needed for refunds.
   const livePurchases = new Map<string, StoreEntitlement>();
   // A listener can deliver a transaction after a snapshot has already seen
   // its refund (#949). Keep only identified conflicts, never in the backup.
@@ -177,20 +179,16 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
     return applyFacts(previous, facts);
   }
 
-  function keep(next: PurchaseRecord, nextSource: PurchaseSource | null, verified: readonly StoreEntitlement[] = []): void {
-    const changed = verificationFailure !== null || !sameRecord(next, record) || !sameSource(source, nextSource);
-    if (!sameSource(source, nextSource)) livePurchases.clear();
-    if (nextSource) for (const item of verified) livePurchases.set(item.productId, item);
+  function keepBackup(next: PurchaseRecord, nextSource: PurchaseSource, verified: readonly StoreEntitlement[] = []): void {
+    if (!sameSource(cached?.source ?? null, nextSource)) livePurchases.clear();
+    for (const item of verified) livePurchases.set(item.productId, item);
     if (!next.unlocked) livePurchases.delete(UNLOCK_PRODUCT);
     if (next.trialStartedAt === null) livePurchases.delete(TRIAL_PRODUCT);
     observedRefunds = observedRefunds.filter(refund => {
       const current = livePurchases.get(refund.productId);
       return !current?.transactionId || !revokedBy(current, [refund], nextSource);
     });
-    record = next;
-    source = nextSource;
-    verificationFailure = null;
-    if (nextSource && (savePending || pendingFacts.length || !cached || !sameSource(cached.source, nextSource) || !sameRecord(cached.record, next))) {
+    if (savePending || pendingFacts.length || !cached || !sameSource(cached.source, nextSource) || !sameRecord(cached.record, next)) {
       cached = purchaseCache(nextSource, next);
       try {
         deps.record.save(cached, pendingFacts);
@@ -203,6 +201,14 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
         log(`purchase backup could not be written: ${String(problem)}`);
       }
     }
+  }
+
+  function keep(next: PurchaseRecord, nextSource: PurchaseSource | null, verified: readonly StoreEntitlement[] = []): void {
+    const changed = verificationFailure !== null || !sameRecord(next, record) || !sameSource(source, nextSource);
+    record = next;
+    source = nextSource;
+    verificationFailure = null;
+    if (nextSource) keepBackup(next, nextSource, verified);
     // A source identifier is not a diagnostic; it never enters the Debug Log.
     if (changed) {
       log(`owned: unlocked ${next.unlocked}, trial began ${next.trialStartedAt === null ? 'never' : new Date(next.trialStartedAt).toISOString()}`);
@@ -227,22 +233,29 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
       const refunds = answer.revokedTransactions ?? [];
       checkoutRefunds?.push(...refunds);
       refunds.forEach(noteRefund);
+      // A live-only check leaves approvals awaiting their source (#546).
+      // Keep an exact refund in their place until that source is confirmed.
+      if (!nextSource) for (const refund of refunds) {
+        const pending = awaitingSource.findIndex(item => item.transactionId && revokedBy(item, [refund]));
+        if (pending >= 0) awaitingSource[pending] = refund;
+      }
       // A live-only reply cannot supply a fallback, but its identified
       // refund can still revoke an exact transaction we already hold (#965).
-      if (!nextSource && source) {
-        let remaining = record;
+      if (!nextSource && cached) {
+        let remaining = cached.record;
         for (const refund of refunds) {
           const current = livePurchases.get(refund.productId);
-          if (current?.transactionId && revokedBy(current, [refund], source)) {
+          if (current?.transactionId && revokedBy(current, [refund], cached.source)) {
             remaining = applyTransaction(remaining, refund);
             updatesDuringRead?.delete(refund.productId);
           }
         }
-        if (!sameRecord(remaining, record)) {
+        if (!sameRecord(remaining, cached.record)) {
           // The other live product may still allow a Download to continue.
           beginChecking();
           read = false;
-          keep(remaining, source);
+          if (source) keep(remaining, source);
+          else keepBackup(remaining, cached.source);
         }
       }
       // A newer Unlock decision already identified the source. Only the
@@ -509,8 +522,8 @@ export function createPurchases(deps: PurchaseDeps): Purchases {
         }
         const incoming = parseSource(transaction.source);
         const selected = sameSource(source, incoming);
-        if (selected && isEarlierPurchase(transaction, livePurchases.get(transaction.productId))) {
-          if (verificationFailure === 'unknown') void refresh();
+        if (sameSource(cached?.source ?? null, incoming) && isEarlierPurchase(transaction, livePurchases.get(transaction.productId))) {
+          if (!selected || verificationFailure === 'unknown') void refresh();
           return;
         }
         if (!transaction.revoked && transaction.transactionId && revokedBy(transaction, observedRefunds)) {

@@ -297,6 +297,33 @@ it.each([
   expect(phone.files.has(RECORD)).toBe(false);
 });
 
+it.each(['direct', 'after live-only check', 'other transaction'])(
+  'keeps a verified Unlock refund through an unidentified Trial and restart, %s (#965)', async scenario => {
+    const unlock = { productId: UNLOCK, transactionId: '42', purchaseDate: START };
+    phone.owned = [unlock];
+    const app = await launch('production');
+    expect(app.canStartSpeech()).toBe(true);
+    const trial = { productId: TRIAL, purchaseDate: START - 40 * 86400000, source: null };
+    if (scenario !== 'direct') {
+      phone.owned = [unlock, trial];
+      await app.restore();
+      expect(app.canStartSpeech()).toBe(true);
+    }
+    phone.owned = [trial];
+    phone.revoked = [UNLOCK];
+    phone.revokedTransactions = [{
+      ...unlock, revoked: true, source: { environment: 'production', appTransactionId: 'internal' },
+      transactionId: scenario === 'other transaction' ? '41' : '42',
+    }];
+    await app.restore();
+    expect(app.access()?.kind).toBe('ended');
+    phone.owned = [];
+    phone.revoked = [];
+    phone.revokedTransactions = [];
+    expect((await launch('production')).access()?.kind).toBe(scenario === 'other transaction' ? 'unlocked' : 'not-started');
+  },
+);
+
 it('keeps verified production ownership through an empty read from the same source', async () => {
   phone.owned = [{ productId: UNLOCK, purchaseDate: START }];
   await launch('production');

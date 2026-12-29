@@ -636,6 +636,55 @@ it.each(['repurchase', 'other source'])('a live-only refund leaves a different a
   expect(saved()?.record.unlocked).toBe(true);
 });
 
+it.each(['matching', 'cached', 'repurchase', 'other source', 'reinstated'])(
+  'reconciles a live-only refund before confirming a pending Unlock source (%s, #965)', async scenario => {
+    const grant = { productId: UNLOCK_PRODUCT, transactionId: 'current', source: SOURCE, purchaseDate: NOW, revoked: false };
+    const refund = { ...grant, revoked: true, transactionId: scenario === 'repurchase' ? 'previous' : grant.transactionId,
+      source: scenario === 'other source' ? FAKE_SOURCE : SOURCE };
+    let answer: StoreSnapshot = {
+      source: null, owned: [{ productId: TRIAL_PRODUCT, source: null, purchaseDate: NOW - TRIAL_MS }],
+      revoked: [UNLOCK_PRODUCT], revokedTransactions: [refund],
+    };
+    const cache = scenario === 'cached' ? purchaseCache(SOURCE, { ...EMPTY_RECORD, unlocked: true }) : undefined;
+    const { controller, event, saved } = setup({ cache, snapshot: async () => answer });
+    event(grant);
+    await controller.ready();
+    expect(controller.access().kind).toBe('ended');
+    expect(saved()).toBe(cache ?? null);
+
+    answer = scenario === 'reinstated' ? { ...EMPTY, owned: [grant] } : EMPTY;
+    await controller.refresh();
+    const unlocked = scenario !== 'matching' && scenario !== 'cached';
+    expect(controller.canStartSpeech()).toBe(unlocked);
+    expect(saved()?.record).toEqual({ ...EMPTY_RECORD, unlocked });
+    answer = EMPTY;
+    await controller.refresh();
+    expect(controller.canStartSpeech()).toBe(unlocked);
+  },
+);
+
+it('keeps a verified repurchase when an older approval awaits source confirmation during a live-only refund (#965, #977)', async () => {
+  const current = { productId: UNLOCK_PRODUCT, transactionId: 'current', source: SOURCE, purchaseDate: NOW, revoked: false };
+  const earlier = { ...current, transactionId: 'earlier', purchaseDate: NOW - 1000 };
+  const trial = { productId: TRIAL_PRODUCT, source: null, purchaseDate: NOW - TRIAL_MS };
+  let answer: StoreSnapshot = { ...EMPTY, owned: [current] };
+  const { controller, event, saved } = setup({ snapshot: async () => answer });
+  await controller.ready();
+  answer = { source: null, owned: [trial], revoked: [] };
+  await controller.refresh();
+  expect(controller.canStartSpeech()).toBe(false);
+  answer = { ...answer, revoked: [UNLOCK_PRODUCT], revokedTransactions: [{ ...earlier, revoked: true }] };
+  event(earlier);
+  await controller.ready();
+  expect(controller.canStartSpeech()).toBe(false);
+  answer = EMPTY;
+  await controller.refresh();
+  expect(controller.canStartSpeech()).toBe(true);
+  expect(saved()?.record).toEqual({ ...EMPTY_RECORD, unlocked: true });
+  event({ ...current, revoked: true });
+  expect(controller.canStartSpeech()).toBe(false);
+});
+
 it.each([UNLOCK_PRODUCT, TRIAL_PRODUCT])('a late %s approval cannot undo its completed refund check (#949)', async productId => {
   const transaction = { productId, purchaseDate: NOW, transactionId: 'original', source: SOURCE, revoked: false };
   let answer: StoreSnapshot = { ...EMPTY, revoked: [productId], revokedTransactions: [{ ...transaction, revoked: true }] };
