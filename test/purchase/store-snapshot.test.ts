@@ -84,3 +84,32 @@ await check([sandbox])
     'rejected', 'rejected', '1 true',
   ]);
 }, 30_000);
+
+it.runIf(process.platform === 'darwin')('keeps an unscoped refund with the exact live transaction (#961)', () => {
+  const output = snapshot(`
+func check(_ products: [Tx], refund: Tx) async throws {
+  Tx.live = products
+  var revoked = refund
+  revoked.revocationDate = Date()
+  Tx.refunds = [revoked]
+  let reply = try await OpenReaderStoreModule.snapshot(["trial", "unlock"])
+  let refunds = reply["revokedTransactions"] as! [[String: Any]]
+  print((reply["revoked"] as! [String]).count, refunds.first?["transactionId"] as? String ?? "-",
+        refunds.first?["source"] is NSNull)
+}
+for account in ["reader", ""] {
+  AppTransaction.app = .verified(.init(environment: .production, appTransactionID: account))
+  try await check([unlock], refund: unlock)
+  try await check([trial, unlock], refund: unlock)
+  try await check([unlock], refund: sandbox)
+}
+AppTransaction.app = .verified(.init(environment: .production, appTransactionID: "reader"))
+try await check([unlock], refund: Tx(id: 3, productID: "unlock", environment: .production, appTransactionID: ""))
+try await check([], refund: unlock)
+`);
+  expect(output).toEqual([
+    '1 1 true', '1 1 true', '0 - false',
+    '1 1 true', '1 1 true', '0 - false',
+    '0 - false', '0 - false',
+  ]);
+}, 30_000);

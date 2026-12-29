@@ -59,13 +59,17 @@ public final class OpenReaderStoreModule: Module {
       var owned: [[String: Any]] = []
       var sources: [[String: String]] = []
       var environments = Set<String>()
+      var unscoped: [UInt64: String] = [:]
       for await result in StoreKit.Transaction.currentEntitlements {
         guard case .verified(let transaction) = result,
               ids.contains(transaction.productID), transaction.revocationDate == nil else { continue }
         owned.append(OpenReaderStoreModule.describe(transaction))
         environments.insert(transaction.environment.rawValue)
-        if let source = OpenReaderStoreModule.source(transaction.environment, transaction.appTransactionID),
-           !sources.contains(source) { sources.append(source) }
+        if let source = OpenReaderStoreModule.source(transaction.environment, transaction.appTransactionID) {
+          if !sources.contains(source) { sources.append(source) }
+        } else {
+          unscoped[transaction.id] = transaction.productID
+        }
       }
       var refunds: [StoreKit.Transaction] = []
       for id in ids {
@@ -85,8 +89,12 @@ public final class OpenReaderStoreModule: Module {
       // A live entitlement is authoritative. With none, the verified app transaction
       // can still identify an empty read's source (including when an IAP is omitted).
       let source = sources.first ?? appSources.last
-      let revoked = refunds.filter {
-        OpenReaderStoreModule.source($0.environment, $0.appTransactionID) == source
+      let revoked = refunds.filter { refund in
+        guard environments.isEmpty || environments.contains(refund.environment.rawValue) else { return false }
+        let origin = OpenReaderStoreModule.source(refund.environment, refund.appTransactionID)
+        // A different product or the app may supply the snapshot source.
+        // An unscoped entitlement still has its own transaction ID (#961).
+        return origin == source || (origin == nil && unscoped[refund.id] == refund.productID)
       }
       return [
         "source": source as Any? ?? NSNull(), "owned": owned,
