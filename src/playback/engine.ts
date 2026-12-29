@@ -937,18 +937,24 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
         return built.prepare(clip);
       }).then((audio) => {
         if (pending !== target || disposed || !audio) return;
+        // Release the slot before looking for work. If the old queue has
+        // drained, no other event may arrive to prepare the next sentence.
+        target.fetching.delete(at);
         target.ready.set(at, audio);
         for (const key of target.ready.keys()) if (key < cursor) target.ready.delete(key);
         prepareSwitch();
       }).catch((error: unknown) => {
         if (pending !== target || disposed) return;
         if (error instanceof SupersededClip) {
+          target.fetching.delete(at);
           target.uncleared.delete(at);
+          // Catch up after Consent without retrying the withdrawn sentence.
+          if (!canReplace(target, at)) prepareSwitch();
           return;
         }
         abandonSwitch();
         target.failed(error);
-      }).finally(() => target.fetching.delete(at));
+      });
     }
   }
 

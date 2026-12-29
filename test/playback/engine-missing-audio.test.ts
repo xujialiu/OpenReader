@@ -430,6 +430,41 @@ describe('a Voice change requests only reachable speech (#953)', () => {
   });
 });
 
+it.each(['Consent', 'reply'])('refills a Voice change after the Reading outruns a pending %s (#959)', async wait => {
+  const lines = [...THREE, 'Fourth sentence.'];
+  const r = reading(lines, { slow: [3] });
+  const allow = Promise.withResolvers<void>();
+  const next = scripted(lines, 'fish', {}, wait === 'reply' ? [1, 2] : []);
+  if (wait === 'Consent') next.provider.ensureConsent = () => allow.promise;
+  const selected = vi.fn(), failed = vi.fn();
+  try {
+    await r.run(0.1);
+    r.engine.switchVoice(next.provider, 'nova', selected, failed);
+    await r.run(2);
+    expect(r.cues).toEqual([0, 1, 2]);
+    expect(r.engine.snapshot()).toMatchObject({ playing: true, queued: 0 });
+    expect(next.asked).toEqual(wait === 'Consent' ? [] : [1, 2]);
+
+    // No more old buffers can end. One freed request slot must suffice.
+    allow.resolve();
+    next.release(1);
+    await settle();
+    expect(next.asked).toEqual(wait === 'Consent' ? [3] : [1, 2, 3]);
+    expect(r.engine.snapshot().queued).toBe(1);
+    await r.run(1);
+    expect(selected).toHaveBeenCalledOnce();
+    expect(failed).not.toHaveBeenCalled();
+    expect(r.cues).toEqual([0, 1, 2, 3]);
+    expect(r.notes).toEqual(['out of text']);
+  } finally {
+    allow.resolve();
+    next.release(1);
+    next.release(2);
+    r.old.release(3);
+    await settle();
+  }
+});
+
 /**
  * The Reading plays sentence 0 in the old Voice, with 1 and 2 still out at the
  * Provider, so the queue runs empty. Another Voice is chosen and its first Clip,
