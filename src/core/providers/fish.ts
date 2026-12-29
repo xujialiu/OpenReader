@@ -343,18 +343,25 @@ export type FishEvent = { audio_base64?: unknown; content?: unknown; chunk_seq?:
  */
 export function parseEventStream(body: string): FishEvent[] {
   const events: FishEvent[] = [];
-  for (const line of body.split(/\r?\n/)) {
+  for (const line of body.split(/[\r\n]/)) {
     if (/^event:\s*error\s*$/.test(line)) throw new SynthesisError('decode-failed', 'Fish Audio reported a stream error.');
     if (!line.startsWith('data:')) continue;
     const data = line.slice(5).trim();
+    let parsed: unknown;
     try {
-      const parsed: unknown = JSON.parse(data);
-      if (parsed && typeof parsed === 'object') events.push(parsed as FishEvent);
+      parsed = JSON.parse(data);
     } catch {
       if (data.startsWith('{') && data.includes('"audio_base64"')) {
         throw new SynthesisError('decode-failed', 'Fish Audio returned an incomplete audio event.');
       }
+      continue;
     }
+    if (!parsed || typeof parsed !== 'object') continue;
+    const event = parsed as FishEvent;
+    if (event.audio_base64 != null && typeof event.audio_base64 !== 'string') {
+      throw new SynthesisError('decode-failed', 'Fish Audio returned an incomplete audio event.');
+    }
+    events.push(event);
   }
   return events;
 }
@@ -371,7 +378,7 @@ async function readEvents(response: Response, what: string, signal?: AbortSignal
     signal?.addEventListener('abort', cancel);
     const events: FishEvent[] = [];
     const decoder = new TextDecoder();
-    // Split at LF before decoding. A network read may end halfway through
+    // Split at CR or LF before decoding. A network read may end halfway through
     // a UTF-8 character, or partway through a large base64 field.
     const pending: Uint8Array<ArrayBuffer>[] = [];
     try {
@@ -379,7 +386,7 @@ async function readEvents(response: Response, what: string, signal?: AbortSignal
         const { value, done } = await reader.read();
         throwIfAborted(signal, what);
         if (done) return events.concat(parseEventStream(decoder.decode(concatBytes(pending))));
-        const end = value.lastIndexOf(10) + 1;
+        const end = Math.max(value.lastIndexOf(10), value.lastIndexOf(13)) + 1;
         if (!end) {
           if (value.length) pending.push(value);
           continue;

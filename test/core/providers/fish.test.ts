@@ -940,11 +940,12 @@ describe('synthesize', () => {
     expect(await speaker(tagged).synthesize('Hi', NARRATOR)).toMatchObject({ audio: 'encoded', mediaType: 'audio/mpeg' });
   });
 
-  it.each([
-    ['Reading', 'a server error'], ['Download', 'a server error'],
-    ['Reading', 'a truncated field'], ['Download', 'a truncated field'],
-  ])('rejects partial audio during %s after %s (#934)', async (mode, failure) => {
-    const tail = failure === 'a server error' ? 'event: error\r\ndata: upstream failure\r\n\r\n' : 'data: {"audio_base64":"AQ';
+  it.each(['Reading', 'Download'].flatMap(mode => [
+    [mode, 'a server error', 'event: error\r\ndata: upstream failure\r\n\r\n'],
+    [mode, 'a truncated field', 'data: {"audio_base64":"AQ'],
+    [mode, 'a non-string audio field', 'data: {"audio_base64":[1,2]}\n\n'],
+    [mode, 'a CR-delimited error', 'event:error\rdata: upstream failure\r\r'],
+  ]))('rejects partial audio during %s after %s (#934)', async (mode, _failure, tail) => {
     const first = `event: message\r\ndata: ${event(MP3_A, null)}\r\n\r\n`;
     const failed = new ReadableStream<Uint8Array>({
       start(controller) {
@@ -964,10 +965,18 @@ describe('synthesize', () => {
     await expect(p.synthesize('Read', options)).resolves.toMatchObject({ bytes: new Uint8Array([...MP3_A, ...MP3_B]) });
   });
 
-  it('releases a still-open Download stream when Fish Audio reports an error (#934)', async () => {
+  it.each(['Reading', 'Download'])('reads CR-delimited audio and metadata in a %s (#934)', async mode => {
+    const text = ['data: ' + event(MP3_A, null), 'data: {"audio_base64":null}', 'data: ' + event(MP3_B, null)].join('\r\r') + '\r\r';
+    const progress = mode === 'Download' ? vi.fn() : undefined;
+    await expect(speaker(async () => new Response(text)).synthesize('Read', { ...NARRATOR, onAudioProgress: progress }))
+      .resolves.toMatchObject({ bytes: new Uint8Array([...MP3_A, ...MP3_B]) });
+    if (progress) expect(progress).toHaveBeenCalledOnce();
+  });
+
+  it.each(['\n', '\r'])('releases a still-open Download stream on a Fish Audio error ending in %j (#934)', async ending => {
     const cancel = vi.fn();
     const body = new ReadableStream<Uint8Array>({
-      start(controller) { controller.enqueue(new TextEncoder().encode('event:error\n')); },
+      start(controller) { controller.enqueue(new TextEncoder().encode('event:error' + ending)); },
       cancel,
     });
     const fetch = vi.fn(async () => new Response(body, { headers: { 'Content-Type': 'text/event-stream' } }));
