@@ -613,6 +613,32 @@ describe('createSpeechifyProvider', () => {
       expect(fetchImpl.mock.calls.map((_, at) => call(fetchImpl, at).body.input)).toEqual(['D1', 'R1', 'R2', 'D2', 'D3']);
     });
 
+    it.each(['headers', '503', '429'])('releases the active slot when cancelled during the %s wait (#914)', async phase => {
+      const queue = new RequestQueue();
+      const headers = deferred<Response>();
+      const delay = deferred<void>();
+      const wait = vi.fn(() => delay.promise);
+      const fetch = vi.fn().mockReturnValueOnce(headers.promise).mockResolvedValueOnce(reply([]));
+      const abort = new AbortController();
+      const listing = provider(fetch, {}, { queue, wait }).listVoices({ signal: abort.signal }).catch(error => error);
+      const reading = provider(fetch, {}, { queue }).synthesize('Read', GEORGE);
+      if (phase !== 'headers') headers.resolve(new Response(null, { status: Number(phase) }));
+      await new Promise(resolve => setImmediate(resolve));
+      expect(wait).toHaveBeenCalledTimes(phase === 'headers' ? 0 : 1);
+      expect(fetch).toHaveBeenCalledOnce();
+
+      abort.abort();
+      await new Promise(resolve => setImmediate(resolve));
+      const started = fetch.mock.calls.length;
+      if (phase === 'headers') headers.resolve(page([], 'next'));
+      delay.resolve();
+      await reading;
+      expect(await listing).toMatchObject({ retriable: false, message: /aborted/ });
+      expect(started).toBe(2);
+      expect(call(fetch, 1).body.input).toBe('Read');
+      expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
     it('a cancelled Voice listing immediately releases a waiting Download slot (#798)', async () => {
       const queue = new RequestQueue();
       const first = deferred<Response>();
