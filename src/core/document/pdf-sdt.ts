@@ -1,5 +1,5 @@
 import { continuesSentence, endsMidSentence } from '../segmenter/rejoin';
-import type { PdfLayout, PdfRange, PdfRun, PdfSource } from './pdf';
+import type { PdfLayout, PdfRange, PdfRun, PdfSource, PdfSpelling } from './pdf';
 import { expandPdfGlyphs } from './pdf-glyphs';
 import { documentSpellings, hyphenBreak } from './pdf-hyphens';
 import { numberedHeadingKey } from './pdf-layout-order';
@@ -17,6 +17,7 @@ interface Fragment {
   boxes: Box[];
   location?: { block: number; offset: number };
   afterFigureText?: number;
+  citations?: { at: number; text: string; gap: boolean }[];
 }
 
 function catalogPage(doc: PdfStructuredText, ref: number[]) {
@@ -114,7 +115,10 @@ function alignParts(source: PdfSource, structure: PdfStructuredText, parts: Phys
     const citations = part.silent ? undefined : citationNodes(structure, children);
     for (const child of children) {
       if (child.text === undefined) continue;
-      const omit = citations?.has(child);
+      // Before #912 only a single linked leaf with brackets or
+      // superscript digits was silent. Preserve exactly that earlier text.
+      const omit = citations?.has(child) && ((child.style?.sup || /^\s*\[/.test(child.text)) &&
+        /^\s*\[?\s*\d+(?:\s*[,–—-]\s*\d+)*\s*\]?\s*$/u.test(child.text) ? 'previously silent' : 'citation');
       for (const piece of mappedText(child, part.rects)) {
         const pages = [...new Set(piece.rects.map(r => r[0]))];
         if (!piece.text.trim() && pages.length !== 1) {
@@ -128,17 +132,17 @@ function alignParts(source: PdfSource, structure: PdfStructuredText, parts: Phys
         if (group?.page !== page) groups.push(group = { page, pieces: [] });
         if (pending) group.pieces.push({ text: pending, rects: [] });
         pending = '';
-        group.pieces.push(omit ? { ...piece, omit: true } : piece);
+        group.pieces.push(omit ? { ...piece, omit } : piece);
       }
     }
     const physical: Fragment[] = [];
     for (const { page, pieces } of groups) {
       const alignment = alignments[page];
-      const { text, runs } = spokenFragment(pieces, alignment);
-      if (!text.trim()) continue;
+      const spoken = spokenFragment(pieces, alignment);
+      if (!spoken.text.trim()) continue;
       const transform = alignment.transform;
       const boxes = transform ? part.rects.filter(r => r[0] === page).map(r => displayRect(r, transform)) : [];
-      const f = { page, text, runs, part, boxes };
+      const f = { page, ...spoken, part, boxes };
       physical.push(f);
       byPage[page].push(f);
     }
@@ -151,6 +155,9 @@ function alignParts(source: PdfSource, structure: PdfStructuredText, parts: Phys
       if (f.part.silent) continue;
       const expanded = expandPdfGlyphs(source.pages, f.text, f.runs);
       if (expanded) {
+        for (const citation of f.citations ?? []) {
+          for (const at of expanded.extra) if (at <= citation.at) citation.at++;
+        }
         f.text = expanded.text;
         f.runs = expanded.runs;
       }
@@ -169,6 +176,7 @@ function listWordBreak(left: string, right: string) {
 
 function appendBlocks(layout: PdfLayout, chains: PhysicalPart[][], { fragments }: FragmentIndex) {
   let spellings: Set<string> | undefined;
+  const citations = new Map<number, NonNullable<Fragment['citations']>>();
   for (const [item, chain] of chains.entries()) {
     let previous: Fragment | undefined;
     for (const part of chain) for (const f of fragments.get(part)!) {
@@ -222,6 +230,11 @@ function appendBlocks(layout: PdfLayout, chains: PhysicalPart[][], { fragments }
         layout.pageSpans!.push([]);
         layout.runs.push([]);
       }
+      if (f.citations?.length) {
+        const markers = citations.get(block) ?? [];
+        for (const marker of f.citations) markers.push({ ...marker, at: marker.at + offset });
+        citations.set(block, markers);
+      }
       f.location = { block, offset };
       const pages = layout.pages[block];
       if (!pages.includes(f.page)) pages.push(f.page);
@@ -231,6 +244,7 @@ function appendBlocks(layout: PdfLayout, chains: PhysicalPart[][], { fragments }
       previous = f;
     }
   }
+  return citations;
 }
 
 function anchorLayout(layout: PdfLayout, structure: PdfStructuredText, parts: PhysicalPart[], { fragments, byPage }: FragmentIndex) {
@@ -369,8 +383,35 @@ export function buildSdtPdfLayout(source: PdfSource, structure: PdfStructuredTex
   };
   const { parts, chains } = physicalParts(structure);
   const index = alignParts(source, structure, parts);
-  appendBlocks(layout, chains, index);
+  const citations = appendBlocks(layout, chains, index);
   anchorLayout(layout, structure, parts, index);
   originalSpellings(layout, index.alreadyExpanded);
+  for (const [i, markers] of citations) {
+    const block = layout.blocks[i];
+    if (block.pdfOriginalText) {
+      block.pdfLegacy = withCitations(block.pdfOriginalText, markers, block.pdfExtraOffsets);
+    }
+    Object.assign(block, withCitations(block.text, markers));
+  }
   return layout;
+}
+
+// Reconstruct the projection before #912 without adding the markers to
+// speech or changing a single PDFKit range.
+function withCitations(text: string, markers: NonNullable<Fragment['citations']>, extra?: number[]): PdfSpelling {
+  const omitted: number[] = [], added = extra?.slice() ?? [];
+  let from = 0, earlier = '', expanded = 0;
+  for (const marker of markers) {
+    while (extra && extra[expanded] < marker.at) expanded++;
+    const at = marker.at - expanded;
+    earlier += text.slice(from, at);
+    for (let j = 0; j < marker.text.length; j++) omitted.push(earlier.length + j);
+    earlier += marker.text;
+    // A space introduced at the omission (#726) belongs to the current
+    // spelling only, including when the marker was already silent.
+    if (marker.gap) added.push(marker.at);
+    from = at + Number(marker.gap);
+  }
+  return { pdfOriginalText: earlier + text.slice(from), pdfOmittedOffsets: omitted,
+    pdfExtraOffsets: added.length ? added.sort((a, b) => a - b) : undefined };
 }

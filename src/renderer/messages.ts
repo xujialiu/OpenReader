@@ -30,6 +30,7 @@
 
 import type { Block, BlockRole } from '../core/segmenter';
 
+import type { PdfSpelling } from '../core/document/pdf';
 import type { HighlightGroup, HighlightPaintMark, Passage, SelectionLocation } from '../core/document/saved-highlight';
 
 /** The `type` of the Blocks message. Must not collide with `@epubjs-react-native/core`'s own `internalEvents`, or `View.js` swallows it instead of forwarding it to `onWebViewMessage`. */
@@ -78,10 +79,8 @@ export const PROBE_MESSAGE = 'openreader:probe';
  * (#192); no sentence or word starts or ends on it. Converted Markdown
  * omits silent content and maps a speech alternative to its entire formula.
  */
-export interface ReportedBlock extends Block {
-  /** Earlier PDFKit spelling and the extra letter positions in the new spelling. */
-  pdfOriginalText?: string;
-  pdfExtraOffsets?: number[];
+export interface ReportedBlock extends Block, PdfSpelling {
+  pdfLegacy?: PdfSpelling;
   /** Inline image descriptions at UTF-16 offsets in spoken text, for matching desktop quotations. */
   images?: readonly { at: number; text: string }[];
   /**
@@ -846,11 +845,14 @@ function validLineBreaks(value: unknown, length: number): boolean {
     isIndex(at) && at <= length && (i === 0 || value[i - 1] <= at));
 }
 
-function validPdfSpelling(text: string, original: unknown, extra: unknown): boolean {
-  if (original === undefined) return extra === undefined;
+function validPdfSpelling(text: string, original: unknown, extra: unknown, omitted: unknown): boolean {
+  if (original === undefined) return extra === undefined && omitted === undefined;
   if (typeof original !== 'string') return false;
-  if (extra === undefined) return original.length === text.length;
-  return Array.isArray(extra) && extra.length + original.length === text.length &&
+  if (omitted !== undefined && (!Array.isArray(omitted) || !omitted.every((at, i) =>
+    isIndex(at) && at < original.length && (!i || omitted[i - 1] < at)))) return false;
+  const shared = original.length - (omitted?.length ?? 0);
+  if (extra === undefined) return shared === text.length;
+  return Array.isArray(extra) && extra.length + shared === text.length &&
     extra.every((at, i) => isIndex(at) && at > 0 && at < text.length && (!i || extra[i - 1] < at));
 }
 
@@ -860,7 +862,9 @@ function isReportedBlock(value: unknown): value is ReportedBlock {
     typeof value.id === 'string' &&
     typeof value.text === 'string' &&
     (value.role === 'paragraph' || value.role === 'heading' || value.role === 'other') &&
-    validPdfSpelling(value.text, value.pdfOriginalText, value.pdfExtraOffsets) &&
+    validPdfSpelling(value.text, value.pdfOriginalText, value.pdfExtraOffsets, value.pdfOmittedOffsets) &&
+    (value.pdfLegacy === undefined || (isObject(value.pdfLegacy) &&
+      validPdfSpelling(value.text, value.pdfLegacy.pdfOriginalText, value.pdfLegacy.pdfExtraOffsets, value.pdfLegacy.pdfOmittedOffsets))) &&
     (value.item === undefined || isIndex(value.item)) &&
     (value.dropCapEnd === undefined || (isIndex(value.dropCapEnd) && value.dropCapEnd > 0 && value.dropCapEnd <= value.text.length)) &&
     (value.headingNumberEnd === undefined || (isIndex(value.headingNumberEnd) &&

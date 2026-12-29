@@ -97,6 +97,34 @@ it.each([false, true])('restores the joined sentence, selection and Download wit
   expect(segment).toHaveBeenCalledWith(restored.blocks, 'de');
 });
 
+it.each([false, true])('restores a citation across cached Blocks with an earlier ligature = %s (#1028)', async glyph => {
+  const data = JSON.parse(source);
+  const firstLine = glyph ? 'The o\ue010ce leads' : 'The path leads';
+  const secondLine = 'to the field(1). We left.';
+  data.pages[0].text = firstLine;
+  data.pages[0].lines[0].end = firstLine.length;
+  if (!glyph) delete data.pages[0].expansions;
+  data.pages[1].text = secondLine;
+  data.pages[1].lines[0].end = secondLine.length;
+  const structure = JSON.parse(sdtFixture(data, [[0, 1]]));
+  structure.content.push({ type: 'note' });
+  structure.content[1].content = [{ text: 'to the field' }, { text: '(1)', refs: [[2]] }, { text: '. We left.' }];
+  native.readSdt.mockResolvedValue(JSON.stringify(structure));
+  const json = JSON.stringify(data);
+  native.readForLayout.mockResolvedValue([json, 'stamp']);
+  const first = await (await import('../../src/app/pdf')).loadPdf(id);
+  const earlier = firstLine.replace('\ue010', 'ffi') + ' ' + secondLine;
+  const saved = readingPlaceAt(createLocator('pdf', first.blocks[0].cfi), earlier, 0, earlier.indexOf(' We left.'));
+  expect(first.blocks).toHaveLength(2);
+  const snapshot = native.storePreparedPart.mock.calls[0][4];
+  native.readForLayout.mockResolvedValue([json, 'stamp', snapshot]);
+  vi.resetModules();
+  const restored = await (await import('../../src/app/pdf')).loadPdf(id);
+  expect(native.readSdt).toHaveBeenCalledOnce();
+  expect(pdfReadingPercentage(restored, saved)).toBe(0);
+  expect(pdfReadingPlace(segmentNarration(restored.blocks, 'en')[0], restored.blocks, 'original')).toEqual(saved);
+});
+
 it('Rechecks revision 26 bookmark coverage and reuses the saved Clips after the split (#680)', async () => {
   const lines = ['Overview', 'First example.', 'Overview', 'Second example.'];
   const text = lines.join('\n');

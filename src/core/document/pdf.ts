@@ -2,14 +2,21 @@ import type { Block, BlockRole } from '../segmenter';
 
 /** Raise when PDF reading order, selection, exclusions or coverage change. Shared
  * sentence rules have their own SEGMENTATION revision. */
-export const PDF_REVISION = 27;
+export const PDF_REVISION = 28;
+
+export interface PdfSpelling {
+  /** Earlier PDFKit or SDT spelling, used only when checking a saved position. */
+  pdfOriginalText?: string;
+  /** Offsets of extra letters and word gaps in the current Block. */
+  pdfExtraOffsets?: number[];
+  /** UTF-16 offsets of citation characters in the earlier SDT spelling only. */
+  pdfOmittedOffsets?: number[];
+}
 
 /** A continuous sequence with one stable original-page Locator per Block. */
-interface PdfBlock extends Block {
-  /** Earlier PDFKit spelling, used only when checking a saved position. */
-  pdfOriginalText?: string;
-  /** Offsets of extra letters in the expanded Block. */
-  pdfExtraOffsets?: number[];
+interface PdfBlock extends Block, PdfSpelling {
+  /** A citation can also predate the repair of a glyph in this Block. */
+  pdfLegacy?: PdfSpelling;
   id: string;
   role: BlockRole;
   section: string;

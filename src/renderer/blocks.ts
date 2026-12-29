@@ -25,6 +25,7 @@
  * same array. Ids, not indices, cross the bridge.
  */
 
+import type { PdfSpelling } from '../core/document/pdf';
 import type { BlocksMessage, ReportedBlock } from './messages';
 
 /** Every Block reported so far, and the sections they came from. Treat it as a value: `withSection` returns a new one. */
@@ -69,9 +70,8 @@ function sameBlocks(a: readonly ReportedBlock[], b: readonly ReportedBlock[]): b
   return a.every((block, at) => {
     const other = b[at];
     const breaks = block.lineBreaks ?? [];
-    return block.id === other.id && block.text === other.text && block.pdfOriginalText === other.pdfOriginalText &&
-      block.pdfExtraOffsets?.length === other.pdfExtraOffsets?.length &&
-      (block.pdfExtraOffsets ?? []).every((at, i) => at === other.pdfExtraOffsets?.[i]) &&
+    return block.id === other.id && block.text === other.text &&
+      sameSpelling(block, other) && sameSpelling(block.pdfLegacy, other.pdfLegacy) &&
       block.cfi === other.cfi &&
       block.role === other.role && block.section === other.section && block.item === other.item &&
       block.dropCapEnd === other.dropCapEnd && block.headingNumberEnd === other.headingNumberEnd &&
@@ -79,6 +79,14 @@ function sameBlocks(a: readonly ReportedBlock[], b: readonly ReportedBlock[]): b
       breaks.length === (other.lineBreaks?.length ?? 0) &&
       breaks.every((offset, i) => offset === other.lineBreaks?.[i]);
   });
+}
+
+function sameSpelling(a?: PdfSpelling, b?: PdfSpelling) {
+  return a === b || (!!a && !!b && a.pdfOriginalText === b.pdfOriginalText &&
+    a.pdfExtraOffsets?.length === b.pdfExtraOffsets?.length &&
+    (a.pdfExtraOffsets ?? []).every((at, i) => at === b.pdfExtraOffsets?.[i]) &&
+    a.pdfOmittedOffsets?.length === b.pdfOmittedOffsets?.length &&
+    (a.pdfOmittedOffsets ?? []).every((at, i) => at === b.pdfOmittedOffsets?.[i]));
 }
 
 function sameImages(a: ReportedBlock['images'], b: ReportedBlock['images']): boolean {

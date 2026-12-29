@@ -228,14 +228,26 @@ export function spokenFragment(pieces: TextPiece[], alignment: SdtAlignment) {
   if (!pieces.some(p => p.omit)) return { text: pieces.map(p => p.text).join(''), runs: aligned };
   let text = '', at = 0, index = 0;
   let omitted = false;
+  const citations: { at: number; text: string; gap: boolean }[] = [];
   const runs: PdfRun[] = [];
   for (const piece of pieces) {
     const end = at + piece.text.length;
-    if (piece.omit) omitted = true;
-    else if (piece.text) {
+    if (piece.omit) {
+      if (piece.omit === 'citation') {
+        const last = citations.at(-1);
+        if (last?.at === text.length) last.text += piece.text;
+        else citations.push({ at: text.length, text: piece.text, gap: false });
+      }
+      omitted = true;
+    } else if (piece.text) {
       // A raised marker can be the only gap between two printed words.
       // Keep the separator outside all source runs, including the next word.
-      if (omitted && /[\p{Ll}\p{Lu}]\p{M}*$/u.test(text) && /^[\p{Ll}\p{Lu}]/u.test(piece.text)) text += ' ';
+      if (omitted && /[\p{Ll}\p{Lu}]\p{M}*$/u.test(text) && /^[\p{Ll}\p{Lu}]/u.test(piece.text)) {
+        const last = citations.at(-1);
+        if (last?.at === text.length) last.gap = true;
+        else citations.push({ at: text.length, text: '', gap: true });
+        text += ' ';
+      }
       omitted = false;
       while (index < aligned.length) {
         const run = aligned[index];
@@ -254,5 +266,5 @@ export function spokenFragment(pieces: TextPiece[], alignment: SdtAlignment) {
     }
     at = end;
   }
-  return { text, runs };
+  return { text, runs, citations };
 }
