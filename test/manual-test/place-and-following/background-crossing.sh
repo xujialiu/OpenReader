@@ -23,41 +23,51 @@ DATA=$(xcrun simctl get_app_container "$UDID" top.xujialiu.openreader data)
 DLOG="$DATA/Library/Application Support/debug-log"
 OUT=$(mktemp -d /tmp/openreader-background-crossing-XXXX)
 WAIT=${WAIT:-15}
-hx() { node "$KIT/hx.cjs" "$UDID" "$1" >/dev/null; sleep "${2:-1}"; }
+hx() { node "$KIT/hx.cjs" "$UDID" "$1" >/dev/null || return 1; sleep "${2:-1}"; }
 # The Reader's status line as the Debug Log last has it (appended within 2 s).
 last() { sleep 2.5; cat "$DLOG"/debug-log-*.txt | grep '\[hx\] playing=' | tail -1 | cut -c1-170; }
 front() { xcrun simctl launch "$UDID" top.xujialiu.openreader -RCT_jsLocation "localhost:$PORT" >/dev/null; }
 
-front
+front || { echo "VOID: setup command failed"; exit 3; }
 sleep 2
-hx '{"do":"pause"}'
+hx '{"do":"pause"}' || { echo "VOID: setup command failed"; exit 3; }
 # The Reader open first: a seek sent while the Library shows is dropped, and the
 # last status line in the file would be a stale one from before.
 SINCE=$(date '+%Y-%m-%d %H:%M:%S')
-hx "{\"do\":\"open\",\"id\":\"$DOC\"}" 8
+hx "{\"do\":\"open\",\"id\":\"$DOC\"}" 8 || { echo "VOID: setup command failed"; exit 3; }
 FRESH=$(last)
 [[ "$FRESH" > "$SINCE" ]] || { echo "VOID: no status line since the Reader was opened; is it open?"; exit 3; }
 # The place on the last Utterance the Reader holds, which is in the last section
 # rendered (a Contents row while paused moves only the page, #52, so it cannot
 # set the place). Reopened, the page holds that section and the next one.
 NOW=$(echo "$FRESH" | grep -o 'known=[0-9]*' | cut -d= -f2)
-hx "{\"do\":\"seek\",\"utterance\":$((NOW - 1))}" 1
-hx '{"do":"shut"}' 3
-hx "{\"do\":\"open\",\"id\":\"$DOC\"}" 8
+hx "{\"do\":\"seek\",\"utterance\":$((NOW - 1))}" 1 || { echo "VOID: setup command failed"; exit 3; }
+hx '{"do":"shut"}' 3 || { echo "VOID: setup command failed"; exit 3; }
+hx "{\"do\":\"open\",\"id\":\"$DOC\"}" 8 || { echo "VOID: setup command failed"; exit 3; }
 OPENED=$(last)
 echo "opened: $OPENED"
 P=$(echo "$OPENED" | grep -o 'utterance=[0-9]*' | cut -d= -f2)
 S=$(echo "$OPENED" | grep -o 'section=[0-9]*' | cut -d= -f2)
 ENTER=$((S + 1))
 START=$((P + 1 - ${OFFSET:-64}))
-hx "{\"do\":\"seek\",\"utterance\":$START}" 1
+hx "{\"do\":\"seek\",\"utterance\":$START}" 1 || { echo "VOID: setup command failed"; exit 3; }
 BEFORE=$(last)
 echo "before play: $BEFORE"
 echo "$BEFORE" | grep -q "section=$S rendered=$ENTER/" || { echo "VOID: not in section $S with only $ENTER rendered ahead"; exit 3; }
 
 MARK=$(date '+%Y-%m-%d %H:%M:%S')
-bash "$KIT/silence.sh" check "$UDID" >/dev/null && hx '{"do":"play"}' 0 || { echo "VOID: the simulator's volume is not zero"; exit 3; }
-xcrun simctl launch "$UDID" com.apple.Preferences >/dev/null   # away from the screen
+bash "$KIT/silence.sh" check "$UDID" >/dev/null || { echo "VOID: the simulator's volume is not zero"; exit 3; }
+stop_crossing() {
+  local status=$?
+  trap - EXIT INT TERM
+  hx '{"do":"pause"}' 0 || echo "VOID: could not send cleanup Pause" >&2
+  exit "$status"
+}
+trap stop_crossing EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+hx '{"do":"play"}' 0 || { echo "VOID: Play command failed"; exit 3; }
+xcrun simctl launch "$UDID" com.apple.Preferences >/dev/null || { echo "VOID: could not leave the app"; exit 3; }
 echo "played and left at $(date +%T); crossing into $ENTER from utterance $START"
 # The verdict comes from the Debug Log's own stamps afterwards: away from the
 # screen the app's timers barely run, and its lines reach the file late.
@@ -67,7 +77,8 @@ if [ "${FRONT:-0}" = 1 ]; then
   echo "back at $(date +%T)"
   sleep 10
 fi
-hx '{"do":"pause"}' 2
+hx '{"do":"pause"}' 2 || { echo "VOID: Pause command failed"; exit 3; }
+trap - EXIT INT TERM
 front   # leaving the background appends what was waiting
 sleep 3
 awk -v m="$MARK" 'substr($0,1,19) >= m' "$DLOG"/debug-log-*.txt > "$OUT/window.txt"
