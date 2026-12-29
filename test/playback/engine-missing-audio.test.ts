@@ -610,6 +610,30 @@ describe('a Voice choice cancelled after its first Clip was queued on an empty q
   });
 });
 
+it('finishes a replacement already speaking on a drained queue when the Sleep Timer expires (#1057)', async () => {
+  const r = await armedOnEmptyQueue();
+  const source = audio.world.source!;
+  const first = source.queue[0]!;
+  await r.run(0.1);
+  expect(source.read).toBeGreaterThan(0);
+  expect(source.read).toBeLessThan(first.frames);
+  expect(r.outcome.selected).toBe(0);
+  expect(r.cues).toEqual([0]);
+
+  // The Reading uses the later of the last cue and the engine's cursor.
+  r.engine.stopAfter(Math.max(r.cues.at(-1)!, r.engine.snapshot().utterance));
+  expect(source.queue[0]).toBe(first);
+  expect(r.outcome.selected).toBe(0);
+  await r.run(1);
+  expect(r.stoppedAt).toEqual([2 * audio.SPEECH * audio.world.hz]);
+  expect(r.engine.snapshot()).toMatchObject({ playing: false, utterance: 1, queued: 0 });
+  expect(r.outcome).toEqual({ selected: 1, failed: [] });
+  r.engine.play();
+  await r.run(2);
+  expect(r.cues).toEqual([0, 1, 2, 3]);
+  expect(r.notes).toEqual(['out of text']);
+});
+
 describe('a short replacement on an empty native queue (#432)', () => {
   it('lands at its end before a position report and reads on in the new Voice', async () => {
     const r = await armedOnEmptyQueue({ 1: 'short' }, [2]);

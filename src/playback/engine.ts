@@ -879,9 +879,13 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
     for (const { clip } of removed) audioByBuffer.delete(clip.bufferId);
     target.armed = { cut, removed };
     queueAudio(audio, gapContentSeconds(gap, startsNewBlock(utterances[audio.clip.utterance]!, utterances[audio.clip.utterance + 1])), offset, audio.duration, target.id);
-    // With an empty old queue, this is the first playable source. Wait for its
-    // native position or buffer-end event before publishing selection.
-    if (playing) graph.resume();
+    // With no old buffer ahead, the replacement is already the sentence a
+    // Sleep Timer must finish (#1057). Only a native position or buffer end
+    // can confirm the choice, just as for a replacement queued further on.
+    if (playing) {
+      if (cut === null) cursor = audio.clip.utterance;
+      graph.resume();
+    }
     publish();
   }
 
