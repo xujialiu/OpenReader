@@ -96,10 +96,15 @@ function rebaseSettingsEdit<T>(shown: T, edited: T, saved: T): T {
   return edited;
 }
 
+// The saved switches may be off. A shared copy and a changed Reading
+// Position can outlive this temporary fallback (#1104).
+const UNAVAILABLE_SETTINGS: AppSettings = { ...DEFAULT_SETTINGS, shareHighlights: false, savePositionWhilePaused: false };
+const UNAVAILABLE_NOTICE = 'Until settings load, Share won’t add OpenReader highlights or notes. Choosing a sentence while paused won’t save your place.';
+
 function loadSettings(): AppSettings | null | 'upgrade' {
   try { return readSettings(); } catch (error) {
     if (error instanceof OpenAIUpgradeRequired) return 'upgrade';
-    Alert.alert('Settings could not be loaded', 'The settings file could not be read. Check device storage before editing settings.');
+    Alert.alert('Settings could not be loaded', `${UNAVAILABLE_NOTICE} Check device storage before editing settings.`);
     return null;
   }
 }
@@ -109,8 +114,35 @@ function watchAudioRoute(onRoute: (reason: string) => void) {
   return () => subscription?.remove();
 }
 
+// A Provider upgrade can delay or remount ReaderShell. Subscribe once for
+// the app, and keep both queued and in-flight handoffs across retries (#1083).
+function useImportQueue() {
+  const pending = useRef<HandedOverFile[]>([]);
+  const importing = useRef(false);
+  const [arrival, setArrival] = useState(0);
+  const arrived = useCallback((handed: HandedOverFile) => {
+    pending.current.push(handed);
+    setArrival(n => n + 1);
+  }, []);
+  useHandedOverDocuments(arrived);
+  const take = useCallback(() => {
+    if (importing.current) return;
+    const handed = pending.current.shift();
+    if (!handed) return;
+    importing.current = true;
+    return { ...handed, finish() {
+      importing.current = false;
+      setArrival(n => n + 1);
+    } };
+  }, []);
+  return { arrival, take };
+}
+
 export function OpenReader() {
   const [initial, setInitial] = useState(loadSettings);
+  const imports = useImportQueue();
+  // An import can finish after the retry. Its Library must still be the live one.
+  const library = useLibrary();
   const upgrade = useCallback(() => setInitial('upgrade'), []);
   useEffect(() => {
     if (initial !== 'upgrade') return;
@@ -119,19 +151,21 @@ export function OpenReader() {
       if (active) setInitial(loadSettings());
     }, () => {
       if (!active) return;
-      Alert.alert('Provider settings could not be updated', 'Unlock the device, check storage and reopen the app to try again.');
+      Alert.alert('Provider settings could not be updated', `${UNAVAILABLE_NOTICE} Unlock the device, check storage and reopen the app to try again.`);
       setInitial(null);
     });
     return () => { active = false; };
   }, [initial]);
   if (initial === 'upgrade') return null;
-  return <ReaderShell initial={initial} upgrade={upgrade} />;
+  return <ReaderShell initial={initial} upgrade={upgrade} library={library} imports={imports} />;
 }
 
-function ReaderShell({ initial, upgrade }: { initial: AppSettings | null; upgrade(): void }) {
+function ReaderShell({ initial, upgrade, library, imports }: {
+  initial: AppSettings | null; upgrade(): void; library: Shell['library']; imports: ReturnType<typeof useImportQueue>;
+}) {
   const [landscapeEdge, setLandscapeEdge] = useState<PhoneLandscapeEdge | null>(null);
   const [loaded, updateSettings] = useState(initial);
-  const settings = loaded ?? DEFAULT_SETTINGS;
+  const settings = loaded ?? UNAVAILABLE_SETTINGS;
   const settingsRef = useRef(loaded);
   // A Keychain edit does not go through setSettings. Recover the real lock
   // first, without writing back any of the defaults displayed at startup.
@@ -159,7 +193,6 @@ function ReaderShell({ initial, upgrade }: { initial: AppSettings | null; upgrad
     settingsRef.current = value;
     updateSettings(value);
   }, [settings, upgrade]);
-  const library = useLibrary();
   const { sync, last: syncLast } = useSync(settings, library);
   /**
    * The moments the whole app syncs at (issue #20): once the Library has been
@@ -321,31 +354,20 @@ function ReaderShell({ initial, upgrade }: { initial: AppSettings | null; upgrad
    * Reader is already on screen does not stack a second copy of a 34 MB document
    * — the route params are compared and the screen already there is kept.
    */
-  const pendingFiles = useRef<HandedOverFile[]>([]);
-  const importing = useRef(false);
-  const [arrival, setArrival] = useState(0);
+  const { arrival, take } = imports;
   const [navigationReady, setNavigationReady] = useState(false);
-  const arrived = useCallback((handed: HandedOverFile) => {
-    pendingFiles.current.push(handed);
-    setArrival((n) => n + 1);
-  }, []);
-  useHandedOverDocuments(arrived);
   // A cold launch must finish loading the Library before duplicate detection,
   // and mount navigation before a duplicate can be opened.
   useEffect(() => {
-    if (!navigationReady || library.loading || library.folderSnapshot.busy || importing.current) return;
-    const handed = pendingFiles.current.shift();
+    if (!navigationReady || library.loading || library.folderSnapshot.busy) return;
+    const handed = take();
     if (!handed) return;
-    importing.current = true;
     void importDocument(library, handed.file, { move: handed.move, onSuccess: () => sync.poke('add') }, (id) => {
       navigationRef.navigate('Reader', { id });
     }).catch((problem: unknown) => {
       library.report(`That document could not be opened: ${problem instanceof Error ? problem.message : String(problem)}`, 'import');
-    }).finally(() => {
-      importing.current = false;
-      setArrival((n) => n + 1);
-    });
-  }, [arrival, library, navigationReady, sync]);
+    }).finally(handed.finish);
+  }, [arrival, library, navigationReady, sync, take]);
 
   /**
    * A Folder is a page of the stack (#317), so a relaunch opens on the pages

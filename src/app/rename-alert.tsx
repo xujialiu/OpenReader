@@ -37,7 +37,9 @@ export function RenameAlert({ name, onCancel, onSave, title = 'Rename', saveLabe
     // The native binding can be ahead of onTextChange's React draft even after
     // typing settles (#123). Validate and save what the editor actually holds.
     const submitted = text.get();
-    if (!submitted.trim()) return;
+    // Even a stale enabled action dismisses the native alert. Release the
+    // Drawer's editor so the same row can present it again (#1089).
+    if (!submitted.trim()) return onCancel();
     const problem = validate?.(submitted);
     if (!problem) { onSave(submitted); return; }
     // iOS 27 did not redraw an already-presented alert's message (#121).

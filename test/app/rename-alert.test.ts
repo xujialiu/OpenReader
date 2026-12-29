@@ -1,8 +1,16 @@
 import { createElement, createContext } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { AddDrawer } from '../../src/app/folder-actions';
 import { RenameAlert } from '../../src/app/rename-alert';
 
+const createFolder = vi.hoisted(() => vi.fn());
+vi.mock('../../src/app/routes', () => ({
+  useShell: () => ({ library: { folderSnapshot: { tree: { folders: [] } }, folders: { create: createFolder } } }),
+}));
+vi.mock('../../src/app/drawer', () => ({
+  Drawer: 'Drawer', DrawerScroll: 'DrawerScroll', DrawerRow: 'Row', DrawerRowText: 'Label',
+}));
 const warning = vi.hoisted(() => vi.fn());
 const native = vi.hoisted(() => ({ value: '', get() { return this.value; } }));
 vi.mock('react-native', () => ({ StyleSheet: { create: (styles: unknown) => styles }, Alert: { alert: warning } }));
@@ -76,6 +84,29 @@ describe('submit-time folder name validation (#121)', () => {
     expect(warning).not.toHaveBeenCalled();
     await e.unmount();
   });
+  it('can open Create folder again after a blank native submission (#1089)', async () => {
+    let view!: ReactTestRenderer;
+    await act(async () => { view = create(createElement(AddDrawer, {
+      visible: true, folder: null, onClose() {}, onImport() {}, onSearch() {},
+    })); });
+    const open = () => act(async () => view.root.find(node => String(node.type) === 'Row' && node.props.icon === 'folder').props.onPress());
+    const alert = () => view.root.findAll(node => String(node.type) === 'Alert')[0];
+    try {
+      await open();
+      const first = alert();
+      await act(async () => view.root.find(node => String(node.type) === 'TextField').props.onTextChange('Draft'));
+      const submit = view.root.find(node => String(node.type) === 'Button' && node.props.label === 'Create');
+      expect(submit.props.modifiers).toEqual([{ disabled: false }]);
+      native.value = ' ';
+      await act(async () => { submit.props.onPress(); first.props.onIsPresentedChange(false); });
+      expect(createFolder).not.toHaveBeenCalled();
+      expect(alert()).toBeUndefined();
+      await open();
+      expect(alert().props.isPresented).toBe(true);
+      expect(alert()).not.toBe(first);
+    } finally { await act(async () => view.unmount()); }
+  });
+
   it('keeps blank disabled, but allows submitting a collision so its complete warning can be shown', async () => {
     const e = await editor();
     expect(e.save().props.modifiers).toEqual([{ disabled: true }]);

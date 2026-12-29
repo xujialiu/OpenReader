@@ -28,7 +28,7 @@ const ids = ['folder:a', 'document:b', 'document:c', 'folder:d'];
 function layout(y: number, height: number): LayoutChangeEvent {
   return { nativeEvent: { layout: { x: 0, y, width: 300, height } } } as LayoutChangeEvent;
 }
-async function mount(initial: Partial<SelectableRows> = {}) {
+async function mount(initial: Partial<SelectableRows> = {}, measured = ids.length) {
   let rows: SelectableRows = { ids, values: ids.map((id) => [id]), selected: new Set(), scope: 'root', ...initial };
   let sweep!: ReturnType<typeof useRowSweep<string>>;
   const select = vi.fn();
@@ -42,8 +42,9 @@ async function mount(initial: Partial<SelectableRows> = {}) {
     }));
   }
   await act(async () => { renderer = create(createElement(Probe)); });
-  const measure = () => renderer.root.findAllByType(View).forEach((view, index) => view.props.onLayout(layout(index * 60, 60)));
-  await act(async () => measure());
+  const measure = (count = ids.length) => renderer.root.findAllByType(View).slice(0, count)
+    .forEach((view, index) => view.props.onLayout(layout(index * 60, 60)));
+  await act(async () => measure(measured));
   return {
     select, get sweep() { return sweep; },
     update: async (patch: Partial<SelectableRows>) => { rows = { ...rows, ...patch }; await act(async () => { renderer.update(createElement(Probe)); }); },
@@ -118,6 +119,65 @@ it('ends an active sweep when disabled or when the row order changes', async () 
   expect(vi.getTimerCount()).toBe(0);
   await h.close();
 });
+it.each([true, false])('tracks the attached list across a ref change, replacement=%s (#1093)', async replacement => {
+  vi.useFakeTimers();
+  const h = await mount();
+  const first = { scrollToOffset: vi.fn() };
+  const next = replacement ? { scrollToOffset: vi.fn() } : first;
+  const { list } = h.sweep;
+  try {
+    list.ref(first);
+    h.measure();
+    list.onLayout(layout(0, 120));
+    list.onContentSizeChange(300, 240);
+    list.onScroll({ nativeEvent: { contentOffset: { y: 120 } } } as Parameters<typeof list.onScroll>[0]);
+    handlers.start({ y: 10 });
+    expect([...h.select.mock.lastCall![0]]).toEqual([ids[2]]);
+    h.select.mockClear();
+
+    // A late page measurement replaces the Download list. A normal update
+    // also detaches the inline ref, then attaches the same list again.
+    list.ref(null);
+    list.ref(next);
+    if (replacement) {
+      list.onLayout(layout(0, 120));
+      list.onContentSizeChange(300, 240);
+      h.measure();
+    }
+    vi.advanceTimersByTime(32);
+    handlers.update({ y: 110 });
+    expect.soft(next.scrollToOffset.mock.calls.length > 0).toBe(!replacement);
+    expect.soft(h.select.mock.calls.length > 0).toBe(!replacement);
+    handlers.end();
+    handlers.start({ y: 45 });
+    expect([...h.select.mock.lastCall![0]]).toEqual([ids[replacement ? 0 : 2]]);
+  } finally { await h.close(); }
+});
+
+it.each(['select', 'deselect', 'release'])('follows a late final row at the scroll limit on %s (#1100)', async mode => {
+  vi.useFakeTimers();
+  const h = await mount({ selected: new Set(mode === 'deselect' ? ids : []) }, 3);
+  const scrollToOffset = vi.fn();
+  try {
+    h.sweep.list.ref({ scrollToOffset });
+    h.sweep.list.onLayout(layout(0, 120));
+    h.sweep.list.onContentSizeChange(300, 240);
+    handlers.start({ y: 30 });
+    handlers.update({ y: 115 });
+    vi.advanceTimersByTime(160);
+    expect(scrollToOffset).toHaveBeenLastCalledWith({ offset: 120, animated: false });
+    expect([...h.select.mock.lastCall![0]]).toEqual(mode === 'deselect' ? ids.slice(3) : ids.slice(0, 3));
+    if (mode === 'release') handlers.end();
+    h.select.mockClear();
+    scrollToOffset.mockClear();
+    h.measure();
+    vi.advanceTimersByTime(160);
+    expect(scrollToOffset).not.toHaveBeenCalled();
+    if (mode === 'release') expect(h.select).not.toHaveBeenCalled();
+    else expect(h.select).toHaveBeenCalledExactlyOnceWith(new Set(mode === 'deselect' ? [] : ids));
+  } finally { await h.close(); }
+});
+
 it('starts edge scrolling above floating actions and releases its timer on unmount', async () => {
   vi.useFakeTimers();
   const h = await mount({ bottomInset: 80 });
