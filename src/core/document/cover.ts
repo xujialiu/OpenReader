@@ -1,7 +1,7 @@
 /** Read only the container, package and cover members; never inflate a whole EPUB. */
 import { DOMParser, type Document as XmlDocument, type Element as XmlElement } from '@xmldom/xmldom';
-import { inflateSync, strFromU8 } from 'fflate';
-import { decodeEpubText } from './epub-text';
+import { inflateSync } from 'fflate';
+import { decodeEpubMemberName, decodeEpubText } from './epub-text';
 import { memberDataOffset, readZipDirectory, type ArchiveBytes, type LocatedZipMember } from './zip';
 
 export interface DocumentCover { bytes: Uint8Array; extension: 'jpg' | 'png' | 'webp' | 'gif'; }
@@ -72,7 +72,7 @@ export function readArchiveMember(archive: ArchiveBytes, member: LocatedZipMembe
 }
 
 export function readDocumentCover(archive: ArchiveBytes): DocumentCover | null {
-  const members = new Map(readZipDirectory(archive).map((entry) => [strFromU8(entry.name), entry]));
+  const members = new Map(readZipDirectory(archive).map((entry) => [decodeEpubMemberName(entry.name), entry]));
   const read = (name: string, limit: number) => {
     const member = members.get(name);
     if (!member) throw new Error('Cover member is missing.');

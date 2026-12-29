@@ -1,6 +1,5 @@
 import { DOMParser, ParseError, type Element, type Document } from '@xmldom/xmldom';
-import { strFromU8 } from 'fflate';
-import { decodeEpubText } from './epub-text';
+import { decodeEpubMemberName, decodeEpubText } from './epub-text';
 import { fragmentOf } from './contents';
 import { readArchiveMember, resolveArchivePath, resolvePackagePath, trimArchiveHref } from './cover';
 import { readZipDirectory, type ArchiveBytes } from './zip';
@@ -64,7 +63,7 @@ export function containerPackagePath(text: string, hasMember: (path: string) => 
 
 /** Read the spine independently of the optional table of contents. */
 export function readDocumentPackage(archive: ArchiveBytes) {
-  const members = new Map(readZipDirectory(archive).map((entry) => [strFromU8(entry.name), entry]));
+  const members = new Map(readZipDirectory(archive).map((entry) => [decodeEpubMemberName(entry.name), entry]));
   const readText = (path: string) => {
     const member = members.get(path);
     if (!member) throw new Error(`Document metadata is missing: ${path}`);
