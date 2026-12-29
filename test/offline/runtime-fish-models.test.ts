@@ -516,8 +516,8 @@ it('preserves a separate progress error when an inventory retry succeeds (#464)'
   expect(runtime.downloadError()).toBe(failure.message);
 });
 
-it('retries inventory after a saved Voice lookup fails while refreshing a previously loaded document (#464)', async () => {
-  const { runtime, catalog, repository } = await fixture();
+it('retries inventory and cleans deleted files after a saved Voice lookup fails (#464, #1047)', async () => {
+  const { runtime, catalog, repository, audio } = await fixture();
   await repository.saveClip('book', voice, 'One.', clip(FREE), () => true);
   await repository.saveClip('book', paid, 'One.', clip(paid.model), () => true);
   await runtime.requestInventory('book');
@@ -529,14 +529,15 @@ it('retries inventory after a saved Voice lookup fails while refreshing a previo
   await vi.waitFor(() => expect(lookup).toHaveBeenCalledOnce());
   const inventory = runtime.requestInventory('book');
   read.reject(failure);
-  await expect(removal).rejects.toBe(failure);
-  await expect(inventory).rejects.toBe(failure);
+  await Promise.all([expect(removal).rejects.toBe(failure), expect(inventory).rejects.toBe(failure)]);
   expect(runtime.inventoryReady('book')).toBe(false);
   await runtime.requestInventory('book');
   expect(runtime.inventoryReady('book')).toBe(true);
   expect(runtime.savedVoices('book')).toEqual([voice]);
   expect(runtime.occupied('book')).toBe(3);
   expect(runtime.inventoryError('book')).toBeNull();
+  expect(audio.size).toBe(1);
+  expect(await catalog.pendingDeletes()).toEqual([]);
 });
 
 it('pauses all Fish Downloads, files late replies under the old Model, keeps other Providers running and requires explicit resume', async () => {

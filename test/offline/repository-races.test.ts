@@ -196,6 +196,29 @@ it("retries an interrupted cleanup and keeps Clips that were not selected (#313)
   } finally { vi.restoreAllMocks(); close(); }
 });
 
+it.each([false, true])("cleans marked chapters after refresh fails, removal denied=%s (#1047)", async denied => {
+  const { catalog, close, repository, files, disk } = setup();
+  try {
+    await catalog.initialize();
+    await chapter(repository);
+    await repository.saveClip("book", voice, "Hello.", clip, () => true);
+    await repository.saveClip("book", voice, "Kept.", clip, () => true);
+    const remove = vi.spyOn(files, "remove");
+    if (denied) remove.mockRejectedValueOnce(new Error("File unavailable"));
+    const refused = new Error("Inventory unavailable");
+    await expect(repository.deleteChapters("book", voice, ["one"], [], async () => { throw refused; }))
+      .rejects.toBe(refused);
+    expect(remove).toHaveBeenCalledOnce();
+    expect(await catalog.pendingDeletes()).toHaveLength(denied ? 1 : 0);
+    expect(disk.size).toBe(denied ? 2 : 1);
+    const reopened = new OfflineRepository(catalog, files);
+    await reopened.recover();
+    await reopened.cleanup;
+    expect(await catalog.pendingDeletes()).toEqual([]);
+    expect([...disk.keys()]).toEqual([at(audioAddress("book", voice, "Kept."))]);
+  } finally { close(); }
+});
+
 it.each(["directory", "Clip"])("finishes other deletions after a refused %s during recovery (#930)", async fault => {
   const { catalog, close, repository, files, disk } = setup();
   try {
