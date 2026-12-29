@@ -334,8 +334,9 @@ export function decodeFishVoice(encoded: string): { locale: string; id: string }
 export type FishEvent = { audio_base64?: unknown; content?: unknown; chunk_seq?: unknown; chunk_audio_offset_sec?: unknown; alignment?: unknown };
 
 /**
- * The JSON of every `data:` line of an event stream; comments, other fields
- * and lines that are not JSON are skipped.
+ * Read Fish's JSON data lines, ignoring comments and unrelated messages.
+ * Even after valid audio, a server error or a damaged audio event means the
+ * Clip is incomplete (#934).
  *
  * Each `data:` line is parsed on its own, which is what Fish sends. A stream
  * whose newlines are literal backslash-n — what a hand-written stub produces —
@@ -345,12 +346,16 @@ export type FishEvent = { audio_base64?: unknown; content?: unknown; chunk_seq?:
 export function parseEventStream(body: string): FishEvent[] {
   const events: FishEvent[] = [];
   for (const line of body.split(/\r?\n/)) {
+    if (/^event:\s*error\s*$/.test(line)) throw new SynthesisError('decode-failed', 'Fish Audio reported a stream error.');
     if (!line.startsWith('data:')) continue;
+    const data = line.slice(5).trim();
     try {
-      const parsed: unknown = JSON.parse(line.slice(5).trim());
+      const parsed: unknown = JSON.parse(data);
       if (parsed && typeof parsed === 'object') events.push(parsed as FishEvent);
     } catch {
-      // Not JSON: skipped
+      if (data.startsWith('{') && data.includes('"audio_base64"')) {
+        throw new SynthesisError('decode-failed', 'Fish Audio returned an incomplete audio event.');
+      }
     }
   }
   return events;
@@ -388,6 +393,10 @@ async function readEvents(response: Response, what: string, signal?: AbortSignal
         for (const event of batch) events.push(event);
         if (batch.some(e => typeof e.audio_base64 === 'string' && e.audio_base64.trim())) progress();
       }
+    } catch (error) {
+      // A stream error can be reported before the HTTP transfer has ended.
+      if (error instanceof SynthesisError && !signal?.aborted) cancel();
+      throw error;
     } finally {
       signal?.removeEventListener('abort', cancel);
       reader.releaseLock();
@@ -553,7 +562,8 @@ function fishClient(cfg: FishConfig, deps: FishDeps, anonymous: boolean): TTSPro
         return { response, note: `${serverErrorNote(retried)}${waited}` };
       }
       const body = await responseErrorText(response, what, init.signal ?? undefined);
-      if (response.status === 429 && waits < RATE_LIMIT_RETRIES && !isQuota(429, response.headers)) {
+      if (isQuota(response.status, response.headers)) throw refusal(response, body, what);
+      if (response.status === 429 && waits < RATE_LIMIT_RETRIES) {
         waits++;
         const waitMs = retryAfterMs(response);
         const remaining = deadline - Date.now();
@@ -733,7 +743,7 @@ function fishClient(cfg: FishConfig, deps: FishDeps, anonymous: boolean): TTSPro
     if (!response.ok) throw refusal(response, await responseErrorText(response, what, signal), what);
     const model = await readJSON<FishModel | null>(response, what, signal);
     if (!model || typeof model !== 'object' || Array.isArray(model)) throw new SynthesisError('unknown', `${what}: the reply was not a voice`);
-    if (anonymous && str(model._id).toLowerCase() !== id) throw new SynthesisError('unknown', 'Fish Audio returned a different Voice.');
+    if (str(model._id).toLowerCase() !== id) throw new SynthesisError('unknown', 'Fish Audio returned a different Voice.');
     return fishVoice(model) ?? { id: `${MULTILINGUAL}/${id}`, label: id, locale: MULTILINGUAL };
   }
 

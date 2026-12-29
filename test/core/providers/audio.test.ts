@@ -90,6 +90,11 @@ describe('readClip', () => {
     expect(readClip(silence(4), 'audio/L16;rate=0')).toMatchObject({ sampleRate: PCM_SAMPLE_RATE });
   });
 
+  it.each(['24kHz', '"24 kHz"', '2.4e4', '"16000', '16000"'])('never uses a numeric prefix of rate=%s as hertz (#941)', value => {
+    const clip = readClip(silence(24000), `audio/pcm; rate=${value}; channels=1`);
+    expect(clip).toMatchObject({ sampleRate: PCM_SAMPLE_RATE });
+  });
+
   it('reports the type a server declares for anything that is not samples', () => {
     const encoded = bytes(0x11, 0x22, 0x33, 0x44);
     expect(readClip(encoded, 'audio/mpeg')).toEqual({ audio: 'encoded', bytes: encoded, mediaType: 'audio/mpeg' });

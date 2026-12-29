@@ -14,6 +14,15 @@ type Request =
   | { path: '/key'; key: string }
   | { path: '/audio/speech'; key: string; body: object };
 
+function budgetRefusal(body: string): boolean {
+  try {
+    const source = JSON.parse(body)?.error?.metadata?.limit_source;
+    return source === 'openrouter_workspace_budget' || source === 'openrouter_guardrail_budget' || source === 'openrouter_key_limit';
+  } catch {
+    return false;
+  }
+}
+
 export async function openRouterRequest(fetcher: typeof fetch, request: Request, signal?: AbortSignal): Promise<Response> {
   const headers: Record<string, string> = {};
   if ('key' in request) headers.Authorization = 'Bearer ' + request.key;
@@ -32,15 +41,19 @@ export async function openRouterRequest(fetcher: typeof fetch, request: Request,
   if (reply.ok) return reply;
 
   // Upstream error messages can echo credentials or document text into the log.
-  await responseErrorText(reply, 'OpenRouter', signal);
+  const body = await responseErrorText(reply, 'OpenRouter', signal);
   const status = reply.status;
   const message = 'OpenRouter returned HTTP ' + status + '.';
   if (status >= 500) throw new ServerError(status, message);
   if ((status === 401 || status === 403) && 'key' in request) {
+    if (status === 403 && budgetRefusal(body)) {
+      throw new SynthesisError('quota', 'OpenRouter reported an exhausted budget (HTTP 403).');
+    }
     throw new SynthesisError('auth', `OpenRouter rejected the API key (HTTP ${status}).`);
   }
   if (status === 402) throw new SynthesisError('quota', 'OpenRouter reported insufficient credits (HTTP 402).');
-  throw new SynthesisError(status === 429 ? 'rate-limit' : 'unknown', message);
+  const temporaryLimit = status === 429 && reply.headers.get('X-Should-Retry')?.trim().toLowerCase() !== 'false';
+  throw new SynthesisError(temporaryLimit ? 'rate-limit' : 'unknown', message);
 }
 
 export async function openRouterJSON<T>(reply: Response, signal?: AbortSignal): Promise<T> {

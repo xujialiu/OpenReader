@@ -454,6 +454,22 @@ describe('createSpeechifyProvider', () => {
     });
 
     // The Free plan allows one request at a time and one per second; a 429 says how long to wait (measured 2026-09-09)
+    it.each(['Monthly character allowance used up', 'Insufficient credits'])('stops after a 429 naming %s without a code (#921)', async message => {
+      const fetch = vi.fn(async () => Response.json({ error: { message } }, { status: 429 }));
+      await expect(provider(fetch).synthesize('Hi', GEORGE)).rejects.toMatchObject({ kind: 'quota', retriable: false });
+      expect(fetch).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+      [undefined, 'Rate limit reached'], [undefined, 'Your plan allows 1 request per second'],
+      ['rate_limited', 'Check your monthly character allowance'],
+    ])('preserves a temporary 429 with code %s and message %s (#921)', async (code, message) => {
+      const fetch = vi.fn().mockResolvedValueOnce(Response.json({ error: { code, message } }, { status: 429 }))
+        .mockResolvedValueOnce(reply([]));
+      await expect(provider(fetch).synthesize('Hi', GEORGE)).resolves.toMatchObject({ audio: 'pcm' });
+      expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
     it('waits what Retry-After says on a 429 and asks again, and the note counts the waits', async () => {
       waits = [];
       const fetchImpl = vi
@@ -611,6 +627,32 @@ describe('createSpeechifyProvider', () => {
       out.resolve(reply([]));
       await Promise.all([...downloads, ...reads]);
       expect(fetchImpl.mock.calls.map((_, at) => call(fetchImpl, at).body.input)).toEqual(['D1', 'R1', 'R2', 'D2', 'D3']);
+    });
+
+    it.each(['headers', '503', '429'])('releases the active slot when cancelled during the %s wait (#914)', async phase => {
+      const queue = new RequestQueue();
+      const headers = deferred<Response>();
+      const delay = deferred<void>();
+      const wait = vi.fn(() => delay.promise);
+      const fetch = vi.fn().mockReturnValueOnce(headers.promise).mockResolvedValueOnce(reply([]));
+      const abort = new AbortController();
+      const listing = provider(fetch, {}, { queue, wait }).listVoices({ signal: abort.signal }).catch(error => error);
+      const reading = provider(fetch, {}, { queue }).synthesize('Read', GEORGE);
+      if (phase !== 'headers') headers.resolve(new Response(null, { status: Number(phase) }));
+      await new Promise(resolve => setImmediate(resolve));
+      expect(wait).toHaveBeenCalledTimes(phase === 'headers' ? 0 : 1);
+      expect(fetch).toHaveBeenCalledOnce();
+
+      abort.abort();
+      await new Promise(resolve => setImmediate(resolve));
+      const started = fetch.mock.calls.length;
+      if (phase === 'headers') headers.resolve(page([], 'next'));
+      delay.resolve();
+      await reading;
+      expect(await listing).toMatchObject({ retriable: false, message: /aborted/ });
+      expect(started).toBe(2);
+      expect(call(fetch, 1).body.input).toBe('Read');
+      expect(fetch).toHaveBeenCalledTimes(2);
     });
 
     it('a cancelled Voice listing immediately releases a waiting Download slot (#798)', async () => {

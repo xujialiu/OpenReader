@@ -760,6 +760,15 @@ describe('listVoices', () => {
     await expect(p.listVoices()).resolves.toContainEqual({ id: `en/${ID_A}`, label: 'Available', locale: 'en' });
   });
 
+  it('rejects a different Manual voice without caching it under the requested ID (#908)', async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json(model(ID_B, 'Other')))
+      .mockResolvedValueOnce(Response.json(model(ID_C, 'Requested')));
+    const p = provider(fetch, { includeOfficial: false, includeOwn: false, voices: ID_C });
+    await expect(p.listVoices()).rejects.toThrow(/different Voice/);
+    await expect(p.listVoices()).resolves.toEqual([{ id: `en/${ID_C}`, label: 'Requested', locale: 'en' }]);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
   it('can retry a null individual Voice lookup (#796)', async () => {
     const fetch = vi.fn().mockResolvedValueOnce(Response.json(null)).mockResolvedValueOnce(Response.json(model(ID_C, 'Back')));
     const p = provider(fetch, { includeOfficial: false, includeOwn: false, voices: ID_C });
@@ -911,6 +920,43 @@ describe('synthesize', () => {
     expect(await speaker(tagged).synthesize('Hi', NARRATOR)).toMatchObject({ audio: 'encoded', mediaType: 'audio/mpeg' });
   });
 
+  it.each([
+    ['Reading', 'a server error'], ['Download', 'a server error'],
+    ['Reading', 'a truncated field'], ['Download', 'a truncated field'],
+  ])('rejects partial audio during %s after %s (#934)', async (mode, failure) => {
+    const tail = failure === 'a server error' ? 'event: error\r\ndata: upstream failure\r\n\r\n' : 'data: {"audio_base64":"AQ';
+    const first = `event: message\r\ndata: ${event(MP3_A, null)}\r\n\r\n`;
+    const failed = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const part of [first, tail.slice(0, 8), tail.slice(8)]) controller.enqueue(new TextEncoder().encode(part));
+        controller.close();
+      },
+    });
+    const fetch = vi.fn().mockResolvedValueOnce(new Response(failed, { headers: { 'Content-Type': 'text/event-stream' } }))
+      .mockResolvedValueOnce(stream(event(MP3_A, null), event(MP3_B, null)));
+    const p = speaker(fetch);
+    const options = { ...NARRATOR, onAudioProgress: mode === 'Download' ? vi.fn() : undefined };
+    const result = p.synthesize('Read', options);
+    await expect(result).rejects.toMatchObject({ kind: 'decode-failed', retriable: false });
+    await expect(result).rejects.not.toThrow(/upstream failure/);
+    expect(fetch).toHaveBeenCalledOnce();
+    if (options.onAudioProgress) expect(options.onAudioProgress).toHaveBeenCalledOnce();
+    await expect(p.synthesize('Read', options)).resolves.toMatchObject({ bytes: new Uint8Array([...MP3_A, ...MP3_B]) });
+  });
+
+  it('releases a still-open Download stream when Fish Audio reports an error (#934)', async () => {
+    const cancel = vi.fn();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new TextEncoder().encode('event:error\n')); },
+      cancel,
+    });
+    const fetch = vi.fn(async () => new Response(body, { headers: { 'Content-Type': 'text/event-stream' } }));
+    const result = speaker(fetch).synthesize('Read', { ...NARRATOR, onAudioProgress: vi.fn() });
+    await expect(result).rejects.toMatchObject({ kind: 'decode-failed' });
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(body.locked).toBe(false);
+  });
+
   it('is an error when the stream carried no audio', async () => {
     const fetchImpl = vi.fn(async () => stream(event(null, [['Hello', 0, 0.4]])));
     await expect(speaker(fetchImpl).synthesize('Hello', NARRATOR)).rejects.toMatchObject({ kind: 'unknown', message: expect.stringContaining('no audio') });
@@ -968,11 +1014,11 @@ describe('synthesize', () => {
     expect(waits).toEqual([2000, 2000, 2000]);
   });
 
-  it('does not wait out a 429 that is really the credit', async () => {
+  it.each([429, 502, 503])('does not retry HTTP %i when the gateway reports insufficient balance (#924)', async status => {
     waits = [];
-    const fetchImpl = vi.fn(async () => refusal(429, 'no credit', { 'x-fish-error-code': 'insufficient_balance' }));
+    const fetchImpl = vi.fn(async () => refusal(status, 'no credit', { 'x-fish-error-code': 'insufficient_balance' }));
     await expect(speaker(fetchImpl).synthesize('Hi', NARRATOR)).rejects.toMatchObject({ kind: 'quota' });
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(fetchImpl).toHaveBeenCalledOnce();
     expect(waits).toEqual([]);
   });
 
@@ -1216,6 +1262,16 @@ describe('language hint', () => {
     expect(outcome).toMatchObject({ retriable: false, message: expect.stringContaining('aborted') });
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(call(fetch, 1).body.text).toBe('[Speak in American English] 100 exp');
+  });
+
+  it('never submits speech with a Language Hint from another Voice (#908)', async () => {
+    const fetch = vi.fn(async (url: string) => url.endsWith(`/model/${ID_B}`) ? Response.json(model(ID_B, 'Dax American')) : stat())
+      .mockResolvedValueOnce(Response.json(model(ID_A, 'Other British')));
+    const p = provider(fetch);
+    await expect(p.synthesize('100 exp', DAX)).rejects.toThrow(/different Voice/);
+    expect(fetch).toHaveBeenCalledOnce();
+    await p.synthesize('100 exp', DAX);
+    expect(call(fetch, 2).body).toMatchObject({ reference_id: ID_B, text: '[Speak in American English] 100 exp' });
   });
 
   it('asks the model once for a voice the session has not listed, and remembers the answer', async () => {

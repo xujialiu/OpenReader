@@ -150,8 +150,9 @@ function refusalFrom(status: number, body: string, what: string): SynthesisError
   }
   const error = statusError(status, what);
   const reason = error.kind === 'unknown' ? serverReason(body) : '';
+  const message = reason ? `${error.message} — ${reason}` : error.message;
+  if (status === 402) return new SynthesisError('quota', message);
   if (!reason) return error;
-  const message = `${error.message} — ${reason}`;
   return error instanceof ServerError ? new ServerError(status, message) : new SynthesisError('unknown', message);
 }
 

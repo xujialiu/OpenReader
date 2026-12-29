@@ -1,5 +1,6 @@
 import { SynthesisError } from './errors';
-import { readClip } from './audio';
+import { withTimeout } from '../timeout';
+import { concatBytes, readClip } from './audio';
 import { serverReason } from './server-reason';
 import type { SynthesisResult } from './types';
 
@@ -36,10 +37,28 @@ export const responseText = (response: Response, what: string, signal?: AbortSig
 /** Once HTTP has refused a request, a lost error body must not turn a known
  * auth/quota refusal into a retriable network failure. Cancellation still wins. */
 export async function responseErrorText(response: Response, what: string, signal?: AbortSignal): Promise<string> {
-  try { return await responseText(response, what, signal); }
-  catch (error) {
+  // A stalled diagnostic must not reach the synthesis deadline and become a
+  // retryable network timeout after the service has refused the account (#947).
+  let reader: ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>> | undefined;
+  try {
+    if (![401, 402, 403].includes(response.status)) return await responseText(response, what, signal);
+    const detail = consume(async () => {
+      reader = response.body?.getReader?.();
+      if (!reader) return response.text();
+      const chunks: Uint8Array<ArrayBuffer>[] = [];
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) return new TextDecoder().decode(concatBytes(chunks));
+        chunks.push(value);
+      }
+    }, what, signal);
+    return await withTimeout(detail, 1000, () => new Error('No error details'));
+  } catch (error) {
+    void reader?.cancel().catch(() => {});
     if (signal?.aborted) throw error;
     return '';
+  } finally {
+    reader?.releaseLock();
   }
 }
 

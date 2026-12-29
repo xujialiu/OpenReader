@@ -35,6 +35,24 @@ for (const fixture of providers) describe(fixture.name, () => {
     const response = () => new Response(Uint8Array.of(0, 64, 1), { headers: type ? { 'Content-Type': type } : {} });
     await expect(speak(response)).rejects.toMatchObject({ kind: 'decode-failed', retriable: false });
   });
+  it.each([1, 2])('preserves one second of octet-stream PCM with %i channels (#939)', async channels => {
+    const bytes = new Uint8Array(16000 * channels * 2);
+    bytes.set([0, 64]);
+    const type = `application/octet-stream;rate=16000;channels=${channels}`;
+    const result = await speak(() => new Response(bytes, { headers: { 'Content-Type': type } }));
+    expect(result).toMatchObject({ audio: 'pcm', sampleRate: 16000 });
+    if (result.audio !== 'pcm') return;
+    expect(result.samples.length).toBe(32000);
+    expect(result.samples.slice(0, 2)).toEqual(Uint8Array.of(0, 64 / channels));
+  });
+
+  it('checks stereo frame length only after recognizing encoded octet-stream audio (#939)', async () => {
+    const headers = { 'Content-Type': 'application/octet-stream;channels=2' };
+    await expect(speak(() => new Response(Uint8Array.of(0, 64), { headers }))).rejects.toMatchObject({ kind: 'decode-failed' });
+    await expect(speak(() => new Response(Uint8Array.of(0xff, 0xfb, 0x90, 0, 0), { headers })))
+      .resolves.toMatchObject({ audio: 'encoded', mediaType: 'audio/mpeg' });
+  });
+
   it('keeps one second of stereo PCM at one second in the mono Clip (#487)', async () => {
     const stereo = new Uint8Array(16000 * 4);
     stereo.set([0, 64, 0, 0]);

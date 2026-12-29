@@ -2,7 +2,7 @@ import { graphemeSegments } from 'unicode-segmenter/grapheme';
 import { alignWordsToText, type TimedWord } from '../align';
 import { PCM_SAMPLE_RATE, base64ToBytes, concatBytes, encodedClip, pcmSeconds } from './audio';
 import { SynthesisError } from './errors';
-import { responseErrorText, responseJSON, throwIfAborted } from './response';
+import { consume, responseErrorText, responseJSON, throwIfAborted } from './response';
 import { mayRetryServerError, serverErrorNote, serverErrorPause } from './server-error';
 import { MULTILINGUAL, type ListVoicesOptions, type SynthesisOptions, type SynthesisResult, type Timestamp, type TTSProvider, type VoiceInfo } from './types';
 
@@ -269,7 +269,11 @@ function isQuota(status: number, reason: { code: string; message: string }): boo
   // A 400 quoting a limit is the request's — "must not exceed 2000 characters" — never the plan's
   if (status !== 403 && status !== 429) return false;
   if (RATE_CODES.has(reason.code)) return false;
-  if (status === 429 && !reason.code) return false;
+  if (status === 429 && !reason.code) {
+    // A bare "limit reached" can mean requests per second. Require explicit
+    // evidence of an exhausted allowance before stopping the whole Download.
+    return /\binsufficient (?:credits?|balance)\b|\bcharacter (?:allowance|quota) (?:used up|exhausted|exceeded)\b/i.test(reason.message);
+  }
   return QUOTA.test(`${reason.code} ${reason.message}`);
 }
 
@@ -321,8 +325,8 @@ export function createSpeechifyProvider(cfg: SpeechifyConfig, deps: SpeechifyDep
       let waits = 0;
       const retried: number[] = [];
       for (;;) {
-        throwIfAborted(signal, what);
-        const response = await request(path, init, what);
+        // Cancellation must free the shared slot during fetch and backoff too.
+        const response = await consume(() => request(path, init, what), what, signal);
         if (response.ok) {
           const waited = waits ? ` after ${waits} rate-limit wait${waits === 1 ? '' : 's'}` : '';
           // Headers alone do not finish a transfer. Hold the shared slot until the body settles.
@@ -331,12 +335,12 @@ export function createSpeechifyProvider(cfg: SpeechifyConfig, deps: SpeechifyDep
         const body = await responseErrorText(response, what, signal);
         if (response.status === 429 && waits < RATE_LIMIT_RETRIES && !isQuota(429, speechifyReason(body))) {
           waits++;
-          await pause(retryAfterMs(response));
+          await consume(() => pause(retryAfterMs(response)), what, signal);
           continue;
         }
         if (mayRetryServerError(response.status, retried.length)) {
           retried.push(response.status);
-          await pause(serverErrorPause(retried.length));
+          await consume(() => pause(serverErrorPause(retried.length)), what, signal);
           continue;
         }
         throw refusal(response.status, body, what);
