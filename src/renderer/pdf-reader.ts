@@ -270,6 +270,8 @@ export class PdfReader {
 
   pageSpans?: PdfLayout['pageSpans'];
 
+  get omittedText() { return this.layout?.omittedText; }
+
   get browsing() { return !this.following || this.openingBrowse; }
 
   beginResume() {

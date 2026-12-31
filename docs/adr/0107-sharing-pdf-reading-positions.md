@@ -21,7 +21,11 @@ the quotation or even which edition supplied it.
 For a page Locator restrict the start of the full Text Anchor to that page.
 An equally strong occurrence elsewhere on the page makes the result
 ambiguous. Searching other pages could select the only surviving copy of
-a passage skipped by this reader. A quotation can cross page and sentence
+a passage skipped by this reader. The prepared layout retains excluded SDT
+passages for this comparison. When a skipped passage wins or ties the best
+spoken match, the Reader keeps the local sentence. Prepared layout format
+2 replaces cached layouts without changing the Download plan.
+A quotation can cross page and sentence
 boundaries. Resume at the Utterance containing its first character.
 
 Keep an unverified page item and its Stamp in device-local `pdf-incoming.json`

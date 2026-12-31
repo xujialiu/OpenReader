@@ -104,6 +104,8 @@ export interface PdfLayout {
   pages: number[][];
   /** Physical page membership in half-open UTF-16 offsets of each speech Block. */
   pageSpans?: { page: number; start: number; end: number }[][];
+  /** SDT passages outside Reading, indexed by physical page for quotation disambiguation. */
+  omittedText?: string[][];
   /** Verified original ranges outside speech and their subsequent body location, if any. */
   silentRegions?: (PdfRange & {
     next?: { block: number; offset: number };

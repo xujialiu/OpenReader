@@ -7,14 +7,15 @@ import { SEGMENTATION } from '../core/segmenter/revision';
 import { nativePdf } from './pdf-native';
 
 // The format, PDF reading-order rules and shared sentence rules must all agree.
-const REVISION = [1, PDF_REVISION, SEGMENTATION].join('/');
+// Format 2 retains omitted passages for shared PDF Position verification.
+const REVISION = [2, PDF_REVISION, SEGMENTATION].join('/');
 
 export async function readForPdfLayout(uri: string, id: DocumentId): Promise<string[]> {
   const pdf = nativePdf();
   return pdf.readForLayout ? pdf.readForLayout(uri, id, REVISION) : [await pdf.extractCached(uri, id)];
 }
 
-interface StoredLayout extends Pick<PdfLayout, 'blocks' | 'runs' | 'pages' | 'language' | 'pageSpans' | 'silentRegions'> {
+interface StoredLayout extends Pick<PdfLayout, 'blocks' | 'runs' | 'pages' | 'language' | 'pageSpans' | 'silentRegions' | 'omittedText'> {
   anchors: [string, number][];
   silentHeadings?: [string, PdfRange | null][];
 }
@@ -45,8 +46,9 @@ function restore(source: PdfSource, data?: StoredLayout): PdfLayout | undefined 
     if (!data || !Array.isArray(data.blocks) || !Array.isArray(data.runs) || !Array.isArray(data.pages) ||
         data.runs.length !== data.blocks.length || data.pages.length !== data.blocks.length ||
         !Array.isArray(data.anchors) || data.language !== (source.language?.trim() || 'en')) return;
-    const { blocks, runs, pages, language, pageSpans, silentRegions } = data;
-    const layout: PdfLayout = { source, blocks, runs, pages, language, pageSpans, silentRegions, anchors: new Map(data.anchors) };
+    const { blocks, runs, pages, language, pageSpans, silentRegions, omittedText } = data;
+    if (!Array.isArray(omittedText) || omittedText.length !== source.pages.length) return;
+    const layout: PdfLayout = { source, blocks, runs, pages, language, pageSpans, silentRegions, omittedText, anchors: new Map(data.anchors) };
     if (data.silentHeadings) layout.silentHeadings = new Map(data.silentHeadings);
     return layout;
   } catch { return; }
@@ -76,8 +78,8 @@ export async function materializePdfLayout(uri: string, id: DocumentId,
       throw new Error('Could not prepare PDF reading order.', { cause: error });
     }
     if (cache) {
-      const { blocks, runs, pages, pageSpans, silentRegions, language, anchors, silentHeadings } = layout;
-      cache.write({ blocks, runs, pages, pageSpans, silentRegions, language,
+      const { blocks, runs, pages, pageSpans, silentRegions, omittedText, language, anchors, silentHeadings } = layout;
+      cache.write({ blocks, runs, pages, pageSpans, silentRegions, omittedText, language,
         anchors: [...anchors], silentHeadings: silentHeadings && [...silentHeadings] });
     }
   }

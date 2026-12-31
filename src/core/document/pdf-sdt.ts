@@ -405,6 +405,9 @@ export function buildSdtPdfLayout(source: PdfSource, structure: PdfStructuredTex
   };
   const { parts, chains } = physicalParts(structure);
   const index = alignParts(source, structure, parts);
+  // An omitted occurrence still competes with spoken copies on the same
+  // page, even when PDFKit could not map individual glyphs to a selection.
+  layout.omittedText = index.byPage.map(group => group.filter(f => f.part.silent).map(f => f.text));
   const citations = appendBlocks(layout, chains, index);
   anchorLayout(layout, structure, parts, index);
   originalSpellings(layout, index.alreadyExpanded);

@@ -394,6 +394,7 @@ export function spineIndexOf(cfi: string): number | null {
  */
 export interface RenderedSections {
   pdfPageSpans?: PdfLayout['pageSpans'];
+  pdfOmittedText?: PdfLayout['omittedText'];
   /** A saved local sentence retained while verifying a newer page quotation. */
   pdfFallback?: ReadingPlace | null;
   /**
@@ -514,7 +515,7 @@ export function resolveResume(
   function* attempt(place: ReadingPlace) {
     const page = pdfQuotationPage(place);
     const places = readLocator(place.locator, 'pdf') !== null
-      ? pdfPlaces(utterances, blocks, page, rendered.pdfPageSpans) : reportedPlaces(blocks);
+      ? pdfPlaces(utterances, blocks, page, rendered.pdfPageSpans, rendered.pdfOmittedText) : reportedPlaces(blocks);
     const resolution = yield* resolvePositionSteps(place, places);
     return resumeFrom(resolution, utterances, blocks, page !== null);
   }
@@ -548,13 +549,14 @@ export function resolveResume(
   })();
 }
 
-function resumeFrom(resolution: PositionResolution<Place & { blockId: string }>,
+function resumeFrom(resolution: PositionResolution<Place & { blockId: string | null }>,
   utterances: readonly Utterance[], blocks: readonly ReportedBlock[], requireContainingSpan: boolean): Resume {
   if (resolution.outcome === 'unresolved') {
     return { outcome: 'lost', because: resolution.because, why: resolution.search };
   }
 
   const moved = resolution.outcome === 'recovered' ? resolution.because : null;
+  if (resolution.place.blockId === null) return { outcome: 'lost', because: moved, why: 'no-utterance' };
   const at = utteranceAt(utterances, blocks.map((block) => block.id), resolution.place.blockId, resolution.start);
   // The text was found and nothing speaks it: a Block of whitespace, or a Block
   // array the Utterances were not segmented from. Neither is a place to resume

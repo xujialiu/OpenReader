@@ -252,7 +252,8 @@ function compareEarlier(printed: AnchorEvidence, anchor: TextAnchor, quote: PdfS
 /** The same Block views verify both old first-fragment anchors and complete
  * quotations. Only the final Utterance starting in a Block can continue. */
 export function pdfPlaces(utterances: readonly Utterance[], blocks: readonly PositionBlock[],
-  page: number | null = null, pageSpans?: PdfLayout['pageSpans']): PlaceReader<Place & { blockId: string }> {
+  page: number | null = null, pageSpans?: PdfLayout['pageSpans'],
+  omittedText?: PdfLayout['omittedText']): PlaceReader<Place & { blockId: string | null }> {
   const joined = new Map<number, Quotation>();
   const ends = new Map<number, number>();
   for (const utterance of utterances) {
@@ -275,7 +276,15 @@ export function pdfPlaces(utterances: readonly Utterance[], blocks: readonly Pos
   // character. The Block can start earlier and the quotation can end later.
   // Never let a missing quotation fall through to a copy on a different page.
   if (page !== null) {
-    function* onPage() {
+    function* onPage(page: number) {
+      // A tie is ambiguous even when only one occurrence can be spoken.
+      // A winning omitted occurrence has no target in the local Reading.
+      for (const text of omittedText?.[page] ?? []) {
+        yield {
+          locator: createLocator('pdf', 'pdf:page:' + page), blockId: null, text,
+          match: (anchor: TextAnchor) => searchTextAnchor(anchor, text, { approximate: false }),
+        };
+      }
       for (const [index, block] of blocks.entries()) {
         const spans = pageSpans?.[index];
         const ranges = spans ? spans.filter(s => s.page === page)
@@ -301,7 +310,7 @@ export function pdfPlaces(utterances: readonly Utterance[], blocks: readonly Pos
         }
       }
     }
-    return { at: () => [...onPage()], places: () => [] };
+    return { at: () => [...onPage(page)], places: () => [] };
   }
   function* places(locator?: string) {
     for (const [index, block] of blocks.entries()) {

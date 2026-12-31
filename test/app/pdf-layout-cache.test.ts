@@ -63,7 +63,7 @@ it.each([false, true])('restores the joined sentence, selection and Download wit
     native.readSdt.mockResolvedValue(sdtFixture(workerSource, [[0, 1]]));
   }
   const first = await (await import('../../src/app/pdf')).loadPdf(id);
-  expect(native.readForLayout).toHaveBeenCalledWith('original', id, [1, PDF_REVISION, SEGMENTATION].join('/'));
+  expect(native.readForLayout).toHaveBeenCalledWith('original', id, [2, PDF_REVISION, SEGMENTATION].join('/'));
   expect(native.storePreparedPart.mock.calls.map(call => call[3])).toEqual(['layout']);
   (await import('../../src/core/document/pdf-narration')).pdfNarration(first.blocks, 'en');
   (await import('../../src/core/document/pdf-passage')).selectionOrder(first.source);
@@ -123,6 +123,35 @@ it.each([false, true])('restores a citation across cached Blocks with an earlier
   expect(native.readSdt).toHaveBeenCalledOnce();
   expect(pdfReadingPercentage(restored, saved)).toBe(0);
   expect(pdfReadingPlace(segmentNarration(restored.blocks, 'en')[0], restored.blocks, 'original')).toEqual(saved);
+});
+
+it('ranks an omitted table occurrence before choosing a spoken copy from a new or cached PDF (#1126)', async () => {
+  const lines = ['Body. Echo.', 'Cell. Echo.'];
+  const data = { language: 'en', pages: [{ text: lines.join('\n'), width: 500, height: 600, label: '1',
+    lines: lines.map((line, i) => {
+      const start = i ? lines[0].length + 1 : 0;
+      return { start, end: start + line.length, x: 30, y: 80 + i * 100, width: 150, height: 12 };
+    }) }], outline: [] };
+  const structure = JSON.parse(sdtFixture(data));
+  structure.content[1].type = 'table';
+  native.readSdt.mockResolvedValue(JSON.stringify(structure));
+  const json = JSON.stringify(data);
+  native.readForLayout.mockResolvedValue([json, 'stamp']);
+  const first = await (await import('../../src/app/pdf')).loadPdf(id);
+  const snapshot = native.storePreparedPart.mock.calls[0][4];
+  native.readForLayout.mockResolvedValue([json, 'stamp', snapshot]);
+  vi.resetModules();
+  const restored = await (await import('../../src/app/pdf')).loadPdf(id);
+  expect(native.readSdt).toHaveBeenCalledOnce();
+  for (const layout of [first, restored]) {
+    expect(layout.blocks.map(b => b.text)).toEqual([lines[0]]);
+    const progress = (prefix: string) => pdfReadingPercentage(layout, {
+      locator: createLocator('pdf', 'pdf:page:0'), anchor: { exact: 'Echo.', prefix, suffix: '' },
+    });
+    expect(progress('')).toBeNull();
+    expect(progress('Cell. ')).toBeNull();
+    expect(progress('Body. ')).toBeGreaterThan(0);
+  }
 });
 
 it('Rechecks revision 26 bookmark coverage and reuses the saved Clips after the split (#680)', async () => {

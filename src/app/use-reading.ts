@@ -1325,7 +1325,8 @@ export function useReading(
       const sharedPage = pdfQuotationPage(stored) !== null;
       const rendered = {
         spine: renderedRef.current?.spine ?? 0, reported: reportedSectionsRef.current,
-        pdfPageSpans: pdf?.pageSpans, pdfFallback: sharedPage ? pdfSync?.fallback(stored) : null,
+        pdfPageSpans: pdf?.pageSpans, pdfOmittedText: pdf?.omittedText,
+        pdfFallback: sharedPage ? pdfSync?.fallback(stored) : null,
       };
       const signal = pdf?.beginResume();
       const silent = pdf?.restoreSilentPosition(stored, next) ?? null;
