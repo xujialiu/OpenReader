@@ -77,3 +77,6 @@
 | 1.3.2 | 88 | Formal | Trial and Unlock | Off | Internal `owner` (automatic), submitted for App Store review with automatic release after approval | VALID | `5fdec6a4` |
 | 1.3.2 | 89 | Free test | None | Off | Internal `owner` (automatic), external `public`, WAITING_FOR_BETA_REVIEW | VALID | `5fdec6a4` |
 | 1.3.2 | 90 | Debug | None | On | Internal `owner` (automatic) | VALID | `5fdec6a4` |
+| 1.3.3 | 91 | Formal | Trial and Unlock | Off | Internal `owner` (automatic), submitted for App Store review with automatic release after approval | VALID | `cdd07abe` |
+| 1.3.3 | 92 | Free test | None | Off | Internal `owner` (automatic), external `public`, WAITING_FOR_BETA_REVIEW | VALID | `cdd07abe` |
+| 1.3.3 | 93 | Debug | None | On | Internal `owner` (automatic) | VALID | `cdd07abe` |
