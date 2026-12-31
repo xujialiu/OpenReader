@@ -146,7 +146,10 @@ function passwordRefused(message: string): never {
 }
 
 export function useSync(settings: AppSettings, library: Library, deps: SyncDeps = PLATFORM): { sync: SyncHandle; last: SyncOutcome | null } {
-  const [last, setLast] = useState<SyncOutcome | null>(null);
+  const [report, setReport] = useState<{ folder: SyncSettings; outcome: SyncOutcome } | null>(null);
+  // A completed run belongs to its activation, even across Settings visits.
+  const { enabled, url, username } = settings.sync;
+  if (report && (!enabled || report.folder.url !== url || report.folder.username !== username)) setReport(null);
   const settingsRef = useRef(settings);
   const libraryRef = useRef(library);
   const depsRef = useRef(deps);
@@ -214,7 +217,7 @@ export function useSync(settings: AppSettings, library: Library, deps: SyncDeps 
               `${outcome.adopted.length} places taken, ${outcome.uploaded ? 'uploaded' : 'nothing uploaded'}` +
               (outcome.warning ? `; ${syncWarning(outcome)}` : ''),
           );
-          setLast(outcome);
+          setReport({ folder: settingsRef.current.sync, outcome });
         },
       });
     }
@@ -229,7 +232,6 @@ export function useSync(settings: AppSettings, library: Library, deps: SyncDeps 
    * status line blank (measured 2026-09-21). This effect is declared after the
    * ref-updating one, so by the time it runs the refs are current.
    */
-  const enabled = settings.sync.enabled;
   const wasEnabledRef = useRef(enabled);
   useEffect(() => {
     const was = wasEnabledRef.current;
@@ -295,5 +297,5 @@ export function useSync(settings: AppSettings, library: Library, deps: SyncDeps 
   }, []);
 
   const sync = useMemo<SyncHandle>(() => ({ poke, wait, check }), [poke, wait, check]);
-  return { sync, last };
+  return { sync, last: report?.outcome ?? null };
 }

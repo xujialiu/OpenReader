@@ -99,6 +99,7 @@ export function SyncScreen() {
   const beginEdit = () => {
     if (locked || !editable.current) return false;
     activeCheck.current = null;
+    setRefused(null);
     setPending(null);
     setShownEdit(++latestEdit.current);
     return true;
