@@ -293,6 +293,15 @@ export function createWebDAVClient(cfg: WebDAVConfig, deps: { fetch: typeof fetc
         if (response.status === 404) throw new WebDAVError('not-found', `No backup on the server yet (${target} not found).`, 404);
         // Only a complete representation may enter the malformed-file repair path.
         if (response.status !== 200) throw failed('Download', response);
+        // A proxy may have changed a partial response's status to 200.
+        // A byte range must cover the whole file before we can replace it.
+        const range = response.headers?.get('Content-Range');
+        if (range) {
+          const full = /^bytes\s+0+-(\d+)\/(\d+)$/i.exec(range.trim());
+          if (!full || !Number.isSafeInteger(Number(full[2])) || Number(full[1]) + 1 !== Number(full[2])) {
+            throw new WebDAVError('http', 'The server did not return a complete file.', response.status);
+          }
+        }
         const text = await response.text();
         if (redirectedPage(response, target) && !text.trimStart().startsWith('{')) {
           throw new WebDAVError('http', 'The download was redirected to a web page.', response.status);

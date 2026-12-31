@@ -216,6 +216,16 @@ describe('download', () => {
     expect(init.cache).toBe('no-store');
   });
 
+  it.each(['bytes 1-2/3', 'Bytes 0-1/3', 'bytes 0-1/*'])('refuses a fragment even if %s parses as JSON (#1129)', async range => {
+    const dav = client(async () => new Response('{}', { headers: { 'Content-Range': range } }));
+    await expect(dav.download('f.json')).rejects.toMatchObject({ kind: 'http' });
+  });
+
+  it('leaves a complete malformed file eligible for repair (#1129)', async () => {
+    const dav = client(async () => new Response('é', { headers: { 'Content-Range': 'bytes 0-1/2' } }));
+    await expect(dav.download('f.json')).resolves.toBe('é');
+  });
+
   it('reports a server without the file as not-found, naming the file', async () => {
     await expect(client(vi.fn(async () => status(404))).download('zotero-tts-settings.json')).rejects.toMatchObject({
       kind: 'not-found',

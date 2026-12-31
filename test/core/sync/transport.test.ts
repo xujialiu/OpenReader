@@ -428,6 +428,38 @@ describe('WebDAV filename transition', () => {
     expect(complete).not.toHaveBeenCalled();
   });
 
+  it.each([current, legacy])('keeps both files after a partial byte range from %s with HTTP 200 (#1129)', async name => {
+    const a = item(A, 10), b = item(B, 20);
+    const complete = vi.fn();
+    const requests: string[] = [];
+    let stored = serializePositionsFile([a]);
+    let partial = true;
+    const client = createWebDAVClient(folder, { fetch: async (url, init) => {
+      if (init?.method === 'PUT') {
+        stored = String(init.body);
+        return new Response(null, { status: 204 });
+      }
+      const file = String(url).endsWith(current) ? current : legacy;
+      requests.push(file);
+      const bytes = file === current ? stored : serializePositionsFile([b]);
+      if (!partial || file !== name) return new Response(bytes);
+      return new Response(bytes.slice(0, -1), {
+        headers: { 'Content-Range': `bytes 0-${bytes.length - 2}/${bytes.length}` },
+      });
+    } });
+    const h = harness(null, [], { client, pendingMerge: () => complete });
+    expect(await h.transport.flush('launch')).toMatchObject({ result: 'error', uploaded: false });
+    expect(stored).toBe(serializePositionsFile([a]));
+    expect(h.adopted).toEqual([]);
+    expect(complete).not.toHaveBeenCalled();
+
+    partial = false;
+    expect(await h.transport.flush('retry')).toMatchObject({ result: 'ok', uploaded: true });
+    expect(requests).toEqual([current, legacy, current, legacy]);
+    expect(stored).toBe(serializePositionsFile([a, b]));
+    expect(complete).toHaveBeenCalledOnce();
+  });
+
   it.each([
     [current, 200], [legacy, 200], ['PUT', 200],
     [current, 404], [legacy, 404], ['PUT', 404],
