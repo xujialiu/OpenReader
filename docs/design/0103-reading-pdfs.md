@@ -90,6 +90,6 @@ After pausing on an iPhone, a reader who independently adds the same PDF on an i
 
 Reading Progress in the Library measures where the saved sentence begins in the words available for listening. Ten pages of photographs add no spoken text, and a sentence on two pages counts once. Leave the percentage out when the saved sentence cannot be verified or the full length is unknown. A scanned volume with no readable text can therefore remember a page without showing a percentage.
 
-The first release covers OpenReader devices. Someone switching between OpenReader and Zotero-OpenReader will still have two separate places in the PDF. A reader can use the page number to find the passage on the desktop in the meantime.
+The first release covered OpenReader devices. [Continuing on the desktop](0107-sharing-pdf-reading-positions.md) extends sentence resume to Zotero-OpenReader.
 
 The original reading experience in [issue 624](https://github.com/xujialiu/OpenReader/issues/624) revisits the reasons [decision 0007](0007-epub-first-other-formats-later.md) deferred PDF. The engineering record is in [ADR 0103](../adr/0103-reading-pdfs.md).

@@ -134,6 +134,48 @@ function incoming(page: number): PositionsItem {
     stamp: { at: row.stamp.at + 100, device: 'tablet' } };
 }
 
+it('takes a verified Zotero quotation without rewriting it on replay or leave (#1126)', async () => {
+  const newer = { ...incoming(4), locator: 'pdf:page:4', anchor: { prefix: 'Remote ', exact: 'stop.', suffix: '' } };
+  folder = serializePositionsFile([newer]);
+  await act(async () => { expect((await sync.flush('foreground'))?.adopted).toEqual([id]); });
+  expect(host.shown).toHaveBeenLastCalledWith(4);
+  expect(host.entries[0].position?.stamp).toEqual(newer.stamp);
+  expect(host.entries[0].pdfCandidate).toBeUndefined();
+  await act(async () => { host.page!.onTap(4); });
+  await act(async () => { host.reading!.left(id); });
+  expect(host.shell.library.positionsItems()).toEqual([newer]);
+  expect(folder).toBe(serializePositionsFile([newer]));
+});
+
+it('keeps a local sentence and remote bytes after an unverified page, then stamps a new choice above both', async () => {
+  const local = host.entries[0].position;
+  const newer = { ...incoming(4), locator: 'pdf:page:2' };
+  folder = serializePositionsFile([newer]);
+  await act(async () => { await sync.flush('foreground'); });
+  expect(host.shown).toHaveBeenLastCalledWith(1);
+  expect(host.entries[0].position).toBe(local);
+  expect(host.entries[0].pdfCandidate?.stamp).toEqual(newer.stamp);
+  expect((await sync.flush('play'))?.adopted).toEqual([]);
+  expect(folder).toBe(serializePositionsFile([newer]));
+  await act(async () => { host.page!.onTap(3); });
+  await act(async () => { host.reading!.left(id); });
+  expect(host.entries[0].pdfCandidate).toBeUndefined();
+  expect(host.entries[0].position!.stamp.at).toBeGreaterThan(newer.stamp.at);
+  expect(host.entries[0].position!.anchor.exact).toBe(blocks[3].text);
+  expect(folder).toBe(serializePositionsFile(host.shell.library.positionsItems()));
+});
+
+it('cannot undo a pending page quotation when Sync and leave share one render', async () => {
+  const newer = { ...incoming(4), locator: 'pdf:page:4' };
+  folder = serializePositionsFile([newer]);
+  await act(async () => {
+    await sync.flush('foreground');
+    host.reading!.left(id);
+  });
+  expect(host.shell.library.positionsItems()).toEqual([newer]);
+  expect(folder).toBe(serializePositionsFile([newer]));
+});
+
 it('keeps the newer PDF position in both stores when leaving before the adoption renders (#673)', async () => {
   const newer = incoming(4);
   folder = serializePositionsFile([newer]);
@@ -266,6 +308,10 @@ it.each([
   ['openreader-pdf-v1', 'pdf:1:04:0'],
   ['openreader-pdf-v1', 'pdf:1:4:-1'],
   ['openreader-pdf-v1', 'pdf:1:4:9007199254740992'],
+  ['openreader-pdf-v1', 'pdf:page:04'],
+  ['openreader-pdf-v1', 'pdf:page:-1'],
+  ['openreader-pdf-v1', 'pdf:page:4:0'],
+  ['openreader-pdf-v1', 'pdf:page:9007199254740992'],
 ])('Sync carries %s with Locator %s without applying it (#639)', async (format, locator) => {
   const local = host.entries[0].position;
   const opaque = { ...incoming(4), format, locator };

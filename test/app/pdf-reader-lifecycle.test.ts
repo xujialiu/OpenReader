@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_SETTINGS, type AppSettings } from '../../src/app/settings';
 import { useReading, type Reading } from '../../src/app/use-reading';
 import PdfView from '../../src/app/pdf-view';
-import { createLocator, readingPlaceAt, type DocumentId, type ReadingPlace } from '../../src/core/document';
+import { createLocator, readingPlaceAt, readLocator, type DocumentId, type ReadingPlace } from '../../src/core/document';
 import type { PdfLayout } from '../../src/core/document/pdf';
 import { pdfNarration } from '../../src/core/document/pdf-narration';
 import { pdfReadingPlace } from '../../src/core/document/pdf-position';
@@ -99,6 +99,81 @@ async function mount(initial = 0, resume: ReadingPlace | null = null, doubleTapT
 }
 
 describe('PDF Reader and Reading', () => {
+  it('waits for Pause before moving to a late desktop sentence and lets subsequent speech win', async () => {
+    const p = await mount();
+    await p.load();
+    await p.event({ kind: 'ready', page: 0 });
+    await p.press(r => r.play());
+    await p.press(r => {
+      probe.cue(0);
+      expect(r.resumeAt(readingPlaceAt(createLocator('pdf', 'pdf:page:2'), 'Third page.', 0, 11))).toBe(false);
+    });
+    expect(p.status.utterance).toBe(0);
+    await p.press(r => r.pause());
+    expect(p.status.utterance).toBe(1);
+    await p.press(r => r.play());
+    await p.press(r => {
+      probe.cue(1);
+      expect(r.readingPosition()).toBeNull();
+      expect(r.resumeAt(readingPlaceAt(createLocator('pdf', 'pdf:page:0'), 'First sentence.', 0, 15))).toBe(false);
+      probe.cue(2);
+    });
+    await p.press(r => r.pause());
+    expect(p.status.utterance).toBe(2);
+    await p.press(r => expect(r.readingPosition()?.anchor.exact).toContain('Another sentence'));
+  });
+
+  it('starts at the complete local sentence and does not re-stamp the desktop fragment on the first cue', async () => {
+    const remote = readingPlaceAt(createLocator('pdf', 'pdf:page:4'), 'on the last page.', 0, 17);
+    const p = await mount(0, remote);
+    await p.load();
+    await p.event({ kind: 'ready', page: 0 });
+    expect(p.status.utterance).toBe(2);
+    await p.press(r => r.play());
+    expect(probe.starts).toEqual([2]);
+    await p.press(r => {
+      probe.cue(2);
+      expect(r.readingPosition()).toBeNull();
+      probe.cue(3);
+      expect(r.readingPosition()?.anchor.exact).toBe('More prose.');
+    });
+  });
+
+  it('reports a missing desktop passage and leaves its Stamp alone on a fallback Play', async () => {
+    const remote = readingPlaceAt(createLocator('pdf', 'pdf:page:1'), 'Third page.', 0, 11);
+    const p = await mount(2, remote);
+    await p.load();
+    await p.event({ kind: 'ready', page: 0 });
+    expect(p.status.resumeNeedsAttention).toBe(true);
+    expect(p.status.utterance).toBeNull();
+    await p.press(r => r.play());
+    expect(probe.starts).toEqual([1]);
+    await p.press(r => {
+      probe.cue(1);
+      expect(r.readingPosition()).toBeNull();
+      probe.cue(2);
+      expect(r.readingPosition()?.anchor.exact).toBe('Another sentence begins on the last page.');
+    });
+  });
+
+  it('saves the physical start page of a new sentence within a continued SDT Block', async () => {
+    const source = { ...layout.source, pages: layout.source.pages.map((page, i) => i !== 3 ? page :
+      { ...page, text: 'Another sentence ended.' }) };
+    const data = buildSdtPdfLayout(source, JSON.parse(sdtFixture(source, [[2, 3]])));
+    const p = await mount();
+    await p.load(data);
+    await p.event({ kind: 'ready', page: 0 });
+    const sentences = pdfNarration(data.blocks, data.language);
+    const at = sentences.findIndex(u => u.text === 'More prose.');
+    expect(at).toBeGreaterThan(0);
+    expect(data.blocks[sentences[at].spans[0].block].cfi).toContain(':3:');
+    await p.press(r => r.play());
+    await p.press(r => {
+      probe.cue(at);
+      expect(readLocator(r.readingPosition()!.locator, 'pdf')).toBe('pdf:page:4');
+    });
+  });
+
   it('waits for the verified PDF sentence on Play without revealing the local fallback first (#766)', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const p = await mount(4, moved);

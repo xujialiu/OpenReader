@@ -58,10 +58,11 @@ deleting it; #68); never on a timer while reading. It also waits on one, bounded
 Turning Sync back on forces a run past any previous failure's retry window,
 using the current settings; ordinary lifecycle pokes keep their backoff (#177).
 
-**What the shelf does** with an adopted item is `src/app/sync-items.ts`: an item
-newer than the entry's position replaces it, the shelf Stamp follows when the
-item is newer still, and a Document this device does not hold is not its to
-keep.
+**What the shelf does** with an adopted item is in `src/app/sync-items.ts`.
+The newest position wins. For a [PDF page quotation](../../../docs/adr/0107-sharing-pdf-reading-positions.md)
+the Reader verifies the words at their physical page before replacing this
+device's sentence. Until then the pending item keeps its original Stamp for
+Sync. A Document this device does not hold stays in the Positions File.
 
 ## The other three files in the folder
 

@@ -38,7 +38,7 @@ import { recordingProvider } from '../core/providers/recording';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { PdfReader } from '../renderer/pdf-reader';
 import { pdfNarration } from '../core/document/pdf-narration';
-import { pdfOriginalOffset, pdfReadingPlace } from '../core/document/pdf-position';
+import { pdfLocator, pdfOriginalOffset, pdfQuotationPage, pdfReadingPlace } from '../core/document/pdf-position';
 import { useColorScheme } from 'react-native';
 
 import { asDocumentId, createLocator, readLocator, readingPlaceAt, type ReadingPlace } from '../core/document';
@@ -416,6 +416,7 @@ export function useReading(
   pdf?: PdfReader,
   links?: { onDocumentLink(href: string, origin: string): void; markdownLinks?: readonly string[] },
   browseHref?: string,
+  pdfSync?: { fallback(place: ReadingPlace): ReadingPlace | null; confirm(place: ReadingPlace): void },
 ): Reading {
   const dialect = pdf ? 'pdf' : 'epub';
   const { hasKey, writtenAt } = credentials;
@@ -569,6 +570,9 @@ export function useReading(
    * before its chapter has rendered.
    */
   const reachedRef = useRef<{ place: ReadingPlace | null; toWrite: ReadingPlace | null }>({ place: resume, toWrite: null });
+  // An incoming quotation and the Utterance containing its start can have
+  // different boundaries. Replaying it must keep the original remote Stamp.
+  const pdfBaseline = useRef<{ place: ReadingPlace; utterance: Utterance | undefined } | null>(null);
   /**
    * No starting sentence has been chosen: it opened with no stored place, no
    * place has arrived from another device, and nothing has been played, tapped
@@ -776,6 +780,7 @@ export function useReading(
     // An older PDF save quoted only the first Block. Resuming that very
     // sentence must not turn a longer quotation into a newer Stamp (#682).
     const held = reachedRef.current.place;
+    if (held && pdfBaseline.current?.place === held && pdfBaseline.current.utterance === utterance) return held;
     if (held && readLocator(held.locator, 'pdf') === block.cfi) {
       if (joined && samePlace(held, place, 'pdf')) return held;
       // An older position may also use the original PDFKit blank (#696).
@@ -786,7 +791,15 @@ export function useReading(
         if (original && samePlace(held, original, 'pdf')) return held;
       }
     }
-    return joined ? pdfReadingPlace(utterance, loadedBlocksRef.current) : place;
+    const position = joined ? pdfReadingPlace(utterance, loadedBlocksRef.current) : place;
+    // SDT can append a later page to an existing Block. Only that case
+    // needs a page Locator in place of the more precise native Block.
+    const page = pdf.pageSpans?.[span.block]?.find(s => s.start <= span.start && span.start < s.end)?.page;
+    if (position && page !== undefined && pdfLocator(block.cfi)?.page !== page) {
+      if (held && samePlace(held, position, 'pdf')) return held;
+      return { ...position, locator: createLocator('pdf', 'pdf:page:' + page) };
+    }
+    return position;
   }, [dialect, pdf]);
 
   /**
@@ -821,6 +834,12 @@ export function useReading(
         // (#96), after the Clip is prepared and the graph resumed, never at Play
         // while synthesis is still pending.
         if (playIntent.current && engineRef.current?.snapshot().playing) {
+          // No saved local sentence survived. Playing the fallback page
+          // alone is not new progress over the unverified remote item.
+          const baseline = pdfBaseline.current;
+          if (baseline && !baseline.utterance && baseline.place === reachedRef.current.place) {
+            baseline.utterance = loadedRef.current[cue.utterance];
+          }
           const place = placeAt(cue.utterance);
           const late = lateRef.current;
           if (place && late) {
@@ -1094,6 +1113,7 @@ export function useReading(
       // Settings can recover before a pending Skip lands. Saving must have
       // been enabled at the press and still be enabled now (#1124).
       const saveChoice = !choice || (choice.savingEnabledAtPress && utterance !== (atRef.current ?? 0));
+      if (pdfBaseline.current && !pdfBaseline.current.utterance) pdfBaseline.current = null;
       seekTo(utterance, true, choice?.target);
       if (!paused || !saveChoice || !settings.savePositionWhilePaused || atRef.current === null) return;
       const place = placeAt(atRef.current);
@@ -1302,7 +1322,11 @@ export function useReading(
     (next: readonly Utterance[], reported: readonly ReportedBlock[], before?: () => void): boolean => {
       const stored = resumeRef.current;
       if (!stored) return false;
-      const rendered = { spine: renderedRef.current?.spine ?? 0, reported: reportedSectionsRef.current };
+      const sharedPage = pdfQuotationPage(stored) !== null;
+      const rendered = {
+        spine: renderedRef.current?.spine ?? 0, reported: reportedSectionsRef.current,
+        pdfPageSpans: pdf?.pageSpans, pdfFallback: sharedPage ? pdfSync?.fallback(stored) : null,
+      };
       const signal = pdf?.beginResume();
       const silent = pdf?.restoreSilentPosition(stored, next) ?? null;
       if (silent !== null) {
@@ -1320,7 +1344,7 @@ export function useReading(
       const searchStart = signal && DEBUG_MODE ? performance.now() : 0;
       const result = resolveResume(stored, next, reported, rendered, signal);
       const apply = (found: Resume, delayed: boolean) => {
-        if (found.outcome !== 'resumed') {
+        if (found.outcome === 'waiting' || (found.outcome === 'lost' && !sharedPage)) {
           resumeLostRef.current = found.outcome === 'waiting' ? null : resumeSentence(found);
           return false;
         }
@@ -1328,10 +1352,20 @@ export function useReading(
         resumeLostRef.current = null;
         adoptedPendingRef.current = false;
         const sentence = resumeSentence(found);
-        atRef.current = found.utterance;
+        if (found.outcome === 'resumed') atRef.current = found.utterance;
+        if (sharedPage) {
+          const at = atRef.current;
+          pdfBaseline.current = { place: stored, utterance: at === null ? undefined : next[at] };
+          if (found.outcome === 'resumed' && !found.remoteFailure) pdfSync?.confirm(stored);
+        }
         if (!delayed) before?.();
+        if (found.outcome === 'lost') {
+          unreadRef.current = atRef.current === null;
+          setStatus(was => ({ ...was, resume: sentence, resumeNeedsAttention: true }));
+          return true;
+        }
         seekTo(found.utterance, !browsingLink.current && (!delayed || !pdf?.browsing));
-        setStatus((was) => ({ ...was, resume: sentence, resumeNeedsAttention: found.moved !== null || found.agreement === 'aligned' }));
+        setStatus((was) => ({ ...was, resume: sentence, resumeNeedsAttention: !!found.remoteFailure || found.moved !== null || found.agreement === 'aligned' }));
         return true;
       };
       if (!(result instanceof Promise)) {
@@ -1366,7 +1400,7 @@ export function useReading(
       });
       return true;
     },
-    [pdf, seekTo, abandonResume, report, document],
+    [pdf, seekTo, abandonResume, report, document, pdfSync],
   );
 
   /**
@@ -1437,7 +1471,8 @@ export function useReading(
       }
       const at = atRef.current;
       const here = resumeRef.current === null && at !== null ? placeAt(at) : null;
-      if (here && samePlace(here, place, dialect)) {
+      if (here && samePlace(here, place, dialect) &&
+          (place === reachedRef.current.place || pdfQuotationPage(place) === null)) {
         // A pending Skip holds its origin in atRef even before the first
         // highlight. Confirm that sentence and release the silenced engine
         // before the older section can move a paused Reading away (#910).

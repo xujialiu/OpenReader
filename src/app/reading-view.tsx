@@ -351,9 +351,17 @@ function ReadingPage({
   const onDocumentLink = useCallback((href: string, origin: string) => {
     if (shown && (!visit || visit.current())) linkHandler.current?.(href, origin);
   }, [shown, visit]);
+  const { confirmPdfPosition } = library;
+  const pdfSync = useMemo(() => pdf && ({
+    fallback(place: ReadingPlace) {
+      const entry = currentEntry(document.identity.id);
+      return entry?.pdfCandidate === place ? entry.position : null;
+    },
+    confirm(place: ReadingPlace) { confirmPdfPosition(document.identity.id, place); },
+  }), [pdf, currentEntry, confirmPdfPosition, document.identity.id]);
   const reading = useReading(settings, { hasKey, writtenAt: credentialsWrittenAt }, position, document.identity.id,
     onStopped, onSpeech, onSlept, onPointed, showIllustration, pdf,
-    pdf ? undefined : { onDocumentLink, markdownLinks: activeLinks }, browseHref);
+    pdf ? undefined : { onDocumentLink, markdownLinks: activeLinks }, browseHref, pdfSync);
   /** Set beside Play, which also owns the pre-Play sync wait. */
   const pauseRef = useRef<typeof reading.pauseForSelection>(() => undefined);
   const pauseForLookup = useCallback((carryOn: () => void) => pauseRef.current(carryOn), []);
@@ -528,13 +536,17 @@ function ReadingPage({
     // Sync can commit before its adoption reaches this view, even in the
     // render that unmounts it. A rename or shelf reorder keeps the position
     // object. A new position retires this particular stop/leave write (#673).
-    let saved = current(documentId)?.position;
+    const latest = () => {
+      const entry = current(documentId);
+      return entry?.pdfCandidate ?? entry?.position;
+    };
+    let saved = latest();
     positionRef.current = () => {
-      if (saved === undefined || current(documentId)?.position !== saved) return;
+      if (saved === undefined || latest() !== saved) return;
       onReachedRef.current(place);
       // A throttled sentence may first reach the Library on stop. If the
       // file refused it, leave can retry that same position (#674).
-      saved = current(documentId)?.position;
+      saved = latest();
     };
   }, [current, documentId]);
 
@@ -783,7 +795,8 @@ function ReadingPage({
       playRequestRef.current = null;
       setAwaitingSync(false);
       if (outcome && outcome !== 'late' && outcome.adopted.includes(document.identity.id)) {
-        const place = library.current(document.identity.id)?.position;
+        const entry = library.current(document.identity.id);
+        const place = entry?.pdfCandidate ?? entry?.position;
         if (place && reading.resumeAt(place)) positionRef.current = null;
       }
       reading.play();

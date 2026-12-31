@@ -1,6 +1,6 @@
 import type { ReadingPlace } from '../core/document';
 import type { PdfLayout } from '../core/document/pdf';
-import { pdfSilentResume } from '../core/document/pdf-position';
+import { pdfPositionSpans, pdfSilentResume } from '../core/document/pdf-position';
 import { pdfNarration } from '../core/document/pdf-narration';
 import type { Utterance } from '../core/segmenter';
 import { resolveResume, type Resume } from '../renderer/cursor';
@@ -14,7 +14,7 @@ export function pdfReadingPercentage(layout: PdfLayout, place: ReadingPlace, sig
   const utterances = pdfNarration(layout.blocks, layout.language);
   const silent = pdfSilentResume(layout, place, utterances);
   if (silent) return percentage(utterances, silent.utterance);
-  const rendered = { spine: 1, reported: new Set([0]) };
+  const rendered = { spine: 1, reported: new Set([0]), pdfPageSpans: pdfPositionSpans(layout) };
   const result = resolveResume(place, utterances, layout.blocks, rendered, signal);
   const verified = (found: Resume | null) => found?.outcome === 'resumed' && found.agreement === 'exact'
     ? percentage(utterances, found.utterance) : null;

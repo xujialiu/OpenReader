@@ -44,8 +44,9 @@ import { useRowSweep } from './use-sweep';
 function documentSubtitle(entry: LibraryEntry, format: string | undefined, path: string | undefined, percentage: number | null) {
   if (path !== undefined) return format ? path : `${path} · File not on this device`;
   if (!format) return 'The file for this book is not on this device any more. The place it was left is kept; add the book again to read it.';
-  if (!entry.position) return `Not started · ${format}`;
-  const at = entry.position.stamp.at;
+  const position = percentage !== null ? entry.pdfCandidate ?? entry.position : entry.position;
+  if (!position) return `Not started · ${format}`;
+  const at = position.stamp.at;
   const saved = new Date(at);
   const two = (value: number) => String(value).padStart(2, '0');
   const date = at > 0 && Number.isFinite(saved.getTime())
@@ -361,7 +362,7 @@ function LibraryDocument({ entry, focused, format, path, onPress, onActions, dis
   const present = format !== undefined;
   const cover = useDocumentCover(entry, present);
   // Back can reveal these rows before focus returns. Pause PDF work without hiding verified progress.
-  const percentage = useReadingPercentage(entry.id, present && path === undefined ? entry.position : null, focused);
+  const percentage = useReadingPercentage(entry.id, present && path === undefined ? entry.pdfCandidate ?? entry.position : null, focused);
   const progress = documentSubtitle(entry, format, path, percentage);
   return <DocumentRow title={entry.title} progress={progress} cover={cover} wholePage={entry.format === 'pdf'} onPress={onPress} onLongPress={onActions} onActions={onActions} disabled={disabled} selected={selected} />;
 }

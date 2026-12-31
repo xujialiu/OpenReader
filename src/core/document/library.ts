@@ -64,6 +64,8 @@ export interface LibraryEntry extends DocumentIdentity {
   title: string;
   /** Where speech stopped, with its own Stamp. Null until the owner has read some of it. */
   position: ReadingPosition | null;
+  /** Awaiting text verification. Stored separately from library.json (ADR 0107). */
+  pdfCandidate?: ReadingPosition;
   /** When the owner last touched this Document, on which device. Orders the shelf; never compared across devices. */
   stamp: Stamp;
 }

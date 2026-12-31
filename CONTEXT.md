@@ -279,8 +279,9 @@ the words are spoken. It belongs to the owner rather than to a document.
 _Avoid_: scroll mode, follow mode, scroll style
 
 **Locator**:
-Where a reading position points, in the document's own format: for an EPUB,
-the paragraph its sentence is in. A paragraph, never a sentence.
+The part of a Document where a Reading Position should be found. In an EPUB
+it names a paragraph. In a PDF it can name a Block or the physical page
+where the sentence begins. The Text Anchor identifies the words there.
 _Avoid_: CFI (as a type name), path, selector, pointer
 
 **Text Anchor**:

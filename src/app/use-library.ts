@@ -113,6 +113,8 @@ export interface Library {
    * Reading is paused (#96), which is not the Document being heard (#228).
    */
   reached(id: DocumentId, place: ReadingPlace): void;
+  /** Only the Reader can verify a pending page quotation against its PDF. */
+  confirmPdfPosition(id: DocumentId, place: ReadingPlace): void;
   /** This device's Device Name (CONTEXT.md), which every Stamp written here carries. */
   device: string;
   /**
@@ -430,16 +432,28 @@ export function useLibrary(): Library {
         if (unsaved.current) commit(was => was);
         return;
       }
-      change(id, (entry) => ({
-        ...entry,
-        position: stampPlace(place, nextStamp(Date.now(), deviceRef.current, entry.position?.stamp)),
-      }));
+      change(id, (entry) => {
+        const previous = entry.pdfCandidate ?? entry.position;
+        const next = { ...entry, position: stampPlace(place, nextStamp(Date.now(), deviceRef.current, previous?.stamp)) };
+        delete next.pdfCandidate;
+        return next;
+      });
     },
     [change, commit],
   );
 
   const positionsItems = useCallback(() => itemsOf(entriesRef.current, deviceRef.current), []);
   const current = useCallback((id: DocumentId) => entriesRef.current.find((one) => one.id === id) ?? null, []);
+  const confirmPdfPosition = useCallback((id: DocumentId, place: ReadingPlace) => {
+    // Verification can finish after a new save, deletion or another Sync.
+    if (current(id)?.pdfCandidate !== place) return;
+    change(id, entry => {
+      if (entry.pdfCandidate !== place) return entry;
+      const next = { ...entry, position: entry.pdfCandidate };
+      delete next.pdfCandidate;
+      return next;
+    });
+  }, [current, change]);
 
   const adopt = useCallback(
     (items: readonly PositionsItem[]): readonly DocumentId[] => {
@@ -513,7 +527,7 @@ export function useLibrary(): Library {
     if (failures.length === 1) throw failures[0];
     if (failures.length) throw new Error(failures.map(describe).join(' '));
   }, [commit]);
-  return { folders, folderSnapshot, entries, loading, note, dismissNote, beginOperation, add, heard, rename, assertWritable, remove, reached, report, device, current, positionsItems, adopt, adoptedAt };
+  return { folders, folderSnapshot, entries, loading, note, dismissNote, beginOperation, add, heard, rename, assertWritable, remove, reached, report, device, current, positionsItems, adopt, adoptedAt, confirmPdfPosition };
 }
 
 /**

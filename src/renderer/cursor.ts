@@ -1,4 +1,5 @@
-import { pdfLocator, pdfPlaces } from '../core/document/pdf-position';
+import { pdfLocator, pdfPlaces, pdfQuotationPage } from '../core/document/pdf-position';
+import type { PdfLayout } from '../core/document/pdf';
 /**
  * How a Word Timing becomes a place in the document, and where the highlight is
  * at time *t*.
@@ -392,6 +393,9 @@ export function spineIndexOf(cfi: string): number | null {
  * contributed no Block, and a place must not wait for ever on one of those.
  */
 export interface RenderedSections {
+  pdfPageSpans?: PdfLayout['pageSpans'];
+  /** A saved local sentence retained while verifying a newer page quotation. */
+  pdfFallback?: ReadingPlace | null;
   /**
    * How many spine items the Document has. Zero while that is not known, which
    * makes nothing wait once anything has reported (`awaitedSection`).
@@ -450,6 +454,8 @@ export type Resume =
       outcome: 'resumed';
       utterance: number;
       agreement: AnchorAgreement;
+      /** The local sentence was recovered after the incoming quotation failed. */
+      remoteFailure?: ResumeFailure;
       /**
        * Null when the stored locator named the place it claimed. Otherwise what
        * was wrong with it — the anchor found the place somewhere else, which is
@@ -505,15 +511,28 @@ export function resolveResume(
   const section = awaitedSection(position, rendered);
   if (section !== null) return { outcome: 'waiting', section };
 
-  const places = readLocator(position.locator, 'pdf') !== null ? pdfPlaces(utterances, blocks) : reportedPlaces(blocks);
-  const search = resolvePositionSteps(position, places);
+  function* attempt(place: ReadingPlace) {
+    const page = pdfQuotationPage(place);
+    const places = readLocator(place.locator, 'pdf') !== null
+      ? pdfPlaces(utterances, blocks, page, rendered.pdfPageSpans) : reportedPlaces(blocks);
+    const resolution = yield* resolvePositionSteps(place, places);
+    return resumeFrom(resolution, utterances, blocks, page !== null);
+  }
+  // Both attempts share one cancellation signal and one slice budget.
+  function* verify(): Generator<void, Resume> {
+    const found = yield* attempt(position);
+    if (found.outcome !== 'lost' || !rendered.pdfFallback || pdfQuotationPage(position) === null) return found;
+    const local = yield* attempt(rendered.pdfFallback);
+    return local.outcome === 'resumed' ? { ...local, remoteFailure: found.why } : found;
+  }
+  const search = verify();
   // Keep a verified Locator synchronous. A fallback over a long PDF must
   // give touches a turn, even when a rapid scan stays below the time budget.
   function slice(): Resume | undefined {
     const until = signal ? performance.now() + 6 : Infinity;
     for (let batch = 0; ; batch++) {
       const step = search.next();
-      if (step.done) return resumeFrom(step.value, utterances, blocks);
+      if (step.done) return step.value;
       if (signal && (batch >= 127 || performance.now() >= until)) return;
     }
   }
@@ -530,7 +549,7 @@ export function resolveResume(
 }
 
 function resumeFrom(resolution: PositionResolution<Place & { blockId: string }>,
-  utterances: readonly Utterance[], blocks: readonly ReportedBlock[]): Resume {
+  utterances: readonly Utterance[], blocks: readonly ReportedBlock[], requireContainingSpan: boolean): Resume {
   if (resolution.outcome === 'unresolved') {
     return { outcome: 'lost', because: resolution.because, why: resolution.search };
   }
@@ -540,7 +559,10 @@ function resumeFrom(resolution: PositionResolution<Place & { blockId: string }>,
   // The text was found and nothing speaks it: a Block of whitespace, or a Block
   // array the Utterances were not segmented from. Neither is a place to resume
   // at, and neither is a reason to pick a neighbouring sentence.
-  if (at === null) return { outcome: 'lost', because: moved, why: 'no-utterance' };
+  if (at === null || (requireContainingSpan && (!utterances[at].speakable || !utterances[at].spans.some(span =>
+    blocks[span.block].id === resolution.place.blockId && span.start <= resolution.start && resolution.start < span.end)))) {
+    return { outcome: 'lost', because: moved, why: 'no-utterance' };
+  }
   return { outcome: 'resumed', utterance: at, agreement: resolution.agreement, moved };
 }
 
@@ -564,6 +586,7 @@ function resumeFrom(resolution: PositionResolution<Place & { blockId: string }>,
  */
 export function resumeSentence(resume: Exclude<Resume, { outcome: 'waiting' }>): string {
   if (resume.outcome === 'resumed') {
+    if (resume.remoteFailure) return LOST_BECAUSE[resume.remoteFailure];
     if (resume.moved !== null) {
       return (
         'The paragraph this book was left in is not where it was, so the sentence was found by its own text instead. ' +

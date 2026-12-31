@@ -174,10 +174,8 @@ that a person reading the file can tell which device wrote a line.
   after the press.
 - Sometimes the app will say it could not find the place the other device sent.
   That is the rule working.
-- Papers stay on the desktop. Places in PDFs and saved web pages do not travel to
-  the phone, and the phone does not read them; the owner reads papers on the
-  desktop and novels on the phone, and said so. The desktop keeps its own file
-  for them.
+- Saved web pages stay on the desktop. [PDF Reading Positions](0107-sharing-pdf-reading-positions.md)
+  can travel with the EPUB positions.
 
 ## Continuing to share a position after updating
 

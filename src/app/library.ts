@@ -40,10 +40,12 @@
  * (`missing` below), per the design file: a file that is temporarily unreachable
  * is not the same as one the owner threw away.
  *
- * ## Four things in this directory, and only one of them is shared
+ * ## Library files
  *
  * - `library.json` — the Library, exactly as `serializeLibrary` writes it. This
  *   is the file ADR 0003 may one day sync, and it holds nothing device-local.
+ * - `pdf-incoming.json` — the latest page quotations still awaiting
+ *   verification against a PDF on this device (ADR 0107).
  * - `library/<document-id>.<format>` — a Document's original and, for
  *   converted formats, an EPUB with the same Document Id.
  * - `this-device` — the **Device Name** (CONTEXT.md), `iPhone-3f9a2c1b`, for the
@@ -80,9 +82,13 @@ import { migrationSentence, planIdMigration, type IdRename } from './document-id
 import { assertLibraryWritable } from './library-protection';
 import { listedInParent, readLocalRecord } from './local-record';
 import { restorePdfPercentages } from './pdf-progress-cache';
+import { parsePositionsFile, serializePositionsFile, usableItems } from '../core/sync/positions-file';
+import { PDF_POSITION_FORMAT, pdfLocator } from '../core/document/pdf-position';
+import { itemsOf, planAdoption } from './sync-items';
 
 /** The Library itself. One file, rewritten whole (ADR 0019). */
 const LIBRARY_FILE = 'library.json';
+const PDF_INCOMING_FILE = 'pdf-incoming.json';
 
 /** Where the Documents' bytes go. A subdirectory, so the Library file is not sitting among books. */
 const BOOKS_DIRECTORY = 'library';
@@ -289,6 +295,8 @@ export function keepDocument(id: DocumentId, format: StoredFormat, source: File 
  * operation can turn a failed load into permission to replace the original.
  */
 export interface LoadedLibrary {
+  /** Last saved pending quotations. The Library file itself stays at v2. */
+  incomingPdf?: string;
   entries: LibraryEntry[];
   /** Entries or fields that could not be read, reported rather than dropped in silence (ADR 0003). */
   problems: LibraryProblem[];
@@ -335,7 +343,7 @@ export function readLibrary(): LoadedLibrary {
   let text: string | null;
   try {
     text = readLocalRecord(file);
-    if (text === null) return withPdfProgress(EMPTY);
+    if (text === null) return withPdfProgress({ ...EMPTY });
   } catch (problem) {
     return { ...EMPTY, frozen: true, note: `The Library file could not be read: ${describe(problem)} Nothing was written.` };
   }
@@ -364,10 +372,32 @@ export function readLibrary(): LoadedLibrary {
   // A newer format can share our catalogue version. Its row and Reading
   // Position are absent from parsed.entries, so no write can preserve them.
   const unsupported = parsed.problems.some(problem => problem.why === 'format');
-  return withPdfProgress({
+  const loaded: LoadedLibrary = {
     entries: parsed.entries, problems: parsed.problems, ignored: parsed.ignored, frozen: unsupported,
     note: unsupported ? 'Some documents have an unrecognized format and are hidden. The Library is read-only to keep their saved places.' : null,
-  });
+  };
+  if (parsed.entries.some(entry => entry.format === 'pdf')) {
+    try {
+      const pending = readLocalRecord(new File(Paths.document, PDF_INCOMING_FILE));
+      if (pending !== null) {
+        const file = parsePositionsFile(pending);
+        if (!file.ok) throw new Error('Invalid pending PDF positions.');
+        const items = usableItems(file.items).filter(item => {
+          const at = item.format === PDF_POSITION_FORMAT && pdfLocator(item.locator);
+          return at && 'quotation' in at;
+        });
+        // A newer local save or an earlier completed verification can
+        // outlive removal of the pending copy. Only newer Stamps qualify.
+        loaded.entries = [...planAdoption(parsed.entries, items).entries];
+        loaded.incomingPdf = pending;
+      }
+    } catch (problem) {
+      // This is a local copy of incoming Sync items. The verified Library
+      // is still readable, and the next Sync can fetch those items again.
+      loaded.note ??= describe(problem);
+    }
+  }
+  return withPdfProgress(loaded);
 }
 
 /**
@@ -385,7 +415,27 @@ export function writeLibrary(entries: readonly LibraryEntry[], loaded: LoadedLib
   // Expo writes in place; a refused write can truncate the last saved Library (#260).
   // Its overwrite-move also removes the destination first, so it is no fallback.
   if (!offlineNative) throw new Error('Atomic Library storage is unavailable. Nothing was written.');
-  offlineNative.writeJson(new File(Paths.document, LIBRARY_FILE).uri, serializeLibrary(entries));
+  const text = serializeLibrary(entries);
+  const file = new File(Paths.document, LIBRARY_FILE);
+  const waiting = entries.filter(entry => entry.pdfCandidate);
+  if (waiting.length || loaded.incomingPdf) {
+    const pending = serializePositionsFile(itemsOf(waiting, ''));
+    if (pending !== loaded.incomingPdf) {
+      // library.json is the commit point for durable operations such as
+      // removal. Never report a rejected operation after replacing it.
+      const incoming = new File(Paths.document, PDF_INCOMING_FILE);
+      offlineNative.writeJson(incoming.uri, pending);
+      try {
+        offlineNative.writeJson(file.uri, text);
+      } catch (error) {
+        offlineNative.writeJson(incoming.uri, loaded.incomingPdf ?? serializePositionsFile([]));
+        throw error;
+      }
+      loaded.incomingPdf = pending;
+      return;
+    }
+  }
+  offlineNative.writeJson(file.uri, text);
 }
 
 /**

@@ -236,7 +236,7 @@ export function ReadingHost({ children, landscapeEdge = null }: {
           } catch { /* Keep the current page readable without cross-Document links. */ }
           if (!alive) return;
         }
-        const opened = { document, PdfView, position: entry.position, adoptedAt, markdownLinks };
+        const opened = { document, PdfView, position: entry.pdfCandidate ?? entry.position, adoptedAt, markdownLinks };
         setHeld((was) => (was?.request === request ? { ...was, opened } : was));
       })
       .catch((problem: unknown) => {
@@ -262,7 +262,7 @@ export function ReadingHost({ children, landscapeEdge = null }: {
   );
   /** A place taken from another device since the open, and only since (#20, #55). */
   const adoptedAt = openedId ? library.adoptedAt[openedId] ?? null : null;
-  const adoptedPosition = openedEntry?.position ?? null;
+  const adoptedPosition = openedEntry?.pdfCandidate ?? openedEntry?.position ?? null;
   const adopted = useMemo(
     () =>
       opened && adoptedAt !== null && adoptedAt !== opened.adoptedAt && adoptedPosition

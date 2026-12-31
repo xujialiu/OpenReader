@@ -8,6 +8,7 @@ const disk = vi.hoisted(() => ({
   files: new Map<string, string>(),
   failure: null as 'empty' | 'partial' | null,
   nativeAvailable: true,
+  refused: '',
 }));
 vi.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
 vi.mock('expo-file-system', () => ({
@@ -32,7 +33,7 @@ vi.mock('../../modules/open-reader-offline', () => ({
   get offlineNative() {
     return disk.nativeAvailable ? {
       writeJson(uri: string, text: string) {
-        if (disk.failure) throw new Error('No space left on device');
+        if (disk.failure || disk.refused === uri) throw new Error('No space left on device');
         disk.files.set(uri, text);
       },
     } : null;
@@ -48,7 +49,31 @@ const saved: LibraryEntry = {
 };
 const changed = { ...saved, title: 'Changed Document' };
 
-beforeEach(() => { disk.files.clear(); disk.failure = null; disk.nativeAvailable = true; });
+beforeEach(() => { disk.files.clear(); disk.failure = null; disk.nativeAvailable = true; disk.refused = ''; });
+
+it('keeps an unverified PDF quotation beside the last local position over restart (#1126)', () => {
+  const local = readingPositionAt(createLocator('pdf', 'pdf:1:0:18'), sentence, 0, sentence.length, { at: 2, device: 'phone' });
+  const remote = readingPositionAt(createLocator('pdf', 'pdf:page:3'), 'Elsewhere.', 0, 10, { at: 3, device: 'desktop' });
+  const pdf = { ...saved, format: 'pdf' as const, position: local, pdfCandidate: remote, stamp: remote.stamp };
+  writeLibrary([pdf], readLibrary());
+  expect(disk.files.get(uri)).not.toContain('Elsewhere.');
+  const loaded = readLibrary();
+  expect(loaded.entries).toEqual([pdf]);
+  const pending = 'file:///documents/pdf-incoming.json';
+  const stale = disk.files.get(pending)!;
+  for (const path of [uri, pending]) {
+    disk.refused = path;
+    expect(() => writeLibrary([], loaded)).toThrow('No space left');
+    expect(readLibrary().entries).toEqual([pdf]);
+  }
+  disk.refused = '';
+  writeLibrary([{ ...pdf, position: remote, pdfCandidate: undefined }], loaded);
+  expect(disk.files.get(pending)).not.toContain('Elsewhere.');
+  disk.files.set(pending, stale);
+  const [restored] = readLibrary().entries;
+  expect(restored.position).toEqual(remote);
+  expect(restored.pdfCandidate).toBeUndefined();
+});
 
 describe('Library survives a failed save (#260)', () => {
   it.each(['empty', 'partial'] as const)('reloads all saved fields after a %s write failure', (failure) => {

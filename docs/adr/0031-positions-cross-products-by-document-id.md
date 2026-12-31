@@ -4,6 +4,9 @@ status: accepted
 
 # Positions cross products in one file keyed by Document Id
 
+[ADR 0107](0107-sharing-pdf-reading-positions.md) extends this contract to
+PDF. The desktop retains its attachment-based file alongside the shared one.
+
 _The product argument — who this is for and what it costs — is
 `docs/design/0031-your-place-follows-you-to-the-desktop-and-back.md`. The
 contract itself is the desktop plugin's `docs/spec/SYNC-FORMAT.md`, which both

@@ -2,7 +2,7 @@ import type { PdfLayout, PdfPage, PdfRange } from '../core/document/pdf';
 import { pdfHit, pdfPages, pdfRanges } from '../core/document/pdf-layout';
 import { measurePdfHighlight, passageFor, selectionMargins, selectionOrder, selectionRanges, matchesSelection } from '../core/document/pdf-passage';
 import type { ReadingPlace } from '../core/document';
-import { pdfLocator, pdfSilentResume } from '../core/document/pdf-position';
+import { pdfLocator, pdfPositionSpans, pdfSilentResume } from '../core/document/pdf-position';
 import { HIGHLIGHT_PALETTE, type HighlightPaintMark } from '../core/document/saved-highlight';
 import type { Utterance } from '../core/segmenter';
 import { wordIndexAt } from './cursor';
@@ -186,6 +186,7 @@ export class PdfReader {
     if (this.sourceOnly && !this.following) restore = false;
     this.sourceOnly = sourceOnly;
     this.layout = layout;
+    this.pageSpans = pdfPositionSpans(layout);
     this.receive = receive;
     this.changed = changed;
     this.notice = notice;
@@ -244,6 +245,7 @@ export class PdfReader {
     clearTimeout(this.timer);
     this.sourceOnly = false;
     this.layout = undefined;
+    this.pageSpans = undefined;
     this.contentsRequest = undefined;
     this.blockIndices.clear();
     this.pendingTaps = [];
@@ -265,6 +267,8 @@ export class PdfReader {
   }
 
   get resolving() { return !!this.resumeSearch; }
+
+  pageSpans?: PdfLayout['pageSpans'];
 
   get browsing() { return !this.following || this.openingBrowse; }
 

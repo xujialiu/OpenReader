@@ -169,11 +169,12 @@ export function matchAnchor(anchor: TextAnchor, text: string): AnchorMatch | nul
 
 /** Keeps inconclusive evidence distinct from absence when ranking other Blocks. */
 export function searchTextAnchor(anchor: TextAnchor, text: string,
-  options?: { startsBefore?: number; approximate?: boolean }): AnchorEvidence {
+  options?: { startsBefore?: number; startsAt?: number; approximate?: boolean }): AnchorEvidence {
   if (!anchor.exact || !text) return null;
   const normalized = normalizeAnchorText(text);
   const limit = options?.startsBefore ?? text.length;
   const startsBefore = limit === text.length ? normalized.length : normalizeAnchorText(text.slice(0, limit)).length;
+  const startsAt = options?.startsAt ? normalizeAnchorText(text.slice(0, options.startsAt)).length : 0;
   let offsets: Int32Array | undefined;
   const sourceOffset = (at: number) => {
     offsets ??= originalOffsets(text, normalized.length);
@@ -183,7 +184,7 @@ export function searchTextAnchor(anchor: TextAnchor, text: string,
     exact: normalizeAnchorText(anchor.exact),
     prefix: normalizeAnchorText(anchor.prefix),
     suffix: normalizeAnchorText(anchor.suffix),
-  }, normalized, startsBefore, options?.approximate ?? true, normalized === text ? undefined : { text, sourceOffset });
+  }, normalized, startsAt, startsBefore, options?.approximate ?? true, normalized === text ? undefined : { text, sourceOffset });
   if (!match || match === 'uncertain' || normalized === text) return match;
   const start = sourceOffset(match.start), end = sourceOffset(match.end);
   return start < 0 || end < 0 ? 'uncertain' : { ...match, start, end };
@@ -206,7 +207,7 @@ function originalOffsets(text: string, length: number): Int32Array {
   return offsets;
 }
 
-function searchNormalized(anchor: TextAnchor, text: string, startsBefore: number, approximate: boolean,
+function searchNormalized(anchor: TextAnchor, text: string, startsAt: number, startsBefore: number, approximate: boolean,
   source?: { text: string; sourceOffset(at: number): number }): AnchorEvidence {
   const tokens = tokenize(text);
   // Treat wide and Arabic number separators like their ASCII equivalents
@@ -236,7 +237,7 @@ function searchNormalized(anchor: TextAnchor, text: string, startsBefore: number
     for (const span of spans) {
       // A PDF continuation can finish the quotation or supply context. A
       // quotation starting there belongs to that later Block instead (#682).
-      if (span.start >= startsBefore) continue;
+      if (span.start < startsAt || span.start >= startsBefore) continue;
       if (best && span.matched < best.matched) continue;
       if (!quotationEdgesAgree(anchor, text, boundaries, span)) continue;
       if (best && equallyRanked) return { ...best, ambiguous: true };

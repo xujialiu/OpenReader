@@ -25,8 +25,43 @@ function saved(page: number, quote: string, before = '', after = '') {
   return readingPlaceAt(createLocator('pdf', 'pdf:1:' + page + ':0'), before + quote + after, before.length, before.length + quote.length);
 }
 function resolve(layout: PdfLayout, place: ReadingPlace) {
-  return resolveResume(place, segmentNarration(layout.blocks, layout.language), layout.blocks, { spine: 1, reported: new Set([0]) });
+  return resolveResume(place, segmentNarration(layout.blocks, layout.language), layout.blocks,
+    { spine: 1, reported: new Set([0]), pdfPageSpans: layout.pageSpans });
 }
+
+function desktop(page: number, exact: string, prefix = '', suffix = '') {
+  return { locator: createLocator('pdf', 'pdf:page:' + page), anchor: { exact, prefix, suffix } };
+}
+
+it('checks the actual start page inside a multi-page Block before ranking repeated text (#1126)', () => {
+  const layout = paper('First. Echo. Echo. Last.');
+  layout.pageSpans = [[{ page: 0, start: 0, end: 12 }, { page: 1, start: 13, end: 24 }]];
+  const place = desktop(1, 'Echo.');
+  expect(resolve(layout, place)).toMatchObject({ outcome: 'resumed', utterance: 2, moved: null });
+  expect(pdfReadingPercentage(layout, place)).toBe(pdfReadingPercentage(layout, saved(0, 'Echo.', '', ' Last.')));
+  expect(resolve(layout, desktop(1, 'First.'))).toMatchObject({ outcome: 'lost', why: 'not-found' });
+  expect(resolve(layout, desktop(7, 'Last.'))).toMatchObject({ outcome: 'lost' });
+});
+
+it('uses the start of the local sentence, even across different sentence and page breaks', () => {
+  const layout = paper('First. The wind', 'was light. Birds sang.', 'Afterward.');
+  expect(resolve(layout, desktop(1, 'was light.'))).toMatchObject({ outcome: 'resumed', utterance: 1 });
+  expect(resolve(layout, desktop(0, 'The wind was light. Birds sang.'))).toMatchObject({ outcome: 'resumed', utterance: 1 });
+  expect(resolve(layout, desktop(1, 'Birds sang. Afterward.'))).toMatchObject({ outcome: 'resumed', utterance: 2 });
+  expect(resolve(layout, desktop(0, 'The wind was not light.'))).toMatchObject({ outcome: 'lost' });
+  expect(resolve(layout, desktop(0, 'The wind was light. Birds slept.'))).toMatchObject({ outcome: 'lost' });
+});
+
+it('refuses equally good columns, ranks them by context, and accepts NFC equivalents', () => {
+  const layout = paper('First. Cafe\u0301.', 'Next. Café.', 'Next. Café.');
+  layout.blocks[1].cfi = 'pdf:sdt:0:1';
+  layout.pages[1] = [0];
+  layout.runs[1] = [];
+  expect(resolve(layout, desktop(0, 'Café.'))).toMatchObject({ outcome: 'lost', why: 'ambiguous' });
+  expect(pdfReadingPercentage(layout, desktop(0, 'Café.'))).toBeNull();
+  expect(resolve(layout, desktop(0, 'Café.', 'Next. '))).toMatchObject({ outcome: 'resumed', utterance: 3 });
+  expect(resolve(layout, desktop(0, 'Café.', 'First. '))).toMatchObject({ outcome: 'resumed', utterance: 1 });
+});
 
 function roundTrip(place: ReadingPlace) {
   const stamp = { at: 123, device: 'tablet' };

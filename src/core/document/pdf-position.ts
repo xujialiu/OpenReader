@@ -4,16 +4,48 @@ import type { PdfLayout, PdfRange, PdfSpelling } from './pdf';
 import { selectionText } from './pdf-excerpt';
 import { createLocator, readingPlaceAt, readLocator, type Place, type PlaceReader, type ReadingPlace } from './position';
 
-/** The shared spec reserves "pdf" for a future cross-product dialect (ADR 0031).
- * Older readers preserve this OpenReader-only format as an opaque item. */
+/** ADR 0107 extends the existing format. The bare "pdf" value stays reserved. */
 export const PDF_POSITION_FORMAT = 'openreader-pdf-v1';
 
-export function pdfLocator(text: string): { page: number; start: number } | { page: number; block: number } | null {
+type PdfLocator = { page: number; start: number } | { page: number; block: number } | { page: number; quotation: true };
+
+export function pdfLocator(text: string): PdfLocator | null {
+  const physical = /^pdf:page:(0|[1-9]\d*)$/.exec(text);
+  if (physical) {
+    const page = Number(physical[1]);
+    return Number.isSafeInteger(page) ? { page, quotation: true } : null;
+  }
   const match = /^pdf:(1|sdt):(0|[1-9]\d*):(0|[1-9]\d*)$/.exec(text);
   if (!match) return null;
   const page = Number(match[2]), value = Number(match[3]);
   if (!Number.isSafeInteger(page) || !Number.isSafeInteger(value)) return null;
   return match[1] === '1' ? { page, start: value } : { page, block: value };
+}
+
+/** The page of the first character, unlike the opening page of a Block. */
+export function pdfQuotationPage(place: ReadingPlace): number | null {
+  const text = readLocator(place.locator, 'pdf');
+  const at = text && pdfLocator(text);
+  return at && 'quotation' in at ? at.page : null;
+}
+
+/** SDT supplies the page even when glyphs cannot be painted. For older
+ * layouts use their mapped runs, including a Block continued on a later page. */
+export function pdfPositionSpans(layout: PdfLayout): PdfLayout['pageSpans'] {
+  if (layout.pageSpans) return layout.pageSpans;
+  return layout.blocks.map((block, i) => {
+    const spans: NonNullable<PdfLayout['pageSpans']>[number] = [];
+    for (const run of layout.runs[i]) {
+      const last = spans.at(-1);
+      const end = run.offset + (run.expandedLength ?? run.end - run.start);
+      if (last?.page === run.page) last.end = Math.max(last.end, end);
+      else spans.push({ start: run.offset, end, page: run.page });
+    }
+    if (!spans.length && layout.pages[i]?.length === 1) {
+      spans.push({ page: layout.pages[i][0], start: 0, end: block.text.length });
+    }
+    return spans;
+  });
 }
 
 /** SDT can locate speech on a page even when neither occurrence in its columns
@@ -191,18 +223,18 @@ export function pdfReadingPlace(utterance: Utterance, blocks: readonly PositionB
     pdfOriginalOffset(quote, first.start), pdfOriginalOffset(quote, end));
 }
 
-function matchQuotation(anchor: TextAnchor, quote: Quotation, startsBefore: number) {
+function matchQuotation(anchor: TextAnchor, quote: Quotation, startsBefore: number, startsAt = 0) {
   // Require consecutive words, including any continuation (#682). Rank
   // all spellings together so a literal copy cannot mask an earlier one.
-  const printed = searchTextAnchor(anchor, quote.text, { startsBefore, approximate: false });
-  const best = compareEarlier(printed, anchor, quote, startsBefore);
-  return quote.pdfLegacy ? compareEarlier(best, anchor, quote.pdfLegacy, startsBefore) : best;
+  const printed = searchTextAnchor(anchor, quote.text, { startsAt, startsBefore, approximate: false });
+  const best = compareEarlier(printed, anchor, quote, startsBefore, startsAt);
+  return quote.pdfLegacy ? compareEarlier(best, anchor, quote.pdfLegacy, startsBefore, startsAt) : best;
 }
 
-function compareEarlier(printed: AnchorEvidence, anchor: TextAnchor, quote: PdfSpelling, startsBefore: number) {
+function compareEarlier(printed: AnchorEvidence, anchor: TextAnchor, quote: PdfSpelling, startsBefore: number, startsAt: number) {
   if (!quote.pdfOriginalText) return printed;
   const raw = searchTextAnchor(anchor, quote.pdfOriginalText, {
-    approximate: false, startsBefore: pdfOriginalOffset(quote, startsBefore),
+    approximate: false, startsAt: pdfOriginalOffset(quote, startsAt), startsBefore: pdfOriginalOffset(quote, startsBefore),
   });
   const earlier = raw && raw !== 'uncertain' ? {
     ...raw, start: printedOffset(quote, raw.start), end: printedOffset(quote, raw.end),
@@ -219,20 +251,57 @@ function compareEarlier(printed: AnchorEvidence, anchor: TextAnchor, quote: PdfS
 
 /** The same Block views verify both old first-fragment anchors and complete
  * quotations. Only the final Utterance starting in a Block can continue. */
-export function pdfPlaces(utterances: readonly Utterance[], blocks: readonly PositionBlock[]): PlaceReader<Place & { blockId: string }> {
+export function pdfPlaces(utterances: readonly Utterance[], blocks: readonly PositionBlock[],
+  page: number | null = null, pageSpans?: PdfLayout['pageSpans']): PlaceReader<Place & { blockId: string }> {
   const joined = new Map<number, Quotation>();
+  const ends = new Map<number, number>();
   for (const utterance of utterances) {
     const first = utterance.spans[0];
     if (!first || first.block === utterance.spans.at(-1)?.block) continue;
     const text = joinedText(utterance, blocks);
-    if (text !== null) joined.set(first.block, text);
+    if (text !== null) {
+      joined.set(first.block, text);
+      ends.set(first.block, utterance.spans.at(-1)!.block);
+    }
   }
 
-  function place(block: PositionBlock, quote: Quotation) {
+  function place(block: PositionBlock, quote: Quotation, start = 0, end = block.text.length) {
     return {
       locator: createLocator('pdf', block.cfi), blockId: block.id, text: quote.text,
-      match: (anchor: TextAnchor) => matchQuotation(anchor, quote, block.text.length),
+      match: (anchor: TextAnchor) => matchQuotation(anchor, quote, end, start),
     };
+  }
+  // A shared Locator names the page containing the quotation's first
+  // character. The Block can start earlier and the quotation can end later.
+  // Never let a missing quotation fall through to a copy on a different page.
+  if (page !== null) {
+    function* onPage() {
+      for (const [index, block] of blocks.entries()) {
+        const spans = pageSpans?.[index];
+        const ranges = spans ? spans.filter(s => s.page === page)
+          : pdfLocator(block.cfi)?.page === page ? [{ start: 0, end: block.text.length }] : [];
+        for (const { start, end } of ranges) {
+          const quote = joined.get(index) ?? block;
+          const candidate = place(block, quote, start, end);
+          yield { ...candidate, match(anchor: TextAnchor) {
+            // Zotero can keep reading past a local sentence break. Include
+            // continuation and context, but admit starts in this span only.
+            let text = quote.text;
+            for (let i = (ends.get(index) ?? index) + 1; i < blocks.length &&
+              text.length - end < anchor.exact.length + anchor.suffix.length; i++) {
+              text += ' ' + blocks[i].text;
+            }
+            if (text === quote.text) return candidate.match(anchor);
+            const tail = text.slice(quote.text.length);
+            const extend = (q: PdfSpelling) => q.pdfOriginalText === undefined ? q :
+              { ...q, pdfOriginalText: q.pdfOriginalText + tail };
+            return matchQuotation(anchor, { ...extend(quote), text,
+              pdfLegacy: quote.pdfLegacy && extend(quote.pdfLegacy) }, end, start);
+          } };
+        }
+      }
+    }
+    return { at: () => [...onPage()], places: () => [] };
   }
   function* places(locator?: string) {
     for (const [index, block] of blocks.entries()) {
