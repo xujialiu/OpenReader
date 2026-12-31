@@ -27,6 +27,8 @@ function digest(id: DocumentId, saved: Saved) {
   const { locator, anchor, stamp } = saved.position;
   const key = [PDF_REVISION, SEGMENTATION, source, id, readLocator(locator, 'pdf'),
     anchor.exact, anchor.prefix, anchor.suffix, stamp.at, stamp.device, saved.percent];
+  // Recheck page quotations saved before desktop whitespace comparison (#1128).
+  if (readLocator(locator, 'pdf')?.startsWith('pdf:page:')) key.push('page-v2');
   return sha256Hex(new TextEncoder().encode(JSON.stringify(key)));
 }
 
