@@ -90,7 +90,7 @@ function parseItem(raw: unknown): FileItem | null {
   if (!DOCUMENT_ID.test(id)) return carried;
   if (typeof raw.format !== 'string' || raw.format === 'pdf') return carried;
   if (raw.format === PDF_POSITION_FORMAT) {
-    if (typeof raw.locator !== 'string' || !pdfLocator(raw.locator)) return carried;
+    if (raw.publicationId !== null || typeof raw.locator !== 'string' || !pdfLocator(raw.locator)) return carried;
   } else if (!asDocumentFormat(raw.format)) return carried;
   if (raw.publicationId !== null && typeof raw.publicationId !== 'string') return carried;
   if (typeof raw.locator !== 'string' || !raw.locator) return carried;

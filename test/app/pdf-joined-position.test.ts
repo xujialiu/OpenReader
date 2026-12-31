@@ -244,3 +244,55 @@ it('measures a verified silent position at the following speech even if the old 
   layout.silentRegions = [{ page: 2, start: 0, end: 11, next: { block: 1, offset: 0 } }];
   expect(pdfReadingPercentage(layout, saved(2, 'Same words.'))).toBe(pdfReadingPercentage(layout, saved(1, 'Final sentence.')));
 });
+
+it.each(['  ', '\t', '\u00a0'])('ranks desktop PDF quotations across a %j word gap (#1128)', gap => {
+  const first = 'Go now.', second = 'Yes. Go' + gap + 'now.';
+  const place = desktop(0, first, 'Yes. ');
+  const layout = paper(first, second);
+  layout.pageSpans = layout.blocks.map(b => [{ page: 0, start: 0, end: b.text.length }]);
+  expect(resolve(layout, place)).toMatchObject({ outcome: 'resumed', agreement: 'exact', utterance: 2 });
+  expect(resolve(paper(first + ' ' + second), place)).toMatchObject({ outcome: 'resumed', utterance: 2 });
+  expect(resolve(layout, desktop(0, first))).toMatchObject({ outcome: 'lost', why: 'ambiguous' });
+  expect(resolve(layout, saved(0, first))).toMatchObject({ outcome: 'resumed', utterance: 0 });
+  expect(resolve(paper(first, second), place)).toMatchObject({ outcome: 'resumed', utterance: 0 });
+});
+
+it('keeps a skipped PDF occurrence in the desktop whitespace comparison (#1128)', () => {
+  const layout = paper('Go now.');
+  layout.omittedText = [['Yes. Go  now.']];
+  expect(pdfReadingPercentage(layout, desktop(0, 'Go now.', 'Yes. '))).toBeNull();
+  expect(pdfReadingPercentage(layout, desktop(0, 'Go now.'))).toBeNull();
+});
+
+it('maps the normalized PDF quotation back past long gaps to its original page and Utterance (#1128)', () => {
+  const before = 'First.' + ' '.repeat(50) + 'Cafe\u0301. ';
+  const layout = paper(before + 'Go  now. Last.');
+  layout.pageSpans = [[{ page: 0, start: 0, end: before.length }, { page: 1, start: before.length, end: layout.blocks[0].text.length }]];
+  expect(resolve(layout, desktop(1, 'Go now.'))).toMatchObject({ outcome: 'resumed', agreement: 'exact', utterance: 2 });
+  expect(resolve(layout, desktop(0, 'Go now.'))).toMatchObject({ outcome: 'lost' });
+  expect(resolve(layout, desktop(1, 'Go no'))).toMatchObject({ outcome: 'lost' });
+});
+
+it.each(['A  bird  flew  to  the  oak  tree  now.', 'Cafe\u0301 '.repeat(9).trim() + '.'])(
+  'includes the full PDF continuation after source text longer than its shared spelling (#1135)', middle => {
+    const exact = 'Go. ' + middle.normalize('NFC').replace(/\s+/gu, ' ') + ' Hi.';
+    const layout = paper('First.', 'Go.', middle, 'Hi.');
+    expect(resolve(layout, desktop(1, exact))).toMatchObject({ outcome: 'resumed', agreement: 'exact', utterance: 1 });
+    expect(resolve(layout, desktop(0, exact))).toMatchObject({ outcome: 'lost' });
+    expect(resolve(paper('Go.', middle, 'Bye.'), desktop(0, exact))).toMatchObject({ outcome: 'lost' });
+  },
+);
+
+it('keeps checking consecutive words beyond punctuation in the continuation (#1135)', () => {
+  const layout = paper('Go.', 'A — — — — — bird.', 'Hi.');
+  expect(resolve(layout, desktop(0, 'Go. A bird. Hi.'))).toMatchObject({ outcome: 'resumed', agreement: 'aligned', utterance: 0 });
+  expect(resolve(layout, desktop(0, 'Go. A bird. Bye.'))).toMatchObject({ outcome: 'lost' });
+});
+
+it('checks the last PDF Block before awarding a repeated quotation to the other column (#1135)', () => {
+  const quote = 'Start. New road. Hi.';
+  const layout = paper('First. ' + quote, 'Yes. Start.', 'New                         road.', 'Hi.');
+  layout.pageSpans = layout.blocks.map(b => [{ page: 0, start: 0, end: b.text.length }]);
+  expect(resolve(layout, desktop(0, quote, 'Yes. '))).toMatchObject({ outcome: 'resumed', utterance: 5 });
+  expect(resolve(layout, desktop(0, quote))).toMatchObject({ outcome: 'lost', why: 'ambiguous' });
+});

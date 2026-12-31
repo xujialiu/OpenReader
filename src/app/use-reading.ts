@@ -1501,7 +1501,9 @@ export function useReading(
       // displayed for the place the book opened with (#55), and a second display
       // of a section still loading starts it over.
       const held = resumeRef.current;
-      if (held && samePlace(held, place, dialect)) return true;
+      // A newer PDF candidate can have the same words but a different
+      // Stamp. Fallback and confirmation need that candidate's identity.
+      if (held === place || (held && pdfQuotationPage(place) === null && samePlace(held, place, dialect))) return true;
       afterSilentRegion.current = null;
       resumeRef.current = place;
       resumeLostRef.current = null;

@@ -1,3 +1,4 @@
+import { tokenize } from '../align';
 import type { Utterance } from '../segmenter';
 import { compareMatches, createTextAnchor, normalizeAnchorText, searchTextAnchor, type AnchorEvidence, type TextAnchor } from './anchor';
 import type { PdfLayout, PdfRange, PdfSpelling } from './pdf';
@@ -223,19 +224,39 @@ export function pdfReadingPlace(utterance: Utterance, blocks: readonly PositionB
     pdfOriginalOffset(quote, first.start), pdfOriginalOffset(quote, end));
 }
 
-function matchQuotation(anchor: TextAnchor, quote: Quotation, startsBefore: number, startsAt = 0) {
-  // Require consecutive words, including any continuation (#682). Rank
-  // all spellings together so a literal copy cannot mask an earlier one.
-  const printed = searchTextAnchor(anchor, quote.text, { startsAt, startsBefore, approximate: false });
-  const best = compareEarlier(printed, anchor, quote, startsBefore, startsAt);
-  return quote.pdfLegacy ? compareEarlier(best, anchor, quote.pdfLegacy, startsBefore, startsAt) : best;
+// Zotero collapses each run of whitespace in a PDF Segment to one space.
+// Compare every occurrence in that spelling before ranking by context,
+// including skipped text. Keep the page bounds and result in source units.
+function matchText(anchor: TextAnchor, text: string, startsAt: number, startsBefore: number, page: boolean) {
+  const collapsed = page && anchor.exact.includes(' ') && anchor.exact.replace(/\s+/gu, ' ') === anchor.exact
+    ? text.replace(/\s+/gu, ' ') : text;
+  if (collapsed === text) return searchTextAnchor(anchor, text, { startsAt, startsBefore, approximate: false });
+  const offset = (at: number) => text.slice(0, at).replace(/\s+/gu, ' ').length;
+  const match = searchTextAnchor(anchor, collapsed, {
+    startsAt: offset(startsAt), startsBefore: offset(startsBefore), approximate: false,
+  });
+  if (!match || match === 'uncertain') return match;
+  let { start, end } = match;
+  for (const gap of text.matchAll(/\s{2,}/gu)) {
+    if (gap.index >= end) break;
+    if (gap.index < start) start += gap[0].length - 1;
+    end += gap[0].length - 1;
+  }
+  return { ...match, start, end };
 }
 
-function compareEarlier(printed: AnchorEvidence, anchor: TextAnchor, quote: PdfSpelling, startsBefore: number, startsAt: number) {
+function matchQuotation(anchor: TextAnchor, quote: Quotation, startsBefore: number, startsAt: number, page: boolean) {
+  // Require consecutive words, including any continuation (#682). Rank
+  // all spellings together so a literal copy cannot mask an earlier one.
+  const printed = matchText(anchor, quote.text, startsAt, startsBefore, page);
+  const best = compareEarlier(printed, anchor, quote, startsBefore, startsAt, page);
+  return quote.pdfLegacy ? compareEarlier(best, anchor, quote.pdfLegacy, startsBefore, startsAt, page) : best;
+}
+
+function compareEarlier(printed: AnchorEvidence, anchor: TextAnchor, quote: PdfSpelling, startsBefore: number, startsAt: number, page: boolean) {
   if (!quote.pdfOriginalText) return printed;
-  const raw = searchTextAnchor(anchor, quote.pdfOriginalText, {
-    approximate: false, startsAt: pdfOriginalOffset(quote, startsAt), startsBefore: pdfOriginalOffset(quote, startsBefore),
-  });
+  const raw = matchText(anchor, quote.pdfOriginalText, pdfOriginalOffset(quote, startsAt),
+    pdfOriginalOffset(quote, startsBefore), page);
   const earlier = raw && raw !== 'uncertain' ? {
     ...raw, start: printedOffset(quote, raw.start), end: printedOffset(quote, raw.end),
   } : raw;
@@ -269,7 +290,7 @@ export function pdfPlaces(utterances: readonly Utterance[], blocks: readonly Pos
   function place(block: PositionBlock, quote: Quotation, start = 0, end = block.text.length) {
     return {
       locator: createLocator('pdf', block.cfi), blockId: block.id, text: quote.text,
-      match: (anchor: TextAnchor) => matchQuotation(anchor, quote, end, start),
+      match: (anchor: TextAnchor) => matchQuotation(anchor, quote, end, start, page !== null),
     };
   }
   // A shared Locator names the page containing the quotation's first
@@ -282,7 +303,7 @@ export function pdfPlaces(utterances: readonly Utterance[], blocks: readonly Pos
       for (const text of omittedText?.[page] ?? []) {
         yield {
           locator: createLocator('pdf', 'pdf:page:' + page), blockId: null, text,
-          match: (anchor: TextAnchor) => searchTextAnchor(anchor, text, { approximate: false }),
+          match: (anchor: TextAnchor) => matchText(anchor, text, 0, text.length, true),
         };
       }
       for (const [index, block] of blocks.entries()) {
@@ -295,17 +316,28 @@ export function pdfPlaces(utterances: readonly Utterance[], blocks: readonly Pos
           yield { ...candidate, match(anchor: TextAnchor) {
             // Zotero can keep reading past a local sentence break. Include
             // continuation and context, but admit starts in this span only.
+            // Source length alone can cut off the ending after a run of
+            // spaces, decomposed accents or punctuation. Allow enough
+            // continuation for both literal and consecutive-word matches.
             let text = quote.text;
-            for (let i = (ends.get(index) ?? index) + 1; i < blocks.length &&
-              text.length - end < anchor.exact.length + anchor.suffix.length; i++) {
+            let characters = anchor.exact.length + anchor.suffix.length;
+            let words = tokenize(anchor.exact).length + tokenize(anchor.suffix).length;
+            const count = (part: string) => {
+              const normalized = normalizeAnchorText(part).replace(/\s+/gu, ' ').trim();
+              characters -= normalized.length;
+              words -= tokenize(normalized).length;
+            };
+            count(text.slice(end));
+            for (let i = (ends.get(index) ?? index) + 1; i < blocks.length && (characters > 0 || words > 0); i++) {
               text += ' ' + blocks[i].text;
+              count(blocks[i].text);
             }
             if (text === quote.text) return candidate.match(anchor);
             const tail = text.slice(quote.text.length);
             const extend = (q: PdfSpelling) => q.pdfOriginalText === undefined ? q :
               { ...q, pdfOriginalText: q.pdfOriginalText + tail };
             return matchQuotation(anchor, { ...extend(quote), text,
-              pdfLegacy: quote.pdfLegacy && extend(quote.pdfLegacy) }, end, start);
+              pdfLegacy: quote.pdfLegacy && extend(quote.pdfLegacy) }, end, start, true);
           } };
         }
       }

@@ -27,6 +27,8 @@ function digest(id: DocumentId, saved: Saved) {
   const { locator, anchor, stamp } = saved.position;
   const key = [PDF_REVISION, SEGMENTATION, source, id, readLocator(locator, 'pdf'),
     anchor.exact, anchor.prefix, anchor.suffix, stamp.at, stamp.device, saved.percent];
+  // Recheck page quotations saved before complete desktop comparison (#1128, #1135).
+  if (readLocator(locator, 'pdf')?.startsWith('pdf:page:')) key.push('page-v3');
   return sha256Hex(new TextEncoder().encode(JSON.stringify(key)));
 }
 

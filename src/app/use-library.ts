@@ -49,7 +49,7 @@ import { displayNames, forgetDisplayName, saveDisplayName } from './display-name
 import { forgetEpubCover } from './document-cover-cache';
 import { refreshReadingProgress } from './document-progress';
 import { retirePdfCoverRequest } from './pdf-cover';
-import { migrateDocumentIds, readLibrary, removeDocumentFile, removePdfCover, thisDevice, withImportSnapshot, writeLibrary, type KeepOptions, type LoadedLibrary } from './library';
+import { migrateDocumentIds, readIncomingPdf, readLibrary, removeDocumentFile, removePdfCover, thisDevice, withImportSnapshot, writeLibrary, type KeepOptions, type LoadedLibrary } from './library';
 import { assertLibraryWritable } from './library-protection';
 import { sourceFormat } from './source-format';
 import { itemsOf, planAdoption, samePlace } from './sync-items';
@@ -454,7 +454,20 @@ export function useLibrary(): Library {
     [change, commit],
   );
 
-  const positionsItems = useCallback(() => itemsOf(entriesRef.current, deviceRef.current), []);
+  const positionsItems = useCallback(() => {
+    const loaded = loadedRef.current;
+    const entries = entriesRef.current;
+    if (loaded.incomingPdf === null && entries.some(entry => entry.format === 'pdf')) {
+      // Let the ordinary Sync merge and durable adoption publish recovered
+      // candidates together with remote changes. Never upload the fallback
+      // if the pending file still cannot be read (#1134).
+      const recovered = readIncomingPdf(entries);
+      if (!recovered.adopted.length) loaded.incomingPdf = recovered.text;
+      if (!loaded.frozen) setLoadNote(was => was === loaded.note ? null : was);
+      return itemsOf(recovered.entries, deviceRef.current);
+    }
+    return itemsOf(entries, deviceRef.current);
+  }, []);
   const current = useCallback((id: DocumentId) => entriesRef.current.find((one) => one.id === id) ?? null, []);
   const confirmPdfPosition = useCallback((id: DocumentId, place: ReadingPlace) => {
     // Verification can finish after a new save, deletion or another Sync.

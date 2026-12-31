@@ -295,8 +295,8 @@ export function keepDocument(id: DocumentId, format: StoredFormat, source: File 
  * operation can turn a failed load into permission to replace the original.
  */
 export interface LoadedLibrary {
-  /** Last saved pending quotations. The Library file itself stays at v2. */
-  incomingPdf?: string;
+  /** Last saved pending quotations. Null means the read failed, undefined means absent. */
+  incomingPdf?: string | null;
   entries: LibraryEntry[];
   /** Entries or fields that could not be read, reported rather than dropped in silence (ADR 0003). */
   problems: LibraryProblem[];
@@ -330,6 +330,20 @@ function withPdfProgress(loaded: LoadedLibrary): LoadedLibrary {
     },
   });
   return loaded;
+}
+
+// A newer local save or an earlier completed verification can outlive
+// removal of the pending copy. Compare against the current Library on retry.
+export function readIncomingPdf(entries: readonly LibraryEntry[]) {
+  const text = readLocalRecord(new File(Paths.document, PDF_INCOMING_FILE));
+  if (text === null) return { text: undefined, entries, adopted: [] };
+  const file = parsePositionsFile(text);
+  if (!file.ok) throw new Error('Invalid pending PDF positions.');
+  const items = usableItems(file.items).filter(item => {
+    const at = item.format === PDF_POSITION_FORMAT && pdfLocator(item.locator);
+    return at && 'quotation' in at;
+  });
+  return { text, ...planAdoption(entries, items) };
 }
 
 /**
@@ -378,22 +392,13 @@ export function readLibrary(): LoadedLibrary {
   };
   if (parsed.entries.some(entry => entry.format === 'pdf')) {
     try {
-      const pending = readLocalRecord(new File(Paths.document, PDF_INCOMING_FILE));
-      if (pending !== null) {
-        const file = parsePositionsFile(pending);
-        if (!file.ok) throw new Error('Invalid pending PDF positions.');
-        const items = usableItems(file.items).filter(item => {
-          const at = item.format === PDF_POSITION_FORMAT && pdfLocator(item.locator);
-          return at && 'quotation' in at;
-        });
-        // A newer local save or an earlier completed verification can
-        // outlive removal of the pending copy. Only newer Stamps qualify.
-        loaded.entries = [...planAdoption(parsed.entries, items).entries];
-        loaded.incomingPdf = pending;
-      }
+      const pending = readIncomingPdf(parsed.entries);
+      loaded.entries = [...pending.entries];
+      loaded.incomingPdf = pending.text;
     } catch (problem) {
-      // This is a local copy of incoming Sync items. The verified Library
-      // is still readable, and the next Sync can fetch those items again.
+      // Keep local reading available. Sync must recover these quotations
+      // before it can project the Library or replace the pending file.
+      loaded.incomingPdf = null;
       loaded.note ??= describe(problem);
     }
   }
@@ -418,24 +423,28 @@ export function writeLibrary(entries: readonly LibraryEntry[], loaded: LoadedLib
   const text = serializeLibrary(entries);
   const file = new File(Paths.document, LIBRARY_FILE);
   const waiting = entries.filter(entry => entry.pdfCandidate);
-  if (waiting.length || loaded.incomingPdf) {
-    const pending = serializePositionsFile(itemsOf(waiting, ''));
-    if (pending !== loaded.incomingPdf) {
-      // library.json is the commit point for durable operations such as
-      // removal. Never report a rejected operation after replacing it.
-      const incoming = new File(Paths.document, PDF_INCOMING_FILE);
-      offlineNative.writeJson(incoming.uri, pending);
-      try {
-        offlineNative.writeJson(file.uri, text);
-      } catch (error) {
-        offlineNative.writeJson(incoming.uri, loaded.incomingPdf ?? serializePositionsFile([]));
-        throw error;
-      }
-      loaded.incomingPdf = pending;
-      return;
-    }
+  if (!waiting.length && !loaded.incomingPdf) {
+    offlineNative.writeJson(file.uri, text);
+    return;
   }
-  offlineNative.writeJson(file.uri, text);
+  let previous = loaded.incomingPdf;
+  if (previous === null) {
+    const recovered = readIncomingPdf(entries);
+    if (recovered.adopted.length) throw new Error('Pending PDF positions must be recovered before saving.');
+    previous = recovered.text;
+  }
+  const pending = serializePositionsFile(itemsOf(waiting, ''));
+  // library.json is the commit point for durable operations such as
+  // removal. Never report a rejected operation after replacing it.
+  const incoming = new File(Paths.document, PDF_INCOMING_FILE);
+  if (pending !== previous) offlineNative.writeJson(incoming.uri, pending);
+  try {
+    offlineNative.writeJson(file.uri, text);
+  } catch (error) {
+    if (pending !== previous) offlineNative.writeJson(incoming.uri, previous ?? serializePositionsFile([]));
+    throw error;
+  }
+  loaded.incomingPdf = pending;
 }
 
 /**

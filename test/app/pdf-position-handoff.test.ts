@@ -165,6 +165,30 @@ it('keeps a local sentence and remote bytes after an unverified page, then stamp
   expect(folder).toBe(serializePositionsFile(host.shell.library.positionsItems()));
 });
 
+it.each([true, false])('verifies the latest Stamp on an identical pending page quotation, found = %s (#1131)', async found => {
+  const local = host.entries[0].position;
+  const first = { ...incoming(4), locator: found ? 'pdf:page:4' : 'pdf:page:2' };
+  const latest = { ...first, stamp: { at: first.stamp.at + 1, device: 'desktop' } };
+  await act(async () => { host.reading!.left(id); });
+  folder = serializePositionsFile([first]);
+  await act(async () => { await sync.flush('foreground'); });
+  expect(host.entries[0].pdfCandidate?.stamp).toEqual(first.stamp);
+
+  host.shown.mockClear();
+  await act(async () => { host.reading!.show(id); });
+  folder = serializePositionsFile([latest]);
+  await act(async () => { await sync.flush('foreground'); });
+  expect(host.entries[0].pdfCandidate?.stamp).toEqual(latest.stamp);
+  await act(async () => { host.page!.onBlocks(blocks, { index: 0, href: 'document.pdf', spine: 1 }); });
+  expect(host.shown).toHaveBeenLastCalledWith(found ? 4 : 1);
+  expect(host.entries[0].position?.stamp).toEqual(found ? latest.stamp : local?.stamp);
+  expect(host.entries[0].pdfCandidate?.stamp).toEqual(found ? undefined : latest.stamp);
+  await act(async () => { host.page!.onTap(found ? 4 : 1); });
+  await act(async () => { host.reading!.left(id); });
+  expect(host.shell.library.positionsItems()).toEqual([latest]);
+  expect(folder).toBe(serializePositionsFile([latest]));
+});
+
 it('cannot undo a pending page quotation when Sync and leave share one render', async () => {
   const newer = { ...incoming(4), locator: 'pdf:page:4' };
   folder = serializePositionsFile([newer]);
@@ -301,6 +325,23 @@ it('keeps the adopted Stamp when a verified PDF ligature restores a blank (#696)
   expect(host.entries[0].position?.anchor.exact).toBe(page.text);
   expect(host.entries[0].position!.stamp.at).toBeGreaterThan(old.stamp.at);
 });
+
+it.each(['pdf:page:4', 'pdf:1:4:0', 'pdf:sdt:4:0'])(
+  'carries %s with a non-null publicationId through consecutive runs (#1132)', async locator => {
+    const local = host.entries[0].position;
+    const opaque = { ...incoming(4), locator, publicationId: 'unsupported' };
+    const original = serializePositionsFile([opaque]);
+    folder = original;
+    for (let run = 0; run < 2; run++) {
+      await act(async () => {
+        expect(await sync.flush('foreground')).toMatchObject({ adopted: [], uploaded: false });
+      });
+      expect(host.entries[0].position).toBe(local);
+      expect(host.entries[0].pdfCandidate).toBeUndefined();
+      expect(folder).toBe(original);
+    }
+  },
+);
 
 it.each([
   ['pdf', 'page=3'],
