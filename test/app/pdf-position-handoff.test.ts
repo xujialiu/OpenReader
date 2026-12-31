@@ -326,6 +326,23 @@ it('keeps the adopted Stamp when a verified PDF ligature restores a blank (#696)
   expect(host.entries[0].position!.stamp.at).toBeGreaterThan(old.stamp.at);
 });
 
+it.each(['pdf:page:4', 'pdf:1:4:0', 'pdf:sdt:4:0'])(
+  'carries %s with a non-null publicationId through consecutive runs (#1132)', async locator => {
+    const local = host.entries[0].position;
+    const opaque = { ...incoming(4), locator, publicationId: 'unsupported' };
+    const original = serializePositionsFile([opaque]);
+    folder = original;
+    for (let run = 0; run < 2; run++) {
+      await act(async () => {
+        expect(await sync.flush('foreground')).toMatchObject({ adopted: [], uploaded: false });
+      });
+      expect(host.entries[0].position).toBe(local);
+      expect(host.entries[0].pdfCandidate).toBeUndefined();
+      expect(folder).toBe(original);
+    }
+  },
+);
+
 it.each([
   ['pdf', 'page=3'],
   ['openreader-pdf-v2', 'pdf:2:4:0'],
