@@ -32,7 +32,7 @@ import { useShell } from './routes';
 /** The status line: the last sync in one sentence, or the reason the switch went back off. */
 function statusLine(last: SyncOutcome | null, refused: string | null, folderMissing: boolean): string | null {
   if (refused) return refused;
-  if (folderMissing) return 'The folder is not there yet. It is created at the first sync.';
+  if (folderMissing) return 'The folder is not there yet. It is created on the first upload.';
   if (!last) return null;
   const when = new Date(last.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   const warning = syncWarning(last);
@@ -62,14 +62,11 @@ export function SyncScreen() {
   const [keychain, setKeychain] = useState<string | null>(null);
   /**
    * What the check found about the folder, and which run was the last one
-   * when it found it. The folder line is true only until a run completes after
-   * the check — the first sync creates the folder — so it is shown while
-   * `syncLast` is still the outcome the check saw, and derived rather than
-   * cleared, because the run's completion is the fact and not an event to
-   * chase.
+   * when it found it. Show the notice only if enabling was saved. The first
+   * run replaces it with its own result, even if it had nothing to upload.
    */
   const [folderCheck, setFolderCheck] = useState<{ missing: boolean; before: SyncOutcome | null } | null>(null);
-  const folderMissing = folderCheck !== null && folderCheck.missing && syncLast === folderCheck.before;
+  const folderMissing = settings.sync.enabled && folderCheck !== null && folderCheck.missing && syncLast === folderCheck.before;
 
   useEffect(() => {
     let mounted = true;
@@ -99,6 +96,7 @@ export function SyncScreen() {
   const beginEdit = () => {
     if (locked || !editable.current) return false;
     activeCheck.current = null;
+    setRefused(null);
     setPending(null);
     setShownEdit(++latestEdit.current);
     return true;

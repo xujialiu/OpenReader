@@ -135,6 +135,9 @@ export function ReadingHost({ children, landscapeEdge = null }: {
   } | null>(null);
   const live = held?.live ?? BEFORE_OPEN;
   const [voiceDocument, showVoice] = useState<DocumentId | null>(null);
+  // A pre-Play Sync can settle after navigation but before unmount. Cancel
+  // only that press, leaving Sync and an already playing Reading alone (#1140).
+  const pendingPlay = useRef<{ id: DocumentId; key?: string; cancel(): void } | null>(null);
   // The landscape controls reserve no strip, even while parked. Keep the
   // measured portrait height for the return trip. With a landscape first
   // open and a collapsed Player, native-stack reports zero until Show. Seed
@@ -145,6 +148,12 @@ export function ReadingHost({ children, landscapeEdge = null }: {
   }
   const show = useCallback(
     (id: DocumentId, visit?: ReaderVisit) => {
+      const pending = pendingPlay.current;
+      if (pending) {
+        if (pending.id !== id || visit?.browseHref) pending.cancel();
+        // Returning from the Library keeps the Reading under the new route.
+        else pending.key = visit?.key;
+      }
       // A paused Reader can leave and reopen the same Document in one
       // commit. Its Id never changes between renders, but its request does.
       const request = Symbol('open');
@@ -159,6 +168,8 @@ export function ReadingHost({ children, landscapeEdge = null }: {
   );
   const [highlightList, showHighlights] = useState<DocumentId | null>(null);
   const left = useCallback((id: DocumentId, key?: string) => {
+    const pending = pendingPlay.current;
+    if (pending?.id === id && (!key || key === pending.key)) pending.cancel();
     showHighlights((was) => was === id ? null : was);
     showVoice((was) => was === id ? null : was);
     setHeld((was) => {
@@ -167,11 +178,21 @@ export function ReadingHost({ children, landscapeEdge = null }: {
     });
   }, []);
   const end = useCallback((id: DocumentId) => {
+    if (pendingPlay.current?.id === id) pendingPlay.current.cancel();
     setHeld((was) => (was?.id === id ? null : was));
   }, []);
 
   const heldId = held?.id ?? null;
   const request = held?.request;
+  const visitKey = held?.visit?.key;
+  const onPlayWait = useCallback((cancel: () => void) => {
+    if (!heldId) return;
+    const pending = { id: heldId, key: visitKey, cancel };
+    pendingPlay.current = pending;
+    return () => {
+      if (pendingPlay.current === pending) pendingPlay.current = null;
+    };
+  }, [heldId, visitKey]);
   const setVoicesOpen = useCallback((open: boolean) => {
     if (open) showVoice(heldId);
     else showVoice((was) => was === heldId ? null : was);
@@ -399,6 +420,7 @@ export function ReadingHost({ children, landscapeEdge = null }: {
             onRate={setRate}
             onVoice={setVoice}
             onVoiceChooser={onVoiceChooser}
+            onPlayWait={onPlayWait}
             onReached={reached}
             barHeight={landscapeEdge ? 0 : barHeight}
             onChrome={onChrome}

@@ -178,6 +178,8 @@ export interface ReadingViewProps {
    * drawer's choice is (#327, ADR 0089).
    */
   onVoiceChooser?(choose: ReadingViewProps['onVoice'] | null): void;
+  /** Let the host cancel a pending Play as soon as the Reading ends. */
+  onPlayWait?(cancel: () => void): (() => void) | undefined;
   /** Speech is throttled and flushed at stop/leave. An opted-in paused choice is immediate and also promotes the Document (#367). */
   onReached(place: ReadingPlace, source?: 'paused-choice'): void;
   /**
@@ -280,6 +282,7 @@ function ReadingPage({
   onRate,
   onVoice,
   onVoiceChooser,
+  onPlayWait,
   onReached,
   barHeight,
   onChrome,
@@ -790,7 +793,13 @@ function ReadingPage({
     const request = Symbol('play');
     playRequestRef.current = request;
     setAwaitingSync(true);
+    const release = onPlayWait?.(() => {
+      if (playRequestRef.current !== request) return;
+      playRequestRef.current = null;
+      setAwaitingSync(false);
+    });
     void sync.wait('play').then((outcome) => {
+      release?.();
       if (request !== playRequestRef.current) return;
       playRequestRef.current = null;
       setAwaitingSync(false);
@@ -803,7 +812,7 @@ function ReadingPage({
     });
     // `reading` is a fresh object every render; its Reading callbacks are stable.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reading.play, reading.resumeAt, reading.isSpeaking, sync, library, document.identity.id, lookup.cancelAudio, pageUnavailable]);
+  }, [reading.play, reading.resumeAt, reading.isSpeaking, sync, library, document.identity.id, lookup.cancelAudio, pageUnavailable, onPlayWait]);
 
   useLayoutEffect(() => {
     pauseRef.current = (carryOn) => {

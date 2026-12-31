@@ -312,13 +312,15 @@ it.each([false, true])('counts unkeyable rows without claiming an unconfirmed re
   } finally { await app.close(); }
 });
 
-describe('enabling Sync requires the saved password (#539)', () => {
-  async function editing(checkReply?: Promise<void>) {
+describe('checking and enabling the Sync Folder (#539)', () => {
+  async function editing({ client, checkReply, local = [] }: {
+    client?: SyncDeps['client']; checkReply?: Promise<void>; local?: PositionsItem[];
+  } = {}) {
     const sent: string[] = [];
-    const library = { positionsItems: () => [], adopt: () => [] } as unknown as Library;
+    const library = { positionsItems: () => local, adopt: () => [] } as unknown as Library;
     const deps: SyncDeps = {
       now: Date.now,
-      client: (_config, password) => ({
+      client: client ?? ((_config, password) => ({
         check: async () => {
           sent.push(password === (storage.value ?? '') ? 'checked saved' : 'checked draft');
           if (checkReply) await checkReply;
@@ -328,25 +330,99 @@ describe('enabling Sync requires the saved password (#539)', () => {
           return serializePositionsFile([]);
         },
         upload: async () => {},
-      }),
+      })),
     };
-    function App() {
+    function App({ visit }: { visit: number }) {
       const [current, setSettings] = useState({ ...DEFAULT_SETTINGS, sync: { ...settings.sync, enabled: false } });
       const { sync, last } = useSync(current, library, deps);
       phone.shell = { settings: current, setSettings, syncLast: last, sync };
-      return createElement(SyncScreen);
+      return createElement(SyncScreen, { key: visit });
     }
     let tree!: ReactTestRenderer;
-    await act(async () => { tree = create(createElement(App)); });
+    let visit = 0;
+    await act(async () => { tree = create(createElement(App, { visit })); });
     const control = () => tree.root.findByType(SwitchRow).props;
     const field = (label = 'Password') => tree.root.findAllByType(FieldRow).find(row => row.props.label === label)!.props;
     return {
       sent, control, field,
+      get line() { return tree.root.findAllByType(Footnote).map(row => row.props.children).join(' '); },
+      reopen: () => act(async () => { tree.update(createElement(App, { visit: ++visit })); }),
+      disable: () => act(async () => { control().onChange(false); }),
       edit: (value: string) => act(async () => { field().onChangeText(value); }),
       enable: () => act(async () => { control().onChange(true); }),
       close: () => act(async () => { tree.unmount(); }),
     };
   }
+
+  it.each([false, true])('relates missing folder creation to the first upload, local position = %s (#1137)', async hasPosition => {
+    const response = Promise.withResolvers<void>();
+    const missing = new WebDAVError('not-found', 'Missing', 404);
+    const upload = vi.fn(async () => {});
+    const screen = await editing({
+      local: hasPosition ? [position] : [],
+      client: () => ({
+        check: async () => { throw missing; },
+        download: async () => { await response.promise; throw missing; },
+        upload,
+      }),
+    });
+    try {
+      await screen.enable();
+      expect(screen.control().value).toBe(true);
+      expect(screen.line).toContain('first upload');
+      await act(async () => { response.resolve(); });
+      expect(upload).toHaveBeenCalledTimes(hasPosition ? 1 : 0);
+      expect(screen.line).toMatch(/^Synced/);
+      expect(screen.line).not.toContain('first upload');
+    } finally { response.resolve(); await screen.close(); }
+  });
+
+  it.each(['success', 'failure'])('retires the previous folder’s %s before the new download finishes (#1136)', async result => {
+    const next = Promise.withResolvers<string>();
+    const download = vi.fn(async (url: string) => {
+      if (url !== settings.sync.url) return next.promise;
+      if (result === 'failure') throw new WebDAVError('auth', 'HTTP 401');
+      return serializePositionsFile([]);
+    });
+    const screen = await editing({ client: ({ url }) => ({
+      check: async () => {}, download: () => download(url), upload: async () => {},
+    }) });
+    try {
+      await screen.enable();
+      expect(screen.line).toMatch(result === 'success' ? /Synced/ : /401/);
+      await screen.disable();
+      await act(async () => { screen.field('Address').onChangeText('https://dav.example/other'); });
+      await screen.reopen();
+      expect(screen.line).toBe('');
+      await screen.enable();
+      expect(download).toHaveBeenLastCalledWith('https://dav.example/other');
+      expect(screen.line).toBe('');
+      await act(async () => { next.resolve(serializePositionsFile([])); });
+      expect(screen.line).toMatch(/Synced/);
+      await screen.reopen();
+      expect(screen.line).toMatch(/Synced/);
+      expect(download).toHaveBeenCalledTimes(2);
+    } finally { next.resolve(''); await screen.close(); }
+  });
+
+  it.each(['Address', 'Username', 'Password'])('expires a refused check after editing %s (#1136)', async label => {
+    const check = vi.fn(async () => {}).mockRejectedValueOnce(new WebDAVError('auth', 'HTTP 401'));
+    const screen = await editing({ client: () => ({
+      check, download: async () => serializePositionsFile([]), upload: async () => {},
+    }) });
+    try {
+      await screen.enable();
+      expect(screen.line).toContain('401');
+      await act(async () => {
+        screen.field(label).onChangeText(label === 'Address' ? 'https://dav.example/other' : 'replacement');
+      });
+      expect(screen.line).toBe('');
+      expect(check).toHaveBeenCalledOnce();
+      await screen.enable();
+      expect(screen.control().value).toBe(true);
+      expect(screen.line).toMatch(/Synced/);
+    } finally { await screen.close(); }
+  });
 
   it.each(['Password', 'Address', 'Username'])('checks only a settled %s edit made alongside a switch press (#1097)', async label => {
     const screen = await editing();
@@ -371,7 +447,7 @@ describe('enabling Sync requires the saved password (#539)', () => {
 
   it.each([false, true])('retires a check on a Password edit before the next render, delayed reply = %s (#1097)', async delayed => {
     const reply = Promise.withResolvers<void>();
-    const screen = await editing(delayed ? reply.promise : undefined);
+    const screen = await editing({ checkReply: delayed ? reply.promise : undefined });
     try {
       await act(async () => {
         screen.control().onChange(true);
