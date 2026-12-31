@@ -482,9 +482,17 @@ export function useLibrary(): Library {
 
   const adopt = useCallback(
     (items: readonly PositionsItem[]): readonly DocumentId[] => {
-      if (loadedRef.current.frozen || loadedRef.current.ignored.length > 0) return [];
-      const plan = planAdoption(entriesRef.current, items);
-      if (plan.adopted.length === 0) return [];
+      const loaded = loadedRef.current;
+      if (loaded.frozen || loaded.ignored.length > 0) return [];
+      // A newer carried row can win the wire merge without being usable
+      // here. Restore this Library's pending quotations independently, then
+      // commit the newest usable positions together and notify once (#1139).
+      const entries = entriesRef.current;
+      const recovered = loaded.incomingPdf === null && entries.some(entry => entry.format === 'pdf')
+        ? readIncomingPdf(entries) : null;
+      const plan = planAdoption(recovered?.entries ?? entries, items);
+      const adopted = recovered?.adopted.length ? [...new Set([...recovered.adopted, ...plan.adopted])] : plan.adopted;
+      if (!adopted.length) return [];
       try { commit(() => plan.entries, true); }
       catch (error) {
         setWriteNote(describe(error));
@@ -495,10 +503,10 @@ export function useLibrary(): Library {
         const next = { ...was };
         // The Reader observes this event once per change. Two adoptions
         // within one clock tick still carry distinct positions (#673).
-        for (const id of plan.adopted) next[id] = Math.max(now, (was[id] ?? 0) + 1);
+        for (const id of adopted) next[id] = Math.max(now, (was[id] ?? 0) + 1);
         return next;
       });
-      return plan.adopted;
+      return adopted;
     },
     [commit],
   );

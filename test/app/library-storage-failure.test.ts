@@ -150,6 +150,42 @@ describe('pending PDF quotations after a refused launch read (#1134)', () => {
     expect(readLibrary().entries[1].pdfCandidate).toEqual(a.pdfCandidate);
   });
 
+  it.each([false, true])('restores a pending PDF despite a newer carried row, another adoption = %s (#1139)', async other => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    let tree!: ReactTestRenderer, library!: Library;
+    function Probe() { library = useLibrary(); return null; }
+    await act(async () => { tree = create(createElement(Probe)); });
+    try {
+      expect(library.current(a.id)?.pdfCandidate).toBeUndefined();
+      disk.readDenied = false;
+      const [newer] = itemsOf([pdf('b', 8)], 'desktop');
+      const carried = { ...newer, publicationId: 'unsupported' };
+      let folder = serializePositionsFile([carried, ...itemsOf(other ? [b] : [], 'desktop')]);
+      const sync = createPositionsTransport({
+        enabled: () => true, now: () => 10, report: vi.fn(),
+        local: () => library.positionsItems(), adopt: items => library.adopt(items),
+        client: async () => ({ download: async () => folder, upload: async (_, text) => { folder = text; } }),
+      });
+      await act(async () => {
+        const result = await sync.flush('foreground');
+        expect(result?.result).toBe('ok');
+        expect(result?.adopted.slice().sort()).toEqual(other ? [a.id, b.id] : [a.id]);
+      });
+      const expectedB = other ? b : { ...b, pdfCandidate: undefined };
+      for (const expected of [a, expectedB]) {
+        expect(library.current(expected.id)?.pdfCandidate).toEqual(expected.pdfCandidate);
+        expect(readLibrary().entries.find(row => row.id === expected.id)?.pdfCandidate).toEqual(expected.pdfCandidate);
+      }
+      expect(folder).toBe(serializePositionsFile([carried, ...itemsOf([saved, expectedB], 'phone')]));
+      await act(async () => { expect(await sync.flush('play')).toMatchObject({ adopted: [], uploaded: false }); });
+      folder = serializePositionsFile([newer]);
+      await act(async () => { expect((await sync.flush('foreground'))?.adopted).toEqual([a.id]); });
+      expect(library.current(a.id)?.pdfCandidate?.stamp).toEqual(newer.stamp);
+    } finally {
+      await act(async () => { tree.unmount(); });
+    }
+  });
+
   it.each(['immediate', 'denied', 'rollback', 'newer local', 'newer remote'])('retries before the shared merge after %s recovery', async mode => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     let tree!: ReactTestRenderer, library!: Library;
