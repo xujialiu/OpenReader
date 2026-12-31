@@ -428,17 +428,20 @@ describe('WebDAV filename transition', () => {
     expect(complete).not.toHaveBeenCalled();
   });
 
-  it.each([current, legacy, 'PUT'])('keeps the merge pending when %s redirects to a sign-in page (#1079)', async redirect => {
+  it.each([
+    [current, 200], [legacy, 200], ['PUT', 200],
+    [current, 404], [legacy, 404], ['PUT', 404],
+  ] as const)('keeps the merge pending when %s redirects to an HTTP %i page (#1079, #1127)', async (redirect, status) => {
     const a = item(A, 10), b = item(B, 20);
     let stored = serializePositionsFile([a]);
     let signedIn = false;
     const complete = vi.fn();
     const requests: string[] = [];
     const client = createWebDAVClient(folder, { fetch: async (url, init) => {
-      const operation = init?.method === 'PUT' ? 'PUT' : String(url).endsWith(current) ? current : legacy;
+      const operation = init?.method === 'GET' ? (String(url).endsWith(current) ? current : legacy) : String(init?.method);
       requests.push(operation);
       if (!signedIn && operation === redirect) {
-        const page = new Response('<html>Sign in</html>', { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+        const page = new Response('<html>Sign in</html>', { status, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
         return Object.defineProperties(page, {
           redirected: { value: true }, url: { value: 'https://dav.example/login' },
         });
@@ -453,7 +456,9 @@ describe('WebDAV filename transition', () => {
     expect(await h.transport.flush('launch')).toMatchObject({ result: 'error', uploaded: false });
     expect(complete).not.toHaveBeenCalled();
     expect(stored).toBe(serializePositionsFile([a]));
-    if (redirect !== 'PUT') {
+    if (redirect === 'PUT') {
+      expect(requests).toEqual([current, legacy, 'PUT']);
+    } else {
       expect(requests).toEqual([current, legacy]);
       expect(h.adopted).toEqual([]);
     }

@@ -237,6 +237,25 @@ describe('file redirects (#1079)', () => {
     });
   }
 
+  it('does not mistake a missing web page for a missing Sync Folder (#1127)', async () => {
+    const dav = client(async () => redirected('Missing', 'login', 'text/html', 404));
+    await expect(dav.check()).rejects.toMatchObject({ kind: 'http', status: 404 });
+    await expect(dav.list()).rejects.toMatchObject({ kind: 'http', status: 404 });
+  });
+
+  it.each([404, 409])('does not create the folder after a redirected HTTP %i page (#1127)', async code => {
+    const fetchImpl = vi.fn(async () => redirected('Error', 'login', 'text/html', code));
+    await expect(client(fetchImpl).upload('f.json', '{}')).rejects.toMatchObject({ kind: 'http', status: code });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it('still recognizes a missing file at the same name (#1127)', async () => {
+    const dav = client(vi.fn()
+      .mockResolvedValueOnce(new Response('Missing', { status: 404, headers: { 'Content-Type': 'text/html' } }))
+      .mockResolvedValueOnce(redirected('Missing', 'f.json', 'text/html', 404)));
+    for (let i = 0; i < 2; i++) await expect(dav.download('f.json')).rejects.toMatchObject({ kind: 'not-found' });
+  });
+
   it('keeps complete file responses available for parsing and repair', async () => {
     const html = '<html>Damaged file</html>';
     const dav = client(vi.fn()

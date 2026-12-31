@@ -145,11 +145,11 @@ function comparablePath(url: URL): string {
   });
 }
 
-// Fetch follows redirects. A 200 HTML page at another address can be a
+// Fetch follows redirects. An HTML page at another address can be a
 // sign-in page, even after a successful folder check. Keep DAV aliases
 // that preserve the filename and ordinary file repair separate (#1079).
 function redirectedPage(response: Response, target: string): boolean {
-  if (response.status !== 200 || !response.redirected || !response.url) return false;
+  if (!response.redirected || !response.url) return false;
   const type = response.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase();
   if (type !== 'text/html' && type !== 'application/xhtml+xml') return false;
   const filename = (url: string) => comparablePath(new URL(url)).split('/').pop();
@@ -226,6 +226,11 @@ export function createWebDAVClient(cfg: WebDAVConfig, deps: { fetch: typeof fetc
           if (response.status === 401 || response.status === 403) {
             throw new WebDAVError('auth', `The server rejected the username or password (HTTP ${response.status}).`, response.status);
           }
+          // A different page's 404 says nothing about this resource. In
+          // particular, never merge a Positions File as absent on that basis.
+          if ((response.status === 404 || (method === 'PUT' && response.status === 409)) && redirectedPage(response, target)) {
+            throw failed(method, response);
+          }
           // fetch can resolve before the body is complete. Keep the same
           // deadline through consumption, not a fresh timeout for the body.
           return consume(response);
@@ -264,7 +269,7 @@ export function createWebDAVClient(cfg: WebDAVConfig, deps: { fetch: typeof fetc
     async upload(name, text) {
       const target = resourceAddress(url, name);
       const put = () => request('PUT', target, (response) => {
-        if (redirectedPage(response, target)) throw new WebDAVError('http', 'The upload was redirected to a web page.', response.status);
+        if (response.status === 200 && redirectedPage(response, target)) throw new WebDAVError('http', 'The upload was redirected to a web page.', response.status);
         return response;
       }, { headers: { 'Content-Type': 'application/json' }, body: text });
       let response = await put();
