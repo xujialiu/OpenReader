@@ -240,12 +240,65 @@ describe('download', () => {
 });
 
 describe('file redirects (#1079)', () => {
-  function redirected(body: string, name: string, type: string, code = 200) {
-    const reply = new Response(body, { status: code, headers: { 'Content-Type': type } });
+  function redirected(body: string | null, name: string, type?: string, code = 200) {
+    const reply = new Response(body, { status: code, headers: type ? { 'Content-Type': type } : {} });
     return Object.defineProperties(reply, {
       redirected: { value: true }, url: { value: 'https://dav.example.com/storage/' + name },
     });
   }
+
+  it.each([undefined, 'text/plain', 'application/octet-stream', 'application/json', 'application/xhtml+xml'])(
+    'rejects a different name before interpreting absence or creating a folder with type %s (#1141)', async type => {
+      const fetchImpl = vi.fn(async () => redirected(null, 'login', type, 404));
+      const dav = client(fetchImpl);
+      const error = { kind: 'http', status: 404 };
+      await expect(dav.check()).rejects.toMatchObject(error);
+      await expect(dav.list()).rejects.toMatchObject(error);
+      await expect(dav.download('f.json')).rejects.toMatchObject(error);
+      await expect(dav.upload('f.json', '{}')).rejects.toMatchObject(error);
+      expect(fetchImpl).toHaveBeenCalledTimes(4);
+      fetchImpl.mockImplementation(async () => redirected(null, 'login', type, 409));
+      await expect(dav.upload('f.json', '{}')).rejects.toMatchObject({ kind: 'http', status: 409 });
+      expect(fetchImpl).toHaveBeenCalledTimes(5);
+    },
+  );
+
+  it.each([200, 201, 202, 204, 405])('does not repeat PUT after MKCOL %i at another name (#1141)', async code => {
+    const fetchImpl = vi.fn().mockResolvedValueOnce(status(409))
+      .mockResolvedValueOnce(redirected(null, 'login', undefined, code)).mockResolvedValueOnce(status(204));
+    await expect(client(fetchImpl).upload('f.json', '{}')).rejects.toMatchObject({ kind: 'http', status: code });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(call(fetchImpl, 1).init.method).toBe('MKCOL');
+  });
+
+  it.each([201, 405])('accepts a same-name DAV alias for missing resources and MKCOL %i (#1141)', async code => {
+    const fetchImpl = vi.fn()
+      .mockResolvedValueOnce(redirected(null, '%7Aotero-tts/', undefined, 404))
+      .mockResolvedValueOnce(redirected(null, '%66.json', undefined, 404))
+      .mockResolvedValueOnce(redirected(null, '%66.json', undefined, 409))
+      .mockResolvedValueOnce(redirected(null, '%7Aotero-tts/', undefined, code))
+      .mockResolvedValueOnce(redirected(null, '%66.json', undefined, 200));
+    const dav = client(fetchImpl);
+    await expect(dav.check()).rejects.toMatchObject({ kind: 'not-found' });
+    await expect(dav.download('f.json')).rejects.toMatchObject({ kind: 'not-found' });
+    await expect(dav.upload('f.json', '{}')).resolves.toBeUndefined();
+    expect(fetchImpl).toHaveBeenCalledTimes(5);
+  });
+
+  it('requires a JSON object at a different download name, even without HTML metadata (#1141)', async () => {
+    for (const body of [null, '<html>Not a file</html>', '{incomplete', '[]']) {
+      await expect(client(async () => redirected(body, 'alias')).download('f.json')).rejects.toMatchObject({ kind: 'http' });
+    }
+    await expect(client(async () => redirected('{}', 'alias')).download('f.json')).resolves.toBe('{}');
+  });
+
+  it('verifies a renamed empty PUT acknowledgement against the requested file (#1141)', async () => {
+    const fetchImpl = vi.fn().mockResolvedValueOnce(redirected(null, 'alias')).mockResolvedValueOnce(new Response('{}'));
+    await expect(client(fetchImpl).upload('f.json', '{}')).resolves.toBeUndefined();
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(call(fetchImpl, 1).init.method).toBe('GET');
+    expect(call(fetchImpl, 1).url).toBe(call(fetchImpl).url);
+  });
 
   it('does not mistake a missing web page for a missing Sync Folder (#1127)', async () => {
     const dav = client(async () => redirected('Missing', 'login', 'text/html', 404));

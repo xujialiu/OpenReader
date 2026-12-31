@@ -40,6 +40,7 @@ import {
   usableItems,
   type FileItem,
   type PositionsItem,
+  type PositionsParse,
 } from './positions-file';
 
 /** A failed sync is retried at most once per window, and reported once per window. */
@@ -202,9 +203,16 @@ export function createPositionsTransport(deps: PositionsTransportDeps): Position
       if (!client || signal?.aborted) return null;
       const names = client.completeLegacyMerge ? [POSITIONS_FILENAME, LEGACY_POSITIONS_FILENAME] : [POSITIONS_FILENAME];
       startRequest();
-      const copies: { name: string; text: string | null }[] = await Promise.all(names.map(async (name) => {
+      const copies: { name: string; text: string | null; parsed?: PositionsParse }[] = await Promise.all(names.map(async (name) => {
         try {
-          return { name, text: await client.download(name) };
+          // Only a recognizable Positions File at a different final name
+          // can enter the merge. An error object there is not file damage.
+          let parsed: PositionsParse | undefined;
+          const text = await client.download(name, value => {
+            parsed = parsePositionsFile(value);
+            return parsed.ok || parsed.reason === 'newer';
+          });
+          return { name, text, parsed };
         } catch (error) {
           if (error instanceof WebDAVError && error.kind === 'not-found') return { name, text: null };
           throw error;
@@ -214,7 +222,7 @@ export function createPositionsTransport(deps: PositionsTransportDeps): Position
       const entries: FileItem[] = [];
       for (const copy of copies) {
         if (copy.text === null) continue;
-        const parsed = parsePositionsFile(copy.text);
+        const parsed = copy.parsed ?? parsePositionsFile(copy.text);
         if (parsed.ok) {
           if (parsed.dropped) {
             warning ??= {};

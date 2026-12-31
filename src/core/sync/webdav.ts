@@ -145,15 +145,19 @@ function comparablePath(url: URL): string {
   });
 }
 
-// Fetch follows redirects. An HTML page at another address can be a
-// sign-in page, even after a successful folder check. Keep DAV aliases
-// that preserve the filename and ordinary file repair separate (#1079).
-function redirectedPage(response: Response, target: string): boolean {
-  if (!response.redirected || !response.url) return false;
-  const type = response.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase();
-  if (type !== 'text/html' && type !== 'application/xhtml+xml') return false;
+// DAV aliases may change the parent path. A different final name cannot
+// establish absence or justify creating a folder, whatever its media type.
+function redirectedToAnotherName(response: Response, target: string): boolean {
+  if (!response.redirected) return false;
   const filename = (url: string) => comparablePath(new URL(url)).split('/').pop();
-  return filename(response.url) !== filename(target);
+  return !response.url || filename(response.url) !== filename(target);
+}
+
+function jsonObject(text: string): boolean {
+  try {
+    const value = JSON.parse(text.replace(/^\uFEFF/, ''));
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
+  } catch { return false; }
 }
 
 function answersAsCollection(xml: string, url: string): boolean {
@@ -187,10 +191,10 @@ export interface WebDAVClient {
   readonly url: string;
   /** Proves the URL and the credentials: the folder answers a PROPFIND. */
   check(): Promise<void>;
-  /** Notify the caller before each extra request to create the folder and retry the write. */
+  /** Notify the caller before each extra request for folder creation, retry or upload verification. */
   upload(name: string, text: string, beforeFollowUp?: () => void): Promise<void>;
-  /** Reads a file; `not-found` when the server has none. */
-  download(name: string): Promise<string>;
+  /** At a different final name, verify the expected file before accepting the response. */
+  download(name: string, acceptRedirect?: (text: string) => boolean): Promise<string>;
   /** The folder's files with their last-modified dates; `not-found` when the folder itself is missing. */
   list(): Promise<WebDAVFile[]>;
 }
@@ -226,9 +230,10 @@ export function createWebDAVClient(cfg: WebDAVConfig, deps: { fetch: typeof fetc
           if (response.status === 401 || response.status === 403) {
             throw new WebDAVError('auth', `The server rejected the username or password (HTTP ${response.status}).`, response.status);
           }
-          // A different page's 404 says nothing about this resource. In
-          // particular, never merge a Positions File as absent on that basis.
-          if ((response.status === 404 || (method === 'PUT' && response.status === 409)) && redirectedPage(response, target)) {
+          // A missing response or MKCOL result for another resource
+          // cannot authorize creation, a retry or an empty merge (#1141).
+          const missing = response.status === 404 || (method === 'PUT' && response.status === 409);
+          if ((missing || method === 'MKCOL') && redirectedToAnotherName(response, target)) {
             throw failed(method, response);
           }
           // fetch can resolve before the body is complete. Keep the same
@@ -251,7 +256,7 @@ export function createWebDAVClient(cfg: WebDAVConfig, deps: { fetch: typeof fetc
 
   const failed = (what: string, response: Response) => new WebDAVError('http', `${what} failed: HTTP ${response.status}.`, response.status);
 
-  return {
+  const client: WebDAVClient = {
     url,
 
     async check() {
@@ -268,8 +273,17 @@ export function createWebDAVClient(cfg: WebDAVConfig, deps: { fetch: typeof fetc
 
     async upload(name, text, beforeFollowUp) {
       const target = resourceAddress(url, name);
-      const put = () => request('PUT', target, (response) => {
-        if (response.status === 200 && redirectedPage(response, target)) throw new WebDAVError('http', 'The upload was redirected to a web page.', response.status);
+      let verify = false;
+      const put = () => request('PUT', target, async response => {
+        if (response.status === 200 && redirectedToAnotherName(response, target)) {
+          const type = response.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase();
+          if (type === 'text/html' || type === 'application/xhtml+xml') {
+            throw new WebDAVError('http', 'The upload was redirected to a web page.', response.status);
+          }
+          // An empty 200 at another name may be an unrelated page. A DAV
+          // alias can echo the submitted JSON or let us verify it by GET.
+          verify = (await response.text()) !== text || !jsonObject(text);
+        }
         return response;
       }, { headers: { 'Content-Type': 'application/json' }, body: text });
       let response = await put();
@@ -285,9 +299,15 @@ export function createWebDAVClient(cfg: WebDAVConfig, deps: { fetch: typeof fetc
       }
       // A pending operation (202) cannot retire the legacy filename.
       if (![200, 201, 204].includes(response.status)) throw failed('Upload', response);
+      if (verify) {
+        beforeFollowUp?.();
+        if (await client.download(name) !== text) {
+          throw new WebDAVError('http', 'The server did not confirm the uploaded file.', response.status);
+        }
+      }
     },
 
-    async download(name) {
+    async download(name, acceptRedirect = jsonObject) {
       const target = resourceAddress(url, name);
       // Expo fetch drops RequestInit.cache before the native URLSession request.
       // Revalidate even a fresh cached copy: another device may have just uploaded.
@@ -305,8 +325,8 @@ export function createWebDAVClient(cfg: WebDAVConfig, deps: { fetch: typeof fetc
           }
         }
         const text = await response.text();
-        if (redirectedPage(response, target) && !text.trimStart().startsWith('{')) {
-          throw new WebDAVError('http', 'The download was redirected to a web page.', response.status);
+        if (redirectedToAnotherName(response, target) && !acceptRedirect(text)) {
+          throw new WebDAVError('http', 'The server did not return the requested file.', response.status);
         }
         return text;
       }, { headers: { 'Cache-Control': 'no-cache' } });
@@ -322,4 +342,5 @@ export function createWebDAVClient(cfg: WebDAVConfig, deps: { fetch: typeof fetc
       }, { headers: { Depth: '1', 'Content-Type': 'application/xml' }, body: PROPFIND_BODY });
     },
   };
+  return client;
 }
