@@ -492,48 +492,107 @@ describe('WebDAV filename transition', () => {
     expect(complete).toHaveBeenCalledOnce();
   });
 
+  const html = 'text/html; charset=utf-8';
+  const page = '<html>Sign in</html>';
   it.each([
-    [current, 200], [legacy, 200], ['PUT', 200],
-    [current, 404], [legacy, 404], ['PUT', 404],
-  ] as const)('keeps the merge pending when %s redirects to an HTTP %i page (#1079, #1127)', async (redirect, status) => {
-    const a = item(A, 10), b = item(B, 20);
-    let stored = serializePositionsFile([a]);
-    let signedIn = false;
-    const complete = vi.fn();
-    const requests: string[] = [];
-    const client = createWebDAVClient(folder, { fetch: async (url, init) => {
-      const operation = init?.method === 'GET' ? (String(url).endsWith(current) ? current : legacy) : String(init?.method);
-      requests.push(operation);
-      if (!signedIn && operation === redirect) {
-        const page = new Response('<html>Sign in</html>', { status, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
-        return Object.defineProperties(page, {
-          redirected: { value: true }, url: { value: 'https://dav.example/login' },
-        });
+    [current, 200, page, html], [legacy, 200, page, html], ['PUT', 200, page, html],
+    [current, 404, page, html], [legacy, 404, page, html], ['PUT', 404, page, html],
+    ['both', 404, null, undefined], [current, 404, null, undefined], [legacy, 404, null, undefined],
+    [current, 404, null, 'application/json'], [legacy, 404, null, 'text/plain'],
+    [current, 200, null, undefined], [legacy, 200, page, 'application/octet-stream'],
+    [current, 200, '{incomplete', html], [legacy, 200, '{"error":"pending"}', 'application/json'],
+    ['PUT', 404, null, undefined], ['PUT', 409, null, undefined],
+    ['PUT', 200, null, undefined], ['PUT', 200, '{"error":"pending"}', 'application/json'],
+  ] as const)('keeps the merge pending when %s redirects to HTTP %i with body %j and type %s (#1079, #1127, #1141)',
+    async (redirect, status, body, type) => {
+      const a = item(A, 10), b = item(B, 20);
+      const pdf = { ...item('sha256:' + 'c'.repeat(64), 30), format: 'openreader-pdf-v1', locator: 'pdf:page:2' };
+      const local = redirect === 'both' ? [pdf] : [];
+      const complete = vi.fn();
+      let stored = serializePositionsFile([a]);
+      let fault = true;
+      const requests: string[] = [];
+      const client = createWebDAVClient(folder, { fetch: async (url, init) => {
+        const operation = init?.method === 'GET' ? (String(url).endsWith(current) ? current : legacy) : String(init?.method);
+        requests.push(operation);
+        if (fault && (operation === redirect || (redirect === 'both' && init?.method === 'GET'))) {
+          const response = new Response(body, { status, headers: type ? { 'Content-Type': type } : {} });
+          return Object.defineProperties(response, {
+            redirected: { value: true }, url: { value: 'https://dav.example/login' },
+          });
+        }
+        if (operation === 'PUT') {
+          stored = String(init?.body);
+          return new Response(null, { status: 204 });
+        }
+        return new Response(operation === current ? stored : serializePositionsFile([b]));
+      } });
+      const h = harness(null, local, { client, pendingMerge: () => complete });
+      expect(await h.transport.flush('launch')).toMatchObject({ result: 'error', uploaded: false });
+      expect(complete).not.toHaveBeenCalled();
+      expect(stored).toBe(serializePositionsFile([a]));
+      if (redirect === 'PUT') {
+        const verify = status === 200 && type !== html;
+        expect(requests).toEqual(verify ? [current, legacy, 'PUT', current] : [current, legacy, 'PUT']);
+      } else {
+        expect(requests).toEqual([current, legacy]);
+        expect(h.adopted).toEqual([]);
       }
-      if (operation === 'PUT') {
-        stored = String(init?.body);
-        return new Response(null, { status: 204 });
-      }
-      return new Response(operation === current ? stored : serializePositionsFile([b]));
-    } });
-    const h = harness(null, [], { client, pendingMerge: () => complete });
-    expect(await h.transport.flush('launch')).toMatchObject({ result: 'error', uploaded: false });
-    expect(complete).not.toHaveBeenCalled();
-    expect(stored).toBe(serializePositionsFile([a]));
-    if (redirect === 'PUT') {
+      fault = false;
+      requests.length = 0;
+      b.stamp.at++;
+      expect(await h.transport.flush('retry')).toMatchObject({ result: 'ok', uploaded: true });
       expect(requests).toEqual([current, legacy, 'PUT']);
-    } else {
-      expect(requests).toEqual([current, legacy]);
-      expect(h.adopted).toEqual([]);
-    }
+      expect(stored).toBe(serializePositionsFile([a, b, ...local]));
+      expect(complete).toHaveBeenCalledOnce();
+    });
 
-    signedIn = true;
-    requests.length = 0;
-    b.stamp.at++;
-    expect(await h.transport.flush('retry')).toMatchObject({ result: 'ok', uploaded: true });
-    expect(requests).toEqual([current, legacy, 'PUT']);
-    expect(stored).toBe(serializePositionsFile([a, b]));
-    expect(complete).toHaveBeenCalledOnce();
+  it.each(['PUT', 'verification'] as const)('retires a late redirected %s without marking the migration (#1141)', async stage => {
+    const controller = new AbortController();
+    const complete = vi.fn();
+    const stored = serializePositionsFile([item(A, 10)]);
+    const requests: string[] = [];
+    const held = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const client = createWebDAVClient(folder, { signal: controller.signal, fetch: async (url, init) => {
+      const method = String(init?.method);
+      requests.push(method);
+      if (method === 'GET' && requests.length <= 2) {
+        return new Response(String(url).endsWith(current) ? stored : serializePositionsFile([item(B, 20)]));
+      }
+      if (method === stage || method === 'GET') {
+        held.resolve();
+        await release.promise;
+      }
+      if (method === 'GET') return new Response(serializePositionsFile([item(A, 10), item(B, 20)]));
+      return Object.defineProperties(new Response(null), {
+        redirected: { value: true }, url: { value: 'https://dav.example/alias' },
+      });
+    } });
+    const onSynced = vi.fn();
+    const transport = createPositionsTransport({
+      enabled: () => true, signal: () => controller.signal, client: async () => ({ ...client, completeLegacyMerge: complete }),
+      local: () => [], adopt: () => [], now: () => 10, report: vi.fn(), onSynced,
+    });
+    const pending = transport.flush('launch');
+    await held.promise;
+    controller.abort();
+    release.resolve();
+    expect(await pending).toBeNull();
+    expect(requests).toEqual(stage === 'PUT' ? ['GET', 'GET', 'PUT'] : ['GET', 'GET', 'PUT', 'GET']);
+    expect(complete).not.toHaveBeenCalled();
+    expect(onSynced).not.toHaveBeenCalled();
+  });
+
+  it.each([1, 2])('still recognizes a redirected Positions File version %i (#1141)', async version => {
+    const original = serializePositionsFile([item(A, 10)]);
+    const text = original.replace('"version":1', '"version":' + version);
+    const client = createWebDAVClient(folder, { fetch: async () => Object.defineProperties(new Response(text), {
+      redirected: { value: true }, url: { value: 'https://dav.example/object' },
+    }) });
+    const h = harness(null, [], { client });
+    expect(await h.transport.flush('open')).toMatchObject({ result: version === 1 ? 'ok' : 'frozen', uploaded: false });
+    expect(h.adopted).toHaveLength(version === 1 ? 1 : 0);
   });
 
   it.each([202, 207])('keeps both names eligible for retry after PUT %i (#597)', async status => {

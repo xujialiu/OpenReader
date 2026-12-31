@@ -31,6 +31,22 @@ describe('one WebDAV deadline, including the body (#168)', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('does not start upload verification after the redirected acknowledgement timed out (#1141)', async () => {
+    const body = Promise.withResolvers<string>();
+    const reply = Object.assign(response(() => body.promise), {
+      headers: new Headers(), redirected: true, url: 'https://dav.example/alias',
+    });
+    const fetchImpl = vi.fn(async () => reply);
+    const dav = createWebDAVClient(cfg, { fetch: fetchImpl, timeoutMs: 100 });
+    const verdict = dav.upload('positions.json', '{}').catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await verdict).toMatchObject({ kind: 'network' });
+    body.resolve('');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('does not give the body a fresh timeout after slow headers', async () => {
     const { client } = setup(() => new Promise((resolve) => setTimeout(() => resolve('too late'), 30)), 80);
     const verdict = client.download('positions.json').then(() => 'resolved', (error: unknown) => error);
