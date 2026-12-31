@@ -165,6 +165,30 @@ it('keeps a local sentence and remote bytes after an unverified page, then stamp
   expect(folder).toBe(serializePositionsFile(host.shell.library.positionsItems()));
 });
 
+it.each([true, false])('verifies the latest Stamp on an identical pending page quotation, found = %s (#1131)', async found => {
+  const local = host.entries[0].position;
+  const first = { ...incoming(4), locator: found ? 'pdf:page:4' : 'pdf:page:2' };
+  const latest = { ...first, stamp: { at: first.stamp.at + 1, device: 'desktop' } };
+  await act(async () => { host.reading!.left(id); });
+  folder = serializePositionsFile([first]);
+  await act(async () => { await sync.flush('foreground'); });
+  expect(host.entries[0].pdfCandidate?.stamp).toEqual(first.stamp);
+
+  host.shown.mockClear();
+  await act(async () => { host.reading!.show(id); });
+  folder = serializePositionsFile([latest]);
+  await act(async () => { await sync.flush('foreground'); });
+  expect(host.entries[0].pdfCandidate?.stamp).toEqual(latest.stamp);
+  await act(async () => { host.page!.onBlocks(blocks, { index: 0, href: 'document.pdf', spine: 1 }); });
+  expect(host.shown).toHaveBeenLastCalledWith(found ? 4 : 1);
+  expect(host.entries[0].position?.stamp).toEqual(found ? latest.stamp : local?.stamp);
+  expect(host.entries[0].pdfCandidate?.stamp).toEqual(found ? undefined : latest.stamp);
+  await act(async () => { host.page!.onTap(found ? 4 : 1); });
+  await act(async () => { host.reading!.left(id); });
+  expect(host.shell.library.positionsItems()).toEqual([latest]);
+  expect(folder).toBe(serializePositionsFile([latest]));
+});
+
 it('cannot undo a pending page quotation when Sync and leave share one render', async () => {
   const newer = { ...incoming(4), locator: 'pdf:page:4' };
   folder = serializePositionsFile([newer]);
