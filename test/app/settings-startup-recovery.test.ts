@@ -109,7 +109,9 @@ vi.mock('../../src/app/use-library', () => ({ useLibrary() {
   const [folders] = useState(() => ({ getSnapshot: () => ({ tree: { current: null } }) }));
   return { loading: detail !== 'handoff', entries: [], folderSnapshot: { tree: {} }, folders };
 } }));
-vi.mock('../../src/app/use-sync', () => ({ useSync: () => ({ sync: { poke: vi.fn() } }) }));
+vi.mock('../../src/app/use-sync', () => ({ useSync: () => ({
+  sync: { poke: vi.fn(), check: async () => ({ ok: true, folderMissing: true }) }, last: null,
+}) }));
 vi.mock('../../src/app/use-voices', () => ({ voiceLists: { prefetch() {} } }));
 vi.mock('../../src/app/consent-alert', () => ({ askWithAlert: vi.fn() }));
 vi.mock('../../src/app/import-document', () => ({ importDocument: handoffs.importFile }));
@@ -327,6 +329,30 @@ it('allows the first settings change when the file is absent', async () => {
   disk.unreadable = false;
   await act(async () => shell.setSettings({ ...shell.settings, theme: 'light' }));
   expect(readSettings()).toEqual({ ...DEFAULT_SETTINGS, theme: 'light' });
+});
+
+it('discards the missing Sync Folder notice if enabling could not be saved (#1137)', async () => {
+  disk.unreadable = false;
+  writeSettings({ ...saved, sync: { ...saved.sync, enabled: false } });
+  detail = 'sync';
+  await launch();
+  const control = () => tree!.root.find(node => String(node.type) === 'SwitchRow').props;
+  const notice = () => tree!.root.find(node => String(node.type) === 'SettingsGroup' && !node.props.title).props.footer;
+  disk.failWrite = true;
+  await act(async () => { control().onChange(true); });
+  expect(alert).toHaveBeenCalledWith('Settings could not be saved', expect.anything());
+  expect(control().value).toBe(false);
+  expect(readSettings().sync.enabled).toBe(false);
+  expect(notice()).toBeUndefined();
+
+  disk.failWrite = false;
+  const address = tree!.root.find(node => String(node.type) === 'FieldRow' && node.props.label === 'Address');
+  await act(async () => { address.props.onChangeText('https://dav.example/other'); });
+  expect(readSettings().sync.url).toBe('https://dav.example/other');
+  expect(notice()).toBeUndefined();
+  await act(async () => { control().onChange(true); });
+  expect(readSettings().sync.enabled).toBe(true);
+  expect(notice().props.children).toContain('first upload');
 });
 
 it.each(['provider', 'sync'] as const)('protects locked %s credentials during a refused settings read and on recovery (#558)', async page => {

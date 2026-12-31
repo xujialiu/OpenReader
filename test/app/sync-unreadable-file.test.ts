@@ -313,9 +313,11 @@ it.each([false, true])('counts unkeyable rows without claiming an unconfirmed re
 });
 
 describe('checking and enabling the Sync Folder (#539)', () => {
-  async function editing({ client, checkReply }: { client?: SyncDeps['client']; checkReply?: Promise<void> } = {}) {
+  async function editing({ client, checkReply, local = [] }: {
+    client?: SyncDeps['client']; checkReply?: Promise<void>; local?: PositionsItem[];
+  } = {}) {
     const sent: string[] = [];
-    const library = { positionsItems: () => [], adopt: () => [] } as unknown as Library;
+    const library = { positionsItems: () => local, adopt: () => [] } as unknown as Library;
     const deps: SyncDeps = {
       now: Date.now,
       client: client ?? ((_config, password) => ({
@@ -351,6 +353,29 @@ describe('checking and enabling the Sync Folder (#539)', () => {
       close: () => act(async () => { tree.unmount(); }),
     };
   }
+
+  it.each([false, true])('relates missing folder creation to the first upload, local position = %s (#1137)', async hasPosition => {
+    const response = Promise.withResolvers<void>();
+    const missing = new WebDAVError('not-found', 'Missing', 404);
+    const upload = vi.fn(async () => {});
+    const screen = await editing({
+      local: hasPosition ? [position] : [],
+      client: () => ({
+        check: async () => { throw missing; },
+        download: async () => { await response.promise; throw missing; },
+        upload,
+      }),
+    });
+    try {
+      await screen.enable();
+      expect(screen.control().value).toBe(true);
+      expect(screen.line).toContain('first upload');
+      await act(async () => { response.resolve(); });
+      expect(upload).toHaveBeenCalledTimes(hasPosition ? 1 : 0);
+      expect(screen.line).toMatch(/^Synced/);
+      expect(screen.line).not.toContain('first upload');
+    } finally { response.resolve(); await screen.close(); }
+  });
 
   it.each(['success', 'failure'])('retires the previous folder’s %s before the new download finishes (#1136)', async result => {
     const next = Promise.withResolvers<string>();
