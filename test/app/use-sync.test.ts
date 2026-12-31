@@ -103,6 +103,39 @@ describe('a Sync Folder disabled while a run is in flight (#485)', () => {
     };
   }
 
+  it('skips the Play wait when MKCOL was sent and failed on the new network path (#1130)', async () => {
+    let pathChanged!: (connected: boolean) => void;
+    const requests: string[] = [];
+    const pending = Promise.withResolvers<Response>();
+    const phone = await mount({
+      now: () => 1000,
+      onConnectivity(listener) { pathChanged = listener; return () => {}; },
+      client: ({ url, username }, password, signal) => createWebDAVClient({ url, username, password }, {
+        signal,
+        fetch: async (_url, init) => {
+          requests.push(String(init?.method));
+          if (requests.length === 1) return new Response(null, { status: 404 });
+          if (requests.length === 2) {
+            pathChanged(true);
+            return new Response(null, { status: 409 });
+          }
+          if (requests.length === 3) throw new Error('offline');
+          return pending.promise;
+        },
+      }),
+    });
+    try {
+      expect(phone.last()).toMatchObject({ result: 'error' });
+      const answered = vi.fn();
+      await act(async () => { void phone.sync.wait('play').then(answered); });
+      expect(requests).toEqual(['GET', 'PUT', 'MKCOL', 'GET']);
+      expect(answered).toHaveBeenCalledWith('late');
+    } finally {
+      await phone.close();
+      pending.resolve(new Response(null, { status: 404 }));
+    }
+  });
+
   it.each(['stalled body', 'network failure'])('gives the new folder its own requests and Play wait after a %s (#771)', async failure => {
     const old = Promise.withResolvers<string>();
     const fresh = Promise.withResolvers<void>();

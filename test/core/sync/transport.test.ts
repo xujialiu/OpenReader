@@ -237,6 +237,38 @@ describe('waking during a positions sync (#294)', () => {
   });
 });
 
+describe('a fresh request after a network change (#1130)', () => {
+  it.each(['wake', 'reconnect', 'elapsed'] as const)('counts failures sent after %s, including folder creation and retry', async event => {
+    const methods = ['GET', 'PUT', 'MKCOL', 'PUT'];
+    for (const failure of [1, 2, 3]) {
+      const requests: string[] = [];
+      const client = createWebDAVClient({ url: 'https://dav.example/', username: '', password: '' }, {
+        fetch: async (_url, init) => {
+          const index = requests.length;
+          requests.push(String(init?.method));
+          if (index === failure) throw new Error('offline');
+          if (index === failure - 1) {
+            if (event === 'wake') {
+              h.transport.poke('background');
+              h.transport.poke('foreground');
+            } else if (event === 'reconnect') h.transport.reconnected();
+            else h.advance(3_600_000);
+          }
+          return new Response(null, { status: [404, 409, 201][index] ?? 204 });
+        },
+      });
+      const h = harness(null, [item(A, 5)], { client });
+      expect(await h.transport.flush('pause')).toMatchObject({ result: 'error', error: expect.stringContaining('offline') });
+      const failedAt = event === 'elapsed' ? 4_600_000 : 1_000_000;
+      expect(h.transport.unreachableAt()).toBe(failedAt);
+      h.transport.poke('foreground');
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(requests).toEqual(methods.slice(0, failure + 1));
+      expect(h.outcomes).toHaveLength(1);
+    }
+  });
+});
+
 describe('whether the server could be reached, for Play to decide whether to wait (#304)', () => {
   /** A client whose download fails with `problem`, or answers with no file while `problem` is null. */
   function switchable() {
@@ -551,7 +583,7 @@ describe('WebDAV filename transition', () => {
       upload,
     }, pendingMerge: () => complete });
     expect(await h.transport.flush('launch')).toMatchObject({ result: 'ok', adopted: [B], remote: 1, warning: null });
-    expect(upload).toHaveBeenCalledExactlyOnceWith(current, serializePositionsFile([local, remote]));
+    expect(upload).toHaveBeenCalledExactlyOnceWith(current, serializePositionsFile([local, remote]), expect.any(Function));
     expect(complete).toHaveBeenCalledOnce();
   });
 
@@ -566,7 +598,7 @@ describe('WebDAV filename transition', () => {
       upload,
     } });
     expect(await h.transport.flush('open')).toMatchObject({ completedLegacyMerge: true, uploaded: true });
-    expect(upload).toHaveBeenCalledExactlyOnceWith(current, serializePositionsFile([a, b, carried]));
+    expect(upload).toHaveBeenCalledExactlyOnceWith(current, serializePositionsFile([a, b, carried]), expect.any(Function));
   });
 
   it.each(['upload', 'reply', 'marker'])('retries a failed %s from fresh reads then ignores later old-client writes', async (failure) => {
@@ -621,7 +653,7 @@ describe('WebDAV filename transition', () => {
       upload,
     } });
     expect(await h.transport.flush('open')).toMatchObject({ result: 'ok', uploaded: setup === 'legacy only', completedLegacyMerge: true });
-    if (setup === 'legacy only') expect(upload).toHaveBeenCalledWith(current, bytes);
+    if (setup === 'legacy only') expect(upload).toHaveBeenCalledWith(current, bytes, expect.any(Function));
     else expect(upload).not.toHaveBeenCalled();
     expect(complete).toHaveBeenCalledOnce();
   });

@@ -29,7 +29,7 @@
  */
 
 import { createSingleFlight } from '../single-flight';
-import { WebDAVError } from './webdav';
+import { type WebDAVClient, WebDAVError } from './webdav';
 import {
   mergePositions,
   parsePositionsFile,
@@ -51,10 +51,7 @@ export function inSyncRetryWindow(since: number, now: number): boolean {
 }
 
 /** The slice of the WebDAV client a sync drives. */
-export interface SyncClient {
-  download(name: string): Promise<string>;
-  upload(name: string, text: string): Promise<void>;
-}
+export type SyncClient = Pick<WebDAVClient, 'download' | 'upload'>;
 
 export interface PositionsTransportDeps {
   /** Whether the owner has sync on. Read per run, so a switch turned off stops the next run. */
@@ -153,6 +150,7 @@ export function createPositionsTransport(deps: PositionsTransportDeps): Position
   let unreachableAt: number | null = null;
   let pathGeneration = 0;
   let runningSince: number | null = null;
+  let requestSince: number | null = null;
 
   let background = false;
   let wakeGeneration = 0;
@@ -186,8 +184,15 @@ export function createPositionsTransport(deps: PositionsTransportDeps): Position
     if (signal?.aborted) return null;
     if (!force && inSyncRetryWindow(lastFailureAt, deps.now())) return null;
     const at = deps.now();
-    const startGeneration = wakeGeneration;
+    let requestWake = wakeGeneration;
     let requestPath: number | undefined;
+    // Play bounds its wait by the whole run. Only the failed request
+    // determines whether a wake or a path change interrupted it (#1130).
+    function startRequest(): void {
+      requestSince = deps.now();
+      requestWake = wakeGeneration;
+      requestPath = pathGeneration;
+    }
     const progress: Pick<SyncOutcome, 'remote' | 'adopted' | 'uploaded'> = { remote: 0, adopted: [], uploaded: false };
     let warning: SyncOutcome['warning'] = null;
     retryOnWake = false;
@@ -196,7 +201,7 @@ export function createPositionsTransport(deps: PositionsTransportDeps): Position
       const client = await deps.client(signal);
       if (!client || signal?.aborted) return null;
       const names = client.completeLegacyMerge ? [POSITIONS_FILENAME, LEGACY_POSITIONS_FILENAME] : [POSITIONS_FILENAME];
-      requestPath = pathGeneration;
+      startRequest();
       const copies: { name: string; text: string | null }[] = await Promise.all(names.map(async (name) => {
         try {
           return { name, text: await client.download(name) };
@@ -236,8 +241,8 @@ export function createPositionsTransport(deps: PositionsTransportDeps): Position
       const text = serializePositionsFile(positionsForUpload(merged, remote));
       const current = copies[0].text;
       if (current !== text && (current !== null || merged.length > 0)) {
-        requestPath = pathGeneration;
-        await client.upload(POSITIONS_FILENAME, text);
+        startRequest();
+        await client.upload(POSITIONS_FILENAME, text, startRequest);
         if (signal?.aborted) return null;
         progress.uploaded = true;
       }
@@ -254,7 +259,7 @@ export function createPositionsTransport(deps: PositionsTransportDeps): Position
       const error = problem instanceof Error ? problem.message : String(problem);
       const outcome: SyncOutcome = { at, trigger, result: 'error', error, ...progress, warning };
       const networkFailure = problem instanceof WebDAVError && problem.kind === 'network';
-      if (networkFailure && wakeGeneration !== startGeneration) {
+      if (networkFailure && wakeGeneration !== requestWake) {
         // The foreground poke is already queued. Keep any completed work in
         // the log and let the queued run establish current reachability.
         lastFailureAt = Number.NEGATIVE_INFINITY;
@@ -267,12 +272,13 @@ export function createPositionsTransport(deps: PositionsTransportDeps): Position
       unreachableAt = networkFailure && requestPath === pathGeneration ? lastFailureAt : null;
       // The overdue timer can run before the AppState notification. An attempt
       // older than the entire retry window can also span a suspended JS event loop.
-      retryOnWake = networkFailure && (background || lastFailureAt - at >= SYNC_RETRY_MS);
+      retryOnWake = networkFailure && (background || lastFailureAt - (requestSince ?? at) >= SYNC_RETRY_MS);
       const said = syncWarning(outcome);
       reportGated(said ? `${said} ${error}` : error);
       return finish(outcome);
     } finally {
       runningSince = null;
+      requestSince = null;
     }
   }
 
@@ -281,7 +287,7 @@ export function createPositionsTransport(deps: PositionsTransportDeps): Position
   return {
     poke(trigger) {
       if (trigger === 'foreground') {
-        if (background || (runningSince !== null && deps.now() - runningSince >= SYNC_RETRY_MS)) wakeGeneration++;
+        if (background || (requestSince !== null && deps.now() - requestSince >= SYNC_RETRY_MS)) wakeGeneration++;
         background = false;
         if (retryOnWake) {
           lastFailureAt = Number.NEGATIVE_INFINITY;

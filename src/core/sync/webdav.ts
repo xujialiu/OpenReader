@@ -187,8 +187,8 @@ export interface WebDAVClient {
   readonly url: string;
   /** Proves the URL and the credentials: the folder answers a PROPFIND. */
   check(): Promise<void>;
-  /** Writes a file, creating the folder when the server says it is missing. */
-  upload(name: string, text: string): Promise<void>;
+  /** Notify the caller before each extra request to create the folder and retry the write. */
+  upload(name: string, text: string, beforeFollowUp?: () => void): Promise<void>;
   /** Reads a file; `not-found` when the server has none. */
   download(name: string): Promise<string>;
   /** The folder's files with their last-modified dates; `not-found` when the folder itself is missing. */
@@ -266,7 +266,7 @@ export function createWebDAVClient(cfg: WebDAVConfig, deps: { fetch: typeof fetc
       }, { headers: { Depth: '0', 'Content-Type': 'application/xml' }, body: PROPFIND_BODY });
     },
 
-    async upload(name, text) {
+    async upload(name, text, beforeFollowUp) {
       const target = resourceAddress(url, name);
       const put = () => request('PUT', target, (response) => {
         if (response.status === 200 && redirectedPage(response, target)) throw new WebDAVError('http', 'The upload was redirected to a web page.', response.status);
@@ -277,8 +277,10 @@ export function createWebDAVClient(cfg: WebDAVConfig, deps: { fetch: typeof fetc
       // some servers say 404. Make the folder and write once more. A 405
       // from MKCOL means the folder exists after all.
       if (response.status === 404 || response.status === 409) {
+        beforeFollowUp?.();
         const made = await request('MKCOL', url, (response) => response);
         if (!made.ok && made.status !== 405) throw failed(`Creating the folder ${url}`, made);
+        beforeFollowUp?.();
         response = await put();
       }
       // A pending operation (202) cannot retire the legacy filename.
