@@ -272,3 +272,27 @@ it('maps the normalized PDF quotation back past long gaps to its original page a
   expect(resolve(layout, desktop(0, 'Go now.'))).toMatchObject({ outcome: 'lost' });
   expect(resolve(layout, desktop(1, 'Go no'))).toMatchObject({ outcome: 'lost' });
 });
+
+it.each(['A  bird  flew  to  the  oak  tree  now.', 'Cafe\u0301 '.repeat(9).trim() + '.'])(
+  'includes the full PDF continuation after source text longer than its shared spelling (#1135)', middle => {
+    const exact = 'Go. ' + middle.normalize('NFC').replace(/\s+/gu, ' ') + ' Hi.';
+    const layout = paper('First.', 'Go.', middle, 'Hi.');
+    expect(resolve(layout, desktop(1, exact))).toMatchObject({ outcome: 'resumed', agreement: 'exact', utterance: 1 });
+    expect(resolve(layout, desktop(0, exact))).toMatchObject({ outcome: 'lost' });
+    expect(resolve(paper('Go.', middle, 'Bye.'), desktop(0, exact))).toMatchObject({ outcome: 'lost' });
+  },
+);
+
+it('keeps checking consecutive words beyond punctuation in the continuation (#1135)', () => {
+  const layout = paper('Go.', 'A — — — — — bird.', 'Hi.');
+  expect(resolve(layout, desktop(0, 'Go. A bird. Hi.'))).toMatchObject({ outcome: 'resumed', agreement: 'aligned', utterance: 0 });
+  expect(resolve(layout, desktop(0, 'Go. A bird. Bye.'))).toMatchObject({ outcome: 'lost' });
+});
+
+it('checks the last PDF Block before awarding a repeated quotation to the other column (#1135)', () => {
+  const quote = 'Start. New road. Hi.';
+  const layout = paper('First. ' + quote, 'Yes. Start.', 'New                         road.', 'Hi.');
+  layout.pageSpans = layout.blocks.map(b => [{ page: 0, start: 0, end: b.text.length }]);
+  expect(resolve(layout, desktop(0, quote, 'Yes. '))).toMatchObject({ outcome: 'resumed', utterance: 5 });
+  expect(resolve(layout, desktop(0, quote))).toMatchObject({ outcome: 'lost', why: 'ambiguous' });
+});

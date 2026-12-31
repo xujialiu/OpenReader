@@ -1,3 +1,4 @@
+import { tokenize } from '../align';
 import type { Utterance } from '../segmenter';
 import { compareMatches, createTextAnchor, normalizeAnchorText, searchTextAnchor, type AnchorEvidence, type TextAnchor } from './anchor';
 import type { PdfLayout, PdfRange, PdfSpelling } from './pdf';
@@ -315,10 +316,21 @@ export function pdfPlaces(utterances: readonly Utterance[], blocks: readonly Pos
           yield { ...candidate, match(anchor: TextAnchor) {
             // Zotero can keep reading past a local sentence break. Include
             // continuation and context, but admit starts in this span only.
+            // Source length alone can cut off the ending after a run of
+            // spaces, decomposed accents or punctuation. Allow enough
+            // continuation for both literal and consecutive-word matches.
             let text = quote.text;
-            for (let i = (ends.get(index) ?? index) + 1; i < blocks.length &&
-              text.length - end < anchor.exact.length + anchor.suffix.length; i++) {
+            let characters = anchor.exact.length + anchor.suffix.length;
+            let words = tokenize(anchor.exact).length + tokenize(anchor.suffix).length;
+            const count = (part: string) => {
+              const normalized = normalizeAnchorText(part).replace(/\s+/gu, ' ').trim();
+              characters -= normalized.length;
+              words -= tokenize(normalized).length;
+            };
+            count(text.slice(end));
+            for (let i = (ends.get(index) ?? index) + 1; i < blocks.length && (characters > 0 || words > 0); i++) {
               text += ' ' + blocks[i].text;
+              count(blocks[i].text);
             }
             if (text === quote.text) return candidate.match(anchor);
             const tail = text.slice(quote.text.length);
