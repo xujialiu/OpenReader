@@ -1214,6 +1214,75 @@ it.each(['second EPUB', 'catalogue'])('a refused %s keeps every original readabl
   }
 });
 
+describe.each(['epub', 'pdf'] as const)('the %s Reading Position Stamp (#1133)', format => {
+  const locator = createLocator(format, format === 'pdf' ? 'pdf:1:0:18' : 'epubcfi(/6/2!/4/4)');
+  const saved = (at: number) => {
+    const stamp = { at, device: 'other' };
+    const position = readingPositionAt(locator, sentence, 0, sentence.length, stamp);
+    disk.files.set('file:///documents/library.json', serializeLibrary([{ ...entry, format, position, stamp }]));
+    return position;
+  };
+
+  it('recovers a bad persisted time, accepts a valid Sync and shares the next local save', async () => {
+    const original = saved(2 ** 53);
+    const app = await mount();
+    const recovered = app.library.current(id)!;
+    expect(recovered.position).toEqual({ ...original, stamp: { at: 0, device: '' } });
+    expect(recovered.stamp).toEqual({ at: 0, device: '' });
+    const remote = { ...app.library.positionsItems()[0], stamp: { at: 42, device: 'desktop' } };
+    let file = serializePositionsFile([remote]);
+    const transport = createPositionsTransport({
+      enabled: () => true, now: () => 100, report: vi.fn(),
+      client: async () => ({ download: async () => file, upload: async (_name, text) => { file = text; } }),
+      local: () => app.library.positionsItems(), adopt: items => app.library.adopt(items),
+    });
+    await act(async () => { expect(await transport.flush('open')).toMatchObject({ adopted: [id], uploaded: false }); });
+    expect(readLibrary().entries[0].position?.stamp).toEqual(remote.stamp);
+    const next = readingPositionAt(locator, 'Read on.', 0, 8, entry.stamp);
+    await act(async () => {
+      app.library.reached(id, next);
+      expect(await transport.flush('pause')).toMatchObject({ result: 'ok', uploaded: true });
+    });
+    const reopened = await mount();
+    const [shared] = reopened.library.positionsItems();
+    expect(shared.anchor).toEqual(next.anchor);
+    expect(shared.stamp.at).toBeGreaterThan(42);
+    expect(shared.stamp.at).toBeLessThan(8_640_000_000_000_000);
+    expect(file).toBe(serializePositionsFile([shared]));
+  });
+
+  it('advances to the last valid millisecond and keeps it if a later save cannot be represented', async () => {
+    const limit = 8_640_000_000_000_000;
+    const original = saved(limit - 1);
+    const app = await mount();
+    const next = readingPositionAt(locator, 'Last.', 0, 5, entry.stamp);
+    await act(async () => { app.library.reached(id, next); });
+    const last = app.library.current(id)!.position;
+    expect(last?.stamp.at).toBe(limit);
+    const before = disk.files.get('file:///documents/library.json');
+    await act(async () => { app.library.reached(id, original); });
+    expect(app.library.current(id)?.position).toEqual(last);
+    expect(disk.files.get('file:///documents/library.json')).toBe(before);
+    expect(readLibrary().entries[0].position).toEqual(last);
+    expect(app.library.positionsItems()[0].stamp.at).toBe(limit);
+    expect(app.library.note).toContain('latest supported date');
+  });
+
+  it('keeps the limit even when a different Library row for the same Document comes first', async () => {
+    const position = saved(8_640_000_000_000_000);
+    const other = readingPositionAt(locator, 'Earlier.', 0, 8, entry.stamp);
+    const bytes = serializeLibrary([
+      { ...entry, format, position: other, stamp: { ...entry.stamp, at: 10 } },
+      { ...entry, format, position },
+    ]);
+    disk.files.set('file:///documents/library.json', bytes);
+    const app = await mount();
+    await act(async () => { app.library.reached(id, readingPositionAt(locator, 'New.', 0, 4, entry.stamp)); });
+    expect(disk.files.get('file:///documents/library.json')).toBe(bytes);
+    expect(app.library.note).toContain('latest supported date');
+  });
+});
+
 it('reports a refused adoption and persists the remote place on the next successful sync (#444)', async () => {
   const app = await mount();
   const [local] = app.library.positionsItems();

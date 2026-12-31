@@ -426,15 +426,27 @@ export function useLibrary(): Library {
     (id: DocumentId, place: ReadingPlace) => {
       // A failed local save can leave the same place in memory alone. Retry
       // that catalogue at stop or leave without advancing its Stamp (#674).
-      const held = entriesRef.current.find((one) => one.id === id);
+      const rows = entriesRef.current.filter((one) => one.id === id);
+      const held = rows[0];
       if (!held) return;
       if (held.position && samePlace(held.position, place, held.format)) {
         if (unsaved.current) commit(was => was);
         return;
       }
+      // A previous migration can leave more than one matching row (#960).
+      // Check the newest Stamp before replacing any of their positions.
+      let previous = held.pdfCandidate ?? held.position;
+      for (const row of rows) {
+        const position = row.pdfCandidate ?? row.position;
+        if (position && (!previous || position.stamp.at > previous.stamp.at)) previous = position;
+      }
+      const stamp = nextStamp(Date.now(), deviceRef.current, previous?.stamp);
+      if (!stamp) {
+        setWriteNote('The new Reading Position could not be saved. The previous one already has the latest supported date.');
+        return;
+      }
       change(id, (entry) => {
-        const previous = entry.pdfCandidate ?? entry.position;
-        const next = { ...entry, position: stampPlace(place, nextStamp(Date.now(), deviceRef.current, previous?.stamp)) };
+        const next = { ...entry, position: stampPlace(place, stamp) };
         delete next.pdfCandidate;
         return next;
       });

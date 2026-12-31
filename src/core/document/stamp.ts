@@ -31,17 +31,25 @@ export interface Stamp {
  */
 export const OLDEST_STAMP: Stamp = { at: 0, device: '' };
 
+// Date supports 100 million days on either side of the epoch.
+const DATE_LIMIT_MS = 100_000_000 * 86_400_000;
+
+export function validStampTime(at: unknown): at is number {
+  return typeof at === 'number' && Number.isInteger(at) && at >= -DATE_LIMIT_MS && at <= DATE_LIMIT_MS;
+}
+
 /**
  * The Stamp for a position written now, above whatever was held.
+ * The final millisecond is readable but has no writable successor.
  *
  * `max(now, previous + 1)` rather than `now`: a device whose clock runs slow
  * would otherwise write a Stamp older than the one it just adopted from a faster
  * machine, and the place it is actually reading would lose every merge to a place
  * it has already moved past. The desktop plugin's sampler applies the same rule.
  */
-export function nextStamp(now: number, device: string, previous: Stamp | null | undefined): Stamp {
+export function nextStamp(now: number, device: string, previous: Stamp | null | undefined): Stamp | null {
   const at = previous ? Math.max(now, previous.at + 1) : now;
-  return { at, device };
+  return validStampTime(at) ? { at, device } : null;
 }
 
 /** Whether `candidate` beats `held`: strictly newer. An equal Stamp keeps what is held, so merging a copy into itself changes nothing. */

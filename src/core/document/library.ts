@@ -43,7 +43,7 @@
 import { createLocator, readLocator, type ReadingPosition } from './position';
 import { asDocumentFormat, asDocumentId, type DocumentFormat, type DocumentId, type DocumentIdentity, type PublicationIdSource } from './identity';
 import type { TextAnchor } from './anchor';
-import { OLDEST_STAMP, type Stamp } from './stamp';
+import { OLDEST_STAMP, validStampTime, type Stamp } from './stamp';
 
 export type { Stamp } from './stamp';
 
@@ -308,7 +308,7 @@ function parsePosition(
 function parsePositionStamp(raw: unknown, at: number, id: DocumentId, problems: LibraryProblem[]): Stamp {
   if (raw === undefined) return OLDEST_STAMP;
   if (isRecord(raw)) {
-    if (typeof raw.at === 'number' && Number.isFinite(raw.at) && typeof raw.device === 'string') {
+    if (validStampTime(raw.at) && typeof raw.device === 'string') {
       return { at: raw.at, device: raw.device };
     }
   }
@@ -325,7 +325,7 @@ function parsePositionStamp(raw: unknown, at: number, id: DocumentId, problems: 
  */
 function parseStamp(raw: unknown, at: number, id: DocumentId, problems: LibraryProblem[]): Stamp {
   if (isRecord(raw)) {
-    if (typeof raw.at === 'number' && Number.isFinite(raw.at) && typeof raw.device === 'string') {
+    if (validStampTime(raw.at) && typeof raw.device === 'string') {
       return { at: raw.at, device: raw.device };
     }
   }

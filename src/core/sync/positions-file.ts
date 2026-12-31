@@ -25,7 +25,7 @@ import { PDF_POSITION_FORMAT, pdfLocator } from '../document/pdf-position';
 
 import { asDocumentFormat, isKindleFormat } from '../document/identity';
 import type { TextAnchor } from '../document/anchor';
-import { newerThan, type Stamp } from '../document/stamp';
+import { newerThan, validStampTime, type Stamp } from '../document/stamp';
 
 export const POSITIONS_FILENAME = 'openreader-positions.json';
 export const LEGACY_POSITIONS_FILENAME = 'xujialiu-positions.json';
@@ -75,7 +75,7 @@ const ITEM_KEYS = ['id', 'format', 'publicationId', 'locator', 'anchor', 'stamp'
 
 function parseStamp(raw: unknown): Stamp | null {
   if (!isRecord(raw)) return null;
-  if (typeof raw.at !== 'number' || !Number.isInteger(raw.at) || typeof raw.device !== 'string' || !raw.device) return null;
+  if (!validStampTime(raw.at) || typeof raw.device !== 'string' || !raw.device) return null;
   return { at: raw.at, device: raw.device };
 }
 

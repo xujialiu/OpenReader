@@ -169,6 +169,29 @@ describe('parsePositionsFile', () => {
     expect(out.items.find((one: { id: string }) => one.id === 'not-an-id').anchor.exact).toBe(item().anchor.exact);
   });
 
+  it.each([
+    ['epub', 'epubcfi(/6/2!/4/2)'],
+    ['openreader-pdf-v1', 'pdf:page:3'],
+    ['openreader-pdf-v1', 'pdf:1:0:18'],
+  ])('carries an unusable %s Stamp without letting it win a merge (#1133)', (format, locator) => {
+    const limit = 8_640_000_000_000_000;
+    for (const at of [-limit - 1, limit + 1, 2 ** 53, 1.5]) {
+      const bytes = serializePositionsFile([item({ format, locator, stamp: { at, device: 'other' } })]);
+      const parsed = parsePositionsFile(bytes);
+      if (!parsed.ok) throw new Error('failed to read Positions File');
+      expect(usableItems(parsed.items)).toEqual([]);
+      expect(serializePositionsFile(parsed.items)).toBe(bytes);
+      const valid = item({ format, locator });
+      expect(mergePositions(parsed.items, [valid])).toEqual([valid]);
+      expect(mergePositions([valid], parsed.items)).toEqual([valid]);
+    }
+    for (const at of [-limit, 0, limit]) {
+      const valid = item({ format, locator, stamp: { at, device: 'other' } });
+      const parsed = parsePositionsFile(serializePositionsFile([valid]));
+      expect(parsed.ok && usableItems(parsed.items)).toEqual([valid]);
+    }
+  });
+
   it('carries a usable item whose stamp is not an integer, so a later writer with a real one wins', () => {
     const parsed = parsePositionsFile(JSON.stringify({ format: POSITIONS_FORMAT, version: 1, items: [{ ...item(), stamp: { at: 'yesterday', device: 'x' } }] }));
     if (!parsed.ok) throw new Error('did not parse');
