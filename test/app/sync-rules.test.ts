@@ -31,7 +31,7 @@ function within(source: string, from: string, to: string): string {
 describe('nothing that pokes depends on the last outcome (defect 2)', () => {
   it('takes the stable handle and the outcome apart in the shell', () => {
     const shell = code('shell.tsx');
-    pin(shell, 'const { sync, last: syncLast } = useSync(settings, library);', 'shell.tsx');
+    pin(shell, 'const { sync, last: syncLast, syncSettingsSaved } = useSync(settings, library);', 'shell.tsx');
     // The two app-wide moments depend on the handle and nothing else that changes per run.
     pin(shell, "if (!libraryLoading) sync.poke('launch');", 'shell.tsx, the launch effect');
     expect(within(shell, "if (!libraryLoading) sync.poke('launch');", '[libraryLoading, sync]')).not.toContain('syncLast');

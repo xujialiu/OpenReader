@@ -182,6 +182,7 @@ function ReaderShell({ initial, upgrade, library, imports }: {
     }
   }, [upgrade]);
   const retrySettingsRead = loaded === null ? retryRead : undefined;
+  const { sync, last: syncLast, syncSettingsSaved } = useSync(settings, library);
   const setSettings = useCallback<Shell['setSettings']>((next) => {
     let value: AppSettings;
     try {
@@ -194,9 +195,9 @@ function ReaderShell({ initial, upgrade, library, imports }: {
       return;
     }
     settingsRef.current = value;
+    syncSettingsSaved(value.sync);
     updateSettings(value);
-  }, [settings, upgrade]);
-  const { sync, last: syncLast } = useSync(settings, library);
+  }, [settings, syncSettingsSaved, upgrade]);
   /**
    * The moments the whole app syncs at (issue #20): once the Library has been
    * read at launch, and whenever the app comes to the foreground or goes to the

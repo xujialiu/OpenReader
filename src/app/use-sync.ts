@@ -145,11 +145,18 @@ function passwordRefused(message: string): never {
   throw new WebDAVError('config', `The Keychain would not hand over the WebDAV password: ${message}`);
 }
 
-export function useSync(settings: AppSettings, library: Library, deps: SyncDeps = PLATFORM): { sync: SyncHandle; last: SyncOutcome | null } {
+function remainsActive(folder: SyncSettings, next: SyncSettings): boolean {
+  return next.enabled && next.url === folder.url && next.username === folder.username;
+}
+
+export function useSync(settings: AppSettings, library: Library, deps: SyncDeps = PLATFORM): {
+  sync: SyncHandle;
+  last: SyncOutcome | null;
+  syncSettingsSaved(next: SyncSettings): void;
+} {
   const [report, setReport] = useState<{ folder: SyncSettings; outcome: SyncOutcome } | null>(null);
   // A completed run belongs to its activation, even across Settings visits.
-  const { enabled, url, username } = settings.sync;
-  if (report && (!enabled || report.folder.url !== url || report.folder.username !== username)) setReport(null);
+  if (report && !remainsActive(report.folder, settings.sync)) setReport(null);
   const settingsRef = useRef(settings);
   const libraryRef = useRef(library);
   const depsRef = useRef(deps);
@@ -181,6 +188,13 @@ export function useSync(settings: AppSettings, library: Library, deps: SyncDeps 
     transportRef.current = null;
     return () => controller.abort();
   }, [settings.sync.enabled, settings.sync.url, settings.sync.username]);
+
+  // A download can finish after the switch is saved but before the layout
+  // cleanup above. Retire it before it can adopt or send a new PUT (#1138).
+  const syncSettingsSaved = useCallback((next: SyncSettings) => {
+    const current = settingsRef.current.sync;
+    if (current.enabled && !remainsActive(current, next)) activation.current?.abort();
+  }, []);
 
   const transport = useCallback((): PositionsTransport => {
     if (!transportRef.current) {
@@ -232,6 +246,7 @@ export function useSync(settings: AppSettings, library: Library, deps: SyncDeps 
    * status line blank (measured 2026-09-21). This effect is declared after the
    * ref-updating one, so by the time it runs the refs are current.
    */
+  const enabled = settings.sync.enabled;
   const wasEnabledRef = useRef(enabled);
   useEffect(() => {
     const was = wasEnabledRef.current;
@@ -297,5 +312,5 @@ export function useSync(settings: AppSettings, library: Library, deps: SyncDeps 
   }, []);
 
   const sync = useMemo<SyncHandle>(() => ({ poke, wait, check }), [poke, wait, check]);
-  return { sync, last: report?.outcome ?? null };
+  return { sync, last: report?.outcome ?? null, syncSettingsSaved };
 }

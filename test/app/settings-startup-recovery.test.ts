@@ -5,6 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { SecretLookup } from '../../src/keys/store';
 import { ProviderScreen } from '../../src/app/provider-screen';
 import { SyncScreen } from '../../src/app/sync-screen';
+import { serializePositionsFile, type PositionsItem } from '../../src/core/sync/positions-file';
+import { WebDAVError } from '../../src/core/sync/webdav';
 import { flushProviderEdits } from '../../src/app/provider-edits';
 import type { ScreenProps, Shell } from '../../src/app/routes';
 import { DEFAULT_SETTINGS, type AppSettings } from '../../src/app/settings';
@@ -105,13 +107,32 @@ vi.mock('../../src/app/controls', () => ({
   PALETTE: { dark: {}, light: {} }, SETTINGS_SURFACE: { dark: {}, light: {} },
 }));
 vi.mock('../../src/app/text-styles', () => ({ barTitle: () => ({}) }));
+const dav = vi.hoisted(() => ({
+  local: [] as PositionsItem[],
+  download: vi.fn<() => Promise<string>>(),
+  upload: vi.fn(async () => {}),
+  adopt: vi.fn(() => []),
+  mark: vi.fn(),
+}));
 vi.mock('../../src/app/use-library', () => ({ useLibrary() {
   const [folders] = useState(() => ({ getSnapshot: () => ({ tree: { current: null } }) }));
-  return { loading: detail !== 'handoff', entries: [], folderSnapshot: { tree: {} }, folders };
+  return {
+    loading: detail !== 'handoff' && detail !== 'sync', entries: [], folderSnapshot: { tree: {} }, folders,
+    positionsItems: () => dav.local, adopt: dav.adopt, adoptedAt: {},
+  };
 } }));
-vi.mock('../../src/app/use-sync', () => ({ useSync: () => ({
-  sync: { poke: vi.fn(), check: async () => ({ ok: true, folderMissing: true }) }, last: null,
-}) }));
+vi.mock('../../src/app/use-sync', async importOriginal => {
+  const { useSync } = await importOriginal<typeof import('../../src/app/use-sync')>();
+  return { useSync: (settings: AppSettings, library: Shell['library']) => useSync(settings, library, {
+    now: Date.now,
+    pendingLegacyMerge: () => dav.mark,
+    client: () => ({
+      check: async () => { throw new WebDAVError('not-found', 'No folder', 404); },
+      download: name => name === 'openreader-positions.json' ? dav.download() : Promise.resolve(serializePositionsFile([])),
+      upload: dav.upload,
+    }),
+  }) };
+});
 vi.mock('../../src/app/use-voices', () => ({ voiceLists: { prefetch() {} } }));
 vi.mock('../../src/app/consent-alert', () => ({ askWithAlert: vi.fn() }));
 vi.mock('../../src/app/import-document', () => ({ importDocument: handoffs.importFile }));
@@ -166,6 +187,11 @@ beforeEach(() => {
   handoffs.importFile.mockReset();
   credentials.read.mockClear();
   writeCredential.mockClear();
+  dav.local = [];
+  dav.download.mockReset().mockResolvedValue(serializePositionsFile([]));
+  dav.adopt.mockClear();
+  dav.upload.mockClear();
+  dav.mark.mockClear();
   alert.mockReset();
   store.formal = false;
   store.addListener.mockClear();
@@ -331,6 +357,39 @@ it('allows the first settings change when the file is absent', async () => {
   expect(readSettings()).toEqual({ ...DEFAULT_SETTINGS, theme: 'light' });
 });
 
+it.each(['off', 'refused', 'unrelated'])('settles the current download against the saved change before rendering: %s (#1138)', async change => {
+  disk.unreadable = false;
+  detail = 'sync';
+  dav.local = [{
+    id: 'sha256:' + 'a'.repeat(64), format: 'epub', publicationId: null, locator: 'epubcfi(/6/2!/4/2)',
+    anchor: { exact: 'Local.', prefix: '', suffix: '' }, stamp: { at: 1, device: 'phone' },
+  }];
+  const reply = Promise.withResolvers<string>();
+  dav.download.mockReturnValueOnce(reply.promise);
+  await launch();
+  expect(dav.download).toHaveBeenCalledOnce();
+  const control = () => tree!.root.find(node => String(node.type) === 'SwitchRow').props;
+  const staysOn = change !== 'off';
+  disk.failWrite = change === 'refused';
+  await act(async () => {
+    if (change === 'unrelated') shell.setSettings(previous => ({ ...previous, theme: 'light' }));
+    else control().onChange(false);
+    expect(readSettings().sync.enabled).toBe(staysOn);
+    reply.resolve(serializePositionsFile([]));
+    // Let the download finish before React commits the Settings update.
+    await new Promise(resolve => setImmediate(resolve));
+  });
+  expect(control().value).toBe(staysOn);
+  for (const action of [dav.adopt, dav.upload, dav.mark]) expect(action).toHaveBeenCalledTimes(staysOn ? 1 : 0);
+  expect(shell.syncLast?.result).toBe(staysOn ? 'ok' : undefined);
+  if (!staysOn) {
+    await act(async () => { control().onChange(true); });
+    expect(dav.download).toHaveBeenCalledTimes(2);
+    expect(dav.upload).toHaveBeenCalledOnce();
+    expect(shell.syncLast?.result).toBe('ok');
+  }
+});
+
 it('discards the missing Sync Folder notice if enabling could not be saved (#1137)', async () => {
   disk.unreadable = false;
   writeSettings({ ...saved, sync: { ...saved.sync, enabled: false } });
@@ -350,9 +409,12 @@ it('discards the missing Sync Folder notice if enabling could not be saved (#113
   await act(async () => { address.props.onChangeText('https://dav.example/other'); });
   expect(readSettings().sync.url).toBe('https://dav.example/other');
   expect(notice()).toBeUndefined();
+  const reply = Promise.withResolvers<string>();
+  dav.download.mockReturnValueOnce(reply.promise);
   await act(async () => { control().onChange(true); });
   expect(readSettings().sync.enabled).toBe(true);
   expect(notice().props.children).toContain('first upload');
+  await act(async () => { reply.resolve(serializePositionsFile([])); });
 });
 
 it.each(['provider', 'sync'] as const)('protects locked %s credentials during a refused settings read and on recovery (#558)', async page => {
