@@ -8,6 +8,7 @@ import { mergePositions, parsePositionsFile, serializePositionsFile, type Positi
 import { WebDAVError } from '../../src/core/sync/webdav';
 import type { ReportedBlock } from '../../src/renderer/messages';
 import { ReadingHost, useHeldReading, type ReadingHandle } from '../../src/app/reading-host';
+import type { ReaderVisit } from '../../src/app/routes';
 import { DEFAULT_SETTINGS, type AppSettings } from '../../src/app/settings';
 import { useLibrary, type Library } from '../../src/app/use-library';
 import { useSync, WAIT_MS, type SyncDeps } from '../../src/app/use-sync';
@@ -191,7 +192,7 @@ function folder() {
 }
 
 /** The app with one Document in its Library, opened in the Reader. */
-async function open(stored: boolean, deps: SyncDeps, page: readonly ReportedBlock[] = PAGE, spine = 1) {
+async function open(stored: boolean, deps: SyncDeps, page: readonly ReportedBlock[] = PAGE, spine = 1, visit?: ReaderVisit) {
   world.engines.length = 0;
   world.intent = null;
   world.options = null;
@@ -220,12 +221,13 @@ async function open(stored: boolean, deps: SyncDeps, page: readonly ReportedBloc
   const settle = async () => { for (let i = 0; i < 6; i++) await act(async () => { await new Promise((resolve) => setImmediate(resolve)); }); };
   await act(async () => { tree = create(createElement(Shell)); });
   await settle();
-  await act(async () => { seen.handle!.show(DOCUMENT); });
+  await act(async () => { seen.handle!.show(DOCUMENT, visit); });
   await settle();
   await act(async () => { world.options!.onBlocks!(page, { index: 0, href: 's0.xhtml', spine }); });
   await settle();
   return {
     settle,
+    host: () => seen.handle!,
     syncing: () => syncing,
     /** What the Library holds for the Document. */
     holds: () => {
@@ -281,6 +283,59 @@ async function afternoon(options: { stored: boolean; heard: readonly number[] })
   await m.down();
   return result;
 }
+
+it.each(['leave', 'replace', 'end', 'timeout', 'old route'])('honours %s before the pre-Play Sync settles in the same batch (#1140)', async action => {
+  const sync = folder();
+  const visit = { key: 'reader', current: () => true, open() {} };
+  const m = await open(true, sync.deps, PAGE, 1, visit);
+  try {
+    sync.desktopReads(2);
+    sync.state.slow = true;
+    await m.press('play');
+    expect(sync.state.held).toHaveLength(1);
+    expect(m.host().current?.playing).toBe(false);
+    expect(world.engines).toHaveLength(0);
+    await act(async () => {
+      if (action === 'replace') m.host().show(OTHER);
+      else if (action === 'end') m.host().end(DOCUMENT);
+      else m.host().left(DOCUMENT, action === 'old route' ? 'earlier' : visit.key);
+      if (action === 'timeout') vi.advanceTimersByTime(WAIT_MS);
+      else sync.answer();
+      // Resolve Play before the host has committed the navigation update.
+      await new Promise(resolve => setImmediate(resolve));
+    });
+    sync.answer();
+    await m.settle();
+    expect(m.holds()).toBe(`${SENTENCES[2]} @${DESKTOP}`);
+    expect(sync.says()).toBe(m.holds());
+    if (action === 'old route') expect(world.engines[0]?.calls).toEqual(['load:2', 'play']);
+    else expect(world.engines).toHaveLength(0);
+  } finally { sync.answer(); await m.down(); }
+});
+
+it.each(['stay parked', 'return', 'leave', 'old route'])('tracks a Play requested from the Library through %s (#1140)', async action => {
+  const sync = folder();
+  const m = await open(true, sync.deps);
+  try {
+    await m.press('play');
+    await m.hears(0);
+    await act(async () => { m.host().left(DOCUMENT); });
+    expect(m.host().current).toMatchObject({ playing: true, shown: false });
+    await m.press('pause');
+    sync.state.slow = true;
+    await m.press('play');
+    expect(world.engines[0].calls.at(-1)).toBe('pause');
+    const visit = { key: 'reopened', current: () => true, open() {} };
+    if (action !== 'stay parked') await act(async () => { m.host().show(DOCUMENT, visit); });
+    await act(async () => {
+      if (action === 'leave' || action === 'old route') m.host().left(DOCUMENT, action === 'leave' ? visit.key : 'earlier');
+      sync.answer();
+      await new Promise(resolve => setImmediate(resolve));
+    });
+    await m.settle();
+    expect(world.engines[0].calls.at(-1)).toBe(action === 'leave' ? 'pause' : 'play');
+  } finally { sync.answer(); await m.down(); }
+});
 
 it.each([
   { stored: true, renderBetween: false },
